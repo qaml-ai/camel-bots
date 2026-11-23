@@ -27,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
 import { useLive } from "../../bot/dashboard/use-live";
 import { usePending, usePublishDraft } from "../../bot/use-publish";
-import { useInstallOffer } from "./test-settings";
+import { copiedWords, refusedToast, useInstallOffer, useOpenSettings } from "./test-settings";
 import { buildInChat } from "../chat/chat-store";
 import { ActivityPanel } from "./activity";
 import type { Setup } from "./page/in-discord/logic";
@@ -116,6 +116,16 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   const [adding, setAdding] = useState(!!returned || !!search.pick);
   // Add to Discord opened by following the invite link (Share): it watches for the app to join a server.
   const [invited, setInvited] = useState(false);
+  // Back from Discord's screen, where the install published it and copied the test settings its link carried (a bot
+  // that needs no channel): how that went, said once (the server's `testSettings`: how many, or "failed").
+  const openSettings = useOpenSettings();
+  useEffect(() => {
+    const copied = search.testSettings;
+    if (copied === undefined) return;
+    if (copied === "failed") refusedToast(bot.id, () => openSettings(bot.id));
+    else if (Number(copied) > 0) toast.success(copiedWords(Number(copied)), { id: `test-settings-${bot.id}` });
+    void navigate({ search: (prev) => ({ ...prev, testSettings: undefined }), replace: true });
+  }, [search.testSettings, bot.id, navigate, openSettings]);
   // From a link that asks camel-builder about it (a hello's DM card): the chat, with the words in its box.
   useEffect(() => {
     if (search.ask === undefined) return;
@@ -336,6 +346,8 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
               <SettingsPanel
                 bot={bot}
                 openConfig={search.open === "config"}
+                // Opened once: the address no longer asks for it, so a return to the tab doesn't open it again.
+                onConfigOpened={() => void navigate({ search: (prev) => ({ ...prev, open: undefined }), replace: true })}
                 onSwitchApp={() => setSwitching(true)}
                 secret={search.secret}
                 secretHosts={search.hosts}
@@ -405,7 +417,7 @@ function HeaderActions({ bot, onPick, leave }: { bot: Bot; onPick: () => void; l
       )}
       {bot.releasedVersion !== null && pending ? (
         <Button variant="green" size="sm" className="px-3.5" disabled={release.pending} onClick={() => release.publish(translateMessage("Publish"))}>
-          <Rocket />
+          {release.pending ? <Loader2 className="animate-spin" /> : <Rocket />}
           <span className="max-sm:hidden"><T source={"Publish changes"} /></span>
           <span className="sm:hidden"><T source={"Publish"} /></span>
           <span className="rounded-full bg-white/20 px-1.5 text-xs tabular-nums" aria-label={translateMessage("{value1} unpublished {value2}", { value1: pending, value2: pending === 1 ? "change" : "changes" })}>{pending}</span>
@@ -442,7 +454,9 @@ function useAddToDiscord(bot: Bot, onPick: () => void, leave: (go: () => void) =
   const offer = useInstallOffer(bot);
   return {
     busy: go.isPending || offer.checking,
-    start: () => (!bot.app || bot.app.oneScreenInstall ? leave(() => offer.open(t("Add to Discord"), (testSettings) => go.mutateAsync(testSettings))) : onPick()),
+    start: () => (!bot.app || bot.app.oneScreenInstall
+      ? leave(() => offer.open({ title: t("Add {name} to Discord?", { name: bot.name }), action: t("Add to Discord"), go: (testSettings) => go.mutateAsync(testSettings) }))
+      : onPick()),
     dialog: offer.dialog,
   };
 }

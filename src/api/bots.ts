@@ -1,6 +1,6 @@
 import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
-import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope, testSettings, type ConfigEdit } from "../app/bot-config.ts";
+import { BotConfig, configGuilds, copyKeys, liveConfigDeclaration, previewConfigScope, testSettings, type ConfigEdit } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { forgetTestServerBot } from "../app/test-server-counts.ts";
@@ -1125,9 +1125,14 @@ export class Bots {
     return { ...await new BotConfig(this.deps.db).read(bot, preview ? previewConfigScope(previewGeneration) : "live", declaration.schema, declaration.version, guild), guilds };
   }
 
-  async testSettings(user: string, bot: string) {
+  async testSettings(user: string, bot: string, forInstall = false) {
     await this.worked(user, bot);
     const live = await liveConfigDeclaration(this.deps.db, bot);
+    // An install can publish the first version with settings. Use the same saved-code offer as the publish screen.
+    if (forInstall && !Object.keys(live.schema).length) {
+      const saved = await this.bundle(bot, await this.sources(bot));
+      return saved.ok ? testSettings(this.deps.db, bot, { ...live, schema: saved.manifest.config ?? {} }) : [];
+    }
     return testSettings(this.deps.db, bot, live);
   }
 
@@ -1194,7 +1199,7 @@ export class Bots {
     });
     // A preview's settings are its test data: only the live ones are a change to the bot.
     if (!preview) {
-      const detail = "keys" in patch ? { fields: patch.keys } : { fields: Object.keys(patch.values), ...(patch.resetAll ? { reset: true } : {}) };
+      const detail = "values" in patch ? { fields: Object.keys(patch.values), ...(patch.resetAll ? { reset: true } : {}) } : { fields: copyKeys(patch) };
       await recordChange(this.deps.db, bot, user, "settings", { ...(guild ? { guild } : {}), ...detail });
     }
     return { ...saved, guilds };
@@ -3255,21 +3260,21 @@ export class Bots {
    * Add the bot to a channel the way "Add to Discord" does: release the draft first when nothing is released yet, or
    * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
    */
-  async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS, options: { auto?: boolean } = {}) {
+  async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS, options: { auto?: boolean; afterRelease?: () => Promise<void> } = {}) {
     // Before its release. bind checks again.
     await assertBotNotBanned(this.deps.db, bot);
     const current = await this.get(user, bot);
     // Every channel by its app's joining (`joined`) isn't a place picked: a channel picked there replaces it.
     const there = current.bindings.find(binding => binding.guildId === guild && ((binding.allChannels && !binding.joined) || binding.channelId === channel));
     // In channels there its owner picked already (or every one): the install changes nothing, never turning them into its own.
-    if (options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto && !binding.joined)) {
-      return current;
-    }
-    if (!there) {
+    const alreadyPicked = options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto && !binding.joined);
+    if (!there && !alreadyPicked) {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
       if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
     }
-    return this.bind(bot, guild, channel, { ...options, by: user });
+    await options.afterRelease?.();
+    if (alreadyPicked) return current;
+    return this.bind(bot, guild, channel, { auto: options.auto, by: user });
   }
 
   /**

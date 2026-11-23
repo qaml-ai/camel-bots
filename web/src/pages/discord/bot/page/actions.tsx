@@ -200,7 +200,9 @@ export { InWindowContext };
  * and fill, and nothing in the window takes a press (Cancel, the cross and Escape included) until the caller closes
  * it. A press that did not work says so in place (`problem`), over the buttons, and the window stays. `off`: the
  * button that acts can't be pressed yet (nothing chosen), and is grey, as a disabled button is. `tone="green"`: the
- * button that acts publishes, green as the app's Publish buttons are.
+ * button that acts publishes, green as the app's Publish buttons are. `wideAction`: its words change as things are
+ * chosen ("Use 1 setting"), so it keeps a width that holds them and Cancel stays put. `from`: where the focus goes
+ * back to, when what asked was disabled as the window opened (it took a moment to know it would ask).
  *
  * Over a row's window (`InWindowContext`) there is one dim behind both: on a computer the window under it is hidden,
  * so this one adds none (index.css); on a phone the window under it fills the screen and this one dims it.
@@ -208,9 +210,9 @@ export { InWindowContext };
  * When it closes, focus goes back to what had it when the window opened (the button that asked), while that is still
  * in the page. The dialog gives focus back to its own trigger, and this window has none.
  */
-export function ConfirmWindow({ title, text, hidden, body, problem, action, cancel, close, tone, busy = false, off = false, first, onConfirm, onCancel }: {
+export function ConfirmWindow({ title, text, hidden, body, problem, action, cancel, close, tone, busy = false, off = false, wideAction = false, from, first, onConfirm, onCancel }: {
   title: ReactNode; text?: string; hidden?: string; body?: ReactNode; problem?: Problem | null; action: string; cancel: string; close: string; tone: "default" | "danger" | "green";
-  busy?: boolean; off?: boolean; first?: () => HTMLElement | null; onConfirm: () => void; onCancel: () => void;
+  busy?: boolean; off?: boolean; wideAction?: boolean; from?: Element | null; first?: () => HTMLElement | null; onConfirm: () => void; onCancel: () => void;
 }) {
   const stacked = useContext(InWindowContext);
   const leave = () => { if (!busy) onCancel(); };
@@ -229,7 +231,7 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
       <AlertDialogPrimitive.Content ref={setBox} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         // Read before the dialog moves focus to Cancel (ours runs first). With fields and a mouse, the first one has it.
         onOpenAutoFocus={event => {
-          opener.current = document.activeElement;
+          opener.current = from ?? document.activeElement;
           const field = fieldFirst() ? first?.() : null;
           if (field) { event.preventDefault(); field.focus(); }
         }}
@@ -254,7 +256,7 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
         <div className="dash-modal-foot">
           <AlertDialogPrimitive.Cancel className="dash-modal-btn dash-focus" aria-disabled={busy || undefined}>{cancel}</AlertDialogPrimitive.Cancel>
           {/* The press is ours alone: the caller closes the window, when the call has ended. */}
-          <AlertDialogPrimitive.Action className={cn("dash-modal-btn dash-focus", tone === "danger" ? "is-danger" : tone === "green" ? "is-green" : "is-action")} disabled={off && !busy} aria-disabled={busy || undefined} aria-busy={busy || undefined}
+          <AlertDialogPrimitive.Action className={cn("dash-modal-btn dash-focus", tone === "danger" ? "is-danger" : tone === "green" ? "is-green" : "is-action", wideAction && "is-wide")} disabled={off && !busy} aria-disabled={busy || undefined} aria-busy={busy || undefined}
             onClick={event => { event.preventDefault(); if (!busy && !off) onConfirm(); }}>
             <Words busy={busy}>{action}</Words>
           </AlertDialogPrimitive.Action>

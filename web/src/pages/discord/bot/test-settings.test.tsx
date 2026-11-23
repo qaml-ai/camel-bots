@@ -9,12 +9,13 @@ vi.mock("@/i18n", async () => {
   const real = await vi.importActual<typeof import("@/i18n")>("@/i18n");
   return { ...real, useI18n: () => ({ locale: "en", t: (message: string, values?: Record<string, string | number>) => real.formatMessage(message, values), number: (value: number) => new Intl.NumberFormat("en").format(value) }) };
 });
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 import { keys } from "@/api/queries";
 import { durationText, valueText } from "./config-pickers";
 import { stillOffered, TestSettingChoices } from "./test-settings";
 
 let api: Api;
+const GREETING = "Welcome to the Tavern, {user}! Grab a seat by the fire, read #rules before you post, then say hi in #introductions and pick your roles in #roles. Have fun!";
 async function loadApi(search = "?mock=first-publish&fast") {
   vi.resetModules();
   const stored = new Map<string, string>();
@@ -103,7 +104,7 @@ test("the mock offers penny's test settings at its first publish, then in Config
   expect(first.testSettings.map(setting => setting.key)).toEqual(["welcome", "rulesEvery", "cooldown"]);
   expect(first.testSettings.map(setting => setting.live)).toEqual(["Hello!", 86_400_000, 30]);
   expect(await api.testSettings("bot_penny")).toEqual([]);
-  await expect(api.copyTestSettings("bot_penny", ["welcome"])).rejects.toMatchObject({ status: 409, code: "not_published" });
+  await expect(api.copyTestSettings("bot_penny", [{ key: "welcome", value: GREETING }])).rejects.toMatchObject({ status: 409, code: "not_published" });
   // Another bot, already live, has none to offer at a publish.
   expect((await api.changes("bot_mochi")).testSettings).toEqual([]);
 
@@ -117,14 +118,17 @@ test("the mock offers penny's test settings at its first publish, then in Config
   const test = await api.botConfig("bot_penny", true);
   await api.setBotConfig("bot_penny", { values: { tone: "friendly" }, revision: test.revision, schemaVersion: test.schemaVersion }, true);
   expect((await api.testSettings("bot_penny")).map(setting => setting.key)).toEqual(["welcome", "rulesEvery", "cooldown"]);
-  // Copying the greeting changes it and nothing else.
-  const after: BotConfigView = await api.copyTestSettings("bot_penny", ["welcome"]);
+  // A value other than the one offered (changed since it was seen) is refused, and nothing is copied.
+  await expect(api.copyTestSettings("bot_penny", [{ key: "welcome", value: "An older greeting" }])).rejects.toMatchObject({ status: 409, code: "config_conflict" });
+  expect((await api.botConfig("bot_penny")).values.welcome).toBe("Hello!");
+  // Copying the greeting as it was seen changes it and nothing else.
+  const after: BotConfigView = await api.copyTestSettings("bot_penny", [{ key: "welcome", value: GREETING }]);
   expect(after.guild).toBeNull();
-  expect(after.values).toMatchObject({ welcome: "Welcome to the Tavern, {user}! Grab a seat by the fire, read #rules before you post, then say hi in #introductions and pick your roles in #roles. Have fun!", rulesEvery: 86_400_000, cooldown: 30 });
+  expect(after.values).toMatchObject({ welcome: GREETING, rulesEvery: 86_400_000, cooldown: 30 });
   expect(Object.keys(after.overrides)).toEqual(["welcome"]);
   expect((await api.testSettings("bot_penny")).map(setting => setting.key)).toEqual(["rulesEvery", "cooldown"]);
   // A key no longer offered (copied already) is refused, and nothing is copied.
-  await expect(api.copyTestSettings("bot_penny", ["welcome", "cooldown"])).rejects.toMatchObject({ status: 409, code: "config_conflict" });
+  await expect(api.copyTestSettings("bot_penny", [{ key: "welcome", value: GREETING }, { key: "cooldown", value: 0 }])).rejects.toMatchObject({ status: 409, code: "config_conflict" });
   expect((await api.botConfig("bot_penny")).values.cooldown).toBe(30);
   // Its test data reset, its test settings go with it.
   await api.resetPreview("bot_penny");
@@ -161,32 +165,33 @@ test("every web publish of the saved code goes through one release-then-copy: th
   // This test's own modules (loadApi reset them): the page's api, stubbed, and the toasts it says.
   const { api: stub } = await import("@/api");
   const { toast } = await import("sonner");
-  const { releaseAndCopy } = await import("./test-settings");
+  const { releaseAndCopy, copiedWords } = await import("./test-settings");
   const calls: string[] = [];
   const version = { version: 2 } as Awaited<ReturnType<Api["release"]>>;
   Object.assign(stub, {
     release: async (id: string, at?: number) => { calls.push(`release ${id} ${at ?? "draft"}`); return version; },
-    copyTestSettings: async (id: string, copy: string[]) => { calls.push(`copy ${id} ${copy.join(",")}`); return {}; },
+    copyTestSettings: async (id: string, copy: Array<{ key: string; value: unknown }>) => { calls.push(`copy ${id} ${copy.map(({ key, value }) => `${key}=${String(value)}`).join(",")}`); return {}; },
   });
-  // Nothing chosen: a plain release, and nothing said about test settings.
-  expect(await releaseAndCopy({ id: "bot_penny" }, [])).toBe(version);
+  // Nothing chosen: a plain release, and nothing said.
+  expect(await releaseAndCopy({ id: "bot_penny" }, [])).toEqual({ released: version, copied: 0, refused: false });
   expect(calls).toEqual(["release bot_penny draft"]);
+  // Chosen: released first, then copied with the values seen. It says nothing itself: one toast a press, the caller's
+  // (its own publish toast's line, `copiedWords`).
+  expect(await releaseAndCopy({ id: "bot_penny" }, [{ key: "welcome", value: "Hi" }, { key: "cooldown", value: 0 }])).toEqual({ released: version, copied: 2, refused: false });
+  expect(calls.slice(1)).toEqual(["release bot_penny draft", "copy bot_penny welcome=Hi,cooldown=0"]);
   expect(toast.success).not.toHaveBeenCalled();
-  // Chosen: released first, then copied, and the toast counts them.
-  await releaseAndCopy({ id: "bot_penny" }, ["welcome", "cooldown"]);
-  expect(calls.slice(1)).toEqual(["release bot_penny draft", "copy bot_penny welcome,cooldown"]);
-  expect(toast.success).toHaveBeenLastCalledWith("2 test settings are live too.", { id: "test-settings-bot_penny" });
-  await releaseAndCopy({ id: "bot_penny" }, ["welcome"]);
-  expect(toast.success).toHaveBeenLastCalledWith("1 test setting is live too.", { id: "test-settings-bot_penny" });
-  // The copy refused: still published, and the toast stays a while, with Open Settings (its Configuration window).
+  expect(copiedWords(2)).toBe("2 test settings are live too.");
+  expect(copiedWords(1)).toBe("1 test setting is live too.");
+  // The copy refused: still published, and its warning is the one toast (20 seconds, with Open Settings).
   Object.assign(stub, { copyTestSettings: async () => { throw new Error("config_conflict"); } });
   const openSettings = vi.fn();
-  expect(await releaseAndCopy({ id: "bot_penny" }, ["welcome"], { openSettings })).toBe(version);
-  expect(toast.error).toHaveBeenLastCalledWith("Published, but your test settings weren't copied.", { id: "test-settings-bot_penny", duration: 20_000, action: { label: "Open Settings", onClick: openSettings } });
+  expect(await releaseAndCopy({ id: "bot_penny" }, [{ key: "welcome", value: "Hi" }], { openSettings })).toEqual({ released: version, copied: 0, refused: true });
+  expect(toast.warning).toHaveBeenLastCalledWith("Published, but your test settings didn't go live.", { id: "test-settings-bot_penny", duration: 20_000, action: { label: "Open Settings", onClick: openSettings } });
+  expect(toast.success).not.toHaveBeenCalled();
   // The release refused: nothing is copied, and its own error goes to whoever asked.
   calls.length = 0;
   Object.assign(stub, { release: async () => { throw new Error("draft_invalid"); } });
-  await expect(releaseAndCopy({ id: "bot_penny" }, ["welcome"])).rejects.toThrow("draft_invalid");
+  await expect(releaseAndCopy({ id: "bot_penny" }, [{ key: "welcome", value: "Hi" }])).rejects.toThrow("draft_invalid");
   expect(calls).toEqual([]);
 });
 
@@ -205,10 +210,32 @@ test("a card shows the first 4 settings, then Show N more; a window shows them a
 
 test("the offer's words: a label over the boxes, not a second question over the card's buttons, naming the bot", async () => {
   const { TestSettingsOffer } = await import("./test-settings");
-  const offer = html(createElement(TestSettingsOffer, { name: "penny", settings: [welcome], value: [], onChange: () => {}, size: "card" }));
-  expect(offer).toMatch(/<p id="[^"]+-title" class="font-semibold text-dc-strong text-sm">Your test settings<\/p>/);
+  const offer = html(createElement(TestSettingsOffer, { bot: { id: "bot_penny", name: "penny" }, settings: [welcome], size: "card" }));
+  expect(offer).toMatch(/<p id="[^"]+-title" class="text-sm font-semibold text-dc-strong">Your test settings<\/p>/);
   expect(offer).toContain("You changed these while testing. Choose any to keep when @penny goes live. The rest start at their defaults.");
   expect(offer).not.toContain("?</p>");
   // A text value: up to 2 lines (3 on a touch screen), cut with "…".
   expect(offer).toContain("line-clamp-2 pointer-coarse:line-clamp-3");
+});
+
+test("in a window, the offer is its check boxes alone (the line is the window's text), named, and at most `max` ticked", async () => {
+  const { TestSettingsOffer } = await import("./test-settings");
+  const window = html(createElement(TestSettingsOffer, { bot: { id: "bot_penny", name: "penny" }, settings: [welcome, every, cooldown], size: "window" }));
+  expect(window).toContain('aria-label="Your test settings"');
+  expect(window).not.toContain("You changed these while testing");
+  expect(window).not.toContain(">Your test settings</p>");
+  // An install link's 20: once that many are ticked the others are off, and over the boxes it says so when more are offered.
+  const many = Array.from({ length: 3 }, (_, at): TestSetting => ({ key: `n${at}`, field: { type: "number", label: `Setting ${at + 1}`, default: 0 }, value: at + 1, live: 0 }));
+  const capped = html(createElement(TestSettingChoices, { settings: many, value: ["n0", "n1"], onChange: () => {}, replaces: "default", variant: "boxed", max: 2 }));
+  expect(capped).toContain(">Up to 2.</p>");
+  expect(capped.match(/disabled=""/g)).toHaveLength(1);
+});
+
+test("each row's description: its value, then what it replaces, the second a line of its own under Show all", () => {
+  const row = html(createElement(TestSettingChoices, { settings: [every], value: [], onChange: () => {}, replaces: "default" }));
+  const described = /aria-describedby="([^"]+)"/.exec(row)![1]!.split(" ");
+  expect(described).toHaveLength(2);
+  expect(described[0]).toMatch(/-note$/);
+  expect(row).toContain(`id="${described[1]}" aria-hidden="true"`);
+  expect(row).toMatch(/>1 minute<.*Default: 1 day/);
 });

@@ -11,6 +11,8 @@ export interface InstallPage {
   ok: boolean;
   title: string;
   detail: string;
+  /** Outcome of the owner's selected test settings on a successful install. */
+  testSettings?: number | "failed";
   /** The server it was added to: shown with its picture, so a server with a near-identical name can be told apart. */
   guild?: { id: string; name: string | null; iconUrl: string | null };
   /** What to do next, in order (a voice bot's: join a call, unmute, its join command, its name). */
@@ -73,12 +75,15 @@ export function installPage(page: InstallPage, status = 200): Response {
     ? `<div class="guild">${page.guild.iconUrl ? `<img src="${escape(page.guild.iconUrl)}" alt="">` : `<span class="initials" aria-hidden="true">${escape(initials(page.guild.name))}</span>`}<span><b>${escape(page.guild.name)}</b><small>Server</small></span></div>`
     : "";
   const steps = page.steps?.length ? `<h2>What next</h2><ol>${page.steps.map(step => `<li>${escape(step)}</li>`).join("")}</ol>` : "";
+  const copied = page.testSettings === "failed" ? "Your test settings didn't go live. Copy them in camel bots, under Settings."
+    : page.testSettings === 1 ? "Your test setting is live too."
+    : page.testSettings ? `Your ${page.testSettings} test settings are live too.` : "";
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(page.tab ?? (page.ok ? "Added to Discord" : "Not added to Discord"))} · camel bots</title>
 <style>
 ${PAGE_STYLE}</style></head>
-<body><main><h1>${page.ok ? "✅ " : ""}${escape(page.title)}</h1>${guild}<p>${escape(page.detail)}</p>${page.notice ? `<div class="notice" role="alert">${escape(page.notice)}</div>` : ""}${steps}${form}${links}</main></body></html>`;
+<body><main><h1>${page.ok ? "✅ " : ""}${escape(page.title)}</h1>${guild}<p>${escape(page.detail)}</p>${copied ? `<p>${escape(copied)}</p>` : ""}${page.notice ? `<div class="notice" role="alert">${escape(page.notice)}</div>` : ""}${steps}${form}${links}</main></body></html>`;
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 

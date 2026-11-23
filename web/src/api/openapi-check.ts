@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+import type { BotConfigView, ConfigPatch, TestSetting } from "@shared/bot-config";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type { botPageSummarySchema, botPageViewSchema, PageCallRequest, PageDataRequest, pageDataResultSchema, pagePictureListSchema, pagePictureSchema } from "./pages";
@@ -75,7 +75,7 @@ export type Contract = [
   // The test settings a first publish offers (in the changes), and Configuration's offer and copy after it.
   Check<Fits<S["BotChanges"], z.input<typeof botChangesSchema>>>,
   Check<Fits<S["TestSettings"], z.input<typeof testSettingsSchema>>>,
-  Check<Fits<{ keys: string[] }, S["CopyTestSettings"]>>,
+  Check<Fits<{ settings: Array<Pick<TestSetting, "key" | "value">> }, S["CopyTestSettings"]>>,
   Check<Fits<S["ServerBots"], z.input<typeof serverBotsSchema>>>,
   Check<Fits<S["PageSummary"], z.input<typeof botPageSummarySchema>>>,
   // Kit 5's pictures: the page view's switch and host, a fetch's picture links, an upload's and a list's answers.

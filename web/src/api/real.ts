@@ -386,7 +386,7 @@ export const realApi: Api = {
   },
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   testSettings: async (id) => (await json(testSettingsSchema, "GET", `/api/bots/${enc(id)}/config/test-settings`)).settings,
-  copyTestSettings: (id, keys) => json(botConfigSchema, "POST", `/api/bots/${enc(id)}/config/test-settings`, { keys }),
+  copyTestSettings: (id, settings) => json(botConfigSchema, "POST", `/api/bots/${enc(id)}/config/test-settings`, { settings }),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),
   async removeBotSecret(id, name) {

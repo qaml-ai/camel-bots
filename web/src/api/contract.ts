@@ -244,10 +244,11 @@ export interface Api {
    */
   testSettings(id: string): Promise<TestSetting[]>;
   /**
-   * Copies those test settings to the live bot, bot-wide: the live bot-wide settings after. 409 config_conflict when a
-   * key is no longer offered (read the offer again); 409 not_published before its first publish.
+   * Copies those test settings to the live bot, bot-wide, with the values the person saw (the offer's `value`): the live
+   * bot-wide settings after. 409 config_conflict, nothing copied, when one is no longer offered or its test value has
+   * changed since (read the offer again); 409 not_published before its first publish.
    */
-  copyTestSettings(id: string, keys: string[]): Promise<BotConfigView>;
+  copyTestSettings(id: string, settings: Array<Pick<TestSetting, "key" | "value">>): Promise<BotConfigView>;
   /**
    * The bots in a server whose settings for it the person may change: all of them when they manage it (owner,
    * Administrator or Manage Server), else their own (403 not_a_manager when none; 503 when Discord can't say).

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowLeft, Lock, Rocket } from "lucide-react";
+import { ArrowLeft, LoaderCircle, Lock, Rocket } from "lucide-react";
 import { api, ApiError, type Bot, type Me } from "@/api";
 import { keys, useBot } from "@/api/queries";
 import type { PageAs, PageScope } from "@/api/pages";
@@ -165,7 +165,7 @@ function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageA
     <div className="flex items-center justify-end gap-2 max-sm:ml-auto max-sm:gap-1">
       <ViewAs value={as} onChange={onAs} me={me} />
       {publishes ? <Button type="button" variant="green" size="sm" className="px-3.5 max-sm:h-10 max-sm:has-[>svg]:px-2" disabled={release.pending} onClick={() => release.publish(next ? t("Publish v{version}", { version: next }) : t("Publish"))}>
-        <Rocket aria-hidden />{next ? t("Publish v{version}", { version: next }) : t("Publish")}
+        {release.pending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}{next ? t("Publish v{version}", { version: next }) : t("Publish")}
       </Button> : null}
       {release.dialog}
     </div>

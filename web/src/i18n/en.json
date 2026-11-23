@@ -3944,12 +3944,16 @@
   "Publish @{name}?": "Publish @{name}?",
   "Your test settings": "Your test settings",
   "You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.": "You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.",
-  "Published, but your test settings weren't copied.": "Published, but your test settings weren't copied.",
   "1 test setting isn't live.": "1 test setting isn't live.",
   "{count} test settings aren't live.": "{count} test settings aren't live.",
   "Use 1 setting": "Use 1 setting",
   "Use {count} settings": "Use {count} settings",
   "Show all": "Show all",
   "Show less": "Show less",
-  "Show 1 more": "Show 1 more"
+  "Show 1 more": "Show 1 more",
+  "Add {name} to Discord?": "Add {name} to Discord?",
+  "Add {name} to all channels?": "Add {name} to all channels?",
+  "Add {name} to #{channel}?": "Add {name} to #{channel}?",
+  "Add {name}?": "Add {name}?",
+  "Published, but your test settings didn't go live.": "Published, but your test settings didn't go live."
 }

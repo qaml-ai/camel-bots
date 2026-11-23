@@ -158,12 +158,14 @@ test("publishing waits for the person's click on a card, in plain words", async 
 
   // A new message instead: the card closes, saying why.
   // (The bar above the message box has its own Publish while mochi's saved code isn't live.)
-  const log = page.getByRole("log", { name: "Messages with camel-builder" });
+  // (penny's own Publish card, never published, says just "Publish" too: this is camel-builder's card.)
   await ask(page, "@mochi publish");
-  await expect(log.getByRole("button", { name: "Publish", exact: true })).toBeVisible();
+  const turns = page.getByRole("article", { name: "camel-builder" });
+  const asking = turns.nth((await turns.count()) - 1);
+  await expect(asking.getByRole("button", { name: "Publish", exact: true })).toBeVisible();
   await ask(page, "@penny add the rules");
   await expect(page.getByText("Not answered: you sent a new message")).toBeVisible();
-  await expect(log.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+  await expect(asking.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
 });
 
 test("a yes typed while a card waits answers that card; another action's words go to camel-builder instead", async ({ page }) => {

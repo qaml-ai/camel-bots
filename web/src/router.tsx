@@ -205,6 +205,11 @@ const botSearch = z.object({
   ask: z.string().max(300).optional().catch(undefined),
   /** With `tab=settings`, `config`: its Configuration window open (a refused copy of test settings' Open Settings). */
   open: z.enum(["config"]).optional().catch(undefined),
+  /**
+   * Back from Discord's screen, which published it and copied the test settings its link carried (a bot that needs no
+   * channel, `added=1`): how many went live, or `failed`. Said once in a toast, then taken out of the address.
+   */
+  testSettings: z.string().max(10).optional().catch(undefined),
 });
 export const botRoute = createRoute({
   getParentRoute: () => root,

@@ -77,8 +77,9 @@ export function MockDiscordInstall({ botId, guildId, testSettings }: { botId: st
               if ((await mockApi.nextSteps(botId)).needsChannel) return back({ installed: "1", guildId: chosen });
               try {
                 // Opened in a tab of its own (from a card in the chat), its mock is that tab's: the bind tells the chat's tab.
-                await mockAdd(botId, chosen, ALL_CHANNELS, { auto: true, testSettings });
-                back({ added: "1", guildId: chosen, allChannels: "1" });
+                // How the test settings its link carried went: on the way back, as the server's redirect says it.
+                const copied = await mockAdd(botId, chosen, ALL_CHANNELS, { auto: true, testSettings });
+                back({ added: "1", guildId: chosen, allChannels: "1", ...copied });
               } catch (error) {
                 back({ installed: "1", guildId: chosen, installError: (error as Error).message });
               }

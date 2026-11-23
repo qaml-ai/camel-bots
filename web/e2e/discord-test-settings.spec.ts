@@ -46,11 +46,11 @@ test("the first publish offers the test settings, none chosen; the greeting chos
   // Not its tone (left as it was), nor its welcome channel (a channel is chosen per server).
   await expect(offer.getByRole("checkbox", { name: "Tone" })).toHaveCount(0);
 
-  // The greeting, cut at 2 lines, shows whole in a tip on hover, and with Show all, by any hand: its own press, which
-  // ticks nothing.
+  // Never published: no version number in its title or its button.
+  await expect(card(page).getByText("Publish @penny?", { exact: true })).toBeVisible();
+  // The greeting, cut at 2 lines, shows whole with Show all right under it, by any hand: its own press, which ticks
+  // nothing.
   const greeting = offer.getByText(/^Welcome to the Tavern/);
-  await greeting.hover();
-  await expect(page.locator("[data-slot=tooltip-content]")).toHaveText(GREETING);
   const showAll = offer.getByRole("button", { name: "Show all" });
   await expect(showAll).toHaveAttribute("aria-expanded", "false");
   const clamped = await greeting.evaluate(element => element.scrollHeight > element.clientHeight);
@@ -67,8 +67,9 @@ test("the first publish offers the test settings, none chosen; the greeting chos
 
   await offer.getByText("Welcome message", { exact: true }).click();
   await expect(offer.getByRole("checkbox", { name: "Welcome message" })).toBeChecked();
-  await card(page).getByRole("button", { name: /^Publish v\d+$/ }).click();
-  await expect(page.getByText("1 test setting is live too.")).toBeVisible();
+  await card(page).getByRole("button", { name: "Publish", exact: true }).click();
+  // The card's one toast: it has no publish toast of its own.
+  await expect(page.locator("[data-sonner-toast]")).toHaveText(["1 test setting is live too."]);
   await expect(page.getByRole("region", { name: "Add @penny to Discord" })).toBeVisible();
   // The live greeting is the test one; nothing else changed.
   expect(await live(page)).toMatchObject({ welcome: GREETING, rulesEvery: 86_400_000, cooldown: 30, tone: "friendly" });
@@ -112,28 +113,72 @@ test("the first publish offers the test settings, none chosen; the greeting chos
   expect(await live(page)).toMatchObject({ welcome: GREETING, rulesEvery: 60_000, cooldown: 0, tone: "friendly" });
 });
 
-test("the bar's Publish asks first: Cancel publishes nothing, and Publish with one checked copies only that one", async ({ page }) => {
+test("the bar's Publish asks first, with the card's ticks: Cancel publishes nothing, focus back on Publish; one toast says both", async ({ page }) => {
   await openChat(page);
+  // Ticked on the card: still ticked in the window the bar opens.
+  await card(page).getByRole("group", { name: "Your test settings" }).getByText("Welcome message", { exact: true }).click();
   const bar = page.getByRole("status", { name: "@penny in Discord" });
-  await bar.getByRole("button", { name: "Publish", exact: true }).click();
+  const publish = bar.getByRole("button", { name: "Publish", exact: true });
+  await publish.focus();
+  await page.keyboard.press("Enter");
   const ask = page.getByRole("alertdialog", { name: "Publish @penny?" });
+  // Its line is the window's own text, under its title; the boxes are named.
+  await expect(ask).toHaveAccessibleDescription(NOTE);
   const offer = ask.getByRole("group", { name: "Your test settings" });
-  await expect(offer).toHaveAccessibleDescription(NOTE);
   await expect(offer.getByRole("checkbox")).toHaveCount(3);
-  for (const box of await offer.getByRole("checkbox").all()) await expect(box).not.toBeChecked();
+  await expect(offer.getByRole("checkbox", { name: "Welcome message" })).toBeChecked();
+  await expect(offer.getByRole("checkbox", { name: "Cooldown (seconds)" })).not.toBeChecked();
   await expect(offer.getByRole("checkbox", { name: "Rules reminder every" })).toHaveAccessibleDescription("1 minute Default: 1 day");
-  // Cancel: nothing is published.
-  await ask.getByRole("button", { name: "Cancel" }).click();
+  // Cancel (Escape): nothing is published, and the focus is back on the bar's Publish.
+  await page.keyboard.press("Escape");
   await expect(ask).toHaveCount(0);
+  await expect(publish).toBeFocused();
   expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.bot("bot_penny")).releasedVersion)).toBeNull();
   await expect(card(page)).toBeVisible();
 
-  await bar.getByRole("button", { name: "Publish", exact: true }).click();
+  await publish.click();
+  await offer.getByRole("checkbox", { name: "Welcome message" }).uncheck();
   await offer.getByRole("checkbox", { name: "Cooldown (seconds)" }).check();
   await ask.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(ask).toHaveCount(0);
-  await expect(page.getByText("1 test setting is live too.")).toBeVisible();
+  // One toast a press: the publish's, with the copy under it.
+  const toasts = page.locator("[data-sonner-toast]");
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts).toContainText(/@penny version \d+ is live/);
+  await expect(toasts).toContainText("1 test setting is live too.");
   expect(await live(page)).toMatchObject({ welcome: "Hello!", rulesEvery: 86_400_000, cooldown: 0 });
+});
+
+test("a publish never waits long on what it would offer: the bar's Publish goes on with none when the changes are slow", async ({ page }) => {
+  await page.addInitScript(() => {
+    let held: { changes: (id: string) => Promise<unknown> } | undefined;
+    Object.defineProperty(window, "api", { configurable: true, get: () => held, set: (api) => {
+      api.changes = () => new Promise(() => {});
+      held = api;
+    } });
+  });
+  await page.goto("/?mock=first-publish&fast");
+  const bar = page.getByRole("status", { name: "@penny in Discord" });
+  const started = Date.now();
+  await bar.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(page.locator("[data-sonner-toast]")).toContainText(/@penny version \d+ is live/, { timeout: 8_000 });
+  expect(Date.now() - started).toBeLessThan(7_000);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  expect(await live(page)).toMatchObject({ welcome: "Hello!", cooldown: 30 });
+});
+
+test("the bot page's Publish changes on a bot whose live version has no settings yet: asked first, one toast", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=first-settings&fast");
+  await page.getByRole("banner").getByRole("button", { name: /^Publish changes/ }).click();
+  const ask = page.getByRole("alertdialog", { name: "Publish @penny?" });
+  await ask.getByRole("checkbox", { name: "Rules reminder every" }).check();
+  await ask.getByRole("button", { name: "Publish", exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  const toasts = page.locator("[data-sonner-toast]");
+  await expect(toasts).toHaveCount(1);
+  await expect(toasts).toContainText("penny is published. It answers once it's in a channel.");
+  await expect(toasts).toContainText("1 test setting is live too.");
+  expect(await live(page)).toMatchObject({ welcome: "Hello!", rulesEvery: 60_000, cooldown: 30 });
 });
 
 test("Add to Discord's release asks first, its button in the add button's words; the bot is added with the one chosen", async ({ page }) => {
@@ -145,7 +190,8 @@ test("Add to Discord's release asks first, its button in the add button's words;
   await page.getByRole("option", { name: /Cozy Corner/ }).click();
   await expect(add.getByRole("combobox", { name: "Channel" })).toContainText("general");
   await add.getByRole("button", { name: "Add penny to #general" }).click();
-  const ask = page.getByRole("alertdialog", { name: "Publish @penny?" });
+  // The window asks what its button says.
+  const ask = page.getByRole("alertdialog", { name: "Add penny to #general?" });
   await expect(ask.getByRole("checkbox")).toHaveCount(3);
   await ask.getByRole("checkbox", { name: "Welcome message" }).check();
   await ask.getByRole("button", { name: "Add penny to #general" }).click();
@@ -157,7 +203,7 @@ test("Add to Discord's release asks first, its button in the add button's words;
 
 test("publishing without choosing starts the live bot at its defaults, as before", async ({ page }) => {
   await openChat(page);
-  await card(page).getByRole("button", { name: /^Publish v\d+$/ }).click();
+  await card(page).getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByRole("region", { name: "Add @penny to Discord" })).toBeVisible();
   expect(await live(page)).toMatchObject({ welcome: "Hello!", rulesEvery: 86_400_000, cooldown: 30 });
   await expect(page.getByText(/test settings? (is|are) live/)).toHaveCount(0);
@@ -167,7 +213,7 @@ test("publishing without choosing starts the live bot at its defaults, as before
 
 test("Review with unsaved changes shakes the bar; an offer changed meanwhile is read again and said", async ({ page }) => {
   await openChat(page);
-  await card(page).getByRole("button", { name: /^Publish v\d+$/ }).click();
+  await card(page).getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByRole("region", { name: "Add @penny to Discord" })).toBeVisible();
   const config = await openConfig(page);
   const bar = config.locator(".dash-save-box");
@@ -234,12 +280,16 @@ test("the card's Publish waits until it's known what it publishes; Not now doesn
     } });
   });
   await page.goto("/?mock=first-publish&fast");
-  const publish = card(page).getByRole("button", { name: /^Publish/ });
-  await expect(publish).toBeDisabled();
-  await expect(card(page).getByRole("button", { name: "Not now" })).toBeEnabled();
+  // Publish keeps its fill, busy (its dots), and takes no press; Not now is as ever.
+  const publish = card(page).getByRole("button", { name: "Publish", exact: true });
+  await expect(publish).toHaveAttribute("aria-busy", "true");
+  // (Forced: Playwright would wait for it to take presses again.)
+  await publish.click({ force: true });
+  await expect(card(page).getByRole("button", { name: "Not now" })).not.toHaveAttribute("aria-disabled", "true");
+  expect(await page.evaluate(async () => (await (window as unknown as MockWindow).api.bot("bot_penny")).releasedVersion)).toBeNull();
   // In: the offer, and then Publish.
   await expect(card(page).getByRole("group", { name: "Your test settings" })).toBeVisible();
-  await expect(publish).toBeEnabled();
+  await expect(publish).not.toHaveAttribute("aria-busy", "true");
 });
 
 test("a copy refused after publishing says so for a while, and Open Settings opens Configuration on what's left", async ({ page }) => {
@@ -249,14 +299,23 @@ test("a copy refused after publishing says so for a while, and Open Settings ope
     api.copyTestSettings = async () => { throw new Error("Test settings changed. Reload and try again."); };
   });
   await card(page).getByRole("group", { name: "Your test settings" }).getByText("Welcome message", { exact: true }).click();
-  await card(page).getByRole("button", { name: /^Publish v\d+$/ }).click();
-  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Published, but your test settings weren't copied." });
+  await card(page).getByRole("button", { name: "Publish", exact: true }).click();
+  // Only the refused toast: it says it was published.
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Published, but your test settings didn't go live." });
   await expect(toast).toBeVisible();
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(1);
+  await expect(toast).toHaveAttribute("data-type", "warning");
   await expect(page.getByRole("region", { name: "Add @penny to Discord" })).toBeVisible();
   await toast.getByRole("button", { name: "Open Settings" }).click();
   await expect(page).toHaveURL(/\/bots\/bot_penny\?.*tab=settings/);
   const config = page.getByRole("dialog", { name: "Configuration", exact: true });
   await expect(config.getByText("3 test settings aren't live.", { exact: true })).toBeVisible();
+  // Opened once: the address no longer asks for it, so coming back to the tab doesn't open it again.
+  await expect(page).not.toHaveURL(/open=config/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Channels" }).click();
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  await expect(config).toHaveCount(0);
 });
 
 test("a long offer shows its first 4, then Show N more, which shows the rest and goes on from the first of them", async ({ page }) => {
@@ -287,19 +346,19 @@ test("a long offer shows its first 4, then Show N more, which shows the rest and
 test("Add to Discord for a voice bot (no channel to pick): asked before Discord's screen, the link carries the choice, the install copies it", async ({ page }) => {
   await page.goto("/bots/bot_penny?mock=first-publish-voice&fast");
   await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
-  const ask = page.getByRole("alertdialog", { name: "Publish @penny?" });
-  await expect(ask.getByRole("group", { name: "Your test settings" })).toHaveAccessibleDescription(NOTE);
+  const ask = page.getByRole("alertdialog", { name: "Add penny to Discord?" });
+  await expect(ask).toHaveAccessibleDescription(NOTE);
   await ask.getByRole("checkbox", { name: "Cooldown (seconds)" }).check();
   await ask.getByRole("button", { name: "Add to Discord" }).click();
   await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_penny&testSettings=cooldown$/);
   await page.getByRole("combobox", { name: "Server" }).click();
   await page.getByRole("listbox").getByRole("option", { name: "Dice Goblins", exact: true }).click();
   await page.getByRole("button", { name: "Authorize" }).click();
-  await expect(page).toHaveURL(/\/bots\/bot_penny\?.*added=1/);
   await expect(page.getByRole("dialog").getByRole("heading", { name: /penny is live/ })).toBeVisible();
   expect(await live(page)).toMatchObject({ welcome: "Hello!", rulesEvery: 86_400_000, cooldown: 0 });
-  // The copy was the server's, after Discord's screen: no toast here.
-  await expect(page.getByText(/test settings? (is|are) live too/)).toHaveCount(0);
+  // The server's copy, said on the way back once, then out of the address.
+  await expect(page.locator("[data-sonner-toast]")).toHaveText(["1 test setting is live too."]);
+  await expect(page).not.toHaveURL(/testSettings=/);
 });
 
 test("Add to Discord for a bot that picks its channel: nothing asked before Discord's screen, asked once at the channel's confirm", async ({ page }) => {
@@ -312,10 +371,36 @@ test("Add to Discord for a bot that picks its channel: nothing asked before Disc
   const pick = page.getByRole("dialog", { name: "Where should penny work?" });
   await pick.getByRole("button", { name: "Add penny to #tavern" }).click();
   // Still unpublished on the way back: the confirm is where it's published, and where it asks.
-  const ask = page.getByRole("alertdialog", { name: "Publish @penny?" });
+  const ask = page.getByRole("alertdialog", { name: "Add penny to #tavern?" });
   await ask.getByRole("checkbox", { name: "Welcome message" }).check();
   await ask.getByRole("button", { name: "Add penny to #tavern" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: /penny is live in #tavern/ })).toBeVisible();
   await expect(page.getByText("1 test setting is live too.")).toBeVisible();
   expect(await live(page)).toMatchObject({ welcome: GREETING, rulesEvery: 86_400_000, cooldown: 30 });
+});
+
+test("Add to Discord for a voice bot whose copy is refused on the way: the bot is added, and the refused toast says so once", async ({ page }) => {
+  await page.goto("/bots/bot_penny?mock=first-publish-voice&fast");
+  await page.getByRole("banner").getByRole("button", { name: "Add to Discord" }).click();
+  const ask = page.getByRole("alertdialog", { name: "Add penny to Discord?" });
+  await ask.getByRole("checkbox", { name: "Cooldown (seconds)" }).check();
+  await ask.getByRole("button", { name: "Add to Discord" }).click();
+  await expect(page).toHaveURL(/\/mock-discord\/install\?bot=bot_penny&testSettings=cooldown$/);
+  // Meanwhile its test cooldown is set back, so it isn't offered any more when the install publishes it. (The pretend
+  // Discord page's mock, once it's there.)
+  await page.getByRole("button", { name: "Authorize" }).waitFor();
+  await page.waitForFunction(() => !!(window as unknown as Partial<MockWindow>).api);
+  await page.evaluate(async () => {
+    const { api } = window as unknown as MockWindow;
+    const test = await api.botConfig("bot_penny", true);
+    await api.setBotConfig("bot_penny", { values: { cooldown: 30 }, revision: test.revision, schemaVersion: test.schemaVersion }, true);
+  });
+  await page.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("listbox").getByRole("option", { name: "Dice Goblins", exact: true }).click();
+  await page.getByRole("button", { name: "Authorize" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /penny is live/ })).toBeVisible();
+  const toast = page.locator("[data-sonner-toast]");
+  await expect(toast).toHaveText([/Published, but your test settings didn't go live\./]);
+  await expect(toast.getByRole("button", { name: "Open Settings" })).toBeVisible();
+  await expect(page).not.toHaveURL(/testSettings=/);
 });

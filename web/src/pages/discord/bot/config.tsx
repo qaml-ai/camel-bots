@@ -36,7 +36,7 @@ const linkButton = "inline-flex min-h-6 items-center justify-self-start rounded-
  * the preview's, never copied to the live bot when it is published). The row says so and opens the window, which reads
  * (and builds) the draft only then: a draft that doesn't build says so in the window, never on the tab.
  */
-export function ConfigRow({ bot, startOpen = false }: { bot: Bot; startOpen?: boolean }) {
+export function ConfigRow({ bot, startOpen = false, onStarted }: { bot: Bot; startOpen?: boolean; onStarted?: () => void }) {
   const { t, number } = useI18n();
   const unpublished = bot.releasedVersion === null;
   const [open, setOpen] = useState(false);
@@ -45,15 +45,17 @@ export function ConfigRow({ bot, startOpen = false }: { bot: Bot; startOpen?: bo
   const view = hasSettings(live.data) ? live.data : undefined;
   // Nothing live, but a draft that may have settings to test with.
   const testing = unpublished || (!view && !!live.data && bot.draftChanged);
-  // `startOpen` (the page's `open=config`, a refused copy's Open Settings): the window opens once the row can open it.
+  // `startOpen` (the page's `open=config`, a refused copy's Open Settings): the window opens once the row can open it,
+  // and `onStarted` takes the ask out of the address, so a return to the tab doesn't open it again.
   const started = useRef(false);
   useEffect(() => {
     if (!startOpen) started.current = false;
     else if (!started.current && (view || testing)) {
       started.current = true;
       setOpen(true);
+      onStarted?.();
     }
-  }, [startOpen, view, testing]);
+  }, [startOpen, view, testing, onStarted]);
   const count = view ? Object.keys(view.schema).length : 0;
   const changed = view ? Object.keys(view.overrides).length : 0;
   return <>
@@ -243,8 +245,9 @@ function TestSettingsReview({ bot, settings, onClose, onCopied }: { bot: string;
   const chosen = stillOffered(ticked, settings);
   const titleId = useId();
   const copy = useMutation({
-    mutationFn: (picked: string[]) => api.copyTestSettings(bot, picked),
-    onSuccess: (fresh, picked) => {
+    mutationFn: (picked: TestSetting[]) => api.copyTestSettings(bot, picked.map(({ key, value }) => ({ key, value }))),
+    onSuccess: (fresh, settled) => {
+      const picked = settled.map(setting => setting.key);
       client.setQueryData(keys.config(bot, false), fresh);
       // Every server that follows the bot's defaults follows these too.
       void client.invalidateQueries({ queryKey: ["bots", bot, "config", false], predicate: query => query.queryKey[4] !== null });
@@ -270,7 +273,7 @@ function TestSettingsReview({ bot, settings, onClose, onCopied }: { bot: string;
     // The button says how many it uses, as the toast after it does.
     problem={problem ? { words: problem } : null} action={!chosen.length ? t("Use settings") : chosen.length === 1 ? t("Use 1 setting") : t("Use {count} settings", { count: number(chosen.length) })}
     cancel={t("Cancel")} close={t("Close window")} tone="default"
-    busy={copy.isPending} off={!chosen.length} onConfirm={() => copy.mutate(chosen)} onCancel={onClose} />;
+    busy={copy.isPending} off={!chosen.length} wideAction onConfirm={() => copy.mutate(settings.filter(setting => chosen.includes(setting.key)))} onCancel={onClose} />;
 }
 
 /**

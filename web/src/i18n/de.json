@@ -3944,12 +3944,16 @@
   "Publish @{name}?": "@{name} veröffentlichen?",
   "Your test settings": "Deine Test-Einstellungen",
   "You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.": "Diese hast du beim Testen geändert. Wähle, welche bleiben sollen, wenn @{name} veröffentlicht wird. Die anderen starten mit ihren Standardwerten.",
-  "Published, but your test settings weren't copied.": "Veröffentlicht, aber deine Test-Einstellungen wurden nicht übernommen.",
   "1 test setting isn't live.": "1 Test-Einstellung gilt noch nicht für den veröffentlichten Bot.",
   "{count} test settings aren't live.": "{count} Test-Einstellungen gelten noch nicht für den veröffentlichten Bot.",
   "Use 1 setting": "1 Einstellung verwenden",
   "Use {count} settings": "{count} Einstellungen verwenden",
   "Show all": "Alles anzeigen",
   "Show less": "Weniger anzeigen",
-  "Show 1 more": "1 weitere anzeigen"
+  "Show 1 more": "1 weitere anzeigen",
+  "Add {name} to Discord?": "{name} zu Discord hinzufügen?",
+  "Add {name} to all channels?": "{name} allen Kanälen hinzufügen?",
+  "Add {name} to #{channel}?": "{name} zu #{channel} hinzufügen?",
+  "Add {name}?": "{name} hinzufügen?",
+  "Published, but your test settings didn't go live.": "Veröffentlicht, aber deine Test-Einstellungen gelten noch nicht für den veröffentlichten Bot."
 }

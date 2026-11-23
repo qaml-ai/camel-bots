@@ -1927,6 +1927,8 @@
     .dash-modal-foot { justify-content: flex-end; }
     /* At their own widths; one wider than the whole line (a long name) shrinks to it on a line of its own, and wraps. */
     .dash-modal-btn { flex: 0 1 auto; min-width: 96px; }
+    /* Words that change as things are chosen ("Use 1 setting", "Use 2 settings"): wide enough for them, so Cancel stays put. */
+    .dash-modal-btn.is-wide { min-width: 136px; }
   }
   @media (max-width: 559.98px) {
     /* A phone: the buttons stacked at full width, a thumb tall, the one that acts on top. */
@@ -2516,6 +2518,8 @@
        out shorter shrinks from the bottom. */
     .dash-window[data-held] { margin-top: var(--dash-window-top); margin-bottom: auto; max-height: min(85dvh, calc(92.5dvh - var(--dash-window-top))); }
     .dash-window.is-loading { min-height: min(85dvh, 640px); }
+    /* A settings row's window (settings-window.tsx) waits at its loaded cap, so it opens where it will be once in. */
+    .dash-window.is-loading.is-capped { min-height: 85dvh; }
   }
   /* A phone: the whole screen, the app's phone header with the back arrow at the top, no cross, the footer above the
      phone's own bar. Its buttons share one line in equal parts; five or more go three to a line. */
@@ -4285,3 +4289,20 @@
   }
 }
 /* ==== end public page ==== */
+
+/* A toast's button (sonner's action: "Open Settings"), as the app's grey buttons, not sonner's white chip. Outside the
+   layers, and more particular than sonner's own rule, which it injects unlayered. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
+  height: 28px;
+  padding-inline: 10px;
+  border: 1px solid var(--secondary);
+  border-radius: 4px;
+  background: var(--dc-tile);
+  color: var(--dc-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+@media (hover: hover) {
+  [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:hover { background: var(--secondary); }
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:focus-visible { box-shadow: none; outline: 2px solid var(--dash-ring); outline-offset: 2px; }

@@ -4141,7 +4141,7 @@
         }
       },
       "post": {
-        "summary": "Copy the chosen test settings to the live bot. Returns 409 not_published before publishing or 409 config_conflict if a key is no longer offered",
+        "summary": "Copy the chosen test settings to the live bot. Returns 409 not_published before publishing or 409 config_conflict if a selected key is no longer offered or its test value changed",
         "operationId": "postApiBotsBy_idConfigTestsettings",
         "parameters": [
           {
@@ -5399,7 +5399,7 @@
     },
     "/api/bots/{id}/install": {
       "get": {
-        "summary": "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)",
+        "summary": "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects). After a direct add, the signed-in owner's redirect includes &testSettings=<count> for a successful copy or &testSettings=failed for a refused copy.",
         "operationId": "getApiBotsBy_idInstall",
         "parameters": [
           {
@@ -5426,7 +5426,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Comma-separated list of 1 to 20 distinct config keys to copy from test settings after the server adds the bot. A stale selection skips the whole copy."
+            "description": "Comma-separated list of 1 to 20 distinct, currently offered keys. A server-side add copies their test values before binding. A changed selection skips the whole copy."
           }
         ],
         "responses": {
@@ -14889,18 +14889,49 @@
       "CopyTestSettings": {
         "type": "object",
         "properties": {
-          "keys": {
+          "settings": {
             "minItems": 1,
             "maxItems": 100,
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 8000
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 32
+                      }
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "value"
+              ],
+              "additionalProperties": false
             },
-            "uniqueItems": true
+            "description": "Selected test values, one per key"
           }
         },
         "required": [
-          "keys"
+          "settings"
         ],
         "additionalProperties": false
       },

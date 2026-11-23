@@ -53,10 +53,11 @@ export interface MockBot {
   profile?: BotProfile | null;
   /**
    * Its settings, when it isn't mochi (whose are ./index's example): their declaration, and the bot-wide values saved
-   * while testing it (`?mock=first-publish`: penny's). Reset test data takes the test values away. `rows`: its saved
+   * while testing it (`?mock=first-publish`: penny's). Reset test data takes the test values away. `liveSchemaless`:
+   * its live version came before its settings (`?mock=first-settings`), until its next publish. `rows`: its saved
    * settings by ./index's config key, kept so a reload doesn't forget them (mochi's are forgotten).
    */
-  config?: { schema: ConfigSchema; test: Record<string, ConfigValue>; rows?: Record<string, { schema: ConfigSchema; overrides: Record<string, { type: string; value: ConfigValue }>; revision: number; schemaVersion: string }> };
+  config?: { schema: ConfigSchema; test: Record<string, ConfigValue>; liveSchemaless?: boolean; rows?: Record<string, { schema: ConfigSchema; overrides: Record<string, { type: string; value: ConfigValue }>; revision: number; schemaVersion: string }> };
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
@@ -515,9 +516,12 @@ export function seedState(scenario: string | null): MockState {
   // welcome message written for real, and a rules reminder sped up to every minute and no cooldown, to test faster. Its
   // tone is left as it was. Its Publish card offers the three. `?mock=first-publish-voice`: the same, as a voice bot that
   // reads no channel, which Discord's install screen adds (and so publishes) in every channel, with no channel to pick.
-  if (scenario === "first-publish" || scenario === "first-publish-voice") {
+  // `?mock=first-settings`: penny is live, in no channel, from a version with no settings; its saved code adds them,
+  // with the same test values, so the bot page's Publish changes (and the live bar's Publish) offer them.
+  if (scenario === "first-publish" || scenario === "first-publish-voice" || scenario === "first-settings") {
     const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
-    penny.config = { schema: PENNY_CONFIG, test: { welcome: "Welcome to the Tavern, {user}! Grab a seat by the fire, read #rules before you post, then say hi in #introductions and pick your roles in #roles. Have fun!", rulesEvery: 60_000, cooldown: 0 } };
+    if (scenario === "first-settings") penny.bot = { ...penny.bot, status: "live", releasedVersion: 1, draftChanged: true };
+    penny.config = { liveSchemaless: scenario === "first-settings", schema: PENNY_CONFIG, test: { welcome: "Welcome to the Tavern, {user}! Grab a seat by the fire, read #rules before you post, then say hi in #introductions and pick your roles in #roles. Have fun!", rulesEvery: 60_000, cooldown: 0 } };
     if (scenario === "first-publish-voice") penny.nextSteps = { needsChannel: false, voice: { joinCommand: "/penny join", joinsByItself: false, names: ["penny"], addressedOnly: true, speaks: true } };
   }
   if (scenario === "not-installed") {

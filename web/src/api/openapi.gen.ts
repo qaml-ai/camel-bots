@@ -1407,7 +1407,7 @@ export interface paths {
         /** Bot-wide test settings that can be copied to the live bot. Empty before publishing */
         get: operations["getApiBotsBy_idConfigTestsettings"];
         put?: never;
-        /** Copy the chosen test settings to the live bot. Returns 409 not_published before publishing or 409 config_conflict if a key is no longer offered */
+        /** Copy the chosen test settings to the live bot. Returns 409 not_published before publishing or 409 config_conflict if a selected key is no longer offered or its test value changed */
         post: operations["postApiBotsBy_idConfigTestsettings"];
         delete?: never;
         options?: never;
@@ -1801,7 +1801,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects) */
+        /** The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects). After a direct add, the signed-in owner's redirect includes &testSettings=<count> for a successful copy or &testSettings=failed for a refused copy. */
         get: operations["getApiBotsBy_idInstall"];
         put?: never;
         post?: never;
@@ -4488,7 +4488,11 @@ export interface components {
             settings: components["schemas"]["TestSetting"][];
         };
         CopyTestSettings: {
-            keys: string[];
+            /** @description Selected test values, one per key */
+            settings: {
+                key: string;
+                value: string | number | boolean | string[];
+            }[];
         };
         ConfigurableBot: {
             id: string;
@@ -9522,7 +9526,7 @@ export interface operations {
             query?: {
                 /** @description Only this server, one the person picked (else Discord's dropdown, nothing preselected) */
                 guildId?: string;
-                /** @description Comma-separated list of 1 to 20 distinct config keys to copy from test settings after the server adds the bot. A stale selection skips the whole copy. */
+                /** @description Comma-separated list of 1 to 20 distinct, currently offered keys. A server-side add copies their test values before binding. A changed selection skips the whole copy. */
                 testSettings?: string;
             };
             header?: never;

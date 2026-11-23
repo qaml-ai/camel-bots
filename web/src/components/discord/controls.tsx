@@ -641,8 +641,9 @@ export function Checkbox({ label, description, after, className, checked, onChec
   const note = label && description ? `${id ?? own}-note` : undefined;
   // Named by its words alone: a description is said after the name, not in it.
   const named = note && !props["aria-label"] && !props["aria-labelledby"] ? `${id ?? own}-label` : undefined;
+  // Its own description first, then any it is given (a line of `after`'s).
   const box = <input {...props} id={id ?? (label ? own : undefined)} type="checkbox" className={cn("dc-checkbox", !label && className)}
-    checked={checked} onChange={event => onCheckedChange?.(event.target.checked)} aria-labelledby={props["aria-labelledby"] ?? named} aria-describedby={ids(props["aria-describedby"], note)} />;
+    checked={checked} onChange={event => onCheckedChange?.(event.target.checked)} aria-labelledby={props["aria-labelledby"] ?? named} aria-describedby={ids(note, props["aria-describedby"])} />;
   if (!label) return box;
   return <label className={cn("dc-check-row", props.disabled && "is-off", className)}>
     {box}
@@ -667,9 +668,12 @@ export interface CheckboxChoice {
   description?: ReactNode;
   /**
    * Under the description, apart from the choice's name and description (a screen reader doesn't hear it as either): a
-   * small button of its own, like "Show all" for words cut short. A press on it is its own, never a tick.
+   * small button of its own, like "Show all" for words cut short (a press on it is its own, never a tick), or a line
+   * the description goes on with (`describedBy`).
    */
   after?: ReactNode;
+  /** Ids of more words that describe it, said after its description (a line in `after`). */
+  describedBy?: string;
   disabled?: boolean;
 }
 
@@ -691,7 +695,7 @@ export function CheckboxGroup({ value, choices, onChange, variant = "plain", dis
   "aria-describedby"?: string;
 }) {
   return <div role="group" className={cn("dc-checks", variant === "boxed" && "is-boxed", className)} {...aria}>
-    {choices.map(choice => <Checkbox key={choice.value} label={choice.label} description={choice.description} after={choice.after} disabled={disabled || choice.disabled}
+    {choices.map(choice => <Checkbox key={choice.value} label={choice.label} description={choice.description} after={choice.after} aria-describedby={choice.describedBy} disabled={disabled || choice.disabled}
       checked={value.includes(choice.value)}
       onCheckedChange={on => onChange(on ? [...value.filter(one => one !== choice.value), choice.value] : value.filter(one => one !== choice.value))} />)}
   </div>;

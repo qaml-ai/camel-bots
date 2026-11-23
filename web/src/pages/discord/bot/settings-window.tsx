@@ -44,9 +44,8 @@ export function WindowRow({ title, summary, onOpen }: { title: string; summary?:
  * Discord's does (page/unsaved-guard.tsx). Its guard is under the Settings tab's, so a tab press is held back too.
  * The focus goes into the window as it opens and back to what opened it as it closes. `box`: the window itself, where
  * the focus can go when what had it goes (a Save that went with the bar). `loading`: what it shows is still being read;
- * until its first read is in it has a loading window's height (index.css, `.dash-window.is-loading`, as the
- * dashboard's row windows), so it opens about where it will stay, and a few pixels short are made up after
- * (`liftToFit`).
+ * until its first read is in it has its loaded cap's height (index.css, `.dash-window.is-loading.is-capped`), so it
+ * opens where it will stay, as a window read already does, and a few pixels short are made up after (`liftToFit`).
  */
 export function SettingsWindow({ title, box: given, loading = false, onClose, children }: { title: string; box?: { current: HTMLDivElement | null }; loading?: boolean; onClose: () => void; children: ReactNode }) {
   const { t } = useI18n();
@@ -79,7 +78,7 @@ export function SettingsWindow({ title, box: given, loading = false, onClose, ch
     <DialogPortal>
       <DialogOverlay className="dash-dim bg-black/85" />
       <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
-        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading")}
+        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading is-capped")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
         onCloseAutoFocus={event => {
           if (!(opener instanceof HTMLElement) || !opener.isConnected) return;

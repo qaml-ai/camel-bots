@@ -1,6 +1,6 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { TestSetting } from "@shared/bot-config";
 import { api, type Bot, type Version } from "@/api";
@@ -14,10 +14,10 @@ import { ConfirmWindow } from "./page/actions";
 
 /**
  * A bot's test settings, offered to its live bot: at its first publish with settings, wherever the web app publishes
- * its saved code (the chat's Publish card; a window before the live bar's Publish, the bot page's, Add to Discord's
- * release, and Discord's own install screen when the install itself publishes), and from Configuration after (its Review
- * window). Nothing is chosen to begin with, so publishing without a look behaves as before: the live bot starts at its
- * defaults.
+ * its saved code (the chat's Publish card; a window before the live bar's Publish, the bot page's, the preview's, Add
+ * to Discord's release, and every link to Discord's own install screen when the install itself publishes), and from
+ * Configuration after (its Review window). Nothing is chosen to begin with, so publishing without a look behaves as
+ * before: the live bot starts at its defaults.
  */
 
 /** The chosen keys still offered, in the offer's order: an offer read again may have lost some. */
@@ -28,41 +28,82 @@ export function stillOffered(chosen: readonly string[], offered: readonly TestSe
 /**
  * What publishing the saved code would release (the Publish card's read): one cache entry for each save, so asking
  * again right before a publish costs nothing. Its `testSettings` are offered only at the first publish with settings.
+ * Never tried again: a publish waits on it, and a read that fails publishes with nothing offered.
  */
 export const changesQuery = (bot: Pick<Bot, "id" | "updatedAt">) => ({
   queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt] as const,
   queryFn: () => api.changes(bot.id),
+  retry: false,
 });
 
 /**
- * The one way the web app publishes with test settings: release (the saved code, or `version`), then copy the chosen
- * test settings to the live bot. The release stands whatever the copy does; a toast says how the copy went, as it may
- * end after what asked for it is gone: a refused copy's stays 20 seconds, with Open Settings (`openSettings`, its
- * Configuration window). Nothing chosen: a plain release. In a component, `useReleaseAndCopy`.
+ * The settings ticked for a bot's next publish, wherever they were ticked (the chat's card, a Publish window): one
+ * place both read, so a tick on the card is still there in the window the live bar opens. In this page only; a
+ * publish clears it.
  */
-export async function releaseAndCopy(bot: Pick<Bot, "id">, copy: readonly string[], { version, openSettings }: { version?: number; openSettings?: () => void } = {}): Promise<Version> {
+const ticks = new Map<string, readonly string[]>();
+const tickers = new Set<() => void>();
+const NONE: readonly string[] = [];
+function setTicks(bot: string, next: readonly string[]) {
+  if (next.length) ticks.set(bot, next);
+  else ticks.delete(bot);
+  for (const heard of tickers) heard();
+}
+export function useTicks(bot: string): [readonly string[], (next: readonly string[]) => void] {
+  const read = () => ticks.get(bot) ?? NONE;
+  const value = useSyncExternalStore(useCallback((heard: () => void) => { tickers.add(heard); return () => void tickers.delete(heard); }, []), read, read);
+  return [value, useCallback((next: readonly string[]) => setTicks(bot, next), [bot])];
+}
+
+/** How a publish's copy went: how many went live, or refused (the refused toast is said already). */
+export type Released = { released: Version; copied: number; refused: boolean };
+
+/** "1 test setting is live too.": a line under a publish's own toast, or the card's one toast. */
+export const copiedWords = (count: number) => count === 1 ? translate("1 test setting is live too.") : translate("{count} test settings are live too.", { count });
+
+/**
+ * A copy refused after the bot was published: a warning (the publish stood), 20 seconds, with Open Settings, which
+ * opens Configuration on what's left.
+ */
+export function refusedToast(bot: string, openSettings?: () => void) {
+  toast.warning(translate("Published, but your test settings didn't go live."), {
+    id: `test-settings-${bot}`,
+    duration: 20_000,
+    ...(openSettings ? { action: { label: translate("Open Settings"), onClick: openSettings } } : {}),
+  });
+}
+
+/**
+ * The one way the web app publishes with test settings: release (the saved code, or `version`), then copy the chosen
+ * test settings to the live bot, with the values the person saw (a value changed since is refused, nothing copied).
+ * The release stands whatever the copy does. One toast a press: a refused copy says so itself (`refusedToast`, and
+ * the caller says nothing more); copied ones are the caller's to say, under its own publish toast (`copiedWords`).
+ * Nothing chosen: a plain release. In a component, `useReleaseAndCopy`.
+ */
+export async function releaseAndCopy(bot: Pick<Bot, "id">, copy: readonly Pick<TestSetting, "key" | "value">[], { version, openSettings }: { version?: number; openSettings?: () => void } = {}): Promise<Released> {
   const released = await api.release(bot.id, version);
-  if (!copy.length) return released;
+  setTicks(bot.id, NONE);
+  if (!copy.length) return { released, copied: 0, refused: false };
   try {
-    await api.copyTestSettings(bot.id, [...copy]);
-    toast.success(copy.length === 1 ? translate("1 test setting is live too.") : translate("{count} test settings are live too.", { count: copy.length }), { id: `test-settings-${bot.id}` });
+    await api.copyTestSettings(bot.id, copy.map(({ key, value }) => ({ key, value })));
+    return { released, copied: copy.length, refused: false };
   } catch {
-    toast.error(translate("Published, but your test settings weren't copied."), {
-      id: `test-settings-${bot.id}`,
-      duration: 20_000,
-      ...(openSettings ? { action: { label: translate("Open Settings"), onClick: openSettings } } : {}),
-    });
+    refusedToast(bot.id, openSettings);
+    return { released, copied: 0, refused: true };
   }
-  return released;
+}
+
+/** Opens the bot's Settings tab with its Configuration window open (`open=config`). */
+export function useOpenSettings() {
+  const navigate = useNavigate();
+  return useCallback((bot: string) => void navigate({ to: "/bots/$botId", params: { botId: bot }, search: { tab: "settings", open: "config" } }), [navigate]);
 }
 
 /** `releaseAndCopy`, whose refused copy's Open Settings opens the bot's Settings tab with Configuration open. */
 export function useReleaseAndCopy() {
-  const navigate = useNavigate();
-  return useCallback((bot: Pick<Bot, "id">, copy: readonly string[], version?: number) => releaseAndCopy(bot, copy, {
-    version,
-    openSettings: () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { tab: "settings", open: "config" } }),
-  }), [navigate]);
+  const openSettings = useOpenSettings();
+  return useCallback((bot: Pick<Bot, "id">, copy: readonly Pick<TestSetting, "key" | "value">[], version?: number) =>
+    releaseAndCopy(bot, copy, { version, openSettings: () => openSettings(bot.id) }), [openSettings]);
 }
 
 /** A tip shows this much of a long value at most (a text setting holds up to 8,000 characters). */
@@ -75,8 +116,9 @@ function OneLine({ text, className }: { text: string; className?: string }) {
 }
 
 /**
- * A text value: up to 2 lines (3 on a touch screen), cut with "…", whole in a tip on hover; `open`, all of it. Says
- * whether it is cut (`report`), so its row can offer Show all.
+ * A text value: up to 2 lines (3 on a touch screen), cut with "…"; `open`, all of it. Says whether it is cut
+ * (`report`), so its row can offer Show all, right under it. No tip: Show all is the way to the rest, and a tip over
+ * the lines above covered them.
  */
 function TextValue({ id, text, open, report, className }: { id: string; text: string; open: boolean; report: (id: string, cut: boolean) => void; className?: string }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -90,9 +132,7 @@ function TextValue({ id, text, open, report, className }: { id: string; text: st
     watch.observe(element);
     return () => watch.disconnect();
   }, [id, text, open, report]);
-  return <Tip text={open ? null : tipText(text)} cut>
-    <span ref={box} className={cn("break-words whitespace-pre-line", open ? "block" : "line-clamp-2 pointer-coarse:line-clamp-3", className)}>{text}</span>
-  </Tip>;
+  return <span ref={box} className={cn("break-words whitespace-pre-line", open ? "block" : "line-clamp-2 pointer-coarse:line-clamp-3", className)}>{text}</span>;
 }
 
 /** A small link-like button, as the card's Details and Configuration's Review. */
@@ -105,25 +145,30 @@ const CARD_ROWS = 4;
  * One check box a setting, none checked to begin with: its name, its test value, and quieter, what it would replace
  * (`replaces`): the default at the first publish ("Default: Hello!"), what the live bot uses after it ("Live now:
  * Hello!"). Values in words (config-pickers.ts, `valueText`): a duration as "1 minute", not the field's "1m". A text
- * value shows up to 2 lines (3 on a touch screen), and Show all when it needs more; any other, one line.
+ * value shows up to 2 lines (3 on a touch screen), and Show all right under it when it needs more; any other, one
+ * line. The value and the replaced one are the box's description, in that order.
  *
  * `plain` in a chat card, at the card's sizes (an embed field's): the first 4 rows, then "Show N more". `boxed` in a
- * window, as Discord's modals draw their choices, every row (the window scrolls). Name the group with
- * `aria-labelledby`.
+ * window, as Discord's modals draw their choices, every row (the window scrolls). `max`: at most that many can be
+ * ticked (an install link's 20), said over the boxes when more are offered. Name the group with `aria-labelledby` or
+ * `aria-label`.
  */
-export function TestSettingChoices({ settings, value, onChange, replaces, variant = "plain", disabled, ...aria }: {
+export function TestSettingChoices({ settings, value, onChange, replaces, variant = "plain", disabled, max, ...aria }: {
   settings: readonly TestSetting[];
   value: readonly string[];
   onChange: (next: string[]) => void;
   replaces: "default" | "live";
   variant?: "plain" | "boxed";
   disabled?: boolean;
+  max?: number;
+  "aria-label"?: string;
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
 }) {
-  const { t, locale } = useI18n();
+  const { t, locale, number } = useI18n();
   const words = { on: t("On"), off: t("Off"), empty: t("Empty"), locale };
   const boxed = variant === "boxed";
+  const own = useId();
   // Text values cut short, and those shown whole.
   const [cut, setCut] = useState<ReadonlySet<string>>(new Set());
   const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
@@ -133,13 +178,15 @@ export function TestSettingChoices({ settings, value, onChange, replaces, varian
   const group = useRef<HTMLDivElement>(null);
   const shown = all ? settings : settings.slice(0, CARD_ROWS);
   const more = settings.length - shown.length;
+  const full = max !== undefined && value.length >= max;
   const showMore = () => {
     setAll(true);
     // The keyboard goes on from where the list went on: the first row it shows now.
     requestAnimationFrame(() => group.current?.querySelectorAll<HTMLInputElement>("input[type=checkbox]")[CARD_ROWS]?.focus());
   };
   const size = boxed ? "text-sm" : "text-[13px]";
-  return <div ref={group} className={cn("grid min-w-0", boxed ? "gap-1" : "gap-2")}>
+  return <div ref={group} className="grid min-w-0 gap-2">
+    {max !== undefined && settings.length > max ? <p className={cn("text-muted-foreground", size)}>{t("Up to {count}.", { count: number(max) })}</p> : null}
     <CheckboxGroup variant={variant} disabled={disabled} value={value} {...aria}
       // In the offer's order, whatever order they were ticked in.
       onChange={next => onChange(stillOffered(next, settings))}
@@ -150,21 +197,27 @@ export function TestSettingChoices({ settings, value, onChange, replaces, varian
         const before = valueText(setting.field, setting.live, words);
         const text = setting.field.type === "text";
         const open = whole.has(setting.key);
+        const replacedId = `${own}-${setting.key}-was`;
         return {
           value: setting.key,
           label: <span className="font-medium text-dc-strong">{setting.field.label}</span>,
-          description: <>
-            {text
-              ? <TextValue id={setting.key} text={test} open={open} report={report} className={cn("text-dc-text leading-[18px]", size)} />
-              : <OneLine text={test} className={cn("text-dc-text leading-[18px]", size)} />}
-            <OneLine text={replaces === "default" ? t("Default: {value}", { value: before }) : t("Live now: {value}", { value: before })} className="text-xs leading-4" />
+          disabled: full && !value.includes(setting.key),
+          description: text
+            ? <TextValue id={setting.key} text={test} open={open} report={report} className={cn("text-dc-text leading-[18px]", size)} />
+            : <OneLine text={test} className={cn("text-dc-text leading-[18px]", size)} />,
+          // Under the value: Show all for a value cut short (its own press, by touch or the keyboard), then what it
+          // replaces, which the box's description says after the value.
+          after: <>
+            {text && (cut.has(setting.key) || open)
+              ? <button type="button" className={cn(linkButton, size)} aria-expanded={open} onClick={event => { event.preventDefault(); toggle(setting.key); }}>
+                {open ? t("Show less") : t("Show all")}
+              </button>
+              : null}
+            <span id={replacedId} aria-hidden="true" className="text-muted-foreground">
+              <OneLine text={replaces === "default" ? t("Default: {value}", { value: before }) : t("Live now: {value}", { value: before })} className="text-xs leading-4" />
+            </span>
           </>,
-          // Its own press, by touch or the keyboard: a tip shows nothing there.
-          after: text && (cut.has(setting.key) || open)
-            ? <button type="button" className={cn(linkButton, size)} aria-expanded={open} onClick={event => { event.preventDefault(); toggle(setting.key); }}>
-              {open ? t("Show less") : t("Show all")}
-            </button>
-            : undefined,
+          describedBy: replacedId,
         };
       })} />
     {more ? <button type="button" className={cn(linkButton, size)} onClick={showMore}>{more === 1 ? t("Show 1 more") : t("Show {count} more", { count: more })}</button> : null}
@@ -172,112 +225,144 @@ export function TestSettingChoices({ settings, value, onChange, replaces, varian
 }
 
 /**
- * The offer at a first publish with settings: a short heading (a label, not a question: the card's own question is
- * its title, over its buttons), a line under it, and the check boxes, none checked. `card`: in the chat's Publish card,
- * at an embed field's sizes; `window`: in the window before another Publish, as a Discord modal's body.
+ * The offer at a first publish with settings. `card`, in the chat's Publish card at an embed field's sizes: a short
+ * heading (a label, not a question: the card's own question is its title, over its buttons), a line under it, and the
+ * check boxes. `window`, in the window before another Publish: the check boxes alone, the line being the window's own
+ * text under its title. The ticks are the bot's (`useTicks`), whichever of them made them.
  */
-export function TestSettingsOffer({ name, settings, value, onChange, size, disabled }: {
-  name: string;
+export function TestSettingsOffer({ bot, settings, size, disabled, max }: {
+  bot: Pick<Bot, "id" | "name">;
   settings: readonly TestSetting[];
-  value: readonly string[];
-  onChange: (next: string[]) => void;
   size: "card" | "window";
   disabled?: boolean;
+  max?: number;
 }) {
   const { t } = useI18n();
   const id = useId();
-  const card = size === "card";
-  return <div className={cn("grid min-w-0", card ? "mt-2 gap-2" : "mt-3 gap-3")}>
+  const [ticked, setTicked] = useTicks(bot.id);
+  const chosen = stillOffered(ticked, settings);
+  if (size === "window") return <div className="mt-4">
+    <TestSettingChoices settings={settings} value={chosen} onChange={setTicked} replaces="default" variant="boxed" disabled={disabled} max={max} aria-label={t("Your test settings")} />
+  </div>;
+  return <div className="mt-2 grid min-w-0 gap-2">
     <div className="grid gap-0.5">
-      <p id={`${id}-title`} className={cn("font-semibold text-dc-strong", card ? "text-sm" : "text-base")}>{t("Your test settings")}</p>
-      <p id={`${id}-note`} className={cn("text-muted-foreground", card ? "text-[13px]" : "text-sm")}>
-        {t("You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.", { name })}
-      </p>
+      <p id={`${id}-title`} className="text-sm font-semibold text-dc-strong">{t("Your test settings")}</p>
+      <p id={`${id}-note`} className="text-[13px] text-muted-foreground">{offerNote(t, bot.name)}</p>
     </div>
-    <TestSettingChoices settings={settings} value={value} onChange={onChange} replaces="default" variant={card ? "plain" : "boxed"} disabled={disabled}
+    <TestSettingChoices settings={settings} value={chosen} onChange={setTicked} replaces="default" disabled={disabled} max={max}
       aria-labelledby={`${id}-title`} aria-describedby={`${id}-note`} />
   </div>;
 }
+const offerNote = (t: (source: string, values?: Record<string, string | number>) => string, name: string) =>
+  t("You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.", { name });
 
-/** What a window's press does with the settings chosen. */
-type Run = (copy: string[]) => Promise<unknown>;
-type Ask = { settings: TestSetting[]; action: string; run: Run };
+/** How long a press waits to know whether there's an offer: past that, it goes on with none, as before. */
+const OFFER_WAIT_MS = 4_000;
+/** A read within `OFFER_WAIT_MS`; null when it fails or takes longer (it goes on filling the cache meanwhile). */
+const within = <T,>(read: Promise<T>): Promise<T | null> =>
+  Promise.race([read, new Promise<null>(done => setTimeout(() => done(null), OFFER_WAIT_MS))]).catch(() => null);
 
 /**
- * Before a Publish of the saved code anywhere but the chat's card (which shows the offer itself): `ask(action, run)`
- * reads the changes (cached, as the card reads them) and, at the first publish with settings, opens a window titled
- * "Publish @name?" with the offer, Cancel, and the green `action` ("Publish", or Add to Discord's own words). Its
- * press runs `run` with the settings chosen while the window waits, then closes it. With nothing to offer, or when the
- * changes can't be read, `run([])` at once: the button does what it always did. While the changes are read
- * (`checking`) or the window is open, another ask does nothing, so a second press can't publish past the offer.
- * Render `dialog`.
+ * What a publish of the saved code would offer, never stalling it. A published bot whose live version declares
+ * settings has nothing to offer (the live config says so, cheaply, often cached). Otherwise the changes (bundled code,
+ * so slower), once, at most `OFFER_WAIT_MS`; failed or slow: nothing offered.
  */
-export function useTestSettingsOffer(bot: Bot): { ask: (action: string, run: Run) => void; checking: boolean; dialog: ReactNode } {
+async function offerFor(client: QueryClient, bot: Bot): Promise<TestSetting[]> {
+  if (bot.releasedVersion !== null) {
+    const live = await within(client.fetchQuery({ queryKey: keys.config(bot.id, false), queryFn: () => api.botConfig(bot.id, false), retry: false }));
+    if (live && Object.keys(live.schema).length) return [];
+  }
+  return (await within(client.fetchQuery(changesQuery(bot))))?.testSettings ?? [];
+}
+
+/** What a window's press does with the settings chosen. */
+type Run = (chosen: TestSetting[]) => Promise<unknown>;
+/**
+ * A wrapped button's offer: the window's `title` (the same question as its button: "Publish @penny?", "Add penny to
+ * #general?"), its green `action` (the button's own words), and at most `max` ticks (an install link's 20).
+ */
+type AskFor = { title: string; action: string; run: Run; max?: number };
+type Asking = AskFor & { settings: TestSetting[]; from: Element | null };
+
+/**
+ * Before a Publish of the saved code anywhere but the chat's card (which shows the offer itself): `ask({ title, action,
+ * run })` reads what it would offer (`offerFor`: never more than a few seconds, nothing when it can't tell) and, at the
+ * first publish with settings, opens a window with that title, the offer's line, the check boxes (as ticked on the
+ * card, if they were), Cancel, and the green `action`. Its press runs `run` with the settings chosen while the window
+ * waits, then closes it. With nothing to offer, `run([])` at once: the button does what it always did. While it reads
+ * (`checking`) or the window is open another ask does nothing, so a second press can't publish past the offer. The
+ * window gives the focus back to what had it at the press (the button was disabled meanwhile). Render `dialog`.
+ */
+export function useTestSettingsOffer(bot: Bot): { ask: (ask: AskFor) => void; checking: boolean; dialog: ReactNode } {
   const client = useQueryClient();
   const [checking, setChecking] = useState(false);
-  const [asking, setAsking] = useState<Ask | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
   const busy = useRef(false);
-  const ask = (action: string, run: Run) => {
+  const ask = (wanted: AskFor) => {
     if (busy.current) return;
     busy.current = true;
+    const from = typeof document === "undefined" ? null : document.activeElement;
     setChecking(true);
-    void client.fetchQuery(changesQuery(bot)).then(changes => changes.testSettings, () => [] as TestSetting[]).then(settings => {
+    void offerFor(client, bot).then(settings => {
       setChecking(false);
-      if (settings.length) return setAsking({ settings, action, run });
+      if (settings.length) return setAsking({ ...wanted, settings, from });
       busy.current = false;
       // What `run` fails with is said by its own caller (a toast): nothing more to do here.
-      void run([]).catch(() => {});
+      void wanted.run([]).catch(() => {});
     });
   };
   const close = () => { busy.current = false; setAsking(null); };
   return { ask, checking, dialog: asking ? <PublishOfferWindow bot={bot} {...asking} onClose={close} /> : null };
 }
 
-/** `useTestSettingsOffer`'s window: Discord's small window, the offer as its body, and the green action. */
-function PublishOfferWindow({ bot, settings, action, run, onClose }: Ask & { bot: Bot; onClose: () => void }) {
+/** `useTestSettingsOffer`'s window: Discord's small window, its title the button's question, and the green action. */
+function PublishOfferWindow({ bot, title, action, run, max, settings, from, onClose }: Asking & { bot: Bot; onClose: () => void }) {
   const { t } = useI18n();
-  const [ticked, setTicked] = useState<string[]>([]);
+  const [ticked] = useTicks(bot.id);
   const [busy, setBusy] = useState(false);
-  const chosen = stillOffered(ticked, settings);
+  const chosen = settings.filter(setting => ticked.includes(setting.key)).slice(0, max);
   const go = () => {
     setBusy(true);
     void run(chosen).catch(() => {}).finally(onClose);
   };
-  return <ConfirmWindow title={t("Publish @{name}?", { name: bot.name })} hidden={t("Your test settings")}
-    body={<TestSettingsOffer name={bot.name} settings={settings} value={chosen} onChange={setTicked} size="window" disabled={busy} />}
+  return <ConfirmWindow title={title} text={offerNote(t, bot.name)} from={from}
+    body={<TestSettingsOffer bot={bot} settings={settings} size="window" disabled={busy} max={max} />}
     action={action} cancel={t("Cancel")} close={t("Close window")} tone="green" busy={busy} onConfirm={go} onCancel={onClose} />;
 }
 
+/** How many test settings an install link carries at most (GET /api/bots/:id/install). */
+const INSTALL_KEYS = 20;
+
 /**
- * Add to Discord through Discord's own screen, for a bot never published. When Discord's screen comes back to the
- * bot's page to pick the channel, that pick's confirm publishes it and asks there (add-to-discord.tsx), so nothing is
- * asked here. But a bot that needs no channel (a voice bot that reads none: `nextSteps.needsChannel` false) is added,
- * and so published, by the install itself: its first publish with settings asks first (`useTestSettingsOffer`, the
- * window's button in the add button's words), and the link carries what was chosen, for the server to copy once the
- * install has published it. That copy happens after Discord's screen: no toast here (Configuration's line shows what
- * wasn't copied). A bot published already, or one that picks its channel: `go([])` at once. `open(action, go)`;
- * render `dialog`.
+ * Every link to Discord's own install screen (the bot page's Add to Discord, Add to Discord's Install and Wrong server,
+ * the template card's Add). When that install will publish the bot (never published, or in no channel with saved code
+ * ahead: the server's rule) and add it without coming back to pick a channel (one that needs none: a voice bot that
+ * reads none), its first publish with settings asks first (`useTestSettingsOffer`: "Add penny to Discord?", the
+ * button's own words), and the link carries what was chosen, at most 20: the server copies them as it publishes, and
+ * says how that went on the way back (the bot page's `testSettings` return). Any other: `go([])` at once, as before;
+ * one that comes back to pick its channel asks at that pick's confirm. `open({ title, action, go })`; render `dialog`.
  */
-export function useInstallOffer(bot: Bot): { open: (action: string, go: (testSettings: string[]) => Promise<unknown>) => void; checking: boolean; dialog: ReactNode } {
+export function useInstallOffer(bot: Bot | undefined): { open: (wanted: { title: string; action: string; go: (testSettings: string[]) => Promise<unknown> }) => void; checking: boolean; dialog: ReactNode } {
   const client = useQueryClient();
-  const offer = useTestSettingsOffer(bot);
+  const offer = useTestSettingsOffer(bot ?? ({} as Bot));
   const [steps, setSteps] = useState(false);
   const busy = useRef(false);
   return {
-    open: (action, go) => {
-      if (bot.releasedVersion !== null) return void go([]).catch(() => {});
+    open: ({ title, action, go }) => {
+      const releases = !!bot && (bot.releasedVersion === null || (!bot.bindings.length && bot.draftChanged));
+      if (!bot || !releases) return void go([]).catch(() => {});
       if (busy.current) return;
       busy.current = true;
       setSteps(true);
       // As Add to Discord's dialog reads them (useNextSteps): unknown counts as a channel to pick, as the server's does.
-      void client.fetchQuery({ queryKey: keys.nextSteps(bot.id), queryFn: () => api.nextSteps(bot.id) }).then(next => next.needsChannel, () => true).then(needsChannel => {
+      void within(client.fetchQuery({ queryKey: keys.nextSteps(bot.id), queryFn: () => api.nextSteps(bot.id), retry: false })).then(next => {
         busy.current = false;
         setSteps(false);
-        if (needsChannel) void go([]).catch(() => {});
-        else offer.ask(action, go);
+        if (next?.needsChannel !== false) void go([]).catch(() => {});
+        else offer.ask({ title, action, max: INSTALL_KEYS, run: chosen => go(chosen.map(setting => setting.key)) });
       });
     },
     checking: steps || offer.checking,
-    dialog: offer.dialog,
+    dialog: bot ? offer.dialog : null,
   };
 }

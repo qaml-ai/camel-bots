@@ -137,12 +137,14 @@ test("publish offers test settings and an editor can copy selected values after 
     { key: "enabled", field: schema.enabled, value: false, live: true },
     { key: "greeting", field: schema.greeting, value: "Welcome!", live: "Hello" },
   ];
+  const chosen = settings.map(({ key, value }) => ({ key, value }));
+  const enabled = { settings: [chosen[0]] };
   await save("export default {");
   assert.deepEqual(await review(), [], "a broken saved bundle has no offer, even with a valid preview draft");
   await save(source);
   assert.deepEqual(await review(), settings);
   assert.deepEqual(await api("ana", "GET", offer), { status: 200, body: { settings: [] } });
-  const unpublished = await api("ana", "POST", offer, { keys: ["enabled"] });
+  const unpublished = await api("ana", "POST", offer, enabled);
   assert.deepEqual([unpublished.status, unpublished.body.error.code], [409, "not_published"]);
 
   const first = await node.versions.create(bot, "", { storage: "server" });
@@ -156,26 +158,37 @@ test("publish offers test settings and an editor can copy selected values after 
   assert.deepEqual((await api("ana", "GET", offer)).body, { settings });
 
   assert.equal((await api("bo", "GET", offer)).status, 404);
-  assert.equal((await api("bo", "POST", offer, { keys: ["enabled"] })).status, 404);
+  assert.equal((await api("bo", "POST", offer, enabled)).status, 404);
   const forBo = await invite(bot, "bo");
   assert.equal((await api("bo", "POST", `/api/bot-invites/${forBo.token}/join`)).status, 200);
   assert.deepEqual((await api("bo", "GET", offer)).body, { settings });
-  for (const keys of [[], ["enabled", "enabled"], Array.from({ length: 101 }, (_, i) => String(i))]) {
-    assert.equal((await api("bo", "POST", offer, { keys })).status, 400);
+  for (const body of [{ keys: ["enabled"] }, { settings: [] }, { settings: [{ key: "enabled" }] },
+    { settings: [chosen[0], { key: "enabled", value: true }] },
+    { settings: Array.from({ length: 101 }, (_, i) => ({ key: `setting${i}`, value: i })) }]) {
+    assert.equal((await api("bo", "POST", offer, body)).status, 400);
   }
-  const copied = await api("bo", "POST", offer, { keys: ["enabled"] });
+  const editTestGreeting = async (greeting: string) => {
+    const { revision, schemaVersion } = (await api("ana", "GET", preview)).body;
+    assert.equal((await api("ana", "PATCH", preview, { values: { greeting }, revision, schemaVersion })).status, 200);
+  };
+  await editTestGreeting("Welcome back!");
+  const changed = await api("bo", "POST", offer, { settings: chosen });
+  assert.deepEqual([changed.status, changed.body.error], [409, { code: "config_conflict", message: "Test settings changed. Reload and try again." }]);
+  assert.deepEqual((await api("ana", "GET", config)).body.overrides, {}, "even the unchanged enabled setting was refused");
+  await editTestGreeting("Welcome!");
+  const copied = await api("bo", "POST", offer, enabled);
   assert.equal(copied.status, 200);
   assert.deepEqual(copied.body.overrides, { enabled: false });
   assert.deepEqual(copied.body.values, { enabled: false, greeting: "Hello" });
   assert.deepEqual(copied.body, (await api("bo", "GET", config)).body);
   assert.deepEqual((await api("bo", "GET", offer)).body, { settings: [settings[1]] });
-  const stale = await api("bo", "POST", offer, { keys: ["greeting", "enabled"] });
+  const stale = await api("bo", "POST", offer, { settings: [chosen[1], chosen[0]] });
   assert.deepEqual([stale.status, stale.body.error], [409, { code: "config_conflict", message: "Test settings changed. Reload and try again." }]);
   assert.deepEqual((await api("bo", "GET", config)).body, copied.body, "a stale selection copies nothing");
   assert.deepEqual((await changes(bot)).filter(([kind]) => kind === "settings"), [["settings", USERS.bo.id, "web", { fields: ["enabled"] }]]);
   assert.equal((await api("ana", "DELETE", `/api/bots/${bot}/preview`)).status, 204);
   assert.deepEqual((await api("ana", "GET", offer)).body, { settings: [] });
-  const reset = await api("ana", "POST", offer, { keys: ["greeting"] });
+  const reset = await api("ana", "POST", offer, { settings: [chosen[1]] });
   assert.deepEqual([reset.status, reset.body.error.code], [409, "config_conflict"]);
 });
 

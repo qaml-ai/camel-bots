@@ -3944,12 +3944,16 @@
   "Publish @{name}?": "Publier @{name} ?",
   "Your test settings": "Vos réglages de test",
   "You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.": "Vous avez modifié ces réglages pendant les tests. Choisissez ceux à garder quand @{name} sera publié. Les autres partent de leurs valeurs par défaut.",
-  "Published, but your test settings weren't copied.": "Publié, mais vos réglages de test n'ont pas été copiés.",
   "1 test setting isn't live.": "1 réglage de test n'est pas sur le bot publié.",
   "{count} test settings aren't live.": "{count} réglages de test ne sont pas sur le bot publié.",
   "Use 1 setting": "Utiliser 1 réglage",
   "Use {count} settings": "Utiliser {count} réglages",
   "Show all": "Tout afficher",
   "Show less": "Afficher moins",
-  "Show 1 more": "Afficher 1 de plus"
+  "Show 1 more": "Afficher 1 de plus",
+  "Add {name} to Discord?": "Ajouter {name} à Discord ?",
+  "Add {name} to all channels?": "Ajouter {name} à tous les salons ?",
+  "Add {name} to #{channel}?": "Ajouter {name} à #{channel} ?",
+  "Add {name}?": "Ajouter {name} ?",
+  "Published, but your test settings didn't go live.": "Publié, mais vos réglages de test ne sont pas passés sur le bot publié."
 }

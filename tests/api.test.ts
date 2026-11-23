@@ -52,7 +52,10 @@ test("OpenAPI describes the test settings offer, copy and publish review", () =>
   assert.deepEqual(route.post.responses["200"].content["application/json"].schema, ref("BotConfig"));
   assert.deepEqual(schemas.TestSettings.properties.settings.items, ref("TestSetting"));
   assert.deepEqual(schemas.BotChanges.properties.testSettings.items, ref("TestSetting"));
-  assert.deepEqual(schemas.CopyTestSettings.properties.keys, { type: "array", items: { type: "string" }, minItems: 1, maxItems: 100, uniqueItems: true });
+  const copy = schemas.CopyTestSettings.properties.settings;
+  assert.deepEqual([copy.type, copy.minItems, copy.maxItems], ["array", 1, 100]);
+  assert.deepEqual(copy.items.required, ["key", "value"]);
+  assert.deepEqual(copy.items.properties, { key: { type: "string" }, value: schemas.TestSetting.properties.value });
 });
 
 test("OpenAPI describes public links, policies, other servers and anonymous reports", () => {

@@ -3944,12 +3944,16 @@
   "Publish @{name}?": "@{name}を公開しますか？",
   "Your test settings": "テスト時の設定",
   "You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.": "テスト中に変えた設定です。@{name}を公開するときに残すものを選んでください。ほかは既定値から始まります。",
-  "Published, but your test settings weren't copied.": "公開しましたが、テスト時の設定はコピーされませんでした。",
   "1 test setting isn't live.": "テスト時の設定 1 件が公開中のボットに反映されていません。",
   "{count} test settings aren't live.": "テスト時の設定 {count} 件が公開中のボットに反映されていません。",
   "Use 1 setting": "1 件の設定を使う",
   "Use {count} settings": "{count} 件の設定を使う",
   "Show all": "すべて表示",
   "Show less": "折りたたむ",
-  "Show 1 more": "あと1件表示"
+  "Show 1 more": "あと1件表示",
+  "Add {name} to Discord?": "{name}をDiscordに追加しますか？",
+  "Add {name} to all channels?": "{name}をすべてのチャンネルに追加しますか？",
+  "Add {name} to #{channel}?": "{name}を#{channel}に追加しますか？",
+  "Add {name}?": "{name}を追加しますか？",
+  "Published, but your test settings didn't go live.": "公開しましたが、テスト時の設定は公開中のボットに反映されませんでした。"
 }

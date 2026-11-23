@@ -69,5 +69,8 @@ export const ConfigPatchSchema = z.strictObject({
 });
 export type ConfigPatch = z.infer<typeof ConfigPatchSchema>;
 export const CopyTestSettingsSchema = z.strictObject({
-  keys: z.array(z.string()).min(1).max(100).refine(keys => new Set(keys).size === keys.length, "Choose each setting once").meta({ uniqueItems: true }),
+  settings: z.array(z.strictObject({ key: z.string(), value: ConfigValueSchema })).min(1).max(100)
+    .refine(settings => new Set(settings.map(setting => setting.key)).size === settings.length, "Choose each setting once")
+    .describe("Selected test values, one per key"),
 });
+export type CopyTestSettings = z.infer<typeof CopyTestSettingsSchema>;

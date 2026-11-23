@@ -3944,12 +3944,16 @@
   "Publish @{name}?": "@{name} प्रकाशित करें?",
   "Your test settings": "आपकी टेस्ट सेटिंग्स",
   "You changed these while testing. Choose any to keep when @{name} goes live. The rest start at their defaults.": "टेस्ट करते समय आपने ये बदली थीं। चुनें कि @{name} के लाइव होने पर कौन-सी रखनी हैं। बाकी अपने डिफ़ॉल्ट से शुरू होंगी।",
-  "Published, but your test settings weren't copied.": "पब्लिश हो गया, लेकिन आपकी टेस्ट सेटिंग्स कॉपी नहीं हुईं।",
   "1 test setting isn't live.": "टेस्ट की 1 सेटिंग लाइव नहीं है।",
   "{count} test settings aren't live.": "टेस्ट की {count} सेटिंग्स लाइव नहीं हैं।",
   "Use 1 setting": "1 सेटिंग इस्तेमाल करें",
   "Use {count} settings": "{count} सेटिंग्स इस्तेमाल करें",
   "Show all": "सब दिखाएँ",
   "Show less": "कम दिखाएँ",
-  "Show 1 more": "1 और दिखाएँ"
+  "Show 1 more": "1 और दिखाएँ",
+  "Add {name} to Discord?": "{name} को Discord पर जोड़ें?",
+  "Add {name} to all channels?": "{name} को सभी चैनलों में जोड़ें?",
+  "Add {name} to #{channel}?": "{name} को #{channel} में जोड़ें?",
+  "Add {name}?": "{name} जोड़ें?",
+  "Published, but your test settings didn't go live.": "पब्लिश हो गया, लेकिन आपकी टेस्ट सेटिंग्स लाइव नहीं हुईं।"
 }

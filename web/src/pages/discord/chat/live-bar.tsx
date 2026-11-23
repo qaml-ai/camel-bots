@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { picksHere } from "@/lib/errors";
 import { liveBar, liveBarSettled, type LiveBarState } from "@/lib/live-bar";
 import { usePending } from "../../bot/use-publish";
-import { useReleaseAndCopy, useTestSettingsOffer } from "../bot/test-settings";
+import type { TestSetting } from "@shared/bot-config";
+import { copiedWords, useInstallOffer, useReleaseAndCopy, useTestSettingsOffer } from "../bot/test-settings";
 
 import { T } from "@/i18n";
 
@@ -41,36 +42,44 @@ export function LiveBar({ bot, bar }: { bot: Bot; bar: LiveBarState }) {
   };
   const releaseAndCopy = useReleaseAndCopy();
   const publish = useMutation({
-    mutationFn: (copy: string[]) => releaseAndCopy(bot, copy),
-    onSuccess: (released) => {
+    mutationFn: (copy: TestSetting[]) => releaseAndCopy(bot, copy),
+    onSuccess: ({ released, copied, refused }) => {
       refresh();
-      toast.success(translateText("@{value1} version {value2} is live{value3}", { value1: String(bot.name), value2: String(released.version), value3: String((bot.bindings.length ? translateText(" in Discord") : "")) }));
+      // One toast a press: a refused copy's says it was published already.
+      if (refused) return;
+      toast.success(translateText("@{value1} version {value2} is live{value3}", { value1: String(bot.name), value2: String(released.version), value3: String((bot.bindings.length ? translateText(" in Discord") : "")) }),
+        copied ? { description: copiedWords(copied) } : undefined);
     },
     onError: (error) => toast.error(errorText(error)),
   });
   const pick = () => void navigate({ to: "/bots/$botId", params: { botId: bot.id }, search: { pick: "1" } });
   const add = useMutation({
-    mutationFn: () => api.installUrl(bot.id),
+    mutationFn: (testSettings: string[]) => api.installUrl(bot.id, undefined, testSettings.length ? testSettings : undefined),
     onSuccess: (url) => window.open(url, "_blank", "noopener"),
     onError: (error) => (picksHere(error) ? pick() : toast.error(errorText(error))),
   });
   const offer = useTestSettingsOffer(bot);
-  const busy = publish.isPending || add.isPending || offer.checking;
+  const install = useInstallOffer(bot);
+  const checking = offer.checking || install.checking;
+  const busy = publish.isPending || add.isPending || checking;
   return (
     <div role="status" aria-label={translateMessage("@{value1} in Discord", { value1: bot.name })} className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-input bg-dc-embed px-3 py-1.5 text-sm">
       <span className="min-w-0 flex-1 text-dc-text">
         <strong className="font-semibold text-dc-strong">@{bot.name}</strong> {bar.text}
       </span>
       {bar.action === "publish" ? (
-        <Button variant="green" size="sm" className="h-7 px-3" disabled={busy} onClick={() => offer.ask(translateText("Publish"), (copy) => publish.mutateAsync(copy))}>
-          {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
+        <Button variant="green" size="sm" className="h-7 px-3" disabled={busy}
+          onClick={() => offer.ask({ title: translateText("Publish @{name}?", { name: bot.name }), action: translateText("Publish"), run: (copy) => publish.mutateAsync(copy) })}>
+          {publish.isPending || checking ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
            <T source={"Publish"} /></Button>
       ) : (
-        <Button variant="blurple" size="sm" className="h-7 px-3" disabled={busy} onClick={() => (bot.app && !bot.app.oneScreenInstall ? pick() : add.mutate())}>
-          {add.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Plug aria-hidden />}
+        <Button variant="blurple" size="sm" className="h-7 px-3" disabled={busy}
+          onClick={() => (bot.app && !bot.app.oneScreenInstall ? pick() : install.open({ title: translateText("Add {name} to Discord?", { name: bot.name }), action: translateText("Add to Discord"), go: (testSettings) => add.mutateAsync(testSettings) }))}>
+          {add.isPending || checking ? <LoaderCircle aria-hidden className="animate-spin" /> : <Plug aria-hidden />}
            <T source={"Add to a channel"} /></Button>
       )}
       {offer.dialog}
+      {install.dialog}
     </div>
   );
 }
