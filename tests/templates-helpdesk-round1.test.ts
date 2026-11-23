@@ -225,7 +225,7 @@ for (const storage of ["server", "bot"] as const) {
           assert.ok(!calls.resets.includes(fresh.key));
           const answered = await rig.agent({ key: fresh.key, text: "Contact the host.\nNotes: 1" }); ok(answered);
           assert.equal(lastQuestion(rig).status, "answered");
-          assert.doesNotMatch(JSON.stringify(answered.actions), /5814/);
+          assert.doesNotMatch(JSON.stringify(answered.actions), /booking 5814/i); // not /5814/: a random message id can hold those digits
         }
       }
     });
