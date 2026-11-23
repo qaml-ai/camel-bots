@@ -14,7 +14,7 @@ RUN npm run typecheck && npm run build
 
 FROM ${BASE_REGISTRY}/debian:bookworm-slim AS runtime
 ARG WORKERD_VERSION=1.20261121.1
-ARG TARGETARCH=amd64
+ARG TARGETARCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl gzip libstdc++6 \

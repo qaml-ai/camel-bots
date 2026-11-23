@@ -224,6 +224,10 @@ export class WorkerdExec implements CodeExecutor {
     let started = false;
     let released = false;
     let terminateTimer: ReturnType<typeof setTimeout> | undefined;
+    let startPerf: number | undefined;
+    let connectMs: number | null = null;
+    let executeRequestId: string | undefined;
+    let logged = false;
 
     const clearTerminateTimer = () => {
       if (terminateTimer) {
@@ -232,9 +236,19 @@ export class WorkerdExec implements CodeExecutor {
       }
     };
 
-    const notifyClose = (reason: string) => {
+    const notifyClose = (reason: string, isError = false) => {
       if (closed) return;
       closed = true;
+      if (isError && !logged) {
+        logged = true;
+        const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
+        console.error(JSON.stringify({
+          type: "workerd_exec_error",
+          ms,
+          shard: scope.shard ?? null,
+          error: reason.slice(0, 200),
+        }));
+      }
       if (listened) onClose(reason);
       else earlyCloseReason = reason;
     };
@@ -283,6 +297,7 @@ export class WorkerdExec implements CodeExecutor {
 
     const start = () => {
       started = true;
+      startPerf = performance.now();
       this.running++;
       this.active.add(abortActive);
 
@@ -295,11 +310,14 @@ export class WorkerdExec implements CodeExecutor {
         ws = socket = new WebSocket(wsUrl, { headers, handshakeTimeout: this.connectTimeoutMs });
       } catch (error) {
         release();
-        notifyClose(`Workerd sandbox connection could not start (${errorText(error)})`);
+        notifyClose(`Workerd sandbox connection could not start (${errorText(error)})`, true);
         return;
       }
 
       ws.on("open", () => {
+        if (startPerf !== undefined) {
+          connectMs = Math.round(performance.now() - startPerf);
+        }
         if (ended || closed) {
           shutdownSocket(ws);
           return;
@@ -311,7 +329,7 @@ export class WorkerdExec implements CodeExecutor {
           } catch (error) {
             release();
             shutdownSocket(ws);
-            notifyClose(`Workerd sandbox send failed (${errorText(error)})`);
+            notifyClose(`Workerd sandbox send failed (${errorText(error)})`, true);
             return;
           }
         }
@@ -325,8 +343,25 @@ export class WorkerdExec implements CodeExecutor {
         } catch {
           release();
           shutdownSocket(ws);
-          notifyClose("Workerd sandbox sent invalid JSON");
+          notifyClose("Workerd sandbox sent invalid JSON", true);
           return;
+        }
+        if (
+          !logged
+          && executeRequestId !== undefined
+          && parsed !== null
+          && typeof parsed === "object"
+          && (parsed as { type?: unknown }).type === "response"
+          && (parsed as { id?: unknown }).id === executeRequestId
+        ) {
+          logged = true;
+          const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
+          console.log(JSON.stringify({
+            type: "workerd_exec_done",
+            ms,
+            connectMs,
+            shard: scope.shard ?? null,
+          }));
         }
         deliver(parsed);
       });
@@ -336,7 +371,7 @@ export class WorkerdExec implements CodeExecutor {
         clearTerminateTimer();
         release();
         if (!ended) {
-          notifyClose(`Workerd sandbox rejected WebSocket upgrade (HTTP ${res.statusCode ?? "unknown"})`);
+          notifyClose(`Workerd sandbox rejected WebSocket upgrade (HTTP ${res.statusCode ?? "unknown"})`, true);
         }
         try { ws.terminate(); } catch {}
       });
@@ -345,7 +380,7 @@ export class WorkerdExec implements CodeExecutor {
         clearTerminateTimer();
         release();
         if (!ended) {
-          notifyClose(`Workerd sandbox connection error (${error.message || "unknown"})`);
+          notifyClose(`Workerd sandbox connection error (${error.message || "unknown"})`, true);
         }
       });
 
@@ -356,7 +391,7 @@ export class WorkerdExec implements CodeExecutor {
           const reasonText = reasonBuf.length ? reasonBuf.toString("utf8") : "";
           notifyClose(reasonText
             ? `Workerd sandbox connection closed (${code}: ${reasonText})`
-            : `Workerd sandbox connection closed (${code})`);
+            : `Workerd sandbox connection closed (${code})`, true);
         }
       });
     };
@@ -365,6 +400,9 @@ export class WorkerdExec implements CodeExecutor {
       dispatched: false,
       send(message: WireMessage) {
         if (ended || closed) return;
+        if (message.type === "request" && message.method === "execute") {
+          executeRequestId = message.id;
+        }
         if (!socket || socket.readyState === WebSocket.CONNECTING) {
           outbound.push(message);
           return;
@@ -375,7 +413,7 @@ export class WorkerdExec implements CodeExecutor {
         } catch (error) {
           release();
           shutdownSocket(socket);
-          notifyClose(`Workerd sandbox send failed (${errorText(error)})`);
+          notifyClose(`Workerd sandbox send failed (${errorText(error)})`, true);
         }
       },
       listen(onMessage, onClosed) {

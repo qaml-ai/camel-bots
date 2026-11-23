@@ -348,6 +348,83 @@ describe("WorkerdExec", () => {
       await mock.close();
     }
   });
+
+  it("emits concise structured JSON logs on completion and transport errors without leaking secrets", async () => {
+    const logs: string[] = [];
+    const errors: string[] = [];
+    const origLog = console.log;
+    const origError = console.error;
+    console.log = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
+    console.error = (...args: unknown[]) => { errors.push(args.map(String).join(" ")); };
+
+    const okMock = await startMockWsServer(ws => {
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          ws.send(JSON.stringify({
+            type: "response",
+            id: msg.id,
+            result: { output: ["ok"], truncated: false },
+          }));
+          ws.close(1000);
+        }
+      });
+    });
+    const errMock = await startMockWsServer(() => {}, { rejectUpgradeStatus: 401 });
+
+    const okPool = new WorkerdExec({ url: okMock.url, authToken: "super-secret-token-xyz" });
+    const errPool = new WorkerdExec({ url: errMock.url, authToken: "super-secret-token-xyz" });
+    try {
+      await executeCode({
+        code: "return 'secret-user-code-payload';",
+        bridge: { names: [], call: async () => null },
+        pool: okPool.scoped({ shard: "bot:canary-1" }),
+        timeoutMs: 5_000,
+      });
+
+      await assert.rejects(
+        executeCode({
+          code: "return 1;",
+          bridge: { names: [], call: async () => null },
+          pool: errPool,
+          timeoutMs: 5_000,
+        }),
+        /HTTP 401/,
+      );
+
+      // Local pool.close() should not emit workerd_exec_error.
+      okPool.close();
+      errPool.close();
+
+      const doneEvents = logs
+        .map(line => { try { return JSON.parse(line); } catch { return null; } })
+        .filter(ev => ev?.type === "workerd_exec_done");
+      const errorEvents = errors
+        .map(line => { try { return JSON.parse(line); } catch { return null; } })
+        .filter(ev => ev?.type === "workerd_exec_error");
+
+      assert.equal(doneEvents.length, 1);
+      assert.equal(doneEvents[0].shard, "bot:canary-1");
+      assert.equal(typeof doneEvents[0].ms, "number");
+      assert.equal(typeof doneEvents[0].connectMs, "number");
+
+      assert.equal(errorEvents.length, 1);
+      assert.equal(errorEvents[0].shard, null);
+      assert.equal(typeof errorEvents[0].ms, "number");
+      assert.match(errorEvents[0].error, /HTTP 401/);
+
+      const allText = [...logs, ...errors].join("\n");
+      assert.ok(!allText.includes("super-secret-token-xyz"), "authToken must never appear in logs");
+      assert.ok(!allText.includes("secret-user-code-payload"), "bot code must never appear in logs");
+    } finally {
+      console.log = origLog;
+      console.error = origError;
+      okPool.close();
+      errPool.close();
+      await okMock.close();
+      await errMock.close();
+    }
+  });
 });
 
 describe("workerdSettings and canary routing", () => {
