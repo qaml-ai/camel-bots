@@ -10,7 +10,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import { bundleBot, v8Exec } from "../src/runtime/index.ts";
+import { bundleBot, workerdExec } from "../src/runtime/index.ts";
 import { INTERNAL_SECRET_HEADER, migrate, Versions } from "../src/app/index.ts";
 
 const { positionals: [folder], values } = parseArgs({
@@ -28,7 +28,7 @@ for (const entry of await readdir(folder, { recursive: true, withFileTypes: true
   if (entry.isFile() && /\.(m?[tj]s|json)$/.test(entry.name) && !path.includes("node_modules")) files[relative(folder, path)] = await readFile(path, "utf8");
 }
 const { script, sourceMap, manifest, handlers } = await bundleBot(files, values.entry!);
-v8Exec().close();
+workerdExec().close();
 
 const db = new pg.Pool({ connectionString: env.DATABASE_URL });
 await migrate(db);

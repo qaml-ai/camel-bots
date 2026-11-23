@@ -7,13 +7,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { currentUi } from "../src/templates/released-ui.ts";
 import { SEEDS } from "./page-replay-seeds/index.ts";
 import { compiledPage, readReplay, recordCommand, REPLAY_DIR, replayFile, replayJson, replayProblems, serverProblems } from "./page-replay.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: 0 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const recorded = (existsSync(REPLAY_DIR) ? readdirSync(REPLAY_DIR) : []).filter(file => file.endsWith(".json")).map(file => file.slice(0, -".json".length)).sort();

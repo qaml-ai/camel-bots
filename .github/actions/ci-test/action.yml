@@ -7,10 +7,22 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/v8-exec
     - uses: ./.github/actions/test-postgres
       id: postgres
     - uses: ./.github/actions/node-dependencies
+    - uses: actions/cache@v4
+      id: workerd-deps
+      with:
+        path: workerd/node_modules
+        key: workerd-node-modules-${{ runner.os }}-${{ runner.arch }}-22-${{ hashFiles('workerd/package-lock.json', 'workerd/package.json') }}
+    - if: steps.workerd-deps.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm --prefix workerd ci
+    - shell: bash
+      run: npm --prefix workerd run typecheck && npm --prefix workerd run build
+    - if: inputs.shard == 1
+      shell: bash
+      run: WORKERD_BIN="$(pwd)/node_modules/.bin/workerd" npm --prefix workerd run verify
     - if: inputs.shard == 1
       shell: bash
       run: node --test scripts/ci-reuse.test.cjs

@@ -138,28 +138,50 @@ export class BundleMap {
 }
 
 /**
- * A place in the script as V8 writes it in a stack line: `(bot.js:LINE:COL)`, or `at bot.js:LINE:COL` for a function
- * without a name. A number that runs into a cut ("bot.js:3:61…") is not one.
+ * A place in the script as the sandbox writes it in a stack line: `(bot.js:LINE:COL)`, or `at bot.js:LINE:COL` for a
+ * function without a name. A number that runs into a cut ("bot.js:3:61…") is not one.
  */
 const PLACE = /(\(|\bat (?:async )?)bot\.js:(\d+):(\d+)(?=[),\s]|$)/g;
-const parsed = new WeakMap<object, BundleMap | null>();
+const parsed = new WeakMap<object, { map: BundleMap; scriptLines?: string[] } | null>();
+
+/**
+ * Convert a 1-based UTF-8 byte column (as QuickJS-NG reports in `Error.stack`) to a 1-based UTF-16 code-unit column
+ * (as esbuild's source maps use). Identity on ASCII-only lines.
+ */
+function utf8ColToUtf16(lineText: string, utf8Col: number): number {
+  const targetBytes = utf8Col - 1;
+  if (targetBytes <= 0) return 1;
+  let bytes = 0;
+  let i = 0;
+  while (i < lineText.length && bytes < targetBytes) {
+    const cp = lineText.codePointAt(i)!;
+    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return i + 1;
+}
 
 /**
  * `text` with each place in the script (`bot.js:LINE:COL`) said as the bot's file and line (`lib/moderation/raid.ts:377`),
  * by `version`'s source map; the function names and everything else as they are. A place the map has no file for, and
  * all of the text of a version without a map, stay as they are. The map is read once per version object.
  */
-export function mapStack(text: string, version: { readonly sourceMap?: string }): string {
+export function mapStack(text: string, version: { readonly sourceMap?: string; readonly script?: string }): string {
   if (!version.sourceMap || !text.includes("bot.js:")) return text;
-  let map = parsed.get(version);
-  if (map === undefined) {
-    map = BundleMap.parse(version.sourceMap);
-    parsed.set(version, map);
+  let entry = parsed.get(version);
+  if (entry === undefined) {
+    const map = BundleMap.parse(version.sourceMap);
+    entry = map ? { map, ...(version.script !== undefined ? { scriptLines: version.script.split("\n") } : {}) } : null;
+    parsed.set(version, entry);
   }
-  if (!map) return text;
-  const found = map;
+  if (!entry) return text;
+  const { map, scriptLines } = entry;
   return text.replace(PLACE, (place, before: string, line: string, column: string) => {
-    const at = found.at(Number(line) - SCRIPT_FIRST_LINE + 1, Number(column));
+    const scriptLine = Number(line) - SCRIPT_FIRST_LINE + 1;
+    const rawCol = Number(column);
+    const lineText = scriptLines?.[scriptLine - 1];
+    const utf16Col = lineText !== undefined ? utf8ColToUtf16(lineText, rawCol) : rawCol;
+    const at = map.at(scriptLine, utf16Col);
     return at ? `${before}${at.file}:${at.line}` : place;
   });
 }

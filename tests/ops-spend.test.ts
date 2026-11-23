@@ -11,7 +11,7 @@ import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { refreshExternal } from "../src/ops/watcher.ts";
 import { SPEND_BACKFILL_KEY, USAGE_KEY, backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, recordBuilderSpend, spendReport } from "../src/ops/spend.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -27,7 +27,7 @@ const PEOPLE: Record<string, typeof MIGUEL> = { miguel: MIGUEL, eve: EVE };
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") {
     const who = (new URLSearchParams(String(req.body)).get("code") ?? "").split(":")[0];

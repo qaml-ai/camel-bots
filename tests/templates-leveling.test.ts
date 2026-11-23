@@ -1,8 +1,7 @@
 // Leveling critic round 1: the fourteen acceptance points, plus the existing XP, roles, reset, board and math tests.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { GuildRole } from "../src/types.ts";
@@ -10,8 +9,8 @@ import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, la
 import { levelFor, progress, xpForLevel } from "../templates/lib/leveling/xp.ts";
 import { REFUSED_MS, ROLES_FRESH_MS, TEXT, WALK_ROLES_A_RUN } from "../templates/lib/leveling/config.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const A = IDS.guildA, B = IDS.guildB;
 const bo = { id: IDS.bo, name: "Bo" }, cy = { id: IDS.cy, name: "Cy" };

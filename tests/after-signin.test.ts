@@ -19,7 +19,7 @@ import { afterSignupOf, stoppedAt } from "../src/ops/after-signin.ts";
 import { detect } from "../src/ops/watcher.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { appPage } from "../src/shared/app-start.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -91,7 +91,7 @@ type Person = keyof typeof people;
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 // Discord's OAuth: a code names who signs in (`ana:<anything>`), and so does its token.
 discord.handler = req => {
   if (req.method === "POST" && req.path === "/oauth2/token") return { body: { access_token: `token-${new URLSearchParams(req.body).get("code")!.split(":")[0]}`, expires_in: 3600 } };

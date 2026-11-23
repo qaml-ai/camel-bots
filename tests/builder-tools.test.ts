@@ -7,14 +7,13 @@ import { managerFixture } from "./manager-fixture.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, resumeId, TEMPLATE_OWNER_ONLY, TEMPLATE_PAGE_ONLY, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_UNDO_WHAT } from "../src/api/builder.ts";
 import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { assembleTemplate, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { DASHBOARD_NEXT } from "../src/templates/draft.ts";
 import { PAGE_NOT_ASKED, PAGE_TAKEN_OUT } from "../src/templates/update.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { DiscordApps, DiscordRest, PgBotDirectory, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
 import { MadeWithOff } from "../src/app/made-with-off.ts";
@@ -39,7 +38,7 @@ const publicUrl = "https://bots.example";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 const apps = new FakeApps();
 // Discord misbehaving, when a test says so: slow to take an app's commands, refusing them, or limiting renames.
 const trouble = { slowCommands: 0, refuseCommands: false, limitRenames: false };
@@ -404,7 +403,7 @@ test("reset_test_data starts a bot's preview database afresh, for its owner's ag
   assert.equal(await generation(), before + 1);
 });
 
-const skipV8 = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skipV8 = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const byAna = { via: "api", from: USERS.ana.id };
 
 test("publish_bot, rollback_bot and delete_bot wait for the person's approval, take ids, and act once per call", async () => {
@@ -653,7 +652,7 @@ test("search_voices defaults to ElevenLabs, returns compact metadata and reports
 });
 
 
-test("check and save warn about ElevenLabs access and preserve searched ownership", { skip: !existsSync(v8ExecBinary()) }, async () => {
+test("check and save warn about ElevenLabs access and preserve searched ownership", { skip: !workerdAvailable() }, async () => {
   const made = await tool("create_bot", { name: "voice-check", description: "Voice validation" });
   assert.equal(made.error, false);
   const bot = made.value.bot.id;

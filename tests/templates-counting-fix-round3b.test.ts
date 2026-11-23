@@ -2,14 +2,13 @@
 // words, not a fault.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import type { ChannelInfo } from "../src/types.ts";
 import { IDS, TemplateRig } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 const options = { skip, timeout: 180_000 };
 const GUILD = IDS.guildA;
 

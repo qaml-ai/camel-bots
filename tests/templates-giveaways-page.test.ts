@@ -2,8 +2,7 @@
 // The same reads run as Ada and Cy. The action tests compare what pressing the buttons does in Discord.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { pagePickerFields, pagePickerProblem, serverPicker } from "../src/api/page-fields.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolveProp, type PageNode, type PageProp, type PageTree } from "../src/shared/pages/tree.ts";
@@ -15,8 +14,8 @@ import { lengthWords, runningPost } from "../templates/lib/giveaways/views.ts";
 import { checkBotClean, components, IDS, pageBudgetProblems, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { ADA, CHANNELS, CY, DAY, GUILD, P, ROLES, seed } from "./templates-giveaways-page-seed.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 const options = { skip, timeout: 300_000 };
 test.after(() => pool.close());
 

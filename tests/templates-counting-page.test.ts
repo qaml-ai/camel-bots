@@ -2,16 +2,15 @@
 // Actions and permissions have their own files, as on moderation's dashboard.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { PAGE } from "../templates/lib/counting/copy.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageItemAccess, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
 import { checkBotClean, IDS, TemplateRig, type Checked, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 const options = { skip, timeout: 300_000 };
 const opened: TemplateRig[] = [];
 test.after(() => { for (const rig of opened) rig.close(); pool.close(); });

@@ -7,7 +7,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { APP_UNIT, DiscordApps, LocalTokenVault, preferred } from "../src/discord/index.ts";
 import { FakeApps, FakeGateway, FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
@@ -27,7 +27,7 @@ test("leased: the shared app's shards spread over the gateway nodes; a drain han
     return undefined;
   };
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   const nodes: BotsNode[] = [];
   after(async () => {
     for (const node of nodes) await node.crash().catch(() => {});
@@ -125,7 +125,7 @@ test("leased: a drain hands its connections on at once, while a message it is st
     return fakeApps.handle(req);
   };
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   const nodes: BotsNode[] = [];
   after(async () => {
     for (const node of nodes) await node.crash().catch(() => {});

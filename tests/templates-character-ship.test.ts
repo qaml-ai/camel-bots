@@ -3,12 +3,11 @@
 // tests/templates-character.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { BOT, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const alex = { id: IDS.bo, name: "Alex" };

@@ -1,10 +1,9 @@
 // The trivia dashboard in a server of 5,000 players. Long names and questions put JSON escaping on the page budget.
 // Check each list against the fixture, keep a second server with overlapping ids, and time every page read.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { bank, fromRow, toAsk, type Question } from "../templates/lib/trivia/questions.ts";
@@ -12,9 +11,9 @@ import { periodsAt } from "../templates/lib/trivia/store.ts";
 import { IDS, TemplateRig } from "./template-harness.ts";
 import { ADA, BO, CHANNELS, DAY, HOUR, PLAYERS, ZONE, seed, seedOther } from "./templates-trivia-page-seed.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const options = { skip, timeout: 300_000 };
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const pool = new LocalWorkerdExec();
 /**
  * This server's 25 channels share its server-wide permissions. The test host normally knows only its own channels.
  */

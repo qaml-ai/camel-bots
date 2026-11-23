@@ -1,6 +1,5 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { Agents } from "@camelai/run";
 import { Bots, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE, type BotsDeps, type PreviewInput } from "../src/api/bots.ts";
 import { Drafts } from "../src/api/drafts.ts";
@@ -11,7 +10,7 @@ import { TestServerCounts, type TestServerCounter, type TestServerKind } from ".
 import type { CopySource, ServerCopies, ServerCopy } from "../src/app/server-copy.ts";
 import { Versions } from "../src/app/versions.ts";
 import { Permissions } from "../src/discord/api.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { ChannelInfo, GuildRole } from "../src/types.ts";
@@ -19,8 +18,8 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { ed25519, FakeRest } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
-const pool = new V8Exec({ prespawn: 0 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 after(async () => { pool.close(); await builds.close(); });
 const options = { skip, timeout: 120_000 };
 const OWNER = { id: "300000000000000555", name: "Ana" };

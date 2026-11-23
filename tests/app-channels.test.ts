@@ -3,14 +3,13 @@
 // recorded for it alone, and a version without the capability is refused.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -43,7 +42,7 @@ test("a ticket bot makes a private thread and reads its channel once its manifes
   };
   const keys = ed25519();
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});
@@ -102,7 +101,7 @@ test("a released bot's live error names its own file and line from the stored ma
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const keys = ed25519();
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});

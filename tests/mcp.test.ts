@@ -5,13 +5,12 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { TURN_LIMIT_REPLY, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
 import { OPENAI_APPS_CHALLENGE } from "../src/api/apps-challenge.ts";
 import { STARTERS } from "../src/api/mcp.ts";
 import { hashPassword } from "../src/api/passwords.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { AI_PLATFORMS, MODEL_ID } from "../plugins/chatgpt/build.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -19,7 +18,7 @@ import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const APP = "500000000000000001";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
 const publicUrl = "https://bots.example";
@@ -29,7 +28,7 @@ const REVIEWER = { email: "review@example.com", password: "correct-horse-battery
 test("MCP over OAuth: discovery, registration, password and Discord sign-in, consent, the tools, the widget, refresh, revocation", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});

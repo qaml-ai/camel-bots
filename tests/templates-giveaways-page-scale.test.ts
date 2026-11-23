@@ -1,15 +1,14 @@
 // The giveaways dashboard on a full server. Exercise the actual page calls, including the last pages of
 // Yours, a 50,000-person entry list and a draw with 2,000 skips. Time the whole read, including the host.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
 import { CY, DAY, HOUR, seedServer } from "./templates-giveaways-page-seed.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const options = { skip, timeout: 180_000 };
 

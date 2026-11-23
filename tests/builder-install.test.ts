@@ -5,16 +5,15 @@
 // with Discord faked at its HTTP boundary and camelRun at its API (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
@@ -29,7 +28,7 @@ const publicUrl = "https://bots.example";
 test("request_install, list_installs, GET /bots/:id/add and the changes to publish", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});

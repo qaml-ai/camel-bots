@@ -8,7 +8,7 @@ import { ApiError } from "../src/api/http.ts";
 import type { CopyChoice, CopySource, ServerCopies, ServerCopy } from "../src/app/server-copy.ts";
 import type { TestServerCounter } from "../src/app/test-server-counts.ts";
 import type { ChannelInfo, GuildRole } from "../src/types.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -93,7 +93,7 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
   const db = pool();
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   const copies = new FakeCopies();
   const counts: Parameters<TestServerCounter["add"]>[] = [];
   const testServers: TestServerCounter = { add: (...args) => { counts.push(args); } };

@@ -15,7 +15,7 @@ import {
   DiscordHeldError, DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
-import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, shouldUseWorkerdForLoadScript, typecheck, type CodeExecutor, type WorkerdCanary } from "../runtime/index.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
@@ -238,8 +238,6 @@ export interface BotsDeps {
   /** The app's REST client (its bot token): channels of guilds. */
   rest: DiscordRest;
   pool?: CodeExecutor;
-  /** Optional self-hosted workerd executor canary routing (docs/operations/workerd-phase1.md). */
-  workerd?: WorkerdCanary;
   /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
@@ -1870,16 +1868,11 @@ export class Bots {
     return { releasedVersion: row.version, savedIsLive: !!row.same };
   }
 
-  private loadScriptPool(): CodeExecutor | undefined {
-    if (shouldUseWorkerdForLoadScript(this.deps.workerd)) return this.deps.workerd!.pool;
-    return this.deps.pool;
-  }
-
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
   async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; sourceMap?: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
     try {
       const files = sources ?? await this.saved(bot);
-      const pool = this.loadScriptPool();
+      const pool = this.deps.pool;
       const bundled = await bundleBot(codeOf(files), ENTRY, pool ? { pool } : {});
       const storageProblem = bot && await this.storageProblem(bot, bundled.manifest);
       if (storageProblem) return { ok: false, problems: [{ file: ENTRY, message: storageProblem }] };
@@ -3063,7 +3056,7 @@ export class Bots {
     // has on this runtime.
     let handlers: HandlerName[];
     try {
-      const pool = this.loadScriptPool();
+      const pool = this.deps.pool;
       const loaded = await loadScript(target.script, { ...(pool ? { pool } : {}), ...(target.sourceMap ? { sourceMap: target.sourceMap } : {}) });
       if (!isDeepStrictEqual(JSON.parse(JSON.stringify(loaded.manifest)), target.manifest)) throw new BundleError("Its manifest changed", [{ message: "The script's manifest no longer matches the one it was released with" }]);
       handlers = loaded.handlers;

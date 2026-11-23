@@ -8,17 +8,16 @@
 // Postgres, v8-exec and SQLite, with Discord faked at its REST boundary.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
 import { HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, PAGE_VIEWER_SLICE, SendLimiter } from "../src/discord/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { EventOutcome, MessageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 /** Members with the page open, each a viewer of their own; the first also posts the bot's own events' messages. */
@@ -66,7 +65,7 @@ async function setup() {
     return undefined;
   };
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   const node: BotsNode = await createNode({
     node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },

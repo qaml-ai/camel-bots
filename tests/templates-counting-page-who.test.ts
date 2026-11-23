@@ -2,15 +2,14 @@
 // A channel picker must also check View Channel and Send Messages, and never acts on another server's channels.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo } from "../src/types.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PagePerson, type Run } from "./template-harness.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 const options = { skip, timeout: 240_000 };
 const A = IDS.guildA, B = IDS.guildB;
 const host = RecordingDiscordHost.prototype, realPermissions = host.memberPermissions, realChannels = host.listChannels;

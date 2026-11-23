@@ -11,11 +11,13 @@ import {
   WorkerdHttpError,
   execWebSocketUrl,
   safeWorkerdUrl,
-  shouldUseWorkerdForBot,
-  shouldUseWorkerdForLoadScript,
-  shouldUseWorkerdForPreview,
   workerdSettings,
 } from "../src/runtime/workerd-exec.ts";
+import {
+  LocalWorkerdExec,
+  workerdAvailable,
+  workerdBinary,
+} from "../src/runtime/workerd-local.ts";
 
 interface MockWsServer {
   url: string;
@@ -427,78 +429,96 @@ describe("WorkerdExec", () => {
   });
 });
 
-describe("workerdSettings and canary routing", () => {
-  it("keeps every flag safely OFF when WORKERD_URL is unset", () => {
+describe("workerdSettings", () => {
+  it("defaults cleanly when WORKERD_URL is unset", () => {
     const empty = workerdSettings({});
     assert.equal(empty.url, undefined);
     assert.equal(empty.authToken, undefined);
     assert.equal(empty.max, 128);
-    assert.equal(empty.loadScript, false);
-    assert.equal(empty.previews, false);
-    assert.deepEqual([...(empty.bots as Set<string>)], []);
 
-    // Even if rollout flags are set in env, missing WORKERD_URL disables everything.
-    const noUrl = workerdSettings({
-      WORKERD_AUTH_TOKEN: "secret",
-      WORKERD_EXEC_LOAD_SCRIPT: "true",
-      WORKERD_EXEC_PREVIEWS: "1",
-      WORKERD_EXEC_BOTS: "*",
-    });
+    const noUrl = workerdSettings({ WORKERD_AUTH_TOKEN: "secret" });
     assert.equal(noUrl.url, undefined);
-    assert.equal(noUrl.loadScript, false);
-    assert.equal(noUrl.previews, false);
-    assert.equal(shouldUseWorkerdForBot(noUrl, "bot-1"), false);
-    assert.equal(shouldUseWorkerdForPreview(noUrl, "bot-1"), false);
-    assert.equal(shouldUseWorkerdForLoadScript(noUrl), false);
+    assert.equal(noUrl.authToken, undefined);
+    assert.equal(noUrl.max, 128);
   });
 
-  it("parses env vars and evaluates bot, preview, and loadScript routing correctly", () => {
-    const partial = workerdSettings({
+  it("parses WORKERD_URL, WORKERD_AUTH_TOKEN, and WORKERD_MAX_CONCURRENT", () => {
+    const configured = workerdSettings({
       WORKERD_URL: "http://workerd.internal:8787",
       WORKERD_AUTH_TOKEN: "tok-123",
       WORKERD_MAX_CONCURRENT: "64",
-      WORKERD_EXEC_LOAD_SCRIPT: "on",
-      WORKERD_EXEC_PREVIEWS: "off",
-      WORKERD_EXEC_BOTS: "bot-a, bot-b , ",
     });
 
-    assert.equal(partial.url, "http://workerd.internal:8787");
-    assert.equal(partial.authToken, "tok-123");
-    assert.equal(partial.max, 64);
-    assert.equal(partial.loadScript, true);
-    assert.equal(partial.previews, false);
-    assert.equal(shouldUseWorkerdForLoadScript(partial), true);
-    assert.equal(shouldUseWorkerdForBot(partial, "bot-a"), true);
-    assert.equal(shouldUseWorkerdForBot(partial, "bot-b"), true);
-    assert.equal(shouldUseWorkerdForBot(partial, "bot-c"), false);
-    // Preview follows bot allowlist when previews=false.
-    assert.equal(shouldUseWorkerdForPreview(partial, "bot-a"), true);
-    assert.equal(shouldUseWorkerdForPreview(partial, "bot-c"), false);
-
-    // Previews=true covers all bots' previews without turning on live events for non-canary bots.
-    const previewsOnly = workerdSettings({
-      WORKERD_URL: "http://workerd.internal:8787",
-      WORKERD_EXEC_PREVIEWS: "true",
-    });
-    assert.equal(shouldUseWorkerdForPreview(previewsOnly, "any-bot"), true);
-    assert.equal(shouldUseWorkerdForBot(previewsOnly, "any-bot"), false);
-    assert.equal(shouldUseWorkerdForLoadScript(previewsOnly), false);
-
-    // Wildcard bots covers every bot.
-    const allBots = workerdSettings({
-      WORKERD_URL: "https://workerd.internal",
-      WORKERD_EXEC_BOTS: "*",
-    });
-    assert.equal(allBots.bots, "*");
-    assert.equal(shouldUseWorkerdForBot(allBots, "any-bot"), true);
-    assert.equal(shouldUseWorkerdForPreview(allBots, "any-bot"), true);
+    assert.equal(configured.url, "http://workerd.internal:8787");
+    assert.equal(configured.authToken, "tok-123");
+    assert.equal(configured.max, 64);
   });
 
   it("validates malformed settings and redacts credentials in safeWorkerdUrl", () => {
     assert.throws(() => workerdSettings({ WORKERD_URL: "ftp://bad" }), /http:|https:|ws:|wss:/);
     assert.throws(() => workerdSettings({ WORKERD_MAX_CONCURRENT: "0" }), /positive integer/);
-    assert.throws(() => workerdSettings({ WORKERD_URL: "http://localhost:8787", WORKERD_EXEC_PREVIEWS: "maybe" }), /must be a boolean/);
     assert.equal(safeWorkerdUrl("https://user:secret@workerd.internal:8443/"), "https://workerd.internal:8443");
+  });
+});
+
+describe("LocalWorkerdExec", () => {
+  it("delegates directly to WorkerdExec when url / WORKERD_URL is configured without spawning a subprocess", async () => {
+    let seenAuth: string | undefined;
+    const mock = await startMockWsServer((ws, req) => {
+      seenAuth = req.headers.authorization;
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          ws.send(JSON.stringify({
+            type: "response",
+            id: msg.id,
+            result: { output: ["remote-ok"], truncated: false, cpuMs: 1 },
+          }));
+        }
+      });
+    });
+
+    const pool = new LocalWorkerdExec({
+      env: { WORKERD_URL: mock.url, WORKERD_AUTH_TOKEN: "remote-tok", WORKERD_MAX_CONCURRENT: "4" },
+    });
+    try {
+      assert.equal(pool.max, 4);
+      const res = await executeCode({
+        code: "1 + 1",
+        bridge: { names: [], call: async () => null },
+        pool,
+        timeoutMs: 5_000,
+      });
+      assert.equal(seenAuth, "Bearer remote-tok");
+      assert.deepEqual(res.output, ["remote-ok"]);
+      assert.equal(pool.running, 0);
+      assert.equal(pool.queued, 0);
+    } finally {
+      pool.close();
+      await mock.close();
+    }
+  });
+
+  it("lazily spawns local workerd, runs code and tools, and tears down cleanly on close()", { skip: !workerdAvailable({ ...process.env, WORKERD_URL: "" }) && !process.env.CI && "workerd is not ready" }, async () => {
+    assert.ok(workerdBinary({ ...process.env, WORKERD_URL: "" }), "workerd binary should be discoverable");
+    const pool = new LocalWorkerdExec({ env: { ...process.env, WORKERD_URL: "" }, max: 4 });
+    try {
+      assert.equal(pool.running, 0);
+      const result = await executeCode({
+        code: "const res = await tools.echo({ n: 21 }); return res.n * 2;",
+        bridge: {
+          names: ["echo"],
+          async call(_name, args) { return args; },
+        },
+        pool,
+        timeoutMs: 15_000,
+      });
+      assert.equal(result.returned?.json, true);
+      assert.equal(result.output[result.returned!.index!], "42");
+      assert.equal(pool.running, 0);
+    } finally {
+      pool.close();
+    }
   });
 });
 

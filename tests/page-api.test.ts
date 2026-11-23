@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync } from "node:fs";
 import { createNode } from "../src/app/index.ts";
 import { Bots } from "../src/api/bots.ts";
 import { createApi } from "../src/api/api.ts";
@@ -8,7 +7,7 @@ import { GuildAccess } from "../src/api/guild-access.ts";
 import { ApiError } from "../src/api/http.ts";
 import { PageGuard } from "../src/api/page-routes.ts";
 import { pageImage } from "../src/api/page-image.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -46,12 +45,12 @@ function skewedClock(t: { after: (fn: () => void) => void }) {
   t.after(() => { Date.now = realNow; });
 }
 
-test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fresh permissions", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fresh permissions", { skip: !workerdAvailable() && !process.env.CI, timeout: 120_000 }, async t => {
   skewedClock(t);
   const rest = await new FakeRest().start();
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   const node = await createNode({ node: "page-api", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
@@ -298,11 +297,11 @@ export default (<Page title="Admins" access="guildAdmin" activity><Text>{bot.dat
 export default (<Page title="Mine"><Text>{bot.data("mine")}</Text></Page>);`,
 };
 
-test("HTTP pages: access on every summary, and the owner's preview as its admin or member", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+test("HTTP pages: access on every summary, and the owner's preview as its admin or member", { skip: !workerdAvailable() && !process.env.CI, timeout: 120_000 }, async t => {
   const rest = await new FakeRest().start();
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   const node = await createNode({ node: "page-view-as", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
@@ -485,12 +484,12 @@ export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone
 export default (<Page title={bot.data("season").name} access="member"><Text>{bot.data("everyone")}</Text></Page>);`,
 };
 
-test("HTTP pages: what a handler said stays with the bot's people, and who may look at a preview as someone else", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+test("HTTP pages: what a handler said stays with the bot's people, and who may look at a preview as someone else", { skip: !workerdAvailable() && !process.env.CI, timeout: 120_000 }, async t => {
   skewedClock(t);
   const rest = await new FakeRest().start();
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   const node = await createNode({ node: "page-said", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
@@ -718,7 +717,7 @@ test("image proxy limits each viewer to four concurrent fetches within the node 
   await assert.rejects(pageImage(req, undefined, fetcher, U), /failed/);
 });
 
-test("kit 3 picks and Message mentions cross the real page executor with injected trees", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+test("kit 3 picks and Message mentions cross the real page executor with injected trees", { skip: !workerdAvailable() && !process.env.CI, timeout: 120_000 }, async t => {
   const { DiscordRest } = await import("../src/discord/rest.ts");
   const C = "200000000000000001", R = "800000000000000001";
   const rest = await new FakeRest().start();
@@ -731,7 +730,7 @@ test("kit 3 picks and Message mentions cross the real page executor with injecte
     return /\/commands$/.test(req.path) ? { body: [] } : undefined;
   };
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const node = await createNode({ node: "page-kit3", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });

@@ -4,11 +4,10 @@
 // (Postgres log, SQLite workers, two nodes), then end to end on a node's dispatcher with v8-exec.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { pageClaim, pageFinish } from "../src/app/dispatcher.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore, type BotDatabase } from "../src/storage/index.ts";
 import type { BotManifest, EventOutcome, PageEvent } from "../src/types.ts";
 import { DEFAULT_INPUT, PAGE_LIMITS } from "../src/shared/bot-ui.ts";
@@ -323,7 +322,7 @@ test("a method expiring in its second wait keeps a failed claim so retry is defi
 });
 
 // End to end: the dispatcher's runHere, with a released version, v8-exec and Discord faked at REST.
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const APP = "500000000000000001";
 const BOT = `
   export const ui = {
@@ -355,7 +354,7 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   const rest = await new FakeRest().start();
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   const node: BotsNode = await createNode({
     node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },

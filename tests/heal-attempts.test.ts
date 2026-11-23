@@ -4,13 +4,12 @@
 // Postgres with the heal worker faked (camelRun's run, and the edits it leaves in its scratch copy).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundleBot, BundleError, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, BundleError, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { SqliteWorkers } from "../src/storage/index.ts";
 import { diffFiles, failureSignature, healMode, healVerdict, HEAL_LIMITS, type ReplayRun } from "../src/ops/heal-verdict.ts";
 import { eventOf, replayEvents } from "../src/ops/heal-replay.ts";
@@ -27,8 +26,8 @@ const { pool: pgPool } = await testDatabase();
 const db = pgPool();
 after(async () => { await db.end().catch(() => {}); });
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 const workers = new SqliteWorkers({ size: 1, dedicated: 0 });
 after(async () => { pool.close(); await workers.close(); });
 

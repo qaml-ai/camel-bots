@@ -10,7 +10,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { BotConfig } from "../src/app/bot-config.ts";
@@ -40,7 +40,7 @@ const BO_CHANNEL = "810000000000000001";
 const discord = await new FakeRest().start();
 let discordMeDown = false;
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") {
     const user = new URLSearchParams(req.body).get("code")!.split(":")[0];

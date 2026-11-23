@@ -1,9 +1,8 @@
 // Discord entry points shared by the tickets dashboard tests and its picture seed.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import type { TestContext } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, GuildMember } from "../src/types.ts";
 import { PAGE, TEXT, TICKET_TYPES } from "../templates/lib/tickets/config.ts";
@@ -12,13 +11,13 @@ import { fillTemplate, formatNumber, plural } from "../templates/lib/core/text.t
 import { span } from "../templates/lib/tickets/cards.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, lastMessage, textOf, type PagePerson, type Person, type Run } from "./template-harness.ts";
 
-export const options = { skip: !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built", timeout: 300_000 };
-let workers: V8Exec | undefined;
+export const options = { skip: !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)", timeout: 300_000 };
+let workers: LocalWorkerdExec | undefined;
 export function closePool() {
   return workers?.close();
 }
 export function pool() {
-  return (workers ??= new V8Exec({ prespawn: 1 }));
+  return (workers ??= new LocalWorkerdExec());
 }
 export const G = IDS.guildA,
   HOUR = 3_600_000,

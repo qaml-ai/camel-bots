@@ -2,8 +2,7 @@
 // card, the day's question or last week's results, and must not hand out half points for a hint nobody saw.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, components, textOf, type Run } from "./template-harness.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
@@ -11,8 +10,8 @@ import {
   BUDGET, SLOW, ada, bo, called, decideWith, dueNow, edits, fireUntil, ok, points, reveals, roundRow, sends, startRound, timers, typedRound,
 } from "./templates-games-rig.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const GONE = "Unknown Message (10008)";

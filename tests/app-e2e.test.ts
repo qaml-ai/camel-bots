@@ -11,13 +11,13 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, moveBot } from "../src/discord/index.ts";
-import { BUNDLE_LIMITS, bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { BUNDLE_LIMITS, bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeApps, FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { INTERNAL_SECRET_HEADER } from "../src/app/dispatcher.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -53,7 +53,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   };
   const keys = ed25519();
   const objects = new MemoryObjectStore();
-  const v8 = new V8Exec({ prespawn: 2 });
+  const v8 = new LocalWorkerdExec();
   const nodes: BotsNode[] = [];
   // Before anything that can fail: a server left listening keeps this file's process alive, and the run waits on it.
   after(async () => {
@@ -256,7 +256,7 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
     if (req.method === "GET" && /\/guilds\/\d+\/commands$/.test(req.path)) return { body: [] };
     return apps.handle(req);
   };
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const nodes: BotsNode[] = [];
   after(async () => {
     for (const node of nodes) await node.crash().catch(() => {});

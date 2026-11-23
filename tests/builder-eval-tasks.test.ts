@@ -7,14 +7,13 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 
 // Before the app is loaded: the eval's test-server roles (tcustom's Booster), read once at load (src/app/preview.ts).
 process.env.PREVIEW_EVAL_ROLES = "1";
 const { createNode } = await import("../src/app/index.ts");
 const { sourceHash, TEMPLATE } = await import("../src/api/bots.ts");
 const { lintDraft } = await import("../src/api/draft-lint.ts");
-const { V8Exec, v8ExecBinary } = await import("../src/runtime/index.ts");
+const { LocalWorkerdExec, workerdAvailable } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { addModules, assembleTemplate, readCatalog, templateFiles } = await import("../src/templates/assemble.ts");
 const { templateStats } = await import("../scripts/builder-eval-grade.ts");
@@ -27,13 +26,13 @@ const { unacknowledged } = await import("./template-harness.ts");
 type Ctx = import("../scripts/builder-eval-tasks.ts").Ctx;
 type Check = import("../scripts/builder-eval-tasks.ts").Check;
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const PERSON = "300000000000000077";
 const publicUrl = "https://bots.example";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: skip ? 0 : 1 });
+const v8 = new LocalWorkerdExec();
 discord.handler = async req => {
   if (req.method === "POST" && req.path === "/oauth2/token") {
     const user = new URLSearchParams(req.body).get("code")!.split(":")[0];

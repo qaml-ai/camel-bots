@@ -3,15 +3,14 @@
 // the look-back set the record's time, blank runs, counting by 2s, and the smaller fixes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { IDS, TemplateRig, lastMessage, textOf, type Run } from "./template-harness.ts";
 import { parseCount } from "../templates/lib/counting/rules.ts";
 import { ada, bo, cy, messageWith, ok, sends, SLOW } from "./templates-games-rig.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const reactions = (run: Run) => run.calls.filter(call => call.method === "react").map(call => call.args[2]);

@@ -1,10 +1,10 @@
 import { test, after } from "node:test";
 import { camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createHmac } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -31,7 +31,7 @@ const GENERAL = "200000000000000002", OTHER_CHANNEL = "200000000000000003";
 const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: null };
 const BO = { id: "300000000000000002", username: "bo", global_name: "Bo", avatar: null };
 const origin = "https://bots.example", secret = "a-session-secret-of-at-least-32-characters";
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const decode = (state: string) => JSON.parse(Buffer.from(state.split(".")[0]!, "base64url").toString());
 const seal = (claim: unknown) => {
   const value = Buffer.from(JSON.stringify(claim)).toString("base64url");
@@ -120,7 +120,7 @@ test("About and shared availability share at most 500 releases, including concur
 });
 
 test("public links, installs, lifecycle, reports and the team kill switch", { skip, timeout: 120_000 }, async t => {
-  const fake = await new FakeRest().start(), runtime = await fakeCamelRun(), v8 = new V8Exec({ prespawn: 1 });
+  const fake = await new FakeRest().start(), runtime = await fakeCamelRun(), v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => { await node?.crash(); v8.close(); await fake.stop(); await runtime.close(); });
   let guild = GUILD;

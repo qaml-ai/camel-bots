@@ -6,7 +6,7 @@ import type { Db } from "../src/db.ts";
 import { MigrationRepair, type GivenSteps, type MigrationRepairDeps } from "../src/app/migration-repair.ts";
 import { setEdit } from "../src/app/migration-steps.ts";
 import { Versions } from "../src/app/versions.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import type { BotManifest } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -14,7 +14,7 @@ import { testDatabase } from "./storage-helpers.ts";
 // The team's repair of a bot whose live version dropped database steps its databases ran (src/app/migration-repair.ts):
 // the rule's pick, a dry run, the release, its refusals, the failures it counts, and the scan of every bot. Then the lists
 // an operator gives, for a step a version edited after it ran.
-const pool = new V8Exec({ prespawn: 0 });
+const pool = new LocalWorkerdExec();
 after(async () => { pool.close(); await builds.close(); });
 
 const db = (await testDatabase()).pool();

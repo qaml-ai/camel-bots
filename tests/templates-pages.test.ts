@@ -7,14 +7,13 @@
 // tests/templates-pages-copy.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { checkBot, checkBotClean, IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import { onRelease19, pagedBot, PAGEDEMO, PAGEDEMO_PAGE, pagedTemplates } from "./templates-pages-rig.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const options = { skip, timeout: 120_000 };
 

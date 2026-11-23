@@ -1,12 +1,12 @@
 // Records a template module's dashboard page with its real handlers' answers on a seeded server, for the web mock's
 // pictures (`?mockPages=replay-<module>`): web/src/api/mock/replay/<module>.json. tests/page-replay.ts does the work;
-// the seeds are tests/page-replay-seeds. It needs v8-exec, so it runs on the pool, and the file comes back with it:
+// the seeds are tests/page-replay-seeds. It needs workerd, so it runs on the pool, and the file comes back with it:
 //   scripts/sprite-test --dirty --artifacts=web/src/api/mock/replay --output=/tmp/replay HEAD npm run replay:record -- <module> \
 //     && cp /tmp/replay/shard-1/<module>.json web/src/api/mock/replay/
 // A module's recordings are its seed (moderation) and its variants (moderation-empty): a module id records all of them,
 // `<module>-<variant>` one. With no module (or `all`), every seed.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { SEEDS } from "../tests/page-replay-seeds/index.ts";
 import { recordCommand, recordPage, REPLAY_DIR, replayFile, replayJson } from "../tests/page-replay.ts";
 
@@ -17,13 +17,13 @@ if (unknown.length) {
   console.error(`No seed for ${unknown.join(", ")}: add tests/page-replay-seeds/<module>.ts and its line (<module>, or <module>-<variant>) in tests/page-replay-seeds/index.ts`);
   process.exit(2);
 }
-if (!existsSync(v8ExecBinary())) {
-  console.error(`v8-exec isn't built here (npm run build:v8-exec). Record on the pool:\n  ${recordCommand(asked.length === 1 ? asked[0] : "")}`);
+if (!workerdAvailable()) {
+  console.error(`workerd isn't ready here (npm run build:workerd). Record on the pool:\n  ${recordCommand(asked.length === 1 ? asked[0] : "")}`);
   process.exit(2);
 }
 
 mkdirSync(REPLAY_DIR, { recursive: true });
-const pool = new V8Exec({ prespawn: 1 });
+const pool = new LocalWorkerdExec();
 let code = 0;
 try {
   for (const id of ids) {

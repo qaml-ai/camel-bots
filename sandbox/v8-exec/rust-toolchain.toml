@@ -1,4 +1,0 @@
-# vendored from qaml-ai/run@4e0f1fa5585d1ae9368dc4898f00cc5a3f6e709f, keep in sync
-[toolchain]
-channel = "1.95.0"
-profile = "minimal"

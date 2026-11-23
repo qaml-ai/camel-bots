@@ -1,16 +1,15 @@
 // A busy server's bounded kv values and page reads, plus exact counters through consecutive live events.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { IDS } from "./template-harness.ts";
 import { diceRig, kvOf, ok, putKv, read, savedRolls, seededRandom, type List, type PersonRow, type RollRow } from "./templates-dice-page-rig.ts";
 import { localDate } from "../templates/lib/core/index.ts";
 import { parseNotation, roll, keptD20 } from "../templates/lib/dice/notation.ts";
 import { keepRoll, memoryKv, readLog, readPlayers, readStats, writeSaved, type Kv } from "../templates/lib/dice/store.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 const options = { skip, timeout: 600_000 };
 

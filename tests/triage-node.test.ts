@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { createNode, type BotsNode, type NodeConfig } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { GITHUB_TOKEN_PATH, DIGEST_TEXT, RECONCILE_TEXT, TICK_CODE, TRIAGE_INSTRUCTIONS, TRIAGE_PATH, setupTriage, triageAudience, triageKey, triagePlan } from "../src/ops/triage-agent.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -21,7 +21,7 @@ const OPS_TOKEN = "ops-token-for-the-triage-node-tests";
 const discord = await new FakeRest().start();
 discord.handler = async req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 const nodes: BotsNode[] = [];
 const logged: string[] = [];
 for (const level of ["log", "error"] as const) {

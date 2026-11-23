@@ -3,8 +3,8 @@
 // fixes (templates-giveaways-r2.test.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { readFileSync } from "node:fs";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { checkBot, checkBotClean, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { generator } from "../templates/lib/giveaways/draw.ts";
@@ -12,8 +12,8 @@ import { generator } from "../templates/lib/giveaways/draw.ts";
 /** check's warning for the dashboard's member method (Join, Leave and Claim for the presser alone), until the catalog lists it. */
 const MEMBER_METHOD = "ui.methods.giveaways_entry: members can call this: make sure it only touches the caller's rows (call.user.id) and this server's (call.guild.id)";
 const otherWarnings = (warnings: readonly string[]) => warnings.filter(warning => warning !== MEMBER_METHOD);
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const BUSY = "slow down: camel allows 200 Discord actions per 10 seconds";

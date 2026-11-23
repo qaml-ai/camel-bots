@@ -1,4 +1,4 @@
-// A local node for the web app (web/README.md, "Against a local node"): the real node (Postgres, v8-exec, SQLite, the
+// A local node for the web app (web/README.md, "Against a local node"): the real node (Postgres, workerd, SQLite, the
 // web API) with Discord and camelRun faked at their HTTP edges, as tests/api.test.ts does. Sign-in works against the
 // fake Discord (you are "rowan", who manages two servers); nothing reaches the real Discord or camelRun, and email is
 // only logged.

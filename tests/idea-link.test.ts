@@ -3,12 +3,11 @@
 // page's source (/?ref=…, which its button passes on as /auth/discord?ref=…).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { cleanIdea, cleanRef, MAX_IDEA } from "../src/api/ideas.ts";
 import { MAX_START_ADD_LENGTH, startPath } from "../src/shared/create-flow-steps.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -16,7 +15,7 @@ import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { cookieHeader, cookiesOf, sessionOf } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const APP = "500000000000000001";
 const USERS = {
@@ -66,7 +65,7 @@ test("a link's start screen (for) and add-ons (add) are kept for the create flow
 test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's source", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => {
     await node?.crash().catch(() => {});

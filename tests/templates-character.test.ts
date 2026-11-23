@@ -3,8 +3,7 @@
 // (rig.exec). DMs, pictures sent, and tool calls from a turn go through the rig's own event runner (`run` below).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { commandCharacters } from "../src/discord/commands.ts";
 import { sharedAppWarnings } from "../src/api/bots.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
@@ -14,13 +13,13 @@ import { INSTRUCTIONS, SHARED_RULES } from "../templates/lib/character/instructi
 import { rollPasses } from "../templates/lib/character/chime.ts";
 import { SAY } from "../templates/lib/character/copy.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 // Keep the original single-database memory contract covered for existing bots.
 // The server-storage suite checks the new isolated memory contract separately.
-async function startLegacy(from: string[] | Record<string, string>, executor: V8Exec): Promise<TemplateRig> {
+async function startLegacy(from: string[] | Record<string, string>, executor: LocalWorkerdExec): Promise<TemplateRig> {
   const files = Array.isArray(from) ? (await assembleTemplate(from)).files : { ...from };
   files["bot.ts"] = files["bot.ts"]!.replace('storage: "server"', 'storage: "bot"');
   return TemplateRig.start(files, executor);

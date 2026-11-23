@@ -2,9 +2,8 @@
 // belong in any of these answers. Both storage modes run the same fixtures through the real page runtime.
 import { describe, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, prunePage, resolvePath, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
@@ -12,9 +11,9 @@ import type { ChannelInfo, CommandPermission } from "../src/types.ts";
 import { checkBotClean, IDS, TemplateRig, type PagePerson, type Run } from "./template-harness.ts";
 import { voiceUi } from "../templates/lib/voice/dashboard.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const options = { skip, timeout: 180_000 };
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const pool = new LocalWorkerdExec();
 test.after(() => { mock.restoreAll(); pool.close(); });
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE, GUILD = IDS.guildA;
 const GAMES = "200000000000000022", SELF = "300000000000000007", LEFT = "300000000000000008";

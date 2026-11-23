@@ -51,7 +51,7 @@ import pg from "pg";
 process.env.PREVIEW_EVAL_ROLES = "1";
 const { createNode } = await import("../src/app/index.ts");
 const { migrate } = await import("../src/db.ts");
-const { V8Exec } = await import("../src/runtime/index.ts");
+const { LocalWorkerdExec } = await import("../src/runtime/index.ts");
 const { MemoryObjectStore } = await import("../src/storage/index.ts");
 const { LocalTokenVault } = await import("../src/discord/index.ts");
 const { FakeApps, FakeRest, ed25519 } = await import("../tests/discord/fakes.ts");
@@ -154,10 +154,10 @@ let botsApi: any;
   const worked = (Bots.prototype as any).worked;
   (Bots.prototype as any).worked = function (this: any, ...args: unknown[]) { botsApi ??= this; return worked.apply(this, args); };
 }
-const v8 = new V8Exec({ prespawn: 2 });
+const pool = new LocalWorkerdExec();
 const node = await createNode({
   node: "eval", database: db, dir: mkdtempSync(join(tmpdir(), "builder-eval-")), objects: new MemoryObjectStore(), port: Number(required("PORT")),
-  internalSecret: "eval", pool: v8,
+  internalSecret: "eval", pool,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRunUrl, apiKey, dailyUsd: FREE_TIER.botDailyUsd, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}), ...(WEB !== null ? { builderWeb: WEB } : {}), ...(TEMPLATES !== null ? { builderTemplates: TEMPLATES } : {}) },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -866,7 +866,7 @@ if (env.KEEP !== "1") {
   }
 }
 await node.crash().catch(() => {});
-v8.close();
+pool.close();
 await discord.stop();
 await db.end();
 if (env.KEEP !== "1") await admin.query(`drop schema ${schema} cascade`);

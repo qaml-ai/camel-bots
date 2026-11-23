@@ -1,7 +1,6 @@
 export { EventClock } from "./event-clock.ts";
 export { runEvent, pageProblem, EVENT_FILES, EVENT_LIMITS, type EventLimits } from "./run.ts";
 export { AGENT_LIMITS, bundleBot, BotManifestSchema, BUNDLE_LIMITS, BundleError, loadCharacters, loadScript } from "./bundle.ts";
-export { V8Exec, v8Exec, v8ExecBinary } from "./v8-exec.ts";
 export {
   WorkerdExec,
   WorkerdClient,
@@ -12,14 +11,10 @@ export {
   execWebSocketUrl,
   safeWorkerdUrl,
   workerdSettings,
-  shouldUseWorkerdForBot,
-  shouldUseWorkerdForPreview,
-  shouldUseWorkerdForLoadScript,
   type WorkerdExecOptions,
   type WorkerdScopeOptions,
   type WorkerdClientOptions,
-  type WorkerdRoutingConfig,
-  type WorkerdCanary,
+  type WorkerdSettings,
   type WorkerdHealth,
   type WorkerdReady,
   type WorkerdShardInfo,
@@ -27,6 +22,14 @@ export {
   type WorkerdSqlResponse,
   type WorkerdWipeResult,
 } from "./workerd-exec.ts";
+export {
+  LocalWorkerdExec,
+  workerdAvailable,
+  workerdBinary,
+  workerdDistDir,
+  workerdExec,
+  type LocalWorkerdExecOptions,
+} from "./workerd-local.ts";
 export type { CodeExecutor } from "./codemode.ts";
 export { BUILD_LIMITS, Builds, builds, codeOf, typecheck } from "./build.ts";
 export { BOT_SDK, type TypeProblem } from "./typecheck.ts";

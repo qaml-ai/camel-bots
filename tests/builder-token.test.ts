@@ -7,7 +7,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -26,7 +26,7 @@ const publicUrl = "https://bots.example";
 
 const discord = await new FakeRest().start();
 const camelRun = await fakeCamelRun();
-const v8 = new V8Exec({ prespawn: 0 });
+const v8 = new LocalWorkerdExec();
 const apps = new FakeApps();
 // Discord misbehaving, when a test says so: slow to say what a token belongs to (to send two tokens at once), or
 // refusing camel's interactions endpoint.

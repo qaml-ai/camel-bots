@@ -5,17 +5,16 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { userAgentKey } from "../src/api/builder.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519, until } from "./discord/fakes.ts";
 import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
 const GENERAL = "200000000000000002", PLAYGROUND = "200000000000000003", VOICE = "200000000000000009", HIDDEN = "200000000000000099";
@@ -25,7 +24,7 @@ const ANA = { id: "300000000000000001", username: "ana", global_name: "Ana", ava
 test("ChatGPT app installs: the return page picks the channel, add_to_channel, and the funnel's logs", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
-  const v8 = new V8Exec({ prespawn: 0 });
+  const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   // Every JSON line the node logs, parsed.
   const lines: Array<Record<string, any>> = [];

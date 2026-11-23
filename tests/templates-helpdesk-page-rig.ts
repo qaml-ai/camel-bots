@@ -1,10 +1,9 @@
 // The help desk as the dashboard sees it. The pictures and read tests share one month of questions,
 // notes and daily counts. Card tests use the same live unanswered question and Ask the staff button.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import type { LocalDatabase } from "../src/storage/local-db.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { DecisionItem, SqlValue } from "../src/types.ts";
@@ -12,8 +11,8 @@ import { normalize } from "../templates/lib/helpdesk/words.ts";
 import type { Question } from "../templates/lib/helpdesk/store.ts";
 import { BOT, components, IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Person, type Run } from "./template-harness.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 export const ADA = PAGE_PEOPLE.owner.user, BO = PAGE_PEOPLE.manager.user, CY = PAGE_PEOPLE.member.user, DEE = PAGE_PEOPLE.staff.user;
 export const HELP = IDS.general, STAFF = IDS.levels, RULES = IDS.spam;

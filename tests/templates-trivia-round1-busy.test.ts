@@ -3,15 +3,14 @@
 // judging off. The daily answer records nothing when the AI is busy. The busy posts are in the -posts file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import {
   bo, cy, BUDGET, BUSY, SLOW, decideFailing, decideWith, dueNow, fireUntil, guesses, messageWith, ok, ownQuestion, points, replies, revealText, reveals, roundRow, startRound, timers, typedRound,
 } from "./templates-games-rig.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 
 const later = (ms = 5) => new Promise(resolve => setTimeout(resolve, ms));

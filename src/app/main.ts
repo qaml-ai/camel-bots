@@ -177,24 +177,19 @@ const heal = { mode: healMode(env.HEAL_MODE) };
 // Unset or empty, they are off and nothing changes; a malformed value stops the node.
 const creditSkus = parseCreditSkus(env.CREDIT_SKUS);
 if (creditSkus) console.log(JSON.stringify({ type: "paid_credits_on", skus: creditSkus.sku }));
-// Self-hosted workerd Phase 1 canary routing (docs/operations/workerd-phase1.md): off when WORKERD_URL is unset.
-const workerdConfig = workerdSettings(env);
-const workerdPool = workerdConfig.url
-  ? new WorkerdExec({
-    url: workerdConfig.url,
-    ...(workerdConfig.authToken ? { authToken: workerdConfig.authToken } : {}),
-    max: workerdConfig.max,
-  })
-  : undefined;
-if (workerdPool && workerdConfig.url) {
-  console.log(JSON.stringify({
-    type: "workerd_exec_configured",
-    url: safeWorkerdUrl(workerdConfig.url),
-    loadScript: workerdConfig.loadScript,
-    previews: workerdConfig.previews,
-    botsCount: workerdConfig.bots === "*" ? "*" : workerdConfig.bots.size,
-  }));
-}
+// Self-hosted workerd runtime for untrusted bot execution (required in production).
+const workerdUrl = required("WORKERD_URL");
+const workerdConfig = workerdSettings({ ...env, WORKERD_URL: workerdUrl });
+const workerdPool = new WorkerdExec({
+  url: workerdConfig.url!,
+  ...(workerdConfig.authToken ? { authToken: workerdConfig.authToken } : {}),
+  max: workerdConfig.max,
+});
+console.log(JSON.stringify({
+  type: "workerd_exec_configured",
+  url: safeWorkerdUrl(workerdConfig.url!),
+  max: workerdConfig.max,
+}));
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   ...(ecsAz ? { az: ecsAz } : {}),
@@ -283,7 +278,7 @@ const node = await createNode({
   ...("off" in twitch ? {} : { twitch }),
   heal,
   ...(creditSkus ? { paid: { skus: creditSkus } } : {}),
-  ...(workerdPool ? { workerd: { pool: workerdPool, loadScript: workerdConfig.loadScript, previews: workerdConfig.previews, bots: workerdConfig.bots } } : {}),
+  pool: workerdPool,
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 

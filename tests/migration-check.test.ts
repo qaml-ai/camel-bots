@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
 import type { Drafts } from "../src/api/drafts.ts";
 import { Versions } from "../src/app/versions.ts";
-import { V8Exec } from "../src/runtime/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import type { BotManifest } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 // Saving, releasing and rolling back refuse a version that drops or changes database steps the live version's
 // databases already ran (Bots.stepsProblem, src/app/migration-steps.ts), with real bundles and Postgres.
-const pool = new V8Exec({ prespawn: 0 });
+const pool = new LocalWorkerdExec();
 after(async () => { pool.close(); await builds.close(); });
 
 const db = (await testDatabase()).pool();

@@ -1,8 +1,7 @@
 // Events dashboard fixtures. Only the small seed uses cards; large histories use the same stored row shape.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { jsonValueProblem, PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
@@ -11,8 +10,8 @@ import type { EventRow, Rsvp } from "../templates/lib/events/store.ts";
 import { nextRepeat, zonedParts } from "../templates/lib/core/time.ts";
 import { components, IDS, lastMessage, PAGE_PEOPLE, TemplateRig, textOf, type PageAs, type PagePerson, type Person, type Run } from "./template-harness.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 test.after(() => pool.close());
 export const G = IDS.guildA, OTHER = IDS.guildB, HERE = IDS.general, NY = "America/New_York";
 export const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;

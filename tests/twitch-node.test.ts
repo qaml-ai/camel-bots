@@ -4,15 +4,14 @@
 // Without Twitch's settings the route is a 404 and a release with `twitch` is refused.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { FakeTwitch, SECRET, signed } from "./twitch-fake.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
 const SHARED = "500000000000000001";
 const GUILD = "100000000000000001";
@@ -32,7 +31,7 @@ const source = `
 test("a release with `twitch` subscribes; Twitch's challenge and its signed go-live run the bot's twitch handler", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   discord.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
-  const v8 = new V8Exec({ prespawn: 1 });
+  const v8 = new LocalWorkerdExec();
   const twitch = new FakeTwitch();
   twitch.user("shroud", "1001");
   const nodes: BotsNode[] = [];

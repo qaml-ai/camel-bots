@@ -1,16 +1,15 @@
 // Verification dashboard tests and the replay seed run the same code as the Discord cards.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { MISS_BREAK_MS, RAID_NEW_ACCOUNT_MS, TEXT } from "../templates/lib/verification/config.ts";
 import type { BotEvent, DecisionItem, GuildMember, SqlValue } from "../src/types.ts";
 import { BOT, IDS, components, lastMessage, TemplateRig, textOf, type PagePerson, type Person, type Run } from "./template-harness.ts";
 
-export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-export const pool = new V8Exec({ prespawn: 0 });
+export const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+export const pool = new LocalWorkerdExec();
 
 export const HOUR = 3_600_000, DAY = 86_400_000, MINUTE = 60_000;
 /** #general holds the panel (setup runs there), #levels is the staff channel, #spam the log channel. */

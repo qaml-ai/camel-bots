@@ -1,9 +1,8 @@
 // The compiled trivia page and what survives pruning. Its real data handlers are checked against their schemas,
 // the seeded server's scores and history, and the words a player or manager sees on the page.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { test, type TestContext } from "node:test";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, type PageNode, type PageProp, type PageTree } from "../src/shared/pages/tree.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
@@ -15,8 +14,8 @@ import { ADA, BO, CHANNELS, DAY, GUILD, HOUR, OWN_QUESTIONS, PLAYERS, SNEAKY, ZO
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import replay from "./page-replay-seeds/trivia.ts";
 
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
+const pool = new LocalWorkerdExec();
 const options = { skip, timeout: 240_000 };
 type Args = Record<string, unknown>;
 type Answer = Record<string, any>;
