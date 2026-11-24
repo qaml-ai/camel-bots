@@ -796,6 +796,41 @@
       ],
       "data": false,
       "summary": "Help desk bots let staff mark a question \"Check on them\" on the dashboard so it waits in Waiting until someone follows up, and every help desk bot gets its fixes, such as answers that no longer quote a member's words and questions a member deleted or edited that are never shown or repeated again."
+    },
+    {
+      "version": 32,
+      "kind": "normal",
+      "files": [
+        "lib/applications/README.md",
+        "lib/applications/ai.ts",
+        "lib/applications/cleanup.ts",
+        "lib/applications/copy.ts",
+        "lib/applications/dashboard-reads.ts",
+        "lib/applications/decide.ts",
+        "lib/applications/discord.ts",
+        "lib/applications/end.ts",
+        "lib/applications/index.ts",
+        "lib/applications/pings.ts",
+        "lib/applications/problem-words.ts",
+        "lib/applications/records.ts",
+        "lib/applications/send.ts",
+        "lib/applications/setup.ts",
+        "lib/applications/store.ts",
+        "lib/applications/sweep.ts",
+        "lib/applications/thread.ts",
+        "lib/applications/views.ts",
+        "lib/applications/votes.ts",
+        "lib/helpdesk/README.md",
+        "lib/helpdesk/agent.ts",
+        "lib/helpdesk/answers.ts",
+        "lib/helpdesk/ask.ts",
+        "lib/helpdesk/config.ts",
+        "lib/helpdesk/index.ts",
+        "lib/helpdesk/staff.ts",
+        "lib/helpdesk/store.ts"
+      ],
+      "data": false,
+      "summary": "Help desk bots answer a member's corrected question when they fix a typo while the AI is still answering, take edited or deleted words off the help requests cards, and use the answer a member replied to, and applications bots no longer lose an applicant's next question or a review card when Discord is busy and name any old thread or review card Discord won't let them delete."
     }
   ]
 }
