@@ -116,7 +116,7 @@ Possible (do not refuse): delete/purge (`messages: true`), modals, reaction role
 <!-- index: twitch: before a Twitch bot: go-live alerts, reads -->
 
 - Uses camel's Twitch app: no keys, no `ctx.fetch`, no polling. Manifest `twitch: { channels: ["shroud"], events: ["online", "offline"] }` (`online` default) + `twitch` handler.
-- Dynamic: `twitch: {}` + `ctx.twitch.follow(login)` / `unfollow` / `following()` (`status: "pending"` ~1m). Limits: 100/bot, 300/owner.
+- Dynamic: `twitch: {}` + `ctx.twitch.follow(login)` / `unfollow` / `following()` (`status: "pending"` ~1m). Up to 100 channels/bot, 300/owner. Other people's servers and DMs share 50 per bot and 150 across the owner's bots.
 - No guild/channel/user (`ctx.reply` throws): store channel/role in `ctx.sql`, post via `ctx.discord.send`. Event: `action`, `streamer` (`login`, `name`, `url`, `avatar`), `stream` (`title`, `game`, `thumbnail`, `startedAt`, `type: "live"`); fallback `ctx.twitch.stream(login)` if title/game missing.
 - Post layout/embed + `stream.thumbnail` + link button to `streamer.url`; `pingRoles: [roleId]` + `<@&roleId>`. Dedupe repeats within 10m.
 - Reads (60/m/bot, cached): `channel`, `stream`, `clips(login, { days, limit })`, `videos(login, { type, limit })`. Preview: `{ kind: "twitch", content: "<login>", action: "online" | "offline" }`.
@@ -271,7 +271,7 @@ Native feeds (no DIY XML polling): manifest `feeds: [{ url, name }]` + `feed(eve
 
 Polled 5–15m (backoff 6h); first poll silent, then <= 10 new items oldest-first (edits ignored; paused skips). `event.feed = { url, name? }`; `event.item = { id, title, link, published, author, summary (<= 4k), image? }` (untrusted). `ctx.feeds.read(url)` -> latest 50 (5m cache). Preview: `{ kind: "feed", feed: "https://..." }`.
 
-Limits: 20/bot, 100/owner, 30 reads/owner/m, 1 MiB, 30d/1000 seen IDs, public HTTPS <= 3 redirects (HTML/403 fails). Free.
+Up to 20 subscriptions/bot, 100/owner. Other people's servers and DMs share 10 per bot and 50 across the owner's bots. 30 reads/owner/m, 1 MiB, 30d/1000 seen IDs, public HTTPS <= 3 redirects (HTML/403 fails). Free.
 
 ## Digests
 

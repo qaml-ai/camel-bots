@@ -657,7 +657,7 @@ test("a bot's files past their total, or its bundle past the script limit, fail 
   const calls = w.camel.calls.length;
   const result = await w.service.apply(BOT, { mode: "auto" });
   assert.equal(result.status, "failed");
-  assert.match(result.reason, /2,097,152|2097152|add up to|large/i);
+  assert.match(result.reason, /The bot's files are too big\. They're \d+ KB over the 2\.5 MB a bot's files can be\. The biggest are lib\/core\//);
   assert.equal(await w.live(), 1);
   assert.equal((await w.counts()).versions, "1");
   assert.ok(w.camel.calls.slice(calls).every(call => call.method === "GET"));

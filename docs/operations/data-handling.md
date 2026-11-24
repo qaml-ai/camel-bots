@@ -219,9 +219,12 @@ normal bot storage and log retention apply. Rate counters are in memory, bounded
 
 `feeds` keeps normalized public URLs, conditional-request headers, the latest 50 bounded items (1 MiB source,
 4000-character summaries), up to 1000 hashed seen IDs with timestamps, and aggregate poll/failure counts.
-Seen IDs expire after 30 days; refresh prunes them. Unsubscribed/read-only cache rows are removed after 24 hours
-without a read, by the poll loop or next admission. `bot_feeds` holds bot-to-URL subscriptions, optional names,
-source (manifest/dynamic) and seeded state. They cascade on bot deletion, or are removed by unwatch/release.
+Seen IDs expire after 30 days; refresh prunes them. The poll loop or next admission removes unwatched rows after
+24 hours without use. The 5,000-URL cap counts every unwatched row and watches with fewer than three consecutive
+failed polls. Recovering watches count again. At or above the cap, the least recently touched unwatched row gives way to a new URL.
+`bot_feeds` holds bot-to-URL subscriptions, optional names, source (manifest/dynamic), seeded state and whether
+only other people's servers and DMs requested the watch. They share 10 watches per bot and 50 across the owner's bots.
+Subscriptions cascade on bot deletion, or are removed by unwatch/release.
 `feed_reads` keeps one counter/window per owner, pruned after a day and on account deletion. URLs must be public
 HTTPS without credentials; do not put secrets in query strings. Logs use a hash of the URL and HTTP status only.
 Feed events use the existing inbox and event payload retention above; successful deliveries strip inbox contents.

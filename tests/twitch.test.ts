@@ -162,6 +162,67 @@ test("ctx.twitch.follow and unfollow: the manifest's events, real channels only,
   await assert.rejects(release("ping", { twitch: { channels: ["a", "b", "d"] } }), /a bot hears 3 Twitch channels at most, and this one would hear 4 \(its manifest has 3\)/);
 });
 
+test("other people's servers and DMs share half of one bot's follows", async () => {
+  const { twitch, fake, release } = await world({ channelsPerBot: 4, channelsOthersPerBot: 2 });
+  const manifest = { twitch: {} }, others = async () => true;
+  for (const [n, login] of ["a", "b", "c", "d", "e"].entries()) fake.user(login, String(n + 1));
+  await release("one", manifest);
+  await release("two", manifest);
+  await twitch.follow("two", manifest, "a", others);
+  await twitch.follow("one", manifest, "a", others);
+  await twitch.follow("one", manifest, "b", others);
+  await assert.rejects(twitch.follow("one", manifest, "c", others), (error: Error) => {
+    assert.equal(error.message, "Twitch limit reached for other people (their servers and DMs). For them, a bot hears 2 Twitch channels at most, half of its 4, so the owner's own servers always have room. This follow would make 3. Unfollow some of theirs first.");
+    assert.match(error.message, /a bot hears \d+ Twitch channels/);
+    assert.match(error.message, /Twitch channels at most/);
+    return true;
+  });
+  for (const login of ["c", "d"]) assert.deepEqual(await twitch.follow("one", manifest, login), { followed: true });
+  await assert.rejects(twitch.follow("one", manifest, "e"), /a bot hears 4 Twitch channels at most/);
+});
+
+test("other people's servers and DMs share half the owner's follows, even when two bots ask for the last place", async () => {
+  const { twitch, fake, release } = await world({ channelsPerBot: 6, channelsOthersPerBot: 3, channelsPerOwner: 6, channelsOthersPerOwner: 3 });
+  const manifest = { twitch: {} }, others = async () => true;
+  for (const [n, login] of ["a", "b", "c", "d", "e", "f"].entries()) fake.user(login, String(n + 1));
+  await release("one", manifest);
+  await release("two", manifest);
+  await twitch.follow("one", manifest, "a", others);
+  await twitch.follow("two", manifest, "a", others);
+  const race = await Promise.allSettled(["one", "two"].map(bot => twitch.follow(bot, manifest, "b", others)));
+  assert.equal(race.filter(result => result.status === "fulfilled" && result.value.followed).length, 1);
+  const refused = race.find(result => result.status === "rejected");
+  assert.ok(refused?.status === "rejected");
+  assert.equal(refused.reason.message, "Twitch limit reached for other people (their servers and DMs). For them, one person's bots hear 3 Twitch channels at most together, half of the owner's 6, so the owner's own servers always have room. This follow would make 4. Unfollow some of theirs first.");
+  assert.match(refused.reason.message, /person's bots hear/);
+  assert.match(refused.reason.message, /Twitch channels at most/);
+
+  for (const login of ["c", "d", "e"]) assert.deepEqual(await twitch.follow("one", manifest, login), { followed: true });
+  await assert.rejects(twitch.follow("two", manifest, "f"), /one person's bots hear 6 Twitch channels at most together/);
+});
+
+test("an owner re-follow or a manifest takes a follow out of other people's share", async () => {
+  const { db, twitch, fake, release } = await world({ channelsPerBot: 6, channelsOthersPerBot: 3, channelsPerOwner: 4, channelsOthersPerOwner: 2 });
+  const manifest = { twitch: {} }, others = async () => true;
+  for (const [n, login] of ["a", "b", "c", "d"].entries()) fake.user(login, String(n + 1));
+  await release("one", manifest);
+  await twitch.follow("one", manifest, "a", others);
+  await twitch.follow("one", manifest, "b", others);
+  const failed = async () => { throw new Error("server lookup failed"); };
+  await assert.rejects(twitch.follow("one", manifest, "a", failed), /server lookup failed/);
+  await assert.rejects(twitch.follow("one", manifest, "c", others), /person's bots hear 2/);
+  assert.deepEqual(await twitch.follow("one", manifest, "a"), { followed: false });
+  assert.deepEqual(await twitch.follow("one", manifest, "a", others), { followed: false });
+  assert.deepEqual(await twitch.follow("one", manifest, "c", others), { followed: true });
+  await release("one", { twitch: { channels: ["b"] } });
+  assert.deepEqual(await twitch.follow("one", manifest, "b", others), { followed: false });
+  assert.deepEqual(await twitch.follow("one", manifest, "d", others), { followed: true });
+  assert.deepEqual((await db.query("select login, others, source from twitch_follows order by login")).rows, [
+    { login: "a", others: false, source: "dynamic" }, { login: "b", others: false, source: "manifest" },
+    { login: "c", others: true, source: "dynamic" }, { login: "d", others: true, source: "dynamic" },
+  ]);
+});
+
 test("reads: Twitch's answers shaped for bots, cached, at most readsPerMinute calls a bot, and none while Twitch's budget is low", async () => {
   const { twitch, fake } = await world({ readsPerMinute: 4 });
   fake.user("shroud", "1001");

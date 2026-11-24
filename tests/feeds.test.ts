@@ -12,6 +12,7 @@ const url = "https://example.com/feed.xml";
 const rss = (...ids: string[]) => `<rss version="2.0"><channel>${ids.map(id => `<item><guid>${id}</guid><title>${id}</title><link>https://example.com/${id}</link><description><![CDATA[<b>Hello</b> world]]></description></item>`).join("")}</channel></rss>`;
 class Origin extends Outbound {
   calls: Array<{ url: string; headers?: Record<string, string> }> = [];
+  beforeReply?: () => Promise<void>;
   status = 200;
   body = rss("old");
   headers: Record<string, string> = { etag: '"v1"', "last-modified": "Wed, 28 Oct 2026 00:00:00 GMT" };
@@ -19,6 +20,7 @@ class Origin extends Outbound {
   routes = new Map<string, { status: number; headers: Record<string, string> }>();
   override async fetchBytes(_bot: string, url: string, init: { headers?: Record<string, string> } = {}) {
     this.calls.push({ url, headers: init.headers });
+    if (this.beforeReply) await this.beforeReply();
     const route = this.routes.get(url);
     if (route) return { ...route, body: Buffer.alloc(0) };
     return { status: this.status, headers: this.headers, body: Buffer.from(this.body) };
@@ -89,6 +91,37 @@ test("304 seeds a new subscriber from cached items; failed seed waits for succes
   assert.equal((await db.query("select polls,failed_polls,failures from feeds")).rows[0].failed_polls, "1");
 });
 
+test("a 304 for an evicted feed leaves the new watch unseeded until its first 200", async () => {
+  await bot("b");
+  assert.equal((await feeds.read("a", url))[0]!.id, "old");
+  await db.query("update feeds set fetched_at = now() - interval '10 minutes' where url = $1", [url]);
+
+  let started!: () => void, reply!: () => void;
+  const requested = new Promise<void>(resolve => { started = resolve; });
+  const held = new Promise<void>(resolve => { reply = resolve; });
+  origin.status = 304;
+  origin.beforeReply = () => { started(); return held; };
+  const read = feeds.read("a", url);
+  try {
+    await Promise.race([requested, read]);
+    assert.equal(origin.calls[1]?.headers?.["if-none-match"], '"v1"');
+    // Simulate admit() evicting this unwatched URL without filling the entire table.
+    await db.query("delete from feeds where url = $1", [url]);
+    await feeds.watch("b", url);
+  } finally {
+    reply();
+    await read;
+  }
+  const watch = await db.query("select seeded, fetched_at from bot_feeds join feeds using (url) where bot = 'b' and url = $1", [url]);
+  assert.deepEqual(watch.rows, [{ seeded: false, fetched_at: null }]);
+
+  origin.beforeReply = undefined;
+  origin.status = 200;
+  await feeds.tick();
+  assert.deepEqual((await db.query("select seeded from bot_feeds where bot = 'b' and url = $1", [url])).rows, [{ seeded: true }]);
+  assert.deepEqual((await db.query("select key from event_inbox where key like 'feed:b:%'")).rows, []);
+});
+
 test("parallel pollers fetch a URL once, while paused bots skip new items", async () => {
   await feeds.watch("a", url);
   await Promise.all([feeds.tick(), new Feeds(db, origin).tick()]); assert.equal(origin.calls.length, 1);
@@ -136,19 +169,123 @@ test("real outbound policy refuses private and mixed DNS destinations before con
   }
 });
 
-test("owner and global caps hold across bots and concurrent admissions", async () => {
-  for (let b=0;b<5;b++) {
-    const id = `limit${b}`; await bot(id);
-    for (let n=0;n<20;n++) await feeds.watch(id, `https://example.com/${b}/${n}`);
+test("other people's servers and DMs share half of one bot's watches", async () => {
+  const shared = feeds.host("a", false, async () => true);
+  for (let n = 0; n < FEED_LIMITS.othersPerBot; n++) await shared.watch(`https://example.com/${n}`);
+  await assert.rejects(shared.watch(url), (error: Error) => {
+    assert.equal(error.message, "Feed limit reached for other people (their servers and DMs). They share 10 feeds at most on one bot, half of its 20, so the owner's own servers always have room. Unwatch some of theirs first.");
+    assert.match(error.message, /Feed limit/i);
+    return true;
+  });
+  for (let n = FEED_LIMITS.othersPerBot; n < FEED_LIMITS.perBot; n++) await feeds.watch("a", `https://example.com/${n}`);
+  await shared.watch("https://example.com/0");
+  assert.equal((await feeds.list("a")).length, FEED_LIMITS.perBot);
+  await assert.rejects(feeds.watch("a", url), /20 per bot/);
+});
+
+test("other people's servers and DMs share half the owner's watches across bots", async () => {
+  const others = async () => true;
+  const bots = ["one", "two", "three", "four", "five"];
+  const sharePerBot = FEED_LIMITS.othersPerOwner / bots.length;
+  for (const id of bots) {
+    await bot(id);
+    const host = feeds.host(id, false, others);
+    for (let n = 0; n < sharePerBot; n++) await host.watch(`https://example.com/${n}`);
+  }
+  const shared = feeds.host("a", false, others);
+  await assert.rejects(shared.watch(url), (error: Error) => {
+    assert.equal(error.message, "Feed limit reached for other people (their servers and DMs). They share 50 feeds at most across all the owner's bots, half of the owner's 100, so the owner's own servers always have room. Unwatch some of theirs first.");
+    assert.match(error.message, /Feed limit/i);
+    return true;
+  });
+  await feeds.host("one", false, others).watch("https://example.com/0");
+  await bot("other", "other-owner");
+  await feeds.host("other", false, others).watch(url);
+
+  for (const id of bots) {
+    for (let n = sharePerBot; n < FEED_LIMITS.perBot; n++) await feeds.watch(id, `https://example.com/${n}`);
   }
   await assert.rejects(feeds.watch("a", url), /100 per owner/);
-  await bot("other", "other-owner"); await feeds.watch("other", url);
+  // An owner asking for an existing watch at the total frees a place in the share.
+  await feeds.watch("one", "https://example.com/0");
+  await feeds.unwatch("one", "https://example.com/19");
+  await shared.watch(url);
+  await feeds.host("one", false, others).watch("https://example.com/0");
+  assert.equal((await db.query("select others from bot_feeds where bot = 'one' and url = 'https://example.com/0'")).rows[0].others, false);
+});
+
+test("a failed server lookup leaves a new feed unwatched", async () => {
+  const host = feeds.host("a", false, async () => { throw new Error("server lookup failed"); });
+  await assert.rejects(host.watch(url), /server lookup failed/);
+  assert.deepEqual(await host.list(), []);
+});
+
+test("manifest feeds count as the owner's, including a watch the manifest takes over", async () => {
+  const shared = feeds.host("a", false, async () => true);
+  await shared.watch(url);
+  const second = "https://example.com/second";
+  await transaction(db, sql => feeds.sync("a", { feeds: [{ url }, { url: second }] }, sql));
+  await shared.watch(url);
+  assert.deepEqual((await db.query("select url, source, others from bot_feeds order by url")).rows, [
+    { url, source: "manifest", others: false }, { url: second, source: "manifest", others: false },
+  ]);
+});
+
+test("a full feed table gives the oldest unwatched URL to a new watch or read", async () => {
+  const cap = FEED_LIMITS.distinct;
+  await db.query(`insert into feeds(url, touched_at) select 'https://cache.example/' || n,
+    now() - interval '2 hours' + n * interval '1 second' from generate_series(1, $1::int) n`, [cap]);
+  await db.query("update feeds set failures = 3 where url = 'https://cache.example/1'");
+  const evicted = async () => (await db.query(`select n from generate_series(1, $1::int) n
+    where not exists (select 1 from feeds where url = 'https://cache.example/' || n) order by n`, [cap])).rows.map(r => r.n);
+  const size = async () => (await db.query("select count(*)::int as n from feeds")).rows[0].n;
+  await bot("other", "other-owner");
+  await feeds.watch("other", url);
+  assert.equal(await size(), cap);
+  assert.deepEqual(await evicted(), [1]);
+
+  // The watched row is now the oldest of all. The read must leave it alone.
+  await db.query("update feeds set touched_at = now() - interval '3 hours' where url = $1", [url]);
+  const read = "https://read.example/feed";
+  assert.equal((await feeds.read("a", read))[0]!.id, "old");
+  assert.equal(await size(), cap);
+  assert.deepEqual(await evicted(), [1, 2]);
+  assert.deepEqual(await feeds.list("other"), [{ url }]);
+
+  await db.query(`insert into bot_feeds(bot, url, source) select 'a', f.url, 'dynamic' from feeds f
+    where not exists (select 1 from bot_feeds b where b.url = f.url)`);
+  await assert.rejects(feeds.watch("other", "https://new.example/feed"), /The platform feed limit is full; try again later/);
+  assert.equal(await size(), cap);
+  assert.deepEqual(await evicted(), [1, 2]);
+});
+
+test("watched feeds stop counting after three failed polls and count again on recovery", async () => {
+  const cap = FEED_LIMITS.distinct;
+  await db.query(`insert into feeds(url) select 'https://cache.example/' || n from generate_series(1, $1::int) n`, [cap]);
+  await db.query("insert into bot_feeds(bot, url, source) select 'a', url, 'dynamic' from feeds");
+  const failing = "https://cache.example/1";
+  await db.query("update feeds set failures = 2 where url = $1", [failing]);
+  await bot("other", "other-owner");
+  await assert.rejects(feeds.watch("other", url), /The platform feed limit is full; try again later/);
+
+  await db.query("update feeds set failures = 3 where url = $1", [failing]);
+  await feeds.watch("other", url);
+  assert.equal((await db.query("select count(*)::int n from feeds")).rows[0].n, cap + 1);
+  assert.deepEqual((await db.query("select bot, failures from bot_feeds join feeds using (url) where url = $1", [failing])).rows,
+    [{ bot: "a", failures: 3 }]);
+
+  await db.query("update feeds set failures = 0 where url = $1", [failing]);
+  const next = "https://new.example/feed";
+  await assert.rejects(feeds.watch("other", next), /The platform feed limit is full; try again later/);
   await feeds.unwatch("other", url);
-  await db.query("insert into feeds(url) select 'https://global.example/'||n from generate_series(1,4899) n");
-  await assert.rejects(feeds.watch("other", "https://new.example/feed"), /platform feed limit/);
-  await db.query("delete from feeds where url like 'https://global.example/%'");
-  await Promise.all(Array.from({length: 25}, (_, n) => feeds.watch("other", `https://race.example/${n}`).then(() => true, () => false)));
-  assert.equal((await feeds.list("other")).length, 20);
+  await feeds.watch("other", next);
+  assert.equal((await db.query("select count(*)::int n from feeds")).rows[0].n, cap + 1);
+  assert.equal((await db.query("select url from feeds where url = $1", [url])).rowCount, 0);
+});
+
+test("the per-bot cap holds across concurrent admissions", async () => {
+  await Promise.all(Array.from({length: 25}, (_, n) => feeds.watch("a", `https://race.example/${n}`).then(() => true, () => false)));
+  assert.equal((await feeds.list("a")).length, 20);
 });
 
 test("failed inbox write rolls back seen IDs, so a retry cannot lose items", async () => {

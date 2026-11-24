@@ -147,6 +147,30 @@ describe("blocks", () => {
 });
 
 describe("a bot's data can't hold the page (security review B, finding 1)", () => {
+  function countWork(run: () => void) {
+    const exec = RegExp.prototype.exec;
+    const indexOf = String.prototype.indexOf;
+    const counts = { exec: 0, indexOf: 0, scanned: 0 };
+    try {
+      RegExp.prototype.exec = function (this: RegExp, text: string) {
+        counts.exec++;
+        return exec.call(this, text);
+      };
+      String.prototype.indexOf = function (this: string, search: string, position?: number) {
+        counts.indexOf++;
+        const from = Math.min(this.length, Math.max(0, Math.trunc(position || 0)));
+        const found = indexOf.call(this, search, position);
+        counts.scanned += (found === -1 ? this.length : found) - from;
+        return found;
+      };
+      run();
+    } finally {
+      RegExp.prototype.exec = exec;
+      String.prototype.indexOf = indexOf;
+    }
+    return counts;
+  }
+
   /** Shapes that made the old regexes backtrack for minutes, and others of the kind, at 6,000 characters and at ten times that. */
   const worst: Array<[string, (n: number) => string]> = [
     ["a heading's trailing spaces", n => `# a${" ".repeat(n - 4)}x`],
@@ -164,14 +188,23 @@ describe("a bot's data can't hold the page (security review B, finding 1)", () =
     ["list marks", n => "- ".repeat(n / 2)],
   ];
   for (const [what, make] of worst) {
-    it(`reads ${what} in well under 50 ms at 6,000 characters, and fast at ten times that`, () => {
-      parseMarkdown(make(600));
-      let started = performance.now();
-      parseMarkdown(make(6000));
-      expect(performance.now() - started).toBeLessThan(50);
-      started = performance.now();
-      parseMarkdown(make(60_000));
-      expect(performance.now() - started).toBeLessThan(250);
+    it(`bounds the work to read ${what} and finishes within a second at 6,000 characters`, () => {
+      const source = make(6000).slice(0, 6000);
+      // A regex's own backtracking is no call to count, so one wall-time check stays for it, far from any machine's
+      // load: these shapes once took minutes, and take a few milliseconds today (67 at worst on a busy pool).
+      const started = performance.now();
+      parseMarkdown(source);
+      expect(performance.now() - started).toBeLessThan(1000);
+
+      const half = countWork(() => parseMarkdown(make(3000).slice(0, 3000)));
+      const full = countWork(() => parseMarkdown(source));
+      const long = make(60_000).slice(0, 60_000);
+      for (const metric of ["exec", "indexOf", "scanned"] as const) {
+        expect(full[metric], metric).toBeLessThanOrEqual(2.2 * half[metric] + 8);
+        expect(full[metric], metric).toBeLessThanOrEqual(8 * source.length);
+      }
+      // The parser cuts what it reads at 6,000 characters: ten times the input is the same work as its first 6,000.
+      expect(countWork(() => parseMarkdown(long))).toEqual(countWork(() => parseMarkdown(long.slice(0, 6000))));
     });
   }
   it("reads no more than 6,000 characters of one string", () => {

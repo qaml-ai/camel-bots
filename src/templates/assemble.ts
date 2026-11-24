@@ -18,7 +18,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { BUNDLE_LIMITS } from "../runtime/build.ts";
+import { BUNDLE_LIMITS, filesTooBigWords } from "../runtime/build.ts";
 import { PAGE_LIMITS } from "../shared/pages/tree.ts";
 
 /** What a templates/catalog/<id>.json holds: a module (lib/<id>/), or a combo of modules. */
@@ -505,10 +505,7 @@ export function sizeProblems(files: Record<string, string>): string[] {
   // Every file in ui/ is a page to the page compiler (src/api/pages.ts), a module's or the bot's own.
   const pages = paths.filter(path => path.startsWith("ui/")).sort();
   if (pages.length > PAGE_LIMITS.pages) problems.push(`${pages.length} pages (${pages.join(", ")}): a bot has ${PAGE_LIMITS.pages} at most`);
-  let total = 0;
-  for (const path of paths) {
-    total += Buffer.byteLength(files[path]!);
-  }
-  if (total > BUNDLE_LIMITS.totalBytes) problems.push(`The files add up to ${total} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`);
+  const words = filesTooBigWords(files);
+  if (words) problems.push(words);
   return problems;
 }

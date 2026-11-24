@@ -5,6 +5,10 @@ import { HostError } from "../discord/index.ts";
 
 export const FEED_LIMITS = Object.freeze({
   perBot: 20, perOwner: 100, distinct: 5000, bytes: 1024 * 1024, items: 50, summary: 4000, cacheMs: 300_000, readsPerMinute: 30,
+  /** Other people's servers and DMs share half of one bot's watches. */
+  othersPerBot: 10,
+  /** Other people's servers and DMs share half across one owner's bots. */
+  othersPerOwner: 50,
   /** New items a poll sends each bot at most (the newest): a feed renumbering its items sends these, not all 50. */
   eventsPerPoll: 10,
   /** Seen item IDs a feed remembers, and for how long: an item older than both may come again. */

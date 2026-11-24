@@ -11,8 +11,10 @@ type Sql = pg.Pool | pg.PoolClient;
 type Row = { url: string; items: FeedItem[]; etag: string | null; modified: string | null; fetched_at: Date | null; failures: number; next_at: Date };
 type Fetched = { status: 200; items: FeedItem[]; etag: string | null; modified: string | null } | { status: 304 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
-/** Admission (the per-bot, per-owner and platform caps) is serialized platform-wide; it is a few short queries. */
+/** Admission is serialized across bots. At the platform cap, unwatched URLs give way to new ones. */
 const ADMIT_LOCK = 782130138;
+/** Three failed polls in a row back off 16–20 minutes. The next failure backs off 32–40 minutes. */
+const BACKED_OFF_FAILURES = 3;
 /** A claimed URL is not due again for this long: one node fetches it (10 s a hop, 3 redirects at most). */
 const LEASE_MS = 120_000;
 const backoffMs = (failures: number) => Math.min(6 * 3600_000, 300_000 * 2 ** Math.min(failures, 7)) * (0.8 + Math.random() * 0.2);
@@ -36,10 +38,10 @@ export class Feeds {
   }
 
   /** ctx.feeds for `bot`. A preview reads, but neither changes subscriptions nor advances what live polls saw. */
-  host(bot: string, preview = false): FeedHost {
+  host(bot: string, preview = false, forOthers?: () => Promise<boolean>): FeedHost {
     const unavailable = async () => { throw new HostError("Feed subscriptions are not changed in preview; declare manifest.feeds and preview kind: feed, or test watch/unwatch live"); };
     return {
-      watch: preview ? unavailable : (url, name) => this.watch(bot, url, name),
+      watch: preview ? unavailable : (url, name) => this.watch(bot, url, name, forOthers),
       unwatch: preview ? unavailable : url => this.unwatch(bot, url),
       list: () => this.list(bot),
       read: url => this.read(bot, url, preview),
@@ -52,16 +54,23 @@ export class Feeds {
     return rows[0].owner;
   }
 
-  /** The URL's row, made (within the platform cap) when new, and marked used. Orphans unused for a day go first. */
+  /** Mark the URL used, or make its row. Backed-off watches count again on recovery. At or above the cap,
+   * the least recently touched unwatched URL gives way. */
   private async admit(sql: Sql, url: string) {
     await sql.query("select pg_advisory_xact_lock($1)", [ADMIT_LOCK]);
     await this.prune(sql);
     const { rowCount } = await sql.query("update feeds set touched_at = now() where url = $1", [url]);
     if (rowCount) return;
-    const { rows } = await sql.query("select count(*)::int n from feeds");
+    const { rows } = await sql.query(`select count(*) filter (where f.failures < $1
+      or not exists (select 1 from bot_feeds b where b.url = f.url))::int n from feeds f`, [BACKED_OFF_FAILURES]);
     if (rows[0].n >= FEED_LIMITS.distinct) {
-      limitHit("feeds_platform", null, null, FEED_LIMITS.distinct);
-      throw new HostError("The platform feed limit is full; try again later");
+      const evicted = await sql.query(`delete from feeds where url = (
+        select f.url from feeds f where not exists (select 1 from bot_feeds b where b.url = f.url)
+        order by f.touched_at limit 1 for update skip locked)`);
+      if (!evicted.rowCount) {
+        limitHit("feeds_platform", null, null, FEED_LIMITS.distinct);
+        throw new HostError("The platform feed limit is full; try again later");
+      }
     }
     await sql.query("insert into feeds(url) values ($1)", [url]);
   }
@@ -71,26 +80,43 @@ export class Feeds {
     await sql.query("delete from feed_reads where window_at < now() - interval '1 day'");
   }
 
-  private async add(sql: Sql, bot: string, input: string, name: string | undefined, source: "manifest" | "dynamic") {
+  private async add(sql: Sql, bot: string, input: string, name: string | undefined, source: "manifest" | "dynamic", others: boolean) {
     const url = feedUrl(input);
     if (name !== undefined && (!name.trim() || name.length > 64)) throw new HostError("A feed name is 1-64 characters");
     await this.admit(sql, url);
     const owner = await this.owner(sql, bot);
-    const counts = await sql.query(`select (select count(*) from bot_feeds where bot = $1 and url <> $2)::int bot,
-      (select count(*) from bot_feeds f join app_bots b using (bot) where b.owner = $3 and not (f.bot = $1 and f.url = $2))::int owner`, [bot, url, owner]);
-    if (counts.rows[0].bot >= FEED_LIMITS.perBot || counts.rows[0].owner >= FEED_LIMITS.perOwner) {
-      limitHit("feeds", bot, owner, counts.rows[0].bot >= FEED_LIMITS.perBot ? FEED_LIMITS.perBot : FEED_LIMITS.perOwner);
+    const { rows: [counts] } = await sql.query(`select exists (select 1 from bot_feeds where bot = $1 and url = $2) as watched,
+      count(*) filter (where f.bot = $1)::int as bot, count(*)::int as owner,
+      count(*) filter (where f.others and f.bot = $1)::int as bot_others, count(*) filter (where f.others)::int as owner_others
+      from bot_feeds f join app_bots b using (bot) where b.owner = $3 and not (f.bot = $1 and f.url = $2)`, [bot, url, owner]);
+    if (counts.bot >= FEED_LIMITS.perBot || counts.owner >= FEED_LIMITS.perOwner) {
+      limitHit("feeds", bot, owner, counts.bot >= FEED_LIMITS.perBot ? FEED_LIMITS.perBot : FEED_LIMITS.perOwner);
       throw new HostError(`Feed limit: ${FEED_LIMITS.perBot} per bot and ${FEED_LIMITS.perOwner} per owner`);
     }
+    if (others && !counts.watched) {
+      const { othersPerBot, othersPerOwner, perBot, perOwner } = FEED_LIMITS;
+      if (counts.bot_others >= othersPerBot) {
+        limitHit("feeds_others_bot", bot, owner, othersPerBot);
+        // The streams template matches /Feed limit/i.
+        throw new HostError(`Feed limit reached for other people (their servers and DMs). They share ${othersPerBot} feeds at most on one bot, half of its ${perBot}, so the owner's own servers always have room. Unwatch some of theirs first.`);
+      }
+      if (counts.owner_others >= othersPerOwner) {
+        limitHit("feeds_others", bot, owner, othersPerOwner);
+        // The streams template matches /Feed limit/i.
+        throw new HostError(`Feed limit reached for other people (their servers and DMs). They share ${othersPerOwner} feeds at most across all the owner's bots, half of the owner's ${perOwner}, so the owner's own servers always have room. Unwatch some of theirs first.`);
+      }
+    }
     // watch does not turn a manifest entry dynamic (unwatch would then remove what the manifest declares).
-    await sql.query(`insert into bot_feeds(bot, url, name, source) values ($1, $2, $3, $4) on conflict (bot, url)
-      do update set name = excluded.name, source = excluded.source where bot_feeds.source <> 'manifest' or excluded.source = 'manifest'`, [bot, url, name ?? null, source]);
+    await sql.query(`insert into bot_feeds(bot, url, name, source, others) values ($1, $2, $3, $4, $5) on conflict (bot, url)
+      do update set name = excluded.name, source = excluded.source, others = bot_feeds.others and excluded.others
+      where bot_feeds.source <> 'manifest' or excluded.source = 'manifest'`, [bot, url, name ?? null, source, others]);
     // Seeded on the next poll, at once; not a failing one's (watching again must not hammer it), nor a lease under way.
     await sql.query("update feeds set next_at = least(next_at, now()) where url = $1 and failures = 0 and exists (select 1 from bot_feeds where url = $1 and not seeded)", [url]);
   }
 
-  watch(bot: string, url: string, name?: string): Promise<void> {
-    return transaction(this.db, sql => this.add(sql, bot, url, name, "dynamic"));
+  async watch(bot: string, url: string, name?: string, forOthers: () => Promise<boolean> = async () => false): Promise<void> {
+    const others = await forOthers();
+    return transaction(this.db, sql => this.add(sql, bot, url, name, "dynamic", others));
   }
 
   async unwatch(bot: string, input: string): Promise<void> {
@@ -112,7 +138,7 @@ export class Feeds {
   async sync(bot: string, manifest: BotManifest, sql: Sql): Promise<void> {
     const urls = (manifest.feeds ?? []).map(feed => feedUrl(feed.url));
     await sql.query("delete from bot_feeds where bot = $1 and source = 'manifest' and not (url = any($2::text[]))", [bot, urls]);
-    for (const feed of manifest.feeds ?? []) await this.add(sql, bot, feed.url, feed.name, "manifest");
+    for (const feed of manifest.feeds ?? []) await this.add(sql, bot, feed.url, feed.name, "manifest", false);
   }
 
   /** ctx.feeds.read: the cached items when under 5 minutes old, else fetched now (a live read is a poll too). */
@@ -177,8 +203,10 @@ export class Feeds {
       throw error instanceof HostError ? error : new HostError("The feed could not be read");
     }
     return transaction(this.db, async sql => {
-      const current = (await sql.query<{ items: FeedItem[]; seen: Record<string, number> }>("select items, seen from feeds where url = $1 for update", [row.url])).rows[0];
-      if (!current) return fetched.status === 200 ? fetched.items : row.items;
+      const current = (await sql.query<{ items: FeedItem[]; seen: Record<string, number>; fetched_at: Date | null }>("select items, seen, fetched_at from feeds where url = $1 for update", [row.url])).rows[0];
+      // Gone, or given way and made again (admit) while this fetch ran: a 304 to the old row's validators says nothing
+      // about the new one, which has no items to keep, so it seeds nobody (its first 200 does).
+      if (!current || (fetched.status === 304 && !current.fetched_at)) return fetched.status === 200 ? fetched.items : row.items;
       const next = 300_000 + Math.random() * 600_000;
       if (fetched.status === 304) {
         await sql.query("update bot_feeds set seeded = true where url = $1 and not seeded", [row.url]);
