@@ -472,13 +472,31 @@ function checkPragmaTokens(tokens: SqlToken[], startIdx: number): void {
   throw new Error(`Not allowed: PRAGMA ${q.name} is not permitted`);
 }
 
+function effectiveStatementHeadIdx(tokens: SqlToken[], startIdx: number): number {
+  let idx = startIdx;
+  if (tokens[idx]?.kind === "word" && tokens[idx]!.upper === "EXPLAIN") {
+    idx +=
+      tokens[idx + 1]?.kind === "word" &&
+      tokens[idx + 1]!.upper === "QUERY" &&
+      tokens[idx + 2]?.kind === "word" &&
+      tokens[idx + 2]!.upper === "PLAN"
+        ? 3
+        : 1;
+  }
+  return idx;
+}
+
+function assertNotForbiddenStatementStart(tokens: SqlToken[], startIdx: number): void {
+  const head = tokens[effectiveStatementHeadIdx(tokens, startIdx)];
+  if (head?.kind === "word" && FORBIDDEN_KEYWORDS.has(head.upper)) {
+    throw new Error(`Not allowed: ${head.upper} is not permitted`);
+  }
+}
+
 function checkUntrustedRestrictions(tokens: SqlToken[]): void {
-  // 1. Forbidden keywords (ATTACH, DETACH, VACUUM, ANALYZE, REINDEX) and load_extension(...)
+  // 1. Block load_extension(...) function calls anywhere in the statement.
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
-    if (tok.kind === "word" && FORBIDDEN_KEYWORDS.has(tok.upper)) {
-      throw new Error(`Not allowed: ${tok.upper} is not permitted`);
-    }
     if (
       isNameToken(tok) &&
       tok.upper === "LOAD_EXTENSION" &&
@@ -489,18 +507,12 @@ function checkUntrustedRestrictions(tokens: SqlToken[]): void {
     }
   }
 
-  // Locate effective statement start (skipping EXPLAIN [QUERY PLAN]).
-  let headIdx = 0;
-  if (tokens[0]?.kind === "word" && tokens[0].upper === "EXPLAIN") {
-    headIdx =
-      tokens[1]?.kind === "word" &&
-      tokens[1].upper === "QUERY" &&
-      tokens[2]?.kind === "word" &&
-      tokens[2].upper === "PLAN"
-        ? 3
-        : 1;
-  }
+  // Locate effective statement start (skipping EXPLAIN [QUERY PLAN]) and block forbidden
+  // statement-leading commands (ATTACH, DETACH, VACUUM, ANALYZE, REINDEX) without false-positiving
+  // on ordinary column/table/alias identifiers like `attach` or `analyze`.
+  const headIdx = effectiveStatementHeadIdx(tokens, 0);
   const head = tokens[headIdx];
+  assertNotForbiddenStatementStart(tokens, 0);
 
   // 2. PRAGMA allowlist
   if (head?.kind === "word" && head.upper === "PRAGMA") {
@@ -508,7 +520,8 @@ function checkUntrustedRestrictions(tokens: SqlToken[]): void {
     return;
   }
 
-  // 3. CREATE restrictions: TEMP/TEMPORARY, VIRTUAL TABLE, CREATE TABLE ... AS SELECT
+  // 3. CREATE restrictions: TEMP/TEMPORARY, VIRTUAL TABLE, CREATE TABLE ... AS SELECT,
+  //    and forbidden commands at statement starts inside CREATE TRIGGER ... BEGIN ... END bodies.
   if (head?.kind === "word" && head.upper === "CREATE") {
     const second = tokens[headIdx + 1];
     if (second?.kind === "word" && (second.upper === "TEMP" || second.upper === "TEMPORARY")) {
@@ -530,6 +543,34 @@ function checkUntrustedRestrictions(tokens: SqlToken[]): void {
           throw new Error(
             "CREATE TABLE ... AS SELECT is not supported: create the table, then INSERT ... SELECT into it",
           );
+        }
+      }
+    }
+    const isCreateTrigger =
+      (second?.kind === "word" && second.upper === "TRIGGER") ||
+      (tokens[headIdx + 2]?.kind === "word" && tokens[headIdx + 2]!.upper === "TRIGGER");
+    if (isCreateTrigger) {
+      let inBody = false;
+      let caseDepth = 0;
+      for (let i = headIdx + 1; i < tokens.length; i++) {
+        const t = tokens[i]!;
+        if (!inBody) {
+          if (t.kind === "word" && t.upper === "BEGIN") {
+            inBody = true;
+            assertNotForbiddenStatementStart(tokens, i + 1);
+          }
+          continue;
+        }
+        if (t.kind === "word" && t.upper === "CASE") {
+          caseDepth++;
+        } else if (t.kind === "word" && t.upper === "END") {
+          if (caseDepth > 0) caseDepth--;
+          else inBody = false;
+        } else if (t.kind === "punct" && t.raw === ";" && caseDepth === 0) {
+          const next = tokens[i + 1];
+          if (next && !(next.kind === "word" && next.upper === "END")) {
+            assertNotForbiddenStatementStart(tokens, i + 1);
+          }
         }
       }
     }
@@ -767,7 +808,14 @@ export function checkSqlStatement(
     for (const tok of tokens) {
       if (tok.kind === "punct" && tok.raw === "(") paren++;
       else if (tok.kind === "punct" && tok.raw === ")") paren = Math.max(0, paren - 1);
-      else if (paren === 0 && tok.kind === "word" && WRITE_KEYWORDS.has(tok.upper)) {
+      else if (
+        paren === 0 &&
+        tok.kind === "word" &&
+        (tok.upper === "INSERT" ||
+          tok.upper === "UPDATE" ||
+          tok.upper === "DELETE" ||
+          tok.upper === "REPLACE")
+      ) {
         isWrite = true;
         break;
       }

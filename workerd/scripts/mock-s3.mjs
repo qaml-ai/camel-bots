@@ -7,6 +7,8 @@ import crypto from "node:crypto";
 export function startMockS3(port = 0) {
   const buckets = new Map();
   const requestLog = [];
+  const dropRules = [];
+  let droppedSockets = 0;
 
   function getBucket(name) {
     let b = buckets.get(name);
@@ -31,11 +33,31 @@ export function startMockS3(port = 0) {
   }
 
   const server = http.createServer((req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
+    const dropIdx = dropRules.findIndex((rule) => rule.remaining > 0 && rule.match(req.method, url.pathname));
+    if (dropIdx !== -1) {
+      dropRules[dropIdx].remaining--;
+      droppedSockets++;
+      requestLog.push({
+        ts: Date.now(),
+        method: req.method,
+        path: url.pathname,
+        status: 0,
+        dropped: true,
+        auth: typeof req.headers.authorization === "string" ? req.headers.authorization : "",
+        sessionToken:
+          typeof req.headers["x-amz-security-token"] === "string"
+            ? req.headers["x-amz-security-token"]
+            : "",
+      });
+      req.socket.destroy();
+      return;
+    }
+
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const body = Buffer.concat(chunks);
-      const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
       const parts = url.pathname.replace(/^\/+/, "").split("/");
       const bucketName = decodeURIComponent(parts[0] || "");
       const key = parts.slice(1).map(decodeURIComponent).join("/");
@@ -239,6 +261,12 @@ export function startMockS3(port = 0) {
         url: `http://127.0.0.1:${actualPort}`,
         buckets,
         requestLog,
+        dropNext(match, count = 1) {
+          dropRules.push({ match, remaining: count });
+        },
+        get droppedSockets() {
+          return droppedSockets;
+        },
         listKeys(bucketName = "camel-cluster") {
           const b = buckets.get(bucketName);
           if (!b) return [];
