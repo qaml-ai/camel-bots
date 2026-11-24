@@ -4020,7 +4020,7 @@
   "Didn't undo it": "取り消せませんでした",
   "The link works once, only for {who}, for 7 days.": "このリンクは {who} 専用です。7 日以内に 1 回だけ使えます。",
   "The link for {who}": "{who} 用のリンク",
-  "Send it to {who}. It works once, only for them, for 7 days.": "{who} に送ってください。使えるのはその人だけで、7 日以内に 1 回限りです。",
+  "Send it to {who}.": "{who} に送ってください。",
   "The link stops working now. {name} stays in servers that already added it.": "リンクは今すぐ使えなくなります。すでに {name} を追加したサーバーにはそのまま残ります。",
   "The link stops working now, and {name} is removed from every server that added it with the link.": "リンクは今すぐ使えなくなり、このリンクで {name} を追加したすべてのサーバーから削除されます。",
   "Only {name}'s owner can open {place}. Ask them to change it.": "{place} を開けるのは {name} のオーナーだけです。変更はオーナーに頼んでください。",

@@ -4020,7 +4020,7 @@
   "Didn't undo it": "Não foi possível desfazer",
   "The link works once, only for {who}, for 7 days.": "Só {who} pode usar o link, uma única vez, dentro de 7 dias.",
   "The link for {who}": "O link para {who}",
-  "Send it to {who}. It works once, only for them, for 7 days.": "Envie o link para {who}. Só essa pessoa pode usá-lo, uma única vez, dentro de 7 dias.",
+  "Send it to {who}.": "Envie o link para {who}.",
   "The link stops working now. {name} stays in servers that already added it.": "O link para de funcionar agora. {name} continua nos servidores que já adicionaram o bot.",
   "The link stops working now, and {name} is removed from every server that added it with the link.": "O link para de funcionar agora, e {name} é removido de todos os servidores que adicionaram o bot por esse link.",
   "Only {name}'s owner can open {place}. Ask them to change it.": "Só quem é dono de {name} pode abrir {place}. Peça a essa pessoa para fazer a alteração.",

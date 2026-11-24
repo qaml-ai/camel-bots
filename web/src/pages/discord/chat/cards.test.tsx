@@ -102,7 +102,7 @@ it.each([true, false])("shows the completed invite's copy field or its Editors f
     expect(html).toContain("lucide-lock");
     expect(html).toContain(">Copy</button>");
     expect(html).not.toMatch(/autofocus/i);
-    expect(html).toContain("Send it to @leo. It works once, only for them, for 7 days.");
+    expect(html).toContain(">Send it to @leo.</p>");
   } else {
     expect(html).toContain('href="/bots/b1?tab=editors"');
     expect(html).toContain("mochi&#x27;s Editors");

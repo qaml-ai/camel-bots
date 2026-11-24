@@ -4020,7 +4020,7 @@
   "Didn't undo it": "अपडेट वापस नहीं लिया जा सका",
   "The link works once, only for {who}, for 7 days.": "इस लिंक का इस्तेमाल सिर्फ़ {who} कर सकते हैं, 7 दिनों के अंदर सिर्फ़ एक बार।",
   "The link for {who}": "{who} के लिए लिंक",
-  "Send it to {who}. It works once, only for them, for 7 days.": "इसे {who} को भेजें। सिर्फ़ वही इसका इस्तेमाल कर सकते हैं, 7 दिनों के अंदर सिर्फ़ एक बार।",
+  "Send it to {who}.": "इसे {who} को भेजें।",
   "The link stops working now. {name} stays in servers that already added it.": "लिंक अभी काम करना बंद कर देगा। जिन सर्वरों ने {name} को पहले ही जोड़ लिया है, उनमें यह बना रहेगा।",
   "The link stops working now, and {name} is removed from every server that added it with the link.": "लिंक अभी काम करना बंद कर देगा और जिन सर्वरों ने इस लिंक से {name} को जोड़ा था, उन सभी से इसे हटा दिया जाएगा।",
   "Only {name}'s owner can open {place}. Ask them to change it.": "सिर्फ़ {name} के मालिक ही {place} खोल सकते हैं। उनसे बदलाव करने को कहें।",
