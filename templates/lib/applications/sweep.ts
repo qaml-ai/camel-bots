@@ -17,6 +17,22 @@ type OldCopies = { number: number; thread: string; channel: string; message: str
 const cutDown = "(answers_deleted_at is not null or status = 'withdrawn')";
 const oldCopy = `((${cutDown} and review_message_id != '') or
   (thread_id != '' and (answers_deleted_at is not null or status in ('withdrawn', 'cancelled', 'expired'))))`;
+/** A server's old copies past its cursor, then the addresses kept for records that expired before the cursor reached them. */
+const OLD_COPIES = `select number, thread_id as thread, review_channel as channel,
+              case when ${cutDown} then review_message_id else '' end as message, null as saved
+         from applications_apps where guild_id = ? and number > ? and ${oldCopy}
+       union all
+       select value ->> '$.number', value ->> '$.thread', value ->> '$.channel', value ->> '$.message', key
+         from kv where key glob ?
+       order by number limit ?`;
+/** Records about to expire that the catch-up hasn't reached yet: their Discord addresses only. */
+const KEEP_EXPIRING = `insert into kv (key, value)
+    select ? || guild_id || ':' || number, json_object('guild', guild_id, 'number', number, 'thread', thread_id,
+      'channel', review_channel, 'message', case when ${cutDown} then review_message_id else '' end)
+    from applications_apps left join kv on kv.key = ? || guild_id
+    where kv.value is not 'true' and number > coalesce(cast(kv.value as integer), 0) and ${oldCopy} and
+      ((status in ('accepted', 'denied', 'withdrawn') and decided_at < ?) or (status in ('cancelled', 'expired') and decided_at < ?))
+    on conflict(key) do nothing`;
 
 /** One batch per guild. A continuation visits only guilds this hourly sweep hasn't reached. */
 export async function catchUp(ctx: Ctx, core: AppsCore, afterGuild = ""): Promise<void> {
@@ -38,14 +54,7 @@ export async function catchUp(ctx: Ctx, core: AppsCore, afterGuild = ""): Promis
     lastGuild = guild;
     const limit = Math.min(COPY_BATCH, LEFT_LIMIT - used);
     if (limit <= 0) continue;
-    const rows = await ctx.sql.query<OldCopies>(
-      `select number, thread_id as thread, review_channel as channel,
-              case when ${cutDown} then review_message_id else '' end as message, null as saved
-         from applications_apps where guild_id = ? and number > ? and ${oldCopy}
-       union all
-       select value ->> '$.number', value ->> '$.thread', value ->> '$.channel', value ->> '$.message', key
-         from kv where key glob ?
-       order by number limit ?`, guild, cursor === "true" ? Number.MAX_SAFE_INTEGER : Number(cursor),
+    const rows = await ctx.sql.query<OldCopies>(OLD_COPIES, guild, cursor === "true" ? Number.MAX_SAFE_INTEGER : Number(cursor),
       waitingPrefix + guild + ":*", limit + 1);
     const batch = rows.slice(0, limit);
     await queueCopies(ctx, core, guild, "card", batch.filter(r => r.message)
@@ -68,13 +77,7 @@ export async function sweep(run: Sweep, ctx: Ctx, core: AppsCore): Promise<void>
   const year = now - RECORD_DAYS * DAY;
   const ended = now - ENDED_DAYS * DAY;
   // Retention still expires records on time. Keep only the Discord addresses the cursor hasn't reached.
-  await ctx.sql.exec(`insert into kv (key, value)
-    select ? || guild_id || ':' || number, json_object('guild', guild_id, 'number', number, 'thread', thread_id,
-      'channel', review_channel, 'message', case when ${cutDown} then review_message_id else '' end)
-    from applications_apps left join kv on kv.key = ? || guild_id
-    where kv.value is not 'true' and number > coalesce(cast(kv.value as integer), 0) and ${oldCopy} and
-      ((status in ('accepted', 'denied', 'withdrawn') and decided_at < ?) or (status in ('cancelled', 'expired') and decided_at < ?))
-    on conflict(key) do nothing`, waitingPrefix, catchUpKey, year, ended);
+  await ctx.sql.exec(KEEP_EXPIRING, waitingPrefix, catchUpKey, year, ended);
   // The rows a year old whose answers were never deleted (Keep answers for was the maximum): their answers, votes and
   // notes go with the row, and their thread and card through the queue. The answers step below only sees rows the row
   // delete leaves, so at the maximum it would otherwise never run.
