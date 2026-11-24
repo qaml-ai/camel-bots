@@ -755,6 +755,11 @@ export const BotSecrets = z.object({
   max: z.number().int().describe("The most a bot may have"),
   available: z.boolean().describe("false: this server has no vault to keep secrets in"),
 }).meta({ id: "BotSecrets" });
+export const SecretAsk = z.object({
+  asked: z.boolean().describe("Whether the owner's camel-builder is waiting for this secret"),
+  hosts: z.array(z.string()).optional().describe("Hosts the call asked for. An empty list means signing or platform use only"),
+  inBody: z.boolean().optional().describe("Whether the call asked to allow the secret in a request body"),
+}).meta({ id: "SecretAsk" });
 export const SetBotSecret = z.object({ hosts: z.array(z.string()).optional(), inBody: z.boolean().optional(), value: z.string().min(1).max(2_000).optional().describe("The API key or token; omit to update only hosts") }).meta({ id: "SetBotSecret" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();

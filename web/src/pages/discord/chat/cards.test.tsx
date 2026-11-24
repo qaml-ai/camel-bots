@@ -31,17 +31,22 @@ const cases = [
   ["invite_editor", "invite an editor", "Create link"],
   ["remove_bot_secret", "remove its secrets", "Remove it"],
   ["turn_off_public_link", "turn off its public link", "Turn off"],
+  ["delete_bot", "delete it", "Delete mochi"],
+  ["set_made_with", "change its Made with camelAI line", "Take it off"],
+  ["remove_app", "remove its Discord app", "Remove it"],
 ] as const;
 
 it.each(cases)("%s is declined once for an editor and stays pending for its owner", (tool, action, confirm) => {
   for (const prefix of ["", "bot__"]) {
     for (const role of ["owner", "collaborator"] as const) {
       const name = prefix + tool;
+      const app = { id: "710000000000000021", name: "Mochi", status: "ready" as const, avatarUrl: null };
+      const args = tool === "remove_app" ? { app: app.id } : { bot: mochi.id };
       const input = { id: "input", agent: "agent", requestId: "request", toolCallId: "call", kind: "approval" as const,
-        state: "pending" as const, message: "Allow?", detail: { tool: name, arguments: { bot: "b1" } },
+        state: "pending" as const, message: "Allow?", detail: { tool: name, arguments: args },
         createdAt: 0, expiresAt: 60_000, responders: {}, answering: false };
       const part: CardProps["part"] = { id: "call", name, args: input.detail.arguments, type: "tool", state: "input_required", input };
-      const bot = { ...mochi, sharing: { role, owner: "ana", ownerName: "Ana" } };
+      const bot = { ...mochi, app: tool === "remove_app" ? app : null, sharing: { role, owner: "ana", ownerName: "Ana" } };
       const answer = vi.fn();
       const chat = { answer, getSnapshot: () => ({ inputs: [input] }) } as unknown as BuilderChat;
       const Approval = CARDS.approval;

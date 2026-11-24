@@ -1431,6 +1431,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/secrets/{name}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What camel-builder's waiting request for this secret asks for (its hosts and body setting), for the bot's owner */
+        get: operations["getApiBotsBy_idSecretsBy_nameAsk"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/secrets/{name}": {
         parameters: {
             query?: never;
@@ -4467,6 +4484,14 @@ export interface components {
             max: number;
             /** @description false: this server has no vault to keep secrets in */
             available: boolean;
+        };
+        SecretAsk: {
+            /** @description Whether the owner's camel-builder is waiting for this secret */
+            asked: boolean;
+            /** @description Hosts the call asked for. An empty list means signing or platform use only */
+            hosts?: string[];
+            /** @description Whether the call asked to allow the secret in a request body */
+            inBody?: boolean;
         };
         SetBotSecret: {
             hosts?: string[];
@@ -8518,6 +8543,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotSecrets"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idSecretsBy_nameAsk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretAsk"];
                 };
             };
             /** @description An error */

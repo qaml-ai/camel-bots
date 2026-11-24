@@ -1110,15 +1110,35 @@ test("approval admission uses current collaborator access and asks names to retr
   assert.equal((await call("bot_page", { bot }, builders.ana)).value.publicLink.on, false);
   const declined: { action: string; content?: unknown }[] = [];
   const gate = { config: { db }, deleted: async () => [], answerInput: async (_agent: string, _id: string, answer: { action: string; content?: unknown }) => { declined.push(answer); } } as unknown as Builder;
-  const input = (ref: string) => ({ id: "input", agent: builders.bo.agent, kind: "approval" as const, detail: { tool: "bot__publish_bot", arguments: { bot: ref } } });
-  assert.equal(await Builder.prototype.declineUnknownBot.call(gate, USERS.bo.id, input(bot)), false);
+  const checkApproval = (who: Who, tool: string, args: Record<string, unknown>) => Builder.prototype.declineUnknownBot.call(gate, USERS[who].id, {
+    id: "input", agent: builders[who].agent, kind: "approval", detail: { tool, arguments: args },
+  });
+  assert.equal(await checkApproval("bo", "bot__publish_bot", { bot }), false);
   assert.equal(declined.length, 0);
-  assert.equal(await Builder.prototype.declineUnknownBot.call(gate, USERS.bo.id, input("approval-target")), true);
+  assert.equal(await checkApproval("bo", "bot__publish_bot", { bot: "approval-target" }), true);
   assert.match(JSON.stringify(declined.at(-1)), /immutable id.*list_bots/);
+  const app = "710000000000000021";
+  await db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ($1, $2, $1, 'Own', 'test', 'test', 'disabled')", [app, USERS.ana.id]);
+  await db.query("update discord_bots set app = $1 where bot = $2", [app, bot]);
+  for (const [tool, args, action] of [
+    ["delete_bot", { bot }, "delete it"],
+    ["set_made_with", { bot, shown: true }, "change its Made with camelAI line"],
+    ["remove_app", { app }, "remove its Discord app"],
+  ] as const) {
+    for (const prefix of ["", "bot__"]) {
+      assert.equal(await checkApproval("bo", prefix + tool, args), true);
+      assert.deepEqual(declined.pop(), { action: "decline", content: { reason: `Only the bot's owner can ${action}. Ask its owner.` } });
+      assert.equal(await checkApproval("ana", prefix + tool, args), false);
+    }
+  }
+  assert.equal(await checkApproval("cy", "remove_app", { app }), false);
+  await db.query("update discord_bots set app = null where bot = $1", [bot]);
+  assert.equal(await checkApproval("bo", "remove_app", { app }), false);
+  await db.query("delete from discord_apps where application_id = $1", [app]);
   await api("ana", "DELETE", `/api/bots/${bot}/collaborators/${USERS.bo.id}`);
-  assert.equal(await Builder.prototype.declineUnknownBot.call(gate, USERS.bo.id, input(bot)), true);
+  assert.equal(await checkApproval("bo", "bot__publish_bot", { bot }), true);
   assert.match(JSON.stringify(declined.at(-1)), /the person has no bot/);
-  assert.equal(await Builder.prototype.declineUnknownBot.call(gate, USERS.ana.id, input(bot)), false);
+  assert.equal(await checkApproval("ana", "bot__publish_bot", { bot }), false);
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
 

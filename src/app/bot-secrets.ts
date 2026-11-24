@@ -47,7 +47,11 @@ export function secretNameProblem(name: string): string | null {
 
 export interface SecretListing { name: string; hosts: string[] | null; inBody: boolean; updatedAt: string }
 
-/** The bot's page with its Secrets open on `name` (web/src/router.tsx: `tab=settings&secret=`), where the owner adds it. */
+/**
+ * The bot's page with its Secrets open on `name` (web/src/router.tsx: `tab=settings&secret=`), where the owner adds it.
+ * `hosts` and `inBody` are request_bot_secret's record of what it asked for, which only the server reads back
+ * (Builder.secretAsk): the page never takes them from its address.
+ */
 export const secretPageUrl = (publicUrl: string, bot: string, name: string, hosts?: string[], inBody?: boolean) => {
   const url = new URL(`/bots/${encodeURIComponent(bot)}?tab=settings&secret=${encodeURIComponent(name)}`, publicUrl);
   if (hosts) url.searchParams.set("hosts", hosts.join(","));

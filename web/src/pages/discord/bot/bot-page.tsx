@@ -365,8 +365,6 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
                 bot={bot}
                 onSwitchApp={() => setSwitching(true)}
                 secret={search.secret}
-                secretHosts={search.hosts}
-                secretInBody={search.inBody === undefined ? undefined : search.inBody === "true"}
               />
             </UnsavedTabs>
           </TabsContent>

@@ -30,6 +30,9 @@ export function templatePageList(pages: unknown, locale: string): string {
 }
 
 const ownerActions: Record<string, string> = {
+  delete_bot: "delete it",
+  set_made_with: "change its Made with camelAI line",
+  remove_app: "remove its Discord app",
   invite_editor: "invite an editor",
   remove_bot_secret: "remove its secrets",
   turn_off_public_link: "turn off its public link",

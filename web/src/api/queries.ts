@@ -33,6 +33,7 @@ export const keys = {
   /** A page's member field (kit 3): the server's people whose names start with `q`. */
   serverMembers: (botId: string, guild: string, q: string) => ["bots", botId, "config-targets", guild, "members", q] as const,
   secrets: (id: string) => ["bots", id, "secrets"] as const,
+  secretAsk: (id: string, name: string) => ["bots", id, "secrets", name, "ask"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
   events: (id: string, hideIgnored = false) => ["bots", id, "events", hideIgnored ? "shown" : "all"] as const,
