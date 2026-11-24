@@ -13,11 +13,11 @@ COPY scripts/build.mjs ./scripts/build.mjs
 RUN npm run typecheck && npm run build
 
 FROM ${BASE_REGISTRY}/debian:bookworm-slim AS runtime
-ARG WORKERD_VERSION=1.20261121.1
+ARG WORKERD_VERSION=1.20261123.1
 ARG TARGETARCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl gzip libstdc++6 \
+      ca-certificates curl gzip jq libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && case "${TARGETARCH}" in \
          amd64) WORKERD_ARCH="workerd-linux-64" ;; \

@@ -75,6 +75,88 @@ export interface WorkerdWipeResult {
   wiped: boolean;
 }
 
+export interface WorkerdMigrateResult {
+  ok: boolean;
+  shardId: string;
+  applied: number;
+  total: number;
+  databaseSizeBytes: number;
+}
+
+export interface WorkerdShardSchema {
+  tables: Array<{ name: string; sql: string }>;
+  indexes: Array<{ name: string; tableName: string; sql: string }>;
+  triggers: Array<{ name: string; tableName: string; sql: string }>;
+  views: Array<{ name: string; sql: string }>;
+  sequences: Array<{ name: string; seq: number }>;
+}
+
+export interface WorkerdExportCursor {
+  tableIndex: number;
+  afterRowid?: number;
+  offset?: number;
+}
+
+export interface WorkerdExportChunk {
+  table: string;
+  columns: string[];
+  rows: unknown[][];
+}
+
+export interface WorkerdShardStats {
+  tables: Record<string, { rowCount: number; sha256: string }>;
+  totalRows: number;
+  schemaSha256: string;
+  databaseSizeBytes: number;
+}
+
+export interface WorkerdExportRequest {
+  cursor?: WorkerdExportCursor | null;
+  maxRowsPerPage?: number;
+  maxBytesPerPage?: number;
+  includeSchema?: boolean;
+  includeChecksums?: boolean;
+  statsOnly?: boolean;
+}
+
+export interface WorkerdExportResponse {
+  ok: boolean;
+  shardId: string;
+  schema?: WorkerdShardSchema;
+  chunks: WorkerdExportChunk[];
+  nextCursor: WorkerdExportCursor | null;
+  done: boolean;
+  stats?: WorkerdShardStats;
+}
+
+export type WorkerdImportRequest =
+  | {
+      mode: "reset";
+      schema: Pick<WorkerdShardSchema, "tables">;
+      maxStorageBytes?: number;
+    }
+  | {
+      mode: "append";
+      chunks: WorkerdExportChunk[];
+      replace?: boolean;
+      maxStorageBytes?: number;
+    }
+  | {
+      mode: "finalize";
+      schema?: Partial<Pick<WorkerdShardSchema, "indexes" | "triggers" | "views" | "sequences">>;
+      maxStorageBytes?: number;
+    };
+
+export interface WorkerdImportResponse {
+  ok: boolean;
+  shardId: string;
+  mode: "reset" | "append" | "finalize";
+  tablesCreated?: number;
+  rowsInserted?: number;
+  databaseSizeBytes?: number;
+  stats?: WorkerdShardStats;
+}
+
 export class WorkerdHttpError extends Error {
   readonly status: number;
   readonly body: string;
@@ -538,6 +620,46 @@ export class WorkerdClient {
 
   wipeShard(shardId: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<WorkerdWipeResult> {
     return this.request<WorkerdWipeResult>("DELETE", `/v1/shards/${encodeURIComponent(shardId)}`, { ...options, auth: true });
+  }
+
+  shardMigrate(
+    shardId: string,
+    sqls: readonly string[],
+    options?: { maxStorageBytes?: number; signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<WorkerdMigrateResult> {
+    const { maxStorageBytes, ...reqOpts } = options ?? {};
+    return this.request<WorkerdMigrateResult>("POST", `/v1/shards/${encodeURIComponent(shardId)}/migrate`, {
+      ...reqOpts,
+      auth: true,
+      body: {
+        sqls: [...sqls],
+        ...(maxStorageBytes !== undefined ? { maxStorageBytes } : {}),
+      },
+    });
+  }
+
+  shardExport(
+    shardId: string,
+    request: WorkerdExportRequest = {},
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<WorkerdExportResponse> {
+    return this.request<WorkerdExportResponse>("POST", `/v1/shards/${encodeURIComponent(shardId)}/export`, {
+      ...options,
+      auth: true,
+      body: request,
+    });
+  }
+
+  shardImport(
+    shardId: string,
+    request: WorkerdImportRequest,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<WorkerdImportResponse> {
+    return this.request<WorkerdImportResponse>("POST", `/v1/shards/${encodeURIComponent(shardId)}/import`, {
+      ...options,
+      auth: true,
+      body: request,
+    });
   }
 }
 

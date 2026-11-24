@@ -46,6 +46,11 @@ export function startMockS3(port = 0) {
           method: req.method,
           path: url.pathname,
           status,
+          auth: typeof req.headers.authorization === "string" ? req.headers.authorization : "",
+          sessionToken:
+            typeof req.headers["x-amz-security-token"] === "string"
+              ? req.headers["x-amz-security-token"]
+              : "",
         });
         res.writeHead(status, headers);
         res.end(payload);

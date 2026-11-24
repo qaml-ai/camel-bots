@@ -4,9 +4,12 @@
 // - GET  /health                   -> 200 { ok: true, runtime: "workerd-quickjs", version: "0.1.0" } (unauthenticated)
 // - GET  /ready                    -> 200 { ready: true } (unauthenticated)
 // - GET  /v1/exec                  -> WebSocket upgrade: stateless Worker isolate OR BotShardDO if ?shard=<id>
-// - GET  /v1/shards/:shardId       -> BotShardDO metadata (databaseSizeBytes, maxDatabaseSizeBytes, alarmAt)
-// - POST /v1/shards/:shardId/sql   -> BotShardDO direct SQL / migrations
-// - DELETE /v1/shards/:shardId     -> BotShardDO deleteAlarm() + deleteAll()
+// - GET  /v1/shards/:shardId          -> BotShardDO metadata (databaseSizeBytes, maxDatabaseSizeBytes, alarmAt)
+// - POST /v1/shards/:shardId/sql      -> BotShardDO direct SQL
+// - POST /v1/shards/:shardId/migrate  -> BotShardDO append-only SHA-256 verified migrations
+// - POST /v1/shards/:shardId/export   -> BotShardDO paginated logical export + deterministic SHA-256 checksums
+// - POST /v1/shards/:shardId/import   -> BotShardDO idempotent chunked import (reset | append | finalize)
+// - DELETE /v1/shards/:shardId        -> BotShardDO deleteAlarm() + deleteAll()
 // - POST /v1/render-svg            -> Sanitized @resvg/resvg-wasm SVG -> PNG rendering
 // - POST /v1/encode-png            -> Zero-dep CompressionStream("deflate") RGBA -> PNG encoding
 
@@ -98,8 +101,8 @@ export default {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 2. Shard management: /v1/shards/:shardId[/sql|/alarm]
-    const shardMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)(?:\/(sql|alarm))?$/);
+    // 2. Shard management: /v1/shards/:shardId[/sql|/alarm|/migrate|/export|/import]
+    const shardMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)(?:\/(sql|alarm|migrate|export|import))?$/);
     if (shardMatch) {
       const shardId = decodeURIComponent(shardMatch[1]!);
       const stub = env.BOT_SHARD_DO.getByName(shardId);
