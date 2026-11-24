@@ -399,15 +399,26 @@ export type Person = { cookie: string; user: string };
 export interface Setup { bot: { id: string; name: string }; app: FakeAppLike | null; setupUrl: string; version: number | null; completed?: boolean }
 
 /**
- * Save `files` as a bot's code the way camel-builder's save does on a legacy draft volume: written, then published as a
- * snapshot, checked (Bots.checkDraft) and stored (Bots.saveDraft). `bots`: the node's Bots.
+ * Save `files` as a bot's code the way camel-builder's save does. On CamelFS repos (v2, the eval's node), as
+ * Builder.saveHead: written to the repo, read back, checked (Bots.checkDraft) and stored at that commit (Bots.saveDraft).
+ * On a legacy draft volume: written, then published as a snapshot, checked and stored. `bots`: the node's Bots.
  */
 export function draftSaver(bots: () => any) {
   return async (bot: { id: string; name: string }, files: Readonly<Record<string, string>>, by: string) => {
     const api = bots();
     if (!api) throw new Error("draftSaver: the node's Bots were not reached yet");
     const drafts = api.deps.drafts;
-    if (drafts.hasV2) throw new Error("draftSaver: this node keeps drafts in CamelFS repos (v2); the setups write legacy volumes only");
+    if (drafts.hasV2) {
+      const wrote = await drafts.write(bot.id, Object.entries(files).map(([path, content]) => ({ path, content, version: 0 })), { message: "Eval setup" });
+      if (wrote.changed.length) throw new Error(`draftSaver: ${wrote.changed.join(", ")} changed while being written`);
+      const draft = await drafts.read(bot.id);
+      const checked = await api.checkDraft(draft, bot.id);
+      if (checked.problems?.length) throw new Error(`draftSaver: ${checked.problems.map((problem: any) => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}`);
+      const commit = draft.commit ?? wrote.commit ?? await drafts.headCommit(bot.id) ?? "";
+      const saved = await api.saveDraft(bot.id, draft.files, { id: commit, commit }, by);
+      if (!saved?.saved) throw new Error("draftSaver: the save changed nothing");
+      return;
+    }
     const { DraftProject, draftOf } = await import("../src/api/drafts.ts");
     const { versions } = await drafts.readVersions(bot.id);
     const wrote = await drafts.write(bot.id, Object.entries(files).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 })));
