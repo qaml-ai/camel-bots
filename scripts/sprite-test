@@ -18,17 +18,15 @@ core=$(dirname "${BASH_SOURCE[0]}")/sprite-test-core.sh
 # the same).
 sprite_requires="leases dirty-denylist targeted hooks docker postgres-docker node22 check-core"
 sprite_prefix=bots-pool- sprite_pool=33 sprite_shards=6 sprite_dir=bots
-sprite_keep="node_modules/ /workerd/node_modules/ /workerd/dist/ /native/sqlite-guard/build/"
+sprite_keep="node_modules/ /workerd/node_modules/ /workerd/dist/"
 sprite_build_path=workerd
-# For the SQLite guard build and psql for debugging. fonts-noto-cjk: Japanese with its bold weight, so
-# the web app's screenshots show Japanese titles as people see them.
-sprite_apt="postgresql-client gcc libc6-dev libseccomp-dev libsqlite3-dev fonts-noto-cjk"
+# psql for debugging; gcc/libseccomp-dev for agent-launcher; fonts-noto-cjk for Japanese titles in screenshots.
+sprite_apt="postgresql-client gcc libc6-dev libseccomp-dev fonts-noto-cjk"
 sprite_pg_env=TEST_DATABASE_URL
 # /dev/shm as CI's runners have it (half their memory; a sprite's is 64 MB): the template tests keep their bots' databases
 # there, off the disk (tests/template-harness.ts). It takes memory only as files fill it. A stopped run's go.
 read -r -d '' sprite_prepare <<'PREPARE' || true
 [ "$(cat ~/.workerd 2>/dev/null)" = "$build" ] || { echo '== building workerd (workerd/ changed)'; npm --prefix workerd ci --no-audit --no-fund >/dev/null && npm run -s build:workerd >/dev/null && sync && echo "$build" > ~/.workerd; } || exit 1
-npm run -s build:native >/dev/null || { echo '== build:native failed'; exit 1; }
 [ "$(df -k --output=size /dev/shm | tail -1)" -ge 2097152 ] || sudo -n mount -o remount,size=2G /dev/shm || echo '== /dev/shm stays small: the template tests keep their databases on disk'
 rm -rf /dev/shm/camel-template-rig-*
 PREPARE

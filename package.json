@@ -15,8 +15,7 @@
     "templates:released": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/templates-released.ts",
     "replay:record": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/replay-record.ts",
     "build:workerd": "npm --prefix workerd run build",
-    "build:native": "sh native/sqlite-guard/build.sh",
-    "pretest": "npm run build:native && (test -f workerd/dist/worker.js || npm run build:workerd)",
+    "pretest": "test -f workerd/dist/worker.js || npm run build:workerd",
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=${TEST_CONCURRENCY:-4} ${TEST_DATABASE_PER_FILE:+--import=./scripts/test-worker-database.ts} ${TEST_SHARD:+--test-shard=$TEST_SHARD} tests/*.test.ts",
     "build:web": "npm --prefix web ci && npm --prefix web run build",
     "dev:web-api": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/dev-web.ts"

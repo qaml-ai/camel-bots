@@ -13,12 +13,10 @@ import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, pageRetryAfterMs, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
-import { TurnExpired, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor, type WorkerdScopeOptions } from "../runtime/index.ts";
 import { refusalWords } from "../runtime/run.ts";
-import { NotOwner, type BotDatabaseLike, type BotStoreLike } from "../storage/index.ts";
-import { storeGroup } from "../storage/store.ts";
+import { NotOwner, TurnExpired, storeGroup, type BotDatabaseLike, type BotStoreLike, type PageCallRecord } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
@@ -652,13 +650,11 @@ export class Dispatcher {
     }, "/internal/preview-query", request, response => response.json() as Promise<PreviewQueryResult | { error: string }>);
   }
 
-  /** Delete a store's storage for good (BotStore.destroy), on its owner: a live bot's, or a preview generation's. */
+  /** Delete a store's storage for good (`WorkerdBotStore.destroy`): a live bot's, or a preview generation's. */
   async destroy(id: string, hops = 0): Promise<void> {
-    // A preview generation can live on a different node. Route each one before deleting the live bot's stores.
+    // Delete any preview generations belonging to `id` before wiping the root bot's shards.
     const { rows } = await this.options.db.query<{ bot: string }>(
-      `select bot from bot_owners where starts_with(bot, $1 || '--preview-') and bot !~ '--g[0-9]+$'
-       union
-       select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--preview-') and shard_id !~ '--g[0-9]+$'`,
+      "select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--preview-') and shard_id !~ '--g[0-9]+$'",
       [id],
     );
     for (const row of rows) await this.destroy(row.bot);
@@ -690,25 +686,18 @@ export class Dispatcher {
   /** The servers that have a database of the bot's (per-server storage), by id. */
   async serverDatabases(bot: string): Promise<string[]> {
     const { rows } = await this.options.db.query<{ bot: string }>(
-      `select bot from (
-         select bot from bot_owners where starts_with(bot, $1 || '--g')
-         union
-         select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--g')
-       ) shards order by bot`,
+      "select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--g') order by shard_id",
       [bot],
     );
     return rows.map(row => row.bot.slice(bot.length + 3)).filter(isSnowflake);
   }
 
-  /** A consistent copy of one server's database of the bot's, read on its owner; null when that server has none (opening it would make one). */
+  /** A consistent copy of one server's database of the bot's; null when that server has none (opening it would make one). */
   async exportServerDatabase(bot: string, guild: string): Promise<ArrayBuffer | null> {
     if (!isSnowflake(guild)) return null;
     const target = `${bot}--g${guild}`;
     const { rowCount } = await this.options.db.query(
-      `select 1 from bot_owners where bot = $1
-       union all
-       select 1 from bot_shard_storage where shard_id = $1
-       limit 1`,
+      "select 1 from bot_shard_storage where shard_id = $1 limit 1",
       [target],
     );
     return rowCount ? this.exportDatabase(target) : null;

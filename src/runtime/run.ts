@@ -1118,7 +1118,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       if (name === "discord_set_server_commands") serverCommandCaller(event, "setServerCommands");
       if (name === "discord_set_server_forms") serverCommandCaller(event, "setServerForms");
       // A page's data handler reads: anything else is refused here, before the host sees it, whether the bot called it
-      // through ctx or the sandbox's `tools` directly. SQL writes are refused by SQLite too (query_only, local-db.ts).
+      // through ctx or the sandbox's `tools` directly. SQL writes are refused by BotShardDO too (readOnly).
       if (readOnly && !READ_TOOLS.has(name)) throw new Error(`${CTX_OF[name] ?? name}: ${READ_ONLY_REFUSAL}`);
       // The host's errors reach the bot as their message alone.
       const call = () => tools[name as keyof typeof tools](args) as Promise<unknown>;

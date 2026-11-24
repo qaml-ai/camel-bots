@@ -24,34 +24,11 @@ export interface WorkerdExecOptions extends WorkerdScopeOptions {
   connectTimeoutMs?: number;
 }
 
-/** Storage cutover rollout mode controlled by `WORKERD_STORAGE_MODE`. */
-export type WorkerdStorageMode = "legacy" | "preview_only" | "dual_lazy" | "workerd";
-
-const WORKERD_STORAGE_MODES: ReadonlySet<WorkerdStorageMode> = new Set([
-  "legacy",
-  "preview_only",
-  "dual_lazy",
-  "workerd",
-]);
-
-/** Parse `WORKERD_STORAGE_MODE` (default: `"legacy"`). Throws on unrecognized values. */
-export function parseWorkerdStorageMode(raw: string | undefined): WorkerdStorageMode {
-  const trimmed = raw?.trim();
-  if (!trimmed) return "legacy";
-  if (WORKERD_STORAGE_MODES.has(trimmed as WorkerdStorageMode)) {
-    return trimmed as WorkerdStorageMode;
-  }
-  throw new Error(
-    `WORKERD_STORAGE_MODE must be "legacy", "preview_only", "dual_lazy", or "workerd", not ${JSON.stringify(raw)}`,
-  );
-}
-
 /** Parsed environment configuration for the self-hosted `workerd` runtime. */
 export interface WorkerdSettings {
   url: string | undefined;
   authToken: string | undefined;
   max: number;
-  storageMode: WorkerdStorageMode;
 }
 
 export interface WorkerdClientOptions {
@@ -301,6 +278,14 @@ export class WorkerdExec implements CodeExecutor {
     return {
       open: () => this.openWithScope(merged),
     };
+  }
+
+  /** Return a `WorkerdClient` targeting this executor's workerd service. */
+  async client(): Promise<WorkerdClient> {
+    return new WorkerdClient({
+      url: this.url,
+      ...(this.authToken ? { authToken: this.authToken } : {}),
+    });
   }
 
   open(): Guest {
@@ -714,7 +699,7 @@ export class WorkerdClient {
 
 /**
  * Parse `workerd` settings from environment variables
- * (`WORKERD_URL`, `WORKERD_AUTH_TOKEN`, `WORKERD_MAX_CONCURRENT`, `WORKERD_STORAGE_MODE`).
+ * (`WORKERD_URL`, `WORKERD_AUTH_TOKEN`, `WORKERD_MAX_CONCURRENT`).
  */
 export function workerdSettings(env: NodeJS.ProcessEnv = process.env): WorkerdSettings {
   const url = env.WORKERD_URL?.trim() || undefined;
@@ -723,13 +708,11 @@ export function workerdSettings(env: NodeJS.ProcessEnv = process.env): WorkerdSe
   if (!Number.isInteger(max) || max < 1) {
     throw new Error(`WORKERD_MAX_CONCURRENT must be a positive integer, not ${JSON.stringify(maxRaw)}`);
   }
-  const storageMode = parseWorkerdStorageMode(env.WORKERD_STORAGE_MODE);
   if (!url) {
     return {
       url: undefined,
       authToken: undefined,
       max,
-      storageMode,
     };
   }
   // Validate URL syntax when set.
@@ -738,6 +721,5 @@ export function workerdSettings(env: NodeJS.ProcessEnv = process.env): WorkerdSe
     url,
     authToken: env.WORKERD_AUTH_TOKEN?.trim() || undefined,
     max,
-    storageMode,
   };
 }

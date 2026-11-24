@@ -1,57 +1,42 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { LostClaim, NotOwner, Ownership } from "../src/storage/index.ts";
-import { event, testCluster, testDatabase } from "./storage-helpers.ts";
+import { Ownership } from "../src/storage/index.ts";
+import { testCluster, testDatabase } from "./storage-helpers.ts";
 
-test("one owner per bot: others are told who it is, and route there", async () => {
-  const { node } = await testCluster();
+test("one owner per actor lease: others are told who it is, route there, and take over on release or expiry", async () => {
+  const { node, kill } = await testCluster();
   const a = await node("http://a"), b = await node("http://b");
-  assert.equal(await a.store.route("bot"), "self");
-  await a.store.open("bot");
-  assert.equal(await a.store.route("bot"), "self");
-  assert.deepEqual(await b.store.route("bot"), { node: "http://a" });
-  await assert.rejects(b.store.open("bot"), (error: Error) => error instanceof NotOwner && error.owner === "http://a");
-  // A release frees it at once.
-  await a.store.release("bot");
-  assert.equal(await b.store.route("bot"), "self");
-  const database = await b.store.open("bot");
-  assert.equal(database.claim.epoch, 2);
-  assert.deepEqual(await a.store.route("bot"), { node: "http://b" });
-});
+  assert.equal(await a.ownership.route("actor:1"), "self");
+  const first = await a.ownership.acquire("actor:1");
+  assert.ok("claim" in first && first.claim.epoch === 1);
+  assert.equal(await a.ownership.route("actor:1"), "self");
+  assert.deepEqual(await b.ownership.route("actor:1"), { node: "http://a" });
+  const refused = await b.ownership.acquire("actor:1");
+  assert.deepEqual(refused, { owner: "http://a" });
 
-test("fencing: a stale owner's commit and compaction are refused once another node took the bot", async () => {
-  const { node, kill, admin } = await testCluster();
-  const a = await node("http://a"), b = await node("http://b");
-  const stale = await a.store.open("bot");
-  await event(stale, () => stale.exec("create table t (id integer primary key, v text)"));
-  // a is taken for dead (its heartbeat expired), though it still runs and still thinks it owns the bot.
-  await stale.beginEvent();
-  await stale.exec("insert into t (v) values ('stale')");
-  await kill(a);
-  const fresh = await b.store.open("bot");
-  assert.equal(fresh.claim.epoch, 2);
-  await assert.rejects(stale.commitEvent(), LostClaim);
-  // Both snapshot the same position; the stale one's upload must not replace the one its successor recorded.
-  assert.deepEqual(await fresh.compact(), { seq: 1 });
-  await assert.rejects(stale.compact(), LostClaim);
-  await event(fresh, () => fresh.exec("insert into t (v) values ('fresh')"));
-  const { rows } = await admin.query("select seq, epoch from bot_log order by seq");
-  assert.deepEqual(rows.map(row => [Number(row.seq), Number(row.epoch)]), [[2, 2]]);
+  // A release frees the lease at once.
+  await a.ownership.release(first.claim);
+  assert.equal(await b.ownership.route("actor:1"), "self");
+  const second = await b.ownership.acquire("actor:1");
+  assert.ok("claim" in second && second.claim.epoch === 2);
+  assert.deepEqual(await a.ownership.route("actor:1"), { node: "http://b" });
+
+  // Expiry lets a live node take over under a higher epoch.
   await kill(b);
+  assert.equal(await a.ownership.route("actor:1"), "self");
+  const third = await a.ownership.acquire("actor:1");
+  assert.ok("claim" in third && third.claim.epoch === 3);
   const c = await node("http://c");
-  const third = await c.store.open("bot");
-  await event(third, async () => assert.deepEqual(await third.query("select v from t", []), [{ v: "fresh" }]));
+  assert.deepEqual(await c.ownership.route("actor:1"), { node: "http://a" });
 });
 
 test("a node that cannot renew its heartbeat fences itself and stops serving", async t => {
   const { pool } = await testDatabase();
   const db = pool();
-  // The heartbeat's timers run on the test's clock, under a TTL no stalled machine reaches: with a real 600 ms one, a
-  // busy runner had the node fence before it took the bot, and the fence was given a fixed 700 ms to come.
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const ownership = new Ownership(db, { node: "http://a", ttlMs: 60_000 });
   await ownership.start();
-  const taken = await ownership.acquire("bot");
+  const taken = await ownership.acquire("actor:heartbeat");
   assert.ok("claim" in taken);
   const reasons: string[] = [];
   ownership.onFence(reason => reasons.push(reason));
@@ -65,7 +50,6 @@ test("a node that cannot renew its heartbeat fences itself and stops serving", a
   try {
     for (let passed = 0; passed < ownership.ttlMs; passed += ownership.heartbeatMs) {
       t.mock.timers.tick(ownership.heartbeatMs);
-      // The renewal that came due fails before the next does.
       await new Promise(resolve => setImmediate(resolve));
     }
   } finally {
@@ -75,8 +59,8 @@ test("a node that cannot renew its heartbeat fences itself and stops serving", a
   assert.ok(refused > 1, `${refused} renewals tried`);
   assert.deepEqual(reasons, ["heartbeat_expired"]);
   assert.ok(!ownership.holds(taken.claim));
-  // It rejoins under a new session, and takes the bot back under a later epoch.
-  const again = await ownership.acquire("bot");
+  // It rejoins under a new session, and takes the actor back under a later epoch.
+  const again = await ownership.acquire("actor:heartbeat");
   assert.ok("claim" in again && again.claim.epoch === 2 && again.claim.session !== taken.claim.session);
   ownership.stop();
 });

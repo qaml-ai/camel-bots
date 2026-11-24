@@ -80,7 +80,6 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   AGENT_SANDBOX_DIR: processSetting(false, "Use the local sandbox directory."),
   WORKERD_URL: infrastructure("Run workerd locally."),
   WORKERD_AUTH_TOKEN: infrastructure("Local workerd needs no remote pool token."),
-  WORKERD_STORAGE_MODE: infrastructure("The remote workerd pool's bot storage rollout: main.ts only logs it (createNode gets no workerdStorage), and production leaves it unset, so legacy, as the eval's local workerd."),
   WORKERD_MAX_CONCURRENT: processSetting(false, "Use the eval pool's capacity."),
   WORKERD_BIN: processSetting(false, "Use the locally installed workerd binary."),
 
@@ -167,6 +166,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   WORKERD_EXEC_BOTS: unused("Live execution has completed its move to workerd."),
   WORKERD_EXEC_LOAD_SCRIPT: unused("Bundle inspection has completed its move to workerd."),
   WORKERD_EXEC_PREVIEWS: unused("Previews have completed their move to workerd."),
+  WORKERD_STORAGE_MODE: unused("WorkerdBotStore is now the sole bot SQLite storage backend."),
 };
 
 export type ProductionProfile = {

@@ -4,23 +4,61 @@ import {
   WorkerdHttpError,
   type WorkerdClient,
   type WorkerdSqlStatement,
-  type WorkerdStorageMode,
 } from "../runtime/workerd-exec.ts";
 import type { BotHost, BotStorage, SqlRow, SqlValue } from "../types.ts";
-import { TurnExpired, type PageCallRecord } from "./bot-database.ts";
-import { QuotaExceeded, SqlRefused } from "./errors.ts";
-import { NotOwner, type Ownership, type Route } from "./ownership.ts";
+import { QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
+import type { Route } from "./ownership.ts";
 import {
-  ShardMigrator,
   decodeWorkerdSqlRow,
   encodeWorkerdSqlValue,
   reconstructLocalSqlite,
-  type ShardMigrationResult,
-  type StorageMigrationStatus,
-  type SweepLegacyOptions,
-  type SweepLegacyResult,
-} from "./shard-migrator.ts";
-import { storeGroup, type BotStore } from "./store.ts";
+} from "./sqlite-codec.ts";
+
+export { TurnExpired };
+
+export interface StorageLimits {
+  /** The database's size cap (enforced by BotShardDO). */
+  maxBytes: number;
+  /** How long one statement may run before interruption. */
+  statementMs: number;
+  /** The most rows, and bytes, one query may return. */
+  maxRows: number;
+  maxResultBytes: number;
+  /** The largest change set one event may write. */
+  maxEventBytes: number;
+}
+
+export const DEFAULT_LIMITS: StorageLimits = {
+  maxBytes: 400 * 1024 * 1024,
+  statementMs: 1_000,
+  maxRows: 10_000,
+  maxResultBytes: 4 * 1024 * 1024,
+  maxEventBytes: 16 * 1024 * 1024,
+};
+
+/**
+ * A page method call's record: `args` the hash of its op, name, args and caller; `result` the JSON it returned ("ok"),
+ * that JSON's hash when it was too big to keep ("done"), or its error ("failed").
+ */
+export interface PageCallRecord {
+  id: string;
+  args: string;
+  state: "started" | "ok" | "done" | "failed";
+  result: string | null;
+}
+
+/** A bot id names shard keys, so it is kept plain. */
+export const BOT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Preview generations route independently; server stores strip their `--g<guild>` suffix. */
+export function storeGroup(store: string): string {
+  return store.replace(/--g[0-9]+$/, "");
+}
+
+/** Whether `id` identifies a preview shard (`<bot>--preview-<gen>[--g<guild>]` or `preview:<bot>:<id>`). */
+export function isPreviewShard(id: string): boolean {
+  return id.includes("--preview-") || id.startsWith("preview:");
+}
 
 const MAX_TRANSACTIONS = 16;
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
@@ -34,13 +72,10 @@ const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
 
 type BotSql = BotHost["sql"];
 
-/** Whether `id` identifies a preview shard (`<bot>--preview-<gen>[--g<guild>]` or `preview:<bot>:<id>`). */
-export function isPreviewShard(id: string): boolean {
-  return id.includes("--preview-") || id.startsWith("preview:");
-}
+export type WorkerdClientSource = WorkerdClient | (() => Promise<WorkerdClient>);
 
 /**
- * Common database handle contract satisfied by both legacy `BotDatabase` and `WorkerdBotDatabase`.
+ * Per-shard database handle contract satisfied by `WorkerdBotDatabase`.
  */
 export interface BotDatabaseLike extends BotStorage, BotSql {
   readonly bot: string;
@@ -66,7 +101,7 @@ export interface BotDatabaseLike extends BotStorage, BotSql {
 }
 
 /**
- * Common store contract satisfied by both legacy `BotStore` and `WorkerdBotStore`.
+ * Store contract satisfied by `WorkerdBotStore`.
  */
 export interface BotStoreLike {
   route(bot: string): Promise<Route>;
@@ -74,6 +109,11 @@ export interface BotStoreLike {
   release(bot: string, options?: { compact?: boolean }): Promise<void>;
   destroy(bot: string): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface WorkerdStorageStatus {
+  backend: "workerd";
+  shards: number;
 }
 
 interface StagedStatement {
@@ -114,6 +154,11 @@ function translateWorkerdError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+function isCreateIfNotExists(sql: string): boolean {
+  const stripped = sql.replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*/, "").trim();
+  return /^CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|VIEW|TRIGGER)\s+IF\s+NOT\s+EXISTS\b/i.test(stripped);
+}
+
 function isWriteSql(sql: string): boolean {
   const stripped = sql.replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*/, "").trim();
   const first = stripped.split(/\s+/, 1)[0]?.toUpperCase() ?? "";
@@ -131,12 +176,12 @@ function isWriteSql(sql: string): boolean {
  *   (zero WebSocket SQL round-trips; atomic commit/rollback inside `NativeSqlSession`).
  * - Direct SQL calls (`previewQuery`, `ctx.shared.sql`, host tables `_camel_deliveries` and
  *   `_camel_page_calls`, `migrate`, `exportTo`) run over `WorkerdClient` HTTP endpoints with exact
- *   staged-op + `dryRun` + savepoint + rollback semantics matching `BotDatabase`.
+ *   staged-op + `dryRun` + savepoint + rollback semantics.
  */
 export class WorkerdBotDatabase implements BotDatabaseLike {
   readonly bot: string;
   readonly isWorkerd = true;
-  private readonly client: WorkerdClient;
+  private readonly getClient: () => Promise<WorkerdClient>;
   private readonly maxStorageBytes?: number;
   private event?: ActiveWorkerdEvent;
   private waiting: Array<{ lane: "interactive" | "background" | "barrier"; page: boolean; start: () => void }> = [];
@@ -147,9 +192,9 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
   private hasDeliveriesTable = false;
   private hasPageCallsTable = false;
 
-  constructor(bot: string, client: WorkerdClient, options: { maxStorageBytes?: number } = {}) {
+  constructor(bot: string, client: WorkerdClientSource, options: { maxStorageBytes?: number } = {}) {
     this.bot = bot;
-    this.client = client;
+    this.getClient = typeof client === "function" ? client : () => Promise.resolve(client);
     this.maxStorageBytes = options.maxStorageBytes;
   }
 
@@ -240,16 +285,17 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       if (event.broken) throw event.broken;
       if (event.readOnly) throw new Error("A read-only event cannot commit");
 
-      // Roll back any unclosed nested transactions, matching LocalDatabase.prepareCommit.
+      // Roll back any unclosed nested transactions.
       if (event.savepoints.length > 0) {
         event.stagedOps.length = event.savepoints[0]!;
         event.savepoints.length = 0;
       }
 
+      const client = await this.getClient();
       const wrote = event.stagedOps.length > 0;
       if (event.stagedOps.length > 0) {
         try {
-          await this.client.shardSql(this.bot, event.stagedOps, false, {
+          await client.shardSql(this.bot, event.stagedOps, false, {
             ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
           });
         } catch (error) {
@@ -292,7 +338,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
 
       if (hostOps.length > 0) {
         try {
-          await this.client.shardSql(this.bot, hostOps, false, {
+          await client.shardSql(this.bot, hostOps, false, {
             trusted: true,
             ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
           });
@@ -336,7 +382,8 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     const fingerprint = createHash("sha256").update(JSON.stringify(sqls)).digest("hex");
     if (this.lastMigrationFingerprint === fingerprint) return;
     try {
-      await this.client.shardMigrate(this.bot, sqls, {
+      const client = await this.getClient();
+      await client.shardMigrate(this.bot, sqls, {
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
       this.lastMigrationFingerprint = fingerprint;
@@ -350,8 +397,9 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     const event = this.current();
     event.busy = "statement";
     try {
+      const client = await this.getClient();
       if (!this.hasDeliveriesTable) {
-        const existsResp = await this.client.shardSql(
+        const existsResp = await client.shardSql(
           this.bot,
           [{ sql: "select 1 as ok from sqlite_schema where type = 'table' and name = '_camel_deliveries'", kind: "query" }],
           true,
@@ -359,7 +407,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
         if (!existsResp.results?.[0]?.rows?.length) return false;
         this.hasDeliveriesTable = true;
       }
-      const resp = await this.client.shardSql(
+      const resp = await client.shardSql(
         this.bot,
         [{ sql: "select 1 as ok from _camel_deliveries where id = ?", params: [delivery], kind: "query" }],
         true,
@@ -376,8 +424,9 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     const event = this.current();
     event.busy = "statement";
     try {
+      const client = await this.getClient();
       if (!this.hasPageCallsTable) {
-        const existsResp = await this.client.shardSql(
+        const existsResp = await client.shardSql(
           this.bot,
           [{ sql: "select 1 as ok from sqlite_schema where type = 'table' and name = '_camel_page_calls'", kind: "query" }],
           true,
@@ -385,7 +434,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
         if (!existsResp.results?.[0]?.rows?.length) return null;
         this.hasPageCallsTable = true;
       }
-      const resp = await this.client.shardSql(
+      const resp = await client.shardSql(
         this.bot,
         [{ sql: "select id, args, state, result from _camel_page_calls where id = ?", params: [id], kind: "query" }],
         true,
@@ -412,13 +461,14 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       const encoded = params.map(encodeWorkerdSqlValue);
       const stmt: StagedStatement = { sql, params: encoded, kind: "exec" };
       const write = isWriteSql(sql);
-      if (event.readOnly && write) throw new SqlRefused(READ_ONLY_REFUSAL);
+      if (event.readOnly && write && !isCreateIfNotExists(sql)) throw new SqlRefused(READ_ONLY_REFUSAL);
       const batch = [...event.stagedOps, stmt];
-      const resp = await this.client.shardSql(this.bot, batch, event.readOnly, {
+      const client = await this.getClient();
+      const resp = await client.shardSql(this.bot, batch, event.readOnly, {
         dryRun: true,
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
-      if (write) event.stagedOps.push(stmt);
+      if (write && !event.readOnly) event.stagedOps.push(stmt);
       const last = resp.results?.[resp.results.length - 1];
       const changes = Number(last?.changes ?? 0);
       const rowid = last?.lastInsertRowid;
@@ -440,14 +490,15 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       const encoded = params.map(encodeWorkerdSqlValue);
       const stmt: StagedStatement = { sql, params: encoded, kind: "query" };
       const write = isWriteSql(sql);
-      if (event.readOnly && write) throw new SqlRefused(READ_ONLY_REFUSAL);
-      const useDryRun = write || event.stagedOps.length > 0;
+      if (event.readOnly && write && !isCreateIfNotExists(sql)) throw new SqlRefused(READ_ONLY_REFUSAL);
+      const useDryRun = (write && !event.readOnly) || event.stagedOps.length > 0;
       const batch = useDryRun ? [...event.stagedOps, stmt] : [stmt];
-      const resp = await this.client.shardSql(this.bot, batch, event.readOnly, {
+      const client = await this.getClient();
+      const resp = await client.shardSql(this.bot, batch, event.readOnly, {
         ...(useDryRun ? { dryRun: true } : {}),
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
-      if (write) event.stagedOps.push(stmt);
+      if (write && !event.readOnly) event.stagedOps.push(stmt);
       const last = resp.results?.[resp.results.length - 1];
       const rows = last?.rows ?? [];
       return rows.map(decodeWorkerdSqlRow);
@@ -491,7 +542,8 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
 
   async exportTo(path: string): Promise<void> {
     if (this.closed) throw new Error("The database is closed");
-    await reconstructLocalSqlite(path, this.client, this.bot);
+    const client = await this.getClient();
+    await reconstructLocalSqlite(path, client, this.bot);
   }
 
   async close(): Promise<void> {
@@ -502,155 +554,69 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
 }
 
 export interface WorkerdBotStoreOptions {
-  legacy: BotStore;
   db: pg.Pool;
-  ownership: Ownership;
-  client: WorkerdClient;
-  mode: WorkerdStorageMode;
-  /**
-   * When true (default in `dual_lazy`), if lazy migration fails for a non-`NotOwner` reason
-   * (e.g. transient workerd outage or checksum mismatch), fall back to legacy `BotStore`
-   * so live bots experience zero downtime and zero data loss.
-   */
-  fallbackToLegacyOnMigrationError?: boolean;
+  /** `WorkerdClient` or lazy factory (e.g. `() => localWorkerdExec.client()`). */
+  client: WorkerdClientSource;
   /** Optional storage cap forwarded to `BotShardDO`. */
   maxStorageBytes?: number;
-  /** Optional pre-constructed `ShardMigrator` (e.g. for custom chunk sizes in tests). */
-  migrator?: ShardMigrator;
 }
 
 /**
- * Feature-flagged storage adapter (`WORKERD_STORAGE_MODE`) bridging legacy `BotStore`
- * and `workerd` `BotShardDO`:
+ * Sole bot SQLite storage implementation, backed directly by `workerd` `BotShardDO` Durable Objects.
  *
- * - `"legacy"`: 100% current `BotStore` behavior.
- * - `"preview_only"`: all preview shards run natively on `BotShardDO` with zero `bot_owners`
- *   leases / local SQLite files / S3 snapshots; live shards stay on legacy `BotStore`.
- * - `"dual_lazy"`: previews on `BotShardDO`; live shards lazily & atomically migrate on first
- *   use (or via admin/sweep) with 100% SHA-256 verification.
- * - `"workerd"`: all new shards run directly on `BotShardDO`; any remaining legacy shards are
- *   migrated lazily before first use.
+ * - Zero `bot_owners` Postgres leases, zero local SQLite files, zero S3 snapshot compactions.
+ * - Tracks opened shards in `bot_shard_storage` so `destroy`, `serverDatabases`, `previewServers`,
+ *   and `exportServerDatabase` can enumerate per-server and preview shards.
  */
 export class WorkerdBotStore implements BotStoreLike {
-  readonly mode: WorkerdStorageMode;
-  readonly migrator: ShardMigrator;
-  private readonly legacy: BotStore;
   private readonly db: pg.Pool;
-  private readonly client: WorkerdClient;
-  private readonly fallbackToLegacyOnMigrationError: boolean;
+  private readonly getClient: () => Promise<WorkerdClient>;
   private readonly maxStorageBytes?: number;
-  /** Monotonic cache of shards confirmed on `'workerd'` (evicted on `destroy`). */
-  private readonly knownWorkerd = new Set<string>();
+  /** Monotonic cache of shards already recorded in `bot_shard_storage` (evicted on `destroy`). */
+  private readonly knownShards = new Set<string>();
   private readonly workerdDbs = new Map<string, WorkerdBotDatabase>();
-  private readonly opening = new Map<string, Promise<BotDatabaseLike>>();
+  private clientPromise?: Promise<WorkerdClient>;
 
   constructor(options: WorkerdBotStoreOptions) {
-    this.mode = options.mode;
-    this.legacy = options.legacy;
     this.db = options.db;
-    this.client = options.client;
     this.maxStorageBytes = options.maxStorageBytes;
-    this.fallbackToLegacyOnMigrationError =
-      options.fallbackToLegacyOnMigrationError ?? (options.mode === "dual_lazy");
-    this.migrator =
-      options.migrator ??
-      new ShardMigrator({
-        db: options.db,
-        legacy: options.legacy,
-        ownership: options.ownership,
-        client: options.client,
-        ...(options.maxStorageBytes !== undefined ? { maxStorageBytes: options.maxStorageBytes } : {}),
-      });
-  }
-
-  /** Where `bot`'s events go: `"self"` for workerd shards (zero Postgres lease overhead), else legacy routing. */
-  async route(bot: string): Promise<Route> {
-    if (this.mode === "legacy") return this.legacy.route(bot);
-    if (isPreviewShard(bot)) return "self";
-    if (this.mode === "preview_only") return this.legacy.route(bot);
-
-    if (this.knownWorkerd.has(bot)) return "self";
-    const backend = await this.migrator.backendOf(bot);
-    if (backend === "workerd") {
-      this.knownWorkerd.add(bot);
-      return "self";
-    }
-    // Unmigrated live shard: route to current legacy owner (if any) so migration acquires locally.
-    return this.legacy.route(bot);
-  }
-
-  /** Open `bot` on `BotShardDO` (migrating lazily if needed) or legacy `BotStore` per `mode`. */
-  async open(bot: string): Promise<BotDatabaseLike> {
-    if (this.mode === "legacy") return this.legacy.open(bot);
-
-    // Previews in preview_only / dual_lazy / workerd go straight to BotShardDO (zero bot_owners rows!).
-    if (isPreviewShard(bot)) {
-      // Only record per-server preview child shards (`...--g<guild>`) in `bot_shard_storage`
-      // so `previewServers` and `destroy` can enumerate them without touching `bot_owners`.
-      if (storeGroup(bot) !== bot && !this.knownWorkerd.has(bot)) {
-        await this.db.query(
-          `insert into bot_shard_storage (shard_id, storage_backend, migrated_at, updated_at)
-           values ($1, 'workerd', now(), now())
-           on conflict (shard_id) do nothing`,
-          [bot],
-        );
-        this.knownWorkerd.add(bot);
+    const source = options.client;
+    this.getClient = typeof source === "function"
+      ? () => {
+        if (!this.clientPromise) {
+          this.clientPromise = source().catch((err) => {
+            this.clientPromise = undefined;
+            throw err;
+          });
+        }
+        return this.clientPromise;
       }
-      return this.getOrCreateWorkerdDb(bot);
-    }
-
-    if (this.mode === "preview_only") {
-      return this.legacy.open(bot);
-    }
-
-    // Fast path: already confirmed on workerd (zero Postgres query!).
-    if (this.knownWorkerd.has(bot)) {
-      return this.getOrCreateWorkerdDb(bot);
-    }
-
-    // Coalesce concurrent opens/migrations for the same live shard.
-    const existing = this.opening.get(bot);
-    if (existing) return existing;
-
-    const pending = this.openLiveWorkerdOrMigrate(bot).finally(() => {
-      if (this.opening.get(bot) === pending) this.opening.delete(bot);
-    });
-    this.opening.set(bot, pending);
-    return pending;
+      : () => Promise.resolve(source);
   }
 
-  private async openLiveWorkerdOrMigrate(bot: string): Promise<BotDatabaseLike> {
-    const backend = await this.migrator.backendOf(bot);
-    if (backend === "workerd") {
-      this.knownWorkerd.add(bot);
-      return this.getOrCreateWorkerdDb(bot);
-    }
+  /** All shards are served directly by `BotShardDO` from any node (zero Postgres lease overhead). */
+  async route(_bot: string): Promise<Route> {
+    return "self";
+  }
 
-    try {
-      await this.migrator.migrateShard(bot, { allowEmptyInit: true });
-      this.knownWorkerd.add(bot);
-      return this.getOrCreateWorkerdDb(bot);
-    } catch (error) {
-      if (error instanceof NotOwner) throw error;
-      if (this.fallbackToLegacyOnMigrationError) {
-        console.error(
-          JSON.stringify({
-            type: "workerd_shard_migration_fallback",
-            shardId: bot,
-            mode: this.mode,
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
-        return this.legacy.open(bot);
-      }
-      throw error;
+  /** Open `bot` directly on `BotShardDO`. */
+  async open(bot: string): Promise<WorkerdBotDatabase> {
+    if (!this.knownShards.has(bot)) {
+      await this.db.query(
+        `insert into bot_shard_storage (shard_id, storage_backend, migrated_at, updated_at)
+         values ($1, 'workerd', now(), now())
+         on conflict (shard_id) do nothing`,
+        [bot],
+      );
+      this.knownShards.add(bot);
     }
+    return this.getOrCreateWorkerdDb(bot);
   }
 
   private getOrCreateWorkerdDb(shardId: string): WorkerdBotDatabase {
     let db = this.workerdDbs.get(shardId);
     if (!db) {
-      db = new WorkerdBotDatabase(shardId, this.client, {
+      db = new WorkerdBotDatabase(shardId, this.getClient, {
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
       this.workerdDbs.set(shardId, db);
@@ -658,32 +624,29 @@ export class WorkerdBotStore implements BotStoreLike {
     return db;
   }
 
-  /** Release cached local handles for `bot`. */
-  async release(bot: string, options: { compact?: boolean } = {}): Promise<void> {
-    const db = this.workerdDbs.get(bot);
-    if (db) {
-      this.workerdDbs.delete(bot);
-      await db.close();
+  /** Release cached local handle(s) for `bot`. */
+  async release(bot: string, _options: { compact?: boolean } = {}): Promise<void> {
+    const isRoot = storeGroup(bot) === bot;
+    const targets: string[] = [];
+    for (const key of this.workerdDbs.keys()) {
+      if (key === bot || (isRoot && key.startsWith(`${bot}--g`))) {
+        targets.push(key);
+      }
     }
-    if (!isPreviewShard(bot) || this.mode === "legacy") {
-      await this.legacy.release(bot, options);
+    for (const key of targets) {
+      const db = this.workerdDbs.get(key);
+      this.workerdDbs.delete(key);
+      await db?.close();
     }
   }
 
   /**
-   * Delete all storage for `bot` (both `BotShardDO` shards + `bot_shard_storage` rows, and any
-   * legacy `bot_owners`/`bot_log`/`bot_snapshots`/S3 state if present).
+   * Delete all `BotShardDO` storage and `bot_shard_storage` tracking rows for `bot`
+   * (including `--g<guild>` and `--preview-*` child shards when `bot` is a root id).
    */
   async destroy(bot: string): Promise<void> {
-    if (this.mode === "legacy") {
-      await this.legacy.destroy(bot);
-      return;
-    }
-
-    const preview = isPreviewShard(bot);
     const isRoot = storeGroup(bot) === bot;
 
-    // Collect all tracked workerd shards belonging to `bot`.
     const trackedQuery = isRoot
       ? await this.db.query<{ shard_id: string }>(
           `select shard_id from bot_shard_storage
@@ -698,22 +661,20 @@ export class WorkerdBotStore implements BotStoreLike {
         );
 
     const toWipe = new Set<string>(trackedQuery.rows.map((r) => r.shard_id));
-    if (preview || this.mode !== "preview_only" || this.knownWorkerd.has(bot) || this.workerdDbs.has(bot)) {
-      toWipe.add(bot);
-    }
-    // Also wipe any cached guild/preview handles in memory.
+    toWipe.add(bot);
     for (const cached of this.workerdDbs.keys()) {
       if (cached === bot || (isRoot && (cached.startsWith(`${bot}--g`) || cached.startsWith(`${bot}--preview-`)))) {
         toWipe.add(cached);
       }
     }
 
+    const client = await this.getClient();
     for (const shardId of toWipe) {
       const handle = this.workerdDbs.get(shardId);
       this.workerdDbs.delete(shardId);
-      this.knownWorkerd.delete(shardId);
+      this.knownShards.delete(shardId);
       await handle?.close();
-      await this.client.wipeShard(shardId);
+      await client.wipeShard(shardId);
     }
 
     if (toWipe.size > 0) {
@@ -722,61 +683,23 @@ export class WorkerdBotStore implements BotStoreLike {
         [[...toWipe]],
       );
     }
+  }
 
-    // Only touch legacy `BotStore.destroy` if legacy rows actually exist in `bot_owners` / `bot_snapshots` / `bot_log`.
-    // This guarantees preview shards in `preview_only`+ mode NEVER create or touch `bot_owners` rows!
-    const { rows: [hasLegacy] } = await this.db.query<{ exists: boolean }>(
-      isRoot
-        ? `select (
-            exists (select 1 from bot_owners where bot = $1 or starts_with(bot, $1 || '--g'))
-            or exists (select 1 from bot_snapshots where bot = $1 or starts_with(bot, $1 || '--g'))
-            or exists (select 1 from bot_log where bot = $1 or starts_with(bot, $1 || '--g'))
-          ) as exists`
-        : `select (
-            exists (select 1 from bot_owners where bot = $1)
-            or exists (select 1 from bot_snapshots where bot = $1)
-            or exists (select 1 from bot_log where bot = $1)
-          ) as exists`,
-      [bot],
+  /** Lightweight ops status summary (`GET /ops/storage/status`). */
+  async status(): Promise<WorkerdStorageStatus> {
+    const { rows: [row] } = await this.db.query<{ count: number }>(
+      "select count(*)::int as count from bot_shard_storage where storage_backend = 'workerd'",
     );
-    if (hasLegacy?.exists) {
-      await this.legacy.destroy(bot);
-    }
-  }
-
-  /** Admin/ops helper: explicitly migrate a single shard (e.g., canary a test bot in production). */
-  async migrateShard(
-    shardId: string,
-    options?: { force?: boolean; allowEmptyInit?: boolean },
-  ): Promise<ShardMigrationResult> {
-    const result = await this.migrator.migrateShard(shardId, options);
-    this.knownWorkerd.add(shardId);
-    return result;
-  }
-
-  /** Admin/ops helper: inspect rollout progress & recent migration errors. */
-  migrationStatus(): Promise<StorageMigrationStatus> {
-    return this.migrator.migrationStatus(this.mode);
-  }
-
-  /** Admin/ops helper: list unmigrated legacy live shards. */
-  listLegacyShards(options?: { limit?: number; includePreviews?: boolean }): Promise<string[]> {
-    return this.migrator.listLegacyShards(options);
-  }
-
-  /** Admin/ops helper: run a controlled background batch sweep across legacy live shards. */
-  async sweepLegacyShards(options?: SweepLegacyOptions): Promise<SweepLegacyResult> {
-    const res = await this.migrator.sweepLegacyShards(options);
-    for (const id of res.migrated) this.knownWorkerd.add(id);
-    for (const id of res.alreadyMigrated) this.knownWorkerd.add(id);
-    return res;
+    return {
+      backend: "workerd",
+      shards: Number(row?.count ?? 0),
+    };
   }
 
   async close(): Promise<void> {
     const handles = [...this.workerdDbs.values()];
     this.workerdDbs.clear();
-    this.knownWorkerd.clear();
+    this.knownShards.clear();
     await Promise.all(handles.map((db) => db.close()));
-    await this.legacy.close();
   }
 }

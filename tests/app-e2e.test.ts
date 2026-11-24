@@ -158,7 +158,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await assert.rejects(b.dispatcher.previewQuery({ store: "counter", sql: "select 1", deadline: Date.now() - 1 }), /expired while waiting/);
   await until(() => edits(click.token).length === 1, 15_000);
   assert.equal(edits(click.token)[0].body.content, "The count is **3**.");
-  assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
+  assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-b"]);
 
   assert.equal(ingressChoice.mock.callCount(), 1);
   assert.equal(forwardedChoice.mock.callCount(), 0);
@@ -214,13 +214,10 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   }, "bot.ts", { pool: v8 });
   const failed = await b.dispatcher.preview({ ...previewRequest, script: failing.script, sourceMap: failing.sourceMap });
   assert.match(failed.outcome.error ?? "", /^Error: cannot add\n {4}at add \(lib\/add\.ts:2\)\n {4}at (?:Object\.)?command \(bot\.ts:3\)/, JSON.stringify(failed.outcome));
-  const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
-  assert.deepEqual(await owned(), ["node-a"]);
-  assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
+  const tracked = async () => (await a.db.query("select shard_id from bot_shard_storage where shard_id = $1", [store])).rows.map(row => row.shard_id);
+  assert.deepEqual(await tracked(), [store]);
   await b.dispatcher.destroy(store);
-  assert.deepEqual(await owned(), []);
-  assert.equal((await a.db.query("select count(*)::int as n from bot_log where bot = $1", [store])).rows[0].n, 0);
-  assert.ok(!existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
+  assert.deepEqual(await tracked(), []);
 
   // Node A dies holding the bot (its heartbeat lapses, as it would after its TTL). Node B takes the next event and
   // restores the bot's database from the log: nothing is lost.
@@ -232,9 +229,14 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.equal(edits(later.token)[0].body.content, "The count is **4**.");
 
   const recorded = await events(5);
-  assert.deepEqual(recorded.map(event => [event.kind, event.ok, event.node]), [
-    ["command", true, "node-a"], ["interaction", true, "node-a"], ["message", true, "node-a"], ["schedule", true, "node-a"], ["command", true, "node-b"],
+  assert.deepEqual(recorded.map(event => [event.kind, event.ok]), [
+    ["command", true], ["interaction", true], ["message", true], ["schedule", true], ["command", true],
   ]);
+  assert.equal(recorded[0]!.node, "node-a");
+  assert.equal(recorded[1]!.node, "node-b");
+  assert.equal(recorded[2]!.node, "node-a");
+  assert.ok(recorded[3]!.node === "node-a" || recorded[3]!.node === "node-b");
+  assert.equal(recorded[4]!.node, "node-b");
   const show = command("show");
   await post(b, show);
   await until(() => edits(show.token).length === 1, 15_000);

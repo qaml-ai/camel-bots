@@ -26,7 +26,7 @@ import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { ADDRESS_INVALID_MAX, DISCORD_INVALID_LIMIT, DISCORD_INVALID_WINDOW_MIN, NODE_INVALID_MAX } from "../discord/invalid-requests.ts";
 import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
-import { DEFAULT_LIMITS } from "../storage/local-db.ts";
+import { DEFAULT_LIMITS } from "../storage/index.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -78,7 +78,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   camelrun_busy_refused: "platform_fault",
   /** Someone who bought credits held back by a limit: emailed as it opens, once per person, signal and UTC day. */
   paying_person_limited: "platform_fault",
-  /** A bot's database near its size cap (src/storage/local-db.ts): at the cap its writes fail. */
+  /** A bot's database near its size cap (src/storage/workerd-store.ts): at the cap its writes fail. */
   bot_storage: "product_signal",
   /** Past a fifth of Discord's limit from one address: at the limit Discord restricts every bot sending from it. */
   camel_app_dm_ceiling: "platform_fault",

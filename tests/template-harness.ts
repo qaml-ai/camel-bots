@@ -1,8 +1,8 @@
 // Checking and running bots made from templates (templates/README.md), for tests/templates.test.ts and every module's
 // own tests. `checkBot` does what camel-builder's `check` does (the real bundle, typecheck in a worker under its limits,
-// and draft-lint), timed. `TemplateRig` runs events through the real runtime the way a preview does: v8-exec, Discord
-// as the preview's RecordingDiscordHost (messages checked as live checks them, nothing sent), and the bot's database
-// as live keeps it (src/storage/local-db.ts: the SQL guard, an event's writes kept only when it succeeds). Ada owns
+// and draft-lint), timed. `TemplateRig` runs events through the real runtime the way a preview does: workerd, Discord
+// as the preview's RecordingDiscordHost (messages checked as live checks them, nothing sent), and a local SQLite DB
+// enforcing read-only data handlers and event-level rollback. Ada owns
 // both test servers, as the person owns a preview's: her commands pass any `requires`, Bo's and Cy's need permissions
 // given. A module's dashboard page (ui/<id>.tsx) is compiled by the real page compiler, and its data and methods are
 // called as camel calls them (`page`, `pageAs` and PAGE_PEOPLE). templates/README.md ("Testing a module") says how to
@@ -10,6 +10,7 @@
 import { mkdtempSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { lintDraft } from "../src/api/draft-lint.ts";
 import { pagePickerFields, type PagePickerField } from "../src/api/page-fields.ts";
@@ -23,9 +24,112 @@ import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS
 import { interactionPermissions } from "../src/discord/manage.ts";
 import { Builds, BundleError, bundleBot, runEvent, LocalWorkerdExec, type CodeExecutor } from "../src/runtime/index.ts";
 import { BUNDLE_LIMITS, codeOf } from "../src/runtime/build.ts";
-import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
+import { DEFAULT_LIMITS, SqlRefused } from "../src/storage/index.ts";
+import { classify, keylessTable } from "../src/storage/sql-text.ts";
 import { assembleTemplate, TEMPLATES } from "../src/templates/assemble.ts";
 import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
+
+const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
+const MAX_RIG_TRANSACTIONS = 16;
+
+/** Lightweight synchronous SQLite handle for `TemplateRig` with savepoints, read-only enforcement, and schema checks. */
+export class RigDatabase {
+  private readonly db: DatabaseSync;
+  private inEvent = false;
+  private readOnly = false;
+  private depth = 0;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec("pragma journal_mode = wal; pragma foreign_keys = on");
+    const pageSize = Number((this.db.prepare("pragma page_size").get() as { page_size: number }).page_size);
+    this.db.exec(`pragma max_page_count = ${Math.max(1, Math.floor(DEFAULT_LIMITS.maxBytes / pageSize))}`);
+  }
+
+  begin(readOnly = false): void {
+    if (this.inEvent) throw new Error("An event is already open");
+    this.inEvent = true;
+    this.readOnly = readOnly;
+    this.depth = 0;
+    this.db.exec(readOnly ? "pragma query_only = on; begin" : "pragma query_only = off; begin immediate");
+  }
+
+  exec(sql: string, params: SqlValue[] = []): { changes: number; lastInsertRowid: number | null } {
+    const kind = classify(sql);
+    try {
+      const result = this.db.prepare(sql).run(...(params as SQLInputValue[]));
+      if (kind === "schema") {
+        const problem = keylessTable(this.db);
+        if (problem) throw new SqlRefused(problem);
+      }
+      const changes = Number(result.changes);
+      return { changes, lastInsertRowid: changes > 0 ? Number(result.lastInsertRowid) : null };
+    } catch (error) {
+      if (this.readOnly && /readonly/i.test((error as Error).message)) throw new SqlRefused(READ_ONLY_REFUSAL);
+      throw error;
+    }
+  }
+
+  query(sql: string, params: SqlValue[] = []): SqlRow[] {
+    const kind = classify(sql);
+    try {
+      const rows = this.db.prepare(sql).all(...(params as SQLInputValue[])) as SqlRow[];
+      if (kind === "schema") {
+        const problem = keylessTable(this.db);
+        if (problem) throw new SqlRefused(problem);
+      }
+      return rows.map(row => ({ ...row })) as SqlRow[];
+    } catch (error) {
+      if (this.readOnly && /readonly/i.test((error as Error).message)) throw new SqlRefused(READ_ONLY_REFUSAL);
+      throw error;
+    }
+  }
+
+  beginTransaction(): number {
+    if (this.depth >= MAX_RIG_TRANSACTIONS) throw new Error(`Transactions nest ${MAX_RIG_TRANSACTIONS} deep at most`);
+    this.db.exec(`savepoint _rig_sp_${++this.depth}`);
+    return this.depth;
+  }
+
+  commitTransaction(depth?: number): void {
+    if (!this.depth && depth === undefined) throw new Error("No transaction is open");
+    if (depth !== undefined && (depth < 1 || depth !== this.depth)) throw new SqlRefused("ctx.sql: a transaction ended out of order");
+    this.db.exec(`release _rig_sp_${this.depth--}`);
+  }
+
+  rollbackTransaction(depth?: number): void {
+    if (!this.depth && depth === undefined) throw new Error("No transaction is open");
+    const level = depth ?? this.depth;
+    if (level < 1 || level > this.depth) throw new SqlRefused("ctx.sql: a transaction ended out of order");
+    this.db.exec(`rollback to _rig_sp_${level}; release _rig_sp_${level}`);
+    this.depth = level - 1;
+  }
+
+  commit(): void {
+    if (!this.inEvent) return;
+    if (this.depth > 0) {
+      this.db.exec("rollback to _rig_sp_1; release _rig_sp_1");
+      this.depth = 0;
+    }
+    this.db.exec("commit");
+    this.inEvent = false;
+    this.readOnly = false;
+  }
+
+  abort(): void {
+    if (!this.inEvent) return;
+    try { if (this.db.isTransaction) this.db.exec("rollback"); } catch {}
+    try { this.db.exec("pragma query_only = off"); } catch {}
+    this.depth = 0;
+    this.inEvent = false;
+    this.readOnly = false;
+  }
+
+  close(): void {
+    this.abort();
+    this.db.close();
+  }
+}
 
 export const BOT = "btemplatetest0001";
 /**
@@ -519,8 +623,8 @@ export class TemplateRig {
     const answer = (item: DecisionItem) => ({ answers: Object.fromEntries(Object.keys(item.questions).map(id => [id, { type: "noul" as const, noul: 0.01 }])) });
     return "items" in request ? { results: request.items.map(answer) } : answer(request);
   };
-  private readonly db: LocalDatabase;
-  private readonly serverDbs = new Map<string, LocalDatabase>();
+  private readonly db: RigDatabase;
+  private readonly serverDbs = new Map<string, RigDatabase>();
   private readonly otherAlarms = new Map<string, Map<string, number>>();
   private readonly dir: string;
   private readonly sent = new Set<string>();
@@ -531,8 +635,7 @@ export class TemplateRig {
     this.version = version;
     this.pool = pool;
     this.dir = mkdtempSync(join(RIG_DIR, "camel-template-rig-"));
-    this.db = new LocalDatabase(join(this.dir, "bot.sqlite"), DEFAULT_LIMITS);
-    this.db.restore({ rows: [] });
+    this.db = new RigDatabase(join(this.dir, "bot.sqlite"));
   }
 
   /** A bot from catalog ids (or its files), bundled once. */
@@ -768,12 +871,11 @@ export class TemplateRig {
     return alarms;
   }
 
-  private store(guild: string | null): LocalDatabase {
+  private store(guild: string | null): RigDatabase {
     if (this.version.manifest.storage !== "server" || !guild) return this.db;
     let db = this.serverDbs.get(guild);
     if (!db) {
-      db = new LocalDatabase(join(this.dir, `server-${guild}.sqlite`), DEFAULT_LIMITS);
-      db.restore({ rows: [] });
+      db = new RigDatabase(join(this.dir, `server-${guild}.sqlite`));
       this.serverDbs.set(guild, db);
     }
     return db;
@@ -801,9 +903,8 @@ export class TemplateRig {
     this.commit(db);
   }
 
-  private commit(db: LocalDatabase) {
-    const prepared = db.prepareCommit();
-    if (prepared) db.finishCommit({ seq: prepared.seq, hash: prepared.hash });
+  private commit(db: RigDatabase) {
+    db.commit();
   }
 
   /** The last reply's or send's message ids (to click on its components). */

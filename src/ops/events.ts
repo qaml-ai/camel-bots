@@ -48,8 +48,6 @@ export type OpsEventKind =
   | "migrations_restored"
   // The team's audited source patch (POST /ops/repair/sources, not a dry run): who, why, version and files.
   | "sources_repaired"
-  // Workerd BotShardDO storage migration ops (POST /ops/storage/migrate, /ops/storage/sweep).
-  | "storage_shard_migrated" | "storage_shard_sweep"
   // The category graph's round (src/ops/prompt-categories.ts): prompts put in a node, and what that cost.
   | "prompt_categories_run"
   // camelRun refused a run for the tenant's busy agents at once (429 BUSY_AGENT_LIMIT): where (bot turn, preview, the

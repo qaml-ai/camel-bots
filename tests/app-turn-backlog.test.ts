@@ -13,7 +13,7 @@ import { Inbox, INBOX_LIMITS } from "../src/app/inbox.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
 import { StorageTurns } from "../src/app/storage-turns.ts";
 import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
-import { MemoryObjectStore, type BotStore } from "../src/storage/index.ts";
+import { MemoryObjectStore, type WorkerdBotStore } from "../src/storage/index.ts";
 import type { EventOutcome, InteractionEvent, MessageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -75,7 +75,7 @@ async function setup() {
     customId, interaction: { id, token: "token" }, delivery: `interaction:${id}`,
   });
   const runs = async () => (await node.dispatcher.previewQuery({ store: BOT_ID, sql: "select what from runs order by id" })).rows.map(([what]) => what);
-  const store = (node.dispatcher as unknown as { options: { store: BotStore } }).options.store;
+  const store = (node.dispatcher as unknown as { options: { store: WorkerdBotStore } }).options.store;
   return { node, rest, store, v8, message, click, runs };
 }
 
@@ -149,7 +149,7 @@ test("an interaction that waited for its turn past the inbox's deadline is not r
 test("the cap sheds background events, while interactions jump the backlog and schedules still run", { skip, timeout: 60_000 }, async () => {
   const { node, message, click, runs } = await setup();
   await node.dispatcher.dispatch(message("first"));
-  const store = (node.dispatcher as unknown as { options: { store: BotStore } }).options.store;
+  const store = (node.dispatcher as unknown as { options: { store: WorkerdBotStore } }).options.store;
   const db = await store.open(BOT_ID);
   await db.beginEvent();
   // Fill the real serial queue without asking the sandbox to run 201 handlers.

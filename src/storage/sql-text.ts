@@ -1,9 +1,9 @@
 /**
- * A light look at a bot's SQL before it runs: enough to refuse more than one statement per call (node:sqlite would run
- * the first and drop the rest), to tell schema changes (which the log carries as SQL, since sessions record only rows)
- * from everything else, and to refuse `CREATE TABLE ... AS SELECT` (which would replay its SELECT, not its rows). What a
- * statement may do is decided by SQLite's authorizer (native/sqlite-guard), not here.
+ * A light look at a bot's SQL before it runs: enough to refuse more than one statement per call,
+ * to tell schema changes from everything else, and to refuse `CREATE TABLE ... AS SELECT`.
  */
+
+import type { DatabaseSync } from "node:sqlite";
 
 export type StatementKind = "schema" | "other";
 
@@ -69,3 +69,19 @@ export function classify(sql: string): StatementKind {
 
 /** Whether a script remainder has any SQL rather than only whitespace, comments and semicolons. */
 export function hasSql(sql: string): boolean { return words(sql).some(word => word !== ";"); }
+
+/**
+ * Check whether every table in `db` has a non-null primary key (a best-practice check for bot schemas).
+ */
+export function keylessTable(db: DatabaseSync): string | undefined {
+  const tables = db.prepare("select name, wr from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite\\_%' escape '\\'").all() as Array<{ name: string; wr: number }>;
+  const keys = db.prepare("select name, type, \"notnull\" from pragma_table_info(?) where pk > 0");
+  for (const table of tables) {
+    const columns = keys.all(table.name) as Array<{ name: string; type: string; notnull: number }>;
+    if (!columns.length) return `Table ${table.name} needs a PRIMARY KEY (for example id INTEGER PRIMARY KEY): changes to tables without one cannot be saved`;
+    if (table.wr || (columns.length === 1 && columns[0].type.toUpperCase() === "INTEGER")) continue;
+    const nullable = columns.find(column => !column.notnull);
+    if (nullable) return `Column ${table.name}.${nullable.name} is part of the PRIMARY KEY, so declare it NOT NULL`;
+  }
+  return undefined;
+}

@@ -45,7 +45,7 @@ const SCRIPTS: Record<string, Script> = {
   "never mind the reminder": { calls: [{ name: "schedule_cancel", args: { name: "later" } }] },
   "never mind, again": { calls: [{ name: "schedule_cancel", args: { name: "later" } }] },
   "answer and count": { calls: [{ name: "reply", args: { message: "Level up" } }, sql(COUNT)] },
-  // Last: before Node 22.16, node:sqlite has no isTransaction, and a failed event's rollback (local-db.ts) is skipped.
+  // Last: verifies that a failed event rolls back its SQL writes cleanly.
   "answer, count, then break": { calls: [{ name: "reply", args: { message: "One moment" } }, sql(COUNT)], fail: true },
 };
 

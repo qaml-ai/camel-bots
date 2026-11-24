@@ -2,7 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, Schedules } from "../src/app/index.ts";
 import { bundleBot, LocalWorkerdExec } from "../src/runtime/index.ts";
-import { MemoryObjectStore, type BotStore } from "../src/storage/index.ts";
+import { MemoryObjectStore, type WorkerdBotStore } from "../src/storage/index.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import type { StorageTurns } from "../src/app/storage-turns.ts";
 import type { MessageEvent, PageEvent } from "../src/types.ts";
@@ -159,7 +159,7 @@ test("a queued server event opens its database after idle eviction and keeps its
     user: { id: "300000000000000001", name: "test" }, at: Date.now(), message: { id: snowflake(), content, mentionsBot: true } });
   const seeded = await node.dispatcher.dispatch(event("before"));
   assert.ok(seeded.ran && seeded.outcome.ok, JSON.stringify(seeded));
-  const storeHost = (node.dispatcher as unknown as { options: { store: BotStore } }).options.store;
+  const storeHost = (node.dispatcher as unknown as { options: { store: WorkerdBotStore } }).options.store;
   const previous = await storeHost.open(store);
   const open = storeHost.open.bind(storeHost);
   let serverOpens = 0;
@@ -177,12 +177,12 @@ test("a queued server event opens its database after idle eviction and keeps its
   try {
     await queued;
     const openedWhileWaiting = serverOpens;
-    await storeHost.evictIdle(Infinity);
+    await storeHost.release(store);
     releaseBusy();
     const result = await pending;
     assert.ok(result.ran && result.outcome.ok, JSON.stringify(result));
     assert.equal(openedWhileWaiting, 0, "the queued event has not opened its server store");
-    assert.equal(serverOpens, 1, "the granted turn opens the evicted server store once");
+    assert.equal(serverOpens, 1, "the granted turn opens the released server store once");
     assert.notEqual(await open(store), previous);
     assert.deepEqual((await node.dispatcher.previewQuery({ store, sql: "select value from items order by id" })).rows, [["before"], ["after"]]);
     assert.deepEqual((await node.dispatcher.previewQuery({ store: bot, sql: "select value from kv where key = 'latest'" })).rows, [['"after"']]);

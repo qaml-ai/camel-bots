@@ -517,11 +517,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await preview()).actions[0].message.content, "count 3");
   assert.equal(await live(), "count 2");
   // A reset starts the preview database afresh, and leaves the live one alone; the old generation's storage is deleted.
-  const stores = async () => (await db.query("select bot from bot_owners where bot like $1 order by bot", [`${bot.id}%`])).rows.map(row => row.bot);
+  const stores = async () => (await db.query("select shard_id as bot from bot_shard_storage where shard_id like $1 order by shard_id", [`${bot.id}%`])).rows.map(row => row.bot);
   assert.deepEqual(await stores(), [bot.id, `${bot.id}--preview-1`]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
   assert.deepEqual(await stores(), [bot.id]);
-  assert.equal((await db.query("select count(*)::int as n from bot_log where bot = $1", [`${bot.id}--preview-1`])).rows[0].n, 0);
   assert.equal((await preview()).actions[0].message.content, "count 1");
   assert.equal(await live(), "count 3");
   // A bot that makes threads and reads history: publishing shows what it asks of Discord; a preview makes nothing in
@@ -1337,7 +1336,6 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([...camelRun.agents.values()].map(entry => [entry.id, entry.mounts.map(mount => mount.path)]), [[agent.id, ["/workspace"]]]);
   assert.equal(camelRun.volumes.size, 0);
   assert.deepEqual(await stores(), []);
-  assert.equal((await db.query("select count(*)::int as n from bot_log where bot like $1", [`${bot.id}%`])).rows[0].n, 0);
   assert.equal((await call(ana, "POST", "/auth/logout")).status, 204);
   assert.equal((await call(ana, "GET", "/api/me")).status, 401);
 });

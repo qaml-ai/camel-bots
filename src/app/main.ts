@@ -136,7 +136,6 @@ console.log(JSON.stringify({
   type: "workerd_exec_configured",
   url: safeWorkerdUrl(workerdConfig.url!),
   max: workerdConfig.max,
-  storageMode: workerdConfig.storageMode,
 }));
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
@@ -205,9 +204,7 @@ const node = await createNode({
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   pool: workerdPool,
-  ...(workerdConfig.storageMode !== "legacy"
-    ? { workerdStorage: { mode: workerdConfig.storageMode, client: workerdClient } }
-    : {}),
+  workerdClient,
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 

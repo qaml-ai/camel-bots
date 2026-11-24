@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { BundleError, EventClock, bundleBot, loadScript, runEvent, LocalWorkerdExec, workerdAvailable, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
-import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
+import { WorkerdBotDatabase } from "../src/storage/index.ts";
 import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DiscordBotHost, DiscordRest, HostError, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
@@ -1192,7 +1192,7 @@ test("transactions nest: an inner one's throw undoes only its writes; one starte
   assert.deepEqual({ ...stopped.db.prepare("select count(*) as n from n").get() }, { n: 0 });
 });
 
-/** Savepoints, as the bot's database keeps them (src/storage/local-db.ts), each ended by its depth. */
+/** Savepoints, as the bot's database keeps them (src/storage/workerd-store.ts), each ended by its depth. */
 function nesting() {
   const made = fakeHost();
   let depth = 0;
@@ -1217,27 +1217,23 @@ test("transactions on the bot's real database: a guarded part with a transaction
       },
     };`);
   const runOn = async (bot: BotVersion) => {
-    const dir = mkdtempSync(join(tmpdir(), "camel-savepoints-"));
-    const local = new LocalDatabase(join(dir, "bot.sqlite"), DEFAULT_LIMITS);
+    const shard = `savepoints-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const client = await pool.client();
+    const db = new WorkerdBotDatabase(shard, client);
     try {
-      local.restore({ rows: [] });
-      local.begin();
+      await db.beginEvent();
       const { host } = fakeHost();
-      host.sql = {
-        exec: async (sql, params) => local.exec(sql, params), query: async (sql, params) => local.query(sql, params),
-        begin: async () => local.beginTransaction(), commit: async depth => local.commitTransaction(depth), rollback: async depth => local.rollbackTransaction(depth),
-      };
+      host.sql = db.sql;
       const outcome = await run(bot, events.message, host);
-      let kept: unknown[] = [];
       try {
-        const prepared = outcome.ok ? local.prepareCommit() : null;
-        if (prepared) local.finishCommit({ seq: prepared.seq, hash: prepared.hash });
-        else local.abort();
-      } catch { local.abort(); }
-      local.begin();
-      try { kept = local.query("select v from n order by v", []).map(row => row.v); } catch { kept = []; } finally { local.abort(); }
+        if (outcome.ok) await db.commitEvent();
+        else db.abortEvent();
+      } catch { db.abortEvent(); }
+      let kept: unknown[] = [];
+      await db.beginEvent();
+      try { kept = (await db.query("select v from n order by v", [])).map(row => row.v); } catch { kept = []; } finally { db.abortEvent(); }
       return { outcome, kept };
-    } finally { local.close(); rmSync(dir, { recursive: true, force: true }); }
+    } finally { await db.close(); await client.wipeShard(shard).catch(() => {}); }
   };
   // A's own transactions awaited one after another, then it throws: A undone, B and the rest kept.
   const sequential = await runOn(await guarded(`

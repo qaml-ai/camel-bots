@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
-import type { LocalDatabase } from "../src/storage/local-db.ts";
+import type { RigDatabase } from "./template-harness.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { DecisionItem, SqlValue } from "../src/types.ts";
 import { normalize } from "../templates/lib/helpdesk/words.ts";
@@ -131,15 +131,14 @@ export const emptyDay = (day: string): DaySeed => ({ day, asked: 0, written: 0, 
 
 /** execIn normally commits each call. Use its database's event transaction for the whole scale fixture. */
 export function inTransaction(rig: TemplateRig, guild: string, write: (db: Writer) => void) {
-  const db = (rig as unknown as { store(guild: string): LocalDatabase }).store(guild);
+  const db = (rig as unknown as { store(guild: string): RigDatabase }).store(guild);
   db.begin();
   try {
     write({
       execIn: (_, sql, ...params) => { db.exec(sql, params); },
       queryIn: <T>(_: string | null, sql: string, ...params: SqlValue[]) => db.query(sql, params) as T[],
     });
-    const commit = db.prepareCommit();
-    if (commit) db.finishCommit({ seq: commit.seq, hash: commit.hash });
+    db.commit();
   } catch (error) { db.abort(); throw error; }
 }
 

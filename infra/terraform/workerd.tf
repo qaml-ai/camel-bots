@@ -85,24 +85,6 @@ variable "workerd_enabled" {
   default     = false
 }
 
-variable "workerd_exec_load_script" {
-  description = "When workerd_enabled is true, route loadScript / bundleBot inspection to workerd (WORKERD_EXEC_LOAD_SCRIPT)."
-  type        = bool
-  default     = false
-}
-
-variable "workerd_exec_previews" {
-  description = "When workerd_enabled is true, route test-channel preview runs to workerd (WORKERD_EXEC_PREVIEWS)."
-  type        = bool
-  default     = false
-}
-
-variable "workerd_exec_bots" {
-  description = "When workerd_enabled is true, comma-separated bot IDs (or \"*\") routed to workerd for live execution (WORKERD_EXEC_BOTS). Empty omits the variable."
-  type        = string
-  default     = ""
-}
-
 variable "workerd_max_concurrent" {
   description = "When workerd_enabled is true, max concurrent workerd executions per camel-bots node (WORKERD_MAX_CONCURRENT)."
   type        = number
@@ -123,15 +105,10 @@ locals {
   workerd_url            = "http://${aws_lb.workerd.dns_name}:${local.workerd_port}"
 
   # Merged into camel-bots / camel-bots-gateway environment (ecs.tf); empty when workerd_enabled is false.
-  workerd_app_environment = var.workerd_enabled ? merge(
-    {
-      WORKERD_URL              = local.workerd_url
-      WORKERD_MAX_CONCURRENT   = tostring(var.workerd_max_concurrent)
-      WORKERD_EXEC_LOAD_SCRIPT = var.workerd_exec_load_script ? "on" : "off"
-      WORKERD_EXEC_PREVIEWS    = var.workerd_exec_previews ? "on" : "off"
-    },
-    trimspace(var.workerd_exec_bots) != "" ? { WORKERD_EXEC_BOTS = trimspace(var.workerd_exec_bots) } : {},
-  ) : {}
+  workerd_app_environment = var.workerd_enabled ? {
+    WORKERD_URL            = local.workerd_url
+    WORKERD_MAX_CONCURRENT = tostring(var.workerd_max_concurrent)
+  } : {}
 
   # Merged into camel-bots / camel-bots-gateway secrets (secrets.tf); empty when workerd_enabled is false.
   workerd_app_secrets = var.workerd_enabled ? {

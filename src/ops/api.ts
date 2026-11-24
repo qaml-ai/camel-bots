@@ -238,50 +238,13 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (command === "storage") {
       if (!config.storage) return json({ error: "workerd storage is not enabled on this node" }, 503);
       if (rest.length === 1 && rest[0] === "status" && request.method === "GET") {
-        try { return json(await config.storage.migrationStatus()); }
+        try { return json(await config.storage.status()); }
         catch (error) { return json({ error: clip(error) }, 500); }
       }
-      if (rest.length === 1 && rest[0] === "migrate" && request.method === "POST") {
-        const body = await request.json().catch(() => null) as { shardId?: unknown; bot?: unknown; force?: unknown; includeServers?: unknown } | null;
-        const target = typeof body?.shardId === "string" ? body.shardId.trim() : typeof body?.bot === "string" ? body.bot.trim() : "";
-        if (!target) return json({ error: "shardId (or bot) is required" }, 400);
-        const force = body?.force === true;
-        try {
-          const results = [await config.storage.migrateShard(target, { force })];
-          if (body?.includeServers === true) {
-            const { rows } = await db.query<{ bot: string }>(
-              "select bot from bot_owners where starts_with(bot, $1 || '--g') order by bot",
-              [target],
-            );
-            for (const row of rows) {
-              results.push(await config.storage.migrateShard(row.bot, { force }));
-            }
-          }
-          await opsEvent(db, "storage_shard_migrated", target, { count: results.length, force }, config.node ?? null);
-          return json(results.length === 1 ? results[0] : { shardId: target, results });
-        } catch (error) {
-          return json({ error: clip(error) }, 500);
-        }
-      }
-      if (rest.length === 1 && rest[0] === "sweep" && request.method === "POST") {
-        const body = await request.json().catch(() => ({})) as { limit?: unknown; concurrency?: unknown; dryRun?: unknown; includePreviews?: unknown } | null;
-        try {
-          const swept = await config.storage.sweepLegacyShards({
-            ...(typeof body?.limit === "number" ? { limit: body.limit } : {}),
-            ...(typeof body?.concurrency === "number" ? { concurrency: body.concurrency } : {}),
-            ...(typeof body?.dryRun === "boolean" ? { dryRun: body.dryRun } : {}),
-            ...(typeof body?.includePreviews === "boolean" ? { includePreviews: body.includePreviews } : {}),
-          });
-          await opsEvent(db, "storage_shard_sweep", null, { dryRun: swept.dryRun, migrated: swept.migrated.length, failed: swept.failed.length }, config.node ?? null);
-          return json(swept);
-        } catch (error) {
-          return json({ error: clip(error) }, 500);
-        }
-      }
-      return json({ error: "Use GET /ops/storage/status, POST /ops/storage/migrate, or POST /ops/storage/sweep" }, 405);
+      return json({ error: "Use GET /ops/storage/status" }, 405);
     }
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause, /ops/dms/resume, /ops/storage/migrate, /ops/storage/sweep and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {

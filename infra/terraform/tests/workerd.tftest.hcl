@@ -319,13 +319,10 @@ run "enabled_wires_app_env_and_secret" {
   command = plan
 
   variables {
-    workerd_count            = 2
-    workerd_enabled          = true
-    workerd_exec_load_script = true
-    workerd_exec_previews    = true
-    workerd_exec_bots        = "bot-a,bot-b"
-    workerd_max_concurrent   = 64
-    workerd_mode             = "cluster"
+    workerd_count          = 2
+    workerd_enabled        = true
+    workerd_max_concurrent = 64
+    workerd_mode           = "cluster"
   }
 
   assert {
@@ -341,8 +338,8 @@ run "enabled_wires_app_env_and_secret" {
     error_message = "workerd_count > 0 must register CPU TargetTrackingScaling policy targeting 50% with 60s/300s cooldowns."
   }
   assert {
-    condition     = local.app_environment["WORKERD_URL"] == "http://${aws_lb.workerd.dns_name}:8787" && local.app_environment["WORKERD_MAX_CONCURRENT"] == "64" && local.app_environment["WORKERD_EXEC_LOAD_SCRIPT"] == "on" && local.app_environment["WORKERD_EXEC_PREVIEWS"] == "on" && local.app_environment["WORKERD_EXEC_BOTS"] == "bot-a,bot-b"
-    error_message = "Enabling workerd must wire WORKERD_URL and all routing flags into app_environment."
+    condition     = local.app_environment["WORKERD_URL"] == "http://${aws_lb.workerd.dns_name}:8787" && local.app_environment["WORKERD_MAX_CONCURRENT"] == "64"
+    error_message = "Enabling workerd must wire WORKERD_URL and WORKERD_MAX_CONCURRENT into app_environment."
   }
   assert {
     condition     = local.task_secrets["WORKERD_AUTH_TOKEN"] == aws_secretsmanager_secret.workerd_auth_token.arn
@@ -362,17 +359,16 @@ run "enabled_wires_app_env_and_secret" {
   }
 }
 
-run "enabled_omits_empty_exec_bots" {
+run "enabled_uses_default_max_concurrent" {
   command = plan
 
   variables {
-    workerd_enabled   = true
-    workerd_exec_bots = "   "
+    workerd_enabled = true
   }
 
   assert {
-    condition     = !contains(keys(local.workerd_app_environment), "WORKERD_EXEC_BOTS") && local.workerd_app_environment["WORKERD_EXEC_LOAD_SCRIPT"] == "off" && local.workerd_app_environment["WORKERD_EXEC_PREVIEWS"] == "off" && local.workerd_app_environment["WORKERD_MAX_CONCURRENT"] == "128"
-    error_message = "Empty workerd_exec_bots must omit WORKERD_EXEC_BOTS while keeping safe off defaults."
+    condition     = local.workerd_app_environment["WORKERD_MAX_CONCURRENT"] == "128" && length(keys(local.workerd_app_environment)) == 2
+    error_message = "Enabling workerd must wire only WORKERD_URL and WORKERD_MAX_CONCURRENT (default 128)."
   }
 }
 

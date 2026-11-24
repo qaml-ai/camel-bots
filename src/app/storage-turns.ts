@@ -1,4 +1,4 @@
-import { TurnExpired } from "../storage/bot-database.ts";
+import { TurnExpired } from "../storage/errors.ts";
 
 type Lane = "interactive" | "background" | "barrier";
 

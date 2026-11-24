@@ -88,7 +88,7 @@ test("a bot without a message handler gets no messages, DMs neither; replies and
   const send = async (raw: RawMessage) => { await handle("MESSAGE_CREATE", raw); return raw.id; };
   const inboxed = async (id: string) => (await db.query("select events, done_at from event_inbox where key = $1", [`shared:MESSAGE_CREATE:${id}`])).rows[0];
   const ran = async (bot: string) => (await db.query("select kind, ok from bot_events where bot = $1 order by id", [bot])).rows.map(row => `${row.kind}${row.ok ? "" : " failed"}`);
-  const owned = async (bot: string) => (await db.query("select 1 from bot_owners where bot = $1", [bot])).rows.length > 0;
+  const owned = async (bot: string) => (await db.query("select 1 from bot_shard_storage where shard_id = $1", [bot])).rows.length > 0;
 
   // A channel both are in: only chatter's event is written, and only it runs.
   const both = await send(message(SHARED, "hello all"));

@@ -2779,7 +2779,7 @@ export class Bots {
       if (!/^(select|with)\b/i.test(text) || text.includes(";")) throw badRequest("Only one SELECT (or WITH … SELECT) statement: the test data is read here, not changed");
       return query(text);
     }
-    // The bot's own tables: not SQLite's, nor camel's (deliveries and page calls, src/storage/local-db.ts).
+    // The bot's own tables: not SQLite's, nor camel's (_camel_deliveries, _camel_page_calls, _camel_migrations).
     const columns = await query(`select m.name as tbl, p.name as col, p.type as type from sqlite_schema m join pragma_table_info(m.name) p where m.type = 'table' and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_camel\\_%' escape '\\' order by m.name, p.cid`);
     const tables = new Map<string, Array<{ name: string; type: string }>>();
     for (const [table, column, type] of columns.rows) tables.set(String(table), [...(tables.get(String(table)) ?? []), { name: String(column), type: String(type ?? "") }]);
@@ -2793,11 +2793,7 @@ export class Bots {
   /** The servers with a database under a preview generation's store (per-server storage), by id. */
   private async previewServers(root: string): Promise<string[]> {
     const { rows } = await this.deps.db.query<{ bot: string }>(
-      `select bot from (
-         select bot from bot_owners where starts_with(bot, $1 || '--g')
-         union
-         select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--g')
-       ) shards order by bot`,
+      "select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--g') order by shard_id",
       [root],
     );
     return rows.map(row => row.bot.slice(root.length + 3)).filter(isSnowflake);

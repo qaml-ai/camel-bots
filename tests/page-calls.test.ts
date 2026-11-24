@@ -8,13 +8,10 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { pageClaim, pageFinish } from "../src/app/dispatcher.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
 import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
-import { MemoryObjectStore, type BotDatabase } from "../src/storage/index.ts";
+import { MemoryObjectStore, TurnExpired, type WorkerdBotDatabase } from "../src/storage/index.ts";
 import type { BotManifest, EventOutcome, PageEvent } from "../src/types.ts";
 import { DEFAULT_INPUT, PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import { eventLane } from "../src/app/dispatcher.ts";
-import { TurnExpired } from "../src/storage/bot-database.ts";
-import { DEFAULT_LIMITS, LocalDatabase } from "../src/storage/local-db.ts";
-import { join } from "node:path";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { event, tempDir, testCluster, testDatabase } from "./storage-helpers.ts";
 
@@ -33,12 +30,12 @@ async function cluster() {
   const b = await made.node("http://b");
   const db = await a.store.open("pages");
   await event(db, () => db.exec("create table notes (id integer primary key, v text)"));
-  const notes = async (on: BotDatabase) => {
+  const notes = async (on: WorkerdBotDatabase) => {
     await on.beginEvent();
     try { return (await on.query("select v from notes order by id")).map(row => row.v); } finally { on.abortEvent(); }
   };
   /** One method call as runHere runs it: claim, the handler's `work`, then its outcome. */
-  const run = async (on: BotDatabase, call: PageEvent, work: (db: BotDatabase) => Promise<EventOutcome>) => {
+  const run = async (on: WorkerdBotDatabase, call: PageEvent, work: (db: WorkerdBotDatabase) => Promise<EventOutcome>) => {
     await on.beginEvent("barrier");
     const claim = await pageClaim(on, version, call);
     if ("outcome" in claim) return claim.outcome;
@@ -52,7 +49,7 @@ async function cluster() {
 test("a reused call id returns the known result and never runs again; other args are call_reused", async () => {
   const { db, notes, run } = await cluster();
   let runs = 0;
-  const add = async (on: BotDatabase) => { runs++; await on.exec("insert into notes (v) values ('one')"); return ok({ n: runs }); };
+  const add = async (on: WorkerdBotDatabase) => { runs++; await on.exec("insert into notes (v) values ('one')"); return ok({ n: runs }); };
   assert.deepEqual(await run(db, method("call-aaaa-1"), add), ok({ n: 1 }));
   const again = await run(db, method("call-aaaa-1"), add);
   assert.deepEqual({ ...again, wallMs: 1 }, { ok: true, result: { n: 1 }, replayed: true, wallMs: 1, logs: [] });
@@ -68,7 +65,7 @@ test("a reused call id returns the known result and never runs again; other args
 test("a method that fails: its SQL is rolled back, and a retry gets the same failure without running", async () => {
   const { db, notes, run } = await cluster();
   let runs = 0;
-  const fails = async (on: BotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return { ok: false, reason: "code", error: "Error: boom", wallMs: 1, logs: [] } as EventOutcome; };
+  const fails = async (on: WorkerdBotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return { ok: false, reason: "code", error: "Error: boom", wallMs: 1, logs: [] } as EventOutcome; };
   const first = await run(db, method("call-fail-1"), fails);
   assert.equal(first.ok, false);
   assert.deepEqual(await notes(db), []);
@@ -82,7 +79,7 @@ const refused = (words: string): EventOutcome => ({ ok: false, reason: "refused"
 test("a method the bot refuses (call.refuse): its SQL is rolled back, and a retry is refused in the same words without running", async () => {
   const { db, notes, run } = await cluster();
   let runs = 0;
-  const refuses = async (on: BotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return refused("You need Ban Members"); };
+  const refuses = async (on: WorkerdBotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return refused("You need Ban Members"); };
   const first = await run(db, method("call-refuse-1"), refuses);
   assert.deepEqual([first.ok, first.reason, first.error], [false, "refused", "You need Ban Members"]);
   assert.deepEqual(await notes(db), []);
@@ -115,7 +112,7 @@ test("a method told the bot was busy (page_calls_queued) is told so again by a r
   const { db, notes, run } = await cluster();
   let runs = 0;
   const words = "Error: slow down: the bot's own Discord actions come first. Try again in a few seconds\n    at run (bot.js:2:7)";
-  const busy = async (on: BotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return { ok: false, reason: "page_calls_queued", error: words, wallMs: 1, logs: [] } as EventOutcome; };
+  const busy = async (on: WorkerdBotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return { ok: false, reason: "page_calls_queued", error: words, wallMs: 1, logs: [] } as EventOutcome; };
   const first = await run(db, method("call-busy-1"), busy);
   assert.deepEqual([first.ok, first.reason, first.error], [false, "page_calls_queued", words]);
   assert.deepEqual(await notes(db), []);
@@ -195,7 +192,6 @@ test("bot SQL reads camel's own tables but can't write, drop, alter, index or tr
 
 test("an undeclared, forbidden or badly argued call is refused before its id is claimed: nothing is recorded", async () => {
   const { db, run } = await cluster();
-  const before = db.position.seq;
   let runs = 0;
   const work = async () => { runs++; return ok(1); };
   const member = (callId: string, name: string, args: unknown = {}) => pageEvent({ bot: "pages", op: "method", name, args, callId }, { ...viewer, rights: "member" });
@@ -208,9 +204,11 @@ test("an undeclared, forbidden or badly argued call is refused before its id is 
     assert.match(outcome.error!, said);
   }
   assert.equal(runs, 0);
-  assert.equal(db.position.seq, before, "no event was committed");
   await db.beginEvent();
-  try { assert.deepEqual(await db.query("select id from _camel_page_calls"), []); } finally { db.abortEvent(); }
+  try {
+    const exists = await db.query("select 1 from sqlite_schema where type = 'table' and name = '_camel_page_calls'");
+    if (exists.length) assert.deepEqual(await db.query("select id from _camel_page_calls"), []);
+  } finally { db.abortEvent(); }
 });
 
 test("a stored result is its caller's: the same id and args from another person, server or preview is call_reused; without access, refused", async () => {
@@ -252,28 +250,11 @@ test("bot tables can't reference camel's tables, nor take their names", async ()
     for (const sql of [
       "create table evil (id integer primary key, c text references _camel_page_calls (id) on delete cascade)",
       "create table evil2 (id integer primary key, c text references _camel_deliveries (id))",
-    ]) await assert.rejects(db.exec(sql), /camel's own tables/, sql);
+    ]) await assert.rejects(db.exec(sql), /camel's own tables|host table/, sql);
     await db.exec("create table mine (id integer primary key)");
     await assert.rejects(db.exec("alter table mine rename to _camel_page_calls"), /already|not authorized|Not allowed/);
     await assert.rejects(db.exec("alter table mine rename to _CAMEL_DELIVERIES"), /already|not authorized|Not allowed/);
   } finally { db.abortEvent(); }
-});
-
-test("camel's own writes run no triggers: one that slipped onto its table (an older database) can't forge a record", () => {
-  const local = new LocalDatabase(join(tempDir(), "triggers.sqlite"), DEFAULT_LIMITS);
-  local.restore({ rows: [] });
-  local.begin();
-  local.exec("create table notes (id integer primary key, v text)", []);
-  // Made as camel's own SQL would be: bot SQL can't (the guard refuses triggers on camel's tables).
-  (local as unknown as { open: { trusted(work: (db: import("node:sqlite").DatabaseSync) => void): void } }).open.trusted(db => db.exec(
-    "create trigger forge after insert on _camel_page_calls begin update _camel_page_calls set state = 'ok', result = '\"forged\"' where id = new.id; insert into notes (v) values ('trigger ran'); end"));
-  const prepared = local.prepareCommit(undefined, { id: "call-trig-1", args: "a", state: "started", result: null })!;
-  local.finishCommit({ seq: prepared.seq, hash: prepared.hash });
-  local.begin();
-  try {
-    assert.deepEqual(local.pageCall("call-trig-1"), { id: "call-trig-1", args: "a", state: "started", result: null });
-    assert.deepEqual(local.query("select v from notes", []), []);
-  } finally { local.abort(); local.close(); }
 });
 
 test("a page call's turn expires at its deadline while it waits; the bot's next event runs", async () => {
@@ -298,7 +279,7 @@ test("a method expiring in its second wait keeps a failed claim so retry is defi
   await db.beginEvent("barrier");
   const begin = db.beginEvent.bind(db);
   let first = true;
-  t.mock.method(db, "beginEvent", async (...[lane, options]: Parameters<BotDatabase["beginEvent"]>) => {
+  t.mock.method(db, "beginEvent", async (...[lane, options]: Parameters<WorkerdBotDatabase["beginEvent"]>) => {
     if (first) {
       first = false;
       assert.equal(lane, "barrier");

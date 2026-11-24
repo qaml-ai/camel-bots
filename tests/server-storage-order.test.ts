@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Dispatcher, BACKLOG_CAP, type Dispatched } from "../src/app/dispatcher.ts";
 import { StorageTurns } from "../src/app/storage-turns.ts";
-import { TurnExpired } from "../src/storage/bot-database.ts";
+import { TurnExpired } from "../src/storage/index.ts";
 import type { BotEvent } from "../src/types.ts";
 import type { Place } from "../src/app/bot-order.ts";
 

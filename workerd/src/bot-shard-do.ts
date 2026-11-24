@@ -720,8 +720,8 @@ function checkUntrustedRestrictions(tokens: SqlToken[]): void {
 export function checkSqlStatement(
   sql: string,
   readOnly: boolean,
-  opts: { trusted?: boolean } = {},
-): { isWrite: boolean; isQuery: boolean } {
+  opts: { trusted?: boolean; objectExists?: (type: string, name: string) => boolean } = {},
+): { isWrite: boolean; isQuery: boolean; readOnlyNoop?: boolean } {
   if (typeof sql !== "string") throw new Error("SQL must be a string");
   const tokens = tokenizeSql(sql);
   while (tokens.at(-1)?.kind === "punct" && tokens.at(-1)?.raw === ";") tokens.pop();
@@ -796,6 +796,31 @@ export function checkSqlStatement(
   }
 
   if (readOnly && isWrite) {
+    // Match SQLite's `PRAGMA query_only = on`: `CREATE [UNIQUE] TABLE|INDEX|VIEW|TRIGGER IF NOT EXISTS <name>`
+    // is a no-op when the object already exists (so shared ensureTables() helpers work in page data handlers).
+    if (firstUpper === "CREATE" && opts.objectExists) {
+      let j = 1;
+      if (tokens[j]?.kind === "word" && tokens[j]!.upper === "UNIQUE") j++;
+      const kindTok = tokens[j];
+      if (
+        kindTok?.kind === "word" &&
+        (kindTok.upper === "TABLE" ||
+          kindTok.upper === "INDEX" ||
+          kindTok.upper === "VIEW" ||
+          kindTok.upper === "TRIGGER") &&
+        tokens[j + 1]?.kind === "word" &&
+        tokens[j + 1]!.upper === "IF" &&
+        tokens[j + 2]?.kind === "word" &&
+        tokens[j + 2]!.upper === "NOT" &&
+        tokens[j + 3]?.kind === "word" &&
+        tokens[j + 3]!.upper === "EXISTS"
+      ) {
+        const q = readQualifiedName(tokens, j + 4);
+        if (q && (!q.schema || q.schema.toLowerCase() === "main") && opts.objectExists(kindTok.upper.toLowerCase(), q.name)) {
+          return { isWrite: false, isQuery: false, readOnlyNoop: true };
+        }
+      }
+    }
     throw new Error(READ_ONLY_REFUSAL);
   }
   return { isWrite, isQuery };
@@ -1119,12 +1144,23 @@ export class NativeSqlSession {
     return result;
   }
 
+  private objectExists(type: string, name: string): boolean {
+    const rows = this.storage.sql
+      .exec("SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1", type, name)
+      .toArray();
+    return rows.length > 0;
+  }
+
   async exec(
     sql: string,
     rawParams: unknown[] = [],
   ): Promise<{ changes: number; lastInsertRowid: number | null }> {
     if (this.brokenError) throw this.brokenError;
-    const { isWrite } = checkSqlStatement(sql, this.readOnly, { trusted: this.trusted });
+    const { isWrite, readOnlyNoop } = checkSqlStatement(sql, this.readOnly, {
+      trusted: this.trusted,
+      objectExists: (type, name) => this.objectExists(type, name),
+    });
+    if (readOnlyNoop) return { changes: 0, lastInsertRowid: null };
     const params = decodeSqlParams(rawParams);
 
     if (!isWrite) {
@@ -1162,7 +1198,11 @@ export class NativeSqlSession {
 
   async query(sql: string, rawParams: unknown[] = []): Promise<Record<string, unknown>[]> {
     if (this.brokenError) throw this.brokenError;
-    const { isWrite } = checkSqlStatement(sql, this.readOnly, { trusted: this.trusted });
+    const { isWrite, readOnlyNoop } = checkSqlStatement(sql, this.readOnly, {
+      trusted: this.trusted,
+      objectExists: (type, name) => this.objectExists(type, name),
+    });
+    if (readOnlyNoop) return [];
     const params = decodeSqlParams(rawParams);
 
     if (!isWrite && this.pendingOps.length === 0) {
@@ -1755,7 +1795,18 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
             for (const item of body.statements!) {
               const sql = typeof item === "string" ? item : item.sql;
               const rawParams = typeof item === "string" ? [] : (item.params ?? []);
-              const checked = checkSqlStatement(sql, readOnly, { trusted });
+              const checked = checkSqlStatement(sql, readOnly, {
+                trusted,
+                objectExists: (type, name) =>
+                  this.ctx.storage.sql
+                    .exec("SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1", type, name)
+                    .toArray().length > 0,
+              });
+              if (checked.readOnlyNoop) {
+                const isQuery = typeof item !== "string" && item.kind ? item.kind === "query" : false;
+                out.push(isQuery ? { rows: [] } : { changes: 0, lastInsertRowid: null });
+                continue;
+              }
               const params = decodeSqlParams(rawParams);
               if (checked.isWrite && this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
                 throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);

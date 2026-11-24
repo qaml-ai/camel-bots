@@ -34,8 +34,8 @@ import { recordUnheard } from "../discord/reach.ts";
 import { placeUnplaced } from "../discord/guilds.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { DICTATION_LIMITS } from "../shared/dictation.ts";
-import { BUNDLE_LIMITS, LocalWorkerdExec, type CodeExecutor, type WorkerdClient, type WorkerdStorageMode } from "../runtime/index.ts";
-import { BotStore, Ownership, SnapshotGc, S3ObjectStore, WorkerdBotStore, type BotStoreLike, type ObjectStore } from "../storage/index.ts";
+import { BUNDLE_LIMITS, LocalWorkerdExec, workerdExec, type CodeExecutor, type WorkerdClient } from "../runtime/index.ts";
+import { Ownership, S3ObjectStore, WorkerdBotStore, type BotStoreLike, type ObjectStore } from "../storage/index.ts";
 import { S3Client } from "@aws-sdk/client-s3";
 import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
 import { PictureWorker } from "../runtime/pictures.ts";
@@ -378,12 +378,8 @@ export interface NodeConfig {
   inboxTickMs?: number;
   /** Bot code executor (`WorkerdExec` in production; defaults to `LocalWorkerdExec`). */
   pool?: CodeExecutor;
-  /** Optional `workerd` `BotShardDO` storage rollout configuration (`WORKERD_STORAGE_MODE`). */
-  workerdStorage?: {
-    mode: WorkerdStorageMode;
-    client: WorkerdClient;
-    fallbackToLegacyOnMigrationError?: boolean;
-  };
+  /** Optional `WorkerdClient` for `WorkerdBotStore` (defaults to the client of `pool`). */
+  workerdClient?: WorkerdClient;
 }
 
 export interface BotsNode {
@@ -469,23 +465,33 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   await ownership.start();
   started.push(() => ownership.stop());
   bootPhase("ownership_started");
-  // Every node runs it; the one holding its lease collects.
-  const snapshotGc = new SnapshotGc({ db, objects: config.objects, ownership });
-  snapshotGc.start();
-  const legacyStore = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
-  const workerdStore = config.workerdStorage && config.workerdStorage.mode !== "legacy"
-    ? new WorkerdBotStore({
-      legacy: legacyStore,
-      db,
-      ownership,
-      client: config.workerdStorage.client,
-      mode: config.workerdStorage.mode,
-      ...(config.workerdStorage.fallbackToLegacyOnMigrationError !== undefined
-        ? { fallbackToLegacyOnMigrationError: config.workerdStorage.fallbackToLegacyOnMigrationError }
-        : {}),
-    })
-    : undefined;
-  const store: BotStoreLike = workerdStore ?? legacyStore;
+  const basePool = config.pool ?? new LocalWorkerdExec();
+  const openGuests = new Set<import("../runtime/codemode.ts").Guest>();
+  const wrapExecutor = (exec: CodeExecutor): CodeExecutor & { scoped?: (options: import("../runtime/index.ts").WorkerdScopeOptions) => CodeExecutor; client?: () => Promise<WorkerdClient>; close?: () => void } => {
+    const base = exec as CodeExecutor & { scoped?: (options: import("../runtime/index.ts").WorkerdScopeOptions) => CodeExecutor; client?: () => Promise<WorkerdClient>; close?: () => void };
+    return {
+      open() {
+        const guest = base.open();
+        openGuests.add(guest);
+        const origEnd = guest.end.bind(guest);
+        const origListen = guest.listen.bind(guest);
+        guest.end = () => { openGuests.delete(guest); origEnd(); };
+        guest.listen = (onMessage, onClose) => origListen(onMessage, reason => { openGuests.delete(guest); onClose(reason); });
+        return guest;
+      },
+      ...(typeof base.scoped === "function" ? { scoped: (opts: import("../runtime/index.ts").WorkerdScopeOptions) => wrapExecutor(base.scoped!(opts)) } : {}),
+      ...(typeof base.client === "function" ? { client: () => base.client!() } : {}),
+      ...(typeof base.close === "function" ? { close: () => base.close!() } : {}),
+    };
+  };
+  const pool = wrapExecutor(basePool);
+  const poolWithClient = basePool as CodeExecutor & { client?: () => Promise<WorkerdClient> };
+  const workerdClientSource = config.workerdClient
+    ?? (typeof poolWithClient.client === "function"
+      ? () => poolWithClient.client!()
+      : () => workerdExec().client());
+  const workerdStore = new WorkerdBotStore({ db, client: workerdClientSource });
+  const store: BotStoreLike = workerdStore;
   const directory = config.directory ?? new PgBotDirectory(db, async (bot, guild) => { await voice?.leave(bot, guild); });
   // Bots hearing bots (src/discord/hear-bots.ts): the node's breaker, whose trips go in the bots' logs (event 0), which
   // camel-builder's logs tool reads, and in the node's.
@@ -575,7 +581,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const publicUrl = config.web?.publicUrl ?? PRODUCTION_URL;
   const webhooks = new Webhooks(db, publicUrl);
   const feeds = new Feeds(db);
-  const pool = config.pool ?? new LocalWorkerdExec();
   const dailyUsd = config.camelRun.dailyUsd ?? FREE_TIER.botDailyUsd;
   const camelRunConfig = {
     url: config.camelRun.url,
@@ -1170,7 +1175,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...config.promptCategories,
     })
     : undefined;
-  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), ...(workerdStore ? { storage: workerdStore } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
@@ -1624,7 +1629,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     pictureCleanup?.stop();
     void pictureWorker?.close();
     creditsSetup?.stop();
-    snapshotGc.stop();
     watcher.stop();
     profiler?.stop();
     categories?.stop();
@@ -1749,8 +1753,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       reports?.close();
       help?.close();
       await closeServer(0);
+      for (const guest of [...openGuests]) guest.end();
+      await store.close();
       await healer?.close();
-      if (!config.pool) pool.close?.();
+      if (!config.pool) basePool.close?.();
     },
   };
 }
