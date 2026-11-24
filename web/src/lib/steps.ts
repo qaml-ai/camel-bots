@@ -125,6 +125,8 @@ export const STEPS: Record<string, Step> = {
   versions: same("Looking at its versions", "Looked at its versions"),
   read_version_file: same("Looking at an earlier version", "Looked at an earlier version"),
   label_version: same("Labelling a version", "Labelled a version"),
+  diff_draft: same("Comparing its changes", "Compared its changes"),
+  reset_draft: same("Resetting its draft", "Reset its draft", "Didn't reset its draft"),
   create_bot: (args) => {
     const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().replace(/^@/, "") : translateText("a bot");
     return same(translateText("Making {value1}", { value1: String(name) }), translateText("Made {value1}", { value1: String(name) }), translateText("Couldn't make {value1}", { value1: String(name) }));
