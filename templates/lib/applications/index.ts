@@ -20,7 +20,7 @@ import { SETTINGS, type AppsCore } from "./settings.ts";
 import { postPanel, recheckReviewChannel, settingsChanged, setupPick, syncTimer } from "./setup.ts";
 import { KIND_NAMES } from "./positions.ts";
 import { MIGRATIONS, appInThread, saveApp } from "./store.ts";
-import { sweep } from "./sweep.ts";
+import { catchUp, sweep } from "./sweep.ts";
 import { changeSelect, draftMessage, keepClick, pickClick, skipClick, stepTimer } from "./thread.ts";
 import { fullClick, joinClick, noteSubmit, voteClick } from "./votes.ts";
 
@@ -143,7 +143,7 @@ export default defineModule({
   },
 
   async timer(timer, ctx, core) {
-    if (timer.kind === "catch-up") return sweep({ at: Date.now(), daily: timer.data === true }, ctx, core);
+    if (timer.kind === "catch-up" && typeof timer.data === "string") return catchUp(ctx, core, timer.data);
     if (timer.kind === "notes") return notesTimer(timer, ctx, core);
     if (timer.kind === "draft") return draftTimer(timer, ctx, core);
     if (timer.kind === "step") return stepTimer(timer, ctx, core);

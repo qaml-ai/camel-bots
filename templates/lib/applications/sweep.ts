@@ -7,52 +7,74 @@ import type { Ctx } from "camel-bots";
 import type { Sweep } from "../core/index.ts";
 import { DAY, ENDED_DAYS, RECORD_DAYS } from "./config.ts";
 import { refreshPanels } from "./panel.ts";
-import { queueCard, queueCopies } from "./cleanup.ts";
+import { LEFT_LIMIT, leftPrefix, queueCard, queueCopies, waitingPrefix } from "./cleanup.ts";
 import type { AppsCore } from "./settings.ts";
 import { deleteWritten, getApp, saveApp } from "./store.ts";
 
 const catchUpKey = "applications:cleanup-v32:";
 const COPY_BATCH = 200;
-type OldCopies = { number: number; thread_id: string; review_channel: string; review_message_id: string; cut_down: number };
+type OldCopies = { number: number; thread: string; channel: string; message: string; saved: string | null };
+const cutDown = "(answers_deleted_at is not null or status = 'withdrawn')";
+const oldCopy = `((${cutDown} and review_message_id != '') or
+  (thread_id != '' and (answers_deleted_at is not null or status in ('withdrawn', 'cancelled', 'expired'))))`;
 
-/** Queue the copies older versions could have left. Save the cursor with the jobs before retention can age out the row. */
-async function catchUp(run: Sweep, ctx: Ctx, core: AppsCore): Promise<boolean> {
-  // A first kv call makes the table in a database that hasn't used it yet.
-  await ctx.kv.get(catchUpKey);
-  const guilds = await ctx.sql.query<{ guild_id: string; cursor: string | null }>(
-    `select g.guild_id, kv.value as cursor from (select distinct guild_id from applications_apps) g
-     left join kv on kv.key = ? || g.guild_id where kv.value is not 'true' order by g.guild_id limit 51`, catchUpKey);
-  for (const [index, { guild_id: guild, cursor }] of guilds.entries()) {
-    let after = Number(cursor);
-    for (;;) {
-      if (index === 50 || core.callsLeft() < 50 || core.timeLeft() < 3_000) {
-        await core.timers.set({ guild, kind: "catch-up", key: "v32", when: 1_000, data: run.daily, sooner: true });
-        return false;
-      }
-      const rows = await ctx.sql.query<OldCopies>(
-        `select number, thread_id, review_channel, review_message_id, (answers_deleted_at is not null or status = 'withdrawn') as cut_down from applications_apps
-         where guild_id = ? and number > ? and
-           ((cut_down and review_message_id != '') or
-            (thread_id != '' and (answers_deleted_at is not null or status in ('withdrawn', 'cancelled', 'expired'))))
-         order by number limit ?`, guild, after, COPY_BATCH);
-      await queueCopies(ctx, core, guild, "card", rows.filter(r => r.cut_down && r.review_message_id)
-        .map(r => ({ number: r.number, channel: r.review_channel, message: r.review_message_id })));
-      await queueCopies(ctx, core, guild, "drop-thread", rows.filter(r => r.thread_id).map(r => ({ number: r.number, thread: r.thread_id })));
-      if (rows.length < COPY_BATCH) {
-        await ctx.kv.set(catchUpKey + guild, true);
-        break;
-      }
-      after = rows[rows.length - 1]!.number;
-      await ctx.kv.set(catchUpKey + guild, after);
+/** One batch per guild. A continuation visits only guilds this hourly sweep hasn't reached. */
+export async function catchUp(ctx: Ctx, core: AppsCore, afterGuild = ""): Promise<void> {
+  await ctx.kv.get(catchUpKey); // Make the kv table on installations that haven't used it.
+  const guilds = await ctx.sql.query<{ guild: string; cursor: string | null; used: number }>(
+    `select guild, progress.value as cursor, coalesce(json_array_length(leftovers.value), 0) as used from (
+       select guild_id as guild from (select distinct guild_id from applications_apps) g
+        left join kv on kv.key = ? || g.guild_id where kv.value is not 'true'
+       union select value ->> '$.guild' from kv where key glob ?
+     ) left join kv progress on progress.key = ? || guild
+       left join kv leftovers on leftovers.key = ? || guild
+     where guild > ? order by guild limit 51`, catchUpKey, waitingPrefix + "*", catchUpKey, leftPrefix, afterGuild);
+  let lastGuild = afterGuild;
+  for (const [index, { guild, cursor, used }] of guilds.entries()) {
+    if (index === 50 || core.callsLeft() < 50 || core.timeLeft() < 3_000) {
+      await core.timers.set({ guild, kind: "catch-up", key: "v32", when: 1_000, data: lastGuild, sooner: true });
+      return;
+    }
+    lastGuild = guild;
+    const limit = Math.min(COPY_BATCH, LEFT_LIMIT - used);
+    if (limit <= 0) continue;
+    const rows = await ctx.sql.query<OldCopies>(
+      `select number, thread_id as thread, review_channel as channel,
+              case when ${cutDown} then review_message_id else '' end as message, null as saved
+         from applications_apps where guild_id = ? and number > ? and ${oldCopy}
+       union all
+       select value ->> '$.number', value ->> '$.thread', value ->> '$.channel', value ->> '$.message', key
+         from kv where key glob ?
+       order by number limit ?`, guild, cursor === "true" ? Number.MAX_SAFE_INTEGER : Number(cursor),
+      waitingPrefix + guild + ":*", limit + 1);
+    const batch = rows.slice(0, limit);
+    await queueCopies(ctx, core, guild, "card", batch.filter(r => r.message)
+      .map(r => ({ number: r.number, channel: r.channel, message: r.message, catchUp: true })));
+    await queueCopies(ctx, core, guild, "drop-thread", batch.filter(r => r.thread)
+      .map(r => ({ number: r.number, thread: r.thread, catchUp: true })));
+    const saved = batch.flatMap(r => r.saved ? [r.saved] : []);
+    if (saved.length) await ctx.sql.exec("delete from kv where key in (select value from json_each(?))", JSON.stringify(saved));
+    if (rows.length <= limit) await ctx.kv.set(catchUpKey + guild, true);
+    else if (cursor !== "true") {
+      // Numbers also advance across records that expired before this batch.
+      await ctx.kv.set(catchUpKey + guild, Math.max(Number(cursor), batch[batch.length - 1]!.number));
     }
   }
-  return true;
 }
 
 export async function sweep(run: Sweep, ctx: Ctx, core: AppsCore): Promise<void> {
-  if (!await catchUp(run, ctx, core)) return;
+  await catchUp(ctx, core);
   const now = run.at;
   const year = now - RECORD_DAYS * DAY;
+  const ended = now - ENDED_DAYS * DAY;
+  // Retention still expires records on time. Keep only the Discord addresses the cursor hasn't reached.
+  await ctx.sql.exec(`insert into kv (key, value)
+    select ? || guild_id || ':' || number, json_object('guild', guild_id, 'number', number, 'thread', thread_id,
+      'channel', review_channel, 'message', case when ${cutDown} then review_message_id else '' end)
+    from applications_apps left join kv on kv.key = ? || guild_id
+    where kv.value is not 'true' and number > coalesce(cast(kv.value as integer), 0) and ${oldCopy} and
+      ((status in ('accepted', 'denied', 'withdrawn') and decided_at < ?) or (status in ('cancelled', 'expired') and decided_at < ?))
+    on conflict(key) do nothing`, waitingPrefix, catchUpKey, year, ended);
   // The rows a year old whose answers were never deleted (Keep answers for was the maximum): their answers, votes and
   // notes go with the row, and their thread and card through the queue. The answers step below only sees rows the row
   // delete leaves, so at the maximum it would otherwise never run.
@@ -75,7 +97,7 @@ export async function sweep(run: Sweep, ctx: Ctx, core: AppsCore): Promise<void>
     for (const statement of written) await ctx.sql.exec(statement, year);
   }
   await ctx.sql.exec("delete from applications_apps where status in ('accepted', 'denied', 'withdrawn') and decided_at < ?", year);
-  await ctx.sql.exec("delete from applications_apps where status in ('cancelled', 'expired') and decided_at < ?", now - ENDED_DAYS * DAY);
+  await ctx.sql.exec("delete from applications_apps where status in ('cancelled', 'expired') and decided_at < ?", ended);
   // Keep answers for is at least 7 days: servers with nothing that old have nothing to delete.
   const due = await ctx.sql.query<{ guild_id: string }>(
     "select distinct guild_id from applications_apps where status in ('accepted', 'denied') and answers_deleted_at is null and decided_at < ?", now - 7 * DAY);

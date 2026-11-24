@@ -244,14 +244,20 @@ tries the intact follow-up once more in a fresh conversation, using its own word
 If the person corrects a public question while it is queued, being written or waiting for Discord to show it,
 the bot checks the current help channels, mention settings and quiet-channel rules before running the notes check.
 For a thread it reads the parent from the pending question's turn state. Older questions with no recorded parent
-use the thread's own channel id and the current mention settings.
+use the thread's own channel id and the current mention settings. The bot checks who the correction addresses.
+It recognizes replies to recorded help desk answers. The placeholder's author identifies a mention of the bot's
+Discord user and, when that user has one managed role, a mention of its role. A missing placeholder or a shared-app
+webhook can leave the app's identity unknown. The help desk passes over a member mention it can’t verify.
+A quiet correction steps back for ten minutes after someone replies to the question. Edit events don’t identify
+another camel bot as the addressee, so a quiet correction can’t tell when it is meant for one.
 A correction the bot would pass over gets the changed-message notice. If the check keeps no question, the words
 are cleared and the placeholder shows the verdict’s reply or is deleted when there is none. A corrected turn shows
 “Looking through the notes…” when it runs and the queue line while it waits. If the placeholder is gone,
 the bot sends a fresh message in that channel. Each correction uses the usual limits. It can
 do this twice, while the question has no handoff to staff, staff card, claim, follow-up mark or staff answer.
 After that, or if the correction fails on its final try, the placeholder says “You changed your message, so ask again and I'll look.”
-Discord being busy delays that line. Deleting the question removes the placeholder or the line.
+Later edits keep that line, even while Discord is busy posting it. Deleting the question removes the placeholder or the line.
+If Discord is busy updating a corrected reply, the notes check still counts once. Only the update is retried.
 
 **Languages.** It answers in the language of the question, even when the notes are in another. Buttons and the fixed
 replies above are in `COPY`'s language (English by default; camel-builder translates `COPY` when the owner wants
@@ -539,7 +545,9 @@ summary, and the daily sweep clears old questions.
 - The daily sweep removes questions after 30 days. An edit or deletion clears the old words, search wording and
   AI answer. A correction the bot can answer keeps the new wording in the same row. An edit keeps the link to
   Discord. A deletion removes the bot's reply and keeps a row only while staff still have a mark or an open help
-  request to follow up. Every posted staff card shows the edit or deletion notice with the old answer removed.
+  request to follow up. From version 32, the bot redraws each posted staff card with the edit or deletion notice
+  and removes the old answer.
+  Cards of questions erased before version 32 keep their old words until staff delete them.
   A card Discord refuses to redraw, for example a pre-version-32 card after the help requests channel moves, keeps
   the old words until staff delete it. A busy card is tried again every 30 seconds, even if its question has since been removed.
 - Each question's conversation is due for reset 30 minutes after its last turn, or as soon as the question is

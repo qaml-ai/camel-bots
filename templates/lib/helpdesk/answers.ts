@@ -145,24 +145,26 @@ export async function passToStaff(ctx: Ctx, core: HelpdeskCore, guild: string, r
 }
 
 /** Erase a member's words, including a queued prompt. An in-flight turn then has no question left to answer. */
-export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, deleted: boolean, replyGone = false): Promise<void> {
+export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, removal: boolean | "empty edit", replyGone = false): Promise<void> {
   if (row.prompt === "deleted" && !row.answer) return;
-  deleted = deleted || row.prompt === "deleted";
+  const deleted = Boolean(removal) || row.prompt === "deleted";
+  if (removal === "empty edit" && row.changed_reply) return;
   const pending = aiPending(row);
   // The changed-message notice can be removed later without making it a rating target.
-  let reply = deleted || pending ? row.answer_id || row.changed_reply : row.changed_reply;
-  if (!reply && row.prompt === "edited") {
-    // Discord may still be busy replacing the placeholder. The next edit or deletion retires that attempt too.
+  let reply = deleted || pending ? row.answer_id || row.changed_reply : "";
+  if (deleted && !reply && row.prompt === "edited") {
+    // Deletion also removes a notice that Discord was still too busy to show.
     const [notice] = await ctx.sql.query<{ message: string }>(`select json_extract(data, '$.message') as message
       from core_timers where module = 'helpdesk' and guild = ? and kind = 'show' and key = ? and json_extract(data, '$.changed') = 1`,
       guild, String(row.id));
     if (notice) {
+      if (removal === "empty edit") return;
       reply = notice.message;
       await core.timers.cancel({ guild, kind: "show", key: String(row.id) });
     }
   }
   const change: QuestionChange = { text: "", norm: "", answer: "", prompt: deleted ? "deleted" : "edited",
-    reply_to: "", changed_reply: "", card_state: erasedCardState(row),
+    reply_to: "", changed_reply: deleted || pending ? "" : row.changed_reply, card_state: erasedCardState(row),
     ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown" } : {}) };
   await updateQuestion(ctx, guild, row.id, change);
   await forgetQuestion(ctx, core, guild, row);

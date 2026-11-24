@@ -149,10 +149,11 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   parent from the original message, saved in the pending question's `prompt` JSON. Older rows without a parent
   use the thread's own id and the current mention settings. A verdict that keeps no question clears the words
   and replaces the placeholder with its reply, or deletes it if it has nothing to say. A missing placeholder is
-  replaced in the same channel. Each correction counts towards the usual limits. Once the question has gone to staff, has a card, claim,
+  replaced in the same channel. If Discord is busy, the bot retries the edit and counts the check once.
+  Each correction counts towards the usual limits. Once the question has gone to staff, has a card, claim,
   Check on them mark or staff answer, or has used both corrections, an edit during a turn changes the placeholder
-  to “You changed your message, so ask again and I'll look.” A busy edit is retried. Deleting the message also
-  removes that line. A message edited down to no words follows the deletion rule.
+  to “You changed your message, so ask again and I'll look.” Later edits keep that line, including while Discord is busy posting it.
+  Deleting the question removes it.
   Erasure invalidates the old attempt and schedules its reset. A separate timer asks the corrected question.
   Each new question starts a fresh AI conversation keyed by its server and Discord message or interaction id.
   A rolled-back send can leave a turn running. Its result is discarded and its own key is reset.
@@ -168,6 +169,7 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   the notice and drops the answer. A closed card keeps its done look. Discord being busy delays a redraw by
   30 seconds, including when the row has already gone. Older cards use the configured help requests channel
   because their rows only recorded the message id. If Discord refuses the redraw, staff can delete the old card.
+  Cards of questions erased before version 32 keep their old words until staff delete them.
   New cards keep their channel and staff action receipts by card kind. The message IDs stay in the original cards list.
 - Answer and Teach on the page start with an empty note title. Staff type a title when saving a note.
   Both Discord Teach forms require a title. A help request card's Answer with Save ticked and

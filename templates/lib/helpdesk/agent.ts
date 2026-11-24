@@ -220,12 +220,13 @@ async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
 }
 
 type Placeholder = { message: string; channel: string; changed?: boolean };
+type FixedReply = { notice: ContentMessage; edits: number };
 
 /**
  * The last Discord step of an answer. Discord too busy for it is no reason to undo the row: a `show` timer retries.
  * A placeholder can outlive its question, so its edit or deletion keeps the target in the timer.
  */
-async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, target: Placeholder | null, step: Promise<unknown>): Promise<boolean> {
+async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, target: Placeholder | FixedReply | null, step: Promise<unknown>): Promise<boolean> {
   return step.then(() => true, async error => {
     if (discordBusy(error)) await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, ...(target ? { data: target } : {}) });
     else console.warn(`[helpdesk] answer ${row.id} not shown: ${errorText(error)}`);
@@ -378,13 +379,19 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
   });
   if (sent === "sent" && next.edits) {
     // The send has already gone out. A busy placeholder edit must not replay it.
-    await showReply(ctx, guild, next, { content: COPY.looking }).catch(async error => {
-      if (!discordBusy(error)) return void console.warn(`[helpdesk] placeholder not edited: ${errorText(error)}`);
-      await core.timers.set({ guild, kind: "show", key: turnTimerKey(next.id, key), when: 30_000, data: { looking: key } });
-    });
+    await showLooking(ctx, core, guild, next, key, COPY.looking);
   }
   if (sent !== "sent" && sent !== "waiting") await fallback(ctx, core, guild, next.id, sent);
   return sent;
+}
+
+export async function showLooking(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, key: string, content: string): Promise<void> {
+  try {
+    await showReply(ctx, guild, row, { content, components: [] });
+  } catch (error) {
+    if (!discordBusy(error)) return void console.warn(`[helpdesk] placeholder not edited: ${errorText(error)}`);
+    await core.timers.set({ guild, kind: "show", key: turnTimerKey(row.id, key), when: 30_000, data: { looking: key } });
+  }
 }
 
 /** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `show` (an answer's last step Discord was too busy for), `forget` (a conversation idle 30 minutes), `drain` (the line). */
@@ -417,13 +424,19 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
     return;
   }
   if (timer.kind === "show") {
-    // An answer's last step Discord was too busy for: the row says what it shows. Busy again, core runs this once more.
-    const target = timer.data as Placeholder | { looking: string } | { key: string; answer: string; ids: number[] } | null;
+    // Retry delivery against the current question. A later edit or a finished turn supersedes its Looking line.
+    const target = timer.data as Placeholder | FixedReply | { looking: string } | { key: string; answer: string; ids: number[] } | null;
     const id = Number.parseInt(timer.key, 10);
     const shown = await getQuestion(ctx, timer.guild, id);
     if (target && "looking" in target) {
-      if (shown?.status === "answering" && turnState(shown.prompt).key === target.looking) {
-        await showReply(ctx, timer.guild, shown, { content: COPY.looking });
+      if (shown && (shown.status === "answering" || shown.status === "waiting") && turnState(shown.prompt).key === target.looking) {
+        await showLooking(ctx, core, timer.guild, shown, target.looking, shown.status === "waiting" ? COPY.lookingQueued : COPY.looking);
+      }
+      return;
+    }
+    if (target && "notice" in target) {
+      if (shown?.status === "removed" && shown.prompt === "edited" && shown.edits === target.edits) {
+        await tidy(ctx, core, timer.guild, shown, target, showReply(ctx, timer.guild, shown, target.notice));
       }
       return;
     }
@@ -447,7 +460,12 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
       }
       return;
     }
-    if (shown) await refreshAnswer(ctx, timer.guild, shown, staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild)));
+    if (!shown || (shown.edits && shown.status === "removed")) return;
+    const way = staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild));
+    if (shown.edits && shown.answer && !erasedLine(shown) && shown.mode !== "private") {
+      const message = answerMessage(timer.guild, shown, await notesById(ctx, timer.guild, idList(shown.notes)), way);
+      await tidy(ctx, core, timer.guild, shown, null, showReply(ctx, timer.guild, shown, message));
+    } else await refreshAnswer(ctx, timer.guild, shown, way);
     return;
   }
   if (timer.kind === "recheck") {

@@ -363,8 +363,9 @@ one message, and replying to the question fixes it.
 Changing from the select: the bot posts that question again with `-# Changing your answer`; the next answer
 replaces it; then the check card comes again. A reply to the question's first message does the same in one step.
 If Discord is busy when the intro, a question or the check card is due, the bot checks again in 30 seconds.
-It posts the missing intro first, then whichever step the open draft still needs. A position with no questions
-goes straight from the intro to the check card. The previous check card stays until Discord accepts its replacement.
+It retries a busy intro first, then whichever step the open draft still needs. A refused intro stays in the log.
+A position with no questions goes straight from the intro to the check card. The previous check card stays until
+Discord accepts its replacement.
 
 **After Send**: the check card's buttons go, its footer reads `Sent {time}.` The bot posts:
 `✅ Sent! The staff will read it soon, and you'll hear back in this thread.` with a button `Withdraw`
@@ -419,8 +420,8 @@ brand, interview warn, accepted good, denied bad, withdrawn muted.
 A rate limit or camel's backlog gets another try in 30 seconds while the application still waits for its card.
 Post them again resumes the remaining cards after the same kind of refusal. After a timeout, connection error
 or Discord server error, the message may already be in the channel. Staff can check there and use Post the review
-cards if it is missing. When a card edit meets a busy Discord, one queued update reads the latest application
-and puts its decision on the card.
+cards if it is missing. A bulk run continues with the next application. When a card edit meets a busy Discord, one queued
+update reads the latest application and puts its decision on the card.
 
 1. Section, thumbnail the applicant's avatar:
    - `## {emoji} {name} · #{number} · {Waiting | Interview | Accepted | Denied | Withdrawn}`
@@ -727,12 +728,17 @@ and records, `(guild_id, status)` for the queue; `applications_answers (guild_id
   number. /settings and the page's Needs fixing list the affected numbers. Let the bot see those channels and give
   it Manage Threads where the threads were opened. Recheck in /settings retries the listed items, even after the
   records have been deleted. Pressing it again adds only items that still need a job. Staff can delete the copies by hand and press Recheck too. Each item leaves the list
-  once cleaned up or already gone. The server keeps up to 200 outstanding items and drops the oldest if more arrive.
-- Once per server after the update, the bot checks the IDs left on old application records before those records
-  expire. It cuts down review cards whose answers were deleted, including withdrawn applications, and deletes
-  threads due to go. For 1,000 applications with both copies, up to 1,000 edits and 1,000 thread deletes go
-  through the queue. A refused edit can add one card delete. The queue allows 30 edits and 50 deletes a minute,
-  shared with the bot's other work. A deleted record with no IDs left on a job or the Recheck list cannot be traced.
+  once cleaned up or already gone. The list holds 200 items per server. For ordinary cleanup, a new refusal
+  can displace the oldest item.
+- Once per server after the update, the bot retries every old card cut-down and thread delete that version 31
+  may have lost and for which it still has a Discord ID. Most already succeeded in Discord. If the bot can
+  no longer reach a card, the leftovers line names its application even if the card was already cut down.
+  Each hourly sweep queues up to 200 applications per server. With an empty leftovers list, 1,000 applications
+  take five hourly sweeps to queue. With both copies, that means 1,000 edits and 1,000 thread deletes. The shared
+  queue runs up to 30 edits and 50 deletes a minute. A refused edit can add a card delete.
+  A full leftovers list pauses the catch-up until a later sweep finds room. Recheck clears space as copies
+  are cleaned up. Records still expire on schedule. Only the application number and Discord IDs wait for
+  the next batch. For a record already gone at the update, the bot needs IDs left on a job or the Recheck list.
 - Nothing about members who never applied is kept. Reviewers' ids are kept in decisions for the cards and records.
 
 **Why these numbers.** 90 days covers a re-application after a no (the wait is 7 days) and a trial period after a

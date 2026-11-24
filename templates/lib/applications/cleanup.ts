@@ -15,8 +15,11 @@ type Thread = { thread: string };
 type Card = { channel: string; message: string };
 // Delete jobs queued before v32 can lack the number.
 type Item = (Thread | Card) & { number?: number };
-const leftKey = (guild: string) => `applications:left:${guild}`;
-const LEFT_LIMIT = 200;
+type CopyJob = Item & { recheck?: boolean; catchUp?: boolean };
+export const waitingPrefix = "applications:cleanup-wait:";
+export const leftPrefix = "applications:left:";
+const leftKey = (guild: string) => leftPrefix + guild;
+export const LEFT_LIMIT = 200;
 const leftIn = async (ctx: Ctx, guild: string) => (await ctx.kv.get<Item[]>(leftKey(guild))) ?? [];
 const same = (a: Item, b: Item) => "thread" in a ? "thread" in b && a.thread === b.thread
   : "message" in b && a.channel === b.channel && a.message === b.message;
@@ -30,7 +33,7 @@ async function showLeft(ctx: Ctx, core: AppsCore, guild: string, items: Item[]):
   await raise(ctx, core, guild, ANSWERS_LEFT, COPY.answersLeft(numbers, unnumbered), PAGE.problem.answersLeft(numbers, unnumbered));
 }
 
-async function stillLeft(ctx: Ctx, core: AppsCore, guild: string, item: Item): Promise<void> {
+async function stillLeft(ctx: Ctx, core: AppsCore, guild: string, item: Item, catchUp: boolean): Promise<void> {
   const items = await leftIn(ctx, guild);
   if (items.some(other => same(item, other))) return;
   if (item.number === undefined) {
@@ -38,6 +41,14 @@ async function stillLeft(ctx: Ctx, core: AppsCore, guild: string, item: Item): P
       ? await ctx.sql.query<{ number: number }>("select number from applications_apps where guild_id = ? and thread_id = ?", guild, item.thread)
       : await ctx.sql.query<{ number: number }>("select number from applications_apps where guild_id = ? and review_channel = ? and review_message_id = ?", guild, item.channel, item.message);
     if (app) item = { ...item, number: app.number };
+  }
+  // More copies can be refused after the sweep has checked the list. Return this address to the
+  // hourly catch-up. A card and a thread for the same application can reach their last try separately.
+  if (catchUp && items.length >= LEFT_LIMIT) {
+    await ctx.sql.exec(`insert into kv (key, value) values (?, ?)
+      on conflict(key) do update set value = json_patch(kv.value, excluded.value)`,
+      waitingPrefix + guild + ":" + item.number, JSON.stringify({ guild, ...item }));
+    return;
   }
   const kept = [...items, item].slice(-LEFT_LIMIT);
   await ctx.kv.set(leftKey(guild), kept);
@@ -56,7 +67,7 @@ async function cleaned(ctx: Ctx, core: AppsCore, guild: string, item: Item): Pro
 /** Compare Discord ids with the jobs themselves, including older jobs that have no application number. */
 export async function queueCopies(
   ctx: Ctx, core: AppsCore, guild: string, kind: "card" | "drop-thread" | "drop-card",
-  items: (Item & { recheck?: boolean })[], runningJob = 0,
+  items: CopyJob[], runningJob = 0,
 ): Promise<void> {
   if (!items.length) return;
   // A Recheck job can go away with its list entry. Only another Recheck can depend on that job.
@@ -80,7 +91,7 @@ export async function recheckLeft(ctx: Ctx, core: AppsCore, guild: string): Prom
 }
 
 /** A queued delete, also the fallback when Discord refuses to cut down a review card. */
-async function dropItem(job: Job, ctx: Ctx, core: AppsCore, item: Item): Promise<void> {
+async function dropItem(job: Job, ctx: Ctx, core: AppsCore, item: Item, catchUp = false): Promise<void> {
   try {
     if ("thread" in item) await ctx.discord.deleteChannel(item.thread);
     else await ctx.discord.delete(item.message, item.channel);
@@ -89,7 +100,7 @@ async function dropItem(job: Job, ctx: Ctx, core: AppsCore, item: Item): Promise
       const wait = discordWait(error);
       if (wait) throw wait;
       if (job.tries + 1 < JOB_TRIES) throw error;
-      await stillLeft(ctx, core, job.guild, item);
+      await stillLeft(ctx, core, job.guild, item, catchUp);
       return;
     }
   }
@@ -100,7 +111,7 @@ async function dropItem(job: Job, ctx: Ctx, core: AppsCore, item: Item): Promise
 }
 
 export async function dropJob(job: Job, ctx: Ctx, core: AppsCore): Promise<void> {
-  const { recheck, ...item } = job.data as Item & { recheck?: boolean };
+  const { recheck, catchUp, ...item } = job.data as CopyJob;
   if (recheck) {
     if (!(await leftIn(ctx, job.guild)).some(other => same(item, other))) return;
     if ("message" in item && item.number !== undefined) {
@@ -110,7 +121,7 @@ export async function dropJob(job: Job, ctx: Ctx, core: AppsCore): Promise<void>
           (app.answers_deleted_at !== null || app.status === "withdrawn")) return refreshCard(ctx, core, app, job);
     }
   }
-  await dropItem(job, ctx, core, item);
+  await dropItem(job, ctx, core, item, catchUp);
 }
 
 const address = (app: App) => ({ number: app.number, channel: app.review_channel, message: app.review_message_id });
@@ -142,7 +153,8 @@ export async function refreshCard(ctx: Ctx, core: AppsCore, app: App, job?: Job)
     }
     if (cutDown) {
       if (job?.kind === "drop-card") return dropItem(job, ctx, core, address(app));
-      await queueCopies(ctx, core, app.guild_id, "drop-card", [address(app)], job?.id);
+      const catchUp = (job?.data as CopyJob | undefined)?.catchUp;
+      await queueCopies(ctx, core, app.guild_id, "drop-card", [{ ...address(app), catchUp }], job?.id);
     } else {
       core.log(`application ${app.number}: card not updated: ${errorText(error)}`);
     }
@@ -152,11 +164,11 @@ export async function refreshCard(ctx: Ctx, core: AppsCore, app: App, job?: Job)
 }
 
 export async function cardJob(job: Job, ctx: Ctx, core: AppsCore): Promise<void> {
-  const data = job.data as { number: number; channel?: string; message?: string };
+  const data = job.data as { number: number; channel?: string; message?: string; catchUp?: boolean };
   const app = await getApp(ctx, job.guild, data.number);
   if (app) await refreshCard(ctx, core, app, job);
   // A retained record can age out while the edit is waiting. Its Discord copy still needs to go.
-  else if (data.channel && data.message) await queueCopies(ctx, core, job.guild, "drop-card", [{ number: data.number, channel: data.channel, message: data.message }], job.id);
+  else if (data.channel && data.message) await queueCopies(ctx, core, job.guild, "drop-card", [{ number: data.number, channel: data.channel, message: data.message, catchUp: data.catchUp }], job.id);
   // Earlier versions kept a separate pending flag.
   await ctx.kv.delete(`applications:card:${job.guild}:${data.number}`);
 }

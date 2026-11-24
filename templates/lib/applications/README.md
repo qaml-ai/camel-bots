@@ -31,14 +31,14 @@ answer one question at a time in a private thread, and hear the result there. Re
   pressing another choice, editing the message (read back at the check card and at Send: `reread.ts`), or Change an
   answer on the check card. If Discord is busy, the step timer checks the draft again in 30 seconds. It posts a
   missing intro first, then the question or check card the draft needs. The intro's message ID lives under
-  `intro` in `question_messages`. An empty string means the post failed. Older drafts have no such key.
-  A check card being replaced stays until the new one is posted.
+  `intro` in `question_messages`. An empty string means the intro met a busy Discord. Older drafts and drafts whose intro
+  was refused have no such key. A check card being replaced stays until the new one is posted.
 - **Send** (`send.ts`) posts the review card (`views.ts`) in the review channel, pinging the ping list and the Ping a
   role setting. AI notes (`ai.ts`) are read onto it. A rate limit or camel's backlog retries the post in 30 seconds.
   After a timeout, connection error or Discord 5xx, staff can use Post the review cards. The attempted review
-  channel with no message ID tells older timers to skip that application. Post them again can resume a batch
-  after a rate limit. If the thread's Sent! message was busy, its own timer posts it with Withdraw while the
-  application is still waiting or in interview and has no sent message ID. A busy edit queues one update
+  channel with no message ID tells older timers to skip that application. Post them again resumes a batch at the refused
+  card after a rate limit. After a timeout it continues from the next card. If the thread's Sent! message was busy,
+  its own timer posts it with Withdraw while the application is still waiting or in interview and has no sent message ID. A busy edit queues one update
   per application. It reads the latest decision when it runs. One reminder comes after Remind reviewers after (`pings.ts`).
 - **Accept, Deny, Interview, Reopen, Give role** (`decide.ts`). Votes, notes, Full answers, Join thread (`votes.ts`).
   Accepted threads are archived; denied ones locked too (`LOCK_DENIED`, `LOCK_ACCEPTED`).
@@ -61,15 +61,19 @@ answer one question at a time in a private thread, and hear the result there. Re
   give it Manage Threads in the threads' parent channels. Recheck in /settings queues each listed item that
   has no job pending, including ones whose application row is gone. Staff can also delete the copies themselves and press Recheck. The warning clears
   when the listed copies have been cleaned up or Discord says they're gone. The bot keeps up to 200 outstanding
-  items per server in `applications:left:<guild>`, oldest dropped, with only their numbers and Discord IDs.
+  items per server in `applications:left:<guild>`, with only their numbers and Discord IDs. Ordinary cleanup
+  drops the oldest entry if it needs space.
 
-- **Version 32 catch-up**. Before aging out records, the sweep checks the Discord IDs older versions kept.
-  It queues cut-downs for cards with deleted answers (including withdrawals), and deletes for threads whose
-  answers were deleted or whose application was withdrawn, cancelled or expired. It reads 200 applications
-  at a time. `applications:cleanup-v32:<guild>` holds the last number queued until the server is done, then
-  `true`. For 1,000 applications with both IDs, that is at most 2,000 initial jobs. Each refused cut-down
-  can add one card delete. The shared lanes run up to 30 card edits and 50 deletes a minute. An older record
-  already erased can be cleaned up only if a job or the Recheck list still has its Discord IDs.
+- **Version 32 catch-up**. The hourly sweep retries every card cut-down and thread delete version 31 may have
+  lost, using the IDs on old records. Most already succeeded in Discord. If a card is now unreachable, its
+  application appears on the leftovers line even if the card was already cut down. Each sweep queues at most
+  200 applications per server. With an empty leftovers list, 1,000 applications take five hourly sweeps to queue.
+  Each application can add a card edit and a thread delete. A refused edit can add a card delete.
+  The shared lanes run up to 30 edits and 50 deletes a minute.
+  `applications:cleanup-v32:<guild>` holds the cursor and becomes `true` once the old applications were queued.
+  A full leftovers list pauses this work. If a record expires before its turn, or the list fills while its jobs
+  are running, `applications:cleanup-wait:<guild>:<number>` keeps its Discord addresses for a later sweep.
+  For a record already gone at the update, the bot needs IDs left on a job or the Recheck list.
 
 The message handler reads every message in the bot's channels only to find answers in its own threads: one indexed
 query (`appInThread`), and almost every message ends there. Answers in a thread aren't addressed to the bot, so the

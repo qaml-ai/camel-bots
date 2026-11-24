@@ -299,16 +299,21 @@ export async function questionBy(ctx: Ctx, guild: string, column: keyof typeof B
   return first(await ctx.sql.query<Question>(BY[column], guild, message));
 }
 
-/** askerToday gives an eligible answer priority at any age. A different recorded answer or a K2 notice supplies no context. */
-export async function replyContext(ctx: Ctx, q: Asking, recent: Question | null): Promise<Question | null> {
-  if (!q.replyTo || recent?.answer_id === q.replyTo) return recent;
+/** A Discord reply the help desk recorded, including a changed-message notice still waiting for Discord. */
+export async function recordedReply(ctx: Ctx, guild: string, message: string): Promise<boolean> {
   const [recorded] = await ctx.sql.query(
     `select 1 from helpdesk_questions where guild_id = ? and answer_id = ?
      union all select 1 from helpdesk_questions where guild_id = ? and changed_reply = ?
      union all select 1 from core_timers where module = 'helpdesk' and guild = ? and kind = 'show'
        and json_extract(data, '$.changed') = 1 and json_extract(data, '$.message') = ? limit 1`,
-    q.guild, q.replyTo, q.guild, q.replyTo, q.guild, q.replyTo);
-  return recorded ? null : recent;
+    guild, message, guild, message, guild, message);
+  return Boolean(recorded);
+}
+
+/** askerToday gives an eligible answer priority at any age. A different recorded answer or a changed-message notice supplies no context. */
+export async function replyContext(ctx: Ctx, q: Asking, recent: Question | null): Promise<Question | null> {
+  if (!q.replyTo || recent?.answer_id === q.replyTo) return recent;
+  return await recordedReply(ctx, q.guild, q.replyTo) ? null : recent;
 }
 
 /** The oldest question waiting for a turn, across every server. */
@@ -406,14 +411,14 @@ export async function addQuestion(ctx: Ctx, guild: string, id: number, q: NewQue
 }
 
 /** The only update that can store new wording. All other changes can only erase it. */
-export async function beginReask(ctx: Ctx, guild: string, row: Question, text: string, norm: string, at: number): Promise<void> {
+export async function beginReask(ctx: Ctx, guild: string, row: Question, text: string, norm: string, at: number, quiet: boolean): Promise<void> {
   const prior = utcDay(row.asked_at) === utcDay(at) ? row.prior_replies + Number(Boolean(row.mode)) : 0;
   const prompt = JSON.stringify({ reask: true, parent: turnState(row.prompt).parent });
   await ctx.sql.exec(
     `update helpdesk_questions set text = ?, norm = ?, edits = edits + 1, prior_replies = ?, asked_at = ?,
-     status = 'answering', prompt = ?, reply_to = case when reply_to = '' then '' else null end, changed_reply = '', card_state = '{}',
+     status = 'answering', quiet = ?, prompt = ?, reply_to = case when reply_to = '' then '' else null end, changed_reply = '', card_state = '{}',
      answer = '', mode = '', notes = '[]', best = 0, best_conf = 0,
-     rating = 0, people_at = 0 where guild_id = ? and id = ?`, text, norm, prior, at, prompt, guild, row.id);
+     rating = 0 where guild_id = ? and id = ?`, text, norm, prior, at, quiet ? 1 : 0, prompt, guild, row.id);
 }
 
 export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "message_id" | "text" | "norm" | "asked_at" | "edits" | "prior_replies" | "reply_to">>

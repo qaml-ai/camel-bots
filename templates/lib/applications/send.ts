@@ -18,15 +18,27 @@ import { button, checkCard, renderCard, row } from "./views.ts";
 /** Post in the position's review channel, else the server's. A busy bulk post resumes from this application. */
 async function tryPostCard(ctx: Ctx, core: AppsCore, app: App, position: Position | undefined, settings: AppsSettings, batch = false): Promise<PostResult> {
   const channel = position?.reviewChannel ?? settings.reviewChannel;
-  const posted = await core.post({ guild: app.guild_id, channel, purpose: "review" }, await renderCard(ctx, app));
+  const card = await renderCard(ctx, app);
+  // Core records a full host queue as a channel refusal. Roll back just that post's problem write,
+  // including any previous channel's failure count and stop time it would otherwise replace.
+  let hostRefusal: PostResult | undefined;
+  const posted = await ctx.sql.transaction(async () => {
+    const result = await core.post({ guild: app.guild_id, channel, purpose: "review" }, card);
+    if (!result.ok && result.problem === "other" && postWasRefused(result.text)) {
+      hostRefusal = result;
+      throw result;
+    }
+    return result;
+  }).catch((error: unknown) => {
+    if (hostRefusal && error === hostRefusal) return hostRefusal;
+    throw error;
+  });
   if (posted.ok) {
     await saveApp(ctx, app, { review_channel: channel!, review_message_id: posted.id });
     return posted;
   }
   if (posted.problem !== "busy" && posted.problem !== "other") return posted;
   if (postWasRefused(posted.text)) {
-    // core.post reports a full host request queue as "other" and leaves a channel problem.
-    if (posted.problem === "other") await core.problem(app.guild_id, "review", null);
     if (app.review_channel) await saveApp(ctx, app, { review_channel: "" });
     await core.timers.set({ guild: app.guild_id, kind: "post-card", key: batch ? `from-${app.number}` : String(app.number), when: 30_000, sooner: true });
     return { ...posted, problem: "busy" };
@@ -35,6 +47,7 @@ async function tryPostCard(ctx: Ctx, core: AppsCore, app: App, position: Positio
     // Delivery is uncertain. Older single and bulk retries skip a channel with no confirmed message id.
     await saveApp(ctx, app, { review_channel: channel! });
     await core.timers.cancel({ guild: app.guild_id, kind: "post-card", key: String(app.number) });
+    if (batch) await core.timers.set({ guild: app.guild_id, kind: "post-card", key: `from-${app.number + 1}`, when: 30_000, sooner: true });
   }
   return posted;
 }

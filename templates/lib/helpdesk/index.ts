@@ -131,11 +131,8 @@ export default defineModule({
     const { id, content } = event.message;
     const row = await questionBy(ctx, event.guild, "message_id", id);
     const question = row?.channel_id === event.channel;
-    if (row && question) {
-      const text = asked(content, true);
-      // Keep a quiet question's mentions for the same skip check a new help-channel message gets.
-      const wording = row.quiet && text ? content.trim() : text;
-      if (!(await reaskEdited(event, ctx, core, row, wording))) await eraseQuestion(ctx, core, event.guild, row, !text);
+    if (row && question && !(await reaskEdited(event, ctx, core, row, content))) {
+      await eraseQuestion(ctx, core, event.guild, row, asked(content, true) ? false : "empty edit");
     }
     await syncEdited(event, ctx, core, question);
   },

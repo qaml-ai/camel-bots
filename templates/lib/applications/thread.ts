@@ -75,7 +75,10 @@ async function postIntro(ctx: Ctx, core: AppsCore, app: App, retry: StepRetry): 
     busy = true;
     await retryStep(core, app, retry);
   });
-  await saveApp(ctx, app, { question_messages: { ...app.question_messages, intro: id ?? "" } });
+  const messages = { ...app.question_messages };
+  if (busy || id) messages.intro = id ?? "";
+  else delete messages.intro;
+  await saveApp(ctx, app, { question_messages: messages });
   return !busy;
 }
 

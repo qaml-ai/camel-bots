@@ -520,21 +520,121 @@ both("G7. Pre-v32 delete jobs without a number can be rechecked after the last r
   assert.deepEqual([left(rig), await leftLine(rig), appRow(rig).thread_id], [[], undefined, ""]);
 });
 
-both("G3. The catch-up covers a second batch and a second server independently", async ({ rig }) => {
-  const storage = rig.version.manifest.storage;
-  const sweep = (guild: string) => rig.schedule(storage === "server" ? "core:server-sweep" : "core:sweep", guild);
-  const seed = (guild: string, count: number) => rig.execIn(guild, `with recursive apps(n) as (select 1 union all select n + 1 from apps where n < ?)
-    insert into applications_apps (guild_id, number, position_id, position_name, user_id, status, questions, started_at, last_at,
-      answers_deleted_at, thread_id, review_channel, review_message_id) select ?, n, 'staff', 'Staff', ?, 'accepted', '[]', 1, 1, 2,
-      cast(650000000000000000 + n as text), ?, cast(660000000000000000 + n as text) from apps`, count, guild, bo.id, IDS.general);
+const sweep = (rig: TemplateRig, guild: string = G) =>
+  rig.schedule(rig.version.manifest.storage === "server" ? "core:server-sweep" : "core:sweep", guild);
+const cursor = (rig: TemplateRig, guild = G) => JSON.parse(rig.queryIn<{ value: string }>(guild,
+  "select value from kv where key = ?", `applications:cleanup-v32:${guild}`)[0]?.value ?? "null");
+const seedOld = (rig: TemplateRig, guild: string, count: number, decided: number | null = null) => rig.execIn(guild,
+  `with recursive apps(n) as (select 1 union all select n + 1 from apps where n < ?)
+   insert into applications_apps (guild_id, number, position_id, position_name, user_id, status, questions,
+     started_at, last_at, answers_deleted_at, decided_at, thread_id, review_channel, review_message_id)
+   select ?, n, 'staff', 'Staff', ?, 'accepted', '[]', 1, 1, 2, ?, cast(650000000000000000 + n as text), ?,
+     cast(660000000000000000 + n as text) from apps`, count, guild, bo.id, decided, IDS.general);
+
+both("J1. Each hourly sweep queues at most 200 old applications per server", async ({ rig }) => {
   const counts = (guild: string) => rig.queryIn<{ kind: string; n: number }>(guild,
     "select kind, count(*) as n from core_queue where module = 'applications' and guild = ? group by kind order by kind", guild).map(j => [j.kind, j.n]);
-  seed(G, 225);
-  ok(await sweep(G));
-  assert.deepEqual(counts(G), [["card", 225], ["drop-thread", 225]]);
   ok(await rig.message("hello", { guild: IDS.guildB, channel: IDS.otherGeneral }));
-  seed(IDS.guildB, 1);
-  ok(await sweep(IDS.guildB));
+  seedOld(rig, G, 225, Date.now() - 366 * DAY);
+  seedOld(rig, IDS.guildB, 1);
+  ok(await sweep(rig));
+  assert.deepEqual(counts(G), [["card", 200], ["drop-thread", 200]]);
+  assert.equal(cursor(rig), 200);
+  assert.deepEqual(timers(rig, "catch-up"), []);
+  assert.equal(appRow(rig, 225), undefined, "the record expires on time");
+  if (rig.version.manifest.storage === "server") ok(await sweep(rig, IDS.guildB));
   assert.deepEqual(counts(IDS.guildB), [["card", 1], ["drop-thread", 1]]);
+  ok(await sweep(rig));
   assert.deepEqual(counts(G), [["card", 225], ["drop-thread", 225]]);
+  assert.equal(cursor(rig), true);
+  ok(await sweep(rig));
+  assert.deepEqual(counts(G), [["card", 225], ["drop-thread", 225]]);
+});
+
+both("J1. A full leftovers list pauses catch-up and preserves every refused copy", async s => {
+  const { rig } = s;
+  const key = `applications:left:${G}`;
+  const existing = Array.from({ length: 200 }, (_, i) => ({ number: 10 + i, thread: String(670000000000000000n + BigInt(i)) }));
+  const setLeft = (items: typeof existing) => rig.exec("insert or replace into kv (key,value) values (?,?)", key, JSON.stringify(items));
+  setLeft(existing);
+  seedOld(rig, G, 1);
+  ok(await sweep(rig));
+  assert.deepEqual([jobs(rig, "card"), jobs(rig, "drop-thread")], [[], []]);
+  assert.notEqual(cursor(rig), true);
+  assert.deepEqual(left(rig), existing);
+
+  setLeft(existing.slice(2));
+  ok(await sweep(rig));
+  assert.equal(jobs(rig, "card").length, 1);
+  assert.equal(jobs(rig, "drop-thread").length, 1);
+  // Other cleanup can fill the list between the sweep and the jobs' final refusals.
+  setLeft(existing);
+  rig.refusals.set("edit", REFUSED);
+  rig.refusals.set("delete", REFUSED);
+  rig.refusals.set("deleteChannel", REFUSED);
+  await drain(rig, "card");
+  for (let i = 0; i < 3; i++) await drain(rig);
+  assert.deepEqual(left(rig), existing);
+  ok(await sweep(rig));
+  assert.deepEqual([jobs(rig, "drop-card"), jobs(rig, "drop-thread")], [[], []]);
+
+  setLeft(existing.slice(2));
+  ok(await sweep(rig));
+  for (let i = 0; i < 4; i++) await drain(rig);
+  assert.deepEqual(left(rig).slice(0, 198), existing.slice(2));
+  assert.deepEqual(left(rig).slice(198).map((item: { thread?: string; message?: string }) => item.thread ?? item.message).sort(),
+    ["650000000000000001", "660000000000000001"]);
+  assert.equal(cursor(rig), true);
+});
+
+both("J2. An uncertain bulk post leaves that card for staff and continues from the next number", async s => {
+  const { rig, review } = s;
+  rig.refuse.set(review, REFUSED);
+  for (const [i, user] of [bo, dee, ada].entries()) await sendIt(rig, await checked(s, user, i + 1), user, i + 1);
+  // Three refusals stop this purpose. Staff have fixed the channel before pressing Post again.
+  rig.exec("delete from core_problems where guild = ? and module = 'applications' and purpose = 'review'", G);
+  rig.refuse.set(review, "Discord POST /channels/123/messages timed out");
+  ok(await rig.click("applications:repost", { user: ada, messageId: s.panel }));
+  assert.deepEqual(timers(rig, "post-card").map(t => t.key), ["from-2"]);
+  ok(await fire(rig, "post-card"));
+  assert.deepEqual(timers(rig, "post-card").map(t => t.key), ["from-3"]);
+  rig.refuse.clear();
+  const done = await fire(rig, "post-card");
+  ok(done);
+  assert.equal(posts(done, review).length, 1);
+  for (const n of [1, 2]) assert.deepEqual([appRow(rig, n).review_channel, appRow(rig, n).review_message_id], [review, ""]);
+  assert.equal(appRow(rig, 3).review_message_id, posts(done, review)[0]!.id);
+  assert.deepEqual(timers(rig, "post-card"), []);
+});
+
+both("J3. A refused intro stays out of later question retries", async ({ rig, panel }) => {
+  rig.refusals.set("send", BUSY);
+  const { thread } = await apply(rig, panel);
+  // The retry's intro is refused, then the question meets a busy Discord.
+  const get = rig.refusals.get.bind(rig.refusals);
+  let sends = 0;
+  rig.refusals.get = key => key === "send" && ++sends === 1 ? REFUSED : get(key);
+  const refused = await fire(rig, "step");
+  ok(refused);
+  assert.ok(refused.logs.some(line => line.includes(REFUSED)));
+  rig.refusals.get = get;
+  rig.refusals.clear();
+  const later = posts(await fire(rig, "step"), thread);
+  assert.equal(later.length, 1);
+  assert.match(textOf(later[0]!.message), /Question 1 of 2/);
+  assert.equal(JSON.parse(appRow(rig).question_messages).intro, undefined);
+});
+
+both("J4. A full host queue preserves another review channel's problem", async s => {
+  const { rig, review } = s;
+  rig.refuse.set(review, REFUSED);
+  await sendIt(rig, await checked(s));
+  const problem = () => rig.query("select channel_id, kind, failures, detail, at from core_problems where guild = ? and module = 'applications' and purpose = 'review'", G);
+  const before = problem();
+  assert.equal(before[0]?.channel_id, review);
+  rig.exec("update applications_positions set review_channel = ? where guild_id = ? and id = 'staff'", IDS.general, G);
+  rig.refuse.set(IDS.general, "the Discord request queue is full (200)");
+  await sendIt(rig, await checked(s, dee, 2), dee, 2);
+  assert.deepEqual(timers(rig, "post-card").map(t => t.key), ["2"]);
+  assert.deepEqual(problem(), before);
 });
