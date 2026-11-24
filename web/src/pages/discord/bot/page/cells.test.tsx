@@ -103,10 +103,11 @@ describe("Person", () => {
     expect(css).toContain(".dash-table .dash-person-name { max-width: 200px; }");
     expect(css).not.toMatch(/\.dash-person-line > \.dash-person-name \{/);
   });
-  it("never cuts a message's time: its head wraps and the whole time goes under the name", () => {
+  it("wraps a message's time under the name whole and cuts it only when the line is narrower than the time", () => {
     const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.dash-msg-head \{[^}]*display: flex; flex-wrap: wrap;/);
-    expect(css).not.toMatch(/\.dash-msg-head[^{]*\.dash-stamp[^{]*\{[^}]*text-overflow/);
+    expect(css).toMatch(/\.dash-stamp \{ flex: none;[^}]*white-space: nowrap;/);
+    expect(css).toContain(".dash-msg-head > .dash-stamp { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; }");
   });
 });
 

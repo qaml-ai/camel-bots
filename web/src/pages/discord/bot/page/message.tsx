@@ -13,8 +13,8 @@ import { isCut, Tip } from "./tip";
  * (13.5). Nothing in the tree says it: the renderer looks at the kind of each part, in the order written.
  *
  * A row that starts with a Person is drawn like a Discord message: the picture in a column of its own, the name and its
- * time on the first line, the person's `detail` in small grey under them, the rest under that. The time is never cut:
- * when the name and the whole time don't fit on one line, the time goes under the name. Its Tags and Buttons go to the
+ * time on the first line, the person's `detail` in small grey under them, the rest under that. The time wraps under
+ * the name whole and is cut only when the line is narrower than the time itself. Its Tags and Buttons go to the
  * right in their own columns once its card has the room (720px with one of them, 840px with both), and line up down the
  * list. Under that the Buttons go under the words and the Tags sit at the right of the name's line; on a phone a list
  * keeps them there only when they fit beside every row's name and whole time, else every row has them at the end of
@@ -100,21 +100,22 @@ export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
 
 /**
  * The lines a list's rows will have, read from its template as written, for its first load (render.tsx): a row that
- * starts with a Person has its name's line, a line of words when a quote or other words come under the name, and a
- * line of small print for its detail or small parts; any other row its first line, a second when more words follow, and the
- * small print. `when` is not asked, as the rows' shape never is. Tags and Buttons draw nothing while it loads (C11).
+ * starts with a Person has its name's line, its detail if written, then its quote or other words and its small print.
+ * Any other row has its first line, a second when more words follow, and its small print.
+ * `when` is not asked, as the rows' shape never is. Tags and Buttons draw nothing while it loads (C11).
  * A template with no words to read keeps the two lines a loading row always had.
  */
-export interface RowLines { person: boolean; quote: boolean; words: boolean; small: boolean }
+export interface RowLines { person: boolean; detail: boolean; quote: boolean; words: boolean; small: boolean }
 export function rowLines(root: PageNode | undefined): RowLines {
   const parts = rowParts(root).filter(part => part.t !== "Tag" && !isControl(part));
   const under = parts.slice(1);
   const readable = parts.some(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Person");
   return {
     person: parts[0]?.t === "Person",
+    detail: parts[0]?.t === "Person" && parts[0].p?.detail !== undefined,
     quote: under.some(isQuote),
     words: under.some(part => isQuote(part) || (part.t === "Text" && !isSmall(part))),
-    small: (parts[0]?.t === "Person" && parts[0].p?.detail !== undefined) || under.some(isSmall) || !readable,
+    small: under.some(isSmall) || !readable,
   };
 }
 
@@ -126,7 +127,7 @@ export function tagsFit(rows: readonly { head: number; tags: number[]; go: boole
   return width <= 0 || rows.every(({ head, tags, go }) => {
     if (!tags.length || (!head && tags.every(tag => tag === 0))) return true;
     const pills = tags.reduce((sum, tag) => sum + tag, 0) + 4 * (tags.length - 1);
-    return tags.every(tag => tag <= 120) && 32 + 12 + head + 12 + pills + (go ? 28 : 0) <= width;
+    return pills <= 120 && 32 + 12 + head + 12 + pills + (go ? 28 : 0) <= width;
   });
 }
 
@@ -143,7 +144,7 @@ function markMessageTags(list: HTMLUListElement) {
   if (list.dataset.tags !== mode) list.dataset.tags = mode;
 }
 
-/** Mark the whole list before paint, including when a new page of rows replaces one of the same size. */
+/** Measure after each render and when a row's words change on their own. */
 export function useMessageTags(at: RefObject<HTMLUListElement | null>, enabled: boolean) {
   useLayoutEffect(() => {
     const list = at.current;
@@ -155,11 +156,25 @@ export function useMessageTags(at: RefObject<HTMLUListElement | null>, enabled: 
     const list = at.current;
     if (!list || !enabled) return;
     let active = true;
-    const measure = () => { if (active) markMessageTags(list); };
+    let frame: number | null = null;
+    const measure = () => {
+      if (!active || frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        markMessageTags(list);
+      });
+    };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(list);
+    const words = typeof MutationObserver === "undefined" ? null : new MutationObserver(measure);
+    words?.observe(list, { childList: true, characterData: true, subtree: true });
     void document.fonts?.ready.then(measure, measure);
-    return () => { active = false; observer?.disconnect(); };
+    return () => {
+      active = false;
+      observer?.disconnect();
+      words?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [at, enabled]);
 }
 

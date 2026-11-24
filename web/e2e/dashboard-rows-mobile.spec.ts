@@ -36,6 +36,8 @@ for (const [section, mode, pills] of [
           expect(detail.y).toBeGreaterThanOrEqual(stamp.y + stamp.height);
           expect(tag.x).toBeGreaterThan(detail.x + detail.width);
           expect(Math.abs(tag.y + tag.height / 2 - (detail.y + detail.height / 2))).toBeLessThanOrEqual(3);
+          const edge = await row.evaluate(el => el.getBoundingClientRect().left + el.clientLeft + el.clientWidth - parseFloat(getComputedStyle(el).paddingRight));
+          expect(Math.abs(tag.x + tag.width - edge)).toBeLessThanOrEqual(2);
           const actions = (await row.locator(".dash-msg-acts").boundingBox())!;
           expect(actions.x + actions.width).toBeGreaterThan(go.x);
         } else {

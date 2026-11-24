@@ -279,6 +279,7 @@ function ListLoading({ node, words, cards }: { node: PageNode; words?: ReactNode
         <div className="dash-msg-pic"><span className="dash-skel dash-skel-pic" /></div>
         <div className="dash-msg-body">
           <div className="dash-msg-head"><Skel width={Math.round(width * 0.6)} height={14} className="my-[3px]" /></div>
+          {lines.detail ? <SkelLine width={width} small /> : null}
           {lines.words ? <SkelLine width={LONG_WIDTHS[index]!} /> : null}
           {lines.small ? <SkelLine width={Math.round(width * 1.4)} small /> : null}
         </div>

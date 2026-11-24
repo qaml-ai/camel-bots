@@ -25,9 +25,12 @@ describe("Tags beside a message head on a phone", () => {
     expect(tagsFit([row], 259)).toBe(false);
   });
 
-  it("allows a 120px pill and puts a wider one under the head", () => {
+  it("allows 120px for all the pills and their gaps together", () => {
     expect(tagsFit([{ ...row, tags: [120] }], 400)).toBe(true);
     expect(tagsFit([{ ...row, tags: [121] }], 400)).toBe(false);
+    expect(tagsFit([{ ...row, tags: [58, 58] }], 400)).toBe(true);
+    expect(tagsFit([{ ...row, tags: [58, 59] }], 400)).toBe(false);
+    expect(tagsFit([{ ...row, tags: [70, 70] }], 400)).toBe(false);
   });
 
   it("puts the whole list's Tags under if one row runs out of room", () => {
@@ -70,9 +73,11 @@ describe("a message's detail", () => {
     expect(html({ tree })).not.toContain("dash-msg-sub");
   });
 
-  it("counts a written detail as small print while the row loads", () => {
-    expect(rowLines(section([member])).small).toBe(true);
-    expect(rowLines(section([person])).small).toBe(false);
+  it("gives the detail and small print their own lines while the row loads", () => {
+    const small: PageNode = { t: "Text", p: { size: lit("sm") }, c: [lit("Away")] };
+    expect(rowLines(section([member]))).toMatchObject({ detail: true, small: false });
+    expect(rowLines(section([person, small]))).toMatchObject({ detail: false, small: true });
+    expect(rowLines(section([member, small]))).toMatchObject({ detail: true, small: true });
   });
 });
 

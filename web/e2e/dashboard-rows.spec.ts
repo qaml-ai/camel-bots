@@ -24,13 +24,21 @@ test("wide ticket rows align their chevrons with the picture and keep one column
   expect(Math.abs(untaggedBody.width - taggedBody.width)).toBeLessThanOrEqual(1);
 });
 
-test("a live preview beside the fields has at least 520px", async ({ page }) => {
+test("the live preview moves beside the fields at 920px of form width and gets at least 520px", async ({ page }) => {
   await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit5&page=k5-welcome");
   const form = page.locator(".dash-form.has-preview");
   await expect(form.locator(".dash-form-preview article")).toBeVisible();
-  const fields = (await form.locator(".dash-form-fields").boundingBox())!;
-  const preview = (await form.locator(".dash-form-preview").boundingBox())!;
-  expect(preview.x).toBeGreaterThanOrEqual(fields.x + fields.width);
-  expect(preview.y).toBeLessThan(fields.y + fields.height);
-  expect(preview.width).toBeGreaterThanOrEqual(520);
+  for (const width of [919, 920]) {
+    await form.evaluate((el, width) => { el.style.width = `${width}px`; }, width);
+    await expect(form).toHaveAttribute("data-width", width === 919 ? "480 560 720" : "480 560 720 920");
+    const fields = (await form.locator(".dash-form-fields").boundingBox())!;
+    const preview = (await form.locator(".dash-form-preview").boundingBox())!;
+    if (width === 919) {
+      expect(preview.y).toBeGreaterThanOrEqual(fields.y + fields.height);
+    } else {
+      expect(preview.x).toBeGreaterThanOrEqual(fields.x + fields.width);
+      expect(preview.y).toBeLessThan(fields.y + fields.height);
+      expect(preview.width).toBeGreaterThanOrEqual(520);
+    }
+  }
 });
