@@ -96,8 +96,6 @@ export interface BotDatabaseLike extends BotStorage, BotSql {
   pageCall(id: string): Promise<PageCallRecord | null>;
   exportTo(path: string): Promise<void>;
   close(): Promise<void>;
-  /** Mark that `runEvent` executed `ctx.sql` natively inside `BotShardDO` (`nativeSql: true`). */
-  markNativeSql?(): void;
 }
 
 /**
@@ -124,7 +122,6 @@ interface StagedStatement {
 
 interface ActiveWorkerdEvent {
   readOnly: boolean;
-  nativeSql: boolean;
   stagedOps: StagedStatement[];
   savepoints: number[];
   broken?: Error;
@@ -214,10 +211,6 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     return count;
   }
 
-  markNativeSql(): void {
-    if (this.event) this.event.nativeSql = true;
-  }
-
   resetCaches(): void {
     this.lastMigrationFingerprint = undefined;
     this.hasDeliveriesTable = false;
@@ -262,7 +255,6 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       if (this.closed) throw new Error(`Shard ${this.bot} is closed`);
       this.event = {
         readOnly: options.readOnly === true,
-        nativeSql: false,
         stagedOps: [],
         savepoints: [],
       };

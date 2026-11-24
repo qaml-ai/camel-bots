@@ -376,7 +376,6 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "../dist/worker.js"),
     (name = "quickjs.wasm", wasm = embed "../dist/quickjs.wasm"),
-    (name = "resvg.wasm", wasm = embed "../dist/resvg.wasm"),
   ],
   compatibilityDate = "2026-04-01",
   durableObjectNamespaces = [
@@ -805,27 +804,6 @@ const mainWorker :Workerd.Worker = (
     );
     assert.equal(directSql.status, 200);
     assert.deepEqual(directSql.json.results[0].rows, [{ id: "k1" }, { id: "outer_ok" }]);
-
-    // Test native DO alarm() hook
-    const alarmAt = Date.now() + 200;
-    const setAlarm = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/shards/preview%3Atest%3A1/alarm",
-      { name: "smoke-alarm", fireAtMs: alarmAt, data: { ping: 1 } },
-      authHeaders,
-    );
-    assert.equal(setAlarm.status, 200);
-    await sleep(450);
-    const alarmRows = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/shards/preview%3Atest%3A1/sql",
-      { statements: [{ sql: "SELECT name, fired_at FROM _camel_do_alarms WHERE name = ?", params: ["smoke-alarm"] }], readOnly: true },
-      authHeaders,
-    );
-    assert.equal(alarmRows.status, 200);
-    assert.ok(alarmRows.json.results[0].rows[0]?.fired_at > 0, "Native DO alarm() must fire and record fired_at");
 
     const wipeRes = await httpJson(
       SINGLE_BASE,
@@ -1570,42 +1548,9 @@ const mainWorker :Workerd.Worker = (
     console.log("  PASS: Frozen clock, zero dangerous globals, CPU interrupt, OOM, stack overflow, Promise throw, timeout, healthy recovery");
 
     // ------------------------------------------------------------------------
-    // 5. renderSvg (with SSRF/XXE rejection!) & encodePng
+    // 5. encodePng
     // ------------------------------------------------------------------------
-    console.log("=== [5/6] renderSvg (valid + SSRF/XXE/script/CSS bypass rejections) & encodePng ===");
-
-    const validSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80">
-      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#3b82f6"/></linearGradient></defs>
-      <rect width="200" height="80" rx="8" fill="url(#g)"/>
-      <text x="16" y="48" fill="#ffffff" font-family="Noto Mono" font-size="20">CAMEL BOTS</text>
-    </svg>`;
-    const svgRes = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/render-svg",
-      { svg: validSvg, options: { width: 200 } },
-      authHeaders,
-    );
-    assert.equal(svgRes.status, 200, JSON.stringify(svgRes.json));
-    assert.equal(svgRes.json.width, 200);
-    assert.equal(svgRes.json.height, 80);
-    const svgPng = Buffer.from(svgRes.json.dataBase64, "base64");
-    assert.equal(svgPng.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-
-    // Malicious SVG payloads MUST all be rejected with 400
-    const badSvgs = [
-      `<svg xmlns="http://www.w3.org/2000/svg"><image href="http://169.254.169.254/latest/meta-data/"/></svg>`,
-      `<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>`,
-      `<?xml-stylesheet type="text/xsl" href="https://evil.test/x.xsl"?><svg/>`,
-      `<svg><script>alert(1)</script></svg>`,
-      `<svg><foreignObject><body xmlns="http://www.w3.org/1999/xhtml">x</body></foreignObject></svg>`,
-      `<svg><style>@import url("https://evil.test/a.css");</style></svg>`,
-      `<svg><rect style="fill: u\\72l(https://evil.test/x.png)"/></svg>`,
-    ];
-    for (const payload of badSvgs) {
-      const bad = await httpJson(SINGLE_BASE, "POST", "/v1/render-svg", { svg: payload }, authHeaders);
-      assert.equal(bad.status, 400, `Malicious SVG must be rejected: ${payload}`);
-    }
+    console.log("=== [5/6] encodePng ===");
 
     // encodePng 16x16 RGBA
     const w = 16;
@@ -1722,7 +1667,6 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "../../dist/worker.js"),
     (name = "quickjs.wasm", wasm = embed "../../dist/quickjs.wasm"),
-    (name = "resvg.wasm", wasm = embed "../../dist/resvg.wasm"),
   ],
   compatibilityDate = "2026-04-01",
   durableObjectNamespaces = [

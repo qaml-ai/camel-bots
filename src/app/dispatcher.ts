@@ -960,7 +960,6 @@ export class Dispatcher {
     if (!pool || !database.isWorkerd) return pool;
     const scopedPool = pool as CodeExecutor & { scoped?: (options: WorkerdScopeOptions) => CodeExecutor };
     if (typeof scopedPool.scoped !== "function") return pool;
-    database.markNativeSql?.();
     return scopedPool.scoped({
       shard: database.bot,
       nativeSql: true,

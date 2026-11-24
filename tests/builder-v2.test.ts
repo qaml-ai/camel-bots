@@ -364,17 +364,21 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
     switch (url.pathname) {
       case `/v2/definitions/${encodeURIComponent("camel-builder-bots-example")}`: {
         assert.equal(init?.method, "PUT");
-        return Response.json({ slug: "camel-builder-bots-example" });
-      }
-      case "/v2/agents/" + userAgentKey(publicUrl, config.owner): {
-        assert.equal(init?.method, "PUT");
-        setups++;
         const body = JSON.parse(String(init?.body));
         assert.equal(body.model, "azure/gpt-6.1-terra");
         assert.equal(body.spendLimitUsd, 0);
         assert.equal(body.thinkingLevel, undefined);
         assert.equal(body.thinking, undefined);
         assert.equal(body.reasoning, undefined);
+        return Response.json({ slug: "camel-builder-bots-example" });
+      }
+      case "/v2/agents/" + userAgentKey(publicUrl, config.owner): {
+        assert.equal(init?.method, "PUT");
+        setups++;
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.definition, "camel-builder-bots-example");
+        assert.equal(body.model, undefined);
+        assert.equal(body.instructions, undefined);
         assert.deepEqual(body.toolIdentity, { subject: config.owner, context: { builder: "user" } });
         assert.equal(body.prompt, undefined);
         return Response.json({ id: config.agentId });
@@ -915,7 +919,7 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   assert.equal(stateCalls, 1);
 });
 
-test("a browser poll wake near the deadline preserves canonical batching", async t => {
+test("a browser poll wake near the deadline returns fresh events directly without a redundant eventPage round-trip", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const runId = "run_wake";
   const requestId = "same-request-on-wake";
@@ -923,9 +927,9 @@ test("a browser poll wake near the deadline preserves canonical batching", async
   let opened!: () => void;
   const subscribed = new Promise<void>(resolve => { opened = resolve; });
   let requested!: (signal: AbortSignal) => void;
-  const rereading = new Promise<AbortSignal>(resolve => { requested = resolve; });
-  let sendPage!: (response: Response) => void;
-  const finalPage = new Promise<Response>(resolve => { sendPage = resolve; });
+  const readingRun = new Promise<AbortSignal>(resolve => { requested = resolve; });
+  let sendRun!: (response: Response) => void;
+  const runLookup = new Promise<Response>(resolve => { sendRun = resolve; });
   const calls: string[] = [];
   const page = [
     nativeEvent(10, runId, "tool_call_start", { name: "bot__list_bots", callId: "tool" }),
@@ -935,16 +939,18 @@ test("a browser poll wake near the deadline preserves canonical batching", async
   const v2 = new BuilderV2(config, async (input, init) => {
     const url = new URL(String(input));
     calls.push(url.pathname.endsWith("/events") ? url.search : "run");
-    if (url.pathname.endsWith("/runs/" + runId)) return Response.json({ id: runId, idempotencyKey: requestId });
+    if (url.pathname.endsWith("/runs/" + runId)) {
+      requested(init!.signal!);
+      return runLookup;
+    }
     assert.equal(url.searchParams.get("after"), "9");
     if (url.searchParams.has("follow")) {
       assert.equal(new Headers(init?.headers).get("accept"), "text/event-stream");
       opened();
       return source.response;
     }
-    if (calls.length === 1) return Response.json({ events: [], nextAfter: 9 });
-    requested(init!.signal!);
-    return finalPage;
+    assert.equal(calls.length, 1, "should not make a redundant eventPage round-trip after wakeup");
+    return Response.json({ events: [], nextAfter: 9 });
   });
   const response = v2.chatFetch(eventsUrl + "?poll=1&wait=2", { headers: { "last-event-id": "9" } });
   await subscribed;
@@ -952,17 +958,17 @@ test("a browser poll wake near the deadline preserves canonical batching", async
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ["?after=9", "?after=9&follow=1"]);
   t.mock.timers.tick(1999);
-  source.write(packet(page[0]!));
-  const canonicalSignal = await rereading;
+  source.write(page.map(packet).join(""));
+  const runSignal = await readingRun;
   t.mock.timers.tick(2);
-  assert.equal(canonicalSignal.aborted, false);
+  assert.equal(runSignal.aborted, false);
   assert.equal(source.cancelled(), true);
-  sendPage(Response.json({ events: page, nextAfter: 12 }));
+  sendRun(Response.json({ id: runId, idempotencyKey: requestId }));
   const result = await response.then(value => value.json());
   assert.equal(result.cursor, "12");
   assert.deepEqual(result.events.map(({ data }: { data: { type: string; event?: { type: string } } }) => data.event?.type ?? data.type),
     ["tool_execution_start", "snapshot", "tool_execution_end", "message_update"]);
-  assert.deepEqual(calls, ["?after=9", "?after=9&follow=1", "?after=9", "run"]);
+  assert.deepEqual(calls, ["?after=9", "?after=9&follow=1", "run"]);
   assert.equal(source.cancelled(), true);
 });
 

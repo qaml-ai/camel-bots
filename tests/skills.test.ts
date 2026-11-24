@@ -328,13 +328,21 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   await builder.ensureAgent(OWNER);
   await builder.managers.ensure(OWNER, botId);
 
+  const builderDef = defs.get(definitionKey(PUBLIC_URL));
+  const managerDef = defs.get(managerDefinitionKey(PUBLIC_URL));
+  assert.deepEqual(builderDef.skills, [...BUILDER_SKILL_SLUGS]);
+  assert.equal(builderDef.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
+  assert.deepEqual(managerDef.skills, [...CODE_SKILL_SLUGS]);
+  assert.equal(managerDef.skills.includes("camel-bots/builder-chat"), false);
+  assert.equal(managerDef.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
   const builderPayload = agents.get(userAgentKey(PUBLIC_URL, OWNER));
-  assert.deepEqual(builderPayload.skills, [...BUILDER_SKILL_SLUGS]);
-  assert.equal(builderPayload.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
+  assert.equal(builderPayload.definition, definitionKey(PUBLIC_URL));
+  assert.equal(builderPayload.skills, undefined);
+  assert.equal(builderPayload.compactThresholdTokens, undefined);
   const managerPayload = agents.get(managerKey(PUBLIC_URL, botId));
-  assert.deepEqual(managerPayload.skills, [...CODE_SKILL_SLUGS]);
-  assert.equal(managerPayload.skills.includes("camel-bots/builder-chat"), false);
-  assert.equal(managerPayload.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
+  assert.equal(managerPayload.definition, managerDefinitionKey(PUBLIC_URL));
+  assert.equal(managerPayload.skills, undefined);
+  assert.equal(managerPayload.compactThresholdTokens, undefined);
 
   // Worker v2 agent upsert also carries CODE_SKILL_SLUGS, compactThresholdTokens: 36_000, and lean instructions.
   const workers = new BotWorkers({
@@ -351,8 +359,6 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   assert.match(workerV2Instructions(true, true), /offset.*limit/);
 
   // Instructions are lean (~4-5 KB), mention <skills> (`read_skill` / `search_skills`) and `read_file` offset/limit, and strip legacy read_guide/read_sdk_reference boilerplate.
-  const builderDef = defs.get(definitionKey(PUBLIC_URL));
-  const managerDef = defs.get(managerDefinitionKey(PUBLIC_URL));
   assert.ok(Buffer.byteLength(builderDef.instructions) <= 5_000, `builder v2 instructions too large: ${Buffer.byteLength(builderDef.instructions)}`);
   assert.ok(Buffer.byteLength(managerDef.instructions) <= 5_000, `manager v2 instructions too large: ${Buffer.byteLength(managerDef.instructions)}`);
   assert.match(builderDef.instructions, /read_skill/);
@@ -403,6 +409,8 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   });
   await builderOff.ensureAgent(OWNER);
   await builderOff.managers.ensure(OWNER, botId);
+  assert.equal(defs.get(definitionKey(PUBLIC_URL)).skills, undefined);
+  assert.equal(defs.get(managerDefinitionKey(PUBLIC_URL)).skills, undefined);
   assert.equal(agents.get(userAgentKey(PUBLIC_URL, OWNER)).skills, undefined);
   assert.equal(agents.get(managerKey(PUBLIC_URL, botId)).skills, undefined);
 

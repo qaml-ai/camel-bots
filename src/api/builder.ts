@@ -906,14 +906,14 @@ export class Builder {
       ...DATA_POLICY,
       // MONEY: v2 builders have no agent cap; LocalEndUserCredits enforces per-run spendLimitUsd.
       spendLimitUsd: 0,
+      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
       ...(model ? { model } : {}),
       builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
+      ...(useSkills ? { skills: [...BUILDER_SKILL_SLUGS] } : {}),
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" as const }, audience: toolsUrl }],
     };
-    const skills = useSkills ? [...BUILDER_SKILL_SLUGS] : undefined;
-    const compactThresholdTokens = V2_COMPACT_THRESHOLD_TOKENS;
-    const setup = `v2:${createHash("sha256").update(JSON.stringify({ slug, ...body, compactThresholdTokens, ...(skills ? { skills } : {}) })).digest("hex").slice(0, 24)}`;
-    return { slug, body, skills, compactThresholdTokens, setup };
+    const setup = `v2:${createHash("sha256").update(JSON.stringify({ slug, ...body })).digest("hex").slice(0, 24)}`;
+    return { slug, body, setup };
   }
 
   private ensureV2Definition(tenant: BuilderV2Tenant): Promise<{ slug: string; setup: string }> {
@@ -946,12 +946,8 @@ export class Builder {
   private async syncV2AgentDefinition(owner: string, tenant: BuilderV2Tenant, row: BuilderRoute): Promise<BuilderRoute> {
     try {
       const { slug, setup } = await this.ensureV2Definition(tenant);
-      const { body, skills, compactThresholdTokens } = this.v2BuilderDefinitionSpec();
       const payload = {
         definition: slug,
-        ...body,
-        compactThresholdTokens,
-        ...(skills ? { skills } : {}),
         toolIdentity: { subject: owner, context: { builder: "user" } },
       };
       const synced = await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), payload, this.config.camelRun.fetch);
@@ -969,13 +965,9 @@ export class Builder {
   private async prepareNewV2(owner: string, tenant: BuilderV2Tenant): Promise<BuilderRoute> {
     await assertAccountNotBanned(this.config.db, owner);
     const { config } = this;
-    const { slug, body, skills, compactThresholdTokens, setup } = this.v2BuilderDefinitionSpec();
-    await this.ensureV2Definition(tenant);
+    const { slug, setup } = await this.ensureV2Definition(tenant);
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
       definition: slug,
-      ...body,
-      compactThresholdTokens,
-      ...(skills ? { skills } : {}),
       toolIdentity: { subject: owner, context: { builder: "user" } },
     }, config.camelRun.fetch);
     // Upserting the same key and ensuring the repo are idempotent. Publish only the ready destination, under the same
@@ -2030,7 +2022,7 @@ export class Builder {
       previewSpent(this.config.db, owner),
       this.drawingsToday(owner),
     ]);
-    const freeLow = tell && !v2 ? await this.freeLow(owner, user) : null;
+    const freeLow = tell ? await this.freeLow(owner, user) : null;
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
     return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(freeLow ? { freeLow } : {}) };
   }

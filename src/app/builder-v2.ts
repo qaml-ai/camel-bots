@@ -593,7 +593,8 @@ export class BuilderV2 {
         if (this.credits?.isLocal && this.config.owner) {
           const usageCost = Number((event.data.usage as { costUsd?: unknown } | undefined)?.costUsd ?? Number.NaN);
           if (Number.isFinite(usageCost)) {
-            void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId).catch(() => {});
+            const startedAt = typeof event.data.startedAt === "number" ? event.data.startedAt : event.createdAt;
+            void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId, startedAt).catch(() => {});
           } else {
             void this.call<V2Run>(this.agentPath + "/runs/" + encodeURIComponent(event.runId), undefined, AbortSignal.timeout(10_000))
               .then(run => this.settleRun(run), () => {});
@@ -708,11 +709,12 @@ export class BuilderV2 {
         return { cursor: next, events: await this.projectEvents(page.events, signal) };
       }
       const body = await this.followEvents(next, polling);
-      let woke = false;
+      let fresh: V2Event[] | null = null;
       try {
         for await (const batch of readNativeEvents(body, polling)) {
-          if (!batch.events.some(event => event.seq > Number(next))) continue;
-          woke = true;
+          const unseen = batch.events.filter(event => event.seq > Number(next));
+          if (!unseen.length) continue;
+          fresh = unseen;
           clearTimeout(timer);
           break;
         }
@@ -721,10 +723,12 @@ export class BuilderV2 {
         if (!deadline.signal.aborted) throw error;
       }
       signal?.throwIfAborted();
-      // A wake can precede other deltas on the same page. At idle expiry, also read once
-      // in case events were persisted before their socket notification arrived.
+      if (fresh) {
+        const maxSeq = fresh.reduce((max, event) => Math.max(max, event.seq), Number(next));
+        return { cursor: String(maxSeq), events: await this.projectEvents(fresh, signal) };
+      }
+      // At idle expiry, read once in case events were persisted before their socket notification arrived.
       const final = await this.eventPage(next, signal);
-      if (woke && !final.events.length) throw eventStreamError("Builder v2 event could not be read after wakeup");
       return { cursor: String(final.nextAfter), events: await this.projectEvents(final.events, signal) };
     } catch (error) {
       signal?.throwIfAborted();

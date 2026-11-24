@@ -117,7 +117,6 @@ test("Stage 2.2: WorkerdBotDatabase runs native SQL, savepoints, host tables, mi
   await db.migrate(bundled.manifest.migrations ?? []);
   const { host, replies } = makeBotHost(db.sql);
   await db.beginEvent("interactive");
-  db.markNativeSql();
   const res1 = await runEvent({
     version,
     event: {

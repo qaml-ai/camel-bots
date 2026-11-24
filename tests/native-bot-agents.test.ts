@@ -90,6 +90,7 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
   assert.equal(calls[0]!.body.reasoning, undefined);
   assert.deepEqual(calls[0]!.body.builtins, ["web_search", "web_fetch", "files"]);
   assert.equal(calls[0]!.body.mcpServers[0].url, "https://bots.camelai.com/agents/mcp/bot1");
+  assert.deepEqual(calls[0]!.body.mcpServers[0].allowTools, ["ping"]);
   assert.deepEqual(calls[0]!.body.toolIdentity, { subject: "owner1", context: { bot: "bot1", agent: "helper", key: "conv-1" } });
 
   const { rows: stored } = await db.query("select agent_id from bot_agents where bot = 'bot1'");
@@ -132,4 +133,68 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
     "DELETE /v2/agents/agt_1234567890abcdef",
   ]);
   assert.equal((await db.query("select count(*)::int as n from bot_agents where bot = 'bot1'")).rows[0].n, 0);
+});
+
+test("BotAgents with v2Agents skips CamelFS repo provisioning when agent has no files builtin", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await migrate(db);
+  await db.query("insert into users (id, name) values ('owner2', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ('bot2', 'owner2')");
+  await db.query("insert into discord_bots (bot, name) values ('bot2', 'Chatter')");
+
+  const manifest = {
+    agents: { chat: { instructions: "Chat concisely.", builtins: ["web"] as const, tools: ["allowed_tool"] } },
+    tools: [
+      { name: "allowed_tool", description: "Allowed", input: { type: "object", properties: {} } },
+      { name: "other_tool", description: "Other", input: { type: "object", properties: {} } },
+    ],
+  };
+  const versions = { releasedManifest: async () => ({ version: 1, manifest }) } as any;
+
+  const calls: Array<{ method: string; path: string; body: any }> = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const req = new Request(input, init);
+    const path = new URL(req.url).pathname;
+    const text = req.method === "GET" || req.method === "DELETE" ? "" : await req.text();
+    const body = text ? JSON.parse(text) : undefined;
+    calls.push({ method: req.method, path, body });
+    if (req.method === "PUT" && path.startsWith("/v2/agents/cb-bot2-")) {
+      return Response.json({ id: "agt_nofiles_1", agentToken: "tok_nofiles" });
+    }
+    if (req.method === "POST" && path === "/v2/agents/agt_nofiles_1/runs") {
+      return Response.json({
+        id: "run_nofiles_1", agentId: "agt_nofiles_1", idempotencyKey: body.idempotencyKey,
+        startedAt: Date.now(), status: "running", text: "", output: null, batchedInto: null,
+        inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    throw new Error(`Unexpected request: ${req.method} ${path}`);
+  };
+
+  const agents = new BotAgents({
+    db,
+    camelRun: { url: "https://legacy.invalid", apiKey: "legacy-key", fetch: fetcher },
+    versions,
+    node: "node-1",
+    dailyUsd: 1,
+    publicUrl: "https://bots.camelai.com",
+    model: "azure/gpt-6.1-terra",
+    v2Tenant: { tenantId: "tnt_v2", apiKey: "cr_live_v2_key" },
+    v2Agents: true,
+  });
+
+  await agents.send({
+    bot: "bot2",
+    event: { kind: "message", bot: "bot2", at: Date.now(), guild: "g1", channel: "c1", user: { id: "u1", name: "User" }, message: { id: "m1", content: "hi" } } as any,
+    name: "chat",
+    key: "conv-1",
+    text: "Hello!",
+    options: {},
+  });
+  assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), [
+    `PUT /v2/agents/${agents.agentKey("bot2", "chat", "conv-1")}`,
+    "POST /v2/agents/agt_nofiles_1/runs",
+  ]);
+  assert.deepEqual(calls[0]!.body.mcpServers[0].allowTools, ["allowed_tool"]);
 });

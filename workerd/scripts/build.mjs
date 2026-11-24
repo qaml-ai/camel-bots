@@ -29,8 +29,6 @@ const wasmExternalPlugin = {
       let outName;
       if (absPath.includes("quickjs")) {
         outName = "quickjs.wasm";
-      } else if (absPath.includes("resvg")) {
-        outName = "resvg.wasm";
       } else {
         outName = path.basename(absPath);
       }

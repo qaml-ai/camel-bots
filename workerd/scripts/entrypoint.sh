@@ -35,7 +35,6 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "worker.js"),
     (name = "quickjs.wasm", wasm = embed "quickjs.wasm"),
-    (name = "resvg.wasm", wasm = embed "resvg.wasm"),
   ],
   compatibilityDate = "2026-04-01",
   durableObjectNamespaces = [

@@ -509,3 +509,26 @@ test("local credits: gptCostMultiplier discounts GPT response/decision calls, sc
   assert.ok(Math.abs(remInflight.rawUsd - (0.50 - 0.10)) < 1e-6, `expected ~0.40 left, got ${remInflight.rawUsd}`);
   await db.query("delete from end_user_v2_runs where run_id = 'run_inflight_scaled'");
 });
+
+test("local credits: remaining() clamps expired-lot subtraction identically to expireLots()", async () => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-expired-lot-clamp";
+  const now = Date.now();
+  const expAt = now + 60_000;
+
+  // Grant $1.00 expiring lot, then apply a negative adjustment of -$0.80 leaving balance = $0.20 while lot.remaining is still $1.00.
+  await credits.grant(owner, { amount: microUsd(1.0), key: "grant:clamp-lot", expiresAt: expAt });
+  await credits.local!.post(owner, { kind: "adjustment", amount: -microUsd(0.8), key: "adj:clamp-down" });
+
+  // After the lot expires (before expireDue has run), remaining() must clamp balance at 0 (not -$0.80!),
+  // so the user still has their full $0.60 free builder allowance and balance matches post-expireDue.
+  const beforeExpire = await credits.remaining(owner, BUILDER_BUCKET, expAt + 1);
+  assert.equal(beforeExpire.allowed, true);
+  assert.equal(beforeExpire.rawUsd, 0.6);
+
+  await credits.expireDue(100, expAt + 1);
+  const afterExpire = await credits.remaining(owner, BUILDER_BUCKET, expAt + 1);
+  assert.deepEqual(beforeExpire, afterExpire);
+  assert.equal((await credits.local!.get(owner, [BUILDER_BUCKET], expAt + 1)).balance, 0);
+});

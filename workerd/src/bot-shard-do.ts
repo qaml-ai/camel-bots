@@ -20,13 +20,9 @@
 //   POST   /v1/shards/:id/migrate
 //   POST   /v1/shards/:id/export
 //   POST   /v1/shards/:id/import
-//   POST   /v1/shards/:id/alarm
-// - Native DO `alarm()` hook for scheduled runs
 
 import { DurableObject } from "cloudflare:workers";
 import { attachExecWebSocket, type ExecuteResult } from "./quickjs-engine.ts";
-import { encodePng } from "./png.ts";
-import { renderSvg } from "./svg.ts";
 
 export interface BotShardEnv {
   BOT_SHARD_DO: DurableObjectNamespace<BotShardDO>;
@@ -353,7 +349,6 @@ const HOST_TABLES = new Set([
   "_camel_deliveries",
   "_camel_page_calls",
   "_camel_migrations",
-  "_camel_do_alarms",
 ]);
 
 // Exact read-only PRAGMA allowlist from native/sqlite-guard/guard.c
@@ -1592,31 +1587,6 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     }
   }
 
-  async alarm(): Promise<void> {
-    // Native DO alarm hook for scheduled runs.
-    try {
-      const hasTable =
-        this.ctx.storage.sql
-          .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_do_alarms'")
-          .toArray().length > 0;
-      if (!hasTable) return;
-      const now = Date.now();
-      this.ctx.storage.sql.exec(
-        "UPDATE _camel_do_alarms SET fired_at = ? WHERE fire_at <= ? AND fired_at IS NULL",
-        now,
-        now + 50,
-      );
-      const next = this.ctx.storage.sql
-        .exec("SELECT MIN(fire_at) AS next_at FROM _camel_do_alarms WHERE fired_at IS NULL")
-        .toArray()[0] as { next_at?: number | null } | undefined;
-      if (next?.next_at !== null && next?.next_at !== undefined) {
-        await this.ctx.storage.setAlarm(Number(next.next_at));
-      }
-    } catch {
-      // Never crash DO on alarm bookkeeping failure
-    }
-  }
-
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -1626,7 +1596,6 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         return Response.json({ ok: false, error: "Expected WebSocket upgrade" }, { status: 426 });
       }
       const nativeSql = url.searchParams.get("nativeSql") === "1";
-      const nativeImages = url.searchParams.get("nativeImages") === "1";
       const readOnly = url.searchParams.get("readOnly") === "1";
       const maxStorageParam = Number(url.searchParams.get("maxStorageBytes") ?? "");
       const maxStorageBytes =
@@ -1665,70 +1634,40 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               }
             }
           : undefined,
-        interceptTool:
-          sqlSession || nativeImages
-            ? (name, rawArgs) => {
-                const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
-                  string,
-                  unknown
-                >;
-                if (sqlSession && args.shared !== true) {
-                  if (name === "sql_exec") {
-                    return sqlSession.exec(
-                      String(args.sql ?? ""),
-                      Array.isArray(args.params) ? args.params : [],
-                    );
-                  }
-                  if (name === "sql_query") {
-                    return sqlSession.query(
-                      String(args.sql ?? ""),
-                      Array.isArray(args.params) ? args.params : [],
-                    );
-                  }
-                  if (name === "sql_begin") {
-                    return sqlSession.begin();
-                  }
-                  if (name === "sql_commit") {
-                    const depth = typeof args.depth === "number" ? args.depth : undefined;
-                    return sqlSession.commit(depth);
-                  }
-                  if (name === "sql_rollback") {
-                    const depth = typeof args.depth === "number" ? args.depth : undefined;
-                    return sqlSession.rollback(depth);
-                  }
+        interceptTool: sqlSession
+          ? (name, rawArgs) => {
+              const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
+                string,
+                unknown
+              >;
+              if (args.shared !== true) {
+                if (name === "sql_exec") {
+                  return sqlSession.exec(
+                    String(args.sql ?? ""),
+                    Array.isArray(args.params) ? args.params : [],
+                  );
                 }
-                if (nativeImages) {
-                  if (name === "images_render_svg" && typeof args.svg === "string") {
-                    const opts = (args.options ?? {}) as {
-                      width?: number;
-                      height?: number;
-                      background?: string;
-                    };
-                    return renderSvg(args.svg, opts).then((res) => ({
-                      dataBase64: bytesToBase64(res.data),
-                      width: res.width,
-                      height: res.height,
-                      size: res.data.byteLength,
-                      contentType: "image/png",
-                    }));
-                  }
-                  if (name === "images_encode_png" && typeof args.rgbaBase64 === "string") {
-                    return encodePng(
-                      base64ToBytes(args.rgbaBase64),
-                      args.width,
-                      args.height,
-                    ).then((res) => ({
-                      dataBase64: bytesToBase64(res.data),
-                      width: res.width,
-                      height: res.height,
-                      size: res.data.byteLength,
-                      contentType: "image/png",
-                    }));
-                  }
+                if (name === "sql_query") {
+                  return sqlSession.query(
+                    String(args.sql ?? ""),
+                    Array.isArray(args.params) ? args.params : [],
+                  );
                 }
-                return undefined;
+                if (name === "sql_begin") {
+                  return sqlSession.begin();
+                }
+                if (name === "sql_commit") {
+                  const depth = typeof args.depth === "number" ? args.depth : undefined;
+                  return sqlSession.commit(depth);
+                }
+                if (name === "sql_rollback") {
+                  const depth = typeof args.depth === "number" ? args.depth : undefined;
+                  return sqlSession.rollback(depth);
+                }
               }
-            : undefined,
+              return undefined;
+            }
+          : undefined,
         onCleanup: () => {
           sqlSession?.abortAll();
           if (releaseTurn) {
@@ -2413,25 +2352,6 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
           return Response.json({ ok: false, error: message }, { status });
         }
       });
-    }
-
-    // 8. Alarm scheduling helper: POST /v1/shards/:shardId/alarm
-    const alarmMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/alarm$/);
-    if (alarmMatch && request.method === "POST") {
-      const body = (await request.json()) as { name?: string; fireAtMs?: number; data?: unknown };
-      const name = String(body.name ?? "default");
-      const fireAtMs = Number(body.fireAtMs ?? Date.now() + 500);
-      this.ctx.storage.sql.exec(
-        "CREATE TABLE IF NOT EXISTS _camel_do_alarms (name TEXT PRIMARY KEY, fire_at INTEGER NOT NULL, data TEXT NOT NULL, fired_at INTEGER)",
-      );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO _camel_do_alarms (name, fire_at, data, fired_at) VALUES (?, ?, ?, NULL) ON CONFLICT(name) DO UPDATE SET fire_at = excluded.fire_at, data = excluded.data, fired_at = NULL",
-        name,
-        fireAtMs,
-        JSON.stringify(body.data ?? null),
-      );
-      await this.ctx.storage.setAlarm(fireAtMs);
-      return Response.json({ ok: true, name, fireAtMs });
     }
 
     return Response.json({ ok: false, error: "Not found" }, { status: 404 });

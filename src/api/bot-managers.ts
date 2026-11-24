@@ -215,6 +215,7 @@ const rowBrief = (row: any): Brief => ({ id: row.id, bot: row.bot, agent: row.ag
 export class BotManagers {
   readonly config: ManagersConfig;
   private definition?: Promise<string>;
+  private readonly ensured = new Map<string, string>();
   private readonly following = new Set<string>();
   private sweepAfter: string | null = null;
 
@@ -295,10 +296,20 @@ export class BotManagers {
       ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
+      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
       builtins: ["files", "human", "web_search", "web_fetch"],
+      ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
     });
     return slug;
+  }
+
+  /** Clear cached manager provisioning state for `bot` (e.g. on error, deletion, or repo change). */
+  invalidateEnsured(bot: string): void {
+    const prefix = `${bot}:`;
+    for (const key of this.ensured.keys()) {
+      if (key.startsWith(prefix)) this.ensured.delete(key);
+    }
   }
 
   /** The bot's v2 manager agent ID, or null before its first brief. */
@@ -320,26 +331,31 @@ export class BotManagers {
       await this.config.db.query("insert into bot_managers (bot, agent) values ($1, $2) on conflict (bot) do update set agent = excluded.agent", [bot, session.id]);
       return session.id;
     }
-    const [repoId, definition] = await Promise.all([
-      this.config.ensureRepo(bot),
-      this.definitionId(),
-    ]);
-    const key = managerKey(this.config.publicUrl, bot);
-    const useSkills = this.config.useSkills !== false;
-    const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(key)}`, {
-      definition,
-      repoId,
-      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
-      ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
-      toolIdentity: { subject: owner, context: { builder: "manager", bot } },
-    });
-    if (!made?.id) throw new Error("CamelRun v2 did not return a manager agent ID");
-    await this.config.db.query(
-      `insert into bot_managers (bot, agent, v2_agent) values ($1, $2, $2)
-       on conflict (bot) do update set agent = excluded.agent, v2_agent = excluded.v2_agent`,
-      [bot, made.id],
-    );
-    return made.id;
+    const definition = await this.definitionId();
+    const cacheKey = `${bot}:${owner}:${definition}`;
+    const cached = this.ensured.get(cacheKey);
+    if (cached) return cached;
+    try {
+      const repoId = await this.config.ensureRepo(bot);
+      const key = managerKey(this.config.publicUrl, bot);
+      const made = await this.v2Call<{ id: string }>("PUT", `/agents/${encodeURIComponent(key)}`, {
+        definition,
+        repoId,
+        toolIdentity: { subject: owner, context: { builder: "manager", bot } },
+      });
+      if (!made?.id) throw new Error("CamelRun v2 did not return a manager agent ID");
+      await this.config.db.query(
+        `insert into bot_managers (bot, agent, v2_agent) values ($1, $2, $2)
+         on conflict (bot) do update set agent = excluded.agent, v2_agent = excluded.v2_agent`,
+        [bot, made.id],
+      );
+      if (this.ensured.size >= 2_000) this.ensured.delete(this.ensured.keys().next().value!);
+      this.ensured.set(cacheKey, made.id);
+      return made.id;
+    } catch (error) {
+      this.invalidateEnsured(bot);
+      throw error;
+    }
   }
 
   /**
@@ -475,6 +491,7 @@ export class BotManagers {
         console.log(JSON.stringify({ type: resend ? "manager_brief_resent" : "manager_brief_sent", brief: brief.id, bot: brief.bot, agent: brief.agent, run: run?.id ?? null, person: brief.person }));
       }
     } catch (error) {
+      this.invalidateEnsured(brief.bot);
       const status = (error as { status?: number }).status;
       if (status && status >= 400 && status < 500) {
         const code = (error as { code?: string }).code;
@@ -793,6 +810,7 @@ export class BotManagers {
   }
 
   async remove(bot: string) {
+    this.invalidateEnsured(bot);
     const agent = await this.agentOf(bot);
     if (!agent) return;
     try {

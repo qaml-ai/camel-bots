@@ -891,7 +891,7 @@ export class LocalEndUserCredits {
     const settings = await this.settings();
     if (!settings.enabled) return { enabled: false, allowed: true, rawUsd: Number.POSITIVE_INFINITY };
     const user = (await this.db.query(
-      "select u.*, u.balance - coalesce((select sum(remaining) from end_user_lots where tenant = u.tenant and end_user = u.id and remaining > 0 and expires_at <= $3), 0) as balance from end_users u where u.tenant = $1 and u.id = $2",
+      "select u.*, u.balance - least(greatest(0, u.balance), coalesce((select sum(remaining) from end_user_lots where tenant = u.tenant and end_user = u.id and remaining > 0 and expires_at <= $3), 0)) as balance from end_users u where u.tenant = $1 and u.id = $2",
       [this.tenant, endUser, now],
     )).rows[0] ?? { id: endUser, balance: 0, allowances: {}, shared_allowances: {}, bucket_limits: {}, daily_limit: null };
     const left = await room(this.db, this.tenant, user, settings, bucket, utcDay(now), this.team);

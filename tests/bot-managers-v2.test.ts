@@ -284,7 +284,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.equal(commitRow.base_commit, "sha_before_brief_1");
   assert.equal(commitRow.end_commit, "sha_after_brief_1");
 
-  // Exhaust credits -> next brief is refused immediately without calling /v2/agents/.../runs!
+  // Exhaust credits -> next brief reuses cached ensured manager (no extra PUT /v2/agents) and is refused immediately!
   await credits.debit(OWNER, BUILDER_BUCKET, 1.38, "exhaust-test");
   const refusedBrief = await builder.managers.send({
     bot: { id: botId, name: "helper" },
@@ -296,6 +296,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     words: null,
     callKey: "call_2",
   });
+  assert.equal(agentsUpserted.length, 1); // repeat send reused ensured manager cache!
   assert.equal(runsStarted.length, 1); // no second run started!
   const state = await builder.managers.state(OWNER, refusedBrief.brief.id);
   assert.equal(state?.status, "failed");
@@ -337,6 +338,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   await deploy1.ensureAgent(OWNER);
   assert.equal(defCalls.length, 1);
   assert.equal(defCalls[0]!.slug, definitionKey(PUBLIC_URL));
+  assert.equal(defCalls[0]!.body.model, "azure/gpt-6.1-terra");
   assert.match(defCalls[0]!.body.instructions, /work_on_bot/);
   assert.match(defCalls[0]!.body.instructions, /Credits are bought in Discord/);
   assert.equal(defCalls[0]!.body.thinking, undefined);
@@ -344,13 +346,14 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   assert.equal(defCalls[0]!.body.reasoning, undefined);
   assert.equal(agentCalls.length, 1);
   assert.equal(agentCalls[0]!.body.definition, definitionKey(PUBLIC_URL));
-  assert.equal(agentCalls[0]!.body.model, "azure/gpt-6.1-terra");
+  assert.equal(agentCalls[0]!.body.model, undefined);
 
   // Migrated v2 builder with empty setup ('') also syncs automatically on next ensureAgent!
   await db.query("update builder_agents set setup = '' where owner = $1", [OWNER]);
   await deploy1.ensureAgent(OWNER);
   assert.equal(agentCalls.length, 2);
-  assert.equal(agentCalls[1]!.body.model, "azure/gpt-6.1-terra");
+  assert.equal(agentCalls[1]!.body.definition, definitionKey(PUBLIC_URL));
+  assert.equal(agentCalls[1]!.body.model, undefined);
 
   // Deploy 2: model changed -> existing v2 agent is synced automatically on next ensureAgent!
   const deploy2 = new Builder({
@@ -364,7 +367,8 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   assert.equal(defCalls.length, 2);
   assert.equal(defCalls[1]!.body.model, "openai/gpt-5");
   assert.equal(agentCalls.length, 3);
-  assert.equal(agentCalls[2]!.body.model, "openai/gpt-5");
+  assert.equal(agentCalls[2]!.body.definition, definitionKey(PUBLIC_URL));
+  assert.equal(agentCalls[2]!.body.model, undefined);
 });
 
 test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page metadata, and v2ManagerModel splits builder vs manager models", async () => {
