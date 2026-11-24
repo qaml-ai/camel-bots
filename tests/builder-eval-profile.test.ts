@@ -71,7 +71,6 @@ test("the recorded product settings build the production models, budgets and fla
   assert.equal(options.camelRun.managerV2Model, profile.env.MANAGER_V2_MODEL);
   assert.equal(options.camelRun.botModel, profile.env.BOT_MODEL);
   assert.equal(options.camelRun.botModelFallback, profile.env.BOT_MODEL_FALLBACK);
-  assert.equal(options.camelRun.builderThinking, "high");
   assert.equal(options.camelRun.dailyUsd, FREE_TIER.botDailyUsd);
   assert.equal(options.camelRun.builderLimits.dailyUsd, FREE_TIER.builderDailyUsd);
   assert.equal(options.gptCostMultiplier, 0.2);
@@ -122,14 +121,13 @@ test("variant overrides win over production and forced settings and only accept 
   const profile = await recorded();
   const overrides = variantOverrides({
     MODEL: "builder-test", MANAGER_MODEL: "manager-test", BUILDER_PROMPT: "lean", BUILDER_WEB: "off",
-    BUILDER_TEMPLATES: "off", BOT_MODEL: "bot-test", BUILDER_MODEL: "v1-test",
+    BUILDER_TEMPLATES: "off", BOT_MODEL: "bot-test",
     EVAL_ENV: JSON.stringify({ HEAL_MODE: "shadow", CREATORS: "off", MODERATION_BREAKER_MEMBERS: "7" }),
   });
   const { options, env } = evalProductOptions(profile, overrides);
   assert.equal(options.camelRun.builderV2Model, "builder-test");
   assert.equal(options.camelRun.managerV2Model, "manager-test");
   assert.equal(options.camelRun.botModel, "bot-test");
-  assert.equal(options.camelRun.builderModel, "v1-test");
   assert.equal(options.camelRun.builderPrompt, "lean");
   assert.equal(options.camelRun.builderWeb, false);
   assert.equal(options.camelRun.builderTemplates, false);

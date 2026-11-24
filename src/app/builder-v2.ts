@@ -32,7 +32,12 @@ export interface V2AgentUpsert {
 export interface BuilderV2Tenant {
   tenantId: string;
   apiKey: string;
+  /** Optional CamelRun v2 base URL (defaults to BUILDER_V2_RUNTIME). */
+  url?: string;
 }
+
+export const v2RuntimeUrl = (tenant?: { url?: string }): string =>
+  (tenant?.url ?? BUILDER_V2_RUNTIME).replace(/\/+$/, "");
 
 export interface BuilderV2Config extends BuilderV2Tenant {
   owner: string;
@@ -224,9 +229,10 @@ interface V2Read {
   base64: string | null;
 }
 
-function spendLimitOf(error: { code?: unknown } | null | undefined): "run" | "credit" | null {
-  if (error?.code === "spend_limit_exceeded" || error?.code === "run_spend_limit_exceeded") return "run";
+function spendLimitOf(error: { code?: unknown } | null | undefined): "run" | "credit" | "end_user" | null {
+  if (error?.code === "spend_limit_exceeded" || error?.code === "run_spend_limit_exceeded" || error?.code === "spend_limit") return "run";
   if (error?.code === "insufficient_credits") return "credit";
+  if (error?.code === "end_user_credit") return "end_user";
   return null;
 }
 
@@ -239,6 +245,7 @@ export function v2RecordFromRun(run: V2Run, id = run.idempotencyKey ?? run.id): 
   const state = status === "queued" || status === "running" ? "running" : "completed";
   const spendLimit = spendLimitOf(run.error);
   const stopped = spendLimit ? "spend_limit"
+    : run.error?.code === "turn_limit" ? "turn_limit"
     : status === "input_required" || status === "cancelled" ? status : undefined;
   return {
     id, state, method: "prompt", startedAt: run.startedAt,
@@ -248,8 +255,9 @@ export function v2RecordFromRun(run: V2Run, id = run.idempotencyKey ?? run.id): 
     ...(run.error ? { error: run.error.message } : {}),
     ...(state === "completed" ? { outcome: { result: {
       reply: run.text, output: run.output, usage: run.usage,
+      ...(Array.isArray((run as { presented?: unknown }).presented) ? { presented: (run as { presented?: unknown }).presented } : {}),
       ...(stopped ? { stopped } : {}),
-      ...(spendLimit ? { code: "spend_limit", limit: spendLimit, error: run.error!.message }
+      ...(spendLimit ? { code: spendLimit === "end_user" ? "end_user_credit" : "spend_limit", limit: spendLimit, error: run.error!.message }
         : run.error ? { code: run.error.code, error: run.error.message } : {}),
     } } } : {}),
   };
@@ -267,8 +275,8 @@ function toolName(name: string) {
   return name.startsWith("bot__") ? name : name.replace(/^camel_bots__/, "bot__");
 }
 
-function streamingTurn(timestamp = Date.now()) {
-  return { messages: [], partial: { role: "assistant", content: [], provider: "camelRun", model: "v2", stopReason: "stop", timestamp } };
+function streamingTurn(timestamp = Date.now(), text?: string) {
+  return { messages: [], partial: { role: "assistant", content: text ? [{ type: "text", text }] : [], provider: "camelRun", model: "v2", stopReason: "stop", timestamp } };
 }
 
 function failureFrame(requestId: string): EventFrame {
@@ -294,10 +302,10 @@ function projectMessage(row: V2Message, requestId?: string): Message {
   return { role: "assistant", content, provider: "camelRun", model: "v2", stopReason: row.content.toolCalls?.length ? "toolUse" : "stop", timestamp };
 }
 
-async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal, baseUrl = BUILDER_V2_RUNTIME): Promise<T> {
   const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   const request = async () => {
-    const response = await fetcher(BUILDER_V2_RUNTIME + path, {
+    const response = await fetcher(baseUrl.replace(/\/+$/, "") + path, {
       method,
       headers: {
         authorization: "Bearer " + apiKey,
@@ -308,8 +316,10 @@ async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: 
       redirect: "error",
     });
     if (!response.ok) {
-      const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
-      throw new CamelRunError(response.status, payload?.error?.message ?? "Builder v2 returned HTTP " + response.status, payload?.error?.code);
+      const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } | string; code?: string } | null;
+      const errObj = payload?.error && typeof payload.error === "object" ? payload.error : null;
+      const msg = errObj?.message ?? (typeof payload?.error === "string" ? payload.error : undefined) ?? "Builder v2 returned HTTP " + response.status;
+      throw new CamelRunError(response.status, msg, errObj?.code ?? payload?.code);
     }
     return response.json() as Promise<T>;
   };
@@ -323,6 +333,7 @@ async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: 
 export class BuilderV2 {
   readonly config: BuilderV2Config;
   readonly publicAgentId: string;
+  private readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
   private readonly credits?: EndUserCredits;
   private readonly agentPath: string;
@@ -331,6 +342,7 @@ export class BuilderV2 {
   constructor(config: BuilderV2Config, fetcher: typeof fetch = fetch, credits?: EndUserCredits) {
     this.config = config;
     this.publicAgentId = config.legacyAgentId ?? config.agentId;
+    this.baseUrl = v2RuntimeUrl(config);
     this.fetcher = fetcher;
     this.credits = credits;
     this.agentPath = "/agents/" + encodeURIComponent(config.agentId);
@@ -338,12 +350,12 @@ export class BuilderV2 {
 
   /** Upsert a CamelRun v2 definition (`PUT /v2/definitions/:slug`). */
   static async upsertDefinition(tenant: BuilderV2Tenant, slug: string, setup: Record<string, unknown>, fetcher = fetch): Promise<{ slug: string }> {
-    return builderRequest<{ slug: string }>(fetcher, tenant.apiKey, "PUT", "/definitions/" + encodeURIComponent(slug), setup);
+    return builderRequest<{ slug: string }>(fetcher, tenant.apiKey, "PUT", "/definitions/" + encodeURIComponent(slug), setup, undefined, v2RuntimeUrl(tenant));
   }
 
   /** Upsert a CamelRun v2 agent (`PUT /v2/agents/:key`) without creating a separate workspace repo (e.g. when binding an explicit `repoId` or syncing a definition). */
   static async upsertAgent(tenant: BuilderV2Tenant, key: string, setup: V2AgentUpsert, fetcher = fetch): Promise<{ id: string; agentToken?: string; repoId?: string | null }> {
-    const res = await builderRequest<{ id: string; agentToken?: string; repoId?: string | null }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup);
+    const res = await builderRequest<{ id: string; agentToken?: string; repoId?: string | null }>(fetcher, tenant.apiKey, "PUT", "/agents/" + encodeURIComponent(key), setup, undefined, v2RuntimeUrl(tenant));
     if (typeof res.id !== "string" || !res.id) throw new Error("Builder v2 did not return an agent ID");
     return res;
   }
@@ -351,7 +363,7 @@ export class BuilderV2 {
   /** Provision by stable owner key and return its id + scoped agent token. The repository must be ready before the app admits the first turn. */
   static async provisionWithToken(tenant: BuilderV2Tenant, key: string, setup: V2AgentUpsert, fetcher = fetch): Promise<{ id: string; agentToken?: string }> {
     const { id, agentToken } = await BuilderV2.upsertAgent(tenant, key, setup, fetcher);
-    const { repoId } = await builderRequest<{ repoId?: string }>(fetcher, tenant.apiKey, "PUT", `/agents/${encodeURIComponent(id)}/repo`);
+    const { repoId } = await builderRequest<{ repoId?: string }>(fetcher, tenant.apiKey, "PUT", `/agents/${encodeURIComponent(id)}/repo`, undefined, undefined, v2RuntimeUrl(tenant));
     if (!repoId) throw new Error("Builder v2 did not return a workspace repository");
     return { id, ...(typeof agentToken === "string" && agentToken ? { agentToken } : {}) };
   }
@@ -362,7 +374,7 @@ export class BuilderV2 {
   }
 
   private call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return builderRequest(this.fetcher, this.config.apiKey, body === undefined ? "GET" : "POST", path, body, signal);
+    return builderRequest(this.fetcher, this.config.apiKey, body === undefined ? "GET" : "POST", path, body, signal, this.baseUrl);
   }
 
   private state(signal?: AbortSignal) {
@@ -413,7 +425,7 @@ export class BuilderV2 {
   }
 
   private settleRun(run: V2Run) {
-    if (!this.credits?.isLocal || !this.config.owner) return;
+    if (!this.credits?.settleV2Run || !this.config.owner) return;
     if (run.status !== "completed" && run.status !== "failed" && run.status !== "cancelled") return;
     const costUsd = Number(run.usage?.costUsd ?? 0);
     void this.credits.settleV2Run(run.id, this.config.owner, BUILDER_BUCKET, costUsd, this.config.agentId, run.startedAt).catch(error => {
@@ -423,7 +435,7 @@ export class BuilderV2 {
 
   private async start(input: { text: string; requestId: string; whileRunning?: "queue" | "steer"; supersedeInputs?: boolean; files?: V2File[]; spendLimit?: { usd: number } }, signal?: AbortSignal, actor?: string) {
     let spendLimitUsd = input.spendLimit?.usd;
-    if (this.credits?.isLocal && this.config.owner) {
+    if (this.credits?.remaining && this.config.owner) {
       const rem = await this.credits.remaining(this.config.owner, BUILDER_BUCKET);
       if (!rem.allowed && !actor) throw creditError(rem.refusal!);
       if (rem.enabled) {
@@ -437,7 +449,7 @@ export class BuilderV2 {
       ...(input.supersedeInputs === false ? { supersedeInputs: false } : {}),
       files: input.files, spendLimitUsd, actor, wait: false,
     }, signal);
-    if (this.credits?.isLocal && this.config.owner && run?.id) {
+    if (this.credits?.trackV2Run && this.config.owner && run?.id) {
       void this.credits.trackV2Run(run.id, this.config.agentId, this.config.owner, BUILDER_BUCKET).catch(error => {
         console.error(JSON.stringify({ type: "local_credit_v2_track_failed", owner: this.config.owner, run: run.id, error: (error as Error).message }));
       });
@@ -462,6 +474,7 @@ export class BuilderV2 {
   private input(input: V2Input, requestId: string, startedAt: number): AgentInput {
     const { prompt } = input;
     const status = input.status === "denied" ? "declined" : input.status;
+    const promptQuestions = (prompt as { questions?: Array<{ question: string; header?: string; options?: Array<{ label: string; description?: string }>; multiSelect?: boolean; allowOther?: boolean }> }).questions;
     const question = input.kind === "question" && !prompt.elicitation ? prompt.question : undefined;
     return {
       id: input.id, agent: this.publicAgentId, requestId, toolCallId: input.toolCallId,
@@ -470,9 +483,11 @@ export class BuilderV2 {
       detail: {
         tool: prompt.tool ? toolName(prompt.tool) : undefined, arguments: prompt.args, url: prompt.elicitation?.url,
         requestedSchema: prompt.elicitation?.requestedSchema,
-        ...(question ? { questions: [{
-          question, options: (prompt.options ?? []).map(label => ({ label })), multiSelect: false, allowOther: true,
-        }] } : {}),
+        ...(Array.isArray(promptQuestions) && promptQuestions.length
+          ? { questions: promptQuestions.map(q => ({ ...q, options: q.options ?? [], multiSelect: q.multiSelect ?? false, allowOther: q.allowOther ?? true })) }
+          : question ? { questions: [{
+            question, options: (prompt.options ?? []).map(label => ({ label })), multiSelect: false, allowOther: true,
+          }] } : {}),
       },
       responders: { audience: [this.config.owner] },
       state: status === "pending" && input.expiresAt <= Date.now() ? "expired" : status,
@@ -490,7 +505,8 @@ export class BuilderV2 {
     let content = answer.content;
     if (answer.action === "accept" && content && typeof content === "object" && "answers" in content) {
       const pending = (await this.pendingInputs(signal)).find(input => input.id === id);
-      const question = pending?.detail.questions?.[0]?.question;
+      const questions = pending?.detail.questions;
+      const question = questions?.length === 1 ? questions[0]?.question : undefined;
       if (question && content.answers && typeof content.answers === "object") {
         content = (content.answers as Record<string, unknown>)[question];
       }
@@ -509,7 +525,7 @@ export class BuilderV2 {
 
   async delete(signal?: AbortSignal) {
     try {
-      await builderRequest(this.fetcher, this.config.apiKey, "DELETE", this.agentPath, undefined, signal);
+      await builderRequest(this.fetcher, this.config.apiKey, "DELETE", this.agentPath, undefined, signal, this.baseUrl);
     } catch (error) {
       if (error instanceof CamelRunError && error.status === 404) return;
       throw error;
@@ -572,7 +588,17 @@ export class BuilderV2 {
       case "tool_call_start":
         return [frame({ type: "tool_execution_start", toolCallId: event.data.callId, toolName: toolName(String(event.data.name)), args: event.data.args })];
       case "tool_call_end":
-        return [frame({ type: "tool_execution_end", toolCallId: event.data.callId, toolName: toolName(String(event.data.name)), isError: !event.data.ok })];
+        return [frame({
+          type: "tool_execution_end", toolCallId: event.data.callId, toolName: toolName(String(event.data.name)), isError: !event.data.ok,
+          ...(event.data.result !== undefined ? { result: event.data.result } : {}),
+        })];
+      case "file_presented":
+        return [frame({
+          type: "file_presented",
+          file: event.data.file,
+          ...(typeof event.data.url === "string" ? { url: event.data.url } : {}),
+          ...(typeof event.data.expiresAt === "number" ? { expiresAt: event.data.expiresAt } : {}),
+        })];
       case "input_required": {
         const nested = event.data.input as Partial<V2Input> | undefined;
         const raw: Partial<V2Input> & { inputId?: string } = nested && typeof nested === "object"
@@ -600,7 +626,7 @@ export class BuilderV2 {
       case "run_completed":
       case "run_failed":
       case "run_cancelled": {
-        if (this.credits?.isLocal && this.config.owner) {
+        if (this.credits?.settleV2Run && this.config.owner) {
           const usageCost = Number((event.data.usage as { costUsd?: unknown } | undefined)?.costUsd ?? Number.NaN);
           if (Number.isFinite(usageCost)) {
             const startedAt = typeof event.data.startedAt === "number" ? event.data.startedAt : event.createdAt;
@@ -652,18 +678,33 @@ export class BuilderV2 {
     return frames;
   }
 
-  private async firstEvents(signal?: AbortSignal): Promise<ChatEventPage> {
-    const cursor = String((await this.eventPage("latest", signal)).nextAfter);
+  private async firstEvents(signal?: AbortSignal, replayTail = false): Promise<ChatEventPage> {
+    const latestSeq = (await this.eventPage("latest", signal)).nextAfter;
+    let cursor = String(latestSeq);
     const state = await this.state(signal);
     const active = await this.active(state, signal);
     const last = state.lastRun;
+    const targetRunId = active?.id ?? last?.id;
     const events: EventFrame[] = [{
       id: cursor, data: {
         type: "snapshot", requestId: active?.id,
         ...(active ? { turn: streamingTurn(active.startedAt) } : {}),
       },
     }];
-    if (last && !active && last.status !== "queued") {
+    // For server-side turn/DM watchers (`replayTail`), replay bounded tail events of the active/latest run
+    // so early events emitted before the first poll (e.g. `file_presented`) are never dropped.
+    let replayedEnd = false;
+    if (replayTail && latestSeq > 0 && targetRunId) {
+      const tail = await this.eventPage(String(Math.max(0, latestSeq - 200)), signal);
+      cursor = String(Math.max(latestSeq, tail.nextAfter));
+      const mine = tail.events.filter(event => event.runId === targetRunId);
+      if (mine.length) {
+        const projected = await this.projectEvents(mine, signal);
+        events.push(...projected);
+        replayedEnd = projected.some(frame => (frame.data as { type?: string }).type === "response");
+      }
+    }
+    if (last && !active && last.status !== "queued" && !replayedEnd) {
       this.settleRun(last);
       const result = record(last, this.remember(last));
       if (last.status === "failed" && result.stopped !== "spend_limit" && !isExpectedInputClosure(last.error)) {
@@ -679,7 +720,7 @@ export class BuilderV2 {
     // The timeout covers opening the response. The body stays live until downstream cancels.
     const opening = setTimeout(() => handshake.abort(), 30_000);
     try {
-      const response = await this.fetcher(BUILDER_V2_RUNTIME + this.agentPath + "/events?after=" + encodeURIComponent(after) + "&follow=1", {
+      const response = await this.fetcher(this.baseUrl + this.agentPath + "/events?after=" + encodeURIComponent(after) + "&follow=1", {
         method: "GET", headers: { authorization: "Bearer " + this.config.apiKey, accept: "text/event-stream" },
         signal: AbortSignal.any([signal, handshake.signal]), redirect: "error",
       });
@@ -689,6 +730,9 @@ export class BuilderV2 {
         signal.throwIfAborted();
         if (!handshake.signal.aborted && (response.status === 401 || response.status === 403)) {
           throw new CamelRunError(response.status, "Builder v2 denied access to the event stream", "builder_v2_event_stream");
+        }
+        if (!handshake.signal.aborted && response.status === 404) {
+          throw new CamelRunError(404, "Unknown agent", "NOT_FOUND");
         }
         throw eventStreamError("Could not open the builder v2 event stream");
       }
@@ -702,8 +746,8 @@ export class BuilderV2 {
     }
   }
 
-  async events(cursor: string | null, wait: number, signal?: AbortSignal): Promise<ChatEventPage> {
-    if (cursor === null) return this.firstEvents(signal);
+  async events(cursor: string | null, wait: number, signal?: AbortSignal, options?: { replayTail?: boolean }): Promise<ChatEventPage> {
+    if (cursor === null) return this.firstEvents(signal, options?.replayTail === true);
     if (wait <= 0) {
       const page = await this.eventPage(cursor, signal);
       return { cursor: String(page.nextAfter), events: await this.projectEvents(page.events, signal) };

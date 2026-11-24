@@ -133,9 +133,9 @@ test("ElevenLabs v2 plays Discord audio, reports attributed transcripts and repl
     const timestamp = String(Math.floor(Date.now() / 1000));
     const payload = JSON.stringify({ id: type, type, created: Number(timestamp),
       data: { session: id, provider: "elevenlabs", metadata, ...fields } });
-    const signature = createHmac("sha256", webhookKey).update(`${type}.${timestamp}.${payload}`).digest("base64");
+    const signature = createHmac("sha256", `whsec_${webhookKey.toString("base64")}`).update(`${timestamp}.${payload}`).digest("hex");
     const response = await voice.webhook(new Request("http://test/webhooks/camelrun", { method: "POST", body: payload,
-      headers: { "webhook-id": type, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` } }));
+      headers: { "x-camelrun-signature": `t=${timestamp},v1=${signature}` } }));
     assert.equal(response.status, 204);
   };
   await webhook("voice.utterance", { speakerId: speaker, text, startedAt, endedAt, seq: 1, reported: "client" });

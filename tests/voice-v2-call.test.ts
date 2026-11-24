@@ -57,16 +57,14 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   const v2 = createVoiceV2({ ...opts, camelRun: new CamelRun(run.config), objects, outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
   const voice = new VoiceCalls({ ...opts, v2 });
   t.after(() => v2.close());
-  assert.equal(await v2.handles(bot), false);
   await db.query("update app_bots set voice_v2 = true where bot = $1", [bot]);
-  assert.equal(await v2.handles(bot), true);
 
   const webhook = async (id: string, type: string, fields: object) => {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const body = JSON.stringify({ id, type, created: Number(timestamp), data: { session: "vc_fixture", provider: "openai", metadata: { botId: bot }, ...fields } });
-    const signature = createHmac("sha256", secret).update(`${id}.${timestamp}.${body}`).digest("base64");
+    const signature = createHmac("sha256", opts.webhookSecret).update(`${timestamp}.${body}`).digest("hex");
     const result = await voice.webhook(new Request("http://test/webhooks/camelrun", { method: "POST", body,
-      headers: { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` } }));
+      headers: { "x-camelrun-signature": `t=${timestamp},v1=${signature}` } }));
     assert.equal(result.status, 204);
   };
   const member = (id: string, name: string) => ({ user_id: id, channel_id: channel, member: { user: { id, username: name.toLowerCase(), global_name: name } } });
@@ -181,7 +179,7 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   finally { console.log = previousLog; }
   assert.ok(logged.some(line => JSON.parse(line).type === "voice_agent_replied" && JSON.parse(line).late === true));
   await voice.say(bot, guild, "Say this now");
-  assert.equal(run.calls.find(call => call.path === "/v1/speech")?.body.text, "Say this now");
+  assert.equal(run.calls.find(call => call.path === "/v2/speech")?.body.text, "Say this now");
   await until(() => run.events.find(event => event.item?.content[0].text === "[You said this aloud just now, as the bot's code had you say it] Say this now"), "speech note after playback");
   const recording = await voice.recordStart(bot, guild, { tracks: "speakers" });
   await discord.speak(ana, 7000, Array.from({ length: 20 }, (_, i) => speechPacket(i)), 20);
@@ -225,8 +223,6 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   assert.ok(!latencyLogged.some(line => line.includes("Hey Mochi") || line.includes("Say this now")), "no transcript text in log lines");
   assert.deepEqual(await v2.handle({ app, guild, session: "vc_fixture", command: { op: "metrics" } }), { firstAudioMs: [latency[0].ms] });
 
-  await db.query("update app_bots set voice_v2 = false where bot = $1", [bot]);
-  assert.equal(await v2.handles(bot), false);
   assert.deepEqual(await voice.leave(bot, guild), { left: true });
   assert.deepEqual(run.calls.at(-1)?.body, { reason: "requested" });
   assert.equal(run.calls.at(-1)?.path, "/v2/voice/calls/vc_fixture/end");

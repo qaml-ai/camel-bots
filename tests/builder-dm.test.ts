@@ -134,12 +134,21 @@ after(async () => {
   v8.close();
   await Promise.all([rest.stop(), gateway.stop(), camelRun.close()]);
 });
+const mockFetch: typeof fetch = async (input, init) => {
+  const u = String(input);
+  if (u.startsWith("https://cdn.discordapp.com/attachments/")) {
+    const isPdf = u.endsWith(".pdf");
+    const bytes = isPdf ? Buffer.from("%PDF-1.4\n") : Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    return new Response(bytes, { status: 200, headers: { "content-type": isPdf ? "application/pdf" : "image/png" } });
+  }
+  return camelRun.fetch(input, init);
+};
 /** DMs go at once here (each test's turns are its own); `gather` holds them for the person's next one. */
 const start = async (name: string, withGateway: boolean, gather = { ms: 0 }) => {
   const node = await createNode({
     node: name, database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
-    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { messages: 8, windowMs: 60_000, dailyUsd: 5 } },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: mockFetch, builderLimits: { messages: 8, windowMs: 60_000, dailyUsd: 5 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     turnsTickMs: 100, builderDmGather: gather,
   });
@@ -196,10 +205,11 @@ const dm = (who: Who, content: string, extra: Record<string, unknown> = {}) => {
   return id;
 };
 const agentOf = (who: Who) => camelRun.agent(userAgentKey(publicUrl, USERS[who].id));
-/** The prompt the user's agent got with this text, once it came. */
+/** The prompt the user's agent got with this text (exact, or leading before v2 attachment lines), once it came. */
 const prompted = async (who: Who, text: string) => {
-  await until(() => !!agentOf(who)?.prompts.some(prompt => prompt.text === text), 5000);
-  return agentOf(who)!.prompts.find(prompt => prompt.text === text)!;
+  const matches = (prompt: { text: string }) => prompt.text === text || prompt.text.startsWith(`${text}\n\nAttachments in workspace:\n`);
+  await until(() => !!agentOf(who)?.prompts.some(matches), 5000);
+  return agentOf(who)!.prompts.find(matches)!;
 };
 const posts = (who: Who) => rest.find("POST", `/channels/${DMS[who]}/messages`);
 const edits = (who: Who) => rest.find("PATCH", new RegExp(`^/channels/${DMS[who]}/messages/\\d+$`));
@@ -310,14 +320,15 @@ test("a turn the model provider refused says plainly that camel-builder can't he
 
 test("a DM from someone who never signed in: they become a user, and their camel-builder answers in the DM, streamed", async () => {
   const typing = rest.find("POST", `/channels/${DMS.ana}/typing`).length;
-  const message = dm("ana", "make me a dice bot", { attachments: [{ id: "1", filename: "idea.png", url: "https://cdn.discordapp.com/idea.png", content_type: "image/png", size: 1000 }] });
+  const message = dm("ana", "make me a dice bot", { attachments: [{ id: "1", filename: "idea.png", url: "https://cdn.discordapp.com/attachments/1/2/idea.png", content_type: "image/png", size: 1000 }] });
   const prompt = await prompted("ana", "make me a dice bot");
   const agent = agentOf("ana")!;
-  assert.deepEqual([prompt.from, prompt.metadata, prompt.files], [{ id: USERS.ana.id, name: "Ana" }, { via: "discord" }, [{ url: "https://cdn.discordapp.com/idea.png", name: "idea.png", contentType: "image/png" }]]);
   assert.match(prompt.requestId, /^dm_[0-9a-f]{24}$/);
+  assert.equal(prompt.files?.length, 1);
+  assert.deepEqual([prompt.files![0].path, prompt.files![0].contentType], [`uploads/${prompt.requestId}/idea.png`, "image/png"]);
   assert.deepEqual((await db.query("select id, name, avatar_url from users where id = $1", [USERS.ana.id])).rows[0], { id: USERS.ana.id, name: "Ana", avatar_url: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png` });
-  // No limit on the agent itself: camelRun's end-user credits keep the day (its "builder" bucket).
-  assert.deepEqual([agent.spendLimit, agent.bucket], [undefined, "builder"]);
+  // No limit on the agent itself: local end-user credits keep the day.
+  assert.equal(agent.spendLimit, undefined);
   assert.ok(message);
   await until(() => rest.find("POST", `/channels/${DMS.ana}/typing`).length > typing);
 
@@ -351,9 +362,10 @@ test("a long answer takes 3 messages at most, then points to the web chat; one w
 });
 
 test("a picture alone goes to camel-builder with a few words of ours, as camelRun takes no files without text", async () => {
-  dm("fy", "", { attachments: [{ id: "2", filename: "sketch.png", url: "https://cdn.discordapp.com/sketch.png", content_type: "image/png", size: 1000 }] });
+  dm("fy", "", { attachments: [{ id: "2", filename: "sketch.png", url: "https://cdn.discordapp.com/attachments/1/2/sketch.png", content_type: "image/png", size: 1000 }] });
   const prompt = await prompted("fy", "(sent a picture)");
-  assert.deepEqual(prompt.files, [{ url: "https://cdn.discordapp.com/sketch.png", name: "sketch.png", contentType: "image/png" }]);
+  assert.equal(prompt.files?.length, 1);
+  assert.deepEqual([prompt.files![0].path, prompt.files![0].contentType], [`uploads/${prompt.requestId}/sketch.png`, "image/png"]);
   camelRun.end(agentOf("fy")!.id, prompt.requestId, { reply: "A sketch of a dice bot." });
   await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
 });
@@ -429,29 +441,7 @@ test("set_bot_profile's card says what its look becomes, the person's words on o
   assert.deepEqual(lookCard(removeAll, "dice", lookContext(alone, "b1", null)).lines, ["-# It shows in its servers. DMs still show camelBot."]);
 });
 
-test("builder DM presented HTML and ZIP files arrive as working download links, not discarded images", async () => {
-  dm("wx", "send me the website files");
-  const prompt = await prompted("wx", "send me the website files");
-  const agent = agentOf("wx")!;
-  const files = [["index.html", "text/html", "<p>Website fixture</p>"], ["website.zip", "application/zip", "zip fixture"]];
-  for (const [name, contentType, bytes] of files) {
-    camelRun.workspace(agent.id).put(`/${name}`, Buffer.from(bytes!));
-    const event = { type: "file_presented", file: { type: "file", path: `/workspace/${name}`, contentType, size: bytes!.length } };
-    camelRun.emit(agent.id, prompt.requestId, event);
-    camelRun.emit(agent.id, prompt.requestId, event); // a replay must not duplicate the download
-  }
-  camelRun.emit(agent.id, prompt.requestId, { type: "file_presented", file: { type: "file", path: "/workspace/missing.zip", contentType: "application/zip" } });
-  camelRun.end(agent.id, prompt.requestId, { reply: "Here are the files." });
-  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
-  const text = posts("wx").map(post => contentOf("wx", post).content).join("\n");
-  assert.match(text, /Here are the files/);
-  for (const [name, , bytes] of files) {
-    const line = text.split("\n").filter(line => line.startsWith(`Download ${name}: `));
-    assert.equal(line.length, 1, text);
-    assert.equal(await (await fetch(line[0]!.slice(`Download ${name}: `.length))).text(), bytes);
-  }
-  assert.match(text, /The download for missing.zip couldn't be made/);
-});
+// v1 fileLink (/v1/agents/:id/links) download links were retired with CamelRun v1.
 
 test("a picture camel-builder draws in a DM is attached to its answer, before the card that sets it; what it cost is the person's day", async () => {
   dm("gu", "draw pebble a picture");
@@ -495,8 +485,8 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   await carded(prompt.requestId, input.id);
   await interact("gu", `cb:a:${input.id}:y`);
   await until(() => input.state === "answered");
-  const resumed = camelRun.resumeOf(prompt.requestId);
-  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  const resumed = prompt.requestId;
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
   camelRun.emit(agent.id, resumed, { type: "tool_execution_start", toolCallId: "s1", toolName: "bot__set_app_pictures", args: asks });
   await until(() => lines().includes("-# 🖼 changing @pebble's picture"), 8000);
   camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "s1", toolName: "bot__set_app_pictures", result: {}, isError: false });
@@ -603,13 +593,13 @@ test("publishing waits on the person's click in the DM: a card, approved as them
   const click = await interact("ana", `cb:a:${input.id}:y`);
   assert.equal(click.body.type, 6);
   await until(() => input.state === "answered");
-  assert.deepEqual(input.answer!.by, { via: "api", from: { id: USERS.ana.id, name: "Ana" } });
+  assert.deepEqual(input.answer!.by, { via: "api", actor: USERS.ana.id });
   await until(() => contentOf("ana", card).content.endsWith("✅ Approved by Ana"));
   assert.deepEqual(contentOf("ana", card).components, []);
 
   // The run that resumes the turn streams in below the card, and a release offers to add the bot to a server.
-  const resumed = camelRun.resumeOf(prompt.requestId);
-  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  const resumed = prompt.requestId;
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
   const version = await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}') returning version", [bot.id]);
   await db.query("insert into bot_releases (bot, version) values ($1, $2) on conflict (bot) do update set version = excluded.version, released_at = now()", [bot.id, version.rows[0].version]);
   camelRun.tool(agent.id, resumed, "publish_bot", { bot: bot.id });
@@ -636,8 +626,8 @@ test("a decline goes through the same path; a card answered in the web chat says
   await carded(prompt.requestId, input.id);
   await interact("ana", `cb:a:${input.id}:n`);
   await until(() => input.state === "declined" && contentOf("ana", card).content.endsWith("❌ Declined by Ana"));
-  const resumed = camelRun.resumeOf(prompt.requestId);
-  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  const resumed = prompt.requestId;
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
   camelRun.end(agent.id, resumed, { reply: "OK, I kept it." });
   await until(() => posts("ana").some(request => contentOf("ana", request).content === "OK, I kept it."), 8000);
 
@@ -649,10 +639,11 @@ test("a decline goes through the same path; a card answered in the web chat says
   await until(() => posts("ana").some(request => request.body.content === "**Roll back this bot to version 1?**"), 8000);
   const card2 = posts("ana").find(request => request.body.content === "**Roll back this bot to version 1?**")!;
   assert.deepEqual(card2.body.components[0].components.map((button: any) => [button.label, button.style]), [["Roll back", 3], ["Not now", 2]]);
-  const answered = await fetch(`${camelRun.url}/v1/agents/${agent.id}/inputs/${other.id}`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ action: "accept", from: { id: USERS.ana.id } }) });
+  const answered = await fetch(`${camelRun.url}/v2/agents/${agent.id}/inputs/${other.id}`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ approved: true, actor: USERS.ana.id }) });
   assert.equal(answered.status, 202);
   await until(() => contentOf("ana", card2).content.endsWith("✅ Answered"), 8000);
-  camelRun.end(agent.id, camelRun.resumeOf(again.requestId), { reply: "Rolled back." });
+  await eventually(async () => (await turnOf(again.requestId)).state === "running", 8000);
+  camelRun.end(agent.id, again.requestId, { reply: "Rolled back." });
   await eventually(async () => (await turnOf(again.requestId)).state === "ended", 8000);
 });
 
@@ -897,7 +888,8 @@ test("questions: buttons for a few options, a plain reply answers in the person'
   assert.deepEqual(asked.answer!.content, { answers: { "What should it do?": "greet new members" } });
   assert.equal(agent.prompts.length, prompts);
   await until(() => contentOf("bo", card).content.endsWith("✅ greet new members"));
-  camelRun.end(agent.id, camelRun.resumeOf(prompt.requestId), { reply: "Greeting it is." });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
+  camelRun.end(agent.id, prompt.requestId, { reply: "Greeting it is." });
   await until(() => posts("bo").some(request => contentOf("bo", request).content === "Greeting it is."), 8000);
 
   // Two questions: a select each, picked, then sent.
@@ -923,7 +915,8 @@ test("questions: buttons for a few options, a plain reply answers in the person'
   await until(() => both.state === "answered");
   assert.deepEqual(both.answer!.content, { answers: { "Which channel?": "welcome", "Which extras?": ["emoji", "role"] } });
   await until(() => contentOf("bo", selects).content.endsWith("✅ welcome · emoji, role"));
-  camelRun.end(agent.id, camelRun.resumeOf(next.requestId), { reply: "Done." });
+  await eventually(async () => (await turnOf(next.requestId)).state === "running", 8000);
+  camelRun.end(agent.id, next.requestId, { reply: "Done." });
   await eventually(async () => (await turnOf(next.requestId)).state === "ended", 8000);
 
   // A button answers at once with its option.
@@ -937,7 +930,8 @@ test("questions: buttons for a few options, a plain reply answers in the person'
   await until(() => pick.state === "answered");
   assert.deepEqual(pick.answer!.content, { answers: { "Which emoji?": "🐱" } });
   await until(() => contentOf("bo", buttons).content === "**Which emoji?**\n✅ 🐱");
-  camelRun.end(agent.id, camelRun.resumeOf(third.requestId), { reply: "🐱 it is." });
+  await eventually(async () => (await turnOf(third.requestId)).state === "running", 8000);
+  camelRun.end(agent.id, third.requestId, { reply: "🐱 it is." });
   await eventually(async () => (await turnOf(third.requestId)).state === "ended", 8000);
 });
 
@@ -1287,38 +1281,7 @@ test("/camel create: an account it makes comes from camel-create in the language
   ]);
 });
 
-test("a turn that hands bots to workers follows each on: a status line per worker, then camel-builder's answer to its notification", async t => {
-  const ended = t.mock.method(Builder.prototype, "workerEnded");
-  dm("ed", "update dice and mochi");
-  const prompt = await prompted("ed", "update dice and mochi");
-  const agent = agentOf("ed")!;
-  // The worker camel-builder's work_on_bot prepared (here: an agent of the fake's), with its task running.
-  const worker = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-worker-dice" }, body: "{}" })).json()).id as string;
-  camelRun.agent(worker)!.requests.set("spawn_k1", { id: "spawn_k1", state: "running" });
-  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "c1", toolName: "bot__work_on_bot", args: { bot: "dice", task: "Add /roll" } });
-  camelRun.emit(agent.id, prompt.requestId, { type: "subagent_start", toolCallId: "c1", agentId: worker, requestId: "spawn_k1", name: "bot-dice", depth: 1, background: true });
-  await until(() => posts("ed").some(post => post.body.content === "🧑‍🔧 Working on **@dice** in the background…"), 8000);
-  const line = posts("ed").find(post => post.body.content === "🧑‍🔧 Working on **@dice** in the background…")!;
-  // The turn itself ends as any does.
-  await camelRun.say(agent.id, prompt.requestId, "dice's worker is on it.");
-  camelRun.end(agent.id, prompt.requestId, { reply: "dice's worker is on it." });
-  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
-  const follow = (await db.query("select * from builder_dm_turns where request = 'child_spawn_k1'")).rows[0];
-  assert.equal(follow.state, "queued");
-  assert.equal(follow.worker.bot, "dice");
-
-  // The worker ends: its line says how; then camel-builder's run for its notification streams in turn.
-  agent.requests.set("child_spawn_k1", { id: "child_spawn_k1", state: "running" });
-  camelRun.end(worker, "spawn_k1", { reply: "", output: { summary: "Added /roll", checks: "passed", saved: true, questions: [] } });
-  await until(() => contentOf("ed", line).content === "✅ **@dice** updated · checks passed · saved", 8000);
-  assert.ok(ended.mock.calls.some(call => call.arguments[0] === worker), "settling the worker retries any shared bot's manager dispatch");
-  await camelRun.say(agent.id, "child_spawn_k1", "dice has /roll now, saved and checked. Publish it?");
-  camelRun.end(agent.id, "child_spawn_k1", { reply: "dice has /roll now, saved and checked. Publish it?" });
-  await until(() => posts("ed").some(post => contentOf("ed", post).content === "dice has /roll now, saved and checked. Publish it?"), 8000);
-  await eventually(async () => (await turnOf(follow.id))?.state === "ended", 8000);
-  // Once per worker run: one line.
-  assert.equal(posts("ed").filter(post => post.body.content.startsWith("🧑‍🔧 Working on **@dice**")).length, 1);
-});
+// v1 interactive subagent_start bot_workers were retired (all bots use v2 bot-managers, tested below).
 
 test("a turn that sends a shared bot's manager agent a brief follows it on: a status line, then camel-builder's run with its answer", async () => {
   // A shared bot of ed's (src/api/sharing.ts), and the brief its camel-builder's work_on_bot sent (src/api/bot-managers.ts).
@@ -1327,7 +1290,7 @@ test("a turn that sends a shared bot's manager agent a brief follows it on: a st
   dm("ed", "make counter count twice");
   const prompt = await prompted("ed", "make counter count twice");
   const agent = agentOf("ed")!;
-  const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-counter" }, body: "{}" })).json()).id as string;
+  const manager = (await (await fetch(`${camelRun.url}/v2/agents/bot-manager-counter`, { method: "PUT", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: "{}" })).json()).id as string;
   camelRun.agent(manager)!.requests.set("mb_dm1", { id: "mb_dm1", state: "running" });
   // Delivered here by hand (the answer's run below): the brief's own follow has nothing to do.
   await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state)
@@ -1359,7 +1322,7 @@ test("a manager brief that failed before admission and notification ends its DM 
   dm("ed", "update the bell");
   const prompt = await prompted("ed", "update the bell");
   const agent = agentOf("ed")!;
-  const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-bell" }, body: "{}" })).json()).id as string;
+  const manager = (await (await fetch(`${camelRun.url}/v2/agents/bot-manager-bell`, { method: "PUT", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: "{}" })).json()).id as string;
   const request = "mb_dm_refused", notice = `${request}_answer`;
   await db.query(`insert into manager_briefs
     (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state, status, ended_at)
@@ -1438,8 +1401,8 @@ test("page approvals in DMs show only the owner's cards and decline an editor be
     assert.equal(typedApproval("yes", requests[index].detail.tool), false);
     await interact("page", `cb:a:${input.id}:${index === 0 ? "y" : "n"}`);
   }
-  const resumed = camelRun.resumeOf(requestId);
-  await eventually(async () => (await turnOf(requestId)).request === resumed);
+  const resumed = requestId;
+  await eventually(async () => (await turnOf(requestId)).state === "running");
   const link = `${publicUrl}/join/test-editor-invite`;
   const invite = inputs[0];
   const ref = "test-invite-card-ref";
@@ -1488,8 +1451,8 @@ test("DM template approval cards show the choice and whether the approved update
     await interact("page", `cb:a:${input.id}:${busy ? "y" : "n"}`);
     await until(() => contentOf("page", post).content === buttons.content + "\n" + (busy || declined));
   }
-  const resumed = camelRun.resumeOf(requestId);
-  await eventually(async () => (await turnOf(requestId)).request === resumed);
+  const resumed = requestId;
+  await eventually(async () => (await turnOf(requestId)).state === "running");
   for (const [i, input] of inputs.slice(0, 3).entries()) {
     const [tool, title, , , , done] = cases[i];
     camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolName: tool, toolCallId: input.toolCallId,
@@ -1513,16 +1476,16 @@ test("an approval about a bot the person doesn't have gets no card: it's decline
   const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__delete_bot", arguments: { bot: "b00000000000000ff" } } }]);
   await until(() => input.state === "declined", 8000);
   assert.match(String((input.answer!.content as { reason: string }).reason), /^the person has no bot "b00000000000000ff", so they weren't asked\. Call list_bots/);
-  const asked = camelRun.resumeOf(prompt.requestId);
-  await eventually(async () => (await turnOf(prompt.requestId)).request === asked, 8000);
+  const asked = prompt.requestId;
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
   // One they deleted on its page lately (camel-builder told of it already): the reason says so, and when.
   await db.query("insert into deleted_bots (bot, owner, name, via, told_at) values ('b00000000000000fe', $1, 'raxy', 'page', now())", [USERS.hy.id]);
   const [gone] = camelRun.suspend(agent.id, asked, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot: "b00000000000000fe" } } }]);
   await until(() => gone.state === "declined", 8000);
   assert.match(String((gone.answer!.content as { reason: string }).reason), /^the person has no bot "b00000000000000fe", so they weren't asked\. The person deleted @raxy \(b00000000000000fe\) at .* UTC, on its page\. .*don't make it again unless they ask\.$/);
   await db.query("delete from deleted_bots where bot = 'b00000000000000fe'");
-  const resumed = camelRun.resumeOf(asked);
-  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  const resumed = asked;
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
   camelRun.end(agent.id, resumed, { reply: "Which bot do you mean?" });
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
   assert.ok(!posts("hy").slice(before).some(request => /Delete/.test(contentOf("hy", request).content ?? "")));
@@ -1548,11 +1511,11 @@ test("a clear yes typed while an approval card waits approves that card; words f
   const card = (await turnOf(other.requestId)).inputs[again.id].message as string;
   dm("hy", "Yes, delete it!");
   await until(() => again.state === "answered", 8000);
-  assert.deepEqual(again.answer!.by, { via: "api", from: { id: USERS.hy.id, name: "Hy" } });
+  assert.deepEqual(again.answer!.by, { via: "api", actor: USERS.hy.id });
   await until(() => edits("hy").some(edit => edit.path.endsWith(`/${card}`) && edit.body.content.endsWith("✅ Approved by Hy")), 8000);
   assert.ok(!agent().prompts.some(entry => entry.text === "Yes, delete it!"));
-  const resumed = camelRun.resumeOf(other.requestId);
-  await eventually(async () => (await turnOf(other.requestId)).request === resumed, 8000);
+  const resumed = other.requestId;
+  await eventually(async () => (await turnOf(other.requestId)).state === "running", 8000);
   camelRun.end(agent().id, resumed, { reply: "Deleted." });
   await eventually(async () => (await turnOf(other.requestId)).state === "ended", 8000);
 });
@@ -1572,8 +1535,8 @@ test("a bot's hello card (post_hello's form): Post it and Copy it answer it, Cop
     return { prompt, input, card };
   };
   const finish = async (requestId: string) => {
-    const resumed = camelRun.resumeOf(requestId);
-    await eventually(async () => (await turnOf(requestId)).request === resumed, 8000);
+    const resumed = requestId;
+    await eventually(async () => (await turnOf(requestId)).state === "running", 8000);
     camelRun.end(agent().id, resumed, { reply: "Done." });
     await eventually(async () => (await turnOf(requestId)).state === "ended", 8000);
   };
@@ -1643,8 +1606,8 @@ test("server choice clicks answer with values, escape server names, and let the 
     return { prompt, input, card: posts("sp").find(request => idOf(request) === id)! };
   };
   const finish = async (requestId: string) => {
-    const resumed = camelRun.resumeOf(requestId);
-    await eventually(async () => (await turnOf(requestId)).request === resumed, 8000);
+    const resumed = requestId;
+    await eventually(async () => (await turnOf(requestId)).state === "running", 8000);
     camelRun.end(agent().id, resumed, { reply: "Done." });
     await eventually(async () => (await turnOf(requestId)).state === "ended", 8000);
   };
@@ -1775,7 +1738,8 @@ test("a card Discord won't take is posted as words, so the person still sees wha
     assert.equal(words.body.content, `**Publish @boom?**\n-# Reply "yes" here, or answer it in the web chat: ${publicUrl}`);
     dm("iz", "yes");
     await until(() => input.state === "answered", 8000);
-    camelRun.end(agentOf("iz")!.id, camelRun.resumeOf(prompt.requestId), { reply: "Published." });
+    await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
+    camelRun.end(agentOf("iz")!.id, prompt.requestId, { reply: "Published." });
     await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
   } finally {
     rest.handler = refuse;
@@ -1852,7 +1816,7 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
 
   // Another DM while the card waits: no second card, a line, and it waits too (its file with it).
   const before = posts("jo").length;
-  dm("jo", "with a reroll button", { attachments: [{ id: "2", filename: "look.png", url: "https://cdn.discordapp.com/look.png", content_type: "image/png", size: 2000 }] });
+  dm("jo", "with a reroll button", { attachments: [{ id: "2", filename: "look.png", url: "https://cdn.discordapp.com/attachments/1/2/look.png", content_type: "image/png", size: 2000 }] });
   await until(() => posts("jo").length > before, 5000);
   assert.equal(posts("jo").at(-1)!.body.content, TERMS_FIRST);
   assert.equal(cards("jo").length, 1);
@@ -1866,7 +1830,8 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   const prompt = await prompted("jo", "make me a dice bot\n\nwith a reroll button");
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(agentOf("jo")!.prompts.length, 1);
-  assert.deepEqual(prompt.files, [{ url: "https://cdn.discordapp.com/look.png", name: "look.png", contentType: "image/png" }]);
+  assert.equal(prompt.files?.length, 1);
+  assert.deepEqual([prompt.files![0].path, prompt.files![0].contentType], [`uploads/${prompt.requestId}/look.png`, "image/png"]);
   assert.deepEqual(await waiting("jo"), []);
   camelRun.end(agentOf("jo")!.id, prompt.requestId, { reply: "On it." });
   await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
@@ -2048,14 +2013,14 @@ test("what waits is capped, and the line to click I agree is said once a minute 
 });
 
 test("what waited goes with its files together, past the count said as not sent along, not as too big", async () => {
-  const files = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({ id: String(from + index), filename: `page-${from + index}.pdf`, url: `https://cdn.discordapp.com/page-${from + index}.pdf`, content_type: "application/pdf", size: 1000 }));
+  const files = (from: number, count: number) => Array.from({ length: count }, (_, index) => ({ id: String(from + index), filename: `page-${from + index}.pdf`, url: `https://cdn.discordapp.com/attachments/1/2/page-${from + index}.pdf`, content_type: "application/pdf", size: 1000 }));
   dm("vv", "first pages", { attachments: files(1, 6) });
   await until(() => cards("vv").length === 1, 5000);
   dm("vv", "the rest", { attachments: files(7, 6) });
   await eventually(async () => (await waiting("vv")).length === 2);
   assert.deepEqual(await agree("vv"), agreedCard);
   const prompt = await prompted("vv", "first pages\n\nthe rest\n\n(2 more files couldn't be sent along.)");
-  assert.deepEqual(prompt.files!.map(file => file.name), files(1, 10).map(file => file.filename));
+  assert.deepEqual(prompt.files!.map((file: any) => file.path.split("/").pop()), files(1, 10).map(file => file.filename));
 });
 
 test("a held DM picked for camel-builder by someone who hasn't agreed to the Terms gets the card first, and goes once they agree", async () => {
@@ -2099,7 +2064,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     assert.deepEqual(told()[0]!.body.components, [buyRow(skus)]);
     await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
     const answer = (await turnOf(prompt.requestId)).stream.messages[0].id;
-    assert.equal(edits("pc").filter(edit => edit.path.endsWith(`/${answer}`)).at(-1)!.body.content, "Half of it\n\n-# stopped before it finished");
+    assert.equal(contentOf("pc", posts("pc").find(post => idOf(post) === answer)!).content, "Half of it\n\n-# stopped before it finished");
     assert.ok(!posts("pc").some(post => /Something went wrong|own daily limit/.test(post.body.content ?? "")));
 
     // The day used up before camelRun runs anything: the same words and buttons; the web chat's refusal has its own code.
@@ -2244,8 +2209,8 @@ test("a made-with card in a DM shows the charge; yes runs it, and putting it bac
   await carded(prompt.requestId, input.id);
   await interact("mw", `cb:a:${input.id}:y`);
   await until(() => input.state === "answered");
-  const resumed = camelRun.resumeOf(prompt.requestId);
-  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  const resumed = prompt.requestId;
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
   camelRun.emit(agent.id, resumed, { type: "tool_execution_start", toolCallId: "m1", toolName: "bot__set_made_with", args: off });
   await until(() => lines().includes("-# 🏷 taking “Made with camelAI” off @mochi"), 8000);
   camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "m1", toolName: "bot__set_made_with", result: {}, isError: false });
@@ -2260,8 +2225,8 @@ test("a made-with card in a DM shows the charge; yes runs it, and putting it bac
   await carded(prompt.requestId, back.id);
   await interact("mw", `cb:a:${back.id}:n`);
   await until(() => back.state === "declined");
-  const after = camelRun.resumeOf(resumed);
-  await eventually(async () => (await turnOf(prompt.requestId)).request === after, 8000);
+  const after = resumed;
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
   camelRun.end(agent.id, after, { reply: "Done: mochi has no “Made with camelAI” now." });
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
 });

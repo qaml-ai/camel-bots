@@ -190,7 +190,6 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     credits,
     publicUrl: PUBLIC_URL,
     v2Model: "azure/gpt-6.1-terra",
-    thinking: "high",
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
   });
@@ -332,7 +331,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   // Deploy 1: model A, with paidCredits (includes creditsNote).
   const deploy1 = new Builder({
     db, bots: {} as never, auth: {} as never, credits: { options: { allowances: { builder: 2, "bot:*": 1 } } } as never,
-    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra", thinking: "high",
+    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,

@@ -1712,18 +1712,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { clientId, ...input } = await body(request, S.PreviewRequest);
     return ok(S.PreviewRun, await bots.preview(session.user, bot, input, clientId ? { clientId } : {}));
   });
-  route("POST", "/api/bots/:id/preview/voice", async (request, params, context) => {
-    const { session, bot } = await worked(context, params);
-    return ok(S.VoiceTest, await bots.startVoiceTest(session.user, bot, await body(request, S.VoiceTestRequest)));
-  });
-  route("POST", "/api/bots/:id/preview/voice/:session/heard", async (request, params, context) => {
-    const { session, bot } = await worked(context, params);
-    return ok(S.PreviewRun, await bots.voiceTestHeard(session.user, bot, params.session, await body(request, S.VoiceTestHeard)));
-  });
-  route("DELETE", "/api/bots/:id/preview/voice/:session", async (_request, params, context) => {
-    const { session, bot } = await worked(context, params);
-    return json(await bots.endVoiceTest(session.user, bot, params.session));
-  });
   // A voice's preview (Settings → Voice): WAV as camelRun makes it, never cached.
   route("POST", "/api/bots/:id/voice/preview", async (request, params, context) => {
     const { audio, contentType } = await bots.voicePreview(signedIn(context).user.id, params.id, await body(request, S.VoicePreviewRequest), request.signal);
@@ -2044,8 +2032,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       }
     }
     try {
-      // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
-      if (path === "/builder/mcp") return await (await builder().toolServer())(request);
+      // The builder's tools: camelRun v2 calls them with its identity tokens, which serveTools checks.
       if (path === BUILDER_V2_TOOLS_PATH) return await builder().toolServerV2(request);
       if (path === BUILDER_V2_MANAGER_TOOLS_PATH) return await builder().managerToolServerV2(request);
       // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
@@ -2312,9 +2299,6 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     method: "POST", path: "/api/bots/{id}/preview/files", status: 201, response: S.PreviewFile,
     summary: "A file for the bot's test channel (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
   },
-  { method: "POST", path: "/api/bots/{id}/preview/voice", summary: "Start a live voice test of the saved code (a bot with listen): a camelRun voice call the browser joins over `url`'s socket; 409 voice_test_unavailable where camelRun can't hold one", body: S.VoiceTestRequest, response: S.VoiceTest },
-  { method: "POST", path: "/api/bots/{id}/preview/voice/{session}/heard", summary: "What the live test's call heard (camelRun's utterance from the socket): a speech preview, the transcript its speech handler gets (the call's voice model answered it already)", body: S.VoiceTestHeard, response: S.PreviewRun },
-  { method: "DELETE", path: "/api/bots/{id}/preview/voice/{session}", summary: "End a live voice test" },
   { method: "POST", path: "/api/bots/{id}/voice/preview", summary: "Hear a voice the bot could speak in: `text` (else a line with its name; 120 characters at most) said in `voice`, as WAV streamed as it is made (never cached), from the owner's camel-builder budget. 429 voice_preview_limit past 30 an hour (with retryAfter); 502 voice_preview_failed when camelRun can't make it (its message says why); 404 voice_off where voice is off", body: S.VoicePreviewRequest, produces: "audio/wav" },
   { method: "GET", path: "/api/bots/{id}/preview/data", summary: "The bot's test data: its tables, their columns and how many rows", response: S.PreviewTables },
   { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },

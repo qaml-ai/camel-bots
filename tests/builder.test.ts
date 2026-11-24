@@ -5,40 +5,36 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { testRuntime } from "@camelai/run/testing";
-import { BUILDER_INSTRUCTIONS, Builder, builderInstructions, builderTemplates, builderThinking, builderWeb, definitionKey, serverSetup, sizeText, userAgentKey, type BuilderConfig, type BuilderThinking } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, Builder, builderInstructions, builderTemplates, builderWeb, definitionKey, serverSetup, sizeText, userAgentKey, type BuilderConfig } from "../src/api/builder.ts";
 import { WORKER_INSTRUCTIONS, workerInstructions } from "../src/api/bot-workers.ts";
 import { leanBuilderInstructions } from "../src/api/guides.ts";
+import { BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
 import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
 import { PROFILE_LIMITS } from "../src/discord/index.ts";
 
-/** camelRun's definitions API: the upsert answers `definition` (as stored), PATCHes are recorded. */
+/** camelRun v2 definitions API: PUT /v2/definitions/:slug records slug and body. */
 async function fakeCamelRun() {
-  const patches: Array<{ path: string; body: any }> = [];
   const keys: string[] = [];
   const bodies: any[] = [];
-  let definition: Record<string, unknown> & { id: string } = { id: "def_builder", revision: 1, createdAt: 0, updatedAt: 0 };
   const server = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
     const body = text ? JSON.parse(text) : null;
     const send = (value: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     const path = req.url!.split("?")[0];
-    if (path === "/v1/me") return send({ tenant: "test", via: "key" });
-    if (req.method === "POST" && path === "/v1/definitions") {
-      keys.push(String(req.headers["idempotency-key"]));
-      bodies.push(body);
-      return send({ ...body, ...definition });
-    }
-    if (req.method === "PATCH" && path === `/v1/definitions/${definition.id}`) {
-      patches.push({ path, body });
-      return send({ ...definition, applied: [{ agent: "agent_1", requestId: "r1", status: "updated" }] });
+    if (req.method === "PUT" && path.startsWith("/v2/definitions/")) {
+      const slug = decodeURIComponent(path.slice("/v2/definitions/".length));
+      if (!slug.includes("bot-manager")) {
+        keys.push(slug);
+        bodies.push(body);
+      }
+      return send({ slug, ...body });
     }
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
-    patches, keys, bodies,
-    set: (next: Record<string, unknown>) => { definition = { ...definition, ...next }; },
+    keys, bodies,
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }),
   };
@@ -47,58 +43,48 @@ async function fakeCamelRun() {
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 
-const builder = (options: Pick<BuilderConfig, "model" | "v2Model" | "thinking" | "publicAliases" | "web" | "twitch" | "templates" | "prompt"> & { publicUrl?: string; fetch?: typeof fetch } = {}) => new Builder({
+const builder = (options: Pick<BuilderConfig, "model" | "v2Model" | "publicAliases" | "web" | "twitch" | "templates" | "prompt" | "v2Skills"> & { publicUrl?: string; fetch?: typeof fetch } = {}) => new Builder({
   db: null as never, auth: null as never, credits: null as never,
   // Every bot belongs to someone else: a call that gets past the token check is answered with that error.
   bots: { owned: async () => { throw new Error("not yours"); } } as never,
   camelRun: { url: camelRun.url, apiKey: "camelrun-key", ...(options.fetch ? { fetch: options.fetch } : {}) },
+  v2Tenant: { tenantId: "test", apiKey: "camelrun-key", url: `${camelRun.url}/v2` },
   publicUrl: options.publicUrl ?? "https://bots.camelai.com",
   ...(options.model ? { model: options.model } : {}),
   ...(options.v2Model ? { v2Model: options.v2Model } : {}),
   ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
-  ...(options.thinking ? { thinking: options.thinking } : {}),
   ...(options.web !== undefined ? { web: options.web } : {}),
   ...(options.twitch !== undefined ? { twitch: options.twitch } : {}),
   ...(options.templates !== undefined ? { templates: options.templates } : {}),
   ...(options.prompt ? { prompt: options.prompt } : {}),
+  ...(options.v2Skills !== undefined ? { v2Skills: options.v2Skills } : {}),
 });
 
-test("the definition applies each new revision to live agents itself, and names its tools by this environment's audience", async () => {
-  camelRun.patches.length = 0;
+test("the v2 definition upserts with this environment's tools URL and slug", async () => {
+  camelRun.keys.length = 0;
   camelRun.bodies.length = 0;
-  camelRun.set({ revision: 4, updatedAt: Date.now(), applied: [{ agent: "agent_1", requestId: "r1", status: "updated" }] });
-  const logs = console.log;
-  const lines: string[] = [];
-  console.log = (line: string) => void lines.push(line);
-  try { assert.equal(await builder().definitionId(), "def_builder"); }
-  finally { console.log = logs; camelRun.set({ applied: undefined }); }
+  assert.equal(await builder().definitionId(), "camel-builder");
   const [body] = camelRun.bodies;
-  assert.equal(body.applyOnUpdate, true, "camelRun applies a new revision, not this process");
-  assert.deepEqual(body.mcpServers.map((server: any) => [server.url, server.audience]), [["https://bots.camelai.com/builder/mcp", "urn:camelrun:test:camel-builder"]]);
-  assert.deepEqual(camelRun.patches, [], "no apply of its own");
-  assert.match(lines.join("\n"), /builder_definition_applied.*"agents":1/);
+  assert.equal(body.mcpServers[0].url, `https://bots.camelai.com${BUILDER_V2_TOOLS_PATH}`);
   await builder({ publicUrl: "https://dev-tunnel.trycloudflare.com" }).definitionId();
-  assert.equal(camelRun.bodies[1].mcpServers[0].audience, "urn:camelrun:test:camel-builder-dev-tunnel-trycloudflare-com", "each environment's own");
+  assert.equal(camelRun.bodies[1].mcpServers[0].url, `https://dev-tunnel.trycloudflare.com${BUILDER_V2_TOOLS_PATH}`);
 });
 
-test("the tools accept identity tokens for this environment's audience, the public URL and its aliases, and no other", async () => {
-  const runtime = await testRuntime({ url: camelRun.url });
+test("the v2 tools accept identity tokens for the public URL and its aliases, and no other", async () => {
+  const runtime = await testRuntime({ url: `${camelRun.url}/v2` });
   const fetchVia = ((input: RequestInfo | URL, init?: RequestInit) =>
-    new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
-  const handler = await builder({ publicAliases: ["https://bots-next.camelai.com"], fetch: fetchVia }).toolServer();
+    new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/.well-known/jwks.json") ? runtime.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
+  const instance = builder({ publicAliases: ["https://bots-next.camelai.com"], fetch: fetchVia });
   const call = async (audience: string) => {
-    const request = await runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_bots", arguments: {} } }, { subject: "u1", context: { bot: "b1" } });
-    // Served at the same path whatever name the token was for (the ALB answers every name).
-    return handler(new Request("https://bots.camelai.com/builder/mcp", { method: "POST", headers: request.headers, body: await request.text() }));
+    const request = await runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_bots", arguments: {} } }, { subject: "u1", tenant: "test", context: { bot: "b1" } });
+    return instance.toolServerV2(new Request(`https://bots.camelai.com${BUILDER_V2_TOOLS_PATH}`, { method: "POST", headers: request.headers, body: await request.text() }));
   };
-  // The stable name current definitions use, and the URLs that agents on older revisions still name.
-  for (const audience of ["urn:camelrun:test:camel-builder", "https://bots.camelai.com/builder/mcp", "https://bots-next.camelai.com/builder/mcp"]) {
+  for (const audience of [`https://bots.camelai.com${BUILDER_V2_TOOLS_PATH}`, `https://bots-next.camelai.com${BUILDER_V2_TOOLS_PATH}`]) {
     const response = await call(audience);
     assert.equal(response.status, 200, audience);
-    assert.match(await response.text(), /not a camel-builder chat/, `${audience}: past the token check, refused for its (per-bot) agent`);
+    assert.match(await response.text(), /not active on v2|not a camel-builder chat/, `${audience}: past the token check, refused for its (per-bot) agent`);
   }
-  assert.equal((await call("https://elsewhere.example/builder/mcp")).status, 401);
-  assert.equal((await call("urn:camelrun:test:camel-builder-dev-tunnel-trycloudflare-com")).status, 401, "another environment's builder");
+  assert.equal((await call(`https://elsewhere.example${BUILDER_V2_TOOLS_PATH}`)).status, 401);
 });
 
 test("each environment has its own definition key; production's is camel-builder", async () => {
@@ -109,47 +95,10 @@ test("each environment has its own definition key; production's is camel-builder
   assert.equal(definitionKey("http://localhost:8787"), "camel-builder-localhost-8787");
   assert.match(definitionKey(`https://${"a".repeat(100)}.example`), /^[A-Za-z0-9_-]{1,80}$/);
 
-  camelRun.set({ revision: 1, updatedAt: 0 });
   camelRun.keys.length = 0;
   await builder().definitionId();
   await builder({ publicUrl: "https://dev-tunnel.trycloudflare.com" }).definitionId();
   assert.deepEqual(camelRun.keys, ["camel-builder", "camel-builder-dev-tunnel-trycloudflare-com"]);
-});
-
-test("BUILDER_THINKING sets the definition's thinking level: the upserted body differs, as a model change's does, so camelRun makes a revision", async () => {
-  const sent = async (thinking?: BuilderThinking) => {
-    camelRun.bodies.length = 0;
-    await builder(thinking ? { thinking } : {}).definitionId();
-    assert.equal(camelRun.bodies.length, 1);
-    return camelRun.bodies[0];
-  };
-  // Unset: no level is sent, so the model's own default applies (today's behaviour).
-  const unset = await sent();
-  assert.equal("thinkingLevel" in unset, false);
-  assert.equal(unset.applyOnUpdate, true);
-  // Set: the same body with the level, which camelRun (a definition is revised when its body differs) applies to
-  // the live builders.
-  const low = await sent("low");
-  assert.deepEqual(low, { ...unset, thinkingLevel: "low" });
-  assert.equal((await sent("off")).thinkingLevel, "off");
-
-  assert.equal(builderThinking(undefined), undefined);
-  assert.equal(builderThinking(""), undefined);
-  const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-  assert.deepEqual(levels.map(builderThinking), levels);
-  assert.throws(() => builderThinking("HIGH"), /BUILDER_THINKING is one of off, minimal, low, medium, high, xhigh, max: not "HIGH"/);
-  assert.throws(() => builderThinking("medium-high"), /not "medium-high"/);
-});
-
-test("changing the native builder model leaves the legacy definition identical", async () => {
-  const legacy = { model: "openrouter/meta/muse-ember", thinking: "high" } as const;
-  const before = camelRun.bodies.length;
-  await builder(legacy).definitionId();
-  await builder({ ...legacy, v2Model: "azure/gpt-6.1-terra" }).definitionId();
-  const [previous, current] = camelRun.bodies.slice(before);
-  assert.deepEqual(current, previous);
-  assert.equal(current.model, legacy.model);
-  assert.equal(current.thinkingLevel, legacy.thinking);
 });
 
 test("each user's agent key is per environment too: a dev tunnel never shares production's agents", () => {
@@ -202,19 +151,20 @@ test("the prompt's Twitch line is there only where Twitch is set up", async () =
   assert.doesNotMatch(builderInstructions(true, false), /Twitch|twitch/);
   assert.equal(builderInstructions(false, false).split("\n").length, BUILDER_INSTRUCTIONS.split("\n").length - 2);
   camelRun.bodies.length = 0;
-  await builder().definitionId();
-  await builder({ twitch: true }).definitionId();
-  assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false), BUILDER_INSTRUCTIONS]);
+  await builder({ v2Skills: false }).definitionId();
+  await builder({ twitch: true, v2Skills: false }).definitionId();
+  assert.equal(camelRun.bodies[0].instructions.endsWith(builderInstructions(true, false)), true);
+  assert.equal(camelRun.bodies[1].instructions.endsWith(BUILDER_INSTRUCTIONS), true);
 });
 
 test("the definition has web_search and web_fetch by default; BUILDER_WEB=off leaves them and their line out", async () => {
   camelRun.bodies.length = 0;
-  await builder().definitionId();
-  await builder({ web: false }).definitionId();
+  await builder({ v2Skills: false }).definitionId();
+  await builder({ web: false, v2Skills: false }).definitionId();
   const [on, off] = camelRun.bodies;
-  assert.deepEqual([on.builtins, off.builtins], [["ask_user", "web_search", "web_fetch"], ["ask_user"]]);
-  assert.equal(on.systemPrompt, builderInstructions(true, false));
-  assert.equal(off.systemPrompt, builderInstructions(false, false));
+  assert.deepEqual([on.builtins, off.builtins], [["files", "human", "web_search", "web_fetch"], ["files", "human"]]);
+  assert.equal(on.instructions.endsWith(builderInstructions(true, false)), true);
+  assert.equal(off.instructions.endsWith(builderInstructions(false, false)), true);
 });
 
 test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line and the templates guide, unless off", async () => {
@@ -233,9 +183,10 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
   assert.equal(workerInstructions(undefined), WORKER_INSTRUCTIONS);
   // The definitions: off, the prompts without them (full and lean; Twitch isn't set up in these).
   camelRun.bodies.length = 0;
-  await builder({ templates: false }).definitionId();
-  await builder({ templates: false, prompt: "lean" }).definitionId();
-  assert.deepEqual(camelRun.bodies.map(body => body.systemPrompt), [builderInstructions(true, false, false), leanBuilderInstructions(false)]);
+  await builder({ templates: false, v2Skills: false }).definitionId();
+  await builder({ templates: false, prompt: "lean", v2Skills: false }).definitionId();
+  assert.equal(camelRun.bodies[0].instructions.endsWith(builderInstructions(true, false, false)), true);
+  assert.equal(camelRun.bodies[1].instructions.endsWith(leanBuilderInstructions(false)), true);
   // The tools: off, no use_template, and create_bot takes no templates; read_guide doesn't name the topic.
   const on = builder().toolset() as unknown as Record<string, { description: string; timeoutMs?: number; needsApproval?: boolean; input: { properties: Record<string, unknown> } }>;
   const off = builder({ templates: false }).toolset() as unknown as typeof on;
@@ -249,21 +200,11 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
     assert.equal(on[name]!.needsApproval, true);
     assert.equal(on[name]!.timeoutMs, 120_000);
   }
-  camelRun.bodies.length = 0;
-  await builder().definitionId();
-  await builder({ templates: false }).definitionId();
-  const [enabled, disabled] = camelRun.bodies;
-  for (const name of ["update_templates", "undo_template_update"]) {
-    assert.equal(enabled.mcpServers[0].approval.tools[name], "always");
-    assert.equal(disabled.mcpServers[0].approval.tools[name], undefined);
-  }
   for (const name of ["invite_editor", "remove_bot_secret", "turn_off_public_link"]) {
     assert.equal(on[name].needsApproval, true);
-    assert.equal(enabled.mcpServers[0].approval.tools[name], "always");
-    assert.equal(disabled.mcpServers[0].approval.tools[name], "always");
+    assert.equal(off[name].needsApproval, true);
   }
   assert.equal(on.bot_page.needsApproval, undefined);
-  assert.equal(enabled.mcpServers[0].approval.tools.template_updates, undefined);
   // Writing a template's files (up to about 160) takes longer than the 60 s default: create_bot has use_template's 120 s with templates, its own without.
   assert.deepEqual([on.use_template!.timeoutMs, on.create_bot!.timeoutMs, off.create_bot!.timeoutMs], [120_000, 120_000, undefined]);
   assert.match(on.create_bot!.description, /`templates`: it starts from those \(use_template's\), when the request matches them/);

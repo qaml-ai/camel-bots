@@ -56,10 +56,10 @@ export interface FakeInput {
 }
 export interface FakePrompt {
   text: string; requestId: string; endUser?: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string;
-  files?: Array<{ url?: string; data?: string; name?: string; contentType?: string }>;
+  files?: Array<{ path?: string; commit?: string; url?: string; data?: string; name?: string; contentType?: string }>;
 }
 /** A request's record, as GET /v1/agents/:id/requests/:id answers it. */
-export interface FakeRequest { id: string; state: "running" | "completed"; startedAt?: number; prompt?: string; method?: string; suspension?: string; status?: "completed" | "input_required" | "failed"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
+export interface FakeRequest { id: string; state: "running" | "completed"; startedAt?: number; prompt?: string; text?: string; method?: string; suspension?: string; status?: "completed" | "input_required" | "failed" | "cancelled"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
 export interface FakeAgent {
   id: string; key: string;
   /** What its latest upsert asked for (POST /v1/agents). */
@@ -200,9 +200,28 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     id, provider: id.split("/")[0], modelId: id.split("/").slice(1).join("/"), name: id, api: "openai-responses", reasoning: true, input: ["text"],
     contextWindow: 272_000, maxTokens: 128_000, toolCallStreaming: true, available, ...(cost ? { cost: { ...cost, cacheRead: 0, cacheWrite: 0 } } : {}),
   });
-  /** The images asked for on their own (POST /v1/images): each request's body. */
+  /** The images asked for on their own (POST /v1/images or POST /v2/images): each request's body. */
   const images: any[] = [];
-  /** Decisions asked (POST /v1/decisions): each request's body. */
+  const generatedImages = new Map<string, { content: Buffer; contentType: string }>();
+  /** In-memory CamelFS repos for `/v2/repos/*` routes. */
+  interface FakeRepo {
+    repoId: string;
+    name: string;
+    lineage: string;
+    defaultRef: string;
+    commits: Map<string, Map<string, { content: string; binary: boolean; base64: string | null }>>;
+    refs: Map<string, string>;
+    head: string;
+    seq: number;
+  }
+  const repos = new Map<string, FakeRepo>();
+  let repoCounter = 0;
+  const repoHashOf = (s: string) => createHash("sha256").update(s).digest("hex");
+  const repoTreeHash = (files: Map<string, { content: string }>) =>
+    repoHashOf([...files.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v.content}`).join("\0"));
+  const repoCommitHash = (repoId: string, seq: number, files: Map<string, { content: string }>) =>
+    repoHashOf(`${repoId}:${seq}:${repoTreeHash(files)}`);
+  /** Decisions asked (POST /v1/decisions or POST /v2/decisions): each request's body. */
   const decisions: any[] = [];
   const settings: {
     runCostUsd: number; runReply?: (body: any) => Record<string, unknown> | undefined; models: Array<Record<string, any>>;
@@ -373,7 +392,77 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     function check() { if (done()) finish(); }
     waiters.add(check);
   });
-  const publish = (agent: FakeAgent, data: Record<string, unknown>) => { agent.events.push({ id: nextEvent++, data }); wake(); };
+  const v2InputView = (i: FakeInput) => {
+    const questions = Array.isArray(i.detail?.questions) ? i.detail.questions as Array<{ question: string; options?: Array<{ label: string }> }> : undefined;
+    return {
+      id: i.id,
+      toolCallId: i.toolCallId,
+      kind: i.kind === "form" || i.kind === "url" ? "question" : i.kind,
+      prompt: {
+        tool: i.detail?.tool,
+        args: i.detail?.arguments,
+        message: i.message,
+        question: questions?.[0]?.question ?? i.message,
+        ...(questions ? { questions, options: questions[0]?.options?.map(o => o.label) } : {}),
+        ...(i.detail?.requestedSchema ? { elicitation: { mode: "form", requestedSchema: i.detail.requestedSchema } } : {}),
+        ...(i.detail?.url ? { elicitation: { mode: "url", url: i.detail.url } } : {}),
+      },
+      status: i.state === "declined" ? "denied" : i.state,
+      expiresAt: i.expiresAt,
+    };
+  };
+  const v2EventOf = (ev: { id: number; data: Record<string, unknown> }) => {
+    const d = ev.data as any;
+    const now = Date.now();
+    if (d?.type === "event") {
+      const inner = d.event;
+      const runId = d.requestId ?? null;
+      if (inner?.type === "message_update" && inner.assistantMessageEvent?.type === "text_delta") {
+        return { seq: ev.id, runId, type: "text_delta", data: { delta: inner.assistantMessageEvent.delta }, createdAt: now };
+      }
+      if (inner?.type === "tool_execution_start") {
+        return { seq: ev.id, runId, type: "tool_call_start", data: { callId: inner.toolCallId, name: inner.toolName, args: inner.args }, createdAt: now };
+      }
+      if (inner?.type === "tool_execution_end") {
+        return { seq: ev.id, runId, type: "tool_call_end", data: { callId: inner.toolCallId, name: inner.toolName, ok: !inner.isError, ...(inner.result !== undefined ? { result: inner.result } : {}) }, createdAt: now };
+      }
+      if (inner?.type === "input_required" && inner.input) {
+        return { seq: ev.id, runId, type: "input_required", data: { input: v2InputView(inner.input) }, createdAt: now };
+      }
+      if (inner?.type === "input_resolved") {
+        return { seq: ev.id, runId, type: "input_resolved", data: { id: inner.id, status: inner.state === "declined" ? "denied" : inner.state }, createdAt: now };
+      }
+      if (inner?.type === "file_presented") {
+        return { seq: ev.id, runId, type: "file_presented", data: { file: inner.file, url: inner.url }, createdAt: now };
+      }
+      return null;
+    }
+    if (d?.type === "response") {
+      const runId = d.id ?? null;
+      if (d.status === "input_required") return null;
+      const resObj = d.outcome?.result as Record<string, any> | undefined;
+      const errMsg = d.outcome?.error ?? resObj?.error;
+      const stopped = resObj?.stopped;
+      if (d.status === "failed" || errMsg || stopped === "turn_limit" || stopped === "spend_limit") {
+        const code = resObj?.code ?? (stopped === "spend_limit" ? "spend_limit" : stopped === "turn_limit" ? "turn_limit" : "run_error");
+        return {
+          seq: ev.id, runId, type: "run_failed",
+          data: { error: typeof errMsg === "object" ? errMsg : { code, message: String(errMsg ?? code) } },
+          createdAt: now,
+        };
+      }
+      return { seq: ev.id, runId, type: "run_completed", data: { usage: { costUsd: 0 } }, createdAt: now };
+    }
+    return { seq: ev.id, runId: d?.requestId ?? d?.id ?? null, type: String(d?.type ?? "event"), data: d, createdAt: now };
+  };
+  const sseWatchers = new Map<string, Set<(ev: { id: number; data: Record<string, unknown> }) => void>>();
+  const publish = (agent: FakeAgent, data: Record<string, unknown>) => {
+    const ev = { id: nextEvent++, data };
+    agent.events.push(ev);
+    const watchers = sseWatchers.get(agent.id);
+    if (watchers) for (const fn of [...watchers]) fn(ev);
+    wake();
+  };
   /** camelRun's id for the run that resumes a suspended request (client-sessions.ts resumeId). */
   const resumeOf = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
   /** Settle an input, announce it, and once none of its request's is pending, resume the request (unless closed unanswered). */
@@ -381,8 +470,14 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     publish(agent, { type: "event", requestId: input.requestId, event: { type: "input_resolved", id: input.id, state: input.state, by: input.answer?.by } });
     const siblings = agent.inputs.filter(entry => entry.requestId === input.requestId);
     if (siblings.some(entry => entry.state === "pending") || input.state === "superseded") return;
-    const id = resumeOf(input.requestId);
-    if (!agent.requests.has(id)) agent.requests.set(id, { id, state: "running" });
+    // v2: answering an input resumes the SAME run in place (transitioning it back to running).
+    const existing = agent.requests.get(input.requestId);
+    if (existing) {
+      existing.state = "running";
+      delete existing.status;
+      delete existing.outcome;
+    }
+    publish(agent, { type: "snapshot", requestId: input.requestId, turn: { streaming: true } });
   };
   const definitionView = (definition: FakeDefinition) => ({ ...definition.fields, id: definition.id, revision: definition.revision, createdAt: definition.createdAt, updatedAt: definition.updatedAt });
 
@@ -418,16 +513,23 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     }
     return mounts;
   };
-  /** Whether the agent has someone to ask: its definition (or, without one, the agent) sets humanInput or ask_user. */
+  /** Whether the agent has someone to ask: its definition (or, without one, the agent) sets humanInput, ask_user, or v2 human builtin. */
   const asks = (agent: FakeAgent) => {
-    const sources = agent.body?.definition ? [...definitions.values()].find(entry => entry.id === agent.body.definition)?.fields : agent.body;
-    return !!(sources?.humanInput || sources?.builtins?.includes("ask_user"));
+    const sources = agent.body?.definition
+      ? [...definitions.values()].find(entry => entry.id === agent.body.definition || entry.key === agent.body.definition)?.fields
+      : agent.body;
+    return !!(sources?.humanInput || sources?.builtins?.includes("ask_user") || sources?.builtins?.includes("human"));
   };
   /** The agent's pending inputs close when a new message comes, as camelRun's do (state superseded). */
   const supersede = (agent: FakeAgent) => {
     for (const input of agent.inputs) {
       if (input.state !== "pending") continue;
       Object.assign(input, { state: "superseded", answer: { action: "cancel", by: { system: "superseded" }, at: Date.now() } });
+      const rec = agent.requests.get(input.requestId);
+      if (rec && rec.status === "input_required") {
+        rec.state = "completed";
+        rec.status = "cancelled";
+      }
       settle(agent, input);
     }
   };
@@ -580,9 +682,9 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       const provider = query.get("provider");
       return [200, settings.models.filter(entry => (query.get("available") !== "true" || entry.available) && (!provider || entry.provider === provider))];
     }
-    // An image made on its own (POST /v1/images): a JPEG or PNG of `imageBytes` bytes, at `imageCostUsd`, unless
+    // An image made on its own (POST /v1/images or POST /v2/images): a JPEG or PNG of `imageBytes` bytes, at `imageCostUsd`, unless
     // `imageReply` says otherwise (a status and body: a refusal).
-    if (path === "/v1/images" && method === "POST") {
+    if ((path === "/v1/images" || path === "/v2/images") && method === "POST") {
       images.push(body);
       const refused = settings.imageReply?.(body);
       if (refused) return refused;
@@ -590,9 +692,21 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       if (left !== null && left <= 0) return creditRefusal(body.subject, body.bucket ?? "default");
       if (left !== null) charge(body.subject, body.bucket ?? "default", Math.round(settings.imageCostUsd * 1e6), "image");
       const jpeg = body.format === "jpeg";
+      const contentType = jpeg ? "image/jpeg" : "image/png";
       const data = Buffer.concat([Buffer.from(jpeg ? [0xff, 0xd8, 0xff, 0xe0] : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(settings.imageBytes)]);
       const [width, height] = String(body.size ?? "1024x1024").split("x").map(Number);
-      return [200, { images: [{ contentType: jpeg ? "image/jpeg" : "image/png", width, height, data: data.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: settings.imageCostUsd }];
+      const id = `img_${randomBytes(6).toString("hex")}`;
+      generatedImages.set(id, { content: data, contentType });
+      return [200, { id, contentType, images: [{ contentType, width, height, data: data.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: settings.imageCostUsd }];
+    }
+    const v2ImgGet = /^\/v2\/images\/([^/]+)$/.exec(path);
+    if (v2ImgGet && method === "GET") {
+      const found = generatedImages.get(decodeURIComponent(v2ImgGet[1]!));
+      if (!found) return refuse(404, "not_found", "Unknown image");
+      return { content: found.content, version: 1, contentType: found.contentType };
+    }
+    if (path === "/v2/transcriptions" && method === "POST") {
+      return [200, { text: "transcribed audio", language: "en", durationSeconds: 2, costUsd: 0.0002 }];
     }
     // Decisions (POST /v1/decisions and POST /v2/decisions): its strict body, one state or a batch of 1 to
     // 100; each noul is yes (0.97) when its state says "spam", each choice its first option, each score 0; at
@@ -627,25 +741,29 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       return [200, batch ? { ...facts, results: items.map(item => ({ answers: answer(item), usage: { inputTokens: 444, outputTokens: 0 }, costUsd: settings.decisionCostUsd })) } : { ...facts, answers: answer(items[0]) }];
     }
     // A stateless run (ctx.ai / profiler / ideas): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
-    if ((path === "/v1/runs" || path === "/v2/runs") && method === "POST") {
+    if ((path === "/v1/runs" || path === "/v2/runs" || path === "/v2/runs/text") && method === "POST") {
       if (path === "/v1/runs") checkDataPolicy(body, "run");
-      runs.push(body);
-      const bucket = body.bucket ?? "default";
-      const left = creditLeft(body.subject, bucket);
+      const normalized = path === "/v2/runs/text"
+        ? { ...body, input: body.prompt ?? body.input, ...(body.outputSchema ? { output: body.outputSchema } : {}) }
+        : body;
+      runs.push(normalized);
+      const bucket = normalized.bucket ?? "default";
+      const left = creditLeft(normalized.subject, bucket);
       if (left !== null) {
-        if (left <= 0) return creditRefusal(body.subject, bucket);
-        const user = endUser(body.subject);
+        if (left <= 0) return creditRefusal(normalized.subject, bucket);
+        const user = endUser(normalized.subject);
         const cost = Math.round(settings.runCostUsd * 1e6);
         const held = Math.min(cost, left);
         user.held[bucket] = (user.held[bucket] ?? 0) + held;
         await new Promise(resolve => setTimeout(resolve, credits.runMs));
         user.held[bucket]! -= held;
-        charge(body.subject, bucket, held, "response");
+        charge(normalized.subject, bucket, held, "response");
         if (held < cost) {
           return [200, { id: `run_${runs.length}`, status: "failed", text: "", output: null, error: { code: "end_user_credit", message: `This end user is out of credit: the free allowance for "${bucket}" today is used up, and their balance is $0.00`, stopped: "spend_limit", limit: "end_user", reason: "balance" }, usage: { costUsd: held / 1e6 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }];
         }
       }
-      return [200, { id: `run_${runs.length}`, status: "completed", text: `answered: ${body.input}`, output: null, error: null, usage: { costUsd: settings.runCostUsd }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null, ...settings.runReply?.(body) }];
+      const defaultOutput = body?.outputSchema ? { ok: true } : null;
+      return [200, { id: `run_${runs.length}`, status: "completed", text: `answered: ${normalized.input}`, output: defaultOutput, error: null, usage: { costUsd: settings.runCostUsd }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null, ...settings.runReply?.(normalized) }];
     }
 
     // Definitions: an upsert by key makes one, or a new revision when what it is given differs.
@@ -844,8 +962,9 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         return [200, { deleted: true }];
       }
       if (rest === "inputs" && method === "GET") {
-        const state = query.get("state");
-        return [200, agent.inputs.filter(input => !state || input.state === state).reverse()];
+        const stateFilter = query.get("state");
+        const filtered = agent.inputs.filter(input => !stateFilter || input.state === stateFilter).reverse();
+        return [200, filtered];
       }
       const answered = rest && /^inputs\/([^/]+)$/.exec(rest);
       if (answered && method === "POST") {
@@ -868,6 +987,161 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         settle(agent, input);
         return [202, { input, request: agent.requests.get(resumeOf(input.requestId)) ?? null }];
       }
+    }
+
+    // CamelFS repositories v2 (/v2/repos, /v2/repos/:repoId/*)
+    if (path === "/v2/repos" && method === "POST") {
+      const repoId = `repo_${++repoCounter}`;
+      const initFiles = new Map<string, { content: string; binary: boolean; base64: string | null }>();
+      const head = repoCommitHash(repoId, 0, initFiles);
+      const commits = new Map([[head, initFiles]]);
+      const refs = new Map([["refs/heads/main", head]]);
+      const repo: FakeRepo = { repoId, name: body?.name || repoId, lineage: `lin_${repoCounter}`, defaultRef: "refs/heads/main", commits, refs, head, seq: 0 };
+      repos.set(repoId, repo);
+      return [201, { repoId, name: repo.name, lineage: repo.lineage, defaultRef: repo.defaultRef, commit: head, tree: repoTreeHash(initFiles), createdAt: Date.now() }];
+    }
+    const v2RepoMatch = /^\/v2\/repos\/([^/]+)(?:\/(.+))?$/.exec(path);
+    if (v2RepoMatch) {
+      const repoId = decodeURIComponent(v2RepoMatch[1]!);
+      const sub = v2RepoMatch[2] ?? "";
+      const repo = repos.get(repoId);
+      if (!repo) return refuse(404, "not_found", `Repository '${repoId}' not found`);
+      const resolveAt = (at?: string | null) => {
+        const target = !at || at === repo.defaultRef || at === "main"
+          ? (repo.refs.get(repo.defaultRef) ?? repo.head)
+          : (repo.refs.get(at) ?? at);
+        const tree = repo.commits.get(target);
+        if (!tree) return null;
+        return { commit: target, tree };
+      };
+      if (method === "GET" && sub === "") {
+        const head = repo.refs.get(repo.defaultRef) ?? repo.head;
+        return [200, {
+          repoId: repo.repoId, name: repo.name, lineage: repo.lineage, defaultRef: repo.defaultRef, commit: head,
+          tree: repoTreeHash(repo.commits.get(head)!),
+          refs: [...repo.refs.entries()].map(([name, commit]) => ({
+            name, commit, tree: repoTreeHash(repo.commits.get(commit)!), updatedAt: Date.now(),
+          })),
+        }];
+      }
+      if (method === "DELETE" && sub === "") { repos.delete(repoId); return [200, { deleted: true }]; }
+      if (method === "POST" && sub === "fork") {
+        const resolved = resolveAt(body?.atCommit ?? body?.sourceRef);
+        if (!resolved) return refuse(404, "not_found", "Unknown fork target");
+        const forkId = `repo_${++repoCounter}`;
+        const forkedCommits = new Map<string, Map<string, { content: string; binary: boolean; base64: string | null }>>();
+        for (const [k, v] of repo.commits) forkedCommits.set(k, new Map(v));
+        const forkRefs = new Map([[repo.defaultRef, resolved.commit]]);
+        const forked: FakeRepo = { repoId: forkId, name: body?.name || forkId, lineage: repo.lineage, defaultRef: repo.defaultRef, commits: forkedCommits, refs: forkRefs, head: resolved.commit, seq: repo.seq };
+        repos.set(forkId, forked);
+        return [201, { repoId: forkId, name: forked.name, lineage: forked.lineage, defaultRef: forked.defaultRef, commit: resolved.commit, tree: repoTreeHash(resolved.tree), createdAt: Date.now() }];
+      }
+      if (method === "POST" && sub === "refs") {
+        const refName = String(body?.ref ?? "");
+        const current = repo.refs.get(refName);
+        if (body?.expectedCommit && current !== body.expectedCommit) return refuse(409, "cas_conflict", "Ref CAS conflict");
+        if (body?.delete) { repo.refs.delete(refName); return [200, { ref: refName, deleted: true }]; }
+        const commit = String(body?.commit ?? "");
+        const tree = repo.commits.get(commit);
+        if (!tree) return refuse(404, "not_found", "Unknown commit");
+        repo.refs.set(refName, commit);
+        if (refName === repo.defaultRef) repo.head = commit;
+        return [200, { ref: refName, commit, tree: repoTreeHash(tree) }];
+      }
+      const entrySize = (entry: { content: string; binary: boolean; base64: string | null }) =>
+        entry.binary && entry.base64 ? Buffer.from(entry.base64, "base64").byteLength : Buffer.byteLength(entry.content);
+      if (method === "GET" && sub === "read-all") {
+        const resolved = resolveAt(query.get("at"));
+        if (!resolved) return refuse(404, "not_found", "Unknown commit");
+        const files = [...resolved.tree.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([filePath, entry]) => ({
+          path: filePath, size: entrySize(entry), mode: 0o644, hash: repoHashOf(entry.content),
+          binary: entry.binary, content: entry.binary ? null : entry.content, base64: entry.base64,
+        }));
+        return [200, { commit: resolved.commit, files }];
+      }
+      if (method === "GET" && sub === "files") {
+        const filePath = (query.get("path") ?? "").replace(/^\/+/, "");
+        const resolved = resolveAt(query.get("at"));
+        const entry = resolved?.tree.get(filePath);
+        if (!resolved || !entry) return refuse(404, "not_found", "No such file");
+        const limit = query.get("limit") ? Number(query.get("limit")) : undefined;
+        const offset = query.get("offset") ? Number(query.get("offset")) : 0;
+        const sliced = limit !== undefined ? Buffer.from(entry.content).subarray(offset, offset + limit).toString("utf8") : entry.content;
+        return [200, { commit: resolved.commit, path: filePath, size: entrySize(entry), mode: 0o644, binary: entry.binary, content: entry.binary ? null : sliced, base64: entry.base64 }];
+      }
+      if (method === "GET" && sub === "ls") {
+        const resolved = resolveAt(query.get("at"));
+        if (!resolved) return refuse(404, "not_found", "Unknown commit");
+        const entries = [...resolved.tree.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([filePath, entry]) => ({
+          path: filePath, type: "file" as const, size: entrySize(entry), mode: 0o644, hash: repoHashOf(entry.content),
+        }));
+        return [200, { commit: resolved.commit, entries }];
+      }
+      if (method === "GET" && sub === "diff") {
+        const fromRes = resolveAt(query.get("from"));
+        const toRes = resolveAt(query.get("to"));
+        if (!fromRes || !toRes) return refuse(404, "not_found", "Unknown commit");
+        const prefix = query.get("path")?.replace(/^\/+/, "");
+        const statOnly = query.get("statOnly") === "1" || query.get("statOnly") === "true";
+        const allPaths = [...new Set([...fromRes.tree.keys(), ...toRes.tree.keys()])].sort().filter(p => !prefix || p === prefix || p.startsWith(`${prefix}/`));
+        const diffFiles: Array<Record<string, unknown>> = [];
+        let added = 0, modified = 0, deleted = 0;
+        for (const p of allPaths) {
+          const a = fromRes.tree.get(p), b = toRes.tree.get(p);
+          if (!a && b) { added++; diffFiles.push({ path: p, status: "added", binary: b.binary, additions: b.content.split("\n").length, deletions: 0, ...(statOnly ? {} : { patch: b.content }) }); }
+          else if (a && !b) { deleted++; diffFiles.push({ path: p, status: "deleted", binary: a.binary, additions: 0, deletions: a.content.split("\n").length, ...(statOnly ? {} : { patch: "" }) }); }
+          else if (a && b && a.content !== b.content) { modified++; diffFiles.push({ path: p, status: "modified", binary: b.binary, additions: 1, deletions: 1, ...(statOnly ? {} : { patch: b.content }) }); }
+        }
+        return [200, { from: fromRes.commit, to: toRes.commit, identical: diffFiles.length === 0, summary: { added, modified, deleted, totalFiles: diffFiles.length }, files: diffFiles, truncated: false }];
+      }
+      if (method === "POST" && sub === "write") {
+        const targetRef = !body?.ref || body.ref === "main" ? repo.defaultRef : String(body.ref);
+        const currentCommit = repo.refs.get(targetRef) ?? repo.head;
+        if (body?.expectedCommit && body.expectedCommit !== currentCommit) return refuse(409, "cas_conflict", "Commit conflict");
+        const next = new Map(repo.commits.get(currentCommit)!);
+        const changed: string[] = [];
+        for (const d of body?.deletes ?? []) { next.delete(String(d).replace(/^\/+/, "")); changed.push(String(d)); }
+        for (const p of body?.puts ?? []) {
+          const clean = String(p.path).replace(/^\/+/, "");
+          const rawBuf = p.base64 !== undefined ? Buffer.from(p.base64, "base64") : Buffer.from(String(p.content ?? ""), "utf8");
+          const utf8 = rawBuf.toString("utf8");
+          const binary = p.base64 !== undefined && !Buffer.from(utf8, "utf8").equals(rawBuf);
+          next.set(clean, { content: utf8, binary, base64: binary ? p.base64 : null });
+          changed.push(clean);
+          // Mirror workspace repo writes into the agent's fake workspace map so legacy workspace assertions see them.
+          for (const a of agents.values()) {
+            if ((a as any).repoId === repoId) {
+              const ws = workspaces.get(workspaceOf(a.id));
+              if (ws) ws.files.set(`/${clean}`, { content: rawBuf, version: ++ws.seq });
+            }
+          }
+        }
+        repo.seq++;
+        const nextCommit = repoCommitHash(repoId, repo.seq, next);
+        repo.commits.set(nextCommit, next);
+        repo.refs.set(targetRef, nextCommit);
+        if (targetRef === repo.defaultRef) repo.head = nextCommit;
+        return [200, { commit: nextCommit, tree: repoTreeHash(next), changed, totalBytes: 0 }];
+      }
+      if (method === "GET" && sub === "history") {
+        const commits = [...repo.commits.keys()].reverse().map(commit => ({ commit }));
+        return [200, { ref: repo.defaultRef, commits }];
+      }
+      if (method === "POST" && sub === "restore") {
+        const targetRef = !body?.ref || body.ref === "main" ? repo.defaultRef : String(body.ref);
+        const currentCommit = repo.refs.get(targetRef) ?? repo.head;
+        if (body?.expectedCommit && body.expectedCommit !== currentCommit) return refuse(409, "cas_conflict", "Restore CAS conflict");
+        const resolvedTarget = resolveAt(body?.targetCommit);
+        if (!resolvedTarget) return refuse(404, "not_found", "Unknown targetCommit");
+        repo.seq++;
+        const nextTree = new Map(resolvedTarget.tree);
+        const nextCommit = repoCommitHash(repoId, repo.seq, nextTree);
+        repo.commits.set(nextCommit, nextTree);
+        repo.refs.set(targetRef, nextCommit);
+        if (targetRef === repo.defaultRef) repo.head = nextCommit;
+        return [200, { commit: nextCommit, tree: repoTreeHash(nextTree) }];
+      }
+      return refuse(404, "not_found", `fake camelRun has no ${method} ${path}`);
     }
 
     // Definitions v2 (GET /v2/definitions, GET/PUT/DELETE /v2/definitions/:slug)
@@ -895,7 +1169,10 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       if (method === "DELETE") { definitions.delete(def.key); return [200, { deleted: true }]; }
     }
 
-    // Agents v2 (GET/PUT/DELETE /v2/agents/:idOrKey and sub-routes)
+    // Agents v2 (GET /v2/agents, GET/PUT/DELETE /v2/agents/:idOrKey and sub-routes)
+    if (path === "/v2/agents" && method === "GET") {
+      return [200, { agents: [...agents.values()].map(agent => ({ id: agent.id, key: agent.key, name: agent.body?.name ?? null, running: !!agent.running, connected: !!agent.connected })) }];
+    }
     const v2AgentPath = /^\/v2\/agents\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (v2AgentPath) {
       const ref = decodeURIComponent(v2AgentPath[1]!);
@@ -930,16 +1207,54 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       }
       const agent = agents.get(ref) ?? agentById(ref);
       if (!agent) return refuse(404, "not_found", "Unknown agent");
+      const v2RunView = (record: FakeRequest) => {
+        const result = record.outcome?.result as Record<string, any> | undefined;
+        const errMsg = record.outcome?.error ?? result?.error;
+        const stopped = result?.stopped;
+        const status = record.state === "running" ? "running"
+          : record.status === "input_required" ? "input_required"
+            : result?.code === "aborted" ? "cancelled"
+              : record.status === "failed" || errMsg || stopped === "turn_limit" || stopped === "spend_limit" ? "failed" : "completed";
+        const pendingInputs = agent.inputs.filter(i => i.requestId === record.id && i.state === "pending").map(v2InputView);
+        const errCode = result?.code ?? (stopped === "spend_limit" ? (result?.limit === "end_user" ? "end_user_credit" : "spend_limit") : stopped === "turn_limit" ? "turn_limit" : "error");
+        return {
+          id: record.id, idempotencyKey: record.id, agentId: agent.id, startedAt: record.startedAt ?? Date.now(), status,
+          actor: (record as any).actor ?? null,
+          text: result?.reply ?? (record as any).text ?? "", output: result?.output ?? null, batchedInto: null, inputs: pendingInputs,
+          ...(Array.isArray(result?.presented) ? { presented: result.presented } : {}),
+          usage: result?.usage ?? { costUsd: 0 },
+          error: (errMsg || stopped === "turn_limit" || stopped === "spend_limit") ? { code: errCode, message: String(errMsg ?? errCode) } : null,
+          ...(record.suspension ? { suspension: record.suspension } : {}),
+          ...(record.method ? { method: record.method } : {}),
+        };
+      };
       if (rest === undefined && method === "GET") {
         const from = [...definitions.values()].find(entry => entry.id === agent.body?.definition || entry.key === agent.body?.definition);
+        const allRuns = [...agent.requests.values()].map(v2RunView);
+        const active = allRuns.findLast(r => r.status === "running" || r.status === "input_required") ?? null;
         return [200, {
           id: agent.id, key: agent.key,
+          repoId: (agent as any).repoId ?? null,
+          branch: "main",
+          activeRunId: active?.id ?? null,
+          lastRun: allRuns.at(-1) ?? null,
           ...(from ? { definition: { id: from.id, slug: from.key, revision: from.revision } } : {}),
           spendLimit: agent.spendLimit ?? null,
           spendLimitUsd: agent.spendLimit?.usd ?? 0,
           busy: !!agent.running, queuedRuns: 0,
           requests: [...agent.requests.values()].map(record => ({ method: "prompt", ...record })),
         }];
+      }
+      if (rest === "repo" && method === "PUT") {
+        let repoId = (agent as any).repoId as string | undefined;
+        if (!repoId || !repos.has(repoId)) {
+          repoId = `repo_${++repoCounter}`;
+          const initFiles = new Map<string, { content: string; binary: boolean; base64: string | null }>();
+          const head = repoCommitHash(repoId, 0, initFiles);
+          repos.set(repoId, { repoId, name: `${agent.key}-ws`, lineage: `lin_${repoCounter}`, defaultRef: "refs/heads/main", commits: new Map([[head, initFiles]]), refs: new Map([["refs/heads/main", head]]), head, seq: 0 });
+          (agent as any).repoId = repoId;
+        }
+        return [200, { repoId }];
       }
       if (rest === undefined && method === "DELETE") {
         agents.delete(agent.key);
@@ -958,56 +1273,82 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         if (body?.language !== undefined) agent.language = body.language ?? undefined;
         return [200, { id: agent.id }];
       }
-      if (rest === "abort" && method === "POST") {
+      if ((rest === "abort" || (rest && /^runs\/[^/]+\/cancel$/.test(rest))) && method === "POST") {
         agent.aborts = (agent.aborts ?? 0) + 1;
         agent.abortedChildren = body?.children === "keep" ? "keep" : "abort";
         agent.running = false;
-        return [200, { aborted: true }];
+        return [200, { aborted: true, cancelled: true }];
       }
       if (rest === "runs" && method === "POST") {
         const text = String(body?.prompt ?? body?.text ?? "");
         const requestId = String(body?.idempotencyKey ?? body?.requestId ?? `run_${randomBytes(6).toString("hex")}`);
         const known = agent.prompts.find(prompt => prompt.requestId === requestId);
-        if (known) return [200, { id: requestId, idempotencyKey: requestId, agentId: agent.id, status: "running", usage: { costUsd: 0 } }];
-        supersede(agent);
-        agent.prompts.push({ text, requestId, ...(body?.actor ? { actor: body.actor } : {}), ...(body?.whileRunning ? { whileRunning: body.whileRunning } : {}) });
-        agent.requests.set(requestId, { id: requestId, state: "running", prompt: text });
-        return [202, { id: requestId, idempotencyKey: requestId, agentId: agent.id, status: "running", usage: { costUsd: 0 } }];
+        if (known) return [200, { id: requestId, idempotencyKey: requestId, agentId: agent.id, actor: known.actor ?? null, status: "running", usage: { costUsd: 0 } }];
+        const bucket = body?.bucket ?? agent.bucket ?? agent.body?.bucket ?? "default";
+        const payer = typeof body?.endUser === "string" ? body.endUser : typeof body?.actor === "string" ? body.actor : agent.body?.subject;
+        if (typeof body?.endUser === "string" && unknownEndUsers.has(body.endUser)) refuse(404, "NOT_FOUND", "Unknown end user");
+        const left = creditLeft(payer, bucket);
+        if (left !== null && left <= 0) return creditRefusal(payer, bucket);
+        if (body?.supersedeInputs !== false) supersede(agent);
+        const promptOutput = body?.output ?? (body?.outputSchema ? { schema: body.outputSchema } : undefined);
+        agent.prompts.push({ text, requestId, ...(body?.actor ? { actor: body.actor } : {}), ...(body?.whileRunning ? { whileRunning: body.whileRunning } : {}), ...(promptOutput ? { output: promptOutput } : {}), ...(body?.spendLimitUsd !== undefined ? { spendLimit: { usd: body.spendLimitUsd } } : {}), ...(body?.images ? { files: body.images } : body?.files ? { files: body.files } : {}) });
+        agent.requests.set(requestId, { id: requestId, state: "running", prompt: text, startedAt: Date.now(), ...(body?.actor ? { actor: body.actor } : {}) } as FakeRequest);
+        return [202, { id: requestId, idempotencyKey: requestId, agentId: agent.id, actor: body?.actor ?? null, status: "running", startedAt: Date.now(), usage: { costUsd: 0 } }];
       }
       const v2RunPath = rest && /^runs\/([^/]+)$/.exec(rest);
       if (v2RunPath && method === "GET") {
         const id = decodeURIComponent(v2RunPath[1]!);
+        await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => agent.requests.get(id)?.state !== "running");
         const record = agent.requests.get(id);
         if (!record) return refuse(404, "run_not_found", "No such run");
-        const status = record.state === "running" ? "running" : record.status === "input_required" ? "waiting_for_input" : record.outcome?.error ? "failed" : "completed";
-        const result = record.outcome?.result as Record<string, any> | undefined;
-        return [200, {
-          id: record.id, idempotencyKey: record.id, agentId: agent.id, status,
-          ...(result?.reply !== undefined ? { text: result.reply } : {}),
-          ...(record.outcome?.error ? { error: { code: "error", message: record.outcome.error } } : {}),
-          ...(result?.usage ? { usage: result.usage } : {}),
-          ...(record.suspension ? { suspension: record.suspension } : {}),
-          ...(record.method ? { method: record.method } : {}),
-        }];
+        return [200, v2RunView(record)];
       }
-      if (rest === "history" && method === "GET") {
+      if ((rest === "history" || rest === "messages") && method === "GET") {
         const messages = agent.history ?? [];
         const limit = Number(query.get("limit") ?? 50);
-        if (query.has("after")) {
-          const from = Math.min(Number(query.get("after")), messages.length);
-          const to = Math.min(from + limit, messages.length);
-          const last = to > from ? to : messages.length;
-          return [200, { entries: messages.slice(from, to).map((message, index) => ({ index: from + index, message })), messages: messages.slice(from, to), next: from > 0 ? from : null, nextAfter: last, total: messages.length, ...(from > messages.length ? { truncated: true } : {}) }];
-        }
         const beforeRaw = query.get("before");
         const end = beforeRaw && beforeRaw !== "latest" ? Math.min(Number(beforeRaw), messages.length) : messages.length;
         const from = Math.max(0, end - limit);
-        return [200, { entries: messages.slice(from, end).map((message, index) => ({ index: from + index, message })), messages: messages.slice(from, end), next: from > 0 ? from : null, total: messages.length }];
+        const v2Msgs = messages.slice(from, end).map((message: any, offset) => ({
+          seq: from + offset,
+          runId: message.runId ?? null,
+          role: message.role === "toolResult" ? "tool" : message.role ?? "user",
+          createdAt: message.timestamp ?? Date.now(),
+          content: {
+            text: Array.isArray(message.content) ? message.content.map((p: any) => p.text ?? "").join("") : String(message.content ?? ""),
+            ...(message.toolName ? { toolName: message.toolName } : {}),
+            ...(message.isError !== undefined ? { isError: message.isError } : {}),
+            meta: { v1: message },
+          },
+        }));
+        if (!messages.length) {
+          let seq = 1;
+          for (const rec of agent.requests.values()) {
+            if (typeof rec.prompt === "string") {
+              v2Msgs.push({ seq: seq++, runId: rec.id, role: "user", createdAt: rec.startedAt ?? Date.now(), content: { text: rec.prompt, meta: { v1: { role: "user", content: rec.prompt } } } });
+            }
+          }
+        }
+        if (rest === "messages" || query.has("before")) {
+          return [200, { messages: v2Msgs, nextBefore: from > 0 ? from : null, next: from > 0 ? from : null, total: messages.length }];
+        }
+        if (query.has("after")) {
+          const aFrom = Math.min(Number(query.get("after")), messages.length);
+          const aTo = Math.min(aFrom + limit, messages.length);
+          const last = aTo > aFrom ? aTo : messages.length;
+          return [200, { entries: messages.slice(aFrom, aTo).map((message, index) => ({ index: aFrom + index, message })), messages: messages.slice(aFrom, aTo), next: aFrom > 0 ? aFrom : null, nextAfter: last, total: messages.length, ...(aFrom > messages.length ? { truncated: true } : {}) }];
+        }
+        return [200, { messages: v2Msgs, nextBefore: from > 0 ? from : null, entries: messages.slice(from, end).map((message, index) => ({ index: from + index, message })), next: from > 0 ? from : null, total: messages.length }];
       }
       if (rest === "events" && method === "GET") {
-        const after = Number(query.get("after") ?? req.headers["last-event-id"] ?? 0);
-        const list = agent.events.filter(event => event.id > after);
-        return [200, { events: list, nextAfter: list.at(-1)?.id ?? after }];
+        const afterParam = query.get("after");
+        if (afterParam === "latest") return [200, { events: [], nextAfter: agent.events.at(-1)?.id ?? 0 }];
+        const after = Number(afterParam ?? req.headers["last-event-id"] ?? 0);
+        const pending = () => agent.events.filter(event => event.id > after);
+        await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => pending().length > 0);
+        const list = pending();
+        const events = list.map(v2EventOf).filter((e): e is NonNullable<typeof e> => e !== null);
+        return [200, { events, nextAfter: list.at(-1)?.id ?? after }];
       }
       if (rest === "schedules" && method === "GET") return [200, { schedules: agent.schedules ?? [] }];
       if (rest === "schedules" && method === "POST") {
@@ -1030,21 +1371,69 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         return [200, { deleted: true }];
       }
       if (rest === "inputs" && method === "GET") {
-        const state = query.get("state");
-        return [200, agent.inputs.filter(input => !state || input.state === state).reverse()];
+        const stateFilter = query.get("state");
+        const filtered = agent.inputs.filter(input => !stateFilter || input.state === stateFilter).reverse();
+        const byRun = new Map<string, FakeInput[]>();
+        for (const input of filtered) {
+          const list = byRun.get(input.requestId) ?? [];
+          list.push(input);
+          byRun.set(input.requestId, list);
+        }
+        const runs = [...byRun.entries()].map(([reqId, list]) => ({
+          id: reqId,
+          idempotencyKey: reqId,
+          agentId: agent.id,
+          startedAt: list[0]!.createdAt,
+          status: "input_required",
+          text: "",
+          output: null,
+          batchedInto: null,
+          usage: { costUsd: 0 },
+          error: null,
+          inputs: list.map(v2InputView),
+        }));
+        return [200, { runs, inputs: filtered }];
       }
-      const v2Input = rest && /^inputs\/([^/]+)$/.exec(rest);
+      const v2Input = rest && /^inputs\/([^/]+)(?:\/respond)?$/.exec(rest);
       if (v2Input && method === "POST") {
         const input = agent.inputs.find(entry => entry.id === decodeURIComponent(v2Input[1]!));
         if (!input) return refuse(404, "not_found", "No such input");
-        const answer = answerOf(input, body);
+        const inputQuestions = Array.isArray(input.detail?.questions) ? input.detail.questions as Array<{ question?: string }> : undefined;
+        const firstQuestion = inputQuestions?.[0]?.question;
+        const normalizedBody = body && body.action === undefined && typeof body.approved === "boolean"
+          ? {
+            ...body,
+            action: body.approved ? "accept" : "decline",
+            ...(body.answer !== undefined ? {
+              content: input.kind === "question" && typeof body.answer === "string" && firstQuestion
+                ? { answers: { [firstQuestion]: body.answer } }
+                : body.answer,
+            } : {}),
+          }
+          : body;
+        const answer = answerOf(input, normalizedBody);
         const who = body.from?.id ?? body.actor;
         const audience = input.responders.audience ?? [];
         if (audience.length && who === undefined) refuse(400, "invalid_request", `This input is for ${audience.join(", ")}: answer with from or actor naming who answers`);
         if (audience.length && !audience.includes(who)) refuse(403, "forbidden", "This person may not answer this input");
+        const v2InputRun = () => ({
+          id: input.requestId,
+          idempotencyKey: input.requestId,
+          agentId: agent.id,
+          startedAt: input.createdAt,
+          status: "running",
+          text: "",
+          output: null,
+          batchedInto: null,
+          usage: { costUsd: 0 },
+          error: null,
+          inputs: [v2InputView(input)],
+          input,
+          request: agent.requests.get(resumeOf(input.requestId)) ?? null,
+        });
         if (input.state !== "pending") {
           const same = input.answer && !input.answer.by.system && input.answer.action === answer.action && canonical(input.answer.content ?? null) === canonical(answer.content ?? null);
-          if (same) return [200, { input, request: null }];
+          if (same) return [200, { ...v2InputRun(), request: null }];
           refuse(409, "conflict", `This input is already ${input.state}`);
         }
         Object.assign(input, {
@@ -1052,7 +1441,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
           answer: { ...answer, by: { via: "api", ...(body.from ? { from: body.from } : {}), ...(body.actor ? { actor: body.actor } : {}) }, at: Date.now() },
         });
         settle(agent, input);
-        return [202, { input, request: agent.requests.get(resumeOf(input.requestId)) ?? null }];
+        return [202, v2InputRun()];
       }
     }
 
@@ -1197,6 +1586,31 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       await entry!.released;
     }
     const send = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
+    // Live SSE streaming for v2 `GET /v2/agents/:id/events?follow=1`
+    const parsedSse = new URL(req.url!, "http://camelrun.test");
+    const sseMatch = req.method === "GET" && parsedSse.searchParams.get("follow") === "1"
+      ? /^\/v2\/agents\/([^/]+)\/events$/.exec(parsedSse.pathname)
+      : null;
+    if (sseMatch) {
+      if (req.headers.authorization !== `Bearer ${apiKey}`) return send(401, { error: "Invalid API key", code: "unauthorized" });
+      const agent = agentById(decodeURIComponent(sseMatch[1]!));
+      if (!agent) return send(404, { error: "Unknown agent", code: "not_found" });
+      const after = Number(parsedSse.searchParams.get("after") ?? req.headers["last-event-id"] ?? 0);
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      res.write(": connected\n\n");
+      const writeEv = (ev: { id: number; data: Record<string, unknown> }) => {
+        const v2Ev = v2EventOf(ev);
+        if (v2Ev && !res.writableEnded) res.write(`data: ${JSON.stringify(v2Ev)}\n\n`);
+      };
+      for (const ev of agent.events) if (ev.id > after) writeEv(ev);
+      let set = sseWatchers.get(agent.id);
+      if (!set) sseWatchers.set(agent.id, set = new Set());
+      set.add(writeEv);
+      const cleanup = () => { set!.delete(writeEv); };
+      req.on("close", cleanup);
+      res.on("close", cleanup);
+      return;
+    }
     try {
       const answer = await route(req, raw, body);
       const later = answerDelayOf(req.method!, req.url!.split("?")[0], body);
@@ -1228,10 +1642,15 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       throw error;
     }
   };
-  // Signs identity tokens for tool calls; its keys are served at /.well-known/ through `fetch`.
-  const signer = await testRuntime({ url });
-  const fetchVia = ((input: RequestInfo | URL, init?: RequestInit) =>
-    new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? signer.fetch(input as never, init) : (options.listen === false ? localFetch : fetch)(input, init)) as typeof fetch;
+  // Signs identity tokens for tool calls; its keys are served at /.well-known/ (and /v2/.well-known/) through `fetch`.
+  const signer = await testRuntime({ url: `${url}/v2` });
+  const fetchVia = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const u = new URL(input instanceof Request ? input.url : String(input));
+    if (u.pathname.endsWith("/.well-known/jwks.json") || u.pathname.startsWith("/.well-known/")) {
+      return signer.fetch(new URL("/v2/.well-known/jwks.json", url) as never, init);
+    }
+    return (options.listen === false ? localFetch : fetch)(input, init);
+  }) as typeof fetch;
   const headersOf = (headers: Headers) => Object.fromEntries([...headers]);
   /** A tool server whose every request and answer is recorded: what camelRun sends tools, and what it hands the model. */
   const recorded = (handler: (request: Request) => Promise<Response>) => async (request: Request) => {
@@ -1240,19 +1659,25 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     toolCalls.push({ request: sent, headers: { ...headersOf(request.headers), ...headersOf(response.headers) }, response: await response.clone().text() });
     return response;
   };
+  type SignerIdentity = Parameters<typeof signer.token>[0];
+  const withTenant = <T extends SignerIdentity | null | undefined>(identity: T): T =>
+    (identity && !("tenant" in identity) ? { tenant: TENANT, ...identity } : identity) as T;
   const runtime: typeof signer = {
     ...signer,
-    callTool: (handler, serverUrl, name, args, identity) => signer.callTool(recorded(handler), serverUrl, name, args, identity),
+    token: (identity, audience, opts) => signer.token(withTenant(identity), audience, opts),
+    callTool: (handler, serverUrl, name, args, identity) => signer.callTool(recorded(handler), serverUrl, name, args, withTenant(identity)),
     // A request made here is recorded as it is made; send it through `recorded` to record its answer too.
     request: async (serverUrl, message, identity) => {
-      const request = await signer.request(serverUrl, message, identity);
+      const request = await signer.request(serverUrl, message, withTenant(identity));
       toolCalls.push({ request: await request.clone().text(), headers: headersOf(request.headers), response: "" });
       return request;
     },
   };
 
   return {
-    url, apiKey, calls, unknownEndUsers, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
+    url, apiKey, calls, unknownEndUsers, toolCalls, definitions, agents, volumes, repos, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
+    v2Tenant: { tenantId: TENANT, apiKey, url: `${url}/v2` },
+    v2DraftsConfig: { apiKey, url: `${url}/v2`, fetch: fetchVia },
     /** Charge `micro` (raw cost) to a person's bucket, as a model call would (on the day of `at`, now by default): its allowance first, then their balance at the markup. */
     charge: (subject: string, bucket: string, micro: number, at?: number, call = "test", agent?: string) => charge(subject, bucket, micro, call, at, agent),
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
@@ -1268,6 +1693,41 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       volume.snapshots.set(snapshot, { name, seq: volume.seq, createdAt: Date.now(), files: new Map(Object.entries(files).map(([path, content]) => [`/${path}`, { content: Buffer.from(content), version: volume.seq }])) });
       return snapshot;
     },
+    /** Write a file (text or binary Buffer) directly into an in-memory CamelFS repo, advancing its head commit. */
+    writeRepoFile(repoId: string, filePath: string, content: string | Buffer) {
+      const repo = repos.get(repoId);
+      if (!repo) throw new Error(`fake camelRun has no repo ${repoId}`);
+      const clean = filePath.replace(/^\/+/, "");
+      const rawBuf = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+      const utf8 = rawBuf.toString("utf8");
+      const binary = Buffer.isBuffer(content) && !Buffer.from(utf8, "utf8").equals(rawBuf);
+      const next = new Map(repo.commits.get(repo.head)!);
+      next.set(clean, { content: utf8, binary, base64: binary ? rawBuf.toString("base64") : null });
+      repo.seq++;
+      const nextCommit = repoCommitHash(repoId, repo.seq, next);
+      repo.commits.set(nextCommit, next);
+      repo.refs.set(repo.defaultRef, nextCommit);
+      repo.head = nextCommit;
+      return nextCommit;
+    },
+    /** Create (if needed) an in-memory CamelFS repo and commit an exact tree of files, returning its commit sha. */
+    commitRepo(repoId: string, files: Record<string, string>) {
+      let repo = repos.get(repoId);
+      if (!repo) {
+        const initFiles = new Map<string, { content: string; binary: boolean; base64: string | null }>();
+        const head = repoCommitHash(repoId, 0, initFiles);
+        repo = { repoId, name: repoId, lineage: `lin_${++repoCounter}`, defaultRef: "refs/heads/main", commits: new Map([[head, initFiles]]), refs: new Map([["refs/heads/main", head]]), head, seq: 0 };
+        repos.set(repoId, repo);
+      }
+      const next = new Map<string, { content: string; binary: boolean; base64: string | null }>();
+      for (const [p, content] of Object.entries(files)) next.set(p.replace(/^\/+/, ""), { content, binary: false, base64: null });
+      repo.seq++;
+      const nextCommit = repoCommitHash(repoId, repo.seq, next);
+      repo.commits.set(nextCommit, next);
+      repo.refs.set(repo.defaultRef, nextCommit);
+      repo.head = nextCommit;
+      return nextCommit;
+    },
     /** The fetch camel-bots is given: camelRun's API here, its signing keys from `runtime`. */
     fetch: fetchVia,
     /** A tool server's handler, recording what goes through it as `runtime.callTool` does. */
@@ -1282,9 +1742,14 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       const id = workspaceOf(agentId);
       const volume = workspaces.get(id);
       if (!volume) throw new Error(`fake camelRun has no workspace for ${agentId}`);
+      const agent = agentById(agentId);
       return {
         id, volume,
-        put: (path: string, content: Buffer) => { volume.files.set(path, { content, version: ++volume.seq }); },
+        put: (path: string, content: Buffer) => {
+          volume.files.set(path, { content, version: ++volume.seq });
+          const repoId = (agent as any)?.repoId as string | undefined;
+          if (repoId && repos.has(repoId)) this.writeRepoFile(repoId, path, content);
+        },
         link: (path: string) => `${url}/signed/${id}${path.split("/").map(encodeURIComponent).join("/")}`,
       };
     },
@@ -1317,11 +1782,16 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     /** Stream text as one assistant message of a run: start, deltas, end. */
     async say(agentId: string, requestId: string, text: string, chunks = 3) {
       const agent = agentById(agentId)!;
+      const rec = agent.requests.get(requestId) as (FakeRequest & { text?: string }) | undefined;
       const emit = (event: Record<string, unknown>) => publish(agent, { type: "event", requestId, event });
       emit({ type: "message_start", message: { role: "assistant", content: [] } });
       const size = Math.max(1, Math.ceil(text.length / chunks));
+      let acc = "";
       for (let at = 0; at < text.length; at += size) {
-        emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: text.slice(at, at + size) } });
+        const piece = text.slice(at, at + size);
+        acc += piece;
+        if (rec) rec.text = acc;
+        emit({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: piece } });
         await new Promise(resolve => setTimeout(resolve, 5));
       }
       emit({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
@@ -1338,7 +1808,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       const agent = agentById(agentId)!;
       const record: FakeRequest = { id: requestId, state: "completed", status: "completed", outcome: { result }, ...extra };
       agent.requests.set(requestId, record);
-      publish(agent, { type: "response", id: requestId, outcome: record.outcome });
+      publish(agent, { type: "response", id: requestId, status: record.status, outcome: record.outcome });
     },
     /** A run that asks the person (its tool's approval, ask_user): its inputs made and announced, and the run ended on them. */
     suspend(agentId: string, requestId: string, inputs: Array<Pick<FakeInput, "kind" | "message" | "detail">>): FakeInput[] {

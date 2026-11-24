@@ -5,7 +5,6 @@ import { TemplateStartCardBody } from "./template-start-card";
 import type { StartAnswer, TemplateStartCard } from "@shared/template-starts";
 import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, RotateCw, Square, Users, Wrench, X } from "lucide-react";
-import { watchAgent, type Watcher } from "@camelai/run/watch";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { api, type Bot, type BuilderChat, type Me } from "@/api";
 import { openPaywall } from "@/lib/paywall";
@@ -185,37 +184,6 @@ function WorkRow({ row, bots }: { row: Extract<Row, { kind: "work" }>; bots: rea
 }
 
 /**
- * A live worker's own messages, from its own stream (the chat's token, whose `children` scope reads camel-builder's
- * workers): its steps show wherever it runs, not only when camelRun relays them on camel-builder's stream. Null until
- * there are any.
- */
-function useWorkerMessages(agentId: string | null, live: boolean): readonly unknown[] | null {
-  const [messages, setMessages] = useState<readonly unknown[] | null>(null);
-  useEffect(() => {
-    if (!agentId || !live) return;
-    let watcher: Watcher | null = null;
-    let closed = false;
-    api.workerToken().then(
-      (first) => {
-        if (closed) return;
-        watcher = watchAgent({
-          url: first.url, agentId, token: first.token, expiresAt: first.expiresAt,
-          getToken: () => api.workerToken(),
-          onChange: (state) => setMessages(state.partial ? [...state.messages, state.partial] : state.messages),
-        });
-      },
-      // No stream of its own (mock mode, or a token refused): its sub-agent events still show its steps.
-      () => {},
-    );
-    return () => {
-      closed = true;
-      watcher?.close();
-    };
-  }, [agentId, live]);
-  return messages;
-}
-
-/**
  * A bot handed to its worker (work_on_bot): one line, live while it works ("Updating 🎲 mochi… Trying /mochi roll",
  * with a Stop for that worker only), then how it ended; what it answered inside.
  */
@@ -242,8 +210,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
     status: state.status === "stopped" ? "aborted" : state.status === "failed" ? "failed" : "completed",
     ...(state.error ? { error: state.error } : {}),
   } } : null);
-  const watched = useWorkerMessages(row.manager ? null : row.agentId, !settled);
-  const line = workerLine(row.part, resolvedNotice, name, words, watched);
+  const line = workerLine(row.part, resolvedNotice, name, words);
   const live = line.state === "live";
   const stop = async () => {
     if (!briefId) return;

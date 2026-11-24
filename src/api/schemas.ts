@@ -524,18 +524,6 @@ export const PreviewServerEvent = z.object({
   kind: z.enum(["picker_opened", "picker_add_clicked"]).describe("The test channel's server picker opened, or its Add bot link was clicked"),
 }).meta({ id: "PreviewServerEvent" });
 export const SetPreviewServer = z.object({ guild: snowflake.nullable().describe("null: the made-up server") }).meta({ id: "SetPreviewServer" });
-export const VoiceTestRequest = z.object({
-  voice: z.union([z.string().max(32), VoiceCharacterSchema]).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),
-  pauseMs: z.number().int().min(200).max(5000).optional(), language: z.string().max(16).optional(), vocabulary: z.array(z.string().max(100)).max(50).optional(),
-}).meta({ id: "VoiceTestRequest" });
-export const VoiceTest = z.object({
-  session: z.string(), url: z.string().describe("The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live when it talks"),
-  expiresAt: z.union([z.number(), z.string()]).describe("When the token stops letting a socket in"), speaks: z.boolean().describe("Whether the bot talks (its manifest's speak): a realtime brain; else it only transcribes"),
-}).meta({ id: "VoiceTest" });
-export const VoiceTestHeard = z.object({
-  text: z.string().min(1).max(2000).describe("What the call heard, as camelRun's utterance gave it"),
-  as: z.enum(["alex", "sam"]).optional().describe("Who said it, when not the person"),
-}).meta({ id: "VoiceTestHeard" });
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({
   version: z.number().int(), label: z.string().nullable().describe("Its label (\"1.1\", \"2.0-beta\"), shown beside its number; null without one"),

@@ -49,9 +49,6 @@ locals {
     } : { BOT_JOURNEY_ENABLED = "false" },
     # Postgres through RDS Proxy (rds-proxy.tf): the host the node connects to instead of DATABASE_URL's.
     var.database_use_proxy ? { DATABASE_HOST = aws_db_proxy.main.endpoint } : {},
-    var.builder_v2_new ? { BUILDER_V2_NEW = "on" } : {},
-    var.bot_ai_v2_text ? { BOT_AI_V2_TEXT = "on" } : {},
-    var.bot_agents_v2 ? { BOT_AGENTS_V2 = "on" } : {},
   )
 }
 
@@ -235,13 +232,6 @@ resource "aws_ecs_task_definition" "app" {
       }
     }
   }])
-
-  lifecycle {
-    precondition {
-      condition     = !(var.builder_v2_new || var.bot_ai_v2_text || var.bot_agents_v2) || var.builder_v2_tenant_secret_arn != ""
-      error_message = "New v2 builders, native bot text AI, and native bot agents require builder_v2_tenant_secret_arn."
-    }
-  }
 }
 
 resource "aws_ecs_service" "app" {

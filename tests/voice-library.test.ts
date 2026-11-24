@@ -8,7 +8,7 @@ const voice: LibraryVoice = { provider: "elevenlabs", id: "cat_voice", name: "Ca
 test("voice search uses platform credentials and encodes the camelRun contract", async () => {
   const client = new CamelRun({ url: "https://runtime.example", apiKey: "platform-fixture", fetch: async (url, init) => {
     const target = new URL(String(url));
-    assert.equal(target.pathname, "/v1/voices/search");
+    assert.equal(target.pathname, "/v2/voices/search");
     assert.deepEqual(Object.fromEntries(target.searchParams), { provider: "elevenlabs", q: "cat & fun", category: "professional", limit: "10" });
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer platform-fixture");
     return Response.json({ voices: [voice] });

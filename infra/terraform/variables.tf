@@ -182,10 +182,8 @@ variable "app_env" {
     BUILDER_V2_MODEL      = "azure/gpt-6-luna"
     MANAGER_V2_MODEL      = "azure/gpt-6.1-terra"
     GPT_CREDIT_MULTIPLIER = "0.2"
-    BUILDER_MODEL         = "openrouter/meta/muse-ember"
     BUILDER_PROMPT        = "lean"
-    BUILDER_THINKING      = "high"
-    VOICE              = "on"
+    VOICE                 = "on"
     HEAL_MODE          = "on"
     TEMPLATE_STARTS    = "ab"
     REFERRALS          = "on"
@@ -195,19 +193,7 @@ variable "app_env" {
 }
 
 variable "builder_v2_new" {
-  description = "Create new builders on the configured v2 tenant. Existing builders use their stored placement."
-  type        = bool
-  default     = false
-}
-
-variable "bot_ai_v2_text" {
-  description = "Send eligible live bot text AI calls to the shared native v2 tenant."
-  type        = bool
-  default     = false
-}
-
-variable "bot_agents_v2" {
-  description = "Provision new bot, preview, and voice agents directly on the shared native v2 tenant."
+  description = "Deprecated no-op (all builders now run on v2; kept declared until removed from prod.tfvars)."
   type        = bool
   default     = false
 }

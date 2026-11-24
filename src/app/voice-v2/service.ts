@@ -135,17 +135,6 @@ export class VoiceService {
 
   constructor(deps: Dependencies) { this.deps = deps; this.db = deps.db; }
 
-  async handles(bot: string) {
-    const { rows: [row] } = await this.db.query("select voice_v2 from app_bots where bot = $1", [bot]);
-    return row?.voice_v2 === true;
-  }
-
-  async owns(bot: string, guild?: string | null, joining = false) {
-    if (guild != null && !isSnowflake(guild)) return false;
-    const { rows } = await this.db.query("select v2 from voice_calls where bot = $1 and ($2::text is null or guild = $2) and ($3 or state = 'live')", [bot, guild ?? null, joining]);
-    return rows.some(row => row.v2);
-  }
-
   async find(bot: string, guild: string | null, leave = false): Promise<Call | undefined> {
     if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
     const { rows } = await this.db.query<Call & { v2: boolean }>(
@@ -190,7 +179,7 @@ export class VoiceService {
     if (provider !== "openai" && provider !== "elevenlabs") throw new HostError("Voice v2 currently supports OpenAI and ElevenLabs voices");
     const selectedVoice = provider === "elevenlabs" && typeof voice === "object" ? voice.id : callVoice(typeof voice === "string" ? voice : voice.id);
     let spendLimitUsd: number | undefined;
-    if (this.deps.credits?.isLocal && request.subject && request.bucket) {
+    if (this.deps.credits && request.subject && request.bucket) {
       const rem = await this.deps.credits.remaining(request.subject, request.bucket);
       if (!rem.allowed) {
         if (request.since !== undefined) await noteCreditRefusal(this.db, bot, request.since, creditError(rem.refusal!));
@@ -471,8 +460,7 @@ export class VoiceService {
     const left = await this.end(held, "max_duration", ended);
     const options = { ...call.options, rejoined: true };
     if (!this.closing && !call.options.rejoined && this.joinCall
-      && [...this.members.get(call.guild)?.entries() ?? []].some(([id, member]) => id !== held.link.botUserId && !member.bot && member.channel === call.channel)
-      && await this.handles(call.bot)) {
+      && [...this.members.get(call.guild)?.entries() ?? []].some(([id, member]) => id !== held.link.botUserId && !member.bot && member.channel === call.channel)) {
       try {
         const { manifest } = await this.deps.released?.(call.bot) ?? {};
         await this.joinCall(call.bot, call.channel, {
@@ -565,7 +553,7 @@ export class VoiceService {
       );
       return true;
     });
-    if (!applied || !this.deps.credits?.isLocal) return;
+    if (!applied || !this.deps.credits) return;
     const credit = await botCredit(this.db, bot);
     await this.deps.credits.debit(credit.subject, credit.bucket, turnUsd, `voice_turn:${eventId}`, { call: "voice_realtime", session }).catch(error => {
       console.error(JSON.stringify({ type: "local_credit_debit_failed", bot, call: "voice_realtime", session, error: (error as Error).message }));
@@ -617,7 +605,7 @@ export class VoiceService {
       return { rest, nextTotal };
     }) : { rest: 0, nextTotal: 0 };
 
-    if (delta.rest > 0 && this.deps.credits?.isLocal) {
+    if (delta.rest > 0 && this.deps.credits) {
       const credit = await botCredit(this.db, input.bot);
       const key = `voice:${input.session}:${Math.round(delta.nextTotal * 1_000_000)}`;
       await this.deps.credits.debit(credit.subject, credit.bucket, delta.rest, key, { call: "voice_realtime", session: input.session }).catch(error => {

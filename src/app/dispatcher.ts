@@ -875,10 +875,10 @@ export class Dispatcher {
     return this.runVersion(event, place, metadata, database);
   }
 
-  /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true` for workerd-backed shards. */
+  /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true`. */
   private executionPool(database: BotDatabaseLike, readOnly: boolean, delivery?: string): CodeExecutor | undefined {
     const pool = this.options.pool;
-    if (!pool || !database.isWorkerd) return pool;
+    if (!pool) return pool;
     const scopedPool = pool as CodeExecutor & { scoped?: (options: WorkerdScopeOptions) => CodeExecutor };
     if (typeof scopedPool.scoped !== "function") return pool;
     return scopedPool.scoped({

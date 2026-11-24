@@ -1,7 +1,5 @@
 import { activeDmStops } from "../discord/dm-stops.ts";
 import { sendDmPauseAlert } from "./dm-pause-email.ts";
-import { backfillPages } from "./pages-backfill.ts";
-import type { Bots } from "../api/bots.ts";
 import { STORAGE_TOTALS_SQL } from "./storage-totals.ts";
 import type { Db } from "../db.ts";
 import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
@@ -10,7 +8,7 @@ import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
 import { pruneBotChanges } from "../api/bot-changes.ts";
-import { backfillBuilderHistory, rollUpBots, type BackfillResult } from "./activity.ts";
+import { rollUpBots } from "./activity.ts";
 import { pruneHealAttempts, prunePayloads } from "./heal.ts";
 import { pruneFetchHosts } from "./fetch-hosts.ts";
 import { failureSignature } from "./failure-signature.ts";
@@ -18,7 +16,7 @@ import { forgetCreateRunServers } from "../discord/bio-test.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import { refusedAtStart, type EndUserCredits } from "../app/credits.ts";
-import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
+import { backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { captureCreditDays } from "./money.ts";
 import type { RewardsSettings } from "../shared/rewards.ts";
 import type { ReferralSettings } from "./referrals-report.ts";
@@ -55,8 +53,6 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   /** SMOKE_BOT can't be smoked (deleted, unpublished, no agents): deploys go ungated until it's changed. */
   smoke_skipped: "platform_fault",
   agent_turns: "platform_fault",
-  /** camelRun refusing bots' agent definitions at the tenant's limit (issue #311): publishing fails for everyone with agents. */
-  agent_definitions: "platform_fault",
   /** A node can't configure camelRun's end-user credits (it serves, and keeps trying). */
   end_user_credits: "platform_fault",
   inbox_backlog: "platform_fault",
@@ -395,7 +391,6 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
     ["smoke", () => smoke(db)],
     ["smoke_skipped", () => smokeSkipped(db)],
     ["agent_turns", () => agentTurns(db)],
-    ["agent_definitions", () => agentDefinitions(db)],
     ["end_user_credits", () => endUserCredits(db)],
     ["builder", () => builder(db)],
     ["http_5xx", () => http5xx(db)],
@@ -538,23 +533,6 @@ async function endUserCredits(db: Db): Promise<Finding[]> {
     key: "end_user_credits:unconfigured", check: "end_user_credits", severity: "critical",
     summary: `${failing.length} node${failing.length === 1 ? "" : "s"} could not configure camelRun's end-user credits (still trying; latest: ${clip(String(failing[0].detail?.error ?? "unknown"), 160)})`,
     detail: { nodes: failing.map(row => row.node), attempts: failing.map(row => row.detail?.attempt ?? null) },
-  }];
-}
-
-/**
- * camelRun refusing bots' agent definitions because the tenant has as many as it allows (src/app/agents.ts
- * DefinitionLimitError), in the last 6 hours: releases with agents (and their previews' first sends) fail until some go.
- * The fix: scripts/ops.ts definitions (--apply), or a higher limit in camelRun.
- */
-async function agentDefinitions(db: Db): Promise<Finding[]> {
-  const { rows: [row] } = await db.query(`
-    select count(*)::int as n, count(distinct subject)::int as bots, max(at) as last, (array_agg(detail->>'error' order by id desc))[1] as error
-    from ops_events where kind = 'agent_definition_limit' and at > now() - interval '6 hours'`);
-  if (!row?.n) return [];
-  return [{
-    key: "agent_definitions:limit", check: "agent_definitions", severity: "critical",
-    summary: `camelRun refused ${row.n} agent definition${row.n === 1 ? "" : "s"} at the tenant's limit in 6 h, on ${row.bots} bot${row.bots === 1 ? "" : "s"}: publishing bots with agents fails (scripts/ops.ts definitions --apply frees unused ones; camelRun: ${clip(String(row.error ?? ""), 120)})`,
-    detail: { refusals: row.n, bots: row.bots, last: (row.last as Date).toISOString() },
   }];
 }
 
@@ -1837,10 +1815,8 @@ export interface WatcherOptions {
   ownership: Ownership;
   mail?: WatcherMail;
   camelRun?: CamelRun;
-  /** Saved file lists from camelRun, for the once-ever page backfill. */
-  bots?: Pick<Bots, "files">;
   publicUrl?: string;
-  /** This node, in the backfill's claim and event. */
+  /** This node, in ops events. */
   node?: string;
   /** How often it checks (5 minutes). */
   intervalMs?: number;
@@ -1879,12 +1855,6 @@ export class OpsWatcher {
   private refreshing?: Promise<boolean>;
   private prunedAt = 0;
   private forgotAt = 0;
-  /**
-   * The backfills from camelRun, in turn: saved pages, builder_daily's (backfillBuilderHistory), then camel-builder's spend
-   * (backfillBuilderSpend). The one running, and how many are over on this node.
-   */
-  private backfill?: Promise<void>;
-  private backfilled = 0;
   /** camel-builder's spend limits read before they reset (captureBuilderSpend): a round's reads, under way. */
   private capturing?: Promise<void>;
   /** Bots' lives and days in use (rollUpBots): a round's rollup, under way. */
@@ -1907,8 +1877,7 @@ export class OpsWatcher {
   }
 
   /**
-   * Stop both timers, and the backfill and a servers refresh under way at their next request (`settled` waits for both,
-   * so the backfill saves its progress and lets its claim go before the pool closes).
+   * Stop both timers, and any background work under way at its next request (`settled` waits for them).
    */
   stop() {
     clearInterval(this.timer);
@@ -1918,9 +1887,9 @@ export class OpsWatcher {
     this.stopping.abort();
   }
 
-  /** Once a servers refresh, the backfill, the spend reads and the bot rollup under way are done (stopped, after `stop`). */
+  /** Once a servers refresh, the spend reads, the bot rollup and healing under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await Promise.all([this.refreshing, this.backfill, this.capturing, this.rolling, this.healing]);
+    await Promise.all([this.refreshing, this.capturing, this.rolling, this.healing]);
   }
 
   /**
@@ -1955,7 +1924,6 @@ export class OpsWatcher {
     }
     const pauseSent = this.options.mail && await sendDmPauseAlert(db, this.options.mail);
     if (this.options.external) await refreshExternal(db, this.options.external);
-    this.startBackfill();
     this.startSpendCapture();
     this.startBotRollup();
     this.startHeal();
@@ -1994,30 +1962,6 @@ export class OpsWatcher {
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };
-  }
-
-  /**
-   * Once ever, by the lease holder: saved pages, builder_daily's days before capture, then camel-builder's spend before
-   * it was read (src/ops/spend.ts), from camelRun. In the background (one bot or person a second), never holding up the
-   * checks. Each is over once it is done, here or before; asked again next round while people are left to try again,
-   * while another node runs it (which may die), and after a failure.
-   */
-  private startBackfill() {
-    const { camelRun, db, bots } = this.options;
-    if (!camelRun || this.backfill) return;
-    const options = { signal: this.stopping.signal, node: this.options.node ?? null };
-    const passes: Array<[failed: string, run: () => Promise<Pick<BackfillResult, "state">>]> = [
-      ["builder_backfill_failed", () => backfillBuilderHistory(db, camelRun, options)],
-      ["builder_spend_backfill_failed", () => backfillBuilderSpend(db, camelRun, options)],
-    ];
-    if (bots) passes.unshift(["bot_pages_backfill_failed", () => backfillPages(db, bots, options)]);
-    const next = passes[this.backfilled];
-    if (!next) return;
-    const [failed, run] = next;
-    this.backfill = run()
-      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled++; })
-      .catch(error => console.error(JSON.stringify({ type: failed, error: (error as Error).message })))
-      .finally(() => { this.backfill = undefined; });
   }
 
   /**

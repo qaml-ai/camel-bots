@@ -76,7 +76,7 @@ async function world(options: Partial<Pick<TriageConfig, "writes" | "limits">> &
   const { prefixes, pageSize: _, ...rest } = options;
   /** A node's tool server: `world` has one, and a second node or a redeployed one is another on the same database. */
   const node = () => new Triage({
-    db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config),
+    db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: `${camelRun.url}/v2`, fetch: camelRun.fetch }, github: new GitHubApp(github.config),
     ...(prefixes === null ? {} : { alarms: { prefixes: prefixes ?? ["camel-bots-", "camelai-agent-runtime-"], region: "us-west-2", list: aws.list, history: aws.history } }), ...rest,
   });
   const triage = node();

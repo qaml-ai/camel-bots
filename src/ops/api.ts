@@ -9,7 +9,6 @@ import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { OpsCreator } from "../api/schemas.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
@@ -80,8 +79,6 @@ export interface OpsApiConfig {
   rewardSettings?: RewardsSettings;
   creators?: Creators;
   referrals?: import("../app/referrals.ts").Referrals;
-  /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
-  definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
   /** For `code`: a bot's files as the owner's API reads them (src/ops/bot-code.ts). */
   code?: BotFiles;
   /** For `prompt_categories`: the category graph of what people ask for (src/ops/prompt-categories.ts). */
@@ -243,8 +240,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       }
       return json({ error: "Use GET /ops/storage/status" }, 405);
     }
-    if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause and /ops/dms/resume" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -359,7 +355,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST repair/sources", "POST dms/pause", "POST dms/resume", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST repair/sources", "POST dms/pause", "POST dms/resume"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -503,22 +499,6 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     } catch (error) {
       if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
       console.error(JSON.stringify({ type: "ops_api_failed", command: "repair/sources", error: (error as Error).message }));
-      return json({ error: clip(error) }, 500);
-    }
-  }
-
-  /**
-   * GET /ops/definitions: camelRun's definitions for the tenant, which are in use, and which nothing uses (issue #311);
-   * POST deletes those. Recorded (ops_events `definitions_swept`).
-   */
-  async function definitions(apply: boolean): Promise<Response> {
-    if (!config.definitions) return json({ error: "agents are off on this node" }, 404);
-    try {
-      const swept = await config.definitions(apply);
-      if (apply) await opsEvent(db, "definitions_swept", null, { total: swept.total, deleted: swept.deleted, failed: swept.failed.length }, config.node ?? null);
-      return json(swept);
-    } catch (error) {
-      console.error(JSON.stringify({ type: "ops_api_failed", command: "definitions", error: (error as Error).message }));
       return json({ error: clip(error) }, 500);
     }
   }

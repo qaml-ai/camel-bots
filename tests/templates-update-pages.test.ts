@@ -465,7 +465,7 @@ async function rig(t: TestContext, files: Record<string, string>, config: Config
   const db = makePool();
   const camel = await fakeCamelRun();
   t.after(async () => { await camel.close(); });
-  const drafts = new Drafts(db, new Agents({ apiKey: camel.apiKey, url: camel.url, fetch: camel.fetch }).runtime, bot => `bot-${bot}`);
+  const drafts = new Drafts(db, bot => `bot-${bot}`, camel.v2DraftsConfig);
   const versions = new Versions(db);
   const bots = new Bots({
     db, drafts, versions, pool, admin: {} as BotsDeps["admin"], dispatcher: {} as BotsDeps["dispatcher"], rest: {} as BotsDeps["rest"],
@@ -474,10 +474,12 @@ async function rig(t: TestContext, files: Record<string, string>, config: Config
   await db.query("insert into users (id, name) values ($1, 'Owner')", [OWNER]);
   const makeService = (extra: Config = {}) => new TemplateUpdates({ db, bots, drafts, versions, env: { TEMPLATE_AUTO_UPDATES: "on" }, ...config, ...extra });
   async function save(bot: string, files: Record<string, string>) {
-    const volume = await drafts.volume(bot);
-    const snapshot = camel.snapshot(volume.id, files);
-    const seq = await drafts.restore(bot, snapshot);
-    await bots.saveDraft(bot, files, { id: snapshot, seq });
+    const existing = await drafts.read(bot).catch(() => null);
+    for (const path of Object.keys(existing?.files ?? {})) {
+      if (!Object.hasOwn(files, path)) await drafts.removeFile(bot, path);
+    }
+    const { commit } = await drafts.write(bot, Object.entries(files).map(([path, content]) => ({ path, content })));
+    await bots.saveDraft(bot, files, { id: commit!, seq: 0 });
   }
   await db.query("insert into discord_bots (bot, name) values ($1, $1)", [BOT]);
   await db.query("insert into app_bots (bot, owner) values ($1, $2)", [BOT, OWNER]);

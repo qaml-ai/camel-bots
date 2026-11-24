@@ -218,10 +218,6 @@ test("Stage 2.2: WorkerdBotStore sole storage backend, zero bot_owners rows, des
   assert.equal(isPreviewShard(previewId), true);
   assert.equal(isPreviewShard(botId), false);
 
-  // Route is always "self" with zero Postgres lease queries
-  assert.equal(await store.route(botId), "self");
-  assert.equal(await store.route(previewId), "self");
-
   // Open live, guild, and preview shards — zero bot_owners rows created
   const liveDb = await store.open(botId);
   const guildDb = await store.open(guildId);

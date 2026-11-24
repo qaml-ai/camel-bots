@@ -199,7 +199,7 @@ test("DM: posted as camel's own plain message just before camel-builder answers 
 test("a message that never reaches camel-builder leaves the reply waiting for the next", async () => {
   const { message } = await (await reply({ to: USERS.cy.id, text: "Second note", author: "Miguel" })).json() as { message: { id: string } };
   // Cy's first message, by DM, fails at camelRun: the team's messages are posted, but go to camel-builder next time.
-  camelRun.fail("POST", /\/prompt$/, 500);
+  camelRun.fail("POST", /\/runs$/, 500);
   dm("cy", "first try");
   await until(() => posts("cy").some(post => /couldn't be reached/.test(post.body.content)), 5000);
   const { rows } = await db.query("select id, delivered_at from team_messages where owner = $1 order by created_at", [USERS.cy.id]);

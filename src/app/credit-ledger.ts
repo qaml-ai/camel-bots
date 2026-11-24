@@ -311,10 +311,7 @@ export class CreditLedger {
 
   /** The entries that moved credit, newest first, a page at a time. */
   private async history(owner: string, before?: number): Promise<{ rows: HistoryRow[]; next: number | null }> {
-    const page = await this.credits.endUsers.ledger(owner, { kind: [...HISTORY_KINDS] as unknown as EndUserLedgerEntry["kind"][], limit: 50, ...(before ? { before } : {}) })
-      // A camelRun from before the expiry kind (or spend too) refuses it: the kinds it has.
-      .catch(() => this.credits.endUsers.ledger(owner, { kind: ["grant", "refund", "adjustment", "spend"] as unknown as EndUserLedgerEntry["kind"][], limit: 50, ...(before ? { before } : {}) }))
-      .catch(() => this.credits.endUsers.ledger(owner, { kind: ["grant", "refund", "adjustment"], limit: 50, ...(before ? { before } : {}) }));
+    const page = await this.credits.endUsers.ledger(owner, { kind: [...HISTORY_KINDS] as unknown as EndUserLedgerEntry["kind"][], limit: 50, ...(before ? { before } : {}) });
     return {
       rows: page.entries.map(entry => {
         const kind = historyKind(entry);

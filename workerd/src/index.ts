@@ -10,11 +10,9 @@
 // - POST /v1/shards/:shardId/export   -> BotShardDO paginated logical export + deterministic SHA-256 checksums
 // - POST /v1/shards/:shardId/import   -> BotShardDO idempotent chunked import (reset | append | finalize)
 // - DELETE /v1/shards/:shardId        -> BotShardDO deleteAlarm() + deleteAll()
-// - POST /v1/encode-png            -> Zero-dep CompressionStream("deflate") RGBA -> PNG encoding
 
-import { BotShardDO, base64ToBytes, bytesToBase64, type BotShardEnv } from "./bot-shard-do.ts";
+import { BotShardDO, type BotShardEnv } from "./bot-shard-do.ts";
 import { attachExecWebSocket } from "./quickjs-engine.ts";
-import { encodePng } from "./png.ts";
 
 export { BotShardDO };
 
@@ -239,58 +237,6 @@ export default {
     if (shardMatch) {
       const shardId = decodeURIComponent(shardMatch[1]!);
       return fetchShardWithRetry(env, shardId, request, { subpath: shardMatch[2] });
-    }
-
-    // 3. Direct RGBA -> PNG encoding endpoint: POST /v1/encode-png
-    if (url.pathname === "/v1/encode-png" && request.method === "POST") {
-      try {
-        let rgba: Uint8Array;
-        let width: unknown;
-        let height: unknown;
-        const ct = request.headers.get("content-type") ?? "";
-        if (ct.includes("application/octet-stream")) {
-          rgba = new Uint8Array(await request.arrayBuffer());
-          width = Number(url.searchParams.get("width"));
-          height = Number(url.searchParams.get("height"));
-        } else {
-          const body = (await request.json()) as {
-            width?: unknown;
-            height?: unknown;
-            rgbaBase64?: unknown;
-          };
-          if (typeof body?.rgbaBase64 !== "string") {
-            return Response.json(
-              { ok: false, error: "rgbaBase64 must be a base64 string" },
-              { status: 400 },
-            );
-          }
-          rgba = base64ToBytes(body.rgbaBase64);
-          width = body.width;
-          height = body.height;
-        }
-        const rendered = await encodePng(rgba, width, height);
-        if (request.headers.get("accept")?.includes("image/png")) {
-          return new Response(rendered.data, {
-            status: 200,
-            headers: {
-              "content-type": "image/png",
-              "x-image-width": String(rendered.width),
-              "x-image-height": String(rendered.height),
-            },
-          });
-        }
-        return Response.json({
-          ok: true,
-          contentType: "image/png",
-          width: rendered.width,
-          height: rendered.height,
-          size: rendered.data.byteLength,
-          dataBase64: bytesToBase64(rendered.data),
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return Response.json({ ok: false, error: message }, { status: 400 });
-      }
     }
 
     return Response.json({ ok: false, error: "Not found", path: url.pathname }, { status: 404 });

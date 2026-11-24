@@ -69,6 +69,8 @@ test("a manager answer follows the builder's placement and its native run cannot
   const fetchRuntime: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
+    if (url.pathname.startsWith("/v2/definitions/")) return Response.json({ slug: url.pathname.split("/").at(-1) });
+    if (init?.method === "PUT" && url.pathname.startsWith("/v2/agents/")) return Response.json({ id: config.agentId });
     paths.push(`${init?.method} ${url.pathname}`);
     const bearer = new Headers(init?.headers).get("authorization");
     if (url.pathname === legacyPath + "/prompt") {
@@ -121,26 +123,15 @@ test("a manager answer follows the builder's placement and its native run cannot
     values ('test-app', $1, 'test-app', 'mybot', 'test', 'test', 'ready')`, [config.owner]);
   await db.query("insert into discord_bots (bot, name, app) values ($1, 'mybot', 'test-app')", [bot]);
   await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
-  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v1', $3)", [config.owner, legacy, config.agentId]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $3)", [config.owner, legacy, config.agentId]);
   const brief = async (id: string) => db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, output)
     values ($1, $2, 'manager-test', $3, $4, $1, $1 || '_answer', 'task', 'prompt', 'ended', '{"status":"completed"}')`, [id, bot, config.owner, legacy]);
-  await brief("mb_old");
-  assert.equal(await builder.managers.step("mb_old"), true);
-  await db.query("update manager_briefs set state = 'ended' where id = 'mb_old'"); // app ack lost before the route switched
-  await db.query("update builder_agents set runtime = 'v2'");
-  assert.equal(await builder.managers.step("mb_old"), true);
-  assert.equal(nativeRuns.size, 0);
-
   await brief("mb_migrated");
-  archiveAvailable = false;
-  assert.equal(await builder.managers.step("mb_migrated"), false);
-  assert.equal(nativeRuns.size, 0);
-  archiveAvailable = true;
   assert.equal(await builder.managers.step("mb_migrated"), false); // native ack lost after acceptance
   assert.equal(await builder.managers.step("mb_migrated"), true);
   assert.deepEqual([...nativeRuns.keys()], [delivered]);
   assert.equal(paths.filter(path => path === `POST ${nativePath}`).length, 2);
-  assert.equal(paths.filter(path => path === `POST ${legacyPath}/prompt`).length, 1);
+  assert.equal(paths.filter(path => path === `POST ${legacyPath}/prompt`).length, 0);
 
   // The signer supplies a native run ID. Only the bound native runtime's stored request key classifies its origin.
   const call = async (id: string) => {
@@ -161,7 +152,7 @@ test("a manager answer follows the builder's placement and its native run cannot
   assert.equal(renames, 1);
 
   await brief("mb_revoked");
-  revokeOnRead = true;
+  await db.query("update app_bots set owner = $1 where bot = $2", [other.owner, bot]);
   assert.equal(await builder.managers.step("mb_revoked"), true);
   assert.equal(noticeStatuses.get("mb_revoked_answer"), "stopped");
 
@@ -276,9 +267,9 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
     if (init?.method !== "POST") return runtime.fetch(input, init);
     calls.push(url.pathname);
     const inputBody = JSON.parse(String(init.body));
-    if (url.pathname === `/v1/agents/${legacyAgent}/prompt`) {
+    if (url.pathname === `/v2/agents/${legacyAgent}/runs`) {
       assert.equal(new Headers(init.headers).get("authorization"), "Bearer v1-key");
-      return Response.json({ id: inputBody.requestId, state: "running" });
+      return Response.json({ id: inputBody.idempotencyKey, status: "running" });
     }
     assert.equal(url.pathname, `/v2/agents/${config.agentId}/runs`);
     assert.equal(new Headers(init.headers).get("authorization"), "Bearer " + config.apiKey);
@@ -287,7 +278,7 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   const app = () => new Builder({
     db: { query: async (sql: string, [key]: string[]) => {
       if (sql.includes("select banned_at")) return { rows: [{ banned_at: null }] };
-      if (sql.includes("where agent = $1")) return { rows: key === legacyAgent && route.runtime === "v2" ? [route] : [] };
+      if (sql.includes("where (agent = $1 or v2_agent = $1)")) return { rows: key === legacyAgent && route.runtime === "v2" ? [route] : [] };
       assert.match(sql, /from builder_agents/);
       return { rows: key === config.owner ? [route] : [] };
     } } as never,
@@ -305,7 +296,7 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   assert.equal(await first.ensureAgent(config.owner), legacyAgent);
   assert.equal((await second.session(config.owner)).agentId, legacyAgent);
   assert.equal((await client.prompt(legacyAgent, { text: "Second", requestId: "second" })).id, "second");
-  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`]);
+  assert.deepEqual(calls, [`/v2/agents/${legacyAgent}/runs`, `/v2/agents/${config.agentId}/runs`]);
   const list = (agent: string) => runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
     subject: config.owner, agent, tenant: config.tenantId, context: { builder: "user" },
   }).then(request => second.toolServerV2(request));
@@ -361,7 +352,7 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
   };
   const app = () => new Builder({
     db: pool(), bots: {} as never, auth: {} as never, credits: {} as never,
-    publicUrl, model: "openrouter/meta/muse-ember", thinking: "high", v2Model: "azure/gpt-6.1-terra",
+    publicUrl, model: "openrouter/meta/muse-ember", v2Model: "azure/gpt-6.1-terra",
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
     v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
   });
@@ -384,18 +375,18 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
   assert.equal(setups, prepared);
 });
 
-test("removing a bot clears only that open draft from a migrated builder without touching its old agent mounts", async () => {
+test("removing a bot clears only that open draft from a migrated builder and deletes its CamelFS repo", async () => {
   const { pool } = await testDatabase();
   const db = pool();
   const legacyAgent = "client_v1";
   const current = "0000000000000001";
   const otherBot = "0000000000000002";
-  const currentVolume = "vol_" + "a".repeat(24);
-  const otherVolume = "vol_" + "b".repeat(24);
+  const currentRepo = "repo_" + "a".repeat(24);
+  const otherRepo = "repo_" + "b".repeat(24);
   const deleted: string[] = [];
   await db.query("insert into users (id, name) values ($1, 'Migrated owner')", [config.owner]);
-  await db.query("insert into app_bots (bot, owner, draft_volume) values ($1, $3, $4), ($2, $3, $5)",
-    [current, otherBot, config.owner, currentVolume, otherVolume]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $3, $4), ($2, $3, $5)",
+    [current, otherBot, config.owner, currentRepo, otherRepo]);
   await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent, open_bot) values ($1, $2, '', 'v2', $3, $4)",
     [config.owner, legacyAgent, config.agentId, current]);
   const builder = new Builder({
@@ -403,7 +394,7 @@ test("removing a bot clears only that open draft from a migrated builder without
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: async (input, init) => {
       const url = new URL(String(input));
       assert.equal(init?.method, "DELETE");
-      assert.match(url.pathname, /^\/v1\/volumes\/vol_[a-f0-9]{24}$/);
+      assert.match(url.pathname, /^\/v2\/repos\/repo_[a-f0-9]{24}$/);
       deleted.push(url.pathname.split("/").at(-1)!);
       return Response.json({ deleted: true });
     } },
@@ -414,7 +405,7 @@ test("removing a bot clears only that open draft from a migrated builder without
   assert.equal((await read()).open_bot, current);
   await builder.remove(current);
   assert.deepEqual(await read(), { agent: legacyAgent, v2_agent: config.agentId, runtime: "v2", open_bot: null });
-  assert.deepEqual(deleted, [otherVolume, currentVolume]);
+  assert.deepEqual(deleted, [otherRepo, currentRepo]);
 });
 
 test("the shared Camel Bots client routes builders to BuilderV2 and other agents over /v2/agents/:id/runs", async () => {
@@ -438,9 +429,9 @@ test("the shared Camel Bots client routes builders to BuilderV2 and other agents
   };
   const v2 = new BuilderV2(config, fetchV2);
   const v1: typeof fetch = async (input, init) => {
-    assert.equal(String(input), "https://v1.example/v1/agents/other/prompt");
+    assert.equal(String(input), "https://v1.example/v2/agents/other/runs");
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer v1-key");
-    return Response.json({ id: requestId, state: "running" });
+    return Response.json({ id: requestId, status: "running" });
   };
   const second = new BuilderV2(other, async (input, init) => {
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + other.apiKey);

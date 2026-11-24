@@ -31,7 +31,7 @@ import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
-import { CamelRun, type CamelRunConfig, type EndUserLot, type EndUserUsage } from "./camelrun.ts";
+import type { CamelRunConfig, EndUserUsage } from "./camelrun.ts";
 import { LOCAL_CREDIT_TENANT, LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError } from "./local-end-user-credits.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
@@ -159,10 +159,8 @@ type V2RunRead =
 export class EndUserCredits {
   readonly options: CreditsOptions;
   readonly team: ReadonlySet<string>;
-  readonly camelRun: CamelRun;
   readonly endUsers: EndUsers;
   readonly local: LocalEndUserCredits;
-  readonly isLocal = true;
   readonly gptCostMultiplier: number;
   private v2Runtime?: V2Runtime;
   constructor(options: CreditsOptions) {
@@ -173,7 +171,6 @@ export class EndUserCredits {
     }
     this.gptCostMultiplier = mult;
     this.team = new Set(options.team ?? []);
-    this.camelRun = new CamelRun(options.camelRun);
     const local = new LocalEndUserCredits(options.db, LOCAL_CREDIT_TENANT, this.team);
     this.local = local;
     this.endUsers = {
@@ -237,7 +234,7 @@ export class EndUserCredits {
     // The tenant's allowances may have changed: bots marked out of credit try again.
     await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off: no daily budgets hold" }));
-    console.log(JSON.stringify({ type: "end_user_credits_configured", local: this.isLocal, allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), own: rows.length, team: teamIds.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
+    console.log(JSON.stringify({ type: "end_user_credits_configured", local: true, allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), own: rows.length, team: teamIds.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
     return { paused };
   }
 
@@ -623,29 +620,4 @@ export async function creditResumed(db: pg.Pool | Sql, subject: string): Promise
   await db.query("insert into credit_resumed (subject, at) values ($1, now()) on conflict (subject) do update set at = now()", [subject]);
   if (subject === "*") await db.query("delete from bot_credit_out");
   else await db.query("delete from bot_credit_out where subject = $1", [subject]);
-}
-
-/** One of the tenant's agents as GET /v1/agents lists it (the fields read here). */
-export interface ListedAgent { id: string; key: string | null; name?: string | null; parentAgentId?: string }
-
-/**
- * The bucket camel-bots gives an agent it made, from its key and name (scripts/credits-backfill-buckets.ts): camel-builder
- * (`camel-builder-…`) and its workers (`bot-worker-…`) "builder"; a bot's agent (`cb-<bot>-<32 hex>`) its bot's, but a
- * preview's (named `<bot>/preview/…`) "builder"; the triage agent (`camel-triage…`) and self-healing's workers
- * (`bot-heal-…`) their own. Null for anything else,
- * and for a sub-agent, which spends from its parent's run's bucket. Every environment's (they share the tenant): the
- * bucket is the same in each.
- */
-export function bucketOfAgent(agent: ListedAgent): { kind: "builder" | "worker" | "bot" | "preview" | "triage" | "heal"; bucket: string } | null {
-  const { key, name } = agent;
-  if (!key || agent.parentAgentId) return null;
-  if (key.startsWith("camel-builder-")) return { kind: "builder", bucket: BUILDER_BUCKET };
-  if (key.startsWith("bot-worker-")) return { kind: "worker", bucket: BUILDER_BUCKET };
-  if (key === "camel-triage" || key.startsWith("camel-triage-")) return { kind: "triage", bucket: TRIAGE_BUCKET };
-  if (key.startsWith("bot-heal-")) return { kind: "heal", bucket: HEAL_BUCKET };
-  const bot = /^cb-(.+)-[0-9a-f]{32}$/.exec(key)?.[1];
-  if (!bot) return null;
-  // Previews' agents are named `<bot>/preview/<agent>/<key>`, bots' own `<bot>/<agent>/<key>` (src/app/agents.ts).
-  if (name?.startsWith(`${bot}/preview/`)) return { kind: "preview", bucket: BUILDER_BUCKET };
-  return { kind: "bot", bucket: botBucket(bot) };
 }

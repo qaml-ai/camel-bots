@@ -84,6 +84,9 @@ const camelRunCalls: Array<{ method: string; path: string; body: unknown }> = []
 const camelRunFetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   camelRunCalls.push({ method: init?.method ?? "GET", path: url.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (url.pathname === "/v2/agents/agent-di" && (init?.method ?? "GET") === "GET") {
+    return Response.json({ id: "agent-di", repoId: null, branch: "main", activeRunId: "run_di_1", lastRun: null });
+  }
   return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
 }) as typeof fetch;
 let creditReads = 0;
@@ -174,7 +177,7 @@ test("Builder.discordUser refuses a banned id, with an account or not yet, and w
 
 test("a banned account can't answer camel-builder's cards, and its tool calls are refused", async () => {
   await make("di");
-  await db.query("insert into builder_agents (owner, agent, setup) values ($1, 'agent-di', '') on conflict do nothing", [PEOPLE.di.id]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, 'agent-di', '', 'v2', 'agent-di') on conflict do nothing", [PEOPLE.di.id]);
   camelRunCalls.length = 0;
   await assert.rejects(builder.answerInput("agent-di", "inp_1", { action: "accept" }, { id: PEOPLE.di.id }), BANNED);
   assert.equal(camelRunCalls.length, 0);
@@ -183,10 +186,10 @@ test("a banned account can't answer camel-builder's cards, and its tool calls ar
   await assert.rejects(caller({ agent: "agent-di", subject: PEOPLE.di.id, context: { builder: "user" } }), new RegExp(ACCOUNT_BANNED.replace(".", "\\.")));
 });
 
-test("Builder.stopTurn aborts the account's camel-builder, its workers too; nothing to stop is fine", async () => {
+test("Builder.stopTurn aborts the account's camel-builder; nothing to stop is fine", async () => {
   camelRunCalls.length = 0;
   await builder.stopTurn(PEOPLE.di.id);
-  assert.deepEqual(camelRunCalls, [{ method: "POST", path: "/v1/agents/agent-di/abort", body: {} }]);
+  assert.deepEqual(camelRunCalls, [{ method: "POST", path: "/v2/agents/agent-di/abort", body: {} }]);
   camelRunCalls.length = 0;
   await builder.stopTurn("320000000000000098");
   assert.deepEqual(camelRunCalls, []);

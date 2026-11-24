@@ -5,14 +5,6 @@ import type pg from "pg";
 /** This node's ownership of one bot. Writes only the owner may make are conditional on it (the epoch fences them). */
 export interface Claim { bot: string; session: string; epoch: number }
 
-/** The bot is served by another live node. */
-export class NotOwner extends Error {
-  readonly owner: string;
-  constructor(bot: string, owner: string) { super(`Bot ${bot} is served by ${owner}`); this.name = "NotOwner"; this.owner = owner; }
-}
-
-export type Route = "self" | { node: string };
-
 /**
  * Which node serves each bot (camelRun's actor ownership, small). Every node keeps one heartbeat row in `nodes`, renewed
  * every sixth of the TTL (at most every 3 s) on the database's clock; each bot it serves has a `bot_owners` row naming
@@ -159,17 +151,6 @@ export class Ownership {
       select o.node from bot_owners o join nodes n on n.node = o.node and n.session = o.session
       where o.bot = $1 and n.expires_at > now()`, [bot]);
     return rows[0]?.node;
-  }
-
-  /**
-   * Where a bot's events go: "self" when this node holds it or nobody live does (the caller then opens it here, which
-   * acquires it), else the node that serves it.
-   */
-  async route(bot: string): Promise<Route> {
-    const claim = this.claims.get(bot);
-    if (claim && this.holds(claim)) return "self";
-    const owner = await this.owner(bot);
-    return owner && owner !== this.node ? { node: owner } : "self";
   }
 
   /** Stop renewing without leaving, as a process that died would: peers take its bots once its heartbeat expires. */

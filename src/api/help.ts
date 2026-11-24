@@ -336,7 +336,7 @@ export class Help {
     const { db } = this.config;
     const [release, worker, counts] = await Promise.all([
       db.query("select version, released_at from bot_releases where bot = $1", [id]),
-      db.query("select agent from bot_workers where bot = $1", [id]),
+      db.query("select coalesce(v2_agent, agent) as agent from bot_managers where bot = $1", [id]),
       // As the operator API counts them (ops/queries.ts bot): used (quiet ones too) and failed.
       db.query(`
         select count(*) filter (where u.usage in ('used', 'quiet'))::int as used, count(*) filter (where u.usage = 'failed')::int as failed

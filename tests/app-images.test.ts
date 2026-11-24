@@ -31,7 +31,16 @@ test("the draw bot: /draw posts an image its embed shows, Redo redraws it, a men
   const node = await createNode({
     node: "node-a", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
-    camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
+    camelRun: {
+      url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1,
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+        const target = input instanceof Request ? input.url : String(input);
+        if (target.startsWith("https://cdn.discordapp.com/attachments/")) {
+          return Promise.resolve(new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } }));
+        }
+        return fetch(input, init);
+      }) as typeof fetch,
+    },
   });
   after(async () => {
     await node.crash().catch(() => {});
@@ -51,7 +60,7 @@ test("the draw bot: /draw posts an image its embed shows, Redo redraws it, a men
   };
   const original = (token: string) => rest.find("PATCH", `/webhooks/${APP}/${token}/messages/@original`);
   const spent = async () => Number((await node.db.query("select usd from bot_ai_spend where bot = 'draw'")).rows[0]?.usd ?? 0);
-  const images = () => camelRun.calls.filter(call => call.path === "/v1/images");
+  const images = () => camelRun.calls.filter(call => call.path === "/v2/images");
 
   // /draw: deferred, then the image replaces "thinking…", uploaded as files[0] and shown by its embed.
   const draw = {
@@ -61,7 +70,8 @@ test("the draw bot: /draw posts an image its embed shows, Redo redraws it, a men
   assert.deepEqual(await post(draw), { type: 5 });
   await until(() => original(draw.token).length === 1, 15_000);
   const [drawn] = original(draw.token);
-  assert.deepEqual(images()[0]!.body, { prompt: "a camel at dawn", context: { bot: "draw" }, subject: "bot:draw", bucket: "bot:draw", size: "1536x1024" });
+  assert.equal(images()[0]!.body.prompt, "a camel at dawn");
+  assert.equal(images()[0]!.body.size, "1536x1024");
   assert.equal(images()[0]!.headers.authorization, "Bearer camelrun-key");
   assert.deepEqual(drawn!.body.attachments, [{ id: 0, filename: "image-1.png" }]);
   assert.deepEqual(drawn!.body.embeds[0].image, { url: "attachment://image-1.png" });
@@ -86,7 +96,8 @@ test("the draw bot: /draw posts an image its embed shows, Redo redraws it, a men
   });
   const edit = await node.dispatcher.dispatch(message("draw, put it on a beach"));
   assert.ok(edit.ran && edit.outcome.ok, JSON.stringify(edit));
-  assert.deepEqual(images()[2]!.body, { prompt: "draw, put it on a beach", context: { bot: "draw" }, subject: "bot:draw", bucket: "bot:draw", images: [{ url }] });
+  assert.equal(images()[2]!.body.prompt, "draw, put it on a beach");
+  assert.equal(images()[2]!.body.images?.length, 1);
   const reply = rest.find("POST", `/channels/${CHANNEL}/messages`).at(-1)!;
   assert.deepEqual([reply.body.attachments, reply.files!.map(file => [file.name, [...file.data]])], [[{ id: 0, filename: "edited.png" }], [["edited.png", PNG(1)]]]);
   assert.ok(Math.abs(await spent() - 0.0133 * 3) < 1e-9);

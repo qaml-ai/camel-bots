@@ -1,5 +1,5 @@
 // main.ts and the builder eval build the node's product settings here so an eval runs what production runs.
-import { builderTemplates, builderThinking as thinkingLevel, builderWeb } from "../api/builder.ts";
+import { builderTemplates, builderWeb } from "../api/builder.ts";
 import { promptMode } from "../api/guides.ts";
 import { camelRunSkillsEnabled } from "../api/skills.ts";
 import { templateStartsMode } from "../api/template-starts.ts";
@@ -18,13 +18,7 @@ export type ProductOptions = ReturnType<typeof productOptionsFromEnv>;
 
 export function productOptionsFromEnv(env: Record<string, string | undefined>) {
   const gptCostMultiplier = parseGptCostMultiplier(env.GPT_CREDIT_MULTIPLIER, DEFAULT_GPT_COST_MULTIPLIER);
-  const builderThinking = thinkingLevel(env.BUILDER_THINKING);
   const builderPrompt = promptMode(env.BUILDER_PROMPT);
-  // camelRun's end-user credits keep camel-builder's and the bots' daily budgets, always (src/app/credits.ts). The old
-  // END_USER_CREDITS switch is gone: "on" (what production had) is ignored, and anything else stops the node, since it no
-  // longer turns anything off. The rollback is camelRun's (docs/operations/staged-rollouts.md).
-  if (env.END_USER_CREDITS && env.END_USER_CREDITS !== "on") throw new Error(`END_USER_CREDITS=${JSON.stringify(env.END_USER_CREDITS)} does nothing now: end-user credits are always on. To turn camelRun's metering off, see docs/operations/staged-rollouts.md ("Rolling back credits"); else unset it`);
-  if (env.END_USER_CREDITS_OWNERS) throw new Error("END_USER_CREDITS_OWNERS does nothing now: end-user credits are on for everyone. Unset it");
   // VOICE: `on`, bots with `listen` join voice channels and hear speech (src/app/voice.ts), with camelRun's voice.* webhooks
   // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
   if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
@@ -72,11 +66,9 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
       decideDailyUsd: Number(env.DECIDE_DAILY_USD ?? 0.25),
       ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}),
       ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}),
-      ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}),
       ...(env.BUILDER_V2_MODEL ? { builderV2Model: env.BUILDER_V2_MODEL } : {}),
       ...(env.MANAGER_V2_MODEL ? { managerV2Model: env.MANAGER_V2_MODEL } : {}),
       ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}),
-      ...(builderThinking ? { builderThinking } : {}),
       builderPrompt,
       builderWeb: builderWeb(env.BUILDER_WEB),
       builderTemplates: builderTemplates(env.BUILDER_TEMPLATES),

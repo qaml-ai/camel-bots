@@ -334,7 +334,7 @@ export default {
 `.trim();
 
 async function makeBotsHarness(db: any, cfs: ReturnType<typeof createFakeCamelFsV2>) {
-  const drafts = new Drafts(db, {} as never, bot => `bot-${bot}`, { url: cfs.url, apiKey: cfs.apiKey, fetch: cfs.fetcher });
+  const drafts = new Drafts(db, bot => `bot-${bot}`, { url: cfs.url, apiKey: cfs.apiKey, fetch: cfs.fetcher });
   const versions = new Versions(db);
   const bots = new Bots({
     db,

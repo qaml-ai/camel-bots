@@ -1,4 +1,4 @@
-export { LostClaim, QuotaExceeded, SqlRefused, StatementTimeout, StorageError, TurnExpired } from "./errors.ts";
+export { QuotaExceeded, SqlRefused, StatementTimeout, StorageError, TurnExpired } from "./errors.ts";
 export {
   computeLocalShardStats,
   computeSchemaSha256,
@@ -28,4 +28,4 @@ export {
   type WorkerdStorageStatus,
 } from "./workerd-store.ts";
 export { FsObjectStore, MemoryObjectStore, S3ObjectStore, type ObjectStore } from "./object-store.ts";
-export { NotOwner, Ownership, type Claim, type Route } from "./ownership.ts";
+export { Ownership, type Claim } from "./ownership.ts";

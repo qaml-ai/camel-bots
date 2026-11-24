@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { AgentInput } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
-import { resumeId } from "./builder.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, led, type Builder } from "./builder.ts";
@@ -377,23 +376,19 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
    * The files a run presented (present_file: its result's `presented`), each with a link the person can open for a day.
    * The web chat and DMs show them; an MCP client got only the reply, which said a file was there (#349).
    */
-  const presentedFiles = async (agent: string, result: unknown): Promise<{ files?: Array<Record<string, unknown>> }> => {
+  const presentedFiles = async (_agent: string, result: unknown): Promise<{ files?: Array<Record<string, unknown>> }> => {
     const list = (result as { presented?: unknown } | null | undefined)?.presented;
     const files = (Array.isArray(list) ? list : []).filter((file): file is Record<string, unknown> => typeof file?.path === "string").slice(0, PRESENTED_FILES);
     if (!files.length) return {};
     return {
-      files: await Promise.all(files.map(async file => {
+      files: files.map(file => {
         const path = file.path as string;
-        const link = await camelRun.link(agent, path, PRESENTED_LINK_SECONDS).catch(error => {
-          console.error(JSON.stringify({ type: "mcp_file_link_failed", agent, error: (error as Error).message }));
-          return null;
-        });
         return {
           name: path.split("/").pop(), ...(typeof file.contentType === "string" ? { contentType: file.contentType } : {}), ...(typeof file.size === "number" ? { size: file.size } : {}),
           ...(typeof file.caption === "string" && file.caption ? { caption: file.caption } : {}),
-          ...(link ? { url: link.url, ...(link.expiresAt ? { expiresAt: new Date(link.expiresAt).toISOString() } : {}) } : { note: `Its link couldn't be made: it is in camel-builder's chat at ${origin}` }),
+          note: `It is in camel-builder's chat at ${origin}`,
         };
-      })),
+      }),
     };
   };
 
@@ -424,19 +419,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         const pending = [];
         for (const input of all) if (!await builder.declineUnknownBot(owner.id, input)) pending.push(input);
         if (all.length && !pending.length) {
-          // The run that resumes it, once camelRun has made it (a moment after the answer).
+          // The run that resumes it, once camelRun has resumed it (a moment after the answer).
           for (let tries = 0; tries < 20 && deadline - Date.now() > 1000; tries++) {
-            const next = await builder.v2ForAgent(agent) ? current : resumeId(current);
-            const resumed = await camelRun.requestOrNull(agent, next);
-            if (resumed && (next !== current || resumed.status !== "input_required")) { current = resumed.id; break; }
+            const resumed = await camelRun.requestOrNull(agent, current);
+            if (resumed && resumed.status !== "input_required") { current = resumed.id; break; }
             await new Promise(resolve => setTimeout(resolve, 250));
           }
           continue;
         }
         if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), ...await presentedFiles(agent, record.outcome?.result), asks: await Promise.all(pending.map(input => asked(owner, input))) };
-        const next = await builder.v2ForAgent(agent) ? current : resumeId(current);
-        const resumed = await camelRun.requestOrNull(agent, next);
-        if (resumed && (next !== current || resumed.status !== "input_required")) { current = resumed.id; continue; }
+        const resumed = await camelRun.requestOrNull(agent, current);
+        if (resumed && resumed.status !== "input_required") { current = resumed.id; continue; }
         return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
       }
       // With paid credits on, a turn camelRun's end-user credit stopped (as it started, or mid-way): what it wrote, then

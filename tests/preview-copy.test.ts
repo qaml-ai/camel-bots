@@ -51,7 +51,7 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
   const db = (await testDatabase()).pool();
   const camel = await fakeCamelRun();
   t.after(() => camel.close());
-  const drafts = new Drafts(db, new Agents({ apiKey: camel.apiKey, url: camel.url, fetch: camel.fetch }).runtime, bot => `bot-${bot}`);
+  const drafts = new Drafts(db, bot => `bot-${bot}`, camel.v2DraftsConfig);
   const requests: PreviewRequest[] = [];
   const deps: BotsDeps = {
     db, drafts, versions: new Versions(db), pool,
@@ -86,10 +86,8 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
     };
     export default { message() {}, command() {}, interaction() {}, member() {}, voice() {}, speech() {} };
   ` };
-  const volume = await drafts.volume(BOT);
-  const snapshot = camel.snapshot(volume.id, files);
-  const seq = await drafts.restore(BOT, snapshot);
-  await bots.saveDraft(BOT, files, { id: snapshot, seq });
+  const { commit } = await drafts.write(BOT, Object.entries(files).map(([path, content]) => ({ path, content })));
+  await bots.saveDraft(BOT, files, { id: commit!, seq: 0 });
 
   const inputs: PreviewInput[] = [
     { kind: "message", content: "copybot hi" }, { kind: "member", action: "join" },

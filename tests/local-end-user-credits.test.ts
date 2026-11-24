@@ -34,7 +34,6 @@ const makeCredits = (opts: Partial<ConstructorParameters<typeof EndUserCredits>[
 
 test("local credits: configure, shared bot pool, markup, lots, expiry, remaining rawUsd, and v2 run settlement", async () => {
   const credits = makeCredits();
-  assert.equal(credits.isLocal, true);
 
   const first = await credits.configure();
   assert.equal(first.paused, false);

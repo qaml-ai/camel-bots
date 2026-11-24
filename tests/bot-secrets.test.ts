@@ -82,8 +82,8 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
     });
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
-  const tools = `${publicUrl}/builder/mcp`;
-  const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+  const tools = `${publicUrl}/builder/mcp/v2`;
+  const mcp = camelRun.recorded(request => fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; answer?: { action: "accept" | "decline" } } = {}) => {
     const message = {
@@ -236,7 +236,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   assert.equal(input.state, "pending");
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/TWITCH_CLIENT_SECRET`, { hosts: ["api.example"], value: "twitch-secret-value" })).status, 200);
   assert.equal(input.state, "answered");
-  assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.deepEqual(input.answer?.by, { via: "api", actor: USERS.ana.id });
   assert.equal(input.answer?.content, undefined);
   assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["api.example"], name: "TWITCH_CLIENT_SECRET" }, { key: "s-2", answer: { action: "accept" } })).value, { done: true, name: "TWITCH_CLIENT_SECRET" });
   // Declined: done false.

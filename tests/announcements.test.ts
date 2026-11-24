@@ -11,7 +11,8 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { PAGES_BACKFILL_KEY, PAGES_BACKFILL_DONE_KEY } from "../src/ops/pages-backfill.ts";
+import { PAGES_BACKFILL_DONE_KEY } from "../src/api/announcements.ts";
+const PAGES_BACKFILL_KEY = "bot_pages_backfill";
 
 const BEFORE_END = Date.parse("2026-10-20T12:00:00Z");
 

@@ -17,7 +17,7 @@ import {
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
 import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
-import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
+import { AgentRefusedError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_EVERYONE, PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
@@ -253,8 +253,8 @@ export interface BotsDeps {
   profiles?: ServerProfiles;
   /** The shared camel app's id: a grant link's for a bot on it (reach's voice). */
   sharedAppId?: string;
-  /** Voice (VOICE=on): live voice tests, the owner's browser as the call. */
-  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice" | "forgetRecordings">;
+  /** Voice (VOICE=on): Settings -> Voice previews and recording cleanup. */
+  voice?: Pick<VoiceCalls, "previewVoice" | "forgetRecordings">;
   /** First real users (src/api/first-users.ts): a bot's first go-live, kept as it's added to its first channel. */
   firstUsers?: Pick<import("./first-users.ts").FirstUsers, "wentLive">;
   /**
@@ -873,17 +873,15 @@ export class Bots {
       }));
     }
     const draftChangedByBot = new Map<string, boolean>();
-    if (this.deps.drafts?.hasV2) {
-      const repoRows = rows.filter(row => row.repo_id && row.commit_sha);
-      await Promise.all(repoRows.map(async row => {
-        try {
-          const changed = await this.deps.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
-          draftChangedByBot.set(row.bot, changed);
-        } catch {
-          // Transient CamelFS error falls back to saved_hash vs source_hash below.
-        }
-      }));
-    }
+    const repoRows = rows.filter(row => row.repo_id && row.commit_sha);
+    await Promise.all(repoRows.map(async row => {
+      try {
+        const changed = await this.deps.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
+        draftChangedByBot.set(row.bot, changed);
+      } catch {
+        // Transient CamelFS error falls back to saved_hash vs source_hash below.
+      }
+    }));
     return rows.map(row => ({
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
@@ -1843,7 +1841,7 @@ export class Bots {
         : null;
 
     let files: Array<{ path: string; change: "added" | "changed" | "removed" }> | null = null;
-    if (this.deps.drafts?.hasV2 && liveRow?.repo_id && version !== null && liveCommit) {
+    if (liveRow?.repo_id && version !== null && liveCommit) {
       const repoId = liveRow.repo_id;
       try {
         const diff = await this.deps.drafts.diffRepo(repoId, { from: liveCommit, to: MAIN_REF, statOnly: true });
@@ -1975,7 +1973,7 @@ export class Bots {
       from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
       where b.bot = $1`, [bot]);
     if (!row || row.version === null) return { releasedVersion: null, savedIsLive: false };
-    if (this.deps.drafts?.hasV2 && row.repo_id && row.commit_sha) {
+    if (row.repo_id && row.commit_sha) {
       try {
         const changed = await this.deps.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
         return { releasedVersion: row.version, savedIsLive: !changed };
@@ -2166,45 +2164,6 @@ export class Bots {
    * database, recorded in its test channel's transcript (preview_runs) as it starts and once it ends. Discord actions
    * are recorded, not sent. A draft that does not build is the run's outcome (reason "build").
    */
-  /**
-   * A live voice test of the saved code: a camelRun voice call the owner's browser is (its microphone in, the bot's
-   * voice out, over the socket at `url`), with a realtime brain as live: the persona and first agent of the saved code
-   * (a preview agent). What it hears comes back from the browser (voiceTestHeard), each a speech preview here (the
-   * transcript for its speech handler); `options` are ctx.voice.join's (voice, style, pauseMs…).
-   */
-  async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
-    await this.worked(user.id, bot);
-    if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
-    const bundled = await this.bundle(bot);
-    if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
-    if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true`");
-    const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
-    const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
-    const { previewGeneration } = await this.worked(user.id, bot);
-    try {
-      return await this.deps.voice.startTest({ bot, owner: user.id, name, options, wakeWords: bundled.manifest.wakeWords ?? [], manifest: bundled.manifest, preview: { generation: previewGeneration, code: "saved" } });
-    } catch (error) {
-      if (error instanceof HostError) throw new ApiError(409, "voice_test_unavailable", error.message);
-      throw error;
-    }
-  }
-
-  /**
-   * What the live test's call heard (camelRun's utterance, as the browser's socket gave it): a speech preview, the
-   * transcript its speech handler gets (the call's voice model answered it already). Nothing to run without one.
-   */
-  async voiceTestHeard(user: { id: string; name: string }, bot: string, session: string, heard: { text: string; as?: keyof typeof PREVIEW_PEOPLE }) {
-    if (!this.deps.voice || !await this.deps.voice.testSession(session, bot, user.id)) throw new ApiError(404, "not_found", "That live call ended: start it again");
-    const bundled = await this.bundle(bot);
-    if (bundled.ok && !bundled.handlers.includes("speech")) throw new ApiError(409, "no_speech_handler", "The saved code has no speech handler: what people say isn't the code's (its voice model answered)");
-    return this.preview(user, bot, { kind: "speech", content: heard.text, ...(heard.as ? { as: heard.as } : {}) });
-  }
-
-  async endVoiceTest(user: { id: string; name: string }, bot: string, session: string) {
-    await this.worked(user.id, bot);
-    return this.deps.voice ? this.deps.voice.endTest(session, bot, user.id) : { ended: false };
-  }
-
   /**
    * Hear one of the voices (Settings → Voice): `text` (else a line with the bot's name) in `voice`, made by camelRun now
    * and streamed back as WAV, kept nowhere. VOICE_PREVIEW_LIMITS.perHour a user, counted when asked (failed ones too).
@@ -3055,13 +3014,13 @@ export class Bots {
         pinnedRef = await pin(version);
         return {
           sourceHash: sourceHash(files), snapshot: pinnedRef,
-          ...(this.deps.drafts?.hasV2 ? { commitSha: pinnedRef } : {}),
+          commitSha: pinnedRef,
           handlers: bundled.handlers, pages: bundled.pages,
           ...(bundled.sourceMap ? { sourceMap: bundled.sourceMap } : {}),
           ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
         };
       })));
-    if (this.deps.drafts?.hasV2 && pinnedRef && (options.snapshot === undefined || options.snapshot === null || typeof options.snapshot === "string")) {
+    if (pinnedRef && (options.snapshot === undefined || options.snapshot === null || typeof options.snapshot === "string")) {
       await this.deps.db.query(
         "update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), server_storage_required = server_storage_required or $4 where bot = $1",
         [bot, pinnedRef, sourceHash(files), bundled.manifest.storage === "server"],
@@ -3083,7 +3042,7 @@ export class Bots {
    * after building, then fenced by publish's compare-and-set (also used by heals).
    */
   async releaseSources(bot: string, files: Record<string, string>, options: {
-    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean; removed?: readonly string[];
+    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean; removed?: readonly string[]; skipFastForward?: boolean;
     /** What bot_changes records (by default a template update's "released"), and a check of the built manifest before a version is made. */
     change?: { kind: BotChangeKind; detail: Record<string, unknown> }; checkManifest?: (manifest: BotManifest) => void;
   }) {
@@ -3110,9 +3069,11 @@ export class Bots {
     const record = () => recordChange(this.deps.db, bot, options.user, options.change?.kind ?? "released",
       { version: made.version, ...(options.change ? options.change.detail : { templateUpdate: true }) });
     const finalizeRefs = async () => {
-      if (this.deps.drafts?.hasV2 && made.commitSha) {
+      if (made.commitSha && typeof this.deps.drafts?.tagRelease === "function") {
         await this.deps.drafts.tagRelease(bot, made.version, made.commitSha);
-        await this.deps.drafts.fastForwardMain(bot, made.commitSha, base.source_ref);
+        if (!options.skipFastForward && typeof this.deps.drafts?.fastForwardMain === "function") {
+          await this.deps.drafts.fastForwardMain(bot, made.commitSha, base.source_ref);
+        }
       }
     };
     try { await this.publish(bot, made.version, options.expectedVersion); }
@@ -3141,8 +3102,11 @@ export class Bots {
     if (!recorded?.source_ref) throw new Error(`Version ${version}'s source was not recorded`);
     if (clean && !await clean()) return false;
     let restored: { seq: number; commit?: string };
-    if (this.deps.drafts.hasV2 && recorded.commit_sha && typeof this.deps.drafts.headCommit === "function"
+    if (recorded.commit_sha && typeof this.deps.drafts.headCommit === "function"
       && await this.deps.drafts.headCommit(bot) === recorded.commit_sha) {
+      restored = { seq: 0, commit: recorded.commit_sha };
+    } else if (recorded.commit_sha && recorded.saved_snapshot && typeof this.deps.drafts.fastForwardMain === "function"
+      && await this.deps.drafts.fastForwardMain(bot, recorded.commit_sha, recorded.saved_snapshot)) {
       restored = { seq: 0, commit: recorded.commit_sha };
     } else {
       restored = typeof this.deps.drafts.restoreRepo === "function"
@@ -3172,13 +3136,11 @@ export class Bots {
     try { await this.deps.release(bot, version, healBase); }
     catch (error) {
       if (error instanceof ManifestError) throw new ApiError(422, "manifest_invalid", error.message);
-      // camelRun's tenant is at its limit of agent definitions (issue #311): ours, said plainly, never "something went wrong".
-      if (error instanceof DefinitionLimitError) throw new ApiError(503, "agent_limit", error.message);
       // camelRun refused one of its agents (an unknown model): its words, for the owner and camel-builder.
       if (error instanceof AgentRefusedError) throw new ApiError(422, "agents_refused", error.message);
       throw error;
     }
-    if (this.deps.drafts?.hasV2 && typeof this.deps.drafts.tagRelease === "function") {
+    if (typeof this.deps.drafts.tagRelease === "function") {
       const { rows: [verRow] } = await this.deps.db.query<{ commit_sha: string | null; snapshot: string | null }>(
         "select commit_sha, snapshot from bot_versions where bot = $1 and version = $2", [bot, version]);
       const commit = verRow?.commit_sha ?? (verRow?.snapshot && !verRow.snapshot.startsWith("snap_") ? verRow.snapshot : null);
@@ -3246,7 +3208,7 @@ export class Bots {
         throw error;
       }
       console.error(JSON.stringify({ type: "rollback_publish_sync_failed", bot, version: copy.version, error: (error as Error).message }));
-      if (this.deps.drafts?.hasV2 && recorded.commit_sha && typeof this.deps.drafts.tagRelease === "function") {
+      if (recorded.commit_sha && typeof this.deps.drafts.tagRelease === "function") {
         await this.deps.drafts.tagRelease(bot, copy.version, recorded.commit_sha);
       }
     }
@@ -3295,7 +3257,7 @@ export class Bots {
     let briefId: string | undefined;
 
     const resolveRefOrCommit = async (repoId: string | null, refName: string | null, fallbackCommit: string | null) => {
-      if (this.deps.drafts?.hasV2 && repoId && refName) {
+      if (repoId && refName) {
         const repo = await this.deps.drafts.getRepo(bot).catch(() => null);
         const found = repo?.refs?.find(r => r.name === refName);
         if (found?.commit) return found.commit;
@@ -3310,9 +3272,7 @@ export class Bots {
         where b.bot = $1`, [bot]);
       if (!row?.version) throw new ApiError(409, "not_released", "This bot has no live version to reset the draft to.");
       targetVersion = row.version;
-      const fallback = this.deps.drafts?.hasV2
-        ? (row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null)
-        : (row.snapshot ?? row.commit_sha);
+      const fallback = row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null;
       targetCommit = await resolveRefOrCommit(row.repo_id, LIVE_REF, fallback);
       if (!targetCommit) throw new ApiError(409, "source_not_recorded", `Version ${row.version}'s source was not recorded, so the draft cannot be reset to it.`);
     } else if (target === "pre_brief") {
@@ -3331,9 +3291,7 @@ export class Bots {
       );
       if (!row) throw notFound(`No version ${target}`);
       targetVersion = row.version;
-      const fallback = this.deps.drafts?.hasV2
-        ? (row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null)
-        : (row.snapshot ?? row.commit_sha);
+      const fallback = row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null;
       targetCommit = await resolveRefOrCommit(row.repo_id, versionRef(target), fallback);
       if (!targetCommit) throw new ApiError(409, "source_not_recorded", `Version ${target}'s source was not recorded, so the draft cannot be reset to it.`);
     }
@@ -3385,9 +3343,6 @@ export class Bots {
     bot: string,
     options: { from?: string; to?: string; path?: string; statOnly?: boolean; maxBytes?: number } = {},
   ): Promise<CamelFsDiffResponse> {
-    if (!this.deps.drafts?.hasV2) {
-      throw new ApiError(501, "diff_unavailable", "Draft diff requires a CamelFS repository.");
-    }
     const { rows: [row] } = await this.deps.db.query<{ repo_id: string | null; version: number | null; commit_sha: string | null; snapshot: string | null; saved_snapshot: string | null }>(`
       select b.repo_id, r.version, v.commit_sha, v.snapshot, b.saved_snapshot
       from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version

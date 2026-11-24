@@ -24,11 +24,11 @@ const unused = (reason: string): EnvSetting => ({ class: "unused", reason });
 export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   BOT_MODEL: product("Sets the model bots use for AI."),
   BOT_MODEL_FALLBACK: product("Sets the retry model for bot AI."),
-  BUILDER_MODEL: product("Sets the v1 builder model."),
+  BUILDER_MODEL: unused("The v1 builder path is retired; all builders run on v2 (BUILDER_V2_MODEL)."),
   BUILDER_PROMPT: product("Selects the builder's prompt."),
   BUILDER_TEMPLATES: product("Controls template tools and their prompt instructions."),
   CAMELRUN_SKILLS: product("Serves the SDK reference and authoring guides as camelRun v2 skills, which changes camel-builder's prompt."),
-  BUILDER_THINKING: product("Sets thinking on the v1 path."),
+  BUILDER_THINKING: unused("The v1 builder path is retired; v2 builders do not accept thinking."),
   BUILDER_V2_MODEL: product("Sets the native builder model."),
   BUILDER_VISION_MODEL: product("Describes images for builders without vision."),
   BUILDER_WEB: product("Controls the builder's web tools and their prompt instructions."),
@@ -39,8 +39,8 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   CREDIT_REWARDS: product("Selects the earned-credit rollout."),
   CREDIT_SKUS: product("Enables paid credits and names the Discord SKUs."),
   DECIDE_DAILY_USD: product("Sets each bot's daily decision allowance."),
-  END_USER_CREDITS: product("Rejects obsolete attempts to turn metering off."),
-  END_USER_CREDITS_OWNERS: product("Rejects obsolete attempts to limit metering to listed owners."),
+  END_USER_CREDITS: unused("End-user credits are always on in local Postgres."),
+  END_USER_CREDITS_OWNERS: unused("End-user credits are on for everyone in local Postgres."),
   ERLC_API_KEY: secret("Enables ER:LC calls and the log feed."),
   GPT_CREDIT_MULTIPLIER: product("Scales GPT charges to local wallets."),
   HEAL_MODE: product("Controls automatic repairs and prompts in builder chats."),
@@ -304,7 +304,7 @@ export function variantOverrides(env: Record<string, string | undefined>): Recor
   if (env.MANAGER_THINKING !== undefined) rejectThinking("MANAGER_THINKING");
   if (env.MODEL !== undefined) overrides.BUILDER_V2_MODEL = env.MODEL;
   if (env.MANAGER_MODEL !== undefined) overrides.MANAGER_V2_MODEL = env.MANAGER_MODEL;
-  for (const name of ["BUILDER_THINKING", "BUILDER_PROMPT", "BUILDER_WEB", "BUILDER_TEMPLATES", "BOT_MODEL", "BUILDER_MODEL"]) {
+  for (const name of ["BUILDER_THINKING", "BUILDER_PROMPT", "BUILDER_WEB", "BUILDER_TEMPLATES", "BOT_MODEL"]) {
     if (env[name] !== undefined) overrides[name] = env[name];
   }
   if (env.EVAL_ENV !== undefined) {

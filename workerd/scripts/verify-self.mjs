@@ -6,8 +6,7 @@
 // 3. BotShardDO native SQLite (?shard=preview:test:1&nativeSql=1): $bytes, $bigint, nested sql_begin/sql_commit/sql_rollback,
 //    hybrid host tool forwarding, 100 MB storage cap enforcement, readOnly guard, HTTP /v1/shards/* & DELETE wipe
 // 4. Spectre & sandbox tests: frozen clock, zero dangerous globals, infinite loop CPU interrupt, OOM bomb + healthy recovery
-// 5. renderSvg (valid + SSRF/XXE/script/CSS bypass rejections) & encodePng (RFC 2083 + zlib roundtrip)
-// 6. 2-node `workerd --experimental` S3 cluster failover (deploy, cross-node forwarding, graceful SIGTERM handover)
+// 5. 2-node `workerd --experimental` S3 cluster failover (deploy, cross-node forwarding, graceful SIGTERM handover)
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -16,7 +15,6 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import zlib from "node:zlib";
 import { startMockS3 } from "./mock-s3.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1590,41 +1588,6 @@ const mainWorker :Workerd.Worker = (
       { recovered: true, sum: 42 },
     );
     console.log("  PASS: Frozen clock, zero dangerous globals, CPU interrupt, OOM, stack overflow, Promise throw, timeout, healthy recovery");
-
-    // ------------------------------------------------------------------------
-    // 5. encodePng
-    // ------------------------------------------------------------------------
-    console.log("=== [5/6] encodePng ===");
-
-    // encodePng 16x16 RGBA
-    const w = 16;
-    const h = 16;
-    const rgba = Buffer.alloc(w * h * 4);
-    for (let i = 0; i < w * h; i++) {
-      rgba[i * 4] = i & 255;
-      rgba[i * 4 + 1] = 128;
-      rgba[i * 4 + 2] = 255;
-      rgba[i * 4 + 3] = 255;
-    }
-    const pngRes = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/encode-png",
-      { width: w, height: h, rgbaBase64: rgba.toString("base64") },
-      authHeaders,
-    );
-    assert.equal(pngRes.status, 200, JSON.stringify(pngRes.json));
-    assert.equal(pngRes.json.width, w);
-    assert.equal(pngRes.json.height, h);
-    const encPng = Buffer.from(pngRes.json.dataBase64, "base64");
-    assert.equal(encPng.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-    // Verify IDAT decompresses via zlib.inflateSync
-    const idatIdx = encPng.indexOf(Buffer.from("IDAT"));
-    assert.ok(idatIdx > 8);
-    const idatLen = encPng.readUInt32BE(idatIdx - 4);
-    const inflated = zlib.inflateSync(encPng.subarray(idatIdx + 4, idatIdx + 4 + idatLen));
-    assert.equal(inflated.length, (w * 4 + 1) * h);
-    console.log("  PASS: renderSvg (valid + 7 SSRF/XXE/XSS/CSS attacks blocked) & encodePng verified");
   } finally {
     await killProc(singleProc);
     await new Promise((resolve) => singleLog.end(resolve));

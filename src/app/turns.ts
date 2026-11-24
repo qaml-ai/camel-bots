@@ -358,16 +358,25 @@ export class Turns {
           if (record.state !== "running") break;
           continue;
         }
-        const polled = await camelRun.events(row.agent_id, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
-        cursor = polled.cursor;
         let responded = false;
-        for (const { data } of polled.events) {
-          if (data.type === "snapshot" && data.requestId === row.id) folded.snapshot(data.turn);
-          else if (data.type === "event" && data.event?.type === "file_presented" && (data.requestId === row.id || !data.requestId)) await stream.present(data.event.file, data.event.url);
-          else if (data.type === "event" && data.requestId === row.id) folded.take(data.event);
-          else if (data.type === "response" && data.id === row.id) responded = true;
+        try {
+          const polled = await camelRun.events(row.agent_id, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+          cursor = polled.cursor;
+          for (const { data } of polled.events) {
+            if (data.type === "snapshot" && data.requestId === row.id) folded.snapshot(data.turn);
+            else if (data.type === "event" && data.event?.type === "file_presented" && (data.requestId === row.id || !data.requestId)) await stream.present(data.event.file, data.event.url);
+            else if (data.type === "event" && data.requestId === row.id) folded.take(data.event);
+            else if (data.type === "response" && data.id === row.id) responded = true;
+          }
+          stream.show(folded.text, folded.status);
+        } catch (error) {
+          if (!signal.aborted && error instanceof CamelRunError && error.status === 502) {
+            // Stream closed early (e.g., agent deleted mid-turn): probe request state so 404 surfaces as agent_gone.
+            record = await camelRun.request(row.agent_id, row.id, 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+            if (record.state !== "running") break;
+          }
+          throw error;
         }
-        stream.show(folded.text, folded.status);
         // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
         if (responded || Date.now() - checked > 120_000) {
           checked = Date.now();
@@ -434,7 +443,7 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
-    if (costUsd > 0 && this.options.credits?.isLocal) {
+    if (costUsd > 0 && this.options.credits) {
       const credit = row.preview ? { subject: row.preview.owner, bucket: BUILDER_BUCKET } : await botCredit(db, row.bot);
       await this.options.credits.debit(credit.subject, credit.bucket, costUsd, `turn:${row.id}`, { call: "response", agent: row.agent_id }).catch(error => {
         console.error(JSON.stringify({ type: "local_credit_debit_failed", bot: row.bot, turn: row.id, error: (error as Error).message }));

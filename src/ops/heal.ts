@@ -250,11 +250,11 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
       coalesce(${TEAM_SQL("t.owner")}, false) as team, r.version as live_version, i.risk_reasons,
       m.tripped_at as breaker_at,
       (rf.owner is not null) as refusals,
-      greatest(t.updated_at, t.saved_at, w.started_at, p.last_at, v.last_at, s.last_at) as touched_at
+      greatest(t.updated_at, t.saved_at, p.last_at, v.last_at, s.last_at) as touched_at
     from target t
     left join discord_bots d on d.bot = t.bot left join users u on u.id = t.owner
     left join bot_releases r on r.bot = t.bot left join bot_insights i on i.bot = t.bot
-    left join breakers m on m.bot = t.bot left join bot_workers w on w.bot = t.bot
+    left join breakers m on m.bot = t.bot
     left join previews p on p.bot = t.bot left join versions v on v.bot = t.bot
     left join sends s on s.owner = t.owner left join refusals rf on rf.owner = t.owner`, [team, bots])).rows : [];
   const factOf = new Map(facts.map(row => [row.bot as string, row]));

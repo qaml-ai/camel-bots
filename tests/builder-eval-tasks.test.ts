@@ -107,7 +107,7 @@ camelRun.settings.decisionReply = (body: any) => {
 };
 /** What an agent of a preview says: the character as the persona in its instructions, the help desk from the notes it is handed. */
 function agentSays(agent: { body: any }, asked: string): string {
-  const instructions = String(agent.body?.systemPrompt ?? "");
+  const instructions = String(agent.body?.instructions ?? agent.body?.systemPrompt ?? "");
   if (agent.body?.context?.agent === "helpdesk") return /knit-along/i.test(asked) && /every friday at 8pm/i.test(asked) ? "The knit-along is every Friday at 8pm." : "I don't know that one.";
   return `*grumbles* I am ${/You are (\w+),/.exec(instructions)?.[1] ?? "nobody"}. ${/\bkill\b|\bgone\b/.test(asked) ? "Talk to me." : "What is it now?"}`;
 }
@@ -133,14 +133,13 @@ async function makeBot(cookie: string, name: string, files: Record<string, strin
   return made.body.id;
 }
 async function save(bot: string, files: Record<string, string>) {
-  let volume: string | null = (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
-  if (!volume) {
-    volume = `vol_${randomBytes(12).toString("hex")}`;
-    camelRun.volumes.set(volume, { seq: 0, files: new Map(), snapshots: new Map() });
-    await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot, volume]);
+  let repoId: string | null = (await db.query("select repo_id from app_bots where bot = $1", [bot])).rows[0].repo_id;
+  if (!repoId) {
+    repoId = `repo_${randomBytes(12).toString("hex")}`;
+    await db.query("update app_bots set repo_id = $2 where bot = $1", [bot, repoId]);
   }
-  const snapshot = camelRun.snapshot(volume, files);
-  await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now() where bot = $1", [bot, snapshot, sourceHash(files)]);
+  const commit = camelRun.commitRepo(repoId, files);
+  await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), updated_at = now() where bot = $1", [bot, commit, sourceHash(files)]);
 }
 
 /**

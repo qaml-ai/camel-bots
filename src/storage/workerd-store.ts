@@ -7,7 +7,6 @@ import {
 } from "../runtime/workerd-exec.ts";
 import type { BotHost, BotStorage, SqlBatchResult, SqlBatchStatement, SqlRow, SqlValue } from "../types.ts";
 import { QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
-import type { Route } from "./ownership.ts";
 import {
   decodeWorkerdSqlRow,
   encodeWorkerdSqlValue,
@@ -80,7 +79,6 @@ export type WorkerdClientSource = WorkerdClient | (() => Promise<WorkerdClient>)
 export interface BotDatabaseLike extends BotStorage, BotSql {
   readonly bot: string;
   readonly sql: BotSql;
-  readonly isWorkerd?: boolean;
   readonly queued: number;
   readonly backlog: number;
   readonly pages: number;
@@ -103,9 +101,8 @@ export interface BotDatabaseLike extends BotStorage, BotSql {
  * Store contract satisfied by `WorkerdBotStore`.
  */
 export interface BotStoreLike {
-  route(bot: string): Promise<Route>;
   open(bot: string): Promise<BotDatabaseLike>;
-  release(bot: string, options?: { compact?: boolean }): Promise<void>;
+  release(bot: string): Promise<void>;
   destroy(bot: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -178,7 +175,6 @@ function isWriteSql(sql: string): boolean {
  */
 export class WorkerdBotDatabase implements BotDatabaseLike {
   readonly bot: string;
-  readonly isWorkerd = true;
   private readonly getClient: () => Promise<WorkerdClient>;
   private readonly maxStorageBytes?: number;
   private readonly onSize?: (bytes: number) => void;
@@ -715,11 +711,6 @@ export class WorkerdBotStore implements BotStoreLike {
     }
   }
 
-  /** All shards are served directly by `BotShardDO` from any node (zero Postgres lease overhead). */
-  async route(_bot: string): Promise<Route> {
-    return "self";
-  }
-
   /** Open `bot` directly on `BotShardDO`. */
   async open(bot: string): Promise<WorkerdBotDatabase> {
     if (!this.knownShards.has(bot)) {
@@ -747,7 +738,7 @@ export class WorkerdBotStore implements BotStoreLike {
   }
 
   /** Release cached local handle(s) for `bot`. */
-  async release(bot: string, _options: { compact?: boolean } = {}): Promise<void> {
+  async release(bot: string): Promise<void> {
     const isRoot = storeGroup(bot) === bot;
     const targets: string[] = [];
     for (const key of this.workerdDbs.keys()) {

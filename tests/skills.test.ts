@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { managerDefinitionKey, managerKey, managerV2Instructions } from "../src/api/bot-managers.ts";
-import { BotWorkers, workerKey, workerV2Instructions } from "../src/api/bot-workers.ts";
+import { BotWorkers, healKey, workerV2Instructions } from "../src/api/bot-workers.ts";
 import { TOPICS } from "../src/api/guides.ts";
 import {
   BUILDER_SKILL_SLUGS,
@@ -343,15 +343,15 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   assert.equal(managerPayload.skills, undefined);
   assert.equal(managerPayload.compactThresholdTokens, undefined);
 
-  // Worker v2 agent upsert also carries CODE_SKILL_SLUGS, compactThresholdTokens: 36_000, and lean instructions.
+  // Shadow heal worker v2 agent upsert also carries CODE_SKILL_SLUGS, compactThresholdTokens: 36_000, and lean instructions.
   const workers = new BotWorkers({
     db,
     publicUrl: PUBLIC_URL,
     v2Tenant: V2_TENANT,
     v2Fetch: fetchV2,
   });
-  await workers.ensure(OWNER, botId, { id: repoId });
-  const workerPayload = agents.get(workerKey(PUBLIC_URL, botId));
+  await workers.ensureHeal(botId, { id: repoId });
+  const workerPayload = agents.get(healKey(PUBLIC_URL, botId));
   assert.deepEqual(workerPayload.skills, [...CODE_SKILL_SLUGS]);
   assert.equal(workerPayload.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
   assert.ok(Buffer.byteLength(workerV2Instructions(true, true)) <= 5_000);

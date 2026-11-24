@@ -31,7 +31,7 @@ async function fakeCamelRun() {
   const server = createServer(async (req: IncomingMessage, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
-    if (req.method === "POST" && req.url === "/v1/runs") {
+    if (req.method === "POST" && req.url === "/v2/runs/text") {
       runs.push({ body: JSON.parse(body), headers: req.headers });
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify({ id: `run_${runs.length}`, status: "completed", text: "Counting is my favorite thing!", error: null, usage: { costUsd: 0.002 } }));
@@ -178,9 +178,8 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.ok(gateway.connections.at(-1)!.received.some(payload => payload.op === 6), "the shard resumed");
   assert.equal(camelRun.runs.length, 1);
   assert.equal(camelRun.runs[0].headers.authorization, "Bearer camelrun-key");
-  assert.equal(camelRun.runs[0].body.codeMode, false);
   assert.match(camelRun.runs[0].body.input, /ana says: .* how high can you count\?/i);
-  assert.match(camelRun.runs[0].body.systemPrompt, /now 3/);
+  assert.match(camelRun.runs[0].body.instructions, /now 3/);
   assert.deepEqual((await a.db.query("select usd from bot_ai_spend where bot = 'counter'")).rows.map(row => Number(row.usd)), [0.002]);
   await events(3);
 
