@@ -602,19 +602,36 @@ export class WorkerdClient {
       body = JSON.stringify(options.body);
     }
     const timeout = options.timeoutMs ?? this.timeoutMs;
-    const timeoutSignal = AbortSignal.timeout(timeout);
-    const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-    const response = await this.fetchImpl(endpoint, {
-      method,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      signal,
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new WorkerdHttpError(response.status, text);
+    const maxAttempts = 3;
+    for (let attempt = 1; ; attempt++) {
+      const timeoutSignal = AbortSignal.timeout(timeout);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+      try {
+        const response = await this.fetchImpl(endpoint, {
+          method,
+          headers,
+          ...(body !== undefined ? { body } : {}),
+          signal,
+        });
+        if (!response.ok) {
+          const text = await response.text().catch(() => "");
+          if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, attempt * 350));
+            continue;
+          }
+          throw new WorkerdHttpError(response.status, text);
+        }
+        return await response.json() as T;
+      } catch (err) {
+        if (err instanceof WorkerdHttpError || options.signal?.aborted || attempt >= maxAttempts) {
+          throw err;
+        }
+        if ((err as { name?: string })?.name === "TimeoutError" || (err as { name?: string })?.name === "AbortError") {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, attempt * 350));
+      }
     }
-    return await response.json() as T;
   }
 
   health(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<WorkerdHealth> {
@@ -687,6 +704,7 @@ export class WorkerdClient {
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<WorkerdImportResponse> {
     return this.request<WorkerdImportResponse>("POST", `/v1/shards/${encodeURIComponent(shardId)}/import`, {
+      timeoutMs: 120_000,
       ...options,
       auth: true,
       body: request,

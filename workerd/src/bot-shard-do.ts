@@ -1252,27 +1252,37 @@ function readWithoutRowidMap(sql: SqlStorage): Map<string, boolean> {
 
 /**
  * Builds a SELECT projection that preserves exact 64-bit SQLite integers (> Number.MAX_SAFE_INTEGER)
- * via a companion CAST(... AS TEXT) column so workerd's JS double conversion never loses precision.
+ * via a single packed JSON array column (`__bi`) so wide tables (50–98 columns) never exceed
+ * workerd SQLite's 100-column result-set limit (`SQLITE_MAX_COLUMN`).
  */
 function buildExactSelectProjection(columns: string[], includeRowidExpr?: string | null): string {
   const parts: string[] = [];
   if (includeRowidExpr) {
     parts.push(`${includeRowidExpr} AS "__rid"`);
   }
+  const bigExprs: string[] = [];
   for (let i = 0; i < columns.length; i++) {
     const q = quoteIdent(columns[i]!);
     parts.push(`${q} AS "__c${i}"`);
-    parts.push(
-      `CASE WHEN typeof(${q}) = 'integer' AND (${q} > 9007199254740991 OR ${q} < -9007199254740991) THEN CAST(${q} AS TEXT) ELSE NULL END AS "__b${i}"`,
+    bigExprs.push(
+      `CASE WHEN typeof(${q}) = 'integer' AND (${q} > 9007199254740991 OR ${q} < -9007199254740991) THEN CAST(${q} AS TEXT) ELSE NULL END`,
     );
+  }
+  if (bigExprs.length > 0) {
+    parts.push(`json_array(${bigExprs.join(", ")}) AS "__bi"`);
   }
   return parts.join(", ");
 }
 
 function decodeExactRow(raw: Record<string, SqlStorageValue>, colCount: number): unknown[] {
   const out = new Array<unknown>(colCount);
+  const biRaw = raw["__bi"];
+  const bigArr =
+    typeof biRaw === "string" && biRaw.includes('"')
+      ? (JSON.parse(biRaw) as Array<string | null>)
+      : null;
   for (let i = 0; i < colCount; i++) {
-    const bigText = raw[`__b${i}`];
+    const bigText = bigArr ? bigArr[i] : null;
     if (typeof bigText === "string") {
       out[i] = { $bigint: bigText };
     } else {

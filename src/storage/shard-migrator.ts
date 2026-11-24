@@ -852,7 +852,7 @@ export class ShardMigrator {
         }),
       );
 
-      if (error instanceof NotOwner || error instanceof ShardMigrationError) {
+      if (error instanceof NotOwner || error instanceof LostClaim || error instanceof ShardMigrationError) {
         throw error;
       }
       throw new ShardMigrationError(shardId, `Failed to migrate shard ${shardId}: ${message}`, {
@@ -962,12 +962,19 @@ export class ShardMigrator {
         union select bot as shard_id from bot_snapshots
       ) legacy
       left join bot_shard_storage s on s.shard_id = legacy.shard_id
-      where coalesce(s.storage_backend, 'legacy') <> 'workerd'
+      left join bot_owners o on o.bot = legacy.shard_id
+      left join nodes n on n.session = o.session
+      where (
+          s.storage_backend is null
+          or s.storage_backend = 'legacy'
+          or (s.storage_backend = 'migrating' and s.updated_at < now() - interval '2 minutes')
+        )
+        and (o.session is null or n.session is null or n.expires_at <= now() or o.session = $2)
         and legacy.shard_id not like '%:%'
         ${previewFilter}
       order by legacy.shard_id asc
       limit $1`,
-      [limit],
+      [limit, this.ownership.sessionId],
     );
     return rows.map((r) => r.shard_id);
   }
@@ -1002,7 +1009,7 @@ export class ShardMigrator {
           if (res.status === "already_migrated") result.alreadyMigrated.push(shardId);
           else result.migrated.push(shardId);
         } catch (err) {
-          if (err instanceof NotOwner) {
+          if (err instanceof NotOwner || err instanceof LostClaim) {
             result.skippedNotOwner.push(shardId);
           } else {
             result.failed.push({
