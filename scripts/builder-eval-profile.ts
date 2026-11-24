@@ -76,6 +76,10 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   AGENT_SANDBOX_DIR: processSetting(false, "Use the local sandbox directory."),
   WORKERD_URL: infrastructure("Run workerd locally."),
   WORKERD_AUTH_TOKEN: infrastructure("Local workerd needs no remote pool token."),
+  CLICKHOUSE_URL: infrastructure("Keep eval telemetry off production ClickHouse."),
+  CLICKHOUSE_DATABASE: infrastructure("Keep eval telemetry off production ClickHouse."),
+  CLICKHOUSE_USER: infrastructure("Keep eval telemetry off production ClickHouse."),
+  CLICKHOUSE_PASSWORD: infrastructure("Keep eval telemetry off production ClickHouse."),
   WORKERD_MAX_CONCURRENT: processSetting(false, "Use the eval pool's capacity."),
   WORKERD_BIN: processSetting(false, "Use the locally installed workerd binary."),
 
