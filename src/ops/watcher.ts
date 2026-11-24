@@ -381,8 +381,56 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([dmAlerts(db), publicReports(db, now), botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
-  return results.flat();
+  const checks: Array<[string, () => Promise<Finding[]>]> = [
+    ["dm_alerts", () => dmAlerts(db)],
+    ["public_reports", () => publicReports(db, now)],
+    ["bot_failures", () => botFailures(db)],
+    ["bots_failing_wide", () => botsFailingWide(db)],
+    ["ai_calls_failing", () => aiCallsFailing(db)],
+    ["silent_bots", () => silentBots(db)],
+    ["own_apps", () => ownApps(db)],
+    ["gateway", () => gateway(db, now)],
+    ["inbox", () => inbox(db)],
+    ["overloads", () => overloads(db)],
+    ["smoke", () => smoke(db)],
+    ["smoke_skipped", () => smokeSkipped(db)],
+    ["agent_turns", () => agentTurns(db)],
+    ["agent_definitions", () => agentDefinitions(db)],
+    ["end_user_credits", () => endUserCredits(db)],
+    ["builder", () => builder(db)],
+    ["http_5xx", () => http5xx(db)],
+    ["funnel", () => funnel(db)],
+    ["signin_failures", () => signinFailures(db)],
+    ["signups_quiet", () => signupsQuiet(db, now, options.team)],
+    ["budget", () => budget(db)],
+    ["drains", () => drains(db)],
+    ["mass_moderation", () => massModeration(db)],
+    ["moderation_breakers", () => moderationBreakers(db)],
+    ["raised_safety_limits", () => raisedSafetyLimits(db)],
+    ["discord_invalid_requests", () => discordInvalidRequests(db)],
+    ["missing_permissions", () => missingPermissions(db)],
+    ["camelrun_spend", () => camelRunSpend(db, now)],
+    ["camelrun_busy", () => camelRunBusy(db, now)],
+    ["camelrun_busy_refused", () => camelRunBusyRefused(db)],
+    ["paying_person_limited", () => payingPersonLimited(db)],
+    ["bot_storage", () => botStorage(db)],
+    ["guilds", () => guilds(db)],
+    ["reach", () => reach(db)],
+    ["hidden_channels", () => hiddenChannels(db)],
+    ["voice_latency", () => voiceLatency(db)],
+    ["voice_errors", () => voiceErrors(db)],
+    ["heal_errors", () => healErrors(db)],
+    ["referral_spike", () => referralSpike(db, options.referrals, now)],
+    ["reward_spike", () => rewardSpike(db, options.rewards, now)],
+  ];
+  const settled = await Promise.allSettled(checks.map(async ([name, run]) => {
+    try { return await run(); }
+    catch (error) {
+      console.error(JSON.stringify({ type: "ops_check_failed", check: name, error: clip(error, 300) }));
+      return [] as Finding[];
+    }
+  }));
+  return settled.flatMap(entry => entry.status === "fulfilled" ? entry.value : []);
 }
 
 /** Earned credits are a review signal only. Never blocks or changes a grant. */
@@ -800,8 +848,10 @@ async function silentBots(db: Db): Promise<Finding[]> {
   const { perDay, quietHours, activeGapFactor, gapFactor } = THRESHOLDS.silentBot;
   // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
   // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
-  const { rows } = await db.query(`
-    with eligible as (
+  // Phase 1: find steady silent candidates using (bot, at) index probes to eliminate non-7-day bots before scanning
+  // the 7-day event window, and only run the server-activity lookup in Phase 2 when relevant bots exist.
+  const { rows: relevant } = await db.query<{ bot: string; name: string; last_at: Date; n: number; lull_s: number }>(`
+    with eligible as materialized (
       select r.bot, d.name,
         coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
       from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
@@ -820,6 +870,8 @@ async function silentBots(db: Db): Promise<Finding[]> {
         where e.bot = el.bot and e.at > now() - interval '9 days'
         order by e.at desc limit 1) last_ev
       where not el.no_msg and last_ev.at < now() - make_interval(hours => $2)
+        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days')
+        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days')
       union all
       select el.bot, el.name, el.no_msg, last_ev.at as last_at
       from eligible el
@@ -827,7 +879,9 @@ async function silentBots(db: Db): Promise<Finding[]> {
         select e.at from bot_events e
         where e.bot = el.bot and e.at > now() - interval '9 days' and e.kind <> 'message'
         order by e.at desc limit 1) last_ev
-      where el.no_msg and last_ev.at < now() - make_interval(hours => $2)),
+      where el.no_msg and last_ev.at < now() - make_interval(hours => $2)
+        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days' and e.kind <> 'message')
+        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days' and e.kind <> 'message')),
     week_raw as (
       select c.bot, c.last_at, e.at from candidates c
       cross join lateral (
@@ -847,42 +901,58 @@ async function silentBots(db: Db): Promise<Finding[]> {
     days as (select bot, day, count(*)::int as n, coalesce(max(gap), interval '0') as lull from week group by 1, 2),
     steady as (
       select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
-      from days group by bot having count(*) filter (where n >= $1) = 7),
-    relevant as materialized (
-      select c.bot, c.name, c.last_at, s.n, s.lull_s
-      from candidates c join steady s using (bot)
-      where extract(epoch from now() - c.last_at) >= greatest($2 * 3600, $3 * s.lull_s)),
+      from days group by bot having count(*) filter (where n >= $1) = 7)
+    select c.bot, c.name, c.last_at, s.n, s.lull_s
+    from candidates c join steady s using (bot)
+    where extract(epoch from now() - c.last_at) >= greatest($2 * 3600, $3 * s.lull_s)`, [perDay, quietHours, activeGapFactor]);
+  if (!relevant.length) return [];
+
+  // Phase 2: only for the few steady silent bots, check owner activity and peer-bot activity in their servers.
+  const now = Date.now();
+  const minSince = new Date(Math.min(...relevant.map(r => Math.max(r.last_at.getTime(), now - 24 * 3600_000))));
+  const { rows: activity } = await db.query<{ bot: string; owner_active: boolean; server_active: boolean }>(`
+    with target as materialized (
+      select t.bot, t.last_at, greatest(t.last_at, now() - interval '24 hours') as since
+      from unnest($1::text[], $2::timestamptz[]) as t(bot, last_at)
+    ),
     relevant_guilds as materialized (
-      select r.bot, greatest(r.last_at, now() - interval '24 hours') as since, g.guild
-      from relevant r join discord_bindings g on g.bot = r.bot),
+      select t.bot, t.since, g.guild
+      from target t join discord_bindings g on g.bot = t.bot
+    ),
     relevant_channels as materialized (
-      select distinct ch.channel, ch.guild from bot_channels ch where ch.guild in (select guild from relevant_guilds)),
+      select distinct ch.channel, ch.guild from bot_channels ch where ch.guild in (select guild from relevant_guilds)
+    ),
     other_activity as materialized (
       select o.bot, rc.guild, max(o.at) as max_at
       from bot_events o join relevant_channels rc on rc.channel = o.channel
-      where o.at > (select min(since) from relevant_guilds)
+      where o.at > $3::timestamptz
         and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
-      group by o.bot, rc.guild)
-    select r.bot, r.name, r.last_at, r.n, r.lull_s,
-      exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = r.bot
+      group by o.bot, rc.guild
+    )
+    select t.bot,
+      exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = t.bot
         and (u.last_seen_at > now() - interval '72 hours'
           or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
       exists (
         select 1 from relevant_guilds rg join other_activity oa on oa.guild = rg.guild and oa.bot <> rg.bot and oa.max_at > rg.since
-        where rg.bot = r.bot) as server_active
-    from relevant r`, [perDay, quietHours, activeGapFactor]);
-  const now = Date.now();
+        where rg.bot = t.bot) as server_active
+    from target t`, [relevant.map(r => r.bot), relevant.map(r => r.last_at), minSince]);
+  const activityOf = new Map(activity.map(row => [row.bot, row]));
+
   const findings: Finding[] = [];
-  for (const row of rows) {
+  for (const row of relevant) {
+    const act = activityOf.get(row.bot);
+    const serverActive = act?.server_active ?? false;
+    const ownerActive = act?.owner_active ?? false;
     const quietMs = now - (row.last_at as Date).getTime();
     const lullMs = Number(row.lull_s) * 1000;
-    const needMs = Math.max(quietHours * 3600_000, (row.server_active ? activeGapFactor : gapFactor) * lullMs);
+    const needMs = Math.max(quietHours * 3600_000, (serverActive ? activeGapFactor : gapFactor) * lullMs);
     if (quietMs < needMs) continue;
     const hours = (ms: number) => `${Math.round(ms / 360_000) / 10} h`;
     findings.push({
       key: `silent_bot:${row.bot}`, check: "silent_bot", severity: "warn",
-      summary: `@${row.name}: no events for ${hours(quietMs)} (${Math.round(row.n / 7)} a day the week before, longest daily lull about ${hours(lullMs)})${row.server_active ? "; other bots in its servers had events meanwhile" : ""}`,
-      detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive: row.server_active, ownerActive: row.owner_active },
+      summary: `@${row.name}: no events for ${hours(quietMs)} (${Math.round(row.n / 7)} a day the week before, longest daily lull about ${hours(lullMs)})${serverActive ? "; other bots in its servers had events meanwhile" : ""}`,
+      detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive, ownerActive },
     });
   }
   return findings;
