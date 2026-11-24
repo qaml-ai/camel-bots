@@ -156,6 +156,7 @@ export const STEPS: Record<string, Step> = {
     return asks(translateText("Asking you to add {value1}", { value1: String(name) }), translateText("Asking you to add {value1}", { value1: String(name) }), translateText("Got {value1}", { value1: String(name) }), translateText("Didn't get {value1}", { value1: String(name) }));
   },
   request_client_secret: asks("Asking for a client secret", "Asking for a client secret", "Got the client secret", "Didn't get a client secret"),
+  request_activity_setup: asks("Waiting for you to put its dashboard inside Discord", "Putting its dashboard inside Discord", "Put its dashboard inside Discord", "Didn't put its dashboard inside Discord"),
   switch_app: same("Switching its Discord app", "Switched its Discord app"),
   enable_message_content: same("Turning on Message Content", "Turned on Message Content"),
   set_made_with: (args, part) => {

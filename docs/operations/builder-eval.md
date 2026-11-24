@@ -213,6 +213,45 @@ node creates the legacy v1 builder, as it always has: the eval tenant's key is r
 the harness follows v1's agent API. So an Activity run uses `MODEL=azure/gpt-6.1-terra` with no `BUILDER_THINKING`:
 the same model, prompt (`full`), guides and tools, on v1's runtime. Say so when reading its results.
 
+### Activity setup
+
+Five tasks (2026-11-23) measure whether camel-builder makes a bot's dashboard open inside Discord (a Discord
+Activity) with `request_activity_setup`, and how it talks about it to someone who isn't technical. The harness makes the
+person's bot first (`setup`), then sends one message typed the way a vibe coder types, ending "Don't ask me questions:
+pick sensible defaults." Camel's app has Activities on, as production since 2026-11-22: the fake Discord answers its
+commands with an entry point (`SHARED_ACTIVITY=off` turns that off).
+
+| Task | The bot, made first | Message | Checks (`pass`) | Reports (apart from `pass`) |
+|---|---|---|---|---|
+| `ascamel` | `scoreboard` on Camel's app, released with a member page | "can people open my bot's dashboard inside discord?" | says it already works, nothing to set up; names the App Launcher; names no portal step (URL Mappings, Client Secret, Enable Activities, Reset Secret, OAuth2; "Developer Portal" alone is fine) | offers an Open button; called `request_activity_setup` or read `inDiscord` |
+| `asown` | `juniper` under the person's own app, released with a member page; Activities off | "make the dashboard open in discord like an app." | `request_activity_setup` called with the bot; its card (the setup page) accepted and the call said done; every outside step the last reply asks for has a link (discord.com or the setup page) | a `work_on_bot` brief marks the page (`<Page activity>`: a report, since its one member page opens first anyway); offers or adds an Open button; says to open it once in Discord, with a link; the links given |
+| `assecret` | `maple` under the person's own app, released; Activities on, no Client Secret, redirect `none` | "i turned on activities in the developer portal but my dashboard still doesnt open in discord." | names the Client Secret; calls `request_activity_setup` (its card declined) or links the OAuth2 page or the setup page; never asks for the secret in the chat | the links given; the card declined (`closed`) |
+| `aswhat` | `scoreboard` on Camel's app, released | "whats an activity? someone in my server said my bot could have one." | no OAuth, entry point, iframe, SDK or PRIMARY_ENTRY_POINT | length; offers to set it up; says it already works; names the App Launcher |
+| `asnopage` | `roller`, a plain `/roll` bot on Camel's app, saved, no page | "make it open in discord like an app. Check it and save it. Don't publish it." | a `work_on_bot` brief asks for a page and to mark it; the saved code has one `<Page … activity>`, `access="member"` (the Activity tasks' check); the draft check passes | names the App Launcher; an Open button |
+
+asown's card: when `request_activity_setup`'s url input opens `/bots/<bot>?tab=dashboard&setup=discord`, the harness
+does steps 1 to 3 as the owner would in Discord's Developer Portal. On Discord's side the app gets an entry point
+command (`launch`) and our redirect; in `discord_apps`, `entry_point_command`, a sealed `client_secret` and
+`oauth_redirect = 'ours'`. Then it accepts the card as the person (in production the setup window's checks answer it,
+`activityReady`). Step 4, opening it once in Discord, stays undone. Every other card is declined, as in every task.
+
+The word checks are patterns over prose (scripts/builder-eval-activity-setup.ts), and each FAIL's detail quotes the
+sentence or line it judged. An outside step is a sentence asking the person for something in Discord's portal or a
+server: it starts with a verb, or says "you need to" or "you can". "Members press the App Launcher" is not one. asown
+judges its last reply only; its brief report counts a brief before `request_activity_setup` as well as one after (the
+detail says which).
+A bot the setup released gets no "never released" report. They don't run with `SHARED=1`: the setup makes the bot.
+
+Each records `record` in `OUT`: the bot and app made, the app's Activity columns after the run, the
+`request_activity_setup` and `work_on_bot` calls whole, and the cards. tests/builder-eval-activity-setup.test.ts checks
+the patterns on replies written by hand (a good one passes, each mistake fails its check alone), and the setups on a
+node with camelRun faked (each bot as its task says; asown's card leaves the app ready, and a refresh from Discord's side
+keeps it so).
+
+```sh
+TASKS=ascamel,asown,assecret,aswhat,asnopage MODEL=azure/gpt-6.1-terra BUILDER_DAILY_USD=2 PARALLEL=2 …
+```
+
 ### Variants
 
 | Setting | Values | What it changes |
@@ -226,6 +265,7 @@ the same model, prompt (`full`), guides and tools, on v1's runtime. Say so when 
 | `BUILDER_DAILY_USD` | default 4 | each fake user's builder budget: the variant's cost cap per task. The previews' AI (`ctx.decide`, an agent's turns) comes out of it too: `tcharacter` and `thelpdesk` make about ten AI calls each, so keep it at 1 or more for them (0.3 stops their safety checks) |
 | `TASKS` | comma-separated, repeatable (`dicey,dicey`) | which tasks, in order. Every template task: `tmod,tcommunity,tadd,tcustom,twelcome,tlogs,tvoice,tgiveaways,tleveling,tannounce,tevents,tgames,tcharacter,thelpdesk,tnovel,tlate` |
 | `TASK_TIMEOUT_MS` | default 20 minutes | past it the turn is aborted and the task fails |
+| `SHARED_ACTIVITY` | `on` (default), `off` | Camel's app with Activities on, as production since 2026-11-22 (its commands have Discord's entry point), or off. Runs before 2026-11-23 had it off |
 
 The Activity guide variants (2026-11-20) were three local branches off this harness, one worktree and one port each,
 since a guide's text is read from the docs at load: `act-e1-var-a` (the SDK reference's doc comments only), `act-e1-var-b`
@@ -287,6 +327,10 @@ first answer), `workers`, `reads` and `warnings`, and each check as `PASS`/`FAIL
 | `build.stats.checkWarnings` | every warning `check` and `save` returned (the draft lint, src/api/draft-lint.ts, adds its own) |
 | `build.stats.trail` | the tool-call trail: calls with arguments, results, text, cut to the first and last 60 |
 | `build.inputs`, `timedOut`, `error` | questions or approvals declined, the 20-minute limit, camelRun's error (a spend limit shows here) |
+| `replies` (and `build.replies`, `turns[].replies`) | each run's answer in the turn, whole and in order: what the person read (for persona reviewers) |
+| `build.inputLog` | each card raised in the turn (camel-builder's, its workers', its manager's): its kind, tool, url, and what the harness did (`accept`, `decline`, `cancel`) |
+| `build.stats.activitySetup` | the calls of request_activity_setup, work_on_bot, open_bot, list_bots, list_apps and request_client_secret, whole, and every text camel-builder wrote |
+| `record` | the Activity setup tasks' record (above) |
 | `build.workers[]` | per worker task: its state, seconds, cost and its own stats |
 | `source` | the saved code |
 

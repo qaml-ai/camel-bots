@@ -23,7 +23,7 @@ import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type Con
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { mockSetMadeWith, mockPurchaseArrives } from "./made-with";
 import { CREDIT_OFFERS } from "@shared/paywall";
-import { answerTokenRequest, failNextAnswers, failNextSends, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
+import { answerActivitySetup, answerTokenRequest, failNextAnswers, failNextSends, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe, mockMeResponse } from "./help";
 import { mockOps, onTeam } from "./ops";
@@ -143,7 +143,7 @@ export function openMockActivity(id: string) {
   if (!seenSoon) return;
   window.setTimeout(() => {
     const activity = state.bots.find(entry => entry.bot.id === id)?.bot.app?.activity;
-    if (activity) { activity.seen = true; save(state); }
+    if (activity) { activity.seen = true; save(state); answerActivitySetup(id); }
   }, 3000);
 }
 
@@ -514,6 +514,10 @@ async function mockPreview(id: string, request: PreviewRequest, actor: PreviewRu
 }
 
 const apps = mockApps(state, latency, find);
+/** As the server does after a check or a saved secret: the setup card of a bot on that app goes on once it's ready. */
+const appChecked = (appId: string) => {
+  for (const entry of state.bots) if (entry.bot.app?.id === appId) answerActivitySetup(entry.bot.id);
+};
 const LOG_PAGE = Number(new URLSearchParams(window.location.search).get("mockLogs")) || 100;
 let userChat: BuilderChat | null = null;
 
@@ -545,6 +549,16 @@ export const mockApi: Api = {
     if (body.action === "buy" && body.product) mockPurchaseArrives(CREDIT_OFFERS[body.product].credits);
   },
   ...apps,
+  async refreshApp(appId) {
+    const app = await apps.refreshApp(appId);
+    appChecked(appId);
+    return app;
+  },
+  async setAppClientSecret(appId, secret) {
+    const app = await apps.setAppClientSecret(appId, secret);
+    appChecked(appId);
+    return app;
+  },
   ...help,
   ...sharing,
   ...publicLinks,
@@ -1381,7 +1395,9 @@ export const mockApi: Api = {
     if (request.state !== "pending" || new URLSearchParams(window.location.search).get("mockSecretRequest") === "closes") {
       throw new ApiError(409, "request_closed", "A client secret was added for this already.");
     }
-    return { app: await apps.setAppClientSecret(request.app.id, secret), answered: false };
+    const app = await apps.setAppClientSecret(request.app.id, secret);
+    appChecked(app.id);
+    return { app, answered: false };
   },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
 

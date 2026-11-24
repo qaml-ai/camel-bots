@@ -20,7 +20,7 @@ import { CamelRun, type RequestRecord } from "../app/camelrun.ts";
 import { BuilderReadUnavailable, readBuilder } from "../app/builder-read.ts";
 import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, V2_COMPACT_THRESHOLD_TOKENS, isBuilderV2Identity, sniffImageMime, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
-import { appHealth, appView } from "./apps.ts";
+import { activityCanOpen, activityChecklist, activityDone, activityNext, activitySetupUrl, appHealth, appView, inDiscordBrief } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_TOOLS, workerAudience } from "./bot-workers.ts";
 import { BotManagers, managerAudience, personWords, type ManagerNotice } from "./bot-managers.ts";
@@ -164,6 +164,7 @@ export interface BuilderConfig {
   drafts?: Drafts;
   /** Bring-your-own Discord apps, for the tools about them; absent when they are off. */
   apps?: DiscordApps;
+  sharedActivity?: () => boolean;
   /** Bug reports and feedback about camel-bots (report_issue); absent, the tool says it is off. */
   reports?: IssueReports;
   /** What each person may use of their camel-builder, from the web and Discord alike (admit): BUILDER_LIMITS by default. */
@@ -2527,6 +2528,7 @@ export class Builder {
     const request = await this.secretRequest(owner, id);
     if (request.state !== "pending") throw new ApiError(409, "request_closed", request.state === "done" ? "A client secret was added for this already." : "This request expired. Ask camel-builder again.");
     const app = await this.appsOn().setClientSecret(owner, request.app.id, secret);
+    if (app.bot) void this.activityReady(app.applicationId);
     if (app.bot) await this.config.bots.changed(app.bot, owner, "app_settings", { app: app.applicationId, clientSecret: "set" });
     const { rows: [row] } = await this.config.db.query(
       "update builder_secret_requests set fulfilled_at = now() where id = $1 and fulfilled_at is null returning agent", [id]);
@@ -2548,6 +2550,71 @@ export class Builder {
 
   private secretPage(id: string) {
     return new URL(`${SECRET_PATH}${id}`, this.config.publicUrl).toString();
+  }
+
+  /** The app's owner may be waiting on this bot's setup URL. A sign-in can be someone else's. */
+  async activityReady(app: string): Promise<boolean> {
+    try {
+      const { rows: [row] } = await this.config.db.query<BuilderRoute & {
+        bot: string; owner: string; entryPoint: string | null; redirect: AppRecord["redirect"]; clientSecret: boolean; seen: boolean;
+      }>(`
+        select b.bot, b.owner, r.runtime, r.agent, r.v2_agent, a.entry_point_command as "entryPoint", a.oauth_redirect as redirect,
+          a.client_secret is not null as "clientSecret", a.activity_seen_at is not null as seen
+        from discord_apps a join discord_bots d on d.app = a.application_id
+          join app_bots b on b.bot = d.bot and b.owner = a.owner join builder_agents r on r.owner = b.owner
+        where a.application_id = $1 and r.runtime <> 'hold'`, [app]);
+      if (!row || !activityCanOpen(activityChecklist(row))) return false;
+      const agent = row.runtime === "v2" ? this.v2Config(row.owner, row).agentId : row.agent;
+      const url = activitySetupUrl(this.config.publicUrl, row.bot);
+      const input = (await this.pendingInputs(agent)).find(input => input.kind === "url" && input.detail?.url === url
+        && (!input.responders.audience?.length || input.responders.audience.includes(row.owner)));
+      if (!input) return false;
+      await this.answerInput(agent, input.id, { action: "accept" }, { id: row.owner });
+      return true;
+    } catch {
+      console.error(JSON.stringify({ type: "builder_activity_answer_failed", app }));
+      return false;
+    }
+  }
+
+  private inDiscord(listed: Awaited<ReturnType<Bots["get"]>>) {
+    return inDiscordBrief(listed, { ...listed.dashboard!, publicUrl: this.config.publicUrl, sharedOn: !listed.app && !!this.config.sharedActivity?.() });
+  }
+
+  private inDiscordSummary(listed: Awaited<ReturnType<Bots["get"]>>) {
+    // A list reads no drafts (Bots.list): only bots with a live page say anything.
+    const { app, dashboard } = listed;
+    if (!dashboard?.live.length) return {};
+    if (app && !activityCanOpen(app.activity)) return { inDiscord: `${activityDone(app.activity)} set up` };
+    if (!app && !this.config.sharedActivity?.()) return { inDiscord: "camelBot's Activities are off" };
+    return { inDiscord: `opens: members press the App Launcher next to the message box, pick ${app ? app.name : "camelBot"}, then Launch` };
+  }
+
+  private async requestActivitySetup(owner: string, ref: string, context: ToolContext) {
+    const bot = await this.botFor(owner, ref);
+    const access = await this.accessTo(owner, bot);
+    const read = () => this.config.bots.get(owner, bot.id, { ownServers: true, dashboard: true });
+    const listed = await read();
+    const inDiscord = this.inDiscord(listed);
+    const { live, draft } = listed.dashboard!;
+    if (!live.length && draft === false) return { done: false, needsPage: true, inDiscord };
+    const sharedOn = !!this.config.sharedActivity?.();
+    if (!listed.app) return { done: inDiscord.opens || (!!draft && sharedOn), onCamelsApp: true, nothingToSetUp: true, inDiscord };
+    if (access.role !== "owner" || listed.sharing?.role === "collaborator") return { done: false, onlyOwner: listed.sharing?.ownerName ?? "The bot's owner", inDiscord };
+    // requireUrl consumes the answer on replay. Only a fresh call on an already-ready app skips the card.
+    try { await context.requireUrl(activitySetupUrl(this.config.publicUrl, bot.id), `Put @${bot.name}'s dashboard inside Discord`); }
+    catch (error) {
+      // Read again: it may have become ready since, before the card exists for activityReady to answer.
+      if (error instanceof InputRequired) {
+        const now = await read();
+        if (now.app && activityCanOpen(now.app.activity)) return { done: true, already: true, inDiscord: this.inDiscord(now) };
+      }
+      throw error;
+    }
+    const current = await read();
+    const brief = this.inDiscord(current);
+    const done = current.app ? activityCanOpen(current.app.activity) : brief.opens || (!!current.dashboard!.draft && sharedOn);
+    return { done, ...(!done ? { closed: true } : {}), inDiscord: brief };
   }
 
   /**
@@ -3093,14 +3160,14 @@ export class Builder {
     });
     // A collaborator sees no secrets' names nor its inbound webhooks (their links let anyone post to it).
     const mine = access.role === "owner";
-    const [glance, [listed], secrets, webhooks, testServer, shared] = await Promise.all([
-      this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id, { ownServers: true }), mine ? this.config.bots.secretNames([bot.id]) : new Map<string, string[]>(), mine ? this.config.bots.webhooks.list(bot.id) : [],
+    const [glance, listed, secrets, webhooks, testServer, shared] = await Promise.all([
+      this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.get(owner, bot.id, { ownServers: true, dashboard: true }), mine ? this.config.bots.secretNames([bot.id]) : new Map<string, string[]>(), mine ? this.config.bots.webhooks.list(bot.id) : [],
       this.testServerSource(owner, bot.id).then(source => source && openedTestServer(source)).catch((error: unknown) => {
         console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
       }),
       access.shared || (await this.config.db.query("select 1 from manager_briefs where bot = $1 and state in ('pending', 'sent') limit 1", [bot.id])).rowCount ? this.sharedOpen(bot, access) : null,
     ]);
-    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
+    return { bot, ...glance, inDiscord: this.inDiscord(listed), ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
   }
 
   /** open_bot's `shared`, for a shared bot: that its manager agent writes its code, how to send it a change, and who owns it. */
@@ -3307,7 +3374,11 @@ export class Builder {
     // Where its owner pastes a new token outside the chat: the bot's page with its token card open (what the offline
     // notices link to, src/ops/owner-notices.ts).
     const tokenPage = view.status === "needs_token" && app.bot ? tokenPageUrl(this.config.publicUrl, app.bot) : null;
-    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, serverMembers: view.serverMembers, messages, ...(problem ? { problem } : {}), ...(commandsProblem ? { commandsProblem } : {}), ...(tokenPage ? { tokenPage } : {}) };
+    const a = activityChecklist({ entryPoint: app.entryPoint, redirect: app.redirect, clientSecret: app.hasClientSecret, seen: app.activitySeen });
+    const next = activityNext({ id: view.id, name: view.name, activity: a }, this.config.publicUrl, app.smallActivityGuild);
+    // `inDiscord`, not `activity`: an app's `activity` is its presence text (update_app_profile).
+    return { id: view.id, name: view.name, status: view.status, ...(view.statusDetail ? { statusDetail: view.statusDetail } : {}), messageContent: view.messageContent, serverMembers: view.serverMembers, messages, ...(problem ? { problem } : {}), ...(commandsProblem ? { commandsProblem } : {}), ...(tokenPage ? { tokenPage } : {}),
+      inDiscord: { activities: a.on ? "on" : "off", clientSecret: a.clientSecret, redirect: a.redirect ?? "unknown", openedOnce: a.seen, ...(next ? { next } : {}) } };
   }
 
   /**
@@ -3922,12 +3993,12 @@ export class Builder {
         },
       }),
       list_bots: tool({
-        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, its secrets' names (ctx.secrets), and whether it is the one open at /bot.${this.config.madeWithOff === true ? " Owned bots include madeWith (shown, why, until, price, plan); needsLook means give it a look with set_bot_profile before taking the line off." : ""} Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
+        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, inDiscord (dashboard setup), its channels, its secrets' names (ctx.secrets), and whether it is the one open at /bot.${this.config.madeWithOff === true ? " Owned bots include madeWith (shown, why, until, price, plan); needsLook means give it a look with set_bot_profile before taking the line off." : ""} Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
         input: schema.Object({}),
         execute: async (_args, context) => {
           const caller = await this.caller(context.identity);
           const { owner } = caller;
-          const [listed, open, deleted] = await Promise.all([bots.list(owner, undefined, { ownServers: true }), this.mounted(caller), this.deleted(owner)]);
+          const [listed, open, deleted] = await Promise.all([bots.list(owner, undefined, { ownServers: true, dashboard: true }), this.mounted(caller), this.deleted(owner)]);
           // A collaborator sees neither secrets' names nor the owner's made-with prices (src/api/sharing.ts).
           const owned = listed.slice(0, MAX_BOTS).filter(entry => entry.sharing?.role !== "collaborator");
           const [secrets, madeWith, needsLook] = await Promise.all([
@@ -3942,6 +4013,7 @@ export class Builder {
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: ownBindings(entry).slice(0, MAX_CHANNELS).map(channelOf), ...(ownBindings(entry).length > MAX_CHANNELS ? { moreChannels: ownBindings(entry).length - MAX_CHANNELS } : {}),
+              ...this.inDiscordSummary(entry),
               ...otherServersOf(entry),
               ...notAddedOf(entry),
               ...(madeWith?.has(entry.id) ? { madeWith: { ...madeWith.get(entry.id), ...(needsLook?.has(entry.id) ? { needsLook: true } : {}) } } : {}),
@@ -3956,7 +4028,7 @@ export class Builder {
         },
       }),
       open_bot: tool({
-        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status, its own Discord app and its secrets' names. testServer says which real server its test channel copies, or madeUp. check, save and preview work on the open bot only.`,
+        description: `Open a bot to work on it: its draft is mounted at /bot, in place of the bot open before (whose draft stays as it is). Returns its files (the first ${OPEN_LIMITS.files}), the start of its NOTES.md, its status, its own Discord app, inDiscord (dashboard setup and next step) and its secrets' names. testServer says which real server its test channel copies, or madeUp. check, save and preview work on the open bot only.`,
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const caller = await this.caller(context.identity);
@@ -4500,7 +4572,7 @@ export class Builder {
         },
       }),
       list_apps: tool({
-        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, the bot it runs, its installUrl (adds the bot to a server) and, when that bot's release has a userInstall command, userInstallUrl (\"Add to my apps\"). `counted` of `max` (5): apps deleted on Discord don't count.",
+        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, inDiscord (its dashboard's setup to open inside Discord, and the next step), the bot it runs, its installUrl (adds the bot to a server) and, when that bot's release has a userInstall command, userInstallUrl (\"Add to my apps\"). `counted` of `max` (5): apps deleted on Discord don't count.",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -4632,8 +4704,14 @@ export class Builder {
         timeoutMs: 60_000,
         execute: async (args, context) => this.postHello(await this.caller(context.identity), args, context),
       }),
+      request_activity_setup: tool({
+        description: "Make a bot's dashboard open inside Discord, like an app (a Discord Activity): people open its pages from Discord's App Launcher, or from an Open button the bot posts. `bot`: its id (list_bots). On Camel's app there is nothing to set up: it answers at once. On the bot's own Discord app, its owner turns it on in Discord's Developer Portal: this shows them a card in the chat (a link in a DM) that opens a 4-step window, each step with a button to the exact portal page and a check, and a box for the Client Secret (never pasted in the chat). Returns once the dashboard can open in Discord, or when they close it: `inDiscord` (where it stands; `next`: what's left and its link). The bot needs a page first (work_on_bot); after this, work_on_bot marks the page that opens first (`<Page activity>`) and adds an Open button (`activity: true`) if they want one. Tell the person in plain words (\"opens inside Discord\", in next.do's words), and link next.url or setupUrl for every step outside camelBots.",
+        input: schema.Object({ bot }),
+        timeoutMs: 60_000,
+        execute: async ({ bot }, context) => this.requestActivitySetup((await this.caller(context.identity)).owner, bot, context),
+      }),
       request_client_secret: tool({
-        description: "Ask the person for their own Discord app's client secret, in a card in the chat (a link in a DM) where they paste it, with the redirect to add on the app's OAuth2 page: the secret reaches the app, never the chat or you. With it, Add to Discord (request_install) is Discord's one screen for a bot under that app. `app`: its id (list_apps). Returns once they answer: done, or done false.",
+        description: "Ask the person for their own Discord app's client secret, in a card in the chat (a link in a DM) where they paste it, with the redirect to add on the app's OAuth2 page: the secret reaches the app, never the chat or you. With it, Add to Discord (request_install) is Discord's one screen for a bot under that app. It also lets the bot's dashboard open inside Discord (people sign in with it): request_activity_setup walks the owner through that whole setup. `app`: its id (list_apps). Returns once they answer: done, or done false.",
         input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
         timeoutMs: 60_000,
         execute: async (args, context) => this.requestSecret(await this.caller(context.identity), args, context),

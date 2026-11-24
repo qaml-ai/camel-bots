@@ -947,6 +947,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
     builder = new Builder({
+      sharedActivity: activityLaunch.sharedKnown,
       qualifyReferral: owner => referrals.qualify(owner),
       get templateUpdates() { return templateUpdates; },
       db, bots, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),

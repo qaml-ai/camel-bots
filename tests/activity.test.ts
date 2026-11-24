@@ -5,6 +5,7 @@ import { Activities, ACTIVITY_EXCHANGES_IN_FLIGHT, ACTIVITY_REFUSED_CODES_PER_MI
 import { createApi } from "../src/api/api.ts";
 import { Auth } from "../src/api/auth.ts";
 import type { Bots } from "../src/api/bots.ts";
+import type { Builder } from "../src/api/builder.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
 import { ApiError } from "../src/api/http.ts";
 import { compilePages } from "../src/api/pages.ts";
@@ -115,7 +116,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
   });
   t.afterEach(() => { resetDiscordGuard(); takeDiscordResponses(); });
 
-  function fixture(options: { pagesEnabled?: boolean; activity?: boolean; access?: boolean } = {}) {
+  function fixture(options: { pagesEnabled?: boolean; activity?: boolean; access?: boolean; builder?: Builder } = {}) {
     const people = [MEMBER, JOINER, OWNER].map(id => ({
       id, code: randomBytes(20).toString("hex"), ownCode: randomBytes(20).toString("hex"),
       token: randomBytes(24).toString("hex"), revoked: false, name: `Display ${id.slice(-1)}`,
@@ -181,7 +182,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
         return structuredClone(person.guilds);
       },
     });
-    const api = createApi({ publicUrl: origin, bots, auth, apps, publicLinks: { page: async () => ({ bot: ALPHA }) }, now: () => state.now, discord: { clientId: APP, clientSecret: secret, apiBase },
+    const api = createApi({ publicUrl: origin, bots, auth, apps, builder: options.builder, publicLinks: { page: async () => ({ bot: ALPHA }) }, now: () => state.now, discord: { clientId: APP, clientSecret: secret, apiBase },
       pagesEnabled: options.pagesEnabled, pageImageHost: "images.example.test", guildAccess: options.access === false ? undefined : new GuildAccess({ db, auth, targets }),
       activity: options.activity === false ? undefined : { db, vault, secret,
         fetch: async (url: string, init: RequestInit) => {
@@ -860,7 +861,9 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.equal((await f.request("/app-error", appError, dm.session, { "cf-connecting-ip": "192.0.2.2" })).status, 204);
   });
   await t.test("only the hash and a context-sealed Discord token are stored, and expiry respects Discord's lifetime", async () => {
-    const f = fixture(); f.state.expires = 125;
+    const checked: string[] = [];
+    const f = fixture({ builder: { activityReady: async (app: string) => { checked.push(app); return false; } } as Builder });
+    f.state.expires = 125;
     const r = await f.open(OWN), id = hash(r.session);
     assert.ok(/^[0-9a-f]{64}$/.test(r.session)); assert.ok(r.accessToken === f.people[0].token);
     assert.equal(r.expiresAt, new Date(now + 125_000).toISOString());
@@ -874,6 +877,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.equal(shared.expiresAt, new Date(now + 3600_000).toISOString());
     assert.deepEqual((await db.query("select application_id, activity_seen_at is not null as seen from discord_apps order by application_id")).rows,
       [{ application_id: APP, seen: false }, { application_id: OWN, seen: true }]);
+    assert.deepEqual(checked, [OWN]);
   });
   await t.test("stored Discord tokens open only for fresh guild reads", async t => {
     const opens = t.mock.method(vault, "open");

@@ -13,7 +13,7 @@ import { isManagerCall, isWorkerCall, managerBriefId, managerNotice, workerAgent
  */
 
 /** Which card a call shows as: keyed by what it asks (`input.kind`) and its tool, so more can join. */
-export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "botSecret" | "hello" | "pickServer";
+export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "botSecret" | "activity" | "hello" | "pickServer";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
 const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "set_made_with", "remove_app", "set_app_pictures"]);
@@ -67,6 +67,20 @@ export function botSecretRequest(url: string | undefined): { bot: string; name: 
   }
 }
 
+/**
+ * A url input for the in-Discord setup (request_activity_setup): the bot's Dashboard tab with its setup open,
+ * `/bots/<bot>?tab=dashboard&setup=discord`; its bot, else null.
+ */
+export function activitySetupBot(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url, "https://camel.invalid");
+    return parsed.searchParams.get("setup") === "discord" ? (BOT_PAGE.exec(parsed.pathname)?.[1] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function cardKind(part: ToolPart): CardKind | null {
   const name = toolName(part.name);
   const kind = part.input?.kind;
@@ -78,6 +92,7 @@ export function cardKind(part: ToolPart): CardKind | null {
   if ((kind === "url" && tokenRequestId(part.input?.detail.url)) || name === "request_bot_token") return "token";
   if ((kind === "url" && installRequestBot(part.input?.detail.url)) || name === "request_install") return "install";
   if ((kind === "url" && secretRequestId(part.input?.detail.url)) || name === "request_client_secret") return "secret";
+  if ((kind === "url" && activitySetupBot(part.input?.detail.url)) || name === "request_activity_setup") return "activity";
   if ((kind === "url" && botSecretRequest(part.input?.detail.url)) || name === "request_bot_secret") return "botSecret";
   return null;
 }

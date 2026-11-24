@@ -1442,13 +1442,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
   route("PUT", "/api/apps/:app/client-secret", async (request, params, context) => {
     const user = signedIn(context).user.id;
-    return app(await appChanged(user, await appsOn().setClientSecret(user, params.app, (await body(request, S.AppClientSecret)).secret), { clientSecret: "set" }));
+    const record = await appChanged(user, await appsOn().setClientSecret(user, params.app, (await body(request, S.AppClientSecret)).secret), { clientSecret: "set" });
+    if (record.bot) void config.builder?.activityReady(record.applicationId);
+    return app(record);
   });
   route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => {
     const user = signedIn(context).user.id;
     return app(await appChanged(user, await appsOn().setClientSecret(user, params.app, null), { clientSecret: "removed" }));
   });
-  route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await bots.refreshApp(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/refresh", async (_request, params, context) => {
+    const record = await bots.refreshApp(signedIn(context).user.id, params.app);
+    if (record.bot) void config.builder?.activityReady(record.applicationId);
+    return app(record);
+  });
   route("POST", "/api/apps/:app/message-content", async (_request, params, context) => {
     const user = signedIn(context).user.id;
     return app(await appChanged(user, await appsOn().enableMessageContent(user, params.app), { messageContent: "on" }));
@@ -1581,7 +1587,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return json(await pages.call(session, bot, { ...input, preview: false, as: undefined }));
   });
   const imageGuard = new PageGuard();
-  const activities = config.activity && pages ? new Activities({ ...config.activity, auth, pages, apps: config.apps, discord: config.discord, clock }) : null;
+  const activities = config.activity && pages ? new Activities({ ...config.activity, auth, pages, apps: config.apps, discord: config.discord, clock,
+    onSeen: app => { void config.builder?.activityReady(app); } }) : null;
   if (activities && pages) {
     pages.setActivityViewers((hash, user, bot) => activities.viewerFromHash(hash, user, bot));
     const pageSession = async (request: Request) => {
