@@ -1348,9 +1348,6 @@ export const mockApi: Api = {
   async stopManagerBrief() {
     await latency();
   },
-  async stopWorker() {
-    await latency();
-  },
   // Mock mode's workers live in its chat only: there is no stream of their own to watch.
   async workerToken() {
     throw new Error("No worker streams in mock mode");

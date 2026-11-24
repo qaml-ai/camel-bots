@@ -193,14 +193,6 @@ test("a self-healing attempt's worker: the team's, on a scratch copy, with the t
   assert.deepEqual((await tool("failures", { bot: "dice" })).value.groups, []);
 });
 
-test("the chat's per-bot Stop stops that worker only, for its own person", async () => {
-  assert.equal((await api(bo, "POST", `/api/builder/workers/${diceWorker}/stop`)).status, 404);
-  assert.equal(camelRun.agent(diceWorker)!.aborts ?? 0, 0);
-  assert.equal((await api(ana, "POST", `/api/builder/workers/${diceWorker}/stop`)).status, 204);
-  assert.equal(camelRun.agent(diceWorker)!.aborts, 1);
-  assert.equal((await api(ana, "POST", "/api/builder/workers/client_nope/stop")).status, 404);
-});
-
 test("deleting a bot deletes its worker but preserves its owner's builder", async () => {
   const builderAgent = (await db.query("select agent from builder_agents where owner = $1", [USERS.ana.id])).rows[0].agent;
   await db.query(`insert into heal_attempts (bot, version, class, kind, signature, mode, agent, state)

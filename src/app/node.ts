@@ -252,7 +252,7 @@ export interface NodeConfig {
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
    * each (src/ops/read-tokens.ts).
    */
-  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; camelRunDefinitionsLimit?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
+  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
   /**
    * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
    * tag without one), `delayMs` (10 s) after the first node
@@ -1498,8 +1498,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         return { guilds: app.approximate_guild_count, userInstalls: count(app.approximate_user_install_count), userAuthorizations: count(app.approximate_user_authorization_count), verified };
       },
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
-      ...(config.builderV2Tenant ? {} : { definitions: async () => (await agents.runtime.definitions()).length }),
-      ...(config.ops?.camelRunDefinitionsLimit ? { definitionsLimit: config.ops.camelRunDefinitionsLimit } : {}),
     },
     servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),
     ...(healer ? { heal: (signal: AbortSignal) => healer!.round(signal) } : {}),

@@ -246,12 +246,12 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
   const line = workerLine(row.part, resolvedNotice, name, words, watched);
   const live = line.state === "live";
   const stop = async () => {
-    if (row.manager ? !briefId : !row.agentId) return;
+    if (!briefId) return;
     setStopping(true);
     setStopError(null);
     try {
-      if (briefId) { await api.stopManagerBrief(briefId); await brief.refetch(); }
-      else if (row.agentId) await api.stopWorker(row.agentId);
+      await api.stopManagerBrief(briefId);
+      await brief.refetch();
     } catch (error) {
       setStopError(errorText(error));
       setStopping(false);
@@ -272,7 +272,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
             <span className="min-w-0">{live && stopping ? translateMessage("Stopping {value1}…", { value1: name }) : line.text}</span>
             {live ? null : line.state === "done" ? <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" /> : <X aria-hidden className="size-3.5 flex-none" />}
           </button>
-          {live && (row.manager ? briefId : row.agentId) && !stopping ? (
+          {live && briefId && !stopping ? (
             <button type="button" onClick={() => void stop()} aria-label={translateMessage("Stop working on {value1}", { value1: row.bot ?? "this bot" })} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
               <Square aria-hidden className="size-3" />
                <T source={"Stop"} /></button>

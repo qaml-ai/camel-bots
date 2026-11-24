@@ -1963,11 +1963,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/builder/files", async (request, _params, context) => ok(S.BuilderFile, await builder().uploadFile(signedIn(context).user.id, {
     name: decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file", contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
   }), 201));
-  // A per-bot Stop in the chat: one of camel-builder's workers (work_on_bot) stops its task; camel-builder goes on.
-  route("POST", "/api/builder/workers/:agent/stop", async (_request, params, context) => {
-    if (!await builder().workers.stop(signedIn(context).user.id, params.agent)) throw notFound("No such worker");
-    return new Response(null, { status: 204 });
-  });
   route("GET", "/api/builder/briefs/:brief", async (_request, params, context) => {
     const state = await builder().managers.state(signedIn(context).user.id, params.brief);
     if (!state) throw notFound("No such brief");
@@ -2377,7 +2372,6 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     summary: "A file to attach to the user's next message to camel-builder (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded): saved in camel-builder's workspace, and named in the message by its path (the chat's send data `files: [{path, name}]`), which tells camel-builder of it (and, to a model that can't see pictures, what a picture shows)",
   },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
-  { method: "POST", path: "/api/builder/workers/{agentId}/stop", summary: "Stop one of camel-builder's workers (work_on_bot: the agent its call answered with): its task ends, and camel-builder hears so. The user's own only (404 otherwise)", status: 204 },
   { method: "GET", path: "/api/builder/briefs/{briefId}", summary: "The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit.", response: S.ManagerBriefState },
   { method: "POST", path: "/api/builder/briefs/{briefId}/stop", summary: "Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise.", status: 204 },
   { method: "GET", path: "/api/builder/secret-requests/{requestId}", summary: "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only", response: S.SecretRequest },

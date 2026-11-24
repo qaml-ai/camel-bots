@@ -181,7 +181,6 @@ const node = await createNode({
     ...opsAccess,
     ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
-    ...(env.CAMELRUN_DEFINITIONS_LIMIT ? { camelRunDefinitionsLimit: Number(env.CAMELRUN_DEFINITIONS_LIMIT) } : {}),
   },
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   ...("settings" in categories ? { promptCategories: categories.settings } : {}),

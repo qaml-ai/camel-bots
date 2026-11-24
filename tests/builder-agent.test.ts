@@ -150,11 +150,10 @@ test("the chat route reaches the user's own agent; nobody else's", async () => {
   assert.equal(camelRun.agents.size, 2);
 });
 
-test("Stop on camel-builder's reply ends that reply only: its workers (work_on_bot) go on, each with its own Stop", async () => {
+test("Stop on camel-builder's reply aborts the agent", async () => {
   const before = camelRun.agent(agentId)!.aborts ?? 0;
   assert.equal((await call(ana, "POST", CHAT_PATH, { action: "stop" })).status, 200);
   assert.equal(camelRun.agent(agentId)!.aborts, before + 1);
-  assert.equal(camelRun.agent(agentId)!.abortedChildren, "keep");
 });
 
 test("messages: the person's own words, with the bot they view as metadata; at most 8,000 characters", async () => {

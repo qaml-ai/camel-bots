@@ -72,8 +72,6 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   camelrun_spend: "platform_fault",
   /** At 95% of the tenant's busy-agent limit; at 80%, a product_signal. */
   camelrun_busy: "platform_fault",
-  /** camelRun's definitions at 80% (warn) or 95% (critical) of the tenant's limit: releases with agents fail at it. */
-  camelrun_definitions: "platform_fault",
   /** camelRun refusing runs for the tenant's busy agents at once: bots', previews' and camel-builder's turns. */
   camelrun_busy_refused: "platform_fault",
   /** Someone who bought credits held back by a limit: emailed as it opens, once per person, signal and UTC day. */
@@ -205,16 +203,11 @@ export const THRESHOLDS = Object.freeze({
   drainMs: 90_000,
   /** camelRun's spend this UTC month against the tenant's cap (maxMonthlyCost): warn at `warn`, critical at `critical`. */
   camelRunSpend: { capUsd: 10_000, warn: 0.5, critical: 0.8 },
-  /** The tenant's agents busy at once (GET /v1/billing busyAgents) against its limit, the UTC day's peak: warn at `warn`, critical at `critical`. */
+  /** The tenant's agents busy at once (GET /v2/billing busyAgents) against its limit, the UTC day's peak: warn at `warn`, critical at `critical`. */
   camelRunBusy: { warn: 0.8, critical: 0.95 },
-  /**
-   * camelRun's definitions for the tenant (read hourly) against its limit (5,000 for ours since qaml-ai/run#187;
-   * CAMELRUN_DEFINITIONS_LIMIT, or the one its latest refusal named): at `warn`, then `critical`, before releases fail.
-   */
-  camelRunDefinitions: { limit: 5_000, warn: 0.8, critical: 0.95 },
   /** Someone who bought credits refused by a limit: any hit in `windowMin` opens it (docs/operations/observability.md, `paying_person_limited`). */
   payingLimited: { windowMin: 15 },
-  /** A bot's database, as of its latest snapshot, at `warn` of its size cap. */
+  /** A bot's database, as reported from its workerd shard(s) in `bot_snapshots`, at `warn` of its size cap. */
   botStorage: { warn: 0.8 },
   /** Runs camelRun refused for the tenant's busy agents at once (BUSY_AGENT_LIMIT) in `windowMin`: any, then `critical`. */
   camelRunBusyRefused: { windowMin: 30, critical: 10 },
@@ -239,19 +232,15 @@ export const THRESHOLDS = Object.freeze({
 /**
  * What the watcher reads outside Postgres, kept in ops_state for the checks, `health` and the digest: camelRun's spend
  * this month (every round), and the shared app's reach (once a day). With `usage`, camelRun's meter per day and model
- * (GET /v1/usage), the month so far each round: it gives the month's spend, and is kept for the `spend` tool
+ * (GET /v2/usage), the month so far each round: it gives the month's spend, and is kept for the `spend` tool
  * (camelrun_usage_daily, src/ops/spend.ts); a year of it is read once apart (OpsWatcher's background reads).
  */
 export interface ExternalReads {
   monthSpend?: () => Promise<number>;
   usage?: (days: number) => Promise<UsageDay[]>;
   appReach?: () => Promise<AppReach>;
-  /** The tenant's agents busy now and the most it may have busy at once (GET /v1/billing), read every round. */
+  /** The tenant's agents busy now and the most it may have busy at once (GET /v2/billing), read every round. */
   busyAgents?: () => Promise<{ busy: number; limit: number | null }>;
-  /** How many definitions camelRun has for the tenant (GET /v1/definitions). */
-  definitions?: () => Promise<number>;
-  /** The tenant's definitions limit (THRESHOLDS.camelRunDefinitions.limit by default). */
-  definitionsLimit?: number;
   /** The tenant's monthly cap in USD (THRESHOLDS.camelRunSpend.capUsd by default). */
   capUsd?: number;
 }
@@ -305,22 +294,6 @@ export async function refreshExternal(db: Db, reads: ExternalReads, now = new Da
       await save("camelrun_busy", { day, busy, peak, limit, at: now.toISOString() });
     }
     catch (error) { console.error(JSON.stringify({ type: "ops_camelrun_busy_failed", error: (error as Error).message })); }
-  }
-  if (reads.definitions) {
-    const { rows: [last] } = await db.query("select updated_at from ops_state where key = 'camelrun_definitions'");
-    if (!last || now.getTime() - (last.updated_at as Date).getTime() >= 3600_000 - 60_000) {
-      try {
-        // The limit camelRun named when it last refused one wins: it is camelRun's own.
-        const { rows: [refused] } = await db.query("select (detail->>'limit')::int as limit from ops_events where kind = 'agent_definition_limit' and detail->>'limit' is not null order by id desc limit 1");
-        const limit = refused?.limit ?? reads.definitionsLimit ?? THRESHOLDS.camelRunDefinitions.limit;
-        await save("camelrun_definitions", { count: await reads.definitions(), limit, at: now.toISOString() });
-      }
-      catch (error) {
-        if ((error as { status?: number }).status !== 410) {
-          console.error(JSON.stringify({ type: "ops_camelrun_definitions_failed", error: clip(error, 200) }));
-        }
-      }
-    }
   }
   if (reads.appReach) {
     const { rows: [last] } = await db.query("select value, updated_at from ops_state where key = 'guild_count'");
@@ -408,7 +381,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([dmAlerts(db), publicReports(db, now), botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
+  const results = await Promise.all([dmAlerts(db), publicReports(db, now), botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
   return results.flat();
 }
 
@@ -1323,19 +1296,6 @@ export async function camelRunBusy(db: Db, now = new Date()): Promise<Finding[]>
     ...(level === critical ? {} : { class: "product_signal" as const }),
     summary: `camelRun busy agents peaked at ${read.peak} of the tenant's ${read.limit} today (${Math.round(share * 100)}%); past it, turns get 429 BUSY_AGENT_LIMIT`,
     detail: { day, peak: read.peak, busy: read.busy, limit: read.limit, share: Math.round(share * 1000) / 1000 },
-  }];
-}
-
-/** camelRun's definitions for the tenant at THRESHOLDS.camelRunDefinitions.warn of its limit or more (read hourly). */
-export async function camelRunDefinitions(db: Db): Promise<Finding[]> {
-  const read = await external<{ count: number; limit: number; at: string }>(db, "camelrun_definitions");
-  const { warn, critical } = THRESHOLDS.camelRunDefinitions;
-  if (!read || !(read.limit > 0) || read.count < read.limit * warn) return [];
-  const level = read.count >= read.limit * critical ? critical : warn;
-  return [{
-    key: `camelrun_definitions:${Math.round(level * 100)}`, check: "camelrun_definitions", severity: level === critical ? "critical" : "warn",
-    summary: `camelRun definitions: ${read.count} of the tenant's ${read.limit} (${Math.round((100 * read.count) / read.limit)}%); at the limit, releases with new agents fail. scripts/ops.ts definitions lists the unused ones`,
-    detail: { count: read.count, limit: read.limit, readAt: read.at },
   }];
 }
 

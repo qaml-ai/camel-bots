@@ -335,9 +335,6 @@ export const realApi: Api = {
   async stopManagerBrief(briefId) {
     await request("POST", `/api/builder/briefs/${enc(briefId)}/stop`);
   },
-  async stopWorker(agentId) {
-    await request("POST", `/api/builder/workers/${enc(agentId)}/stop`);
-  },
   submitTokenRequest: (id, token) => json(tokenRequestAnswerSchema, "POST", `/api/builder/token-requests/${enc(id)}`, { token }),
 
   apps: () => json(discordAppSchema.array(), "GET", "/api/apps"),

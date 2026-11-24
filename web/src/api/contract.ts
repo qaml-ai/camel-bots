@@ -314,8 +314,6 @@ export interface Api {
   /** request_client_secret's request, and the secret pasted for it (the server answers camel-builder's call). */
   secretRequest(id: string): Promise<SecretRequest>;
   submitSecretRequest(id: string, secret: string): Promise<TokenRequestAnswer>;
-  /** Stops one of camel-builder's workers (work_on_bot's agent): its task ends; camel-builder hears so and goes on. */
-  stopWorker(agentId: string): Promise<void>;
   /** Stop only a manager brief sent by this user, preserving other people's queued work. */
   stopManagerBrief(briefId: string): Promise<void>;
   managerBrief(briefId: string): Promise<ManagerBriefState>;
