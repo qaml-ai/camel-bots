@@ -784,6 +784,24 @@ test("the hourly safety net stops partway through one live login at the call flo
   } finally { rig.close(); }
 });
 
+test("many stale live rows leave room for the daily Twitch and feed repairs", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch, feeds } = await streamsBot(await budgetFiles("callsLeft", Array<number>(25).fill(800), 149));
+  try {
+    twitch.goLive("sam", { id: "st-sam" });
+    for (let i = 0; i < 40; i++) {
+      addRow(rig, { platform: "twitch", key: "sam", live: 1 }, String(100000000000000100n + BigInt(i)));
+    }
+    addRow(rig, { platform: "youtube", key: UC });
+    feeds.serve(YT);
+    await sweep(rig);
+    assert.deepEqual(twitch.calls, ["following", "follow:sam", "stream:sam"]);
+    assert.deepEqual(feeds.watches, [YT]);
+    const [row] = rig.queryIn<{ n: number }>(null,
+      "select count(checked_at) as n from streams_channels where live = 1");
+    assert.ok(row!.n > 0 && row!.n < 40);
+  } finally { rig.close(); }
+});
+
 test("Twitch's rate limit or no answer still posts the go-live with what it had, and a failed replay read still ends it", { skip, timeout: 120_000 }, async () => {
   const { rig, twitch } = await streamsBot();
   try {
@@ -1038,6 +1056,33 @@ test("34. A feed that fails two days running is reported on /settings, stays wat
   } finally { rig.close(); }
 });
 
+test("a feed shared by many servers stops writing notices at the call floor", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await streamsBot(await budgetFiles("callsLeft", Array<number>(25).fill(800), 49));
+  try {
+    const guilds = Array.from({ length: 200 }, (_, i) => String(100000000000000100n + BigInt(i)));
+    rig.execIn(null, `insert into streams_channels (guild_id, platform, key, source)
+      select value, 'youtube', ?, 'staff' from json_each(?)`, UC, JSON.stringify(guilds));
+    const state = `streams:yt:${UC}`, purpose = `youtube ${UC}`;
+    putKv(rig, state, { feed: "uploads", shorts: false, fails: 1, since: Date.now() - DAY });
+    const count = () => rig.queryIn<{ n: number }>(null,
+      "select count(*) as n from core_problems where module = 'streams' and purpose = ?", purpose)[0]!.n;
+    await sweep(rig);
+    assert.equal(kv<{ fails: number }>(rig, state)?.fails, 2);
+    assert.equal(Object.keys(kv<Record<string, number>>(rig, LEFT)!).length, LEFT_CHECKS);
+    const reported = count();
+    assert.ok(reported > 0 && reported < guilds.length);
+
+    // On recovery, every server has a notice from the outage.
+    rig.execIn(null, `insert or ignore into core_problems (guild, module, purpose, kind, detail, at)
+      select guild_id, 'streams', ?, 'other', 'Feed failed', 1 from streams_channels`, purpose);
+    feeds.serve(YT);
+    await sweep(rig);
+    assert.equal(kv<{ fails: number }>(rig, state)?.fails, 0);
+    const remaining = count();
+    assert.ok(remaining > 0 && remaining < guilds.length);
+  } finally { rig.close(); }
+});
+
 test("33. Shorts off leaves a Short out; turned on, its feed is watched and the Short posts as one; the last server removing the channel unwatches both", { skip, timeout: 120_000 }, async () => {
   const { rig, feeds } = await streamsBot();
   try {
@@ -1278,7 +1323,7 @@ test("34c. The daily check drops an unlisted server before the live safety net a
     assert.deepEqual(feeds.unwatches, [feedUrl(solo)]);
     assert.deepEqual([...feeds.watching], [YT]);
     assert.deepEqual(feeds.reads, [YT]);
-    assert.deepEqual(twitch.calls, ["unfollow:bob", "stream:sam", "following"]);
+    assert.deepEqual(twitch.calls, ["unfollow:bob", "following", "stream:sam"]);
     assert.deepEqual([...twitch.heard.keys()], ["sam"]);
     assert.deepEqual(Object.keys(kv<Record<string, number>>(rig, LEFT)!), [IDS.guildA]);
     assert.ok(run.logs.some(line => line.includes(IDS.guildB) && line.includes("camel no longer lists the server")));
@@ -1331,7 +1376,7 @@ test("34c. Discord's missing app answers start a 14-day wait, a successful read 
     assert.deepEqual(rows(rig, other), []);
     assert.deepEqual(kv(rig, UNREACHABLE), {});
     assert.deepEqual(Object.keys(kv<Record<string, number>>(rig, LEFT)!), [owner]);
-    assert.ok(dropped.logs.some(line => line.includes(other) && line.includes("the bot's app has been missing for 14 days")));
+    assert.ok(dropped.logs.some(line => line.includes(other) && line.includes("missing for 14 days or more")));
   } finally { rig.close(); }
 });
 
@@ -1339,7 +1384,7 @@ test("an unclear daily read keeps a server and preserves its unreachable date ev
   const { rig, feeds, twitch } = await streamsBot();
   try {
     const errors = ["Discord GET /guilds/1 failed: 503",
-      "the Discord request queue is full (1000)", "database is locked", "An other server can only be used from an event in that same server."];
+      "database is locked", "An other server can only be used from an event in that same server."];
     const guilds = errors.map((_, i) => String(100000000000000100n + BigInt(i)));
     feeds.serve(YT);
     feeds.watching.add(YT);
@@ -1370,10 +1415,17 @@ test("a busy server read stops the batch and keeps the server's turn", { skip, t
   try {
     const first = IDS.guildA, busy = IDS.guildB, last = "100000000000000003";
     for (const guild of [first, busy, last]) addRow(rig, { platform: "twitch", key: "sam" }, guild);
-    for (const error of ["slow down: a bot can make 200 actions per 10 s", "Discord GET /guilds/1 is rate limited for 1000 ms", TIMEOUT]) {
+    for (const error of ["slow down: a bot can make 200 actions per 10 s",
+      "Discord GET /guilds/1 is rate limited for 1000 ms", TIMEOUT, "the Discord request queue is full (1000)",
+      "a handler can make at most 200 Discord actions per event", "Discord GET /guilds/1 not sent: too many requests",
+    ]) {
       putKv(rig, LEFT, { [first]: 1, [busy]: 2, [last]: 3 });
       rig.refusals.set(`getServer:${busy}`, error);
-      assert.deepEqual(serverReads(await sweep(rig)), [first, busy]);
+      const run = await sweep(rig);
+      assert.deepEqual(serverReads(run), [first, busy]);
+      const warnings = run.logs.filter(line => line.startsWith("warn: [streams] the server check stopped for today:"));
+      assert.equal(warnings.length, 1);
+      assert.ok(warnings[0]!.endsWith(error));
       const checked = kv<Record<string, number>>(rig, LEFT)!;
       assert.ok(checked[first]! > 3);
       assert.equal(checked[busy], 2);
@@ -1455,7 +1507,7 @@ test("a drop running low on calls deletes every row and leaves remaining follows
   } finally { rig.close(); }
 });
 
-test("a failed daily removal rolls back and retries that server first on the next run", { skip, timeout: 120_000 }, async () => {
+test("a failed daily removal rolls back, records the check and goes on", { skip, timeout: 120_000 }, async () => {
   const { rig, feeds } = await streamsBot();
   try {
     const seeded = `streams:seeded:${IDS.guildA}`;
@@ -1466,22 +1518,30 @@ test("a failed daily removal rolls back and retries that server first on the nex
     addRow(rig, { platform: "youtube", key: UC, added_at: 1 }, IDS.guildA);
     addRow(rig, { platform: "twitch", key: "bob", added_at: 1 }, IDS.guildB);
     rig.refusals.set("getServer", UNLISTED);
+    rig.execIn(null, `create trigger busy_drop before delete on streams_channels
+      begin select raise(abort, 'database timed out'); end`);
+    const busy = await sweep(rig);
+    assert.deepEqual(serverReads(busy), [IDS.guildA]);
+    assert.deepEqual(kv(rig, LEFT), {});
+    assert.ok(busy.logs.some(line => line.includes("the server check stopped for today:") &&
+      line.includes("database timed out")));
+    rig.execIn(null, "drop trigger busy_drop");
+    feeds.clear();
     // The server's rows have already been deleted when the last watch's state is released.
     rig.execIn(null, `create trigger keep_feed before delete on kv when old.key = 'streams:yt:${UC}'
       begin select raise(abort, 'feed state write failed'); end`);
     const run = await sweep(rig);
-    assert.deepEqual(serverReads(run), [IDS.guildA]);
+    assert.deepEqual(serverReads(run), [IDS.guildA, IDS.guildB]);
     assert.ok(run.logs.some(line => line.includes("feed state write failed")));
     assert.equal(rows(rig, IDS.guildA).length, 1);
-    assert.equal(rows(rig, IDS.guildB).length, 1);
-    assert.deepEqual(kv(rig, LEFT), {});
+    assert.deepEqual(rows(rig, IDS.guildB), []);
+    assert.ok(kv<Record<string, number>>(rig, LEFT)![IDS.guildA]! > 1);
     assert.deepEqual(kv(rig, seeded), [`youtube:${UC}`]);
     assert.deepEqual(feeds.reads, [YT]);
     assert.ok(feeds.watching.has(YT));
     rig.execIn(null, "drop trigger keep_feed");
-    assert.deepEqual(serverReads(await sweep(rig)), [IDS.guildA, IDS.guildB]);
+    assert.deepEqual(serverReads(await sweep(rig)), [IDS.guildA]);
     assert.deepEqual(rows(rig, IDS.guildA), []);
-    assert.deepEqual(rows(rig, IDS.guildB), []);
     assert.equal(kv(rig, seeded), undefined);
   } finally { rig.close(); }
 });
@@ -1497,11 +1557,11 @@ test("a failed server check leaves the live safety net and daily cleanup running
     rig.execIn(null, "update kv set value = 'broken' where key = ?", UNREACHABLE);
     twitch.know("sam").goLive("sam", { id: "still-live" });
     const run = await sweep(rig);
-    assert.ok(run.logs.some(line => line.includes("couldn't check the servers")));
+    assert.ok(run.logs.some(line => line.startsWith("warn: [streams] couldn't check the servers:")));
     assert.equal(rowFor(rig, "twitch", "bob"), undefined);
     assert.equal(rowFor(rig, "twitch", "sam")?.stream_id, "still-live");
     assert.equal(kv(rig, proof), undefined);
-    assert.deepEqual(twitch.calls, ["stream:sam", "following"]);
+    assert.deepEqual(twitch.calls, ["following", "stream:sam"]);
   } finally { rig.close(); }
 });
 

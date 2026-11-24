@@ -105,9 +105,9 @@ export default defineModule({
     if (daily) {
       await ctx.shared.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
       try { await sweepLeftServers(ctx, core); }
-      catch (error) { core.log(`couldn't check the servers: ${errorText(error)}`); }
+      catch (error) { console.warn(`[streams] couldn't check the servers: ${errorText(error)}`); }
     }
-    if (TWITCH) await liveSafetyNet(ctx, core);
+    if (TWITCH && !daily) await liveSafetyNet(ctx, core);
     if (!daily) return;
     // A code's kv row is one delete each: a pile started by a raid waits for the next day rather than eat the sweep.
     for (const { key, value } of await ctx.shared.kv.list<{ at?: number }>("streams:proof:")) {
@@ -116,6 +116,7 @@ export default defineModule({
     }
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
+    if (TWITCH) await liveSafetyNet(ctx, core);
     // The history log's cut: last and on its own, so a failure here undoes only the cut.
     try { await ctx.shared.sql.transaction(() => pruneLog(ctx, Date.now())); }
     catch (error) { core.log(`couldn't cut the history log: ${errorText(error)}`); }

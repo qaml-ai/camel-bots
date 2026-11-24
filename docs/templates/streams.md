@@ -482,12 +482,14 @@ One table, made by `migrations` (append-only).
 
 **`ctx.kv`** (no expiry of its own, so values carry their time and the daily sweep deletes stale ones):
 
-- `streams:yt:<UC id>`: the channel's feed state for the whole bot: `{ feed, shorts, fails, failingSince }` (`feed`:
+- `streams:yt:<UC id>`: the channel's feed state for the whole bot: `{ feed, shorts, fails, since }` (`feed`:
   `uploads` or `all`; `shorts`: its Shorts feed is watched; `fails`: daily reads in a row that threw). camel keeps what
   it has sent, so the module keeps no seen list. A channel's entry goes only once camel watches none of its URLs, so
   an unwatch that failed is tried again rather than forgotten.
 - `streams:join:<guild>`: the id of the role Make a ping role made: the only role 🔔 Notify me gives out.
 - `streams:proof:<guild>:<user>` `{ login, code, at }` (30 minutes) and `streams:proofs:<guild>` `{ hour, count }`.
+- `streams:own:<guild>` notes a server as the owner's.
+- `streams:seeded:<guild>` lists the FEATURED channels already added to the server.
 - `streams:left-checks` maps each server ID to its last daily check. `streams:unreachable-since` maps each server not
   noted as the owner's where Discord says the app is missing to the first such check since the last successful read.
   The daily sweep forgets servers with no channel rows in both maps.
@@ -654,9 +656,9 @@ questions: {
 - **`core.post`** for every alert (purposes `live`, `member-live`, `video`); edits are `ctx.discord.edit`, deletes
   `ctx.discord.delete`.
 - **Sweep** (hourly): the live safety net (8.3). **Daily**, first: up to 10 `ctx.discord.getServer` reads of servers
-  with channels (10, "The bot removed from a server"), within 300 calls and the event's first 10 seconds. Then one
-  `ctx.feeds.read` per followed YouTube feed (failures
-  and the fallback, 8.4); `ctx.feeds.list()` against the rows, watching what rows lack and unwatching every URL of
+  with active channels (10, "The bot removed from a server"), within 300 calls and the event's first 10 seconds.
+  Then one `ctx.feeds.read` per followed YouTube feed (failures and the fallback, 8.4),
+  `ctx.feeds.list()` against the rows, watching what rows lack and unwatching every URL of
   ours no row wants any more (never `FEATURED`'s): a removal or feed switch whose unwatch failed, or an add that
   rolled back after its watch, would otherwise hold one of camel's 20 feeds a bot for ever; and one
   `ctx.twitch.following()`: rows whose login is `not_found` become `gone`, rows it lacks are followed again (follows
@@ -719,8 +721,9 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
   says the app is missing, the setup stays for servers noted as the owner's (any streams command or button there
   notes it). For other servers the bot waits until Discord says the app is still missing at least 14 days later. A
   successful read clears that date. A slow or down Discord never clears a server's channels, and a busy one stops
-  the day's checks. A cleared server's FEATURED channels come back with its next command or button. After removal, the bot lets go of the feeds and follows only that server used (8.4, 8.6); with few calls
-  left, the rest waits for the next daily sweep, which lets go of what no row follows.
+  the day's checks. A cleared server's FEATURED channels come back with its next command or button. After removal,
+  the bot lets go of the feeds and follows only that server used (8.4, 8.6). With few calls left, this or a later
+  daily sweep releases the rest.
 - **A ping role that can't be pinged.** Not mentionable: the setup card, Test alert, the role select and each alert
   that pings say how to fix it. Under a persona (a server with two or more camel bots), role pings fail whatever the
   role. The module can't see that, so Test alert says it in general terms (section 11).

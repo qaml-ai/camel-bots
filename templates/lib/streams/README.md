@@ -121,7 +121,8 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   and 50 Twitch channels (`OTHERS_SHARE`). The owner's servers are the ones noted (`streams:own:<guild>` in shared kv,
   when camel says a server is the owner's on a streams command or button, the page's Add or its settings); the
   note is taken back at those same moments when camel says the server is someone else's now (handed over, or an
-  editor removed from the bot), and the page's Add answers in words so that stays. Every other server's rows are
+  editor removed from the bot) and the bot's app can read the server (after a move, camel says so before the new app
+  is added), and the page's Add answers in words so that stays. Every other server's rows are
   counted, and in an others' server always its own, so a stranger's server from before this release counts at once,
   and a server not seen since the update counts as others' until it is (it fails closed). A FEATURED channel (the
   manifest's own) isn't counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts
@@ -204,9 +205,8 @@ a look list while something does, the channels live now (each "Live for 2 hours"
 line says what's wrong, which streamers (channels whose last alert didn't post in one channel for one reason share a
 line: "The last alerts for Nova, Ari and 2 more didn't post."), and where to fix it in Discord ("In Discord, open that
 channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links."), with the channel under
-it and Test
-alert beside a line a test can prove fixed. The words are fixed, by purpose and kind, never a problem's stored text
-(Discord's or a host's words): for kind other the module's own two sentences are known (`NO_ALERTS_CHANNEL`,
+it and Test alert beside a line a test can prove fixed. The words are fixed, by purpose and kind, never a problem's
+stored text (Discord's or a host's words): for kind other the module's own two sentences are known (`NO_ALERTS_CHANNEL`,
 `ALERT_FAILED`), and anything else reads as Discord refusing it. Each channel's test has its own core purpose (`test`,
 `member-test`), so one's success never clears the other's refusals.
 

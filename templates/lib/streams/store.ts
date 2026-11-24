@@ -150,15 +150,19 @@ const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 /** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
 const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
 /**
- * Note this event's server as the owner's when camel says so (`ctx.othersServer` false), or take the note back when
- * camel says it's someone else's now (handed over, or an editor removed from the bot). Commands, buttons and page
- * changes carry this server context. True when this call changed the note, which a page method's refusal would undo
- * (Add then answers in words instead).
+ * Streams commands and buttons, and the page's Add and settings, note the owner's server when camel says it's theirs.
+ * When camel says it's someone else's now, take the note back only if the app can read the server. After a move,
+ * camel can say that before the new app is added. True when this call changed the note, which a page method's
+ * refusal would undo (Add then answers in words instead).
  */
 export async function noteOwn(ctx: Ctx, guild: string): Promise<boolean> {
   const key = `${ownPrefix}${guild}`, noted = Boolean(await ctx.shared.kv.get(key));
   if (ctx.othersServer === false && !noted) { await ctx.shared.kv.set(key, { at: Date.now() }); return true; }
-  if (ctx.othersServer === true && noted) { await ctx.shared.kv.delete(key); return true; }
+  if (ctx.othersServer === true && noted) {
+    try { await ctx.discord.getServer(guild); } catch { return false; }
+    await ctx.shared.kv.delete(key);
+    return true;
+  }
   return false;
 }
 /**

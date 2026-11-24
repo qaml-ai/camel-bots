@@ -178,6 +178,21 @@ test("following an already pooled channel at ten feeds uses no extra feed", opti
   assert.deepEqual(usage(rig, "others"), before);
 });
 
+test("page settings keep the owner's note until the bot's app can read the server", options, async () => {
+  const { rig } = await start();
+  const note = `streams:own:${IDS.guildA}`, settings = { part: "alerts" };
+  await call(rig, "settings", settings);
+  const original = kv(rig, note);
+  assert.ok(original);
+  rig.othersServer = true;
+  rig.refusals.set(`getServer:${IDS.guildA}`, "Discord refused it: 404 (10004) Unknown Guild");
+  await call(rig, "settings", settings);
+  assert.deepEqual(kv(rig, note), original);
+  rig.refusals.delete(`getServer:${IDS.guildA}`);
+  await call(rig, "settings", settings);
+  assert.equal(kv(rig, note), undefined);
+});
+
 test("a duplicate page Add after a server changes hands keeps the owner note deletion", options, async () => {
   const { rig, feeds } = await start();
   feeds.serve(YT);
