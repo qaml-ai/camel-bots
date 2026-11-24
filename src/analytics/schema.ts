@@ -12,8 +12,8 @@ import { assertClickHouseIdentifier, type ClickHouseClient } from "./clickhouse.
 export const CLICKHOUSE_USAGE_EXPR = `multiIf(
   ok = 0, 'failed',
   kind IN ('agent', 'tool'), 'ai',
-  kind IN ('command', 'interaction') OR acted = 1, 'used',
-  acted = 0 AND worked = 1, 'quiet',
+  kind IN ('command', 'interaction') OR ifNull(acted, 0) = 1, 'used',
+  isNotNull(acted) AND ifNull(acted, 0) = 0 AND ifNull(worked, 0) = 1, 'quiet',
   isNull(acted), 'untracked',
   'heard'
 )`;
@@ -39,7 +39,7 @@ export function clickhouseSchemaStatements(database = "camel_bots"): {
         user_id Nullable(String),
         user_name Nullable(String),
         ok UInt8,
-        reason Nullable(LowCardinality(String)),
+        reason LowCardinality(Nullable(String)),
         wall_ms Int32,
         cpu_ms Nullable(Int32),
         error Nullable(String),
@@ -111,7 +111,7 @@ export function clickhouseSchemaStatements(database = "camel_bots"): {
       `CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ops_event_hours TO ops_event_hours AS
       SELECT
         toDate(at, 'UTC') AS day,
-        toStartOfHour(at, 'UTC') AS hour,
+        toStartOfHour(at) AS hour,
         bot,
         ${CLICKHOUSE_USAGE_EXPR} AS usage,
         toUInt64(1) AS n
@@ -150,7 +150,7 @@ export function clickhouseSchemaStatements(database = "camel_bots"): {
       `CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ops_event_kind_hours TO ops_event_kind_hours AS
       SELECT
         toDate(at, 'UTC') AS day,
-        toStartOfHour(at, 'UTC') AS hour,
+        toStartOfHour(at) AS hour,
         bot,
         kind,
         ${CLICKHOUSE_USAGE_EXPR} AS usage,
