@@ -313,9 +313,10 @@ export async function replyContext(ctx: Ctx, q: Asking, recent: Question | null)
 
 /** The oldest question waiting for a turn, across every server. */
 export async function oldestWaiting(ctx: Ctx): Promise<(Question & { guild_id: string }) | null> {
-  return first(await ctx.sql.query<Question & { guild_id: string }>(`select * from helpdesk_questions where status = 'waiting' and ${NOT_PRIVATE}
-    and text != '' and prompt not in ('edited', 'deleted') order by asked_at, id limit 1`));
+  return first(await ctx.sql.query<Question & { guild_id: string }>(OLDEST_WAITING));
 }
+const OLDEST_WAITING = `select * from helpdesk_questions where status = 'waiting' and ${NOT_PRIVATE}
+    and text != '' and prompt not in ('edited', 'deleted') order by asked_at, id limit 1`;
 
 export interface Asker {
   /** Their questions today it replied to (perPerson). */
@@ -330,10 +331,11 @@ const SAME_CHANNEL = `guild_id = ? and user_id = ? and channel_id = ? and (${NOT
 
 /** Recheck the source of a finished turn, including turns started before this version recorded edit counts. */
 export async function contextIntact(ctx: Ctx, guild: string, q: Question, id: number, edits: number): Promise<boolean> {
-  const [row] = await ctx.sql.query(`select 1 from helpdesk_questions where ${SAME_CHANNEL} and id = ? and edits = ?
-    and text != '' and prompt not in ('edited', 'deleted')`, guild, q.user_id, q.channel_id, askedPrivately(q) ? 0 : 1, id, edits);
+  const [row] = await ctx.sql.query(CONTEXT_INTACT, guild, q.user_id, q.channel_id, askedPrivately(q) ? 0 : 1, id, edits);
   return Boolean(row);
 }
+const CONTEXT_INTACT = `select 1 from helpdesk_questions where ${SAME_CHANNEL} and id = ? and edits = ?
+    and text != '' and prompt not in ('edited', 'deleted')`;
 
 // An explicit reply can still thank the bot for an edited question. Its text is already empty.
 // Private answers stream, so only earlier commands, which have no editable Discord source, may supply their context.
