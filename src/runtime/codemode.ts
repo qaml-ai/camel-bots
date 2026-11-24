@@ -81,7 +81,7 @@ function guestMessage(value: any): WireMessage {
 export type Returned = { index?: number; json: boolean; truncated: boolean };
 
 /** What an execution printed, in order (its return value included), what it returned, and the guest's CPU time (as the sandbox reports it). */
-export type CodeResult = { output: string[]; truncated: boolean; returned?: Returned; cpuMs?: number };
+export type CodeResult = { output: string[]; truncated: boolean; returned?: Returned; cpuMs?: number; sqlWrote?: boolean };
 
 function guestResult(value: any, maxOutputCharacters: number): CodeResult {
   const output = value?.output;
@@ -93,7 +93,8 @@ function guestResult(value: any, maxOutputCharacters: number): CodeResult {
     throw new Error("Codemode sandbox returned an invalid result");
   }
   const cpuMs = Number.isSafeInteger(value.cpuMs) && value.cpuMs >= 0 ? value.cpuMs as number : undefined;
-  return { output, truncated: value.truncated, ...(returned ? { returned: { ...(returned.index !== undefined ? { index: returned.index } : {}), json: returned.json, truncated: returned.truncated } } : {}), ...(cpuMs !== undefined ? { cpuMs } : {}) };
+  const sqlWrote = value.sqlWrote === true ? true : undefined;
+  return { output, truncated: value.truncated, ...(returned ? { returned: { ...(returned.index !== undefined ? { index: returned.index } : {}), json: returned.json, truncated: returned.truncated } } : {}), ...(cpuMs !== undefined ? { cpuMs } : {}), ...(sqlWrote ? { sqlWrote } : {}) };
 }
 
 export async function executeCode(options: {

@@ -84,6 +84,8 @@ export interface ExecuteResult {
   truncated: boolean;
   returned?: ReturnedMeta;
   cpuMs: number;
+  /** True when native SQL (`?nativeSql=1`) committed at least one row/schema write for this execution. */
+  sqlWrote?: boolean;
 }
 
 export type WireMessage =

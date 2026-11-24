@@ -1265,8 +1265,9 @@ export class NativeSqlSession {
   /**
    * Atomically commits all staged writes for this event in a single synchronous SQLite transaction.
    * Any nested `ctx.sql.transaction()` left open by the handler is rolled back first (matching LocalDatabase).
+   * Returns true iff at least one committed statement actually wrote rows/schema (`cursor.rowsWritten > 0`).
    */
-  commitEvent(): void {
+  commitEvent(): boolean {
     if (this.brokenError) {
       const err = this.brokenError;
       this.abortAll();
@@ -1274,19 +1275,22 @@ export class NativeSqlSession {
     }
     if (this.readOnly) {
       this.abortAll();
-      return;
+      return false;
     }
     if (this.savepoints.length > 0) {
       this.pendingOps.length = this.savepoints[0]!;
       this.savepoints.length = 0;
     }
-    if (this.pendingOps.length === 0) return;
+    if (this.pendingOps.length === 0) return false;
 
+    let wrote = false;
     try {
       this.storage.transactionSync(() => {
         this.checkStorageCap();
         for (const op of this.pendingOps) {
-          this.execStatementInternal(op.sql, op.params).toArray();
+          const cursor = this.execStatementInternal(op.sql, op.params);
+          cursor.toArray();
+          if (cursor.rowsWritten > 0) wrote = true;
         }
         if (this.storage.sql.databaseSize > this.maxStorageBytes) {
           throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
@@ -1296,6 +1300,7 @@ export class NativeSqlSession {
       this.pendingOps.length = 0;
       this.savepoints.length = 0;
     }
+    return wrote;
   }
 
   /** Discards all staged uncommitted writes and open savepoints. */
@@ -1655,7 +1660,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
                 sqlSession.abortAll();
               } else {
-                sqlSession.commitEvent();
+                const wrote = sqlSession.commitEvent();
+                if (wrote) outcome.result.sqlWrote = true;
               }
             }
           : undefined,

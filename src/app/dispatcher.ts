@@ -427,7 +427,7 @@ export async function pageFinish(database: BotDatabaseLike, claimed: PageCallRec
       const kept: PageCallRecord = Buffer.byteLength(json) <= PAGE_LIMITS.keptResultBytes ? { ...claimed, state: "ok", result: json }
         : { ...claimed, state: "done", result: createHash("sha256").update(json).digest("base64url") };
       const { wrote } = await database.commitEvent({ page: kept });
-      return { outcome, worked: worked || wrote };
+      return { outcome, worked: worked || wrote || outcome.sqlWrote === true };
     } catch (error) {
       return { outcome: { ...outcome, ok: false, reason: "outcome_unknown", error: `The method's writes may not have been saved: ${(error as Error).message}` }, worked };
     }
@@ -1191,7 +1191,7 @@ export class Dispatcher {
       // own word, read before the delivery's row goes in.
       try {
         const { wrote } = await database.commitEvent(delivery ? { delivery } : {});
-        if (wrote) worked = true;
+        if (wrote || outcome.sqlWrote) worked = true;
       } catch (error) {
         outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` };
       }

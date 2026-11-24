@@ -585,7 +585,87 @@ const mainWorker :Workerd.Worker = (
       pool: pool.scoped({ shard: shardId, nativeSql: true }),
     });
     assert.equal(out.ok, true, `bulk nativeSql failed: ${out.error}`);
+    assert.equal(out.sqlWrote, true, "nativeSql INSERT must report sqlWrote: true");
     assert.deepEqual(JSON.parse((replies[0] as { content: string }).content), { n: 120, mn: -119 });
+
+    await client.wipeShard(shardId);
+  });
+
+  await t.test("nativeSql reports sqlWrote accurately for writes, reads, 0-row updates, and rolled-back transactions", async () => {
+    const shardId = `e2e-sql-wrote-${Date.now()}`;
+    const src = `
+      export const manifest = {
+        commands: [
+          { name: "write", description: "Write a row" },
+          { name: "read", description: "Read only" },
+          { name: "noop_update", description: "0-row update" },
+          { name: "rollback", description: "Rolled-back write" },
+        ],
+      };
+      export default {
+        async command(event: any, ctx: any) {
+          if (event.name === "write") {
+            await ctx.sql.exec("CREATE TABLE IF NOT EXISTS xp (u TEXT PRIMARY KEY, n INTEGER)");
+            await ctx.sql.exec("INSERT OR REPLACE INTO xp (u, n) VALUES (?, ?)", "u1", 10);
+          } else if (event.name === "read") {
+            await ctx.sql.query("SELECT * FROM xp");
+          } else if (event.name === "noop_update") {
+            await ctx.sql.exec("UPDATE xp SET n = 99 WHERE u = ?", "does-not-exist");
+          } else if (event.name === "rollback") {
+            try {
+              await ctx.sql.transaction(async () => {
+                await ctx.sql.exec("INSERT OR REPLACE INTO xp (u, n) VALUES (?, ?)", "u2", 20);
+                throw new Error("abort tx");
+              });
+            } catch {}
+          }
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const version: BotVersion = {
+      bot: "e2e-sql-wrote",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+    const call = async (name: string) => {
+      const { host } = makeFakeHost();
+      return runEvent({
+        version,
+        event: {
+          kind: "command",
+          bot: "e2e-sql-wrote",
+          guild: "g1",
+          channel: "c1",
+          user: { id: "u1", name: "ada" },
+          at: Date.now(),
+          name,
+          options: {},
+          interaction: { id: `i-${name}`, token: "secret" },
+        },
+        host,
+        pool: pool.scoped({ shard: shardId, nativeSql: true }),
+      });
+    };
+
+    const writeOut = await call("write");
+    assert.equal(writeOut.ok, true, writeOut.error);
+    assert.equal(writeOut.sqlWrote, true);
+
+    const readOut = await call("read");
+    assert.equal(readOut.ok, true, readOut.error);
+    assert.equal(readOut.sqlWrote, undefined);
+
+    const noopOut = await call("noop_update");
+    assert.equal(noopOut.ok, true, noopOut.error);
+    assert.equal(noopOut.sqlWrote, undefined);
+
+    const rbOut = await call("rollback");
+    assert.equal(rbOut.ok, true, rbOut.error);
+    assert.equal(rbOut.sqlWrote, undefined);
 
     await client.wipeShard(shardId);
   });
