@@ -92,16 +92,21 @@ describe("Person", () => {
     expect(out).toMatch(/<time[^>]*class="dash-stamp"[^>]*>Today at 3:12\sPM<\/time>/);
     expect(person({ name: lit("mika"), time: lit("soon") })).not.toContain("<time");
   });
-  it("lets the time give way before the name, and only a name with its time after it: a table's name keeps its 200px", () => {
+  it("lets a Person's time give way before the name, and only a name with its time after it: a table's name keeps its 200px", () => {
     const today = new Date();
     today.setHours(15, 12, 0, 0);
     // The name and its time side by side, the time right after it (the rule reads `name + time`).
     expect(person({ name: lit("mika"), time: lit(today.getTime()) })).toMatch(/class="dash-person-name"[^>]*>mika<\/bdi><time[^>]*class="dash-stamp"/);
     const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
-    expect(css).toContain(":is(.dash-person-line, .dash-msg-head) > :is(.dash-person-name, .dash-msg-name):has(+ .dash-stamp) { flex: none; max-width: 100%; }");
-    expect(css).toContain(":is(.dash-person-line, .dash-msg-head) > .dash-stamp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }");
+    expect(css).toContain(".dash-person-line > .dash-person-name:has(+ .dash-stamp) { flex: none; max-width: 100%; }");
+    expect(css).toContain(".dash-person-line > .dash-stamp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }");
     expect(css).toContain(".dash-table .dash-person-name { max-width: 200px; }");
-    expect(css).not.toMatch(/:is\(\.dash-person-line, \.dash-msg-head\) > :is\(\.dash-person-name, \.dash-msg-name\) \{/);
+    expect(css).not.toMatch(/\.dash-person-line > \.dash-person-name \{/);
+  });
+  it("never cuts a message's time: its head wraps and the whole time goes under the name", () => {
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.dash-msg-head \{[^}]*display: flex; flex-wrap: wrap;/);
+    expect(css).not.toMatch(/\.dash-msg-head[^{]*\.dash-stamp[^{]*\{[^}]*text-overflow/);
   });
 });
 

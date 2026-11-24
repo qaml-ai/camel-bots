@@ -33,7 +33,7 @@ import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
 import { openerOf, RowWindow, useWindows, WindowLevelContext, windowLayout, windowsAfterClose, windowsAfterOpen, windowsAfterRows, windowsOf, WindowsContext, type Windows } from "./window";
 /* ---- Kit 4: switch, reorder, role pills, markdown, tab counts */
 import { ChannelMentions, channelWords, Markdown, MarkdownLine, RoleMentions, roleWords, wordsOfMarkdown } from "./markdown-view";
-import { isControl } from "./message";
+import { isControl, useMessageTags } from "./message";
 import { LiveLine, reorderSpec, useReorder, type Reorder } from "./reorder";
 import { SwitchRow, SwitchView } from "./switch";
 
@@ -1459,6 +1459,7 @@ function ListRows({ node, props, rows, total = rows.length, dim, controlled = fa
   const cards = cardColumnsOf(node) ?? inSection;
   const unmeasured = useRef<HTMLUListElement>(null);
   useRoom(cards ? unmeasured : room);
+  useMessageTags(room, shape.person && shape.tag);
   // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first words. Not a grid of cards.
   const reorder = useReorder({ rows, keys: rowKeys(rows), spec: cards ? null : reorderSpec(props, rows, controlled, total),
     nameOf: (row, at) => rowWords(node.row, row, { config, locale, mentions, deleted: t("deleted-role"), locked: t("No Access") }) || t("Row {at}", { at: at + 1 }) });
@@ -1493,17 +1494,17 @@ function RowItem({ template, row, shape, opens, over, reorder, at: index, lit = 
   const shown = useShown(parts, row);
   const press = useRowPress(opens, row, over);
   const titled = template?.t === "Section" && template.p?.title !== undefined;
-  // A titled row's own Buttons, those that show: with none, a row that opens a window ends on the chevron too.
+  // A titled row holds its controls inside the Section.
   const titledShown = useShown(titled && template && !isFold(template) ? kidsOf(template) : [], row);
   const message = !titled && shape.person && shown[0]?.t === "Person";
   const draw = (part: PageNode, key: number) => <NodeView key={key} node={part} scope={scope} />;
   const opener = opens ? { opens: true as const } : undefined;
-  // Each row's own: it ends on the chevron when it opens a window and shows no Button (third addendum, item 13), and a
-  // plain row's last Buttons that show take their own cell.
-  const go = opens !== null && !(titled ? titledShown : shown).some(isControl);
+  // Every row that opens a window ends on a chevron. A plain row also marks the controls it shows.
+  const go = opens !== null;
+  const hasControl = (titled ? titledShown : shown).some(isControl);
   const end = !titled && !message && endButtons(parts).some(part => shown.includes(part));
   const own = reorder.rowProps(index);
-  return <li {...own} className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short", titled && template && isFold(template) && "has-fold", lit && "is-lit", own.className)}
+  return <li {...own} className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", hasControl && "has-ctl", !shown.some(isQuote) && "is-short", titled && template && isFold(template) && "has-fold", lit && "is-lit", own.className)}
     aria-current={lit || undefined} onClick={press}>
     {reorder.grip(index)}
     <LitRowContext.Provider value={lit}>
