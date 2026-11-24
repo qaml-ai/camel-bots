@@ -607,9 +607,10 @@ A video deleted and uploaded again is a new id, and is posted.
 **Failures.** camel retries a failing feed, backing off up to 6 hours, and doesn't tell the bot. So the daily sweep
 reads each feed it follows once with `ctx.feeds.read` (cached, and it throws without fetching while a failing feed
 waits for its retry), in a `try`; one refused for the owner's 30 a minute waits a day. After two daily reads in a row
-that throw, the notice goes to each server following the channel as the day's room allows. On /settings and the
+that throw, the notice goes to each server following the channel while the day's sweep has room. On /settings and the
 setup card it says "YouTube hasn't answered about **Sam Plays** for a day. I'll keep trying." The next read that
-works clears the notice from both places as the day's room allows.
+works clears the notice from both places, again while the sweep has room: a channel followed by hundreds of
+servers can leave some without the notice, or keep it after the feed works again.
 
 **The fallback.** When the uploads feed fails two daily reads in a row, the sweep reads the channel feed once. If that
 works, it watches the channel feed instead (`feed = "all"`; camel's first poll is silent) and skips `/shorts/` links

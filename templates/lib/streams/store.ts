@@ -151,18 +151,22 @@ const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 /** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
 const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
 
+/** The answers that say the bot's app isn't in a server: camel no longer lists it, or Discord's Unknown Guild or
+ * Missing Access. */
 export function missingServer(text: string): "unlisted" | "unreachable" | null {
   if (text.includes("reads only servers the bot is added to")) return "unlisted";
   if (/\(10004\)|\bUnknown Guild\b|can't see that channel/.test(text)) return "unreachable";
   return null;
 }
 
+// Per event on purpose: each event is a fresh sandbox, and the key is that event's ctx (README rule 12's reason).
 const ownerNotes = new WeakMap<Ctx, Map<string, Promise<boolean>>>();
 /**
  * Streams commands and buttons, and the page's Add and settings, note the owner's server when camel says it's theirs.
  * When camel says it's someone else's now, take the note back only if the app can read the server. After a move,
- * camel can say that before the new app is added. True when this call changed the note, which a page method's
- * refusal would undo (Add then answers in words instead).
+ * camel can say that before the new app is added. Any other failed read throws, so the command, button or page save
+ * fails and saves nothing. Each server is settled once an event: true when the event's first call changed the note
+ * (a page method's refusal would undo it, so Add then answers in words instead), false on later calls.
  */
 export async function noteOwn(ctx: Ctx, guild: string): Promise<boolean> {
   let notes = ownerNotes.get(ctx);

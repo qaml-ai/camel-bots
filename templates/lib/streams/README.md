@@ -33,7 +33,8 @@ optional key, `YOUTUBE_API`-style `YOUTUBE_KEY` in `ctx.secrets`, is only for ty
   (`channel_id=UC…`) as the fallback when the uploads feed fails. Videos older than 2 days, or older than the
   server's own row, aren't posted; 3 from a channel in 10 minutes, then one "…and n more" line. A daily `read` of each
   feed is the failure check (camel says nothing when a feed fails). After two days failing, "YouTube hasn't answered
-  about X for a day. I'll keep trying." goes to each server following the channel as the day's room allows, and an
+  about X for a day. I'll keep trying." goes to each server following the channel while the day's sweep has room
+  (one with hundreds of servers can leave some without it, or keep it after the feed works again), and an
   uploads feed switches to the channel feed. camel's first poll of the new watch is silent, so nothing old posts.
 - **Members' own channels** (Members link their own, off): from the posted panel a member types their channel, gets a
   `cb-XXXXX` code for their bio, and presses Check; camel's read of the channel's bio proves it. Then their go-lives
@@ -140,7 +141,7 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   refused by it. The page's Shorts switch waits 30 seconds a presser between changes, as each one watches or lets go
   of a feed per YouTube channel: "You just changed YouTube Shorts. Try again in half a minute."
 - **Per event**: 30 seconds and 1,000 platform calls (core keeps 100 back). The fan-out posts in 10 servers in the
-  event; the sweep's loops stop with 150 to 300 calls left and go on in the next hour's or next day's sweep.
+  event; the sweep's loops stop with 50 to 450 calls left and go on in the next hour's or next day's sweep.
 - **What a member's link costs**: 1 Twitch read at Check (capped at 20 codes a server an hour, 60 seconds a member),
   and one `ctx.decide` call per members' go-live (about 0.3 s and about $0.00001; it has its own $0.25 a day first,
   then the bot's AI budget). Out of budget, busy, or no answer: the alert posts without the title, the topic check

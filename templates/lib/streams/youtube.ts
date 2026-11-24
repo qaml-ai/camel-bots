@@ -199,7 +199,8 @@ export async function syncWatch(ctx: Ctx, id: string): Promise<FeedState | null>
 
 /**
  * The daily check of every channel followed: one read of its feed (cached; it throws for one camel is backing off).
- * After two failing days, each server following the channel gets the notice as the day's room allows.
+ * After two failing days, each server following the channel gets the notice while the sweep has room (past it, some
+ * miss this outage's notice, or keep it after a recovery).
  * An uploads feed falls back to the channel feed.
  * A channel on the fallback goes back to its uploads feed as soon as that reads again. Then camel's list is set right.
  */
@@ -348,8 +349,8 @@ export async function leftServer(ctx: Ctx, core: StreamsCore, guild: string, pro
 /**
  * Even a server that never posts gets checked. Stop starting reads 10 seconds into the 30-second event, when core
  * has under 14 seconds left. That leaves time for one slow read and the rest of the sweep.
- * A Discord wait on a read or removal stops the batch. A held read or any other removal failure skips only that
- * server. In each case the server keeps its turn for tomorrow.
+ * A Discord wait (or a database timeout) on a read or removal stops the batch. A held read or any other removal
+ * failure skips only that server. In each case the server keeps its turn for tomorrow.
  */
 export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<void> {
   const warnWait = (wait: "held" | "busy", guild: string, reason: string) => {

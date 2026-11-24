@@ -107,6 +107,7 @@ export default defineModule({
       try { await sweepLeftServers(ctx, core); }
       catch (error) { console.warn(`[streams] couldn't check the servers: ${errorText(error)}`); }
     }
+    // On the daily sweep the net leaves 450 calls and 8 seconds for the daily repairs below.
     if (TWITCH) await liveSafetyNet(ctx, core, daily ? { calls: 450, ms: 8_000 } : undefined);
     if (!daily) return;
     // A code's kv row is one delete each: a pile started by a raid waits for the next day rather than eat the sweep.
