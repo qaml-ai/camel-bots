@@ -128,8 +128,11 @@ export function checkTypes(sources: Record<string, string>, limit = 20): TypePro
   };
   const roots = [...files.keys()].filter(name => /\.m?ts$/.test(name));
   const program = ts.createSemanticDiagnosticsBuilderProgram([SDK, ...roots], OPTIONS, host, previousProgram);
-  const diagnostics = [...program.getSyntacticDiagnostics(), ...program.getSemanticDiagnostics()]
-    .filter(diagnostic => diagnostic.file && bot(diagnostic.file.fileName) !== undefined);
+  // Call getSemanticDiagnostics() with no file argument so the builder program propagates invalidations across
+  // affected importers, then sort deterministically (e.g. bot.ts before lib/...) to match ts.createProgram parity.
+  const syntactic = [...program.getSyntacticDiagnostics()].filter(diagnostic => diagnostic.file && bot(diagnostic.file.fileName) !== undefined);
+  const semantic = [...program.getSemanticDiagnostics()].filter(diagnostic => diagnostic.file && bot(diagnostic.file.fileName) !== undefined);
+  const diagnostics = [...ts.sortAndDeduplicateDiagnostics(syntactic), ...ts.sortAndDeduplicateDiagnostics(semantic)];
   previousProgram = program;
   const result = diagnostics.slice(0, limit).map(diagnostic => ({
     file: posix.normalize(diagnostic.file!.fileName).slice(ROOT.length),

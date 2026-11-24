@@ -37,6 +37,8 @@ runs:
       run: node --test scripts/ci-reuse.test.cjs
     - if: inputs.shard == 1
       shell: bash
+      env:
+        NODE_OPTIONS: --max-old-space-size=4096
       run: npm run typecheck
     - shell: bash
       run: npm test
