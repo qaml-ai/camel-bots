@@ -23,6 +23,9 @@ function oldApplications(numbers: number[], unnumbered: boolean): string {
   const records = `${plural(numbers.length, "old application")} (${joinList(shown)})`;
   return unnumbered ? `${records} and some older ones` : records;
 }
+/** What is left of them: one application's thread or card, or several. */
+const leftovers = (numbers: number[], unnumbered: boolean) =>
+  `the leftovers of ${oldApplications(numbers, unnumbered)}: ${numbers.length === 1 && !unnumbered ? "its private thread or review card" : "their private threads or review cards"}`;
 
 export const COPY = {
   // The panel (panel.ts).
@@ -276,7 +279,7 @@ export const COPY = {
   canApplyAgain: (at: number) => ` · can apply again ${day(at)}`,
   noRecords: "No applications here.",
   keptFor: (answers: string) => `Answers are kept ${answers} after a decision. Outcomes are kept a year.`,
-  answersLeft: (numbers: number[], unnumbered: boolean) => `Discord wouldn't let me delete the leftovers of ${oldApplications(numbers, unnumbered)}: their private threads or review cards. Let me see the review channel and give me Manage Threads in the panel's channel, then press Recheck. Or delete them yourself.`,
+  answersLeft: (numbers: number[], unnumbered: boolean) => `Discord wouldn't let me delete ${leftovers(numbers, unnumbered)}. Let me see the review channel and give me Manage Threads in the panel's channel, then press Recheck. Or delete them yourself.`,
   recheckingLeft: "I'll try again. This line goes away once they're all cleaned up.",
   openOne: "Open one",
   deleteRecords: (name: string) => `Delete ${name}'s records`,
@@ -344,7 +347,7 @@ export const PAGE = {
   removed: (title: string) => `${title} (removed)`,
   // Problems in the page's words: the module's own, and core.post's by their kind.
   problem: {
-    answersLeft: (numbers: number[], unnumbered: boolean) => `Discord wouldn't let the bot delete the leftovers of ${oldApplications(numbers, unnumbered)}: their private threads or review cards. Let it see the review channel and give it Manage Threads in the panel's channel, then press Recheck by this line in /settings. Or delete them yourself.`,
+    answersLeft: (numbers: number[], unnumbered: boolean) => `Discord wouldn't let the bot delete ${leftovers(numbers, unnumbered)}. Let it see the review channel and give it Manage Threads in the panel's channel, then press Recheck by this line in /settings. Or delete them yourself.`,
     /** A post core.post couldn't make, by its kind, in the page's words (never Discord's). */
     post: (kind: string, purpose: string) => {
       const there = purpose === "announce" ? "the welcome channel" : purpose === "panel" ? "the panel's channel" : "the review channel";
