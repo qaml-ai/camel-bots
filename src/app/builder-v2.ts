@@ -535,6 +535,16 @@ export class BuilderV2 {
     return record(run, this.remember(run));
   }
 
+  async busy(signal?: AbortSignal): Promise<boolean> {
+    try {
+      const state = await this.state(signal);
+      return Boolean(state.activeRunId) || state.lastRun?.status === "queued" || state.lastRun?.status === "running";
+    } catch (error) {
+      if (error instanceof CamelRunError && error.status === 404) return false;
+      throw error;
+    }
+  }
+
   async chatState(signal?: AbortSignal) {
     const active = await this.active(await this.state(signal), signal);
     return { requests: active ? [active] : [] };

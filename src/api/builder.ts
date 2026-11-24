@@ -1455,9 +1455,14 @@ export class Builder {
       return live && live.version === version && live.saved_is_live && !live.active && !live.attempted && !live.running;
     };
     if (!await idle(db)) return null;
-    const { rows: [existing] } = await db.query<Pick<BuilderRoute, "agent" | "runtime">>("select agent, runtime from builder_agents where owner = $1", [owner]);
-    if (existing && existing.runtime !== "v1") return null;
-    if (existing && (await this.workers.busy(existing.agent) || (await this.pendingInputs(existing.agent)).length)) return null;
+    const { rows: [existing] } = await db.query<Pick<BuilderRoute, "agent" | "runtime" | "v2_agent">>(
+      "select agent, runtime, v2_agent from builder_agents where owner = $1", [owner],
+    );
+    if (existing) {
+      const v2 = existing.runtime === "v2" ? await this.v2ForAgent(existing.v2_agent ?? existing.agent) : undefined;
+      const busy = v2 ? await v2.busy(AbortSignal.timeout(INPUTS_CALL_MS)) : await this.workers.busy(existing.agent);
+      if (busy || (await this.pendingInputs(existing.agent)).length) return null;
+    }
     const { rows: workers } = await db.query(`select agent, started_at,
       started_at > now() - make_interval(secs => $2) as starting from bot_workers
       where owner = $1 and started_at is not null`, [owner, STARTING_SECONDS]);
@@ -1467,7 +1472,6 @@ export class Builder {
     const budget = await this.budget(owner);
     if (budget.dailyUsd - budget.spentUsd < Math.max(0.5, budget.dailyUsd * 0.1)) return null;
     const agent = await this.ensureAgent(owner);
-    if (await this.v2ForAgent(agent)) return null;
     if (await this.admit(owner, agent, "heal", false)) return null;
     return this.forOwner(owner, async sql => {
       if (!await idle(sql)) return null;
@@ -2009,7 +2013,13 @@ export class Builder {
   /** The agent's pending inputs (an agent camelRun no longer has waits on nothing). */
   async pendingInputs(agent: string): Promise<AgentInput[]> {
     const v2 = await this.v2ForAgent(agent);
-    if (v2) return v2.pendingInputs();
+    if (v2) {
+      try { return await v2.pendingInputs(); }
+      catch (error) {
+        if ((error as { status?: number }).status === 404) return [];
+        throw error;
+      }
+    }
     try { return await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions") as AgentInput[]; }
     catch (error) {
       if ((error as { status?: number }).status === 404) return [];
@@ -5055,6 +5065,23 @@ export class Builder {
       }),
     };
   }
+  /** Resolve the idempotency key of a v2 builder run when checking/recording a heal publish. */
+  private async healRequestId(identity: RuntimeIdentity | undefined, caller: Pick<Actor, "owner" | "agent" | "v2">, bot: string): Promise<string | undefined> {
+    const request = identity?.requestId;
+    if (!request || !caller.v2) return request;
+    const { rowCount } = await this.config.db.query(
+      "select 1 from heal_attempts where mode = 'on' and agent = $1 and bot = $2 limit 1",
+      [caller.agent, bot],
+    );
+    if (!rowCount) return request;
+    const row = await this.ownerRoute(caller.owner);
+    const config = row?.runtime === "v2" ? this.v2Config(caller.owner, row) : undefined;
+    if (!config || !identity || !isBuilderV2Identity(config, identity)) return request;
+    const key = await new BuilderV2(config, this.config.camelRun.fetch ?? fetch)
+      .toolRequestKey(request, AbortSignal.timeout(LOCKED_CALL_MS));
+    return key ? key.replace(/^v1-compat:/, "") : request;
+  }
+
   /**
    * Release a bot: always from its saved code on v2 (where strict-mode schemas otherwise force models to pass
    * `version: 1` and revert bots to v1; rollback_bot handles restoring earlier versions), and with optional nullable
@@ -5081,9 +5108,10 @@ export class Builder {
         const found = await this.botById(caller.owner, args.bot);
         const version = allowVersion ? (args as { version?: number | null }).version ?? undefined : undefined;
         const label = optionalText(args.label);
+        const healRequest = await this.healRequestId(context.identity, caller, found.id);
         return this.once(context, caller, "publish_bot",
           async () => {
-            const heal = await healPublishAttempt(this.config.db, caller.agent, context.identity?.requestId, found.id);
+            const heal = await healPublishAttempt(this.config.db, caller.agent, healRequest, found.id);
             let released;
             try {
               if (heal && (heal.state !== "prompted" || heal.chatted || version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
@@ -5097,7 +5125,7 @@ export class Builder {
           },
           // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
           async kept => {
-            await recordHealPublish(this.config.db, caller.agent, context.identity?.requestId, kept.bot.id, kept.version);
+            await recordHealPublish(this.config.db, caller.agent, healRequest, kept.bot.id, kept.version);
             const webhooks = await bots.webhooks.list(kept.bot.id);
             return {
               bot: kept.bot, ...(webhooks.length ? { webhooks } : {}), version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),

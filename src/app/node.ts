@@ -1081,7 +1081,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       const workers = builder.workers;
       healer = new Healer({
         db, mode: config.heal.mode, team, node: config.node, pool, ai,
-        builder: new BuilderHealer(db, builder, healCamelRun, config.node),
+        builder: new BuilderHealer(db, builder, builderCamelRun, config.node),
         sources: (bot, version) => drafts.version(bot, version),
         scratch: (bot, attempt, files, version) => drafts.scratch(bot, attempt, files, version !== undefined ? { version } : undefined),
         worker: (bot, scratch) => workers.ensureHeal(bot, scratch),

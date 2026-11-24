@@ -35,7 +35,7 @@ interface PendingHeal {
 /** Live mode coordinates normal builder turns; the normal publish path checks and releases their fixes. */
 export class BuilderHealer {
   private db: Db;
-  private builder: Pick<Builder, "healWhenIdle" | "pendingInputs" | "answerInput" | "checkHealPublish">;
+  private builder: Pick<Builder, "healWhenIdle" | "pendingInputs" | "answerInput" | "checkHealPublish"> & Partial<Pick<Builder, "v2ForAgent">>;
   private runtime: Pick<CamelRun, "prompt" | "requestOrNull">;
   private node?: string;
   constructor(db: Db, builder: BuilderHealer["builder"], runtime: BuilderHealer["runtime"], node?: string) {
@@ -125,18 +125,20 @@ export class BuilderHealer {
     await this.db.query(`update heal_attempts set cost_usd = cost_usd - request_cost_usd + $2,
       request_cost_usd = $2, summary = $3 where id = $1`, [a.id, cost, clip(result?.reply ?? "", 1000)]);
     if (record.status === "input_required") {
-      const next = resumeId(a.request_id);
+      const isV2 = Boolean(await this.builder.v2ForAgent?.(a.agent));
+      const next = isV2 ? a.request_id : resumeId(a.request_id);
       const inputs = (await this.builder.pendingInputs(a.agent)).filter(input => input.requestId === a.request_id);
       // Only this system turn's publish of this bot is authorized. Every other approval/question is declined.
       // A crash before advancing is safe: inputs have stable IDs, and the resumed request is discoverable.
-      if (inputs.length || await this.runtime.requestOrNull(a.agent, next)) {
+      if (inputs.length || (!isV2 && await this.runtime.requestOrNull(a.agent, next))) {
         const { rows: [activity] } = await this.db.query(`select
           exists (select 1 from builder_sends where owner = $1 and source <> 'heal' and at > $2) as chatted,
           (select version from bot_releases where bot = $3) as version`, [a.owner, a.idle_checked_at, a.bot]);
         for (const input of inputs) {
           const args = input.detail.arguments;
+          const sourceOk = input.detail.source === "bot" || (isV2 && input.detail.source === undefined);
           let publish = input.kind === "approval" && String(input.detail.tool).replace(/^bot__/, "") === "publish_bot"
-            && args?.bot === a.bot && args?.version == null && input.detail.source === "bot"
+            && args?.bot === a.bot && args?.version == null && sourceOk
             && !activity.chatted && activity.version === a.version;
           if (input.kind === "approval" && String(input.detail.tool).replace(/^bot__/, "") === "publish_bot"
             && args?.bot === a.bot && (activity.chatted || activity.version !== a.version)) {
@@ -161,7 +163,9 @@ export class BuilderHealer {
             throw error;
           }
         }
-        await this.db.query("update heal_attempts set request_id = $2, request_cost_usd = 0 where id = $1", [a.id, next]);
+        if (next !== a.request_id) {
+          await this.db.query("update heal_attempts set request_id = $2, request_cost_usd = 0 where id = $1", [a.id, next]);
+        }
       }
       return;
     }
