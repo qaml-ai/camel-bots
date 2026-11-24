@@ -523,7 +523,7 @@ rule and "pages opened by others stay in their server". So every bot with a page
 GuildAccess takes a viewer (a cache key, the user, and a reader of their server list) rather than a web `Session`
 (src/api/guild-access.ts:19). The web and the Activity share one path, and the web's tests prove it kept its
 behaviour. A session's viewer reads the server list with the person's own Discord token (src/api/activity.ts:208).
-Which bots a person may open: `mayOpen` (src/api/activity.ts:257).
+`judgeBot` checks which bots a person may open (src/api/activity.ts:385).
 
 **D2. `<Page activity>` picks the page that opens first.** It is written alone (src/shared/pages/compile.ts:295). A
 second marked page is refused: "Only one page can open first in Discord." (`page_activity_twice`,
@@ -538,6 +538,9 @@ opens the page the person picked, else the button's page, else the marked page, 
 3. the instance's bot (`activity_instances`), set by whoever settled first. People who press Discord's Join land here;
 4. the one bot in this server with a page for them;
 5. otherwise the picker (GET /activity/api/bots), or `empty: "no_bots"`.
+
+With `empty: "no_bots"`, `noBots.manages` says whether the person manages this server. `noBots.mine` lists up to five
+bots they own or edit here on this app that have no page to open, so the shell can point them to a next step.
 
 A session that settles on a bot adds the instance's row if there is none (`on conflict do nothing`,
 src/api/activity.ts:397). Picking from the picker (POST /activity/api/bot) reads the instance again first, so someone
@@ -703,8 +706,18 @@ time. A page with `refresh: "live"` (the default) refetches its data every 15 se
 
 **D12. Words**, through t() in every language (web/src/activity/app.tsx):
 - loading: three dots, no words;
-- a DM: "Open this in a server", "Bots' screens open in servers, not in DMs.";
-- no bots: "Nothing to open here", "No bot in this server has a screen you can open yet.";
+- a DM: "Open this in a server", "Bot pages only open in servers. Open camelBot in a server channel.", then
+  camelBot's offer (below);
+- no bots, someone's own bot here without a page (`noBots.mine`): "<name> has no page yet", "Ask camel-builder to add
+  one. Then people in this server can open it here.", and "Ask camel-builder", which opens the chat about that bot on
+  the web with "Add a page that people can open in Discord." in its box (`/bots/<id>?ask=`); with several, a list of
+  them, each row its own chat;
+- no bots, anyone else: "No bot pages yet", "Bots made with camelBot can have a page here. This server has no page you
+  can open yet.", then camelBot's offer: "Make your own bot" ("Make a bot for this server" for someone who manages it,
+  `noBots.manages`), "Tell camelBot what you want, and it makes the bot (for your own server). Free to start.", and
+  "Make a bot", which opens `/new?ref=discord-activity` (`discord-activity-dm` from a DM), so sign-ups from here count;
+- a button that leaves Discord has "Opens bots.camelai.com" under it: Discord asks before it opens, the person knows
+  where to beforehand;
 - the picker: "Pick a bot", each row the bot's picture and name;
 - an error, and a session that couldn't be renewed: "Couldn't open this", "Something went wrong. Try again in a
   moment.", and "Try again".

@@ -1,4 +1,4 @@
-import type { ActivityBot, ActivityBotsResponse, ActivityChooseResponse, ActivitySessionResponse } from "@shared/activity";
+import type { ActivityBot, ActivityBotsResponse, ActivityChooseResponse, ActivityNoBots, ActivitySessionResponse } from "@shared/activity";
 import { PAGE_KIT } from "@shared/pages";
 import type { BotPageSummary, BotPageView, PageScope } from "../pages";
 import { ApiError } from "../types";
@@ -11,7 +11,8 @@ import { GUILDS, ME, PEBBLE_PICTURE } from "./db";
  * `?mockActivity=` says what Discord and the server answer:
  * - `member` (the default), `manager`, `owner`: mochi in Dice Goblins, with those rights;
  * - `picker`: no bot yet, three to pick from (mochi for a member, quizzy and pebble for a manager);
- * - `dm`: started in a DM; `none`: no bot here has a page for them; `error`: the session is refused;
+ * - `dm`: started in a DM; `none`: no bot here has a page for them (`none-manager`: and they run the server;
+ *   `none-owner`, `none-owners`: their own one or two bots here have no page yet); `error`: the session is refused;
  * - `decline`: they close Discord's sign-in window.
  *
  * And: `mockActivityPage=<id>` (a button's page), `mockActivityMark=<id>` (the page the bot marked `activity`),
@@ -41,6 +42,15 @@ const oneBot = params.get("mockActivityBots") === "1";
 /** `mockActivityStale`: every page needs a newer build than this one draws. */
 const stale = params.has("mockActivityStale");
 
+/** `none-…`: whether they run the server, and their own bots here with no page (src/api/activity.ts, `noBots`). */
+const SHIFTS: ActivityBot = { id: "bot_shifts", name: "Shift Tracker", avatarUrl: null, avatarEmoji: "🕒", avatarColor: "#3b82a0", rights: "owner" };
+const NO_BOTS: Record<string, ActivityNoBots> = {
+  none: { manages: false, mine: [] },
+  "none-manager": { manages: true, mine: [] },
+  "none-owner": { manages: true, mine: [SHIFTS] },
+  "none-owners": { manages: true, mine: [{ ...PICKABLE[2]!, rights: "owner" }, SHIFTS] },
+};
+
 /** What reached the mock server, read by e2e/activity.spec.ts. */
 export interface MockActivityCalls { sessions: number; authorizations: number; authentications: number; links: string[]; bearers: string[] }
 export const mockActivityCalls: MockActivityCalls = { sessions: 0, authorizations: 0, authentications: 0, links: [], bearers: [] };
@@ -65,7 +75,8 @@ export const mockActivity = {
       guild: dm ? null : { id: DICE_GOBLINS.id, name: DICE_GOBLINS.name, iconUrl: null },
       bot: chosen,
       page: chosen ? pageParam : null,
-      empty: dm ? "dm" : mockActivityMode === "none" ? "no_bots" : null,
+      empty: dm ? "dm" : NO_BOTS[mockActivityMode] ? "no_bots" : null,
+      noBots: NO_BOTS[mockActivityMode] ?? null,
     };
   },
   bots(): ActivityBotsResponse {

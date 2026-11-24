@@ -17102,6 +17102,24 @@
           "rights"
         ]
       },
+      "ActivityNoBots": {
+        "type": "object",
+        "properties": {
+          "manages": {
+            "type": "boolean"
+          },
+          "mine": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityBot"
+            }
+          }
+        },
+        "required": [
+          "manages",
+          "mine"
+        ]
+      },
       "ActivitySession": {
         "type": "object",
         "properties": {
@@ -17178,6 +17196,14 @@
             "enum": [
               "dm",
               "no_bots"
+            ]
+          },
+          "noBots": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActivityNoBots"
+              }
             ]
           }
         },

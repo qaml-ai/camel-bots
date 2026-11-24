@@ -48,6 +48,22 @@ export type ActivityEmpty =
   /** No bot in this server has a page this person may open. */
   | "no_bots";
 
+/**
+ * With `empty: "no_bots"`: what the shell may say to point the person somewhere, from what the session already read.
+ * Nothing about anyone else: no other person's bots, names or counts.
+ */
+export interface ActivityNoBots {
+  /** They manage this server (its owner, Administrator or Manage Server), as their own server list says. */
+  manages: boolean;
+  /**
+   * Their own bots in this server on this app (they made them or help make them) with nothing to open yet, so they can
+   * ask camel-builder for a page: by name, at most ACTIVITY_MINE_MAX. Each has `rights: "owner"`.
+   */
+  mine: ActivityBot[];
+}
+/** The most of a person's own bots without a page that a session lists (ActivityNoBots.mine). */
+export const ACTIVITY_MINE_MAX = 5;
+
 /** POST /activity/api/session. `code` is from `discordSdk.commands.authorize`; `app` and `instance` from the SDK. */
 export interface ActivitySessionRequest {
   app: string;
@@ -71,6 +87,8 @@ export interface ActivitySessionResponse {
   /** The page to open first: a button's page, else null for the bot's own first. */
   page: string | null;
   empty: ActivityEmpty | null;
+  /** Set with `empty: "no_bots"`, else null. Optional for deploy safety: an older node sends none. */
+  noBots?: ActivityNoBots | null;
 }
 
 /** GET /activity/api/bots: the bots in the session's server with a page this person may open. */
