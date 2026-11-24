@@ -81,7 +81,7 @@ function guestMessage(value: any): WireMessage {
 export type Returned = { index?: number; json: boolean; truncated: boolean };
 
 /** What an execution printed, in order (its return value included), what it returned, and the guest's CPU time (as the sandbox reports it). */
-export type CodeResult = { output: string[]; truncated: boolean; returned?: Returned; cpuMs?: number; sqlWrote?: boolean };
+export type CodeResult = { output: string[]; truncated: boolean; returned?: Returned; cpuMs?: number; sqlWrote?: boolean; databaseSizeBytes?: number };
 
 function guestResult(value: any, maxOutputCharacters: number): CodeResult {
   const output = value?.output;
@@ -94,7 +94,8 @@ function guestResult(value: any, maxOutputCharacters: number): CodeResult {
   }
   const cpuMs = Number.isSafeInteger(value.cpuMs) && value.cpuMs >= 0 ? value.cpuMs as number : undefined;
   const sqlWrote = value.sqlWrote === true ? true : undefined;
-  return { output, truncated: value.truncated, ...(returned ? { returned: { ...(returned.index !== undefined ? { index: returned.index } : {}), json: returned.json, truncated: returned.truncated } } : {}), ...(cpuMs !== undefined ? { cpuMs } : {}), ...(sqlWrote ? { sqlWrote } : {}) };
+  const databaseSizeBytes = Number.isSafeInteger(value.databaseSizeBytes) && value.databaseSizeBytes >= 0 ? value.databaseSizeBytes as number : undefined;
+  return { output, truncated: value.truncated, ...(returned ? { returned: { ...(returned.index !== undefined ? { index: returned.index } : {}), json: returned.json, truncated: returned.truncated } } : {}), ...(cpuMs !== undefined ? { cpuMs } : {}), ...(sqlWrote ? { sqlWrote } : {}), ...(databaseSizeBytes !== undefined ? { databaseSizeBytes } : {}) };
 }
 
 export async function executeCode(options: {

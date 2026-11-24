@@ -131,7 +131,7 @@ export async function execute(options: ScriptRun & {
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
-}): Promise<{ result: Prelude; cpuMs?: number; sqlWrote?: true }> {
+}): Promise<{ result: Prelude; cpuMs?: number; sqlWrote?: true; databaseSizeBytes?: number }> {
   const { limits } = options;
   const code = sandboxCode(options);
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
@@ -157,7 +157,12 @@ export async function execute(options: ScriptRun & {
   let result: Prelude | undefined;
   try { result = returned === undefined ? undefined : JSON.parse(returned); } catch {}
   if (typeof result?.ok !== "boolean") throw new Error("The sandbox returned no result");
-  return { result, ...(run.cpuMs !== undefined ? { cpuMs: run.cpuMs } : {}), ...(run.sqlWrote ? { sqlWrote: true as const } : {}) };
+  return {
+    result,
+    ...(run.cpuMs !== undefined ? { cpuMs: run.cpuMs } : {}),
+    ...(run.sqlWrote ? { sqlWrote: true as const } : {}),
+    ...(run.databaseSizeBytes !== undefined ? { databaseSizeBytes: run.databaseSizeBytes } : {}),
+  };
 }
 
 /**
@@ -214,14 +219,18 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     // Not guessed when it can't be read: the event fails (reason "host") rather than run told it is the owner's server.
     const othersServer = await host.othersServer?.() === true;
-    const { result, cpuMs, sqlWrote } = await execute({
+    const { result, cpuMs, sqlWrote, databaseSizeBytes } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
       commandPrefix, othersServer, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,
     });
-    const cpu = { ...(cpuMs !== undefined ? { cpuMs } : {}), ...(sqlWrote ? { sqlWrote: true as const } : {}) };
+    const cpu = {
+      ...(cpuMs !== undefined ? { cpuMs } : {}),
+      ...(sqlWrote ? { sqlWrote: true as const } : {}),
+      ...(databaseSizeBytes !== undefined ? { databaseSizeBytes } : {}),
+    };
     if (result.ok && event.kind === "page") {
       if (!result.handled) return outcome({ ok: false, reason: "code", error: `This bot has no page ${event.op === "data" ? "data" : "method"} ${event.name}`, ...cpu });
       const value = result.result ?? null;

@@ -406,6 +406,7 @@ export async function pageFinish(database: BotDatabaseLike, claimed: PageCallRec
       const kept: PageCallRecord = Buffer.byteLength(json) <= PAGE_LIMITS.keptResultBytes ? { ...claimed, state: "ok", result: json }
         : { ...claimed, state: "done", result: createHash("sha256").update(json).digest("base64url") };
       const { wrote } = await database.commitEvent({ page: kept });
+      if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
       return { outcome, worked: worked || wrote || outcome.sqlWrote === true };
     } catch (error) {
       return { outcome: { ...outcome, ok: false, reason: "outcome_unknown", error: `The method's writes may not have been saved: ${(error as Error).message}` }, worked };
@@ -1072,14 +1073,17 @@ export class Dispatcher {
     }
     try { if (await stores.finish(outcome.ok)) worked = true; }
     catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
-    if (pageRead(event)) database.abortEvent();
-    else if (claimed) ({ outcome, worked } = await pageFinish(database, claimed, outcome, worked));
+    if (pageRead(event)) {
+      database.abortEvent();
+      if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
+    } else if (claimed) ({ outcome, worked } = await pageFinish(database, claimed, outcome, worked));
     else if (outcome.ok) {
       // It ends the event, saved or not. Whether the handler changed rows it kept (bot_events.worked) is the commit's
       // own word, read before the delivery's row goes in.
       try {
         const { wrote } = await database.commitEvent(delivery ? { delivery } : {});
         if (wrote || outcome.sqlWrote) worked = true;
+        if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
       } catch (error) {
         outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` };
       }
@@ -1597,10 +1601,15 @@ export class Dispatcher {
     }
     try { await stores.finish(outcome.ok); }
     catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
-    if (pageRead(event)) database.abortEvent();
-    else if (claimed) ({ outcome } = await pageFinish(database, claimed, outcome, false));
+    if (pageRead(event)) {
+      database.abortEvent();
+      if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
+    } else if (claimed) ({ outcome } = await pageFinish(database, claimed, outcome, false));
     else if (outcome.ok) {
-      try { await database.commitEvent(); }
+      try {
+        await database.commitEvent();
+        if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
+      }
       catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
     } else database.abortEvent();
     if (previewLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...previewLogs].sort((a, b) => a.at - b.at) };

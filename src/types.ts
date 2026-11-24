@@ -1606,6 +1606,8 @@ export interface EventOutcome {
   result?: unknown;
   /** True when native workerd SQL (`BotShardDO` `nativeSql`) committed at least one row/schema write for this event. */
   sqlWrote?: true;
+  /** Post-event SQLite database size in bytes reported by `BotShardDO` when native SQL ran. */
+  databaseSizeBytes?: number;
   /**
    * It failed, and a host call it made failed on the platform's side (Postgres refused our statement, or a ctx.schedule
    * call could not reach it), whatever the bot's code then did with the error. A failed alarm with it, or with reason

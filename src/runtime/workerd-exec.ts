@@ -68,6 +68,7 @@ export interface WorkerdSqlResponse {
     changes?: number;
     lastInsertRowid?: number | string | null;
   }>;
+  databaseSizeBytes?: number;
   [key: string]: unknown;
 }
 

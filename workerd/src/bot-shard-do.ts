@@ -1632,6 +1632,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 const wrote = sqlSession.commitEvent();
                 if (wrote) outcome.result.sqlWrote = true;
               }
+              if (outcome.ok) {
+                outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
+              }
             }
           : undefined,
         interceptTool: sqlSession

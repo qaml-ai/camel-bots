@@ -94,6 +94,7 @@ export interface BotDatabaseLike extends BotStorage, BotSql {
   migrate(sqls?: string[]): Promise<void>;
   delivered(delivery: string): Promise<boolean>;
   pageCall(id: string): Promise<PageCallRecord | null>;
+  recordSize?(bytes: number): void;
   exportTo(path: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -180,6 +181,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
   readonly isWorkerd = true;
   private readonly getClient: () => Promise<WorkerdClient>;
   private readonly maxStorageBytes?: number;
+  private readonly onSize?: (bytes: number) => void;
   private event?: ActiveWorkerdEvent;
   private waiting: Array<{ lane: "interactive" | "background" | "barrier"; page: boolean; start: () => void }> = [];
   private endTurn?: () => void;
@@ -189,10 +191,19 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
   private hasDeliveriesTable = false;
   private hasPageCallsTable = false;
 
-  constructor(bot: string, client: WorkerdClientSource, options: { maxStorageBytes?: number } = {}) {
+  constructor(
+    bot: string,
+    client: WorkerdClientSource,
+    options: { maxStorageBytes?: number; onSize?: (bytes: number) => void } = {},
+  ) {
     this.bot = bot;
     this.getClient = typeof client === "function" ? client : () => Promise.resolve(client);
     this.maxStorageBytes = options.maxStorageBytes;
+    this.onSize = options.onSize;
+  }
+
+  recordSize(bytes: number): void {
+    if (Number.isFinite(bytes) && bytes >= 0) this.onSize?.(bytes);
   }
 
   get sql(): BotSql { return this; }
@@ -285,11 +296,13 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
 
       const client = await this.getClient();
       const wrote = event.stagedOps.length > 0;
+      let reportedSize: number | undefined;
       if (event.stagedOps.length > 0) {
         try {
-          await client.shardSql(this.bot, event.stagedOps, false, {
+          const resp = await client.shardSql(this.bot, event.stagedOps, false, {
             ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
           });
+          if (typeof resp.databaseSizeBytes === "number") reportedSize = resp.databaseSizeBytes;
         } catch (error) {
           throw translateWorkerdError(error);
         }
@@ -330,16 +343,19 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
 
       if (hostOps.length > 0) {
         try {
-          await client.shardSql(this.bot, hostOps, false, {
+          const resp = await client.shardSql(this.bot, hostOps, false, {
             trusted: true,
             ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
           });
+          if (typeof resp.databaseSizeBytes === "number") reportedSize = resp.databaseSizeBytes;
         } catch (error) {
           throw translateWorkerdError(error);
         }
         if (options.delivery !== undefined) this.hasDeliveriesTable = true;
         if (options.page !== undefined) this.hasPageCallsTable = true;
       }
+
+      if (reportedSize !== undefined) this.recordSize(reportedSize);
 
       return { seq: null, wrote };
     } finally {
@@ -375,10 +391,11 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     if (this.lastMigrationFingerprint === fingerprint) return;
     try {
       const client = await this.getClient();
-      await client.shardMigrate(this.bot, sqls, {
+      const res = await client.shardMigrate(this.bot, sqls, {
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
       this.lastMigrationFingerprint = fingerprint;
+      if (typeof res.databaseSizeBytes === "number") this.recordSize(res.databaseSizeBytes);
     } catch (error) {
       const translated = translateWorkerdError(error);
       throw new Error(`Storage migration failed: ${translated.message}`);
@@ -545,12 +562,21 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
   }
 }
 
+export const DEFAULT_SIZE_REPORT_INTERVAL_MS = 5 * 60_000;
+export const DEFAULT_SIZE_REPORT_DELTA_BYTES = 64 * 1024;
+
 export interface WorkerdBotStoreOptions {
   db: pg.Pool;
   /** `WorkerdClient` or lazy factory (e.g. `() => localWorkerdExec.client()`). */
   client: WorkerdClientSource;
   /** Optional storage cap forwarded to `BotShardDO`. */
   maxStorageBytes?: number;
+  /** Minimum interval before re-writing an unchanged/small-delta shard size to `bot_snapshots` (default: 5 min). */
+  sizeReportIntervalMs?: number;
+  /** Immediate `bot_snapshots` write threshold when a shard's size changes by at least this many bytes (default: 64 KiB). */
+  sizeReportDeltaBytes?: number;
+  /** Clock override for testing size-report throttling. */
+  now?: () => number;
 }
 
 /**
@@ -559,19 +585,30 @@ export interface WorkerdBotStoreOptions {
  * - Zero `bot_owners` Postgres leases, zero local SQLite files, zero S3 snapshot compactions.
  * - Tracks opened shards in `bot_shard_storage` so `destroy`, `serverDatabases`, `previewServers`,
  *   and `exportServerDatabase` can enumerate per-server and preview shards.
+ * - Records throttled per-shard byte sizes into `bot_snapshots` so ops storage totals, watcher
+ *   alerts, dashboard stats, and pre-flight export size checks reflect live workerd shard sizes.
  */
 export class WorkerdBotStore implements BotStoreLike {
   private readonly db: pg.Pool;
   private readonly getClient: () => Promise<WorkerdClient>;
   private readonly maxStorageBytes?: number;
+  private readonly sizeReportIntervalMs: number;
+  private readonly sizeReportDeltaBytes: number;
+  private readonly now: () => number;
   /** Monotonic cache of shards already recorded in `bot_shard_storage` (evicted on `destroy`). */
   private readonly knownShards = new Set<string>();
   private readonly workerdDbs = new Map<string, WorkerdBotDatabase>();
+  private readonly lastRecordedSize = new Map<string, { bytes: number; recordedAt: number }>();
+  private readonly pendingSizeWrites = new Set<Promise<void>>();
+  private closed = false;
   private clientPromise?: Promise<WorkerdClient>;
 
   constructor(options: WorkerdBotStoreOptions) {
     this.db = options.db;
     this.maxStorageBytes = options.maxStorageBytes;
+    this.sizeReportIntervalMs = options.sizeReportIntervalMs ?? DEFAULT_SIZE_REPORT_INTERVAL_MS;
+    this.sizeReportDeltaBytes = options.sizeReportDeltaBytes ?? DEFAULT_SIZE_REPORT_DELTA_BYTES;
+    this.now = options.now ?? Date.now;
     const source = options.client;
     this.getClient = typeof source === "function"
       ? () => {
@@ -584,6 +621,53 @@ export class WorkerdBotStore implements BotStoreLike {
         return this.clientPromise;
       }
       : () => Promise.resolve(source);
+  }
+
+  /**
+   * Persist a shard's latest SQLite size to `bot_snapshots` (throttled per shard by time or byte delta).
+   * Errors are logged and swallowed so metrics updates never fail live bot traffic.
+   */
+  recordSize(shardId: string, bytes: number): Promise<void> {
+    if (this.closed || !Number.isFinite(bytes) || bytes < 0) return Promise.resolve();
+    const rounded = Math.floor(bytes);
+    const now = this.now();
+    const prev = this.lastRecordedSize.get(shardId);
+    if (
+      prev
+      && Math.abs(rounded - prev.bytes) < this.sizeReportDeltaBytes
+      && now - prev.recordedAt < this.sizeReportIntervalMs
+    ) {
+      return Promise.resolve();
+    }
+    const entry = { bytes: rounded, recordedAt: now };
+    this.lastRecordedSize.set(shardId, entry);
+    const write = this.db.query(
+      `insert into bot_snapshots (bot, seq, key, sha256, hash, bytes, created_at)
+       values ($1, 0, 'workerd', '', '\\x'::bytea, $2, now())
+       on conflict (bot) do update set bytes = excluded.bytes, created_at = now()`,
+      [shardId, rounded],
+    ).then(
+      () => undefined,
+      (error) => {
+        if (this.lastRecordedSize.get(shardId) === entry) {
+          if (prev) this.lastRecordedSize.set(shardId, prev);
+          else this.lastRecordedSize.delete(shardId);
+        }
+        if (!this.closed) {
+          console.error(JSON.stringify({ type: "workerd_size_record_failed", shard: shardId, error: (error as Error).message }));
+        }
+      },
+    );
+    this.pendingSizeWrites.add(write);
+    void write.finally(() => { this.pendingSizeWrites.delete(write); });
+    return write;
+  }
+
+  /** Wait for all in-flight `bot_snapshots` size writes to settle. */
+  async flushSizes(): Promise<void> {
+    while (this.pendingSizeWrites.size > 0) {
+      await Promise.all([...this.pendingSizeWrites]);
+    }
   }
 
   /** All shards are served directly by `BotShardDO` from any node (zero Postgres lease overhead). */
@@ -610,6 +694,7 @@ export class WorkerdBotStore implements BotStoreLike {
     if (!db) {
       db = new WorkerdBotDatabase(shardId, this.getClient, {
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
+        onSize: (bytes) => { void this.recordSize(shardId, bytes); },
       });
       this.workerdDbs.set(shardId, db);
     }
@@ -665,13 +750,19 @@ export class WorkerdBotStore implements BotStoreLike {
       const handle = this.workerdDbs.get(shardId);
       this.workerdDbs.delete(shardId);
       this.knownShards.delete(shardId);
+      this.lastRecordedSize.delete(shardId);
       await handle?.close();
       await client.wipeShard(shardId);
     }
 
     if (toWipe.size > 0) {
+      await this.flushSizes();
       await this.db.query(
         "delete from bot_shard_storage where shard_id = any($1::text[])",
+        [[...toWipe]],
+      );
+      await this.db.query(
+        "delete from bot_snapshots where bot = any($1::text[])",
         [[...toWipe]],
       );
     }
@@ -689,9 +780,11 @@ export class WorkerdBotStore implements BotStoreLike {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     const handles = [...this.workerdDbs.values()];
     this.workerdDbs.clear();
     this.knownShards.clear();
-    await Promise.all(handles.map((db) => db.close()));
+    this.lastRecordedSize.clear();
+    await Promise.all([...handles.map((db) => db.close()), this.flushSizes()]);
   }
 }

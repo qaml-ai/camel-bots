@@ -86,6 +86,8 @@ export interface ExecuteResult {
   cpuMs: number;
   /** True when native SQL (`?nativeSql=1`) committed at least one row/schema write for this execution. */
   sqlWrote?: boolean;
+  /** Post-event SQLite database size in bytes reported by `BotShardDO` when native SQL ran. */
+  databaseSizeBytes?: number;
 }
 
 export type WireMessage =
