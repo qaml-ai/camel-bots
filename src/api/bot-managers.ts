@@ -3,7 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Agents, DefinitionInput } from "@camelai/run";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { BUILDER_BUCKET, type EndUserCredits } from "../app/credits.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
 import { CamelRunError, DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
@@ -92,6 +92,10 @@ export const MANAGER_OUTPUT = {
 
 /** A manager agent's runs' limits: its context, as camel-builder's, and a run's time. */
 export const MANAGER_LIMITS = Object.freeze({ contextTokens: 250_000, maxSeconds: 900 });
+/** Explicit step limit for CamelRun v2 manager runs (`POST /v2/agents/:id/runs`). */
+export const MANAGER_V2_MAX_STEPS = 80;
+/** Output token threshold above which an empty completed manager run indicates reasoning-loop exhaustion. */
+export const MANAGER_REASONING_EXHAUSTION_TOKENS = 100_000;
 
 /**
  * The person's own words in a message camel-builder got (a run's prompt): without the blocks camel-bots put before
@@ -124,30 +128,57 @@ export const unknownEndUser = (error: unknown) => {
 export type BriefStatus = "queued" | "running" | "done" | "failed" | "asked_back" | "stopped";
 
 /** What a settled run of a manager agent answered: its output, or how it ended without one. */
-export function answerOf(record: RequestRecord): { status: Exclude<BriefStatus, "queued" | "running">; answer: Record<string, unknown>; costUsd: number } {
+export function answerOf(record: RequestRecord): {
+  status: Exclude<BriefStatus, "queued" | "running">;
+  answer: Record<string, unknown>;
+  costUsd: number;
+  errorCode: string | null;
+  outputTokens: number | null;
+} {
   const result = record.outcome?.result;
   const usage = result?.usage;
   const costUsd = Number(usage?.costUsd ?? 0) + Number(usage?.subagentCostUsd ?? 0) + Number(usage?.imageCostUsd ?? 0);
+  const outputTokens = typeof usage?.outputTokens === "number" && Number.isFinite(usage.outputTokens) ? usage.outputTokens : null;
   const stopped = result?.stopped ?? record.stopped;
   if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted" || stopped === "cancelled") {
-    return { status: "stopped", answer: { status: "stopped" }, costUsd };
+    return { status: "stopped", answer: { status: "stopped" }, costUsd, errorCode: result?.code ?? stopped ?? "stopped", outputTokens };
+  }
+  if (result?.code === "turn_limit" || stopped === "turn_limit") {
+    const error = "The manager reached its step/turn limit before finishing. Its HEAD workspace edits are preserved; send a short continuation brief to finish checking and saving.";
+    return {
+      status: "failed",
+      answer: { status: "failed", errorCode: "turn_limit", error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) },
+      costUsd,
+      errorCode: "turn_limit",
+      outputTokens,
+    };
   }
   const output = result?.output as Record<string, unknown> | undefined;
+  const hasReply = typeof result?.reply === "string" && result.reply.trim().length > 0;
+  if (record.status === "completed" && output == null && !hasReply && !record.outcome?.error && !result?.error && !stopped) {
+    const exhausted = outputTokens === null || outputTokens >= MANAGER_REASONING_EXHAUSTION_TOKENS;
+    const errorCode = exhausted ? "empty_reasoning_exhausted" : "empty_output";
+    const error = exhausted
+      ? "The manager exhausted its reasoning/output token budget without returning a final answer. Its HEAD workspace edits are preserved; send a tighter, narrower brief to finish checking and saving."
+      : "The manager ended without returning a structured answer. Its HEAD workspace edits are preserved; send a tighter, narrower brief to finish checking and saving.";
+    return { status: "failed", answer: { status: "failed", errorCode, error }, costUsd, errorCode, outputTokens };
+  }
   if (output && typeof output === "object" && !Array.isArray(output) && !record.outcome?.error && !result?.error && record.status !== "failed") {
     if (typeof output.summary !== "string" || typeof output.saved !== "boolean" ||
         !["passed", "failed", "not_run"].includes(String(output.checks)) || !Array.isArray(output.questions) ||
         output.questions.some(question => typeof question !== "string")) {
-      return { status: "failed", answer: { status: "failed", error: "The manager ended without a valid task result. Its repository changes are preserved; the task may be incomplete." }, costUsd };
+      return { status: "failed", answer: { status: "failed", error: "The manager ended without a valid task result. Its repository changes are preserved; the task may be incomplete." }, costUsd, errorCode: "invalid_output", outputTokens };
     }
     if (output.saved === false && output.checks === "not_run" && Array.isArray(output.questions) && !output.questions.length &&
         (typeof output.summary !== "string" || /^(?:placeholder|x|todo|tbd)?[.!\s]*$/i.test(output.summary.trim()))) {
-      return { status: "failed", answer: { ...output, status: "failed", error: "The manager returned a placeholder without building or checking anything. The task is incomplete; ask it to finish the work." }, costUsd };
+      return { status: "failed", answer: { ...output, status: "failed", error: "The manager returned a placeholder without building or checking anything. The task is incomplete; ask it to finish the work." }, costUsd, errorCode: "placeholder_output", outputTokens };
     }
     const asked = Array.isArray(output.questions) && output.questions.length > 0;
-    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { ...output, status: output.checks === "failed" ? "failed" : "completed" }, costUsd };
+    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { ...output, status: output.checks === "failed" ? "failed" : "completed" }, costUsd, errorCode: output.checks === "failed" ? "checks_failed" : null, outputTokens };
   }
   const error = String(result?.error ?? record.outcome?.error ?? record.error ?? (stopped ? `stopped: ${stopped}` : "it ended without an answer")).slice(0, 500);
-  return { status: "failed", answer: { status: "failed", error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) }, costUsd };
+  const errorCode = typeof result?.code === "string" && result.code ? result.code : stopped ?? null;
+  return { status: "failed", answer: { status: "failed", ...(errorCode ? { errorCode } : {}), error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) }, costUsd, errorCode, outputTokens };
 }
 
 export interface Brief { id: string; bot: string; agent: string; person: string; builderAgent: string; request: string; notice: string; state: string; status: BriefStatus; createdAt: Date }
@@ -296,7 +327,7 @@ export class BotManagers {
       ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
-      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
+      compactThresholdTokens: MANAGER_V2_COMPACT_THRESHOLD_TOKENS,
       builtins: ["files", "human", "web_search", "web_fetch"],
       ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
@@ -475,6 +506,7 @@ export class BotManagers {
           idempotencyKey: brief.request,
           // Always "queue": preserves per-bot FIFO ordering and is mandatory whenever spendLimitUsd is set.
           whileRunning: "queue",
+          maxSteps: MANAGER_V2_MAX_STEPS,
           outputSchema: MANAGER_OUTPUT,
           ...(spendLimitUsd !== undefined ? { spendLimitUsd } : {}),
           wait: false,
@@ -613,9 +645,11 @@ export class BotManagers {
         const answer = timedOut ? { ...settled.answer, status: "failed", error: MANAGER_TIMEOUT }
           : row.error === MANAGER_STOP_REQUESTED && settled.status === "stopped" ? { ...settled.answer, note: MANAGER_STOP_REQUESTED } : settled.answer;
         const endCommit = this.config.headCommit ? await this.config.headCommit(row.bot).catch(() => null) : null;
-        await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, v2_run_id = coalesce(v2_run_id, $6), end_commit = coalesce(end_commit, $7), ended_at = now(),
+        const errorText = typeof answer.error === "string" ? answer.error : null;
+        const ended = await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, v2_run_id = coalesce(v2_run_id, $6), end_commit = coalesce(end_commit, $7), ended_at = now(),
             saved_hash = case when ($3::jsonb ->> 'saved')::boolean then (select saved_hash from app_bots where bot = manager_briefs.bot) end
-          where id = $1 and state = 'sent'`, [id, status, JSON.stringify(answer), typeof answer.error === "string" ? answer.error : null, costUsd, v2Run?.id ?? null, endCommit]);
+          where id = $1 and state = 'sent' returning id`, [id, status, JSON.stringify(answer), errorText, costUsd, v2Run?.id ?? null, endCommit]);
+        if (!ended.rowCount) return true;
         const objective = typeof answer.objective === "string" ? answer.objective.replace(/\s+/g, " ").trim().slice(0, 200) : "";
         if (objective) await db.query("update bot_managers set objective = $2, objective_at = now() where bot = $1", [row.bot, objective]);
         if (v2Run && this.config.credits?.isLocal) {
@@ -623,7 +657,9 @@ export class BotManagers {
             console.error(JSON.stringify({ type: "local_credit_manager_settle_failed", brief: id, run: v2Run.id, bot: row.bot, person: row.person, error: (error as Error).message }));
           });
         }
-        console.log(JSON.stringify({ type: "manager_brief_ended", brief: id, run: v2Run?.id ?? null, bot: row.bot, person: row.person, status, costUsd }));
+        const errorCode = timedOut ? "timeout" : settled.errorCode;
+        const outputTokens = typeof v2Run?.usage?.outputTokens === "number" ? v2Run.usage.outputTokens : settled.outputTokens;
+        console.log(JSON.stringify({ type: "manager_brief_ended", brief: id, run: v2Run?.id ?? null, bot: row.bot, person: row.person, status, costUsd, errorCode, error: errorText, outputTokens }));
       }
       await this.dispatch(row.bot).catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", bot: row.bot, error: (error as Error).message })));
     }
@@ -632,9 +668,14 @@ export class BotManagers {
 
   private async deliver(id: string): Promise<boolean> {
     const { db } = this.config;
-    const { rows: [row] } = await db.query(`select t.*, d.name, t.created_at < now() - interval '${DELIVER_FOR}' as stale
+    const { rows: [row] } = await db.query(`select t.*, d.name, t.created_at < now() - interval '${DELIVER_FOR}' as stale,
+        (select c.detail->'name'->>'from' from bot_changes c
+          where c.bot = t.bot and c.kind = 'renamed' and c.at >= t.created_at
+          order by c.at asc, c.id asc limit 1) as renamed_from
       from manager_briefs t left join discord_bots d using (bot) where t.id = $1`, [id]);
     if (!row || row.state !== "ended") return true;
+    const currentName = row.name ?? row.bot;
+    const renamedFrom = typeof row.renamed_from === "string" && row.renamed_from && row.renamed_from !== currentName ? row.renamed_from : undefined;
     try {
       await this.config.sendNotice({
         originalBuilder: row.builder_agent, owner: row.person, requestId: row.notice, v2RunId: row.v2_run_id ?? null,
@@ -643,8 +684,8 @@ export class BotManagers {
           const answer = still ? row.output ?? { status: "failed", error: row.error ?? "it ended without an answer" }
             : { status: "stopped", note: "They no longer work on this bot, so its manager's answer isn't shown." };
           return {
-            text: managerAnswerBlock(row.name ?? row.bot, row.agent, answer, row.id),
-            from: { id: row.person, name: `@${row.name ?? row.bot}'s manager` }, metadata: { brief: id },
+            text: managerAnswerBlock(currentName, row.agent, answer, row.id, { botId: row.bot, ...(renamedFrom ? { renamedFrom } : {}) }),
+            from: { id: row.person, name: `@${currentName}'s manager` }, metadata: { brief: id },
           };
         },
       });

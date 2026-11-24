@@ -6,8 +6,10 @@ import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } f
 import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
 import { BUILDER_BUCKET, LocalCreditError, creditError, type EndUserCredits } from "./credits.ts";
 
-/** Default per-agent compaction threshold in input tokens for CamelRun v2 builder/manager/worker agents. */
+/** Default per-agent compaction threshold in input tokens for CamelRun v2 builder/worker agents. */
 export const V2_COMPACT_THRESHOLD_TOKENS = 36_000;
+/** Higher compaction threshold for v2 bot manager agents (avoids compaction thrashing & re-reading files/skills on 1M-context models). */
+export const MANAGER_V2_COMPACT_THRESHOLD_TOKENS = 120_000;
 
 /** One isolated builder. Values come from the server's deployment secret. */
 export interface V2AgentUpsert {
@@ -87,7 +89,7 @@ export interface V2Run {
   output: unknown;
   batchedInto: string | null;
   inputs: V2Input[];
-  usage: { costUsd: number };
+  usage: { costUsd: number; inputTokens?: number; outputTokens?: number };
   error: { code: string; message: string } | null;
 }
 
@@ -576,7 +578,9 @@ export class BuilderV2 {
         const raw: Partial<V2Input> & { inputId?: string } = nested && typeof nested === "object"
           ? nested
           : (event.data as Partial<V2Input> & { inputId?: string });
-        if (!raw?.prompt || typeof raw.prompt !== "object") return [];
+        if (!raw?.prompt || typeof raw.prompt !== "object") {
+          return [{ id: "", data: { type: "snapshot" } }, { id, data: { type: "response", id: requestId } }];
+        }
         const normalized: V2Input = {
           id: String(raw.id ?? raw.inputId ?? ""),
           toolCallId: String(raw.toolCallId ?? ""),

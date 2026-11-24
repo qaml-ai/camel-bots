@@ -2950,8 +2950,16 @@ export class Bots {
   async listVersions(bot: string) {
     const { rows } = await this.deps.db.query(`
       select v.version, v.label, v.created_at, v.manifest, r.version is not null as released, v.rolled_back_from, v.released_by, u.name as released_by_name,
-        (v.snapshot is not null or v.commit_sha is not null) as has_sources
-      from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version left join users u on u.id = v.released_by
+        (v.snapshot is not null or v.commit_sha is not null) as has_sources,
+        c.via as released_via
+      from bot_versions v
+        left join bot_releases r on r.bot = v.bot and r.version = v.version
+        left join users u on u.id = v.released_by
+        left join lateral (
+          select h.via from bot_changes h
+          where h.bot = v.bot and h.kind = 'released' and h.detail->>'version' = v.version::text
+          order by h.id desc limit 1
+        ) c on true
       where v.bot = $1 order by v.version desc`, [bot]);
     return rows.map(row => versionView(row));
   }
@@ -4475,10 +4483,11 @@ async function labelled<T>(label: string | null, write: () => Promise<T>): Promi
   }
 }
 
-function versionView(row: { version: number; label: string | null; created_at: Date; manifest: BotManifest; released: boolean; rolled_back_from: number | null; released_by: string | null; released_by_name: string | null; has_sources: boolean }) {
+function versionView(row: { version: number; label: string | null; created_at: Date; manifest: BotManifest; released: boolean; rolled_back_from: number | null; released_by: string | null; released_by_name: string | null; has_sources: boolean; released_via?: string | null }) {
   return {
     version: row.version, label: row.label, createdAt: iso(row.created_at), released: row.released,
     releasedBy: row.released_by ? { id: row.released_by, name: row.released_by_name ?? "" } : null,
+    ...(row.released_via ? { via: row.released_via } : {}),
     hasSources: row.has_sources, rolledBackFrom: row.rolled_back_from,
     manifest: { commands: (row.manifest.commands ?? []).map(command => commandPath(command)), schedules: (row.manifest.schedules ?? []).map(schedule => schedule.name) },
   };

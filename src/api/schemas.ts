@@ -542,6 +542,7 @@ export const Version = z.object({
   createdAt: z.string().describe("ISO 8601"),
   released: z.boolean().describe("Whether it is the version the bot runs now"), manifest: ManifestSummary,
   releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
+  via: z.enum(["web", "camel-builder", "manager", "mcp", "discord"]).optional().describe("How it was released (web, camel-builder, mcp, discord); absent when unknown"),
   hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
   rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
   warnings: z.array(z.string()).optional().describe("On a release: what it accepted but ignores (a model the bot names: camel chooses the model)"),

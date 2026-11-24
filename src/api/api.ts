@@ -1789,6 +1789,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await worked(context, params)).bot)));
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
     const { session, bot } = await worked(context, params);
+    if (config.builder && await config.builder.managerBusy(bot)) {
+      throw new ApiError(409, "manager_busy", "This bot's manager agent is working on a change. Publish once it has answered.");
+    }
     const { version, label } = await body(request, S.Release);
     return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
   });

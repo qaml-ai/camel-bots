@@ -19,6 +19,29 @@ test("manager answers reject explicit placeholders while retaining informational
   assert.equal(failedChecks.status, "failed");
   assert.equal(failedChecks.answer.status, "failed");
   assert.equal(answerOf({ ...record(output), status: "failed", outcome: { error: "provider failed", result: { output } } }).status, "failed");
+
+  // turn_limit returns clear continuation guidance preserving HEAD workspace edits.
+  const turnLimited = answerOf({
+    id: "r_tl", state: "completed", status: "failed",
+    outcome: { result: { code: "turn_limit", error: "Max steps reached", usage: { costUsd: 0.4, outputTokens: 12_000 } } },
+  });
+  assert.equal(turnLimited.status, "failed");
+  assert.equal(turnLimited.errorCode, "turn_limit");
+  assert.equal(turnLimited.outputTokens, 12_000);
+  assert.match(String(turnLimited.answer.error), /HEAD workspace edits are preserved/i);
+  assert.match(String(turnLimited.answer.error), /continuation brief/i);
+
+  // Completed run with null output, empty text, and >= 100k outputTokens logs empty_reasoning_exhausted.
+  const exhausted = answerOf({
+    id: "r_ex", state: "completed", status: "completed",
+    outcome: { result: { reply: "", output: null, usage: { costUsd: 0.9, outputTokens: 128_000 } } },
+  });
+  assert.equal(exhausted.status, "failed");
+  assert.equal(exhausted.errorCode, "empty_reasoning_exhausted");
+  assert.equal(exhausted.answer.errorCode, "empty_reasoning_exhausted");
+  assert.equal(exhausted.outputTokens, 128_000);
+  assert.match(String(exhausted.answer.error), /HEAD workspace edits are preserved/i);
+  assert.match(String(exhausted.answer.error), /tighter, narrower brief/i);
 });
 
 test("overdue manager cancellation retains the writer until completion, then delivers failure and advances", async () => {

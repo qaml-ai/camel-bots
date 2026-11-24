@@ -489,7 +489,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   };
 
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
-  const send = async (owner: Owner, raw: string) => {
+  const send = async (owner: Owner, raw: string, botName?: string) => {
     // A bot token never goes to the model (it keeps what it's sent).
     if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
     let agent = await builder.ensureAgent(owner.id);
@@ -502,13 +502,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     const secrets = masked.hidden.length ? secretsHiddenNotice(masked.hidden, "this ChatGPT conversation") : null;
     if (secrets) console.error(JSON.stringify({ type: "builder_secret_hidden", owner: owner.id, via: "mcp", kinds: masked.hidden }));
     // A plain reply while camel-builder waits on its question answers the question, as in DMs.
+    // Match against the raw message BEFORE prepending `@bot` so pick_test_server / choice forms match cleanly.
     const answering = await answer(owner, agent, text);
     if (answering) return { agent, requestId: answering, team: [] as TeamMessage[], secrets };
+    const messageText = botName && !new RegExp(`@${botName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)
+      ? `@${botName} ${text}`
+      : text;
     const requestId = `mcp_${randomBytes(12).toString("hex")}`;
-    const lead = await builder.lead(owner.id, text);
+    const lead = await builder.lead(owner.id, messageText);
     const prompt = async (to: string) => {
       await builder.assertCurrentRuntime(owner.id, to);
-      return camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
+      return camelRun.prompt(to, { text: led(lead, ownWords(messageText)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
     };
     try {
       try { await prompt(agent); }
@@ -539,11 +543,26 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   /** Answer camel-builder's pending question with `text` when it fits every question; the turn it resumes, or null. */
   const answer = async (owner: Owner, agent: string, text: string): Promise<string | null> => {
     const pending = await builder.pendingInputs(agent);
+    const trimmed = text.trim();
+    const stripped = trimmed.replace(/^@[a-z0-9_-]+\s+/i, "").trim();
+    const candidates = stripped && stripped !== trimmed ? [trimmed, stripped] : [trimmed];
     const question = pending.find(input => input.kind === "question");
     if (!question) {
       const input = pending.find(input => choiceForm(input));
       const form = input && choiceForm(input);
-      const option = form?.options.find(option => option.title.trim().toLowerCase() === text.trim().toLowerCase());
+      let option: { value: string; title: string } | undefined;
+      if (form) {
+        for (const candidate of candidates) {
+          const norm = candidate.replace(/\s+/g, " ").toLowerCase();
+          option = form.options.find(entry => entry.title.trim().replace(/\s+/g, " ").toLowerCase() === norm)
+            ?? form.options.find(entry => entry.value.trim().toLowerCase() === norm);
+          if (!option && /^\d+$/.test(candidate)) {
+            const index = Number(candidate);
+            if (index >= 1 && index <= form.options.length) option = form.options[index - 1];
+          }
+          if (option) break;
+        }
+      }
       if (!input || !form || !option) return null;
       try { await builder.answerInput(agent, input.id, { action: "accept", content: { [form.field]: option.value } }, { id: owner.id, name: owner.name }); }
       catch (error) {
@@ -556,9 +575,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     if (!question || !questions.length) return null;
     const answers: Record<string, string | string[]> = {};
     for (const entry of questions) {
-      const label = entry.options.find(option => option.label.toLowerCase() === text.trim().toLowerCase())?.label;
+      const label = candidates.map(c => entry.options.find(option => option.label.toLowerCase() === c.toLowerCase())?.label).find(Boolean);
       if (!label && entry.allowOther === false) return null;
-      const value = label ?? clip(text.trim(), 2_000);
+      const value = label ?? clip(trimmed, 2_000);
       answers[entry.question] = entry.multiSelect ? [value] : value;
     }
     try { await builder.answerInput(agent, question.id, { action: "accept", content: { answers } }, { id: owner.id, name: owner.name }); }
@@ -625,8 +644,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   };
 
   /** Start a turn (or answer camel-builder's question) and follow it a while. */
-  const turn = async (owner: Owner, text: string) => {
-    const { agent, requestId, team, secrets } = await send(owner, text);
+  const turn = async (owner: Owner, text: string, botName?: string) => {
+    const { agent, requestId, team, secrets } = await send(owner, text, botName);
     console.log(JSON.stringify({ type: "mcp_builder_turn", owner: owner.id, request: requestId }));
     await turns.started(owner, agent, requestId);
     const followed = await follow(owner, agent, requestId, Date.now() + turnWaitMs);
@@ -692,12 +711,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async run(owner, args) {
-      let text = args.message;
-      if (args.bot) {
-        const bot = await botOf(owner, args.bot);
-        if (!new RegExp(`@${bot.name}\\b`, "i").test(text)) text = `@${bot.name} ${text}`;
-      }
-      return { structured: { builder: await turn(owner, text) } };
+      const botName = args.bot ? (await botOf(owner, args.bot)).name : undefined;
+      return { structured: { builder: await turn(owner, args.message, botName) } };
     },
   });
 

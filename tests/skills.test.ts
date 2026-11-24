@@ -19,7 +19,7 @@ import {
   syncCamelRunSkills,
   type CamelRunSkillSummary,
 } from "../src/api/skills.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { BOT_SDK } from "../src/runtime/typecheck.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -333,7 +333,7 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   assert.equal(builderDef.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
   assert.deepEqual(managerDef.skills, [...CODE_SKILL_SLUGS]);
   assert.equal(managerDef.skills.includes("camel-bots/builder-chat"), false);
-  assert.equal(managerDef.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
+  assert.equal(managerDef.compactThresholdTokens, MANAGER_V2_COMPACT_THRESHOLD_TOKENS);
   const builderPayload = agents.get(userAgentKey(PUBLIC_URL, OWNER));
   assert.equal(builderPayload.definition, definitionKey(PUBLIC_URL));
   assert.equal(builderPayload.skills, undefined);

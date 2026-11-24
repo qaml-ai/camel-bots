@@ -3908,6 +3908,11 @@ export interface components {
                 id: string;
                 name: string;
             } | null;
+            /**
+             * @description How it was released (web, camel-builder, mcp, discord); absent when unknown
+             * @enum {string}
+             */
+            via?: "web" | "camel-builder" | "manager" | "mcp" | "discord";
             /** @description Whether its source was recorded: its files can be read, downloaded and rolled back to */
             hasSources: boolean;
             /** @description The version a rollback copied into this one */
