@@ -17,7 +17,7 @@ export type TagTone = (typeof TONES)[number];
 /** A tone the bot sent: one of the five, else the plain one. Never a class name from the bot. */
 export const toneOf = (value: unknown): TagTone => TONES.find(tone => tone === value) ?? "default";
 
-const text = (value: unknown) => (value === undefined || value === null ? "" : plain(value));
+export const text = (value: unknown) => (value === undefined || value === null ? "" : plain(value));
 /** A line in full, while it is cut short where it sits. */
 const whole = (main: string) => (line: HTMLElement) => (isCut(line) ? { main } : null);
 

@@ -932,6 +932,8 @@ export const botSecretSchema = z.object({ hosts: z.array(z.string()).nullable(),
 export type BotSecret = z.infer<typeof botSecretSchema>;
 export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });
 export type BotSecrets = z.infer<typeof botSecretsSchema>;
+export const secretAskSchema = z.object({ asked: z.boolean(), hosts: z.array(z.string()).optional(), inBody: z.boolean().optional() });
+export type SecretAsk = z.infer<typeof secretAskSchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
 export type ServerProfile = z.infer<typeof serverProfileSchema>;
 /** A change to a bot's server profile: images are data: URIs (PNG, JPEG or GIF); null removes a field; absent keeps it. */

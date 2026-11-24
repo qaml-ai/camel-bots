@@ -1,8 +1,8 @@
-import { createContext, Fragment, useContext, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { ChevronRight } from "lucide-react";
 import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
 import { cn } from "@/lib/utils";
-import { Avatar, DiscordLinkView, PersonTime } from "./cells";
+import { Avatar, DiscordLinkView, PersonTime, text } from "./cells";
 import { formatPageValue, knownZone, plain } from "./format";
 import { dataIndexes, useFetchRow, usePageHost } from "./host";
 import { ChannelMentions, MarkdownLine, RoleMentions, Spoiler } from "./markdown-view";
@@ -13,15 +13,21 @@ import { isCut, Tip } from "./tip";
  * (13.5). Nothing in the tree says it: the renderer looks at the kind of each part, in the order written.
  *
  * A row that starts with a Person is drawn like a Discord message: the picture in a column of its own, the name and its
- * time on the first line, the rest under the name. Its Tags and Buttons go to the right in their own columns once its
- * card has the room (720px with one of them, 840px with both), and line up down the list; under that the Tag sits at
- * the right of the name's line and the Buttons under the words. A row that starts with anything else stays parts one
- * under another, with four rules: Buttons that follow each other share a line, small parts that follow each other
- * share a line joined by " · ", a Tag sits at the right end of the first line, and the Buttons written last go to a
- * column at the right once the row has 560px of room (index.css), under the words below that.
+ * time on the first line, the person's `detail` in small grey under them, the rest under that. The time wraps under
+ * the name whole and is cut only when the line is narrower than the time itself. Its Tags and Buttons go to the
+ * right in their own columns once its card has the room (720px with one of them, 840px with both), and line up down the
+ * list. Under that the Buttons go under the words and the Tags sit at the right of the name's line; on a phone a list
+ * keeps them there only when they fit beside every row's name and whole time, else every row has them at the end of
+ * its detail's line, or on a line of their own under the name (`useMessageTags`).
  *
- * A row that opens a window and shows no Button ends on a chevron; one that shows a Button has none. That is decided
- * for each row from the Buttons that show (third addendum, item 13).
+ * A row that starts with anything else stays parts one under another, with four rules: Buttons that follow each other
+ * share a line, small parts that follow each other share a line joined by " · ", a Tag sits at the right end of the
+ * first line, and the Buttons written last go to a column at the right once the row has 560px of room (index.css),
+ * under the words below that.
+ *
+ * Every row that opens a window ends on a chevron, with Buttons or without (2026-11-24: staff couldn't tell that a row
+ * with Buttons opens). In a message it sits on the name's line, and in the wide shape level with the picture and the
+ * Buttons; in another row that shows Buttons or a switch, by its first line. Buttons keep their width on a phone.
  *
  * Parts a row draws as it always did come back through `draw` (render.tsx), so this file needs nothing of it.
  */
@@ -49,14 +55,8 @@ const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode
  */
 export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] : root.t === "Section" && root.p?.title === undefined ? kidsOf(root) : [root]);
 
-/**
- * What a row's controls are: its Buttons and (kit 4) its Switches. They take the row's end, its actions' column in a
- * message row, and a row that shows one has no chevron.
- */
+/** A row's Buttons and Switches. In a message row they take the actions' column. */
 export const isControl = (node: PageNode) => node.t === "Button" || node.t === "Switch";
-
-/** Whether a row written this way can show no control: it has none, or `when` may hide each one. */
-const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => !isControl(part) || part.p?.when !== undefined || part.p?.unless !== undefined);
 
 /** A Text of the usual size and tone, not a quote, a spoiler or a title: plain words. */
 const isPlainText = (node: PageNode) => node.t === "Text" && !isSmall(node) && !isQuote(node) && !isSpoiler(node) && node.p?.title === undefined
@@ -64,8 +64,8 @@ const isPlainText = (node: PageNode) => node.t === "Text" && !isSmall(node) && !
 
 /**
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
- * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window, when
- * a row can show no Button) keep a place for the chevron. Which rows end on one is each row's own (`RowItem`).
+ * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and open a window with
+ * a chevron at the end.
  *
  * For a row that does not start with a Person: `ends`, whether its last Buttons can take a column of their own
  * (`endButtons`), so every row's Tag follows its first line's words, with that row's Buttons shown or not (index.css);
@@ -81,7 +81,7 @@ export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
   const person = parts[0]?.t === "Person";
   const first = parts[0], lines = rowLines(root);
   return {
-    person, tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts),
+    person, tag: parts.some(part => part.t === "Tag"), acts, go: opens,
     ends: !person && endButtons(parts).length > 0,
     name: !person && first !== undefined && isPlainText(first) && first.p?.when === undefined && first.p?.unless === undefined && (lines.words || lines.small),
   };
@@ -100,18 +100,19 @@ export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
 
 /**
  * The lines a list's rows will have, read from its template as written, for its first load (render.tsx): a row that
- * starts with a Person has its name's line, a line of words when a quote or other words come under the name, and a
- * line of small print when small parts do; any other row its first line, a second when more words follow, and the
- * small print. `when` is not asked, as the rows' shape never is. Tags and Buttons draw nothing while it loads (C11).
+ * starts with a Person has its name's line, its detail if written, then its quote or other words and its small print.
+ * Any other row has its first line, a second when more words follow, and its small print.
+ * `when` is not asked, as the rows' shape never is. Tags and Buttons draw nothing while it loads (C11).
  * A template with no words to read keeps the two lines a loading row always had.
  */
-export interface RowLines { person: boolean; quote: boolean; words: boolean; small: boolean }
+export interface RowLines { person: boolean; detail: boolean; quote: boolean; words: boolean; small: boolean }
 export function rowLines(root: PageNode | undefined): RowLines {
   const parts = rowParts(root).filter(part => part.t !== "Tag" && !isControl(part));
   const under = parts.slice(1);
   const readable = parts.some(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Person");
   return {
     person: parts[0]?.t === "Person",
+    detail: parts[0]?.t === "Person" && parts[0].p?.detail !== undefined,
     quote: under.some(isQuote),
     words: under.some(part => isQuote(part) || (part.t === "Text" && !isSmall(part))),
     small: under.some(isSmall) || !readable,
@@ -120,6 +121,62 @@ export function rowLines(root: PageNode | undefined): RowLines {
 
 /** The classes a list of these rows takes: the shape of its columns (index.css). */
 export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go", shape.ends && "has-ends", shape.name && "has-name");
+
+/** Whether every tagged row has room beside its whole head, with a 32px picture and 12px between columns. */
+export function tagsFit(rows: readonly { head: number; tags: number[]; go: boolean }[], width: number): boolean {
+  return width <= 0 || rows.every(({ head, tags, go }) => {
+    if (!tags.length || (!head && tags.every(tag => tag === 0))) return true;
+    const pills = tags.reduce((sum, tag) => sum + tag, 0) + 4 * (tags.length - 1);
+    return pills <= 120 && 32 + 12 + head + 12 + pills + (go ? 28 : 0) <= width;
+  });
+}
+
+function markMessageTags(list: HTMLUListElement) {
+  const beside = list.closest('[data-room~="560"]') || Array.from(list.querySelectorAll<HTMLElement>(":scope > .dash-msg")).every(item => {
+    const style = getComputedStyle(item);
+    const width = item.clientWidth - parseFloat(style.paddingLeft || "0") - parseFloat(style.paddingRight || "0");
+    const parts = item.querySelectorAll<HTMLElement>(":scope > .dash-msg-body > .dash-msg-head > *");
+    const head = Array.from(parts).reduce((sum, part, i) => sum + part.scrollWidth + (i ? 8 : 0), 0);
+    const tags = Array.from(item.querySelectorAll<HTMLElement>(":scope > .dash-msg-tag > .dash-tag"), pill => pill.scrollWidth);
+    return tagsFit([{ head, tags, go: item.classList.contains("is-go") }], width);
+  });
+  const mode = beside ? "beside" : "under";
+  if (list.dataset.tags !== mode) list.dataset.tags = mode;
+}
+
+/** Measure after each render and when a row's words change on their own. */
+export function useMessageTags(at: RefObject<HTMLUListElement | null>, enabled: boolean) {
+  useLayoutEffect(() => {
+    const list = at.current;
+    if (!list) return;
+    if (enabled) markMessageTags(list);
+    else delete list.dataset.tags;
+  });
+  useLayoutEffect(() => {
+    const list = at.current;
+    if (!list || !enabled) return;
+    let active = true;
+    let frame: number | null = null;
+    const measure = () => {
+      if (!active || frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        markMessageTags(list);
+      });
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(list);
+    const words = typeof MutationObserver === "undefined" ? null : new MutationObserver(measure);
+    words?.observe(list, { childList: true, characterData: true, subtree: true });
+    void document.fonts?.ready.then(measure, measure);
+    return () => {
+      active = false;
+      observer?.disconnect();
+      words?.disconnect();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [at, enabled]);
+}
 
 /**
  * A row that opens a window (window.tsx): the whole row is the target, and its name (or first part) is a real button
@@ -264,17 +321,21 @@ function MessageName({ name, opener }: { name: string; opener?: Opener }) {
   return <button type="button" className="dash-msg-name dash-open">{label}</button>;
 }
 
-/** The head of a message: the name, and its time beside it. */
+/** The name, its whole time on the same line or the next, and the person's detail under them. */
 function Head({ person, row, opener }: { person: PageNode; row?: unknown; opener?: Opener }) {
   const { ready, at } = useWords(person, { row });
   const p = ready ? resolveProps(person, at) : {};
   const name = plain(p.name ?? "") || "—";
+  const detail = ready && person.p?.detail !== undefined ? text(p.detail) : "";
   const you = useContext(LitRowContext);
-  return <div className="dash-msg-head">
-    <MessageName name={ready ? name : "…"} opener={opener} />
-    {you ? <YouTag /> : null}
-    {person.p?.time !== undefined && ready ? <PersonTime value={p.time} /> : null}
-  </div>;
+  return <>
+    <div className="dash-msg-head">
+      <MessageName name={ready ? name : "…"} opener={opener} />
+      {you ? <YouTag /> : null}
+      {person.p?.time !== undefined && ready ? <PersonTime value={p.time} /> : null}
+    </div>
+    {detail ? <div className="dash-msg-sub"><bdi>{detail}</bdi></div> : null}
+  </>;
 }
 
 /**
@@ -294,13 +355,13 @@ function Picture({ person, row }: { person: PageNode; row?: unknown }) {
   return <div className="dash-msg-pic"><Avatar name={plain(p.name ?? "") || "—"} src={ready ? p.avatar : null} waiting={!ready} className="dash-msg-avatar" /></div>;
 }
 
-/** The chevron that ends a row that opens a window and shows no Button. */
+/** The chevron at the end of a row that opens a window. */
 export const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
 
 /**
  * A List's row that starts with a Person (13.1): its parts, already without those `when` hides. Its Tags and Buttons
- * go to their own cells; on a row that opens a window, the whole row is the target and the name is its button. `go`:
- * the row shows no Button, so the chevron takes the Buttons' cell.
+ * go to their own cells. A row that opens a window ends on a chevron. The whole row is the target and the name
+ * is its button.
  */
 export function MessageRow({ parts, written = parts, row, shape, draw, opener, go }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener; go?: boolean }) {
   const key = (node: PageNode) => written.indexOf(node);
@@ -315,7 +376,8 @@ export function MessageRow({ parts, written = parts, row, shape, draw, opener, g
       <Flow parts={rest} written={written} row={row} draw={draw} />
     </div>
     {shape.tag ? <div className="dash-msg-tag">{tags.map(tag => <Fragment key={key(tag)}>{draw(tag, key(tag))}</Fragment>)}</div> : null}
-    {go ? <Chevron /> : shape.acts ? <div className="dash-msg-acts">{buttons.map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div> : null}
+    {shape.acts ? <div className="dash-msg-acts">{buttons.map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div> : null}
+    {go ? <Chevron /> : null}
   </>;
 }
 
@@ -323,7 +385,7 @@ export function MessageRow({ parts, written = parts, row, shape, draw, opener, g
  * A row that does not start with a Person: parts one under another, small parts on one " · " line, Buttons that
  * follow each other on one line, a Tag at the right end of the first line, and the Buttons written last in a cell of
  * their own after the words (`dash-row-end`: under them, or at the right with room). On a row that opens a window, its
- * first part is the button that opens it. `go`: the row shows no Button, so it ends on the chevron.
+ * first part is the button that opens it and a chevron marks its end.
  */
 export function PlainRow({ parts, written = parts, row, draw, opener, go }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; draw: Draw; opener?: Opener; go?: boolean }) {
   const key = (node: PageNode) => written.indexOf(node);

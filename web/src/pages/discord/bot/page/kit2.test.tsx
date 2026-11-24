@@ -133,7 +133,7 @@ describe("a List's row (13.1)", () => {
   it("draws a row that starts with a Person as a message: picture column, name, quote, a dot line, side cells", () => {
     const out = list(flagged, [mika]);
     expect(out).toContain('class="dash-list is-msgs has-tag has-acts"');
-    expect(out).toContain('class="dash-item dash-msg"');
+    expect(out).toContain('class="dash-item dash-msg has-ctl"');
     expect(out).toContain('class="dash-msg-pic"');
     expect(out).toMatch(/class="dash-msg-name"><bdi[^>]*>mika</);
     // A quote takes its direction from its own words (spec 9.2).
@@ -148,31 +148,31 @@ describe("a List's row (13.1)", () => {
     expect(line).toContain("No scam links");
     expect(line).toContain(">trading</bdi>");
   });
-  it("ends a row on a chevron when it opens a window and shows no Button, decided row by row from the Buttons that show (13.7)", () => {
+  it("ends every row that opens a window on a chevron", () => {
     const window = node("Window", { id: lit("case"), title: lit("Case") }, undefined, { row: node("Section", {}, [text("in the window")]) });
     const history = node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }), node("Text", { size: lit("sm") }, [row("case_line")])]);
     const opens = list(history, [mika, mika], { opens: lit("case") }, [window]);
     expect(opens.match(/class="dash-msg-go"/g)).toHaveLength(2);
     expect(opens).toMatch(/<button type="button" class="dash-msg-name dash-open">/);
-    // A Button that `when` hides in one row: that row ends on the chevron in the Buttons' place, the other shows its
-    // Button and no chevron. The list keeps a place for the chevron, since a row can show no Button.
+    // Only the first row shows Undo. Each has its own chevron after its actions cell.
     const withButton = node("Section", {}, [...(history.c as PageNode[]), button("Undo", { when: row("can_undo") })]);
     const some = list(withButton, [{ ...mika, can_undo: true }, { ...mika, name: "kato", can_undo: false }], { opens: lit("case") }, [window]);
     expect(some).toContain('class="dash-list is-msgs has-acts has-go"');
-    expect(some.match(/class="dash-msg-go"/g)).toHaveLength(1);
+    expect(some.match(/class="dash-msg-go"/g)).toHaveLength(2);
     expect(some.match(/>Undo</g)).toHaveLength(1);
-    expect(some).toMatch(/<li class="dash-item dash-msg is-opens is-short">(?:(?!<\/li>).)*>Undo<(?:(?!<\/li>).)*<\/li><li class="dash-item dash-msg is-opens is-go is-short">(?:(?!<\/li>).)*kato(?:(?!<\/li>).)*class="dash-msg-go"/s);
-    expect(some).not.toMatch(/is-go[^"]*">(?:(?!<\/li>).)*class="dash-msg-acts"/s);
-    // A Button with no `when` always shows: no row ends on a chevron, and the list keeps no place for one.
+    expect(some).toMatch(/<li class="dash-item dash-msg is-opens is-go has-ctl is-short">(?:(?!<\/li>).)*>Undo<(?:(?!<\/li>).)*class="dash-msg-go"/s);
+    expect(some).toMatch(/<li class="dash-item dash-msg is-opens is-go is-short">(?:(?!<\/li>).)*kato(?:(?!<\/li>).)*<div class="dash-msg-acts"><\/div><span class="dash-msg-go"/s);
+    // The list keeps the chevron's column when the Button always shows too.
     const always = list(node("Section", {}, [...(history.c as PageNode[]), button("Undo")]), [mika], { opens: lit("case") }, [window]);
-    expect(always).not.toContain("dash-msg-go");
-    expect(always).not.toContain("has-go");
+    expect(always).toContain("dash-msg-go");
+    expect(always).toContain("has-go");
   });
   it("ends a plain row on a chevron the same way, row by row", () => {
     const window = node("Window", { id: lit("case"), title: lit("Case") }, undefined, { row: node("Section", {}, [text("in the window")]) });
     const plain = node("Section", {}, [text("Warned", {}), node("Text", { size: lit("sm") }, [row("by")]), button("Remove strike", { when: row("counts") })]);
     const out = list(plain, [{ by: "by Rowan", counts: true }, { by: "by kai", counts: false }], { opens: lit("case") }, [window]);
-    expect(out.match(/class="dash-msg-go"/g)).toHaveLength(1);
+    expect(out.match(/class="dash-msg-go"/g)).toHaveLength(2);
+    expect(out).toMatch(/by Rowan(?:(?!<\/li>).)*Remove strike(?:(?!<\/li>).)*class="dash-msg-go"/s);
     expect(out).toMatch(/by kai(?:(?!<\/li>).)*class="dash-msg-go"/s);
   });
   it("is no button at all when its Window is not in the tree this tab got", () => {
@@ -205,10 +205,10 @@ describe("a List's row (13.1)", () => {
     const out = list(record, [{ what: "Removed", tag: "Strike", tone: "warning", by: "by warden", counts: true }, { what: "Warned", tag: "Kept", tone: "default", by: "by Rowan", counts: false }]);
     expect(out.match(/class="dash-item has-end/g)).toHaveLength(1);
     expect(out.match(/class="dash-btns dash-row-end"/g)).toHaveLength(1);
-    expect(out).toMatch(/<li class="dash-item has-end is-short"><div class="dash-row-body">(?:(?!<\/li>).)*by warden(?:(?!<\/li>).)*<\/div><div class="dash-btns dash-row-end">(?:(?!<\/li>).)*Remove strike/s);
+    expect(out).toMatch(/<li class="dash-item has-end has-ctl is-short"><div class="dash-row-body">(?:(?!<\/li>).)*by warden(?:(?!<\/li>).)*<\/div><div class="dash-btns dash-row-end">(?:(?!<\/li>).)*Remove strike/s);
     // A row with no Tag and no window: its words, then the Buttons' cell.
     const bare = list(node("Section", {}, [text("Warned"), button("One"), button("Two")]), [{}]);
-    expect(bare).toMatch(/<li class="dash-item has-end is-short"><div class="dash-row">(?:(?!<\/li>).)*Warned(?:(?!<\/li>).)*<\/div><div class="dash-btns dash-row-end">(?:(?!<\/div>).)*One(?:(?!<\/div>).)*Two/s);
+    expect(bare).toMatch(/<li class="dash-item has-end has-ctl is-short"><div class="dash-row">(?:(?!<\/li>).)*Warned(?:(?!<\/li>).)*<\/div><div class="dash-btns dash-row-end">(?:(?!<\/div>).)*One(?:(?!<\/div>).)*Two/s);
     // A Button with words after it, and a row of Buttons alone, keep their Buttons in the words.
     expect(list(node("Section", {}, [text("a"), button("One"), text("b")]), [{}])).not.toContain("dash-row-end");
     expect(list(node("Section", {}, [button("One"), button("Two")]), [{}])).not.toContain("dash-row-end");

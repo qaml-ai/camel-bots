@@ -858,11 +858,26 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
 
   export type SqlValue = string | number | bigint | null | Uint8Array;
   export type SqlRow = Record<string, SqlValue>;
+  export interface SqlBatchStatement {
+    sql: string;
+    params?: Array<SqlValue | boolean>;
+  }
+  export interface SqlBatchResult<T extends object = SqlRow> {
+    rows: T[];
+    changes: number;
+    lastInsertRowid: number | null;
+  }
   export interface Sql {
     /** Run one statement: `?` placeholders, parameters after it. */
     exec(sql: string, ...params: Array<SqlValue | boolean>): Promise<{ changes: number; lastInsertRowid: number | null }>;
     /** Rows of one statement; name their shape: `query<{ name: string; points: number }>(...)`. */
     query<T extends object = SqlRow>(sql: string, ...params: Array<SqlValue | boolean>): Promise<T[]>;
+    /**
+     * Run an array of SQL statements atomically in a single round-trip: if any statement fails, none of the batch's
+     * writes are applied. Each entry returns `{ rows, changes, lastInsertRowid }`. Prefer this over sequential
+     * `exec`/`query` loops to stay well inside the 30 s event wall-time limit.
+     */
+    batch(statements: ReadonlyArray<SqlBatchStatement>): Promise<SqlBatchResult[]>;
     /**
      * All or nothing: a throw inside rolls back what `fn` wrote. One inside another is a savepoint: its throw undoes
      * only its own writes (16 deep at most). Run them one after another, each awaited: two side by side (Promise.all)
@@ -1112,6 +1127,13 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     agent(key: string, name?: string): Agent;
     /** Into the bot's logs. */
     log(...values: unknown[]): void;
+    /**
+     * Approximate milliseconds remaining in this event's wall-time budget (starts at 30,000 ms for normal events,
+     * 0 once elapsed; zero host RPC overhead). In long loops (e.g. iterating many members, channels, or shops),
+     * check `if (ctx.timeLeftMs() < 5_000)` to save a cursor and continue in a fresh 30 s event via
+     * `await ctx.schedule.at("job:continue", 1_000, { cursor })`.
+     */
+    timeLeftMs(): number;
   }
 
   /**
@@ -2000,8 +2022,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     commands?: Command[];
     /** Public RSS/Atom feeds; new items run the feed handler. First poll seeds without old events. */
     feeds?: FeedSubscription[];
-    /** Each runs the schedule handler with its name: a five-field cron string in UTC, or an interval in ms (60000 at least). */
-    schedules?: Array<{ name: string; every: string | number }>;
+    /** Each runs the schedule handler with its name: a five-field cron string in UTC, or an interval in ms (60000 at least). Set `scope: "guild"` to fan out one isolated 30 s event per installed server (with `event.guild` set). */
+    schedules?: Array<{ name: string; every: string | number; scope?: "bot" | "guild" }>;
     /** Inbound URLs are created on publish; see read_guide("webhooks"). */
     webhooks?: Array<{ name: string }>;
     /** Its agents by name (as command names; 8 at most). */

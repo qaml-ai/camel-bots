@@ -594,6 +594,27 @@ export class Dispatcher {
   }
 
   /**
+   * Read-only batch of preview statements in a single storage turn (rolled back on abort), avoiding compound SELECTs.
+   */
+  async previewQueryBatch(request: { store: string; statements: ReadonlyArray<{ sql: string; params?: SqlValue[] }>; deadline?: number }): Promise<PreviewQueryResult[]> {
+    if (!request.statements.length) return [];
+    const database = await this.options.store.open(request.store);
+    await database.beginEvent("background", { readOnly: true, ...(request.deadline !== undefined ? { deadline: request.deadline } : {}) });
+    try {
+      const results = database.sql.batch
+        ? (await database.sql.batch(request.statements)).map(entry => entry.rows)
+        : await Promise.all(request.statements.map(stmt => database.sql.query(stmt.sql, stmt.params ?? [])));
+      return results.map(rows => {
+        const columns = rows.length ? Object.keys(rows[0]!) : [];
+        const shown = rows.slice(0, PREVIEW_QUERY_LIMITS.rows).map(row => columns.map(column => shownValue(row[column])));
+        return { columns, rows: shown, ...(rows.length > shown.length ? { more: rows.length - shown.length } : {}) };
+      });
+    } finally {
+      database.abortEvent();
+    }
+  }
+
+  /**
    * previewQuery's answer, returning a statement error (no such column, syntax error) as data.
    */
   async previewQueryAnswer(request: PreviewQueryRequest): Promise<PreviewQueryResult | { error: string }> {

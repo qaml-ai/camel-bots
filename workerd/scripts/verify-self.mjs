@@ -847,8 +847,6 @@ const mainWorker :Workerd.Worker = (
           { sql: "INSERT INTO _camel_page_calls (id, args, state, result, at) VALUES (?, ?, ?, ?, ?)", params: ["pc-1", "{}", "ok", "1", 1000] },
           "CREATE TABLE IF NOT EXISTS _camel_migrations (id INTEGER PRIMARY KEY, checksum TEXT NOT NULL)",
           { sql: "INSERT INTO _camel_migrations (id, checksum) VALUES (?, ?)", params: [0, "abc"] },
-          "CREATE TABLE IF NOT EXISTS _camel_do_alarms (name TEXT PRIMARY KEY, fire_at INTEGER NOT NULL, data TEXT NOT NULL, fired_at INTEGER)",
-          { sql: "INSERT INTO _camel_do_alarms (name, fire_at, data, fired_at) VALUES (?, ?, ?, NULL)", params: ["a1", 2000, "{}"] },
         ],
       },
       authHeaders,
@@ -856,7 +854,7 @@ const mainWorker :Workerd.Worker = (
     assert.equal(seedGuard.status, 200, JSON.stringify(seedGuard.json));
 
     // SELECT on ALL host tables MUST succeed (untrusted & readOnly!)
-    for (const tbl of ["_camel_deliveries", "_camel_page_calls", "_camel_migrations", "_camel_do_alarms"]) {
+    for (const tbl of ["_camel_deliveries", "_camel_page_calls", "_camel_migrations"]) {
       const sel = await httpJson(
         SINGLE_BASE,
         "POST",
@@ -927,7 +925,8 @@ const mainWorker :Workerd.Worker = (
       'INSERT INTO "_camel_deliveries" (id, at) VALUES (\'hack\', 1)',
       "UPDATE [_camel_page_calls] SET state = 'hacked'",
       "DELETE FROM `_camel_migrations`",
-      "REPLACE INTO _camel_do_alarms (name, fire_at, data) VALUES ('x', 1, '{}')",
+      "REPLACE INTO _camel_deliveries (id, at) VALUES ('x', 1)",
+      "CREATE TABLE _camel_meta (k TEXT PRIMARY KEY, v TEXT)",
       "DROP TABLE _camel_deliveries",
       "ALTER TABLE _camel_migrations ADD COLUMN evil TEXT",
       "ALTER TABLE user_notes RENAME TO _camel_deliveries",

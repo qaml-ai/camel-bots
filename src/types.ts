@@ -206,6 +206,8 @@ export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "gui
   data?: Json;
   /** An alarm's claim, which the owner must still find on it to run it (Schedules.take); bots never see it. */
   claim?: string;
+  /** Deterministic enqueue delay (ms) to spread manifest cron & per-guild fan-out bursts across workerd; bots never see it. */
+  jitterMs?: number;
 }
 
 /**
@@ -545,7 +547,7 @@ export type BotEvent = PageEvent | ConfigChangedEvent | MessageEvent | CommandEv
  */
 export type BotVisibleEvent = WithoutToken<BotEvent>;
 type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "interaction" | "delivery" | "chain"> & { interaction: { id: Snowflake } }
-  : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
+  : E extends ScheduleEvent ? Omit<E, "claim" | "jitterMs" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
 export const HANDLERS = ["configChanged", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"] as const;
 /** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler; `page`, the `ui` export's. */
@@ -678,6 +680,8 @@ export type AiImage = { url: string; name?: string; contentType?: string; size?:
 
 export type SqlValue = string | number | bigint | null | Uint8Array;
 export type SqlRow = Record<string, SqlValue>;
+export interface SqlBatchStatement { sql: string; params?: SqlValue[] }
+export interface SqlBatchResult { rows: SqlRow[]; changes: number; lastInsertRowid: number | null }
 
 export type GameKind = "minecraft" | "bedrock" | "source" | "fivem";
 /** ctx.games.status's question: a public server, by name or IP; `port` defaults by kind. */
@@ -845,6 +849,8 @@ export interface BotHost {
   sql: {
     exec(sql: string, params: SqlValue[]): Promise<{ changes: number; lastInsertRowid: number | null }>;
     query(sql: string, params: SqlValue[]): Promise<SqlRow[]>;
+    /** Optional atomic multi-statement batch; hosts without one fall back to sequential exec/query inside a savepoint. */
+    batch?(statements: ReadonlyArray<SqlBatchStatement>): Promise<SqlBatchResult[]>;
     /**
      * Opens a transaction for the rest of the handler's statements until `commit`/`rollback`, nested in the one open (a
      * savepoint): its depth (1 the outermost), which they name. Ending one that isn't the innermost fails the event.
@@ -1304,8 +1310,8 @@ export interface BotManifest {
   modals?: Record<string, BotModal>;
   /** Shared public RSS/Atom watches. */
   feeds?: FeedSubscription[];
-  /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `ctx.schedule` sets dynamic ones. */
-  schedules?: Array<{ name: string; every: string | number }>;
+  /** Declarative schedules, each running the `schedule` handler with its name: a cron string or an interval in ms. `scope: "guild"` fans out one isolated event per installed server. `ctx.schedule` sets dynamic ones. */
+  schedules?: Array<{ name: string; every: string | number; scope?: "bot" | "guild" }>;
   webhooks?: Array<{ name: string }>;
   /** The bot's agents by name (docs/agents.md): each a camelRun definition, applied on release. */
   agents?: Record<string, BotAgentConfig>;

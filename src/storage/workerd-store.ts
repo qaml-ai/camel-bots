@@ -5,7 +5,7 @@ import {
   type WorkerdClient,
   type WorkerdSqlStatement,
 } from "../runtime/workerd-exec.ts";
-import type { BotHost, BotStorage, SqlRow, SqlValue } from "../types.ts";
+import type { BotHost, BotStorage, SqlBatchResult, SqlBatchStatement, SqlRow, SqlValue } from "../types.ts";
 import { QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
 import type { Route } from "./ownership.ts";
 import {
@@ -118,7 +118,7 @@ export interface WorkerdStorageStatus {
 interface StagedStatement {
   sql: string;
   params: unknown[];
-  kind: "exec" | "query";
+  kind: "exec" | "query" | "batch";
 }
 
 interface ActiveWorkerdEvent {
@@ -511,6 +511,51 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       const last = resp.results?.[resp.results.length - 1];
       const rows = last?.rows ?? [];
       return rows.map(decodeWorkerdSqlRow);
+    } catch (error) {
+      throw translateWorkerdError(error);
+    } finally {
+      event.busy = undefined;
+    }
+  }
+
+  async batch(statements: ReadonlyArray<SqlBatchStatement>): Promise<SqlBatchResult[]> {
+    const event = this.current();
+    if (!statements.length) return [];
+    event.busy = "statement";
+    try {
+      const prepared: Array<{ stmt: StagedStatement; write: boolean }> = statements.map(item => {
+        const write = isWriteSql(item.sql);
+        if (event.readOnly && write && !isCreateIfNotExists(item.sql)) throw new SqlRefused(READ_ONLY_REFUSAL);
+        return {
+          stmt: { sql: item.sql, params: (item.params ?? []).map(encodeWorkerdSqlValue), kind: "batch" },
+          write,
+        };
+      });
+      const hasWrites = prepared.some(item => item.write && !event.readOnly);
+      const useDryRun = hasWrites || event.stagedOps.length > 0;
+      const offset = useDryRun ? event.stagedOps.length : 0;
+      const payload = useDryRun
+        ? [...event.stagedOps, ...prepared.map(item => item.stmt)]
+        : prepared.map(item => item.stmt);
+      const client = await this.getClient();
+      const resp = await client.shardSql(this.bot, payload, event.readOnly, {
+        ...(useDryRun ? { dryRun: true } : {}),
+        ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
+      });
+      for (const item of prepared) {
+        if (item.write && !event.readOnly) event.stagedOps.push(item.stmt);
+      }
+      const slice = (resp.results ?? []).slice(offset);
+      return prepared.map((_, index) => {
+        const entry = slice[index];
+        const changes = Number(entry?.changes ?? 0);
+        const rowid = entry?.lastInsertRowid;
+        return {
+          rows: (entry?.rows ?? []).map(decodeWorkerdSqlRow),
+          changes,
+          lastInsertRowid: changes > 0 && rowid !== null && rowid !== undefined ? Number(rowid) : null,
+        };
+      });
     } catch (error) {
       throw translateWorkerdError(error);
     } finally {

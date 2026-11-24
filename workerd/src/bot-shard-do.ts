@@ -433,7 +433,8 @@ function readQualifiedName(
 }
 
 function assertNotHostTable(name: string): void {
-  if (HOST_TABLES.has(name.toLowerCase())) {
+  const lower = name.toLowerCase();
+  if (HOST_TABLES.has(lower) || lower.startsWith("_camel_")) {
     throw new Error(`Not allowed: cannot modify host table ${name}`);
   }
 }
@@ -1223,6 +1224,62 @@ export class NativeSqlSession {
     return rows;
   }
 
+  async batch(
+    statements: ReadonlyArray<{ sql: string; params?: unknown[] }>,
+  ): Promise<Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }>> {
+    if (this.brokenError) throw this.brokenError;
+    if (statements.length === 0) return [];
+    if (statements.length > 500) {
+      throw new Error("ctx.sql.batch takes at most 500 statements per call");
+    }
+
+    const runAll = (): {
+      out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }>;
+      newWrites: StagedOp[];
+    } => {
+      const out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }> = [];
+      const newWrites: StagedOp[] = [];
+      for (const item of statements) {
+        const { isWrite, readOnlyNoop } = checkSqlStatement(item.sql, this.readOnly, {
+          trusted: this.trusted,
+          objectExists: (type, name) => this.objectExists(type, name),
+        });
+        if (readOnlyNoop) {
+          out.push({ rows: [], changes: 0, lastInsertRowid: null });
+          continue;
+        }
+        const params = decodeSqlParams(item.params ?? []);
+        if (isWrite) this.checkStorageCap();
+        const cursor = this.execStatementInternal(item.sql, params);
+        const rows = this.collectRows(cursor);
+        if (isWrite) {
+          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
+            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+          }
+          const meta = this.storage.sql
+            .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
+            .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+          const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
+          const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
+          newWrites.push({ sql: item.sql, params });
+          out.push({ rows, changes, lastInsertRowid });
+        } else {
+          out.push({ rows, changes: 0, lastInsertRowid: null });
+        }
+      }
+      return { out, newWrites };
+    };
+
+    const { out, newWrites } = this.runDry(() => {
+      this.replayPending();
+      return runAll();
+    });
+    for (const op of newWrites) {
+      this.pendingOps.push(op);
+    }
+    return out;
+  }
+
   async begin(): Promise<number> {
     if (this.brokenError) throw this.brokenError;
     if (this.savepoints.length >= MAX_TRANSACTIONS) {
@@ -1680,6 +1737,18 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                     Array.isArray(args.params) ? args.params : [],
                   );
                 }
+                if (name === "sql_batch") {
+                  const stmts = Array.isArray(args.statements) ? args.statements : [];
+                  return sqlSession.batch(
+                    stmts.map((s) => {
+                      const item = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
+                      return {
+                        sql: String(item.sql ?? ""),
+                        params: Array.isArray(item.params) ? item.params : [],
+                      };
+                    }),
+                  );
+                }
                 if (name === "sql_begin") {
                   return sqlSession.begin();
                 }
@@ -1735,7 +1804,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     const sqlMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/sql$/);
     if (sqlMatch && request.method === "POST") {
       let body: {
-        statements?: Array<string | { sql: string; params?: unknown[]; kind?: "exec" | "query" }>;
+        statements?: Array<string | { sql: string; params?: unknown[]; kind?: "exec" | "query" | "batch" }>;
         readOnly?: boolean;
         trusted?: boolean;
         dryRun?: boolean;
@@ -1775,19 +1844,21 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                     .toArray().length > 0,
               });
               if (checked.readOnlyNoop) {
-                const isQuery = typeof item !== "string" && item.kind ? item.kind === "query" : false;
-                out.push(isQuery ? { rows: [] } : { changes: 0, lastInsertRowid: null });
+                const kind = typeof item !== "string" ? item.kind : undefined;
+                if (kind === "batch") out.push({ rows: [], changes: 0, lastInsertRowid: null });
+                else out.push(kind === "query" ? { rows: [] } : { changes: 0, lastInsertRowid: null });
                 continue;
               }
               const params = decodeSqlParams(rawParams);
               if (checked.isWrite && this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
                 throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
               }
-              const isQuery =
-                typeof item !== "string" && item.kind ? item.kind === "query" : checked.isQuery;
+              const kind = typeof item !== "string" ? item.kind : undefined;
+              const isBatch = kind === "batch";
+              const isQuery = kind ? kind === "query" : checked.isQuery;
               const prepared = prepareSqlWithParamOverflow(sql, params);
               const cursor = this.ctx.storage.sql.exec(prepared.sql, ...prepared.bindParams);
-              if (isQuery) {
+              if (isBatch || isQuery) {
                 const rows: Record<string, unknown>[] = [];
                 let bytes = 0;
                 for (const row of cursor) {
@@ -1812,7 +1883,20 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 if (checked.isWrite && this.ctx.storage.sql.databaseSize > maxStorageBytes) {
                   throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
                 }
-                out.push({ rows });
+                if (isBatch) {
+                  if (!checked.isWrite) {
+                    out.push({ rows, changes: 0, lastInsertRowid: null });
+                  } else {
+                    const meta = this.ctx.storage.sql
+                      .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
+                      .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+                    const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
+                    const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
+                    out.push({ rows, changes, lastInsertRowid });
+                  }
+                } else {
+                  out.push({ rows });
+                }
               } else {
                 cursor.toArray();
                 if (!checked.isWrite) {

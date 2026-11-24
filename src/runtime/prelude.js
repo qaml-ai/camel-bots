@@ -13,7 +13,8 @@
   // The bridge takes a call's arguments up to 128 KB of JSON; past that it throws a bare "Sandbox bridge string exceeds
   // size limit". Say which call, and what to do, instead.
   const ARGUMENT_CHARS = 128 * 1024;
-  const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide", images_render_svg: "ctx.images.renderSvg", images_encode_png: "ctx.images.encodePng" };
+  const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", sql_batch: "ctx.sql.batch", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide", images_render_svg: "ctx.images.renderSvg", images_encode_png: "ctx.images.encodePng" };
+  const deadlineAt = Date.now() + (typeof limits.wallBudgetMs === "number" ? limits.wallBudgetMs : limits.wallMs);
   const CREDIT_CALLS = new Set(["ai", "decide", "images_generate", "transcribe", "agent_send"]);
   const call = (name, args) => {
     const size = (JSON.stringify(args) ?? "").length;
@@ -99,6 +100,20 @@
     const sql = Object.freeze({
       exec: (statement, ...params) => storageCall("sql_exec", { sql: statement, params: params.map(encode) }),
       query: async (statement, ...params) => (await storageCall("sql_query", { sql: statement, params: params.map(encode) })).map(decodeRow),
+      batch: async statements => {
+        if (!Array.isArray(statements)) throw new TypeError("ctx.sql.batch takes an array of { sql, params? } statements");
+        const encoded = statements.map((entry, index) => {
+          if (!entry || typeof entry !== "object" || typeof entry.sql !== "string") throw new TypeError(`ctx.sql.batch: statements[${index}] must be { sql: string, params?: [...] }`);
+          if (entry.params !== undefined && !Array.isArray(entry.params)) throw new TypeError(`ctx.sql.batch: statements[${index}].params must be an array`);
+          return { sql: entry.sql, params: (entry.params ?? []).map(encode) };
+        });
+        const results = await storageCall("sql_batch", { statements: encoded });
+        return results.map(entry => ({
+          rows: (entry.rows ?? []).map(decodeRow),
+          changes: entry.changes ?? 0,
+          lastInsertRowid: entry.lastInsertRowid ?? null,
+        }));
+      },
       // Transactions nest: one begun inside another's function is a savepoint, whose throw undoes only its own writes.
       // Each is ended by its depth, and must end before the one around it. One begun while another is still beginning
       // (a Promise.all) is side by side: refused, as their statements would land in each other's.
@@ -565,6 +580,7 @@
       reset: () => call("agent_reset", { key, name }),
     }),
     log: (...values) => log("info", values),
+    timeLeftMs: () => Math.max(0, deadlineAt - Date.now()),
     // The bot's secrets, by name: stand-ins that ctx.fetch alone turns into their values (src/runtime/secrets.ts).
     secrets: Object.freeze({ ...secrets }),
     // A channels or roles value is an array: frozen too, so no handler changes what the next one reads.

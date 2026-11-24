@@ -3069,6 +3069,7 @@
   "Hosts (comma-separated)": "ホスト（カンマ区切り）",
   "Use hostnames like api.stripe.com or *.example.com": "api.stripe.com や *.example.com のようなホスト名を使用してください",
   "Leave the value blank to keep it": "現在の値を保持するには空欄にしてください",
+  "To let it go somewhere new, paste its value again.": "新しい送信先を許可するには、値をもう一度貼り付けてください。",
   "Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address": "api.stripe.com や *.example.com のような公開ホスト名を使用してください。公開サフィックスやプライベートアドレスは使用できません",
   "HMAC or platform use only": "HMAC またはプラットフォーム専用",
   "Leave hosts empty for HMAC or platform-only secrets; ctx.fetch cannot send them.": "HMAC またはプラットフォーム専用のシークレットではホストを空にしてください。ctx.fetch では送信できません。",

@@ -18,8 +18,17 @@ runs:
     - if: steps.workerd-deps.outputs.cache-hit != 'true'
       shell: bash
       run: npm --prefix workerd ci
+    - if: inputs.shard == 1
+      shell: bash
+      run: npm --prefix workerd run typecheck
     - shell: bash
-      run: npm --prefix workerd run typecheck && npm --prefix workerd run build
+      run: npm --prefix workerd run build
+    - if: inputs.shard == 1
+      shell: bash
+      run: |
+        if [ -f sandbox/launcher.c ] && command -v gcc >/dev/null && [ -f /usr/include/seccomp.h ]; then
+          gcc -O2 -Wall -Wextra -Werror -static -o /tmp/launcher sandbox/launcher.c -lseccomp && rm -f /tmp/launcher
+        fi
     - if: inputs.shard == 1
       shell: bash
       run: WORKERD_BIN="$(pwd)/node_modules/.bin/workerd" npm --prefix workerd run verify
@@ -28,6 +37,8 @@ runs:
       run: node --test scripts/ci-reuse.test.cjs
     - if: inputs.shard == 1
       shell: bash
+      env:
+        NODE_OPTIONS: --max-old-space-size=4096
       run: npm run typecheck
     - shell: bash
       run: npm test

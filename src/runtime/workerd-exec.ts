@@ -61,7 +61,7 @@ export interface WorkerdShardInfo {
 export interface WorkerdSqlStatement {
   sql: string;
   params?: unknown[];
-  kind?: "exec" | "query";
+  kind?: "exec" | "query" | "batch";
 }
 
 export interface WorkerdSqlResponse {

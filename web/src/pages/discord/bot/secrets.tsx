@@ -1,6 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Lock, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -26,13 +26,16 @@ export const SECRETS_ROW_ID = "secrets";
 
 /**
  * Its secrets (Settings → Secrets; src/app/bot-secrets.ts): API keys and tokens for the services its code calls, which
- * it reads as ctx.secrets.NAME. Names show here; a value goes in once and never comes back. `asked`: a name camel-builder
- * asked for (`?secret=NAME`, its request_bot_secret card), its form open and the value field focused.
+ * it reads as ctx.secrets.NAME. Names show here; a value goes in once and never comes back. `asked`: a name from the
+ * address (`?secret=NAME`, request_bot_secret's card), its form open and the value field focused. Its hosts and body
+ * setting are suggested only by camel-builder's request waiting on it (the server's record), never by the address.
  */
-export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; asked?: string | undefined; askedHosts?: string | undefined; askedInBody?: boolean | undefined }) {
+export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefined }) {
   const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
-  const [editing, setEditing] = useState<{ name: string; fixed: boolean; requested?: boolean } | null>(asked ? { name: secretName(asked), fixed: true, requested: true } : null);
+  const name = secretName(asked ?? "");
+  const ask = useQuery({ queryKey: keys.secretAsk(bot.id, name), queryFn: () => api.botSecretAsk(bot.id, name), enabled: !!asked, staleTime: 0 });
+  const [editing, setEditing] = useState<{ name: string; fixed: boolean; requested?: boolean } | null>(asked ? { name, fixed: true, requested: true } : null);
   useLinkedPlace(SECRETS_ROW_ID, { ready: !!secrets.data?.available, open: () => {
     // A link asking for a named secret already scrolls here and focuses its value field.
     if (!asked) showRow(SECRETS_ROW_ID);
@@ -43,6 +46,8 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
   }, [asked]);
   if (secrets.data && !secrets.data.available) return null;
   const list = secrets.data?.secrets ?? [];
+  const saved = list.find(secret => secret.name === editing?.name);
+  const suggestion = editing?.requested && ask.isSuccess && ask.data.asked ? ask.data : undefined;
   const full = !!secrets.data && list.length >= secrets.data.max;
   return (
     <div ref={row} id={SECRETS_ROW_ID} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
@@ -65,7 +70,13 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
         </ul>
       ) : null}
       {editing ? (
-        secrets.data ? <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} preserveUnboundHosts={list.some(secret => secret.name === editing.name && secret.hosts === null) && !(editing.requested && askedHosts !== undefined)} initialInBody={(editing.requested ? askedInBody : undefined) ?? list.find(secret => secret.name === editing.name)?.inBody ?? false} initialHosts={(editing.requested ? askedHosts : undefined) ?? list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? ""} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} /> : null
+        secrets.data && (!editing.requested || ask.isFetchedAfterMount) ? (
+          <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed}
+            preserveUnboundHosts={saved?.hosts === null && suggestion?.hosts === undefined}
+            initialHosts={(suggestion?.hosts ?? saved?.hosts)?.join(", ") ?? ""}
+            initialInBody={suggestion?.inBody ?? saved?.inBody ?? false}
+            replacing={!!saved} requestedFor={suggestion && saved ? saved : null} onDone={() => setEditing(null)} />
+        ) : null
       ) : (
         <div>
           <Tip text={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : null}>
@@ -117,7 +128,12 @@ function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name
   );
 }
 
-function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, preserveUnboundHosts, replacing, onDone }: { bot: Bot; name: string; initialHosts: string; initialInBody: boolean; preserveUnboundHosts: boolean; fixed: boolean; replacing: boolean; onDone: () => void }) {
+/**
+ * `requestedFor`: the saved secret, when camel-builder's request opened its form. A request that would send it somewhere
+ * new (a site not in its saved list, or in request bodies) needs its value pasted again, so no request (whatever words
+ * led to it, a link's in the chat box included) moves a live key with one Save.
+ */
+function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, preserveUnboundHosts, replacing, requestedFor, onDone }: { bot: Bot; name: string; initialHosts: string; initialInBody: boolean; preserveUnboundHosts: boolean; fixed: boolean; replacing: boolean; requestedFor?: { hosts: string[] | null; inBody: boolean } | null; onDone: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
@@ -134,6 +150,13 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
   let hosts: string[] = [];
   let hostError = "";
   try { hosts = normalizeSecretHosts(hostText.trim() ? hostText.split(",") : []); } catch { hostError = t("Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address"); }
+  // As the form opened: the request can be gone a moment later (answered elsewhere, expired, read again) while its
+  // hosts stay in the field. Every host not in its saved list counts, for an older secret with none too, since on a
+  // shared bot that one goes nowhere until it has hosts.
+  const [opened] = useState(requestedFor);
+  const widens = !!opened && (hosts.some(host => !(opened.hosts ?? []).includes(host)) || (inBody && bodyShown && !opened.inBody));
+  // A blank value keeps the saved one.
+  const keeps = replacing && !widens;
   const valueRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => (fixed ? valueRef.current : nameRef.current)?.focus(), [fixed]);
@@ -152,7 +175,7 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
       autoComplete="off"
       onSubmit={(event) => {
         event.preventDefault();
-        if (name && (value.trim() || replacing) && !hostError) save.mutate();
+        if (name && (value.trim() || keeps) && !hostError) save.mutate();
       }}
     >
       <div className="grid gap-2">
@@ -172,7 +195,7 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
       </div>
       <div className="grid gap-2">
         <label htmlFor={valueId} className={fieldLabel}>
-          {replacing ? translateMessage("New value") : translateMessage("Value")}
+          {keeps ? translateMessage("New value") : translateMessage("Value")}
         </label>
         <input
           ref={valueRef}
@@ -187,7 +210,7 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
           aria-describedby={replacing ? `${valueId}-keep` : undefined}
           onChange={(event) => setValue(event.target.value)}
         />
-        {replacing ? <p id={`${valueId}-keep`} className="text-xs text-muted-foreground"><T source={"Leave the value blank to keep it"} /></p> : null}
+        {replacing ? <p id={`${valueId}-keep`} className="text-xs text-muted-foreground">{keeps ? <T source={"Leave the value blank to keep it"} /> : <T source={"To let it go somewhere new, paste its value again."} />}</p> : null}
       </div>
       <div className="grid gap-2">
         <label htmlFor={hostsId} className={fieldLabel}><T source={"Hosts (comma-separated)"} /></label>
@@ -202,7 +225,7 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
         </p>
       ) : null}
       <div className="flex items-center gap-2">
-        <Button type="submit" variant="blurple" className={small} disabled={!name || (!value.trim() && !replacing) || !!hostError || save.isPending}>
+        <Button type="submit" variant="blurple" className={small} disabled={!name || (!value.trim() && !keeps) || !!hostError || save.isPending}>
            <T source={"Save"} /></Button>
         <Button type="button" variant="grey" className={small} onClick={onDone}>
            <T source={"Cancel"} /></Button>

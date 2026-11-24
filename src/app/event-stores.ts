@@ -45,6 +45,11 @@ export class EventStores {
     return {
       exec: async (...args) => (await get()).sql.exec(...args),
       query: async (...args) => (await get()).sql.query(...args),
+      batch: async (...args) => {
+        const shared = await get();
+        if (shared.sql.batch) return shared.sql.batch(...args);
+        throw new Error("Shared storage does not support sql.batch");
+      },
       begin: async () => (await get()).sql.begin(),
       commit: async (...args) => (await get()).sql.commit(...args),
       rollback: async (...args) => (await get()).sql.rollback(...args),
