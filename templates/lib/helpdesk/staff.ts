@@ -71,8 +71,9 @@ export async function setPing(ctx: Ctx, guild: string, user: string, on?: boolea
 
 /** "request": someone asked the staff; "unanswered": a question it couldn't answer. */
 export type CardKind = "request" | "unanswered";
-/** A question's cards in the help requests channel, oldest first: each message's id and kind. */
-export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Array<[string, CardKind]>;
+type Card = [message: string, kind: CardKind];
+export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Card[];
+const cardState = (row: Question): Record<string, { channel?: string; done: number }> => JSON.parse(row.card_state);
 /** Refusals that mean the channel won't work until staff fix it: answers stop offering it until then. */
 const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_access", "gone"];
 
@@ -128,9 +129,13 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
   const posted = await core.post({ guild, channel, purpose: kind }, cardMessage(core, guild, { ...row, ...fresh }, kind, mentions));
   if (posted.ok) {
     const cards = cardsOf(row);
-    await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), ...fresh });
+    const state = cardState(row);
+    state[posted.id] = { channel, done: 0 };
+    await updateQuestion(ctx, guild, id, { cards: JSON.stringify([...cards, [posted.id, kind]]), card_state: JSON.stringify(state), ...fresh });
     // A person asked for help: the "I couldn't answer" card for the same question has done its job, so its buttons go.
-    if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") await closeCard(ctx, core, guild, channel, message, row);
+    if (kind !== "unanswered") for (const [message, before] of cards) if (before === "unanswered") {
+      await ctx.discord.edit(message, supersededCard(core, guild, row), state[message]?.channel ?? channel).catch(() => undefined);
+    }
     return "posted";
   }
   if (posted.problem === "busy") {
@@ -142,25 +147,43 @@ export async function postCard(ctx: Ctx, core: HelpdeskCore, guild: string, id: 
 }
 
 /** An "I couldn't answer" card made moot by a help request: greyed, no buttons. Best effort, since it is only tidying. */
-async function closeCard(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, message: string, row: Question): Promise<void> {
+function supersededCard(core: HelpdeskCore, guild: string, row: Question): LayoutMessage {
   const next = { ...row, card_done: 1, card_lines: JSON.stringify([...(JSON.parse(row.card_lines || "[]") as string[]), `-# ${COPY.cardSuperseded}`]) };
-  await ctx.discord.edit(message, cardMessage(core, guild, next, "unanswered"), channel).catch(() => undefined);
+  return cardMessage(core, guild, next, "unanswered");
 }
 
-/**
- * A card whose edit Discord was too busy for after a post that can't be taken back (`<question>-<message>`): drawn
- * again from the question as it is now (or, busy again, in another 30 s).
- */
+type CardEdit = { channel: string; body: LayoutMessage };
+async function redraw(ctx: Ctx, core: HelpdeskCore, guild: string, key: string, message: string, edit: CardEdit, erased: boolean): Promise<void> {
+  await ctx.discord.edit(message, edit.body, edit.channel).catch(async error => {
+    if (!isBusy(error)) return void console.warn(`[helpdesk] card ${message} not redrawn: ${errorText(error)}`);
+    // A deletion can retire the row before Discord is ready. Its redacted card is safe to keep for that retry.
+    await core.timers.set({ guild, kind: "redraw", key, when: 30_000, data: erased ? edit : null });
+  });
+}
+
+async function redrawCard(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, [message, kind]: Card): Promise<void> {
+  const state = cardState(row)[message];
+  const channel = state?.channel ?? (await core.settings(guild)).staffChannel;
+  if (!channel) return void console.warn(`[helpdesk] card ${message} not redrawn: no help requests channel`);
+  const body = kind === "unanswered" && cardsOf(row).some(([, other]) => other === "request")
+    ? supersededCard(core, guild, row) : cardMessage(core, guild, { ...row, card_done: state?.done ?? row.card_done }, kind);
+  await redraw(ctx, core, guild, `${row.id}-${message}`, message, { channel, body }, Boolean(erasedLine(row)));
+}
+
+export async function redrawErasedCards(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question): Promise<void> {
+  for (const card of cardsOf(row)) {
+    // A pending edit notice must never replace a later deletion notice once the row is gone.
+    await core.timers.cancel({ guild, kind: "redraw", key: `${row.id}-${card[0]}` });
+    await redrawCard(ctx, core, guild, row, card);
+  }
+}
+
 export async function redrawTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   const [id, message = ""] = timer.key.split("-");
   const row = await getQuestion(ctx, timer.guild, Number(id));
-  const kind = row && cardsOf(row).find(([posted]) => posted === message)?.[1];
-  const channel = (await core.settings(timer.guild)).staffChannel;
-  if (!row || !kind || !channel) return;
-  await ctx.discord.edit(message, cardMessage(core, timer.guild, row, kind), channel).catch(async error => {
-    if (!isBusy(error)) return void console.warn(`[helpdesk] card ${message} not redrawn: ${errorText(error)}`);
-    await core.timers.set({ guild: timer.guild, kind: "redraw", key: timer.key, when: 30_000 });
-  });
+  const card = row && cardsOf(row).find(([posted]) => posted === message);
+  if (row && card) await redrawCard(ctx, core, timer.guild, row, card);
+  else if (timer.data) await redraw(ctx, core, timer.guild, timer.key, message, timer.data as unknown as CardEdit, true);
 }
 
 /** A card Discord was too busy for (`<question>-<kind>`): posted now, unless it was posted since (or, busy again, in another 30 s). */
@@ -243,14 +266,20 @@ export async function workQuestion(
     const release = delivered && !helpRequest(row) && row.claimed_by !== "";
     if (release) change.claimed_by = "";
     const lines = release ? withoutClaim(row) : JSON.parse(row.card_lines || "[]") as string[];
+    const state = cardState(row);
+    if (current && (pressed !== undefined || fits) && change.card_done !== undefined) {
+      state[current[0]] = { ...state[current[0]], done: change.card_done };
+      change.card_state = JSON.stringify(state);
+    }
     const next = { ...row, ...change, card_lines: JSON.stringify([...lines, ...added]) };
     await updateQuestion(ctx, guild, row.id, { card_lines: next.card_lines, ...change });
     if (change.card_done || delivered) await forgetQuestion(ctx, core, guild, row);
     if (delivered) await setQuestionCheck(ctx, guild, next, "", helpChannels);
-    if (pressed !== undefined && kind) await ctx.discord.edit(pressed, cardMessage(core, guild, next, kind)).catch(afterPost("card", pressed));
+    if (next.prompt === "deleted") await redrawErasedCards(ctx, core, guild, next);
+    else if (pressed !== undefined && kind) await ctx.discord.edit(pressed, cardMessage(core, guild, next, kind)).catch(afterPost("card", pressed));
     else if (current && fits) {
       const settings = await core.settings(guild);
-      await ctx.discord.edit(current[0], cardMessage(core, guild, next, current[1]), settings.staffChannel ?? undefined)
+      await ctx.discord.edit(current[0], cardMessage(core, guild, next, current[1]), state[current[0]]?.channel ?? settings.staffChannel ?? undefined)
         .catch(unlessBusy("staff card not updated")).catch(afterPost("card", current[0]));
     }
     await dropFinishedDeletion(ctx, guild, next, helpChannels);

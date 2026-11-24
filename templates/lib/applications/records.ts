@@ -145,8 +145,8 @@ export async function forgetRecords(ctx: Ctx, core: AppsCore, guild: string, act
     for (const kind of ["draft", "remind"]) await core.timers.cancel({ guild, kind, key: String(app.number) });
   }
   // One queue add each: core writes many jobs in a statement.
-  await core.queue.add(guild, "drop-thread", apps.filter(app => app.thread_id).map(app => ({ thread: app.thread_id })), "delete");
-  await core.queue.add(guild, "drop-card", apps.filter(app => app.review_message_id).map(app => ({ channel: app.review_channel, message: app.review_message_id })), "delete");
+  await core.queue.add(guild, "drop-thread", apps.filter(app => app.thread_id).map(app => ({ number: app.number, thread: app.thread_id })), "delete");
+  await core.queue.add(guild, "drop-card", apps.filter(app => app.review_message_id).map(app => ({ number: app.number, channel: app.review_channel, message: app.review_message_id })), "delete");
   // Their applications are gone, so the roles-back line no longer names them (ruling 64).
   // A line Recheck cleared keeps no words either: they may name them (ruling 71).
   if ((await core.problems(guild)).some(problem => problem.purpose === ROLES_BACK)) await refreshRolesBack(ctx, core, guild);

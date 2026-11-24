@@ -43,6 +43,11 @@ export const MIGRATIONS = [
     asked integer not null default 0, written integer not null default 0, quoted integer not null default 0,
     unsure integer not null default 0, unknown integer not null default 0, handed integer not null default 0,
     helpful integer not null default 0, unhelpful integer not null default 0, primary key (guild_id, day))`,
+  "alter table helpdesk_questions add column edits integer not null default 0",
+  "alter table helpdesk_questions add column prior_replies integer not null default 0",
+  "alter table helpdesk_questions add column reply_to text",
+  "alter table helpdesk_questions add column changed_reply text not null default ''",
+  "alter table helpdesk_questions add column card_state text not null default '{}'",
 ];
 
 export interface Note {
@@ -56,13 +61,16 @@ export interface Note {
  * removed. `mode`: what it posted: notes, general, quote,
  * reply (a fixed one), private, agent ("" nothing).
  * `quiet`: asked in a help channel without addressing the bot. `cards`: its cards in the help requests channel, as JSON
- * [message id, kind] pairs (staff.ts); `card_lines` and `card_done`: what staff did, shown on each.
+ * [message id, kind] pairs (staff.ts); `card_state` keeps the channel and done look of each card.
+ * `edits` counts re-asks and identifies the wording a turn used. `prior_replies` counts today's replaced
+ * attempts for the person's limit. `reply_to` keeps an explicit reply's target through a correction or the queue.
  */
 export interface Question {
   id: number; user_id: string; user_name: string; channel_id: string; message_id: string; text: string; norm: string;
   status: string; mode: string; quiet: number; notes: string; best: number; best_conf: number; answer_id: string;
   answer: string; prompt: string; rating: number; cards: string; card_lines: string; card_done: number;
   claimed_by: string; staff_answer: string; people_at: number; handed_at: number; handoff_at: number; asked_at: number;
+  edits: number; prior_replies: number; reply_to: string | null; changed_reply: string; card_state: string;
 }
 
 /**
@@ -83,25 +91,29 @@ export const agentKey = (guild: string, origin: string, kind: "message" | "inter
   `hd-${kind}-${guild}-${origin}`;
 
 /** While queued or answering, keep references for this attempt. Older turns kept only the earlier row number. */
-export interface TurnState { key?: string; earlierId?: number; images?: Attachment[] }
+export interface TurnState { key?: string; earlierId?: number; earlierEdits?: number; images?: Attachment[] }
 export function turnState(prompt: string): TurnState {
   if (prompt.startsWith("{")) return JSON.parse(prompt) as TurnState;
   return /^\d+$/.test(prompt) ? { earlierId: Number(prompt) } : {};
 }
 
 // Core can already have read a batch of timers when a clean retry starts. Give the retry its own timers.
-export const turnTimerKey = (id: number, key?: string) => key?.startsWith("hd-retry-") ? `${id}-retry` : String(id);
+export function turnTimerKey(id: number, key?: string): string {
+  if (key?.startsWith("hd-retry-")) return `${id}-retry`;
+  if (key?.startsWith("hd-edit-") || key?.startsWith("hd-redo-")) return `${id}-${key}`;
+  return String(id);
+}
 
 export async function cancelTurnTimers(ctx: Ctx, guild: string, row: Question): Promise<void> {
   await ctx.sql.exec(`delete from core_timers where module = 'helpdesk' and guild = ?
-    and kind in ('late', 'recheck', 'show') and key = ?`, guild, turnTimerKey(row.id, turnState(row.prompt).key));
+    and kind in ('late', 'recheck', 'show', 'reask') and key = ?`, guild, turnTimerKey(row.id, turnState(row.prompt).key));
 }
 
 /** Move an existing idle timer up on close. An older in-flight question first gets its timer here or at turn end. */
 export async function forgetQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question): Promise<void> {
   let key = turnState(row.prompt).key;
-  if (row.status === "answering") {
-    if (!key) {
+  if (aiPending(row)) {
+    if (!key && row.status === "answering") {
       const [late] = await ctx.sql.query<{ data: string | null }>(
         "select data from core_timers where module = 'helpdesk' and guild = ? and kind = 'late' and key = ?", guild, String(row.id));
       if (late) key = late.data ? JSON.parse(late.data) as string : `hd-${guild}-${row.user_id}`;
@@ -295,32 +307,34 @@ export interface Asker {
   earlier: Question | null;
 }
 
-const RECENT_QUESTION = `guild_id = ? and user_id = ? and channel_id = ? and asked_at >= ? and (${NOT_PRIVATE}) = ?`;
+const SAME_CHANNEL = `guild_id = ? and user_id = ? and channel_id = ? and (${NOT_PRIVATE}) = ?`;
 // An explicit reply can still thank the bot for an edited question. Its text is already empty.
 // Private answers stream, so only earlier commands, which have no editable Discord source, may supply their context.
-const ASKER_TODAY = `select (select count(*) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ? and mode <> '') as replied,
+const ASKER_TODAY = `select (select coalesce(sum(prior_replies + (mode <> '')), 0) from helpdesk_questions where guild_id = ? and user_id = ? and asked_at >= ?) as replied,
   coalesce((select checks from helpdesk_people where guild_id = ? and user_id = ? and day = ?), 0) as checks,
   coalesce((select told = ? from helpdesk_people where guild_id = ? and user_id = ?), 0) as told, q.*
-  from (select 1) left join (select * from helpdesk_questions where ${RECENT_QUESTION} and (? = 0 or message_id = '') and (text != '' or answer_id = ?)
+  from (select 1) left join (select * from helpdesk_questions where ${SAME_CHANNEL} and (asked_at >= ? or answer_id = ?) and id != ?
+    and (? = 0 or message_id = '') and (text != '' or answer_id = ?)
     order by (answer_id = ?) desc, asked_at desc, id desc limit 1) q`;
 
 /** Daily limits count all of the member's questions in this server. Context stays in the channel and visibility of this ask. */
-export async function askerToday(ctx: Ctx, q: Pick<Asking, "guild" | "user" | "channel" | "private" | "replyTo">, since: number): Promise<Asker> {
+export async function askerToday(ctx: Ctx, q: Asking, since: number): Promise<Asker> {
   const guild = q.guild, user = q.user.id;
   const [row] = await ctx.sql.query<Question & { replied: number; checks: number; told: number }>(ASKER_TODAY,
     guild, user, Date.parse(utcDay()), guild, user, utcDay(), utcDay(), guild, user,
-    guild, user, q.channel, since, q.private ? 0 : 1, q.private, q.replyTo, q.replyTo);
+    guild, user, q.channel, q.private ? 0 : 1, since, q.replyTo, q.edit?.row.id ?? 0, q.private, q.replyTo, q.replyTo);
   return { replied: row!.replied, checks: row!.checks, told: row!.told === 1, earlier: row!.id === null ? null : row! };
 }
 
-const QUEUED_EARLIER = `select text from helpdesk_questions where ${RECENT_QUESTION} and id = ? and text != ''`;
+const QUEUED_EARLIER = `select text, edits from helpdesk_questions where ${SAME_CHANNEL} and id = ?
+  and (case when ? = '' then asked_at >= ? else answer_id = ? end) and text != '' and prompt not in ('edited', 'deleted')`;
 
 /** A public question getting its place in line re-reads the earlier words, including for rows queued before this rule. */
-export async function queuedEarlier(ctx: Ctx, q: Question & { guild_id: string }, id?: number): Promise<string | null> {
-  if (!id || id >= q.id) return null;
-  const [row] = await ctx.sql.query<{ text: string }>(QUEUED_EARLIER,
-    q.guild_id, q.user_id, q.channel_id, Date.now() - LIMITS.followUpMs, 1, id);
-  return row?.text ?? null;
+export async function queuedEarlier(ctx: Ctx, q: Question & { guild_id: string }, earlierId?: number): Promise<Pick<Question, "text" | "edits"> | null> {
+  if (!earlierId || earlierId === q.id || (!q.edits && earlierId > q.id)) return null;
+  const [row] = await ctx.sql.query<Pick<Question, "text" | "edits">>(QUEUED_EARLIER,
+    q.guild_id, q.user_id, q.channel_id, 1, earlierId, q.reply_to ?? "", Date.now() - LIMITS.followUpMs, q.reply_to);
+  return row ?? null;
 }
 
 /** One more check run for them today. */
@@ -339,6 +353,7 @@ export async function markTold(ctx: Ctx, guild: string, user: string): Promise<v
 export interface NewQuestion {
   user: { id: string; name: string }; channel: string; message: string; text: string; norm: string; status: string; mode: string;
   quiet?: boolean; notes?: readonly number[]; best?: number; bestConf?: number; answer?: string; answerId?: string; handedAt?: number;
+  replyTo?: string | null;
 }
 
 /**
@@ -353,14 +368,13 @@ export async function nextQuestionId(ctx: Ctx, guild: string): Promise<number> {
 /** A new question row, with the id nextQuestionId gave. */
 export async function addQuestion(ctx: Ctx, guild: string, id: number, q: NewQuestion): Promise<void> {
   await ctx.sql.exec(
-    `insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, quiet, notes, best, best_conf, answer, answer_id, handed_at, asked_at)
-     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, quiet, notes, best, best_conf, answer, answer_id, handed_at, asked_at, reply_to)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     guild, id, q.user.id, q.user.name, q.channel, q.message, q.text, q.norm, q.status, q.mode, q.quiet ? 1 : 0,
-    JSON.stringify(q.notes ?? []), q.best ?? 0, q.bestConf ?? 0, q.answer ?? "", q.answerId ?? "", q.handedAt ?? 0, Date.now());
+    JSON.stringify(q.notes ?? []), q.best ?? 0, q.bestConf ?? 0, q.answer ?? "", q.answerId ?? "", q.handedAt ?? 0, Date.now(), q.replyTo ?? "");
 }
 
-export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "message_id" | "text" | "norm" | "asked_at">>
-  & { text?: ""; norm?: ""; answered_at?: number };
+export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "message_id" | "reply_to">> & { answered_at?: number; reply_to?: string };
 
 /** Change a question's row. The column names are the typed keys its callers wrote, never people's input. */
 export async function updateQuestion(ctx: Ctx, guild: string, id: number, change: QuestionChange): Promise<void> {

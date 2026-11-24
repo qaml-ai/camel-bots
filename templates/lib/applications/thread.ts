@@ -2,7 +2,7 @@
 // answer changeable before Send (reply to its question, press another choice, or Change an answer on the check card),
 // and the one cheap AI check that may hold back an obvious non-answer ("brb") with a button to keep it.
 import type { Ctx, InteractionEvent, Message, MessageEvent, Questions } from "camel-bots";
-import { errorText, fitText, isBusy, privately } from "../core/index.ts";
+import { classifyRefusal, errorText, fitText, isBusy, privately, type Timer } from "../core/index.ts";
 import { HASH_MIN, HOLD_NON_ANSWERS, LONG_MAX, NOT_ANSWER_AT, NOT_ANSWER_LENGTH, SHORT_MAX } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { armDraft } from "./end.ts";
@@ -16,12 +16,20 @@ const NOT_ANSWER = {
   notAnswer: { type: "noul", instructions: "The message is not an attempt to answer the question. It is chat, a question for the staff, a test, or something like \"brb\" or \"wait\"." },
 } as const satisfies Questions;
 
+/** Preserve the queue's wait (including its shorter backlog wait). The per-event Discord cap also resets next run. */
+export function discordWait(error: unknown): Error | undefined {
+  const text = errorText(error);
+  if (isBusy(error)) return new Error(text);
+  if (classifyRefusal(text) === "busy") return new Error(`slow down: ${text}`);
+}
+
 /** Post in the application's thread (the bot's own), in a try: the new message's id, or null when Discord refused. */
-export async function say(ctx: Ctx, core: AppsCore, app: App, message: Message): Promise<string | null> {
+export async function say(ctx: Ctx, core: AppsCore, app: App, message: Message, onBusy?: () => Promise<void>): Promise<string | null> {
   try {
     return (await ctx.discord.send(app.thread_id, message)).id;
   } catch (error) {
-    core.log(`application ${app.number}: not posted in its thread: ${errorText(error)}`);
+    if (onBusy && discordWait(error)) await onBusy();
+    else core.log(`application ${app.number}: not posted in its thread: ${errorText(error)}`);
     return null;
   }
 }
@@ -30,7 +38,7 @@ export async function say(ctx: Ctx, core: AppsCore, app: App, message: Message):
  * A reply or redraw that comes after the event changed Discord: a busy Discord there is let go, as a thrown busy would
  * undo the event's writes while Discord kept the change.
  */
-export const orBusy = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, error => { if (!isBusy(error)) throw error; });
+export const orBusy = (work: Promise<unknown>): Promise<void> => work.then(() => undefined, error => { if (!discordWait(error)) throw error; });
 
 /** A short private answer to a click: often after the click changed Discord (Accept, Reopen, Post again), so orBusy. */
 export async function tell(ctx: Ctx, text: string): Promise<void> {
@@ -61,7 +69,8 @@ export async function applicantApp(event: InteractionEvent, ctx: Ctx, number: nu
 
 /** Ask question `i` (store its message, so replies and its buttons find it). */
 export async function ask(ctx: Ctx, core: AppsCore, app: App, i: number, answer?: Answer, changing = false): Promise<void> {
-  const id = await say(ctx, core, app, questionMessage(app, i, answer, changing));
+  const id = await say(ctx, core, app, questionMessage(app, i, answer, changing), () =>
+    retryStep(core, app, changing ? { changing: i, previous: lastQuestion(app, i) } : {}));
   if (id) await saveApp(ctx, app, { question_messages: { ...app.question_messages, [id]: i } });
 }
 
@@ -75,8 +84,31 @@ export async function startThread(ctx: Ctx, core: AppsCore, app: App): Promise<v
 /** The check card, with edits picked up first; a new one replaces the one before. */
 export async function postCheckCard(ctx: Ctx, core: AppsCore, app: App): Promise<void> {
   const answers = await rereadEdits(ctx, core, app);
-  if (app.check_message_id) await ctx.discord.delete(app.check_message_id, app.thread_id).catch(() => undefined);
-  await saveApp(ctx, app, { check_message_id: (await say(ctx, core, app, checkCard(app, answers))) ?? "" });
+  const previous = app.check_message_id;
+  const id = await say(ctx, core, app, checkCard(app, answers), () => retryStep(core, app, { check: previous }));
+  if (!id) return;
+  await saveApp(ctx, app, { check_message_id: id });
+  if (previous) await ctx.discord.delete(previous, app.thread_id).catch(() => undefined);
+}
+
+const lastQuestion = (app: App, i: number) => Object.entries(app.question_messages).filter(([, index]) => index === i).pop()?.[0] ?? "";
+type StepRetry = { check?: string; changing?: number; previous?: string };
+const retryStep = (core: AppsCore, app: App, data: StepRetry) =>
+  core.timers.set({ guild: app.guild_id, kind: "step", key: String(app.number), when: 30_000, sooner: true, data });
+
+/** Follow the current draft. A replacement is due only while the old message is still the newest. */
+export async function stepTimer(timer: Timer, ctx: Ctx, core: AppsCore): Promise<void> {
+  const app = await getApp(ctx, timer.guild, Number(timer.key));
+  if (app?.status !== "drafting") return;
+  const retry = (timer.data ?? {}) as StepRetry;
+  if (atCheck(app)) {
+    if (!app.check_message_id || app.check_message_id === retry.check) await postCheckCard(ctx, core, app);
+  } else if (app.changing >= 0) {
+    const i = app.changing;
+    if (retry.changing === i && retry.previous === lastQuestion(app, i)) {
+      await ask(ctx, core, app, i, (await listAnswers(ctx, timer.guild, app.number)).get(app.questions[i]!.id), true);
+    }
+  } else if (!lastQuestion(app, app.step)) await ask(ctx, core, app, app.step);
 }
 
 const isText = (question: Question) => question.kind === "long" || question.kind === "short";
@@ -146,7 +178,7 @@ async function answered(ctx: Ctx, core: AppsCore, app: App, i: number, answer: A
 async function markChoice(ctx: Ctx, app: App, i: number, answer: Answer | null, pressed?: string): Promise<void> {
   const question = app.questions[i]!;
   if (isText(question) || question.kind === "file") return;
-  const message = pressed ?? Object.entries(app.question_messages).filter(([, index]) => index === i).pop()?.[0];
+  const message = pressed ?? lastQuestion(app, i);
   if (message) await ctx.discord.edit(message, questionMessage(app, i, answer ?? undefined, app.changing === i), app.thread_id).catch(() => undefined);
 }
 

@@ -2,7 +2,7 @@
 // time (with one nudge a day before); and the thread deleted a minute later, through the queue, so the reply shows
 // first. The stored answers go at once; the row stays for records.
 import type { Ctx, InteractionEvent } from "camel-bots";
-import { errorText, userMention, type Job, type Timer } from "../core/index.ts";
+import { userMention, type Timer } from "../core/index.ts";
 import { DAY, DELETE_AFTER, NUDGE_BEFORE } from "./config.ts";
 import { COPY } from "./copy.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
@@ -42,7 +42,7 @@ async function endApp(ctx: Ctx, core: AppsCore, app: App, status: Status): Promi
   await deleteWritten(ctx, guild, app.number);
   await core.timers.cancel({ guild, kind: "draft", key });
   await core.timers.cancel({ guild, kind: "remind", key });
-  if (app.thread_id) await core.timers.set({ guild, kind: "drop", key: app.thread_id, when: DELETE_AFTER });
+  if (app.thread_id) await core.timers.set({ guild, kind: "drop", key: app.thread_id, data: app.number, when: DELETE_AFTER });
 }
 
 /** The asking step's buttons (a private reply's, so only the applicant sees them). */
@@ -96,17 +96,5 @@ async function answer(event: InteractionEvent, ctx: Ctx, text: string): Promise<
 
 /** A minute after the end, the queue deletes the thread (the lane cap is Discord's delete cap). */
 export async function dropTimer(timer: Timer, core: AppsCore): Promise<void> {
-  await core.queue.add(timer.guild, "drop-thread", [{ thread: timer.key }], "delete");
-}
-
-/** Queued deletes: a thread (`drop-thread`), or a review card (`drop-card`). One already gone counts as done. */
-export async function dropJob(job: Job, ctx: Ctx, core: AppsCore): Promise<void> {
-  const data = job.data as { thread?: string; channel?: string; message?: string };
-  try {
-    if (data.thread) await ctx.discord.deleteChannel(data.thread);
-    else if (data.message) await ctx.discord.delete(data.message, data.channel);
-  } catch (error) {
-    if (!/unknown|10003|10008|not found|doesn't exist|isn't added/i.test(errorText(error))) throw error;
-    core.log(`${job.kind}: already gone`);
-  }
+  await core.queue.add(timer.guild, "drop-thread", [{ thread: timer.key, ...(typeof timer.data === "number" ? { number: timer.data } : {}) }], "delete");
 }

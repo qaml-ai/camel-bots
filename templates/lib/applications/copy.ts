@@ -15,6 +15,14 @@ export function inWords(ms: number): string {
   return "less than a minute";
 }
 
+function oldApplications(numbers: number[], unnumbered: boolean): string {
+  if (!numbers.length) return "old applications whose numbers are no longer on record";
+  const shown = numbers.slice(0, 3).map(n => `#${n}`);
+  if (numbers.length > 3) shown.push(`${numbers.length - 3} more`);
+  const records = `${plural(numbers.length, "old application")} (${joinList(shown)})`;
+  return unnumbered ? `${records} and older records without an application number` : records;
+}
+
 export const COPY = {
   // The panel (panel.ts).
   panelPosition: (title: string, description: string, count: number) => `**${title}**${description ? `\n${description}` : ""}\n-# ${plural(count, "question")}`,
@@ -267,10 +275,12 @@ export const COPY = {
   canApplyAgain: (at: number) => ` · can apply again ${day(at)}`,
   noRecords: "No applications here.",
   keptFor: (answers: string) => `Answers are kept ${answers} after a decision. Outcomes are kept a year.`,
+  answersLeft: (numbers: number[], unnumbered: boolean) => `I couldn't delete what's left of ${oldApplications(numbers, unnumbered)} in Discord. Let me see those channels. For threads, give me Manage Threads in the parent channel. Then press Recheck, or delete the threads or review cards yourself.`,
+  recheckingLeft: "I'll try again. The warning clears when everything listed is gone from Discord or its answers have been removed.",
   openOne: "Open one",
   deleteRecords: (name: string) => `Delete ${name}'s records`,
   deleteAsk: (name: string) => `Delete everything about ${name}? Their applications, answers, votes, notes, review cards and threads go. This can't be undone.`,
-  deleted: (name: string, n: number) => `Deleted ${name}'s records, ${plural(n, "application")} in all. Their threads and review cards go over the next minutes.`,
+  deleted: (name: string, n: number) => `Deleted ${name}'s records, ${plural(n, "application")} in all. Their threads and review cards are queued for deletion. Check /settings if any stay in Discord.`,
   onlyStaffDelete: "Only the staff can delete records.",
   ownRecords: "You can't delete your own records. Ask someone else on the staff.",
   notesHere: "The AI notes are already here.",
@@ -328,11 +338,12 @@ export const PAGE = {
   /** `unset`: no review channel is set for them, so picking one posts them. */
   noCards: (n: number, unset: boolean) => `${plural(n, "waiting application")} ${n === 1 ? "has" : "have"} no review card. ${unset
     ? `No review channel is set. Pick one on the Settings tab, and ${n === 1 ? "it's" : "they're"} posted there.`
-    : `The review channel refused ${n === 1 ? "it" : "them"}. Check the bot can post there, then post ${n === 1 ? "it" : "them"} again.`}`,
+    : `The bot tries again when Discord is busy. If the cards stay missing, check the bot can post in the review channel, then press Post the review cards.`}`,
   pingHint: (most: number) => `The bot pings you by name for each new application you can review, and for its reminder. Only the first ${most} people who turned it on are pinged.`,
   removed: (title: string) => `${title} (removed)`,
   // Problems in the page's words: the module's own, and core.post's by their kind.
   problem: {
+    answersLeft: (numbers: number[], unnumbered: boolean) => `The bot couldn't delete what's left of ${oldApplications(numbers, unnumbered)} in Discord. Let it see those channels. For threads, give it Manage Threads in the parent channel. Then press Recheck in /settings, or delete the threads or review cards yourself.`,
     /** A post core.post couldn't make, by its kind, in the page's words (never Discord's). */
     post: (kind: string, purpose: string) => {
       const there = purpose === "announce" ? "the welcome channel" : purpose === "panel" ? "the panel's channel" : "the review channel";
@@ -501,8 +512,8 @@ export const PAGE = {
     reading: "Reading the answers again. The AI notes show up here in a moment.",
     pingsOn: "You'll be pinged for new applications.",
     pingsOff: "You won't be pinged any more.",
-    posted: (n: number) => (n ? `Posted ${plural(n, "review card")}.` : "No card went up. The review channel still refuses them. Pick another on the Settings tab."),
-    forgot: (name: string, n: number) => `Deleted ${name}'s ${plural(n, "application")}. Their threads and review cards go over the next few minutes.`,
+    posted: (n: number) => (n ? `Posted ${plural(n, "review card")}.` : "No card went up. The bot tries again when Discord is busy. If the channel refuses the cards, pick another on the Settings tab."),
+    forgot: (name: string, n: number) => `Deleted ${name}'s ${plural(n, "application")}. Their threads and review cards are queued for deletion. Needs fixing shows any that Discord keeps refusing.`,
     made: (name: string) => `Made ${name}. It's open on the panel.`,
     saved: "Saved.",
     savedOwn: "Saved. This server now has its own copy of this position.",

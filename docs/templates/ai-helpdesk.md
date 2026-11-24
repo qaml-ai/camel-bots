@@ -230,17 +230,21 @@ staff can help you." and has **Ask the staff**. With neither, it ends "Please as
 - A person's daily limit (once a day per person, then silent): "You've asked a lot of questions today. Ask again
   tomorrow." With a way to reach the staff, also "Or press the button for the staff." [Ask the staff]
 
-**Following up.** Each new question gets a fresh conversation. The help desk can look up one earlier question from
-the same person in the same server and channel or thread, from the last 30 minutes. A reply to a particular answer
-selects that question first. The check and the written answer can use its wording. Public questions use earlier public
+**Following up.** Each new question gets a fresh conversation. A reply to a public answer uses the question it
+points to, at any age, if the same person asked it in the same server and channel or thread and its words are still
+there. Otherwise the reply gets no earlier wording. For a new message the help desk looks back 30 minutes for the
+person's latest question in that channel. The check and the written answer can use its wording. Public questions use earlier public
 questions. Private `/faq ask` questions can use earlier private asks in that channel. A reply thanking the bot or
 rating an answer acts on the answer it replies to, even after 30 minutes.
 
 That helped, thanks, Ask the staff and a staff reply update the original question. A queued question reads its source
 again when it gets a turn. If the source is edited or deleted before delivery, the bot discards the result. It
 tries the intact follow-up once more in a fresh conversation, using its own words and the same placeholder.
-Editing the follow-up itself changes its placeholder to “You changed your message, so ask again and I'll look.”
-Deleting the follow-up removes its placeholder.
+If the person corrects a public question while it is queued, being written or waiting for Discord to show it,
+the bot checks the new words and answers in the same placeholder. Each correction uses the usual limits. It can
+do this twice, while the question has no handoff to staff, staff card, claim, follow-up mark or staff answer.
+After that, an edit while the AI is answering leaves “You changed your message, so ask again and I'll look.”
+Discord being busy delays that line. Deleting the question removes the placeholder or the line.
 
 **Languages.** It answers in the language of the question, even when the notes are in another. Buttons and the fixed
 replies above are in `COPY`'s language (English by default; camel-builder translates `COPY` when the owner wants
@@ -482,17 +486,22 @@ create table if not exists helpdesk_questions (
   channel_id text not null, message_id text not null default '',
   text text not null, norm text not null,                 -- norm: lowercase words, for "asked 3 times"
   status text not null,  -- waiting | answering | answered | quoted | unsure | unknown | handed | dismissed | removed
-  mode text not null default '',                          -- notes | general | web | quote | private
+  mode text not null default '', quiet integer not null default 0,
   notes text not null default '[]',                       -- ids of the notes it gave the agent, JSON
   best integer not null default 0, best_conf real not null default 0,   -- the before-check's best note, for the fallback
-  answer_id text not null default '', answer text not null default '', turn text not null default '',
+  answer_id text not null default '', answer text not null default '', prompt text not null default '',
+  changed_reply text not null default '',                  -- changed-message notice to remove on deletion
+  edits integer not null default 0, prior_replies integer not null default 0, reply_to text,
   rating integer not null default 0,                      -- 1 helped, -1 didn't
-  card_id text not null default '', claimed_by text not null default '', staff_answer text not null default '',
+  cards text not null default '[]', card_state text not null default '{}', -- posted messages, their channels and done look
+  card_lines text not null default '[]', card_done integer not null default 0,
+  claimed_by text not null default '', staff_answer text not null default '',
   people_at integer not null default 0,                   -- when someone else replied to it
+  handed_at integer not null default 0, handoff_at integer not null default 0,
   asked_at integer not null, answered_at integer not null default 0,
   primary key (guild_id, id))
 -- indexes: (guild_id, message_id), (guild_id, answer_id), (guild_id, user_id, asked_at),
--- (guild_id, status, asked_at), (status, asked_at) for the waiting line across servers, (turn)
+-- (guild_id, status, asked_at), (status, asked_at) for the waiting line across servers
 
 create table if not exists helpdesk_pings (
   guild_id text not null, user_id text not null, primary key (guild_id, user_id))
@@ -506,13 +515,11 @@ create table if not exists helpdesk_days (
   primary key (guild_id, day))
 ```
 
-A person's counts today (answers for `perPerson`, checks for `LIMITS.checksPerPerson`) are counted from
-`helpdesk_questions` by its `(guild_id, user_id, asked_at)` index, plus kv `helpdesk:checks:<guild>:<user>` = `{ day, n }`
-for checks that made no question row.
+A person's answer count for today includes earlier attempts replaced by a correction. The help desk counts them
+from `helpdesk_questions` using its `(guild_id, user_id, asked_at)` index. `helpdesk_people` counts the person's checks.
 
-**kv** (`ctx.kv`): `helpdesk:ai-off` (the UTC day the AI allowance ran out, bot-wide), `helpdesk:limit:<guild>:<user>`
-(the day a person was told their limit), `helpdesk:checks:<guild>:<user>` (above), `helpdesk:sync:<guild>:<channel>`
-(the ids of staff who imported that channel, so their posts there count).
+The shared kv key `helpdesk:ai-off` holds the UTC day the bot's AI allowance ran out. The server keeps follow-up
+marks in `helpdesk:checks:<guild>` and trusted importers in `helpdesk:sync:<guild>:<channel>`.
 
 **Timers.** Each question that may have allocated a conversation key gets its own `forget` timer. The `late` timer allows 2 minutes
 for a written answer. The `drain` timer serves the waiting line in the current database. Each server gets a weekly
@@ -522,13 +529,16 @@ summary, and the daily sweep clears old questions.
 
 - Staff notes stay until staff remove them or their synced source is deleted. Daily counts stay for 180 days. Search
   words learned from questions are single word stems kept with their note.
-- The daily sweep removes questions after 30 days. An edit or deletion immediately clears the question's stored
-  words, search wording and AI answer. An edit keeps a link to the message. A deletion removes the bot's reply and
-  keeps a row only while staff still have a mark or an open help request to follow up.
+- The daily sweep removes questions after 30 days. An edit or deletion clears the old words, search wording and
+  AI answer. A correction the bot can answer keeps the new wording in the same row. An edit keeps the link to
+  Discord. A deletion removes the bot's reply and keeps a row only while staff still have a mark or an open help
+  request to follow up. Every posted staff card shows the edit or deletion notice with the old answer removed.
+  A busy card is tried again every 30 seconds, even if its question has since been removed.
 - Each question's conversation is due for reset 30 minutes after its last turn, or as soon as the question is
   answered, marked Done, dismissed or erased. A turn that ends quietly, refuses or gives no answer is due for
   reset immediately. So is an accepted turn whose database changes rolled back. The timer retries a refused reset.
-  Erased words may stay in camelRun until the reset. The bot discards results that used those words, including a
+  An edit that starts a new attempt also makes the old key due for reset at once. Erased words may stay in
+  camelRun until the reset. The bot discards results that used an earlier wording, including a
   result waiting for Discord to accept it.
   If a queued follow-up rolls back after the AI accepts its turn, the asker may see their own words posted back
   to them in the channel where they asked.
@@ -583,15 +593,15 @@ requests, the ping list), `notes.ts` (the form, list, replace, remove), `importe
 - A reply in a help channel to someone other than the bot: one indexed lookup (is it a reply to a question it holds?),
   and when it is, one update (`people_at`).
 - A new message in a synced channel: one kv read (is its author trusted?), then notes from it when they are.
-- `syncChannels` and `helpChannels` come with core's settings query, so edit events cost nothing outside synced
-  channels.
+- An edit looks up the question by its Discord message id. Synced channels also check for notes from that message.
 
 ### A question (the slow path)
 
 1. The server's state row (note count and size; starter notes are added here on first use), the day's counts, the
    person's counts today. Past `perPerson` answers, the limit reply once a day, then silence. Past 40 checks today for
    that person, silence. Past 3,000 for the server, silence for anything not addressed.
-2. The person's last question in 30 minutes, for context. In a help channel, if someone else replied to it in the last
+2. For context, the question they replied to, or their last question in 30 minutes for a new message (Following up).
+   In a help channel, if someone else replied to their recent question in the last
    10 minutes (`people_at`) and this message isn't addressed, stop.
 3. The notes for the check:
    - A FAQ within `LIMITS.wholeFaq` (24,000 characters): every note in full (one query).
@@ -683,11 +693,17 @@ notes you used, separated by " · ".`
 
 - A public turn uses `hd-message-<guild>-<message id>`. A private ask uses `hd-interaction-<guild>-<interaction id>`.
   These Discord ids survive a database rollback. When a turn ends, the row must still be answering under that key.
+  A correction uses an `hd-edit-` key with the Discord message id, the edit time and a fresh random suffix.
+  Replaying a rolled-back correction gets a fresh key too.
   An intact follow-up retried after its source was erased uses `hd-retry-<guild>-<message id>` and starts with empty history.
+  An edited follow-up uses its edit's suffix under `hd-redo-` for that retry.
 - The live host allows **16 simultaneous turns per bot**. The help desk line holds **50 questions per database**.
   In one busy server, 16 running and 50 waiting can account for **66 keys** before cleanup. A refused send can
   allocate a key. The drain tries up to four waiting questions each minute, or 120 in half an hour. Each turn ending
   can start one more. The same queued attempt keeps its key.
+- Two corrections allow three attempts per question. If their resets are delayed, those 66 questions can account
+  for **198 keys**. If every wording also needs its one retry after losing earlier context, the same questions
+  can use **396 keys** before cleanup, even without a rollback.
 - Moderation, tickets, welcome, leveling, verification and giveaways use **0** conversation keys. Character keeps
   up to **900 per database**, one per channel or DM. Voice adds **1 per server** that has used a call. Voice text
   chat uses **0** extra keys alongside character or help desk. On its own it can use one key per text channel.

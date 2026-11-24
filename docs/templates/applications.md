@@ -104,10 +104,10 @@ them.
    with a button to keep it; when the AI fails, everything is saved.
 6. **Fair by default.** Requirements are checked before anyone types a word. One application at a time, a wait after
    a no, and the same reason the staff wrote reaches the applicant.
-7. **Private by default.** What people wrote (answers, AI notes, votes, staff notes, the thread) is deleted 90 days
-   after a decision. The outcome and the reason the applicant was told stay a year for records. A cancelled,
-   withdrawn or expired application's answers and thread go within a minute. A member's records can be deleted on
-   request.
+7. **Private by default.** Stored answers, AI notes, votes and staff notes go 90 days after a decision by default.
+   The bot deletes the thread and removes answers from the review card. Staff see a warning if Discord keeps refusing.
+   The outcome and the reason the applicant was told stay a year. A cancelled, withdrawn or expired application's
+   stored answers go at once and its thread is queued for deletion a minute later. Staff can delete a member's records on request.
 8. **Failures say how to fix them.** A role it can't give, a channel it can't post in, a thread it can't open: the
    card or the reply says what to change in Discord, /settings shows it, and a button tries again.
 
@@ -362,6 +362,8 @@ one message, and replying to the question fixes it.
 
 Changing from the select: the bot posts that question again with `-# Changing your answer`; the next answer
 replaces it; then the check card comes again. A reply to the question's first message does the same in one step.
+If Discord is busy when a question or check card is due, the bot checks again in 30 seconds. It posts whichever
+step the open draft still needs. The previous check card stays until Discord accepts its replacement.
 
 **After Send**: the check card's buttons go, its footer reads `Sent {time}.` The bot posts:
 `✅ Sent! The staff will read it soon, and you'll hear back in this thread.` with a button `Withdraw`
@@ -388,7 +390,7 @@ deleted through the queue a minute later, as a cancelled one.
   votes, notes and buttons.
 
 Either way the stored answers go at once, the thread (which holds the answers as messages) is deleted through the
-queue (lane `moderation`, about a minute later, so the private reply shows first), and the record stays (section 7).
+queue (lane `delete`, about a minute later, so the private reply shows first), and the record stays (section 7).
 
 **The result** (posted in the thread, pinging the applicant; the bot adds them back to the thread first in case they
 left it, and removes the Sent message's Withdraw button):
@@ -410,6 +412,10 @@ The applicant isn't told who accepted or denied them; an interviewer is named be
 
 Posted with `core.post({ purpose: "review" })` when an application is sent. Layout, one container. Accent: waiting
 brand, interview warn, accepted good, denied bad, withdrawn muted.
+
+A busy Discord gets another try in 30 seconds while the application still waits for its card. Post them again
+resumes the remaining cards the same way. A channel that refuses a post still needs staff attention. When a
+card edit meets a busy Discord, one queued update reads the latest application and puts its decision on the card.
 
 1. Section, thumbnail the applicant's avatar:
    - `## {emoji} {name} · #{number} · {Waiting | Interview | Accepted | Denied | Withdrawn}`
@@ -701,22 +707,28 @@ and records, `(guild_id, status)` for the queue; `applications_answers (guild_id
 - `ai` holds per-answer fit and flags, the overall fit and the summary: it goes with the answers.
 - `hash`: a 64-bit FNV-1a hash (plain code, no crypto needed) of the answer lowercased with spaces and punctuation
   removed, only for answers of 40 characters or more. It goes with the answers.
-- **Retention**, by one daily core timer per server (`sweep`). `keepAnswers` (90 days) after the decision: answers,
-  files, AI notes, votes, notes and the thread (deleted through the queue, lane `moderation`) go, and the review card
+- **Retention**, in the hourly sweep. `keepAnswers` (90 days) after the decision: stored answers,
+  file references, AI notes, votes and notes go. The thread is queued for deletion (lane `delete`) and the review card
   is edited (lane `send`) to keep only its header and decision line, plus `Answers deleted {date}.` A year after the
   decision: the row (outcome, who decided, the reason the applicant was told). When `keepAnswers` is that same year,
   the row would go before the answers step: its answers, votes, notes, thread and review card go with it in the same
   sweep. Cancelled, withdrawn and expired applications lose their answers at once and their thread through the queue
   about a minute later; a withdrawn card is cut down at once. A `keepAnswers` change applies to everything from the
   next sweep. The sweep also re-renders stale panels.
-- **Delete a member's records** (records page) removes their rows, answers, votes and notes on their applications,
-  and, through the queue, their threads and review cards, at once.
+- **Delete their records** removes the member's application rows, answers, votes and notes at once. It queues their
+  threads and review cards for deletion.
+- For both settings, the queue waits while Discord is busy. If Discord refuses to remove the answers from a card,
+  the bot tries deleting the card. After three refused attempts it keeps the thread or card IDs and the application
+  number. /settings and the page's Needs fixing list the affected numbers. Let the bot see those channels and give
+  it Manage Threads where the threads were opened. Recheck in /settings retries the listed items, even after the
+  records have been deleted. Staff can delete the copies by hand and press Recheck too. Each item leaves the list
+  once cleaned up or already gone. The server keeps up to 200 outstanding items and drops the oldest if more arrive.
 - Nothing about members who never applied is kept. Reviewers' ids are kept in decisions for the cards and records.
 
 **Why these numbers.** 90 days covers a re-application after a no (the wait is 7 days) and a trial period after a
 yes. After that, a reviewer comparing a new application with
 an old one has what they need: the outcome and the reason. Answers can hold personal things (ages, time zones, why
-someone left another server), and threads are deleted with them so no copy lingers in Discord. A year of outcomes
+someone left another server), which is why retention covers the Discord copies too. A year of outcomes
 keeps the wait after a no and "applied before" honest.
 
 ## 8. Using the platform well
@@ -768,11 +780,11 @@ The AI never decides, sorts, hides or delays an application, and applicants neve
 **Layouts** for the panel, intro, questions, check card, review card, builder, records and status. **Forms** only
 where the fields are fixed: the builder's position and question forms, a decision's message, a denial, a note.
 **Timers**: `draft` per application (moved on each answer; fires a day before `timeToFinish` runs out for the
-nudge, then at the end), `remind` per waiting application (`remindAfter` after Send), `sweep` daily per server.
-**Queue**: thread deletes (cancel, withdraw, expiry, the sweep, Delete records: lane `moderation`) and card edits or
-deletes (lane `send`). **`post()`**: the panel (`panel`), review cards (`review`), reminders (`remind`), welcomes
-(`announce`). Thread messages go with `ctx.discord.send` to the bot's own thread, in a try: a refusal there is told
-to the person who pressed or typed. **`settingsChanged`** (core v2): a new review channel picked in /settings posts
+nudge, then at the end), `remind` per waiting application (`remindAfter` after Send). The `step` and `post-card`
+timers retry busy posts. **Queue**: thread and card deletes in the `delete` lane, card edits in `send` with a delete
+as the fallback for a refused cut-down. **`post()`**: the panel (`panel`), review cards (`review`), reminders (`remind`), welcomes
+(`announce`). The bot sends thread messages with `ctx.discord.send` and logs refusals.
+**`settingsChanged`** (core v2): a new review channel picked in /settings posts
 the cards of waiting applications that have none.
 
 **Other modules hear about it through core v2's event bus**, in the same event, after applications' own writes and

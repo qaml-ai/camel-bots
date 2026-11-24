@@ -8,7 +8,7 @@ import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import { aiPending, bumpDay, bumpNotes, cancelTurnTimers, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, idList, notesById, readState, replyBlock,
   unlessBusy, updateQuestion, type Note, type Question, type QuestionChange, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
-import { postCard } from "./staff.ts";
+import { postCard, redrawErasedCards } from "./staff.ts";
 import { eraseReply } from "./agent.ts";
 
 /** How a member reaches the staff here: a ticket (the tickets module and TICKETS_TYPE), or the help requests channel. */
@@ -149,13 +149,18 @@ export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string,
   if (row.prompt === "deleted" && !row.answer) return;
   deleted = deleted || row.prompt === "deleted";
   const pending = aiPending(row);
+  // The changed-message notice can be removed later without making it a rating target.
+  const reply = row.answer_id || row.changed_reply;
   const change: QuestionChange = { text: "", norm: "", answer: "", prompt: deleted ? "deleted" : "edited",
-    ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown" } : {}) };
+    ...(deleted || pending ? { answer_id: "", changed_reply: deleted ? "" : reply } : {}), ...(pending ? { status: "unknown" } : {}) };
   await updateQuestion(ctx, guild, row.id, change);
   await forgetQuestion(ctx, core, guild, row);
-  if (row.status === "answering") await cancelTurnTimers(ctx, guild, row);
-  if (deleted) await dropFinishedDeletion(ctx, guild, { ...row, ...change }, (await core.settings(guild)).helpChannels);
-  if ((deleted || pending) && row.answer_id && !replyGone) await eraseReply(ctx, core, guild, row, !deleted);
+  if (pending) await cancelTurnTimers(ctx, guild, row);
+  if (deleted && row.changed_reply) await core.timers.cancel({ guild, kind: "show", key: String(row.id) });
+  const erased = { ...row, ...change };
+  await redrawErasedCards(ctx, core, guild, erased);
+  if (deleted) await dropFinishedDeletion(ctx, guild, erased, (await core.settings(guild)).helpChannels);
+  if ((deleted || pending) && reply && !replyGone) await eraseReply(ctx, core, guild, { ...row, answer_id: reply }, !deleted);
 }
 
 /** A deleted answer still counts as a 👎 for the notes it used. */
@@ -168,7 +173,7 @@ export async function questionsDeleted(event: MessageDeletedEvent, ctx: Ctx, cor
     event.guild, event.channel, ids, ids);
   for (const row of rows) {
     if (messages.includes(row.message_id)) {
-      await eraseQuestion(ctx, core, event.guild, row, true, messages.includes(row.answer_id));
+      await eraseQuestion(ctx, core, event.guild, row, true, messages.includes(row.answer_id || row.changed_reply));
     } else if (row.mode) {
       await updateQuestion(ctx, event.guild, row.id, { status: "removed" });
       if (isAnswer(row.mode) && row.rating !== -1) await bumpNotes(ctx, event.guild, idList(row.notes), "unhelpful");

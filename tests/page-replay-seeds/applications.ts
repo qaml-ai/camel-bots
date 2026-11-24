@@ -193,6 +193,16 @@ export default {
   module: "applications",
   async seed(rig: TemplateRig) {
     const made = await seedApplications(rig);
+    // #19's answers aged out. Resume its last cut-down attempt with Discord still refusing the card edit and delete.
+    const card = appRow(rig, 19).review_message_id;
+    rig.exec("insert into core_queue (module,guild,kind,lane,data,tries,not_before) values ('applications',?,'card','send',?,2,0)", G, JSON.stringify({ number: 19 }));
+    rig.exec("insert or replace into core_timers (module,guild,kind,key,due) values ('core','','queue','drain',0)");
+    rig.refusals.set(`edit:${card}`, "Missing Permissions");
+    rig.refusals.set(`delete:${card}`, "Missing Permissions");
+    try { ok(await rig.schedule("core:timer")); } finally {
+      rig.refusals.delete(`edit:${card}`);
+      rig.refusals.delete(`delete:${card}`);
+    }
     rig.botRole = { id: "100000000000000010", name: "camel", position: 1 };
     return made;
   },
