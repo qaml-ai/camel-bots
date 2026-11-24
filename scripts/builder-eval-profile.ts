@@ -80,6 +80,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   CLICKHOUSE_DATABASE: infrastructure("Keep eval telemetry off production ClickHouse."),
   CLICKHOUSE_USER: infrastructure("Keep eval telemetry off production ClickHouse."),
   CLICKHOUSE_PASSWORD: infrastructure("Keep eval telemetry off production ClickHouse."),
+  CLICKHOUSE_TIMEOUT_MS: infrastructure("Keep eval telemetry off production ClickHouse."),
   WORKERD_MAX_CONCURRENT: processSetting(false, "Use the eval pool's capacity."),
   WORKERD_BIN: processSetting(false, "Use the locally installed workerd binary."),
 
