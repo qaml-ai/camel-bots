@@ -15,17 +15,20 @@ export function inWords(ms: number): string {
   return "less than a minute";
 }
 
-/** "3 old applications (#12, #15 and #20)"; jobs queued before version 32 may carry no number: "… and some older ones". */
+/**
+ * "old application #19", "3 old applications (#12, #15 and #20)"; jobs queued before version 32 may carry no number:
+ * "… and some older ones".
+ */
 function oldApplications(numbers: number[], unnumbered: boolean): string {
   if (!numbers.length) return "some old applications";
   const shown = numbers.slice(0, 3).map(n => `#${n}`);
   if (numbers.length > 3) shown.push(`${numbers.length - 3} more`);
-  const records = `${plural(numbers.length, "old application")} (${joinList(shown)})`;
+  const records = numbers.length === 1 ? `old application ${shown[0]}` : `${plural(numbers.length, "old application")} (${joinList(shown)})`;
   return unnumbered ? `${records} and some older ones` : records;
 }
-/** What is left of them: one application's thread or card, or several. */
+/** What is left of them in Discord: one application's thread or card, or several. */
 const leftovers = (numbers: number[], unnumbered: boolean) =>
-  `the leftovers of ${oldApplications(numbers, unnumbered)}: ${numbers.length === 1 && !unnumbered ? "its private thread or review card" : "their private threads or review cards"}`;
+  `${numbers.length === 1 && !unnumbered ? "the thread or review card" : "the threads or review cards"} of ${oldApplications(numbers, unnumbered)}`;
 
 export const COPY = {
   // The panel (panel.ts).
@@ -279,7 +282,7 @@ export const COPY = {
   canApplyAgain: (at: number) => ` · can apply again ${day(at)}`,
   noRecords: "No applications here.",
   keptFor: (answers: string) => `Answers are kept ${answers} after a decision. Outcomes are kept a year.`,
-  answersLeft: (numbers: number[], unnumbered: boolean) => `Discord wouldn't let me delete ${leftovers(numbers, unnumbered)}. Let me see the review channel and give me Manage Threads in the panel's channel, then press Recheck. Or delete them yourself.`,
+  answersLeft: (numbers: number[], unnumbered: boolean) => `I couldn't delete ${leftovers(numbers, unnumbered)}. Give my role View Channel in the review channel and Manage Threads in the panel's channel, then press Recheck. Or delete them yourself.`,
   recheckingLeft: "I'll try again. This line goes away once they're all cleaned up.",
   openOne: "Open one",
   deleteRecords: (name: string) => `Delete ${name}'s records`,
@@ -342,12 +345,12 @@ export const PAGE = {
   /** `unset`: no review channel is set for them, so picking one posts them. */
   noCards: (n: number, unset: boolean) => `${plural(n, "waiting application")} ${n === 1 ? "has" : "have"} no review card. ${unset
     ? `No review channel is set. Pick one on the Settings tab, and ${n === 1 ? "it's" : "they're"} posted there.`
-    : `When Discord is busy, the bot tries again every 30 seconds. If ${n === 1 ? "it stays" : "they stay"} missing, make sure the bot can send messages in the review channel, then press Post the review cards.`}`,
+    : `If ${n === 1 ? "it's" : "they're"} still missing in a minute, give the bot's role Send Messages and Embed Links in the review channel, then press Post the review cards.`}`,
   pingHint: (most: number) => `The bot pings you by name for each new application you can review, and for its reminder. Only the first ${most} people who turned it on are pinged.`,
   removed: (title: string) => `${title} (removed)`,
   // Problems in the page's words: the module's own, and core.post's by their kind.
   problem: {
-    answersLeft: (numbers: number[], unnumbered: boolean) => `Discord wouldn't let the bot delete ${leftovers(numbers, unnumbered)}. Let it see the review channel and give it Manage Threads in the panel's channel, then press Recheck by this line in /settings. Or delete them yourself.`,
+    answersLeft: (numbers: number[], unnumbered: boolean) => `The bot couldn't delete ${leftovers(numbers, unnumbered)}. Give the bot's role View Channel in the review channel and Manage Threads in the panel's channel, then press Recheck on this line in Discord's /settings. Or delete them yourself.`,
     /** A post core.post couldn't make, by its kind, in the page's words (never Discord's). */
     post: (kind: string, purpose: string) => {
       const there = purpose === "announce" ? "the welcome channel" : purpose === "panel" ? "the panel's channel" : "the review channel";
@@ -516,7 +519,7 @@ export const PAGE = {
     reading: "Reading the answers again. The AI notes show up here in a moment.",
     pingsOn: "You'll be pinged for new applications.",
     pingsOff: "You won't be pinged any more.",
-    posted: (n: number) => (n ? `Posted ${plural(n, "review card")}.` : "No card went up. When Discord is busy, the bot tries again every 30 seconds. If the review channel refuses them, pick another on the Settings tab."),
+    posted: (n: number) => (n ? `Posted ${plural(n, "review card")}.` : "No card went up. If they're still missing in a minute, give the bot's role Send Messages and Embed Links in the review channel, or pick another on the Settings tab."),
     forgot: (name: string, n: number) => `Deleted ${name}'s ${plural(n, "application")}. Their threads and review cards are deleted over the next few minutes. If Discord refuses any, Needs fixing lists them.`,
     made: (name: string) => `Made ${name}. It's open on the panel.`,
     saved: "Saved.",
