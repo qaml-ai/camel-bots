@@ -7,8 +7,8 @@ import { useLayoutEffect, useState, type RefObject } from "react";
  * (room.ts says the same of a list's card).
  */
 
-/** The steps a part's own width is marked with, as `data-width` ("560 720"): what index.css reads. */
-export const WIDTH_STEPS = [480, 560, 720] as const;
+/** A part's own width steps. At 920px a form can put its 520px preview beside the fields. */
+export const WIDTH_STEPS = [480, 560, 720, 920] as const;
 export const widthMarks = (width: number) => WIDTH_STEPS.filter(step => width >= step).join(" ");
 
 /** Writes the part's own width steps on it as `data-width`, so its CSS can follow them; nothing is drawn again. */
