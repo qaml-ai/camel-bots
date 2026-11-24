@@ -143,7 +143,8 @@ export default defineModule({
   },
 
   async timer(timer, ctx, core) {
-    if (timer.kind === "catch-up" && typeof timer.data === "string") return catchUp(ctx, core, timer.data);
+    // Older continuations didn't save the remaining batch. The next hourly sweep picks up their cursors.
+    if (timer.kind === "catch-up" && typeof timer.data === "number") return catchUp(ctx, core, timer.guild, timer.data);
     if (timer.kind === "notes") return notesTimer(timer, ctx, core);
     if (timer.kind === "draft") return draftTimer(timer, ctx, core);
     if (timer.kind === "step") return stepTimer(timer, ctx, core);

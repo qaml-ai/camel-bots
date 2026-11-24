@@ -37,7 +37,8 @@ answer one question at a time in a private thread, and hear the result there. Re
   role setting. AI notes (`ai.ts`) are read onto it. A rate limit or camel's backlog retries the post in 30 seconds.
   After a timeout, connection error or Discord 5xx, staff can use Post the review cards. The attempted review
   channel with no message ID tells older timers to skip that application. Post them again resumes a batch at the refused
-  card after a rate limit. After a timeout it continues from the next card. If the thread's Sent! message was busy,
+  card after a rate limit. After one uncertain post it tries the next card. After two in a row it leaves the rest
+  for staff. If the thread's Sent! message was busy,
   its own timer posts it with Withdraw while the application is still waiting or in interview and has no sent message ID. A busy edit queues one update
   per application. It reads the latest decision when it runs. One reminder comes after Remind reviewers after (`pings.ts`).
 - **Accept, Deny, Interview, Reopen, Give role** (`decide.ts`). Votes, notes, Full answers, Join thread (`votes.ts`).
@@ -60,19 +61,22 @@ answer one question at a time in a private thread, and hear the result there. Re
   attempts, /settings and Needs fixing show the affected application numbers. Let the bot see the channels and
   give it Manage Threads in the threads' parent channels. Recheck in /settings queues each listed item that
   has no job pending, including ones whose application row is gone. Staff can also delete the copies themselves and press Recheck. The warning clears
-  when the listed copies have been cleaned up or Discord says they're gone. The bot keeps up to 200 outstanding
-  items per server in `applications:left:<guild>`, with only their numbers and Discord IDs. Ordinary cleanup
-  drops the oldest entry if it needs space.
+  when all refused copies have been cleaned up or Discord says they're gone. Recheck holds up to 200 items per
+  server in `applications:left:<guild>`. When full, an ordinary refusal moves the oldest item to
+  `applications:cleanup-wait:<guild>:left:<address>`. A late refusal from the catch-up waits there too.
+  The line counts distinct numbered applications across both lists, shows the first three numbers and how many
+  more, and mentions older copies with no number. A later sweep puts waiting items back on Recheck and retries them.
 
 - **Version 32 catch-up**. The hourly sweep retries every card cut-down and thread delete version 31 may have
   lost, using the IDs on old records. Most already succeeded in Discord. If a card is now unreachable, its
   application appears on the leftovers line even if the card was already cut down. Each sweep queues at most
-  200 applications per server. With an empty leftovers list, 1,000 applications take five hourly sweeps to queue.
+  200 applications in total across the servers it visits, including work resumed by a timer. With empty leftovers
+  lists, 1,000 applications in one bot database take five hourly sweeps to queue.
   Each application can add a card edit and a thread delete. A refused edit can add a card delete.
   The shared lanes run up to 30 edits and 50 deletes a minute.
   `applications:cleanup-v32:<guild>` holds the cursor and becomes `true` once the old applications were queued.
-  A full leftovers list pauses this work. If a record expires before its turn, or the list fills while its jobs
-  are running, `applications:cleanup-wait:<guild>:<number>` keeps its Discord addresses for a later sweep.
+  A full leftovers list pauses this work for that server. If a record expires before its turn,
+  `applications:cleanup-wait:<guild>:<number>` keeps its Discord addresses for a later sweep.
   For a record already gone at the update, the bot needs IDs left on a job or the Recheck list.
 
 The message handler reads every message in the bot's channels only to find answers in its own threads: one indexed

@@ -5,7 +5,7 @@ import type { Button, ContentMessage, Ctx, InteractionEvent, MessageDeletedEvent
 import { escapeMarkdown, fillTemplate, fitText, idParts, privately } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, TICKETS_TYPE } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { aiPending, bumpDay, bumpNotes, cancelTurnTimers, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, idList, notesById, readState, replyBlock,
+import { aiPending, bumpDay, bumpNotes, cancelTurnTimers, discordBusy, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, idList, notesById, readState, replyBlock,
   unlessBusy, updateQuestion, type Note, type Question, type QuestionChange, type State } from "./store.ts";
 import { learnWords } from "./words.ts";
 import { erasedCardState, postCard, redrawErasedCards } from "./staff.ts";
@@ -59,11 +59,12 @@ export function answerMessage(guild: string, row: Answered, used: readonly Note[
 }
 
 /** Edit a question's posted answer to show its row now (rated, passed on): whether it was edited. Nothing when it's gone. */
-export async function refreshAnswer(ctx: Ctx, guild: string, row: Question, way: Way): Promise<boolean> {
+export async function refreshAnswer(ctx: Ctx, guild: string, row: Question, way: Way, retryRating?: HelpdeskCore): Promise<boolean> {
   if (!row.answer_id || row.mode === "private" || erasedLine(row)) return false;
   const message = answerMessage(guild, row, await notesById(ctx, guild, idList(row.notes)), way);
-  return ctx.discord.edit(row.answer_id, message, row.channel_id).then(() => true, error => {
-    unlessBusy(`answer ${row.answer_id} not edited`)(error);
+  return ctx.discord.edit(row.answer_id, message, row.channel_id).then(() => true, async error => {
+    if (retryRating && discordBusy(error)) await retryRating.timers.set({ guild, kind: "rating", key: String(row.id), when: 30_000 });
+    else unlessBusy(`answer ${row.answer_id} not edited`)(error);
     return false;
   });
 }
@@ -144,12 +145,16 @@ export async function passToStaff(ctx: Ctx, core: HelpdeskCore, guild: string, r
   return "posted";
 }
 
+// A corrected verdict waiting for Discord has either a recorded answer (no timer data) or a fixed reply in notice.
+const CANCEL_DEFERRED_REPLY = `delete from core_timers where module = 'helpdesk' and guild = ? and kind = 'show' and key = ?
+  and (json_extract(data, '$') is null or json_type(data, '$.notice') = 'object')`;
+
 /** Erase a member's words, including a queued prompt. An in-flight turn then has no question left to answer. */
 export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, removal: boolean | "empty edit", replyGone = false): Promise<void> {
   if (row.prompt === "deleted" && !row.answer) return;
   const deleted = Boolean(removal) || row.prompt === "deleted";
   if (removal === "empty edit" && row.changed_reply) return;
-  const pending = aiPending(row);
+  const pending = aiPending(row) || (row.edits > 0 && (await ctx.sql.exec(CANCEL_DEFERRED_REPLY, guild, String(row.id))).changes > 0);
   // The changed-message notice can be removed later without making it a rating target.
   let reply = deleted || pending ? row.answer_id || row.changed_reply : "";
   if (deleted && !reply && row.prompt === "edited") {
@@ -168,7 +173,7 @@ export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string,
     ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown" } : {}) };
   await updateQuestion(ctx, guild, row.id, change);
   await forgetQuestion(ctx, core, guild, row);
-  if (pending) await cancelTurnTimers(ctx, guild, row);
+  if (aiPending(row)) await cancelTurnTimers(ctx, guild, row);
   const erased = { ...row, ...change };
   await redrawErasedCards(ctx, core, guild, erased);
   if (deleted) await dropFinishedDeletion(ctx, guild, erased, (await core.settings(guild)).helpChannels);

@@ -7,7 +7,7 @@ import type { Ctx } from "camel-bots";
 import type { Sweep } from "../core/index.ts";
 import { DAY, ENDED_DAYS, RECORD_DAYS } from "./config.ts";
 import { refreshPanels } from "./panel.ts";
-import { LEFT_LIMIT, leftPrefix, queueCard, queueCopies, waitingPrefix } from "./cleanup.ts";
+import { LEFT_LIMIT, leftPrefix, queueCard, queueCopies, resumeLeft, waitingPrefix } from "./cleanup.ts";
 import type { AppsCore } from "./settings.ts";
 import { deleteWritten, getApp, saveApp } from "./store.ts";
 
@@ -34,8 +34,8 @@ const KEEP_EXPIRING = `insert into kv (key, value)
       ((status in ('accepted', 'denied', 'withdrawn') and decided_at < ?) or (status in ('cancelled', 'expired') and decided_at < ?))
     on conflict(key) do nothing`;
 
-/** One batch per guild. A continuation visits only guilds this hourly sweep hasn't reached. */
-export async function catchUp(ctx: Ctx, core: AppsCore, afterGuild = ""): Promise<void> {
+/** One batch across this sweep's guilds. A continuation carries only the unused part of the batch. */
+export async function catchUp(ctx: Ctx, core: AppsCore, fromGuild = "", remaining = COPY_BATCH): Promise<void> {
   await ctx.kv.get(catchUpKey); // Make the kv table on installations that haven't used it.
   const guilds = await ctx.sql.query<{ guild: string; cursor: string | null; used: number }>(
     `select guild, progress.value as cursor, coalesce(json_array_length(leftovers.value), 0) as used from (
@@ -44,19 +44,23 @@ export async function catchUp(ctx: Ctx, core: AppsCore, afterGuild = ""): Promis
        union select value ->> '$.guild' from kv where key glob ?
      ) left join kv progress on progress.key = ? || guild
        left join kv leftovers on leftovers.key = ? || guild
-     where guild > ? order by guild limit 51`, catchUpKey, waitingPrefix + "*", catchUpKey, leftPrefix, afterGuild);
-  let lastGuild = afterGuild;
+     where guild >= ? order by guild limit 51`, catchUpKey, waitingPrefix + "*", catchUpKey, leftPrefix, fromGuild);
   for (const [index, { guild, cursor, used }] of guilds.entries()) {
+    if (!remaining) return;
     if (index === 50 || core.callsLeft() < 50 || core.timeLeft() < 3_000) {
-      await core.timers.set({ guild, kind: "catch-up", key: "v32", when: 1_000, data: lastGuild, sooner: true });
+      await core.timers.set({ guild, kind: "catch-up", key: "v32", when: 1_000, data: remaining, sooner: true });
       return;
     }
-    lastGuild = guild;
-    const limit = Math.min(COPY_BATCH, LEFT_LIMIT - used);
-    if (limit <= 0) continue;
+    const room = Math.min(remaining, LEFT_LIMIT - used);
+    if (room <= 0) continue;
+    const resumed = await resumeLeft(ctx, core, guild, room);
+    remaining -= resumed;
+    const limit = room - resumed;
+    if (!limit) continue;
     const rows = await ctx.sql.query<OldCopies>(OLD_COPIES, guild, cursor === "true" ? Number.MAX_SAFE_INTEGER : Number(cursor),
-      waitingPrefix + guild + ":*", limit + 1);
+      waitingPrefix + guild + ":[0-9]*", limit + 1);
     const batch = rows.slice(0, limit);
+    remaining -= batch.length;
     await queueCopies(ctx, core, guild, "card", batch.filter(r => r.message)
       .map(r => ({ number: r.number, channel: r.channel, message: r.message, catchUp: true })));
     await queueCopies(ctx, core, guild, "drop-thread", batch.filter(r => r.thread)

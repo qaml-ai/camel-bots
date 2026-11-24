@@ -423,6 +423,14 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
     }
     return;
   }
+  if (timer.kind === "rating") {
+    const row = await getQuestion(ctx, timer.guild, Number(timer.key));
+    if (row?.rating && row.status !== "removed" && !erasedLine(row)) {
+      const way = staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild));
+      await refreshAnswer(ctx, timer.guild, row, way, core);
+    }
+    return;
+  }
   if (timer.kind === "show") {
     // Retry delivery against the current question. A later edit or a finished turn supersedes its Looking line.
     const target = timer.data as Placeholder | FixedReply | { looking: string } | { key: string; answer: string; ids: number[] } | null;

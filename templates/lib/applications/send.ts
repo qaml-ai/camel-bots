@@ -16,7 +16,7 @@ import { applicantApp, say, tell } from "./thread.ts";
 import { button, checkCard, renderCard, row } from "./views.ts";
 
 /** Post in the position's review channel, else the server's. A busy bulk post resumes from this application. */
-async function tryPostCard(ctx: Ctx, core: AppsCore, app: App, position: Position | undefined, settings: AppsSettings, batch = false): Promise<PostResult> {
+async function tryPostCard(ctx: Ctx, core: AppsCore, app: App, position: Position | undefined, settings: AppsSettings, batch?: { previousUncertain: boolean }): Promise<PostResult> {
   const channel = position?.reviewChannel ?? settings.reviewChannel;
   const card = await renderCard(ctx, app);
   // Core records a full host queue as a channel refusal. Roll back just that post's problem write,
@@ -40,14 +40,16 @@ async function tryPostCard(ctx: Ctx, core: AppsCore, app: App, position: Positio
   if (posted.problem !== "busy" && posted.problem !== "other") return posted;
   if (postWasRefused(posted.text)) {
     if (app.review_channel) await saveApp(ctx, app, { review_channel: "" });
-    await core.timers.set({ guild: app.guild_id, kind: "post-card", key: batch ? `from-${app.number}` : String(app.number), when: 30_000, sooner: true });
+    await core.timers.set({ guild: app.guild_id, kind: "post-card", key: batch ? `from-${app.number}` : String(app.number), when: 30_000, data: batch?.previousUncertain, sooner: true });
     return { ...posted, problem: "busy" };
   }
   if (posted.problem === "busy") {
     // Delivery is uncertain. Older single and bulk retries skip a channel with no confirmed message id.
     await saveApp(ctx, app, { review_channel: channel! });
     await core.timers.cancel({ guild: app.guild_id, kind: "post-card", key: String(app.number) });
-    if (batch) await core.timers.set({ guild: app.guild_id, kind: "post-card", key: `from-${app.number + 1}`, when: 30_000, sooner: true });
+    if (batch && !batch.previousUncertain) {
+      await core.timers.set({ guild: app.guild_id, kind: "post-card", key: `from-${app.number + 1}`, when: 30_000, data: true, sooner: true });
+    }
   }
   return posted;
 }
@@ -57,28 +59,29 @@ export async function postCard(ctx: Ctx, core: AppsCore, app: App, position: Pos
 }
 
 /** Cards for waiting applications that have none (the review channel refused, or none was set): how many were posted. */
-export async function postMissingCards(ctx: Ctx, core: AppsCore, guild: string, from = 0): Promise<number> {
+export async function postMissingCards(ctx: Ctx, core: AppsCore, guild: string, from = 0, previousUncertain = false): Promise<number> {
   const settings = await core.settings(guild);
   const positions = await listPositions(ctx, guild);
   let posted = 0;
   const missing = await cardless(ctx, guild, from);
   for (const app of missing) {
     if (core.timeLeft() < 3_000 || core.callsLeft() < 20) {
-      if (from) await core.timers.set({ guild, kind: "post-card", key: `from-${app.number}`, when: 1_000, sooner: true });
+      if (from) await core.timers.set({ guild, kind: "post-card", key: `from-${app.number}`, when: 1_000, data: previousUncertain, sooner: true });
       return posted;
     }
     if (from && app.review_channel) continue;
-    const result = await tryPostCard(ctx, core, app, positions.find(position => position.id === app.position_id), settings, true);
+    const result = await tryPostCard(ctx, core, app, positions.find(position => position.id === app.position_id), settings, { previousUncertain });
     if (result.ok) posted++;
     else if (result.problem === "busy" || !from) return posted;
+    previousUncertain = false;
   }
-  if (from && missing.length === 100) await core.timers.set({ guild, kind: "post-card", key: `from-${missing[99]!.number + 1}`, when: 1_000, sooner: true });
+  if (from && missing.length === 100) await core.timers.set({ guild, kind: "post-card", key: `from-${missing[99]!.number + 1}`, when: 1_000, data: previousUncertain, sooner: true });
   return posted;
 }
 
 export async function postCardTimer(timer: Timer, ctx: Ctx, core: AppsCore): Promise<void> {
   if (timer.key.startsWith("from-")) {
-    await postMissingCards(ctx, core, timer.guild, Number(timer.key.slice(5)));
+    await postMissingCards(ctx, core, timer.guild, Number(timer.key.slice(5)), timer.data === true);
     return;
   }
   const app = await getApp(ctx, timer.guild, Number(timer.key));

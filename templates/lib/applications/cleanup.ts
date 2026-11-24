@@ -17,6 +17,8 @@ type Card = { channel: string; message: string };
 type Item = (Thread | Card) & { number?: number };
 type CopyJob = Item & { recheck?: boolean; catchUp?: boolean };
 export const waitingPrefix = "applications:cleanup-wait:";
+const refusedPrefix = (guild: string) => waitingPrefix + guild + ":left:";
+const refusedKey = (guild: string, item: Item) => refusedPrefix(guild) + ("thread" in item ? item.thread : item.channel + "/" + item.message);
 export const leftPrefix = "applications:left:";
 const leftKey = (guild: string) => leftPrefix + guild;
 export const LEFT_LIMIT = 200;
@@ -27,38 +29,43 @@ const same = (a: Item, b: Item) => "thread" in a ? "thread" in b && a.thread ===
 const gone = (error: unknown) => /\bunknown (channel|message)\b|\b(10003|10008)\b|\b(channel|message) (doesn't exist|not found)\b/i.test(errorText(error));
 
 async function showLeft(ctx: Ctx, core: AppsCore, guild: string, items: Item[]): Promise<void> {
-  if (!items.length) return raise(ctx, core, guild, ANSWERS_LEFT, null);
-  const numbers = [...new Set(items.flatMap(item => item.number === undefined ? [] : [item.number]))].sort((a, b) => a - b);
-  const unnumbered = items.some(item => item.number === undefined);
-  await raise(ctx, core, guild, ANSWERS_LEFT, COPY.answersLeft(numbers, unnumbered), PAGE.problem.answersLeft(numbers, unnumbered));
+  // A card and thread for the same application count once, even across the list and its overflow.
+  const rows = await ctx.sql.query<{ n: number | null; total: number; older: number }>(
+    `select n, count(n) over () as total, max(n is null) over () as older from (
+       select value ->> '$.number' as n from json_each(?)
+       union select value ->> '$.number' from kv where key glob ?
+     ) order by n nulls last limit 3`, JSON.stringify(items), refusedPrefix(guild) + "*");
+  if (!rows.length) return raise(ctx, core, guild, ANSWERS_LEFT, null);
+  const numbers = rows.flatMap(row => row.n === null ? [] : [row.n]);
+  const { total, older } = rows[0]!;
+  await raise(ctx, core, guild, ANSWERS_LEFT, COPY.answersLeft(numbers, !!older, total), PAGE.problem.answersLeft(numbers, !!older, total));
 }
 
 async function stillLeft(ctx: Ctx, core: AppsCore, guild: string, item: Item, catchUp: boolean): Promise<void> {
   const items = await leftIn(ctx, guild);
-  if (items.some(other => same(item, other))) return;
+  if (items.some(other => same(item, other)) || await ctx.kv.get(refusedKey(guild, item))) return;
   if (item.number === undefined) {
     const [app] = "thread" in item
       ? await ctx.sql.query<{ number: number }>("select number from applications_apps where guild_id = ? and thread_id = ?", guild, item.thread)
       : await ctx.sql.query<{ number: number }>("select number from applications_apps where guild_id = ? and review_channel = ? and review_message_id = ?", guild, item.channel, item.message);
     if (app) item = { ...item, number: app.number };
   }
-  // More copies can be refused after the sweep has checked the list. Return this address to the
-  // hourly catch-up. A card and a thread for the same application can reach their last try separately.
-  if (catchUp && items.length >= LEFT_LIMIT) {
-    await ctx.sql.exec(`insert into kv (key, value) values (?, ?)
-      on conflict(key) do update set value = json_patch(kv.value, excluded.value)`,
-      waitingPrefix + guild + ":" + item.number, JSON.stringify({ guild, ...item }));
-    return;
+  if (items.length >= LEFT_LIMIT) {
+    // An ordinary refusal takes the oldest slot. A late catch-up refusal waits for its own slot.
+    const waiting = catchUp ? item : items.shift()!;
+    await ctx.kv.set(refusedKey(guild, waiting), { guild, ...waiting });
+    if (catchUp) return showLeft(ctx, core, guild, items);
   }
-  const kept = [...items, item].slice(-LEFT_LIMIT);
-  await ctx.kv.set(leftKey(guild), kept);
-  await showLeft(ctx, core, guild, kept);
+  items.push(item);
+  await ctx.kv.set(leftKey(guild), items);
+  await showLeft(ctx, core, guild, items);
 }
 
 async function cleaned(ctx: Ctx, core: AppsCore, guild: string, item: Item): Promise<void> {
   const items = await leftIn(ctx, guild);
   const kept = items.filter(other => !same(item, other));
-  if (kept.length === items.length) return;
+  const waiting = await ctx.sql.exec("delete from kv where key = ?", refusedKey(guild, item));
+  if (kept.length === items.length && !waiting.changes) return;
   if (kept.length) await ctx.kv.set(leftKey(guild), kept);
   else await ctx.kv.delete(leftKey(guild));
   await showLeft(ctx, core, guild, kept);
@@ -81,10 +88,26 @@ export async function queueCopies(
   await core.queue.add(guild, kind, missing.map(row => JSON.parse(row.value)), kind === "card" ? "send" : "delete");
 }
 
-export async function recheckLeft(ctx: Ctx, core: AppsCore, guild: string): Promise<string> {
-  const items = await leftIn(ctx, guild);
+async function queueRecheck(ctx: Ctx, core: AppsCore, guild: string, items: Item[]): Promise<void> {
   await queueCopies(ctx, core, guild, "drop-thread", items.filter(item => "thread" in item).map(item => ({ ...item, recheck: true })));
   await queueCopies(ctx, core, guild, "drop-card", items.filter(item => "message" in item).map(item => ({ ...item, recheck: true })));
+}
+
+/** Put refused copies back on the list before retrying. They stay on the line while their jobs run. */
+export async function resumeLeft(ctx: Ctx, core: AppsCore, guild: string, limit: number): Promise<number> {
+  const rows = await ctx.sql.query<{ key: string; item: string }>(
+    "select key, json_remove(value, '$.guild') as item from kv where key glob ? order by key limit ?", refusedPrefix(guild) + "*", limit);
+  if (!rows.length) return 0;
+  const items = rows.map(row => JSON.parse(row.item) as Item);
+  await ctx.kv.set(leftKey(guild), [...await leftIn(ctx, guild), ...items]);
+  await queueRecheck(ctx, core, guild, items);
+  await ctx.sql.exec("delete from kv where key in (select value from json_each(?))", JSON.stringify(rows.map(row => row.key)));
+  return rows.length;
+}
+
+export async function recheckLeft(ctx: Ctx, core: AppsCore, guild: string): Promise<string> {
+  const items = await leftIn(ctx, guild);
+  await queueRecheck(ctx, core, guild, items);
   // Core clears the line before calling recheck. Keep it visible until the jobs actually finish.
   await showLeft(ctx, core, guild, items);
   return COPY.recheckingLeft;

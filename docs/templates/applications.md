@@ -420,7 +420,8 @@ brand, interview warn, accepted good, denied bad, withdrawn muted.
 A rate limit or camel's backlog gets another try in 30 seconds while the application still waits for its card.
 Post them again resumes the remaining cards after the same kind of refusal. After a timeout, connection error
 or Discord server error, the message may already be in the channel. Staff can check there and use Post the review
-cards if it is missing. A bulk run continues with the next application. When a card edit meets a busy Discord, one queued
+cards if it is missing. A bulk run tries the next card after one uncertain post. After two in a row, the rest wait
+for staff to press again. When a card edit meets a busy Discord, one queued
 update reads the latest application and puts its decision on the card.
 
 1. Section, thumbnail the applicant's avatar:
@@ -728,16 +729,18 @@ and records, `(guild_id, status)` for the queue; `applications_answers (guild_id
   number. /settings and the page's Needs fixing list the affected numbers. Let the bot see those channels and give
   it Manage Threads where the threads were opened. Recheck in /settings retries the listed items, even after the
   records have been deleted. Pressing it again adds only items that still need a job. Staff can delete the copies by hand and press Recheck too. Each item leaves the list
-  once cleaned up or already gone. The list holds 200 items per server. For ordinary cleanup, a new refusal
-  can displace the oldest item.
+  once cleaned up or already gone. Recheck holds 200 items per server. When full, a new ordinary refusal moves the
+  oldest item to the catch-up's waiting store. The line counts each affected application once across Recheck and
+  the waiting store. It shows up to three application numbers, how many more there are, and whether any older copies
+  lack a number. Old applications the catch-up has yet to try enter the count only if Discord refuses cleanup.
 - Once per server after the update, the bot retries every old card cut-down and thread delete that version 31
   may have lost and for which it still has a Discord ID. Most already succeeded in Discord. If the bot can
   no longer reach a card, the leftovers line names its application even if the card was already cut down.
-  Each hourly sweep queues up to 200 applications per server. With an empty leftovers list, 1,000 applications
-  take five hourly sweeps to queue. With both copies, that means 1,000 edits and 1,000 thread deletes. The shared
+  Each hourly sweep queues up to 200 applications across all the servers it visits. With empty leftovers lists,
+  1,000 applications in one bot database take five hourly sweeps to queue. With both copies, that means 1,000 edits and 1,000 thread deletes. The shared
   queue runs up to 30 edits and 50 deletes a minute. A refused edit can add a card delete.
-  A full leftovers list pauses the catch-up until a later sweep finds room. Recheck clears space as copies
-  are cleaned up. Records still expire on schedule. Only the application number and Discord IDs wait for
+  A full leftovers list pauses the catch-up for that server. Recheck clears space as copies are cleaned up.
+  A later sweep puts waiting refusals back on Recheck and retries them. Records still expire on schedule. Only the application number and Discord IDs wait for
   the next batch. For a record already gone at the update, the bot needs IDs left on a job or the Recheck list.
 - Nothing about members who never applied is kept. Reviewers' ids are kept in decisions for the cards and records.
 

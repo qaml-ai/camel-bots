@@ -812,6 +812,41 @@ for (const storage of ["server", "bot"] as const) {
     assert.deepEqual(edits(shown).map(e => [e.messageId, text(e)]), [[row.answer_id, COPY.looking]]);
   });
 
+  for (const verdict of ["thanks", "unhappy"] as const) {
+    test(`a ${verdict} correction keeps its check and rating while Discord is busy (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP] });
+      await note(rig, "Bookings", "Contact the host.");
+      const source = await answeredQuestion(rig, "Who can change my booking?");
+      ok(await rig.message("Where can I find the host?", { user: bo, mentionsBot: true }));
+      const row = lastQuestion(rig);
+      const thanks = verdict === "thanks";
+      ok(await correctedToBot(rig, row, thanks ? "Thanks, that worked!" : "That didn't help."));
+      const checks = decide(rig, { [verdict]: 1 });
+      const counted = () => rig.query<{ checks: number }>("select checks from helpdesk_people where user_id = ?", bo.id)[0]!.checks;
+      const before = counted();
+      rig.refusals.set(`edit:${source.answer_id}`, "Discord failed: 503 Service Unavailable");
+      if (thanks) rig.refusals.set("react", "You are being rate limited.");
+      const checked = await nextTimer(rig, "reask");
+      assert.equal(counted(), before + 1);
+      assert.equal(questions(rig).find(q => q.id === source.id)!.rating, thanks ? 1 : -1);
+      assert.equal(notes(rig)[0]![thanks ? "helpful" : "unhelpful"], 1);
+      assert.deepEqual(rig.query("select kind from core_timers where kind = 'reask'"), []);
+      if (thanks) {
+        assert.ok(checked.calls.some(c => c.method === "react"));
+        assert.ok(checked.actions.some(a => a.type === "delete" && a.messageId === row.answer_id));
+      } else assert.deepEqual(edits(checked).map(e => [e.messageId, text(e)]), [[row.answer_id, COPY.sorryNoStaff]]);
+
+      assert.deepEqual((await nextTimer(rig, "rating")).actions, []);
+      rig.refusals.clear();
+      const shown = await nextTimer(rig, "rating");
+      assert.deepEqual(shown.actions.map(a => a.type === "edit" && a.messageId), [source.answer_id]);
+      assert.match(text(edits(shown)[0]), thanks ? /This helped Bo/ : /This didn't help Bo/);
+      assert.equal(checks.length, 1);
+      assert.equal(counted(), before + 1);
+    });
+  }
+
   test(`a busy correction delivers its greeting or quoted note without repeating the verdict (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
     const rig = await start({ storage }); t.after(() => rig.close());
     await note(rig, "Gate", "Meet at the north gate.");
@@ -835,6 +870,31 @@ for (const storage of ["server", "bot"] as const) {
       assert.match(text(reply), quote ? /Meet at the north gate/ : /Hi Bo!/);
       assert.equal(checks.length, 1);
       assert.equal(notes(rig)[0]!.uses, Number(quote));
+    }
+  });
+
+  test(`a second edit replaces a deferred corrected reply with the changed-message notice (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    await note(rig, "Gate", "Meet at the north gate.");
+    for (const quote of [true, false]) {
+      settings(rig, { helpChannels: [HELP] });
+      decide(rig, CHECKED);
+      ok(await rig.message("Which gat?", { user: bo, mentionsBot: true }));
+      const row = lastQuestion(rig);
+      ok(await correctedToBot(rig, row, quote ? "Which gate?" : "Hello!"));
+      settings(rig, { helpChannels: [HELP], dailyAnswers: 0 });
+      const checks = decide(rig, quote ? CHECKED : { asks: 0 });
+      rig.refusals.set("edit", "You are being rate limited.");
+      await nextTimer(rig, "reask");
+      assert.equal(lastQuestion(rig).status, quote ? "quoted" : "removed");
+      assert.deepEqual(rig.query("select key from core_timers where kind = 'show'"), [{ key: String(row.id) }]);
+      if (!quote) rig.refusals.clear();
+      const edited = await corrected(rig, row, `<@${helpBot.id}> Which gate is it?`); ok(edited);
+      rig.refusals.clear();
+      const retried = await nextTimer(rig, "show");
+      assert.deepEqual([...edits(edited), ...edits(retried)].map(e => [e.messageId, text(e)]), [[row.answer_id, COPY.changedWhileAnswering]]);
+      assert.deepEqual([lastQuestion(rig).text, lastQuestion(rig).status, checks.length], ["", "unknown", 1]);
+      assert.deepEqual(rig.query("select kind from core_timers where kind in ('show', 'reask')"), []);
     }
   });
 

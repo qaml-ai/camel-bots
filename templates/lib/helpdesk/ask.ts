@@ -381,8 +381,12 @@ async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, t
 
 /** A follow-up that says thanks (✅, rated helped) or that the answer didn't help (rated, and the staff offered). */
 async function followUp(ctx: Ctx, core: HelpdeskCore, q: Asking, earlier: Question, way: Way, value: 1 | -1): Promise<void> {
-  await refreshAnswer(ctx, q.guild, await rate(ctx, q.guild, earlier, value), way);
-  if (value === 1 && !q.private) return void (await ctx.discord.react("✅", q.sourceId, q.channel).catch(unlessBusy("no ✅")));
+  await refreshAnswer(ctx, q.guild, await rate(ctx, q.guild, earlier, value), way, q.edit ? core : undefined);
+  if (value === 1 && !q.private) {
+    await ctx.discord.react("✅", q.sourceId, q.channel).catch(q.edit
+      ? error => console.warn(`[helpdesk] no ✅: ${errorText(error)}`) : unlessBusy("no ✅"));
+    return;
+  }
   if (value === 1) return void (await say(ctx, core, q, COPY.thanks));
   if (!(await goAhead(core, q))) return;
   const row = earlier.handed_at ? null : staffRow(earlier.id, way);
