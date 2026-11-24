@@ -926,6 +926,7 @@ const mainWorker :Workerd.Worker = (
       "UPDATE [_camel_page_calls] SET state = 'hacked'",
       "DELETE FROM `_camel_migrations`",
       "REPLACE INTO _camel_deliveries (id, at) VALUES ('x', 1)",
+      "CREATE TABLE _camel_meta (k TEXT PRIMARY KEY, v TEXT)",
       "DROP TABLE _camel_deliveries",
       "ALTER TABLE _camel_migrations ADD COLUMN evil TEXT",
       "ALTER TABLE user_notes RENAME TO _camel_deliveries",

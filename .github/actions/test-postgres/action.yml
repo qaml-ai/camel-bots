@@ -3,7 +3,7 @@ description: Start an isolated disposable database with test-only durability set
 inputs:
   image:
     description: Postgres image available to this runner.
-    default: postgres:16-alpine
+    default: mirror.gcr.io/library/postgres:16-alpine
 outputs:
   container:
     description: Container to remove after the tests.

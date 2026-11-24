@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, posix } from "node:path";
 import ts from "typescript";
 import { TEMPLATE } from "../src/api/bots.ts";
-import { BUNDLE_LIMITS, Builds, BundleError, codeOf } from "../src/runtime/build.ts";
+import { BUILD_LIMITS, BUNDLE_LIMITS, Builds, BundleError, codeOf } from "../src/runtime/build.ts";
 import { bundleBot } from "../src/runtime/bundle.ts";
 import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
 import { checkTypes, libPath } from "../src/runtime/typecheck.ts";
@@ -223,5 +223,75 @@ test("the typecheck's host reads from disk only paths that normalize to inside t
   assert.equal(libPath(`${LIB_DIR}/./x/../lib.es5.d.ts`), `${LIB_DIR}/lib.es5.d.ts`);
   for (const outside of [`${LIB_DIR}/../../package.json`, `${LIB_DIR}/../package.json`, `${LIB_DIR}`, `${LIB_DIR}-x/a.d.ts`, `${LIB_DIR}x.d.ts`, "/etc/passwd", "/bot/../../etc/passwd", `/bot/..${LIB_DIR}/../package.json`]) {
     assert.equal(libPath(outside), undefined, outside);
+  }
+});
+
+test("incremental typecheck tracks cross-file edits, missing modules, and switching between bots accurately", async () => {
+  const builds = new Builds({ workers: 1 });
+  try {
+    // 1. Clean multi-file bot A.
+    const botA = {
+      "lib/math.ts": "export function add(a: number, b: number): number { return a + b; }\n",
+      "bot.ts": `import { add } from "./lib/math.ts";\nexport const sum: number = add(1, 2);\nexport default {};\n`,
+    };
+    assert.deepEqual(await builds.typecheck(botA), []);
+
+    // 2. Edit imported file lib/math.ts to return string while bot.ts is unchanged: must flag bot.ts line 2.
+    const botABroken = {
+      ...botA,
+      "lib/math.ts": "export function add(a: number, b: number): string { return `${a}${b}`; }\n",
+    };
+    const broken = await builds.typecheck(botABroken);
+    assert.equal(broken.length, 1);
+    assert.equal(broken[0].file, "bot.ts");
+    assert.equal(broken[0].line, 2);
+
+    // 3. Switch to an unrelated bot B with a missing import, then add the module while bot.ts stays unchanged.
+    const botBMissing = {
+      "bot.ts": `import { label } from "./meta.ts";\nexport const title: string = label;\nexport default {};\n`,
+    };
+    const missing = await builds.typecheck(botBMissing);
+    assert.equal(missing.length, 1);
+    assert.equal(missing[0].file, "bot.ts");
+    assert.match(missing[0].message, /Cannot find module/);
+
+    const botBFixed = {
+      ...botBMissing,
+      "meta.ts": `export const label = "hello";\n`,
+    };
+    assert.deepEqual(await builds.typecheck(botBFixed), []);
+
+    // 4. Switch back to bot A (fixed): must still typecheck cleanly with zero stale diagnostics.
+    assert.deepEqual(await builds.typecheck(botA), []);
+  } finally {
+    await builds.close();
+  }
+});
+
+test("Builds.typecheck caches completed results by content hash and deduplicates in-flight calls (without caching errors)", async () => {
+  const builds = new Builds({ workers: 1, wallMs: 1_500, memoryMb: 512 });
+  try {
+    assert.deepEqual(BUILD_LIMITS, { wallMs: 30_000, memoryMb: 512 });
+    const sources = {
+      "bot.ts": `export const bad: number = "oops";\nexport default {};\n`,
+    };
+    // Concurrent identical requests deduplicate in-flight and return identical results.
+    const [first, second] = await Promise.all([builds.typecheck(sources), builds.typecheck(sources)]);
+    assert.equal(first.length, 1);
+    assert.deepEqual(second, first);
+
+    // Close idle worker: a cached repeat must still resolve in ~0 ms without spawning or invoking a worker!
+    await builds.close();
+    const t0 = performance.now();
+    const cached = await builds.typecheck(sources);
+    const repeatMs = performance.now() - t0;
+    assert.deepEqual(cached, first);
+    assert.ok(repeatMs < 20, `expected cache hit in <20 ms, took ${repeatMs.toFixed(1)} ms`);
+
+    // Errors (timeout / BundleError) must NOT be cached: a subsequent bomb call must still fail via worker.
+    await assert.rejects(builds.typecheck({ "bot.ts": BOMB }), /The check took too long/);
+    await assert.rejects(builds.typecheck({ "bot.ts": BOMB }), /The check took too long/);
+  } finally {
+    await builds.close();
   }
 });
