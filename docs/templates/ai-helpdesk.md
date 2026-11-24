@@ -230,11 +230,11 @@ staff can help you." and has **Ask the staff**. With neither, it ends "Please as
 - A person's daily limit (once a day per person, then silent): "You've asked a lot of questions today. Ask again
   tomorrow." With a way to reach the staff, also "Or press the button for the staff." [Ask the staff]
 
-**Following up.** Each new question gets a fresh conversation. A reply to a help desk answer, its “Sorry…”
-follow-up or another bot reply linked to a question can use that question at any age. It must be public, still
-have its words and belong to the same person in the same server and channel or thread. If the linked question
-fails those checks, the bot uses no earlier wording. For other messages, including replies to a member or staff
-message, the bot uses the person's latest intact question in that channel in the past 30 minutes. Public
+**Following up.** Each new question gets a fresh conversation. A reply to a stored question's recorded answer
+can use that question at any age. It must be public, still have its words and belong to the same person in the
+same server and channel or thread. If the question fails those checks, or the reply is to its changed-message
+notice, the bot uses no earlier wording. New messages and other replies use the person's latest intact question
+in that channel in the past 30 minutes. This includes replies to a member, a separate staff post or an unrecorded “Sorry…”. Public
 questions use public context. Private `/faq ask` questions can use earlier private asks in that channel. A
 reply thanking the bot or rating an answer acts on the answer it replies to, even after 30 minutes.
 
@@ -243,6 +243,8 @@ again when it gets a turn. If the source is edited or deleted before delivery, t
 tries the intact follow-up once more in a fresh conversation, using its own words and the same placeholder.
 If the person corrects a public question while it is queued, being written or waiting for Discord to show it,
 the bot checks the current help channels, mention settings and quiet-channel rules before running the notes check.
+For a thread it reads the parent from the pending question's turn state. Older questions with no recorded parent
+use the thread's own channel id and the current mention settings.
 A correction the bot would pass over gets the changed-message notice. If the check keeps no question, the words
 are cleared and the placeholder shows the verdict’s reply or is deleted when there is none. A corrected turn shows
 “Looking through the notes…” when it runs and the queue line while it waits. If the placeholder is gone,
@@ -496,7 +498,7 @@ create table if not exists helpdesk_questions (
   best integer not null default 0, best_conf real not null default 0,   -- the before-check's best note, for the fallback
   answer_id text not null default '', answer text not null default '', prompt text not null default '',
   changed_reply text not null default '',                  -- changed-message notice to remove on deletion
-  edits integer not null default 0, prior_replies integer not null default 0, reply_to text, parent_id text not null default '',
+  edits integer not null default 0, prior_replies integer not null default 0, reply_to text,
   rating integer not null default 0,                      -- 1 helped, -1 didn't
   cards text not null default '[]', card_state text not null default '{}', -- posted messages, their channels and done look
   card_lines text not null default '[]', card_done integer not null default 0,
@@ -507,11 +509,6 @@ create table if not exists helpdesk_questions (
   primary key (guild_id, id))
 -- indexes: (guild_id, message_id), (guild_id, answer_id), (guild_id, user_id, asked_at),
 -- (guild_id, status, asked_at), (status, asked_at) for the waiting line across servers
-
-create table if not exists helpdesk_replies (
-  guild_id text not null, message_id text not null, question integer not null,
-  primary key (guild_id, message_id),
-  foreign key (guild_id, question) references helpdesk_questions(guild_id, id) on delete cascade)
 
 create table if not exists helpdesk_pings (
   guild_id text not null, user_id text not null, primary key (guild_id, user_id))

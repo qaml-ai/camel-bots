@@ -56,7 +56,7 @@ export function turnText(input: TurnInput): { text: string; ids: number[] } {
   return { text: [...head, ...(blocks.length ? blocks : ["(none)"]), ...tail].join("\n"), ids };
 }
 
-export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number; earlierEdits?: number; recentReply?: true }
+export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number; earlierEdits?: number; recentReply?: true; parent?: string }
 
 /** The daily limit field, with camel's words as a fallback on older platforms. */
 export const isBudget = (error: unknown) => isDayBudget(error, /^(?=[\s\S]*(?:budget|allowance))(?=[\s\S]*(?:today|daily|used|spent|run out|midnight))/i);
@@ -74,7 +74,9 @@ export async function pauseAi(ctx: Ctx): Promise<void> {
  */
 export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id" | "user_id" | "user_name" | "status">, prompt: Prompt, privateAsk = false): Promise<"sent" | "waiting" | "full" | "keysFull" | "budget" | "failed"> {
   const { key, images, earlierId } = prompt;
-  const saved = JSON.stringify({ key, earlierId, earlierEdits: prompt.earlierEdits, recentReply: prompt.recentReply, ...(images.length ? { images } : {}) });
+  const saved = JSON.stringify({
+    key, earlierId, earlierEdits: prompt.earlierEdits, recentReply: prompt.recentReply, parent: prompt.parent, ...(images.length ? { images } : {}),
+  });
   const late = { guild, kind: "late", key: turnTimerKey(row.id, key) };
   const forget = { guild, kind: "forget", key };
   await core.timers.set({ ...late, when: LIMITS.lateMs, data: key });
@@ -272,7 +274,7 @@ function retryKey(guild: string, message: string, key: string): string {
 
 /** Check even after the context window expires. An intact public follow-up gets one fresh turn on its own words. */
 async function dropIfContextErased(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, key: string): Promise<boolean> {
-  const { earlierId, earlierEdits = 0, images } = turnState(row.prompt);
+  const { earlierId, earlierEdits = 0, images, parent } = turnState(row.prompt);
   if (earlierId === 0) return false;
   const source = earlierId ? await getQuestion(ctx, guild, earlierId) : null;
   if (source?.text && !erasedLine(source) && source.edits === earlierEdits) return false;
@@ -282,7 +284,7 @@ async function dropIfContextErased(ctx: Ctx, core: HelpdeskCore, guild: string, 
   if (row.message_id && row.text && (row.answer_id || row.edits) && !askedPrivately(row)) {
     const [line] = await ctx.sql.query<{ n: number }>("select count(*) as n from helpdesk_questions where status = 'waiting'");
     if (line!.n < LIMITS.waiting) {
-      const prompt = JSON.stringify({ key: retryKey(guild, row.message_id, key), earlierId: 0, images });
+      const prompt = JSON.stringify({ key: retryKey(guild, row.message_id, key), earlierId: 0, images, parent });
       await updateQuestion(ctx, guild, row.id, { status: "waiting", prompt, answer: "" });
       await core.timers.set({ guild: "", kind: "drain", key: "line", when: 0, sooner: true });
       return true;
@@ -358,7 +360,7 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
     // A rolled-back drain may already have sent the earlier wording under this key.
     await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
     key = retryKey(guild, next.message_id, key);
-    await updateQuestion(ctx, guild, next.id, { prompt: JSON.stringify({ key, earlierId: 0, images: queued.images }) });
+    await updateQuestion(ctx, guild, next.id, { prompt: JSON.stringify({ key, earlierId: 0, images: queued.images, parent: queued.parent }) });
   }
   const notes = await notesById(ctx, guild, idList(next.notes));
   const { text, ids } = turnText({
@@ -367,7 +369,10 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
     earlier, private: false,
   });
   if (next.notes !== JSON.stringify(ids)) await updateQuestion(ctx, guild, next.id, { notes: JSON.stringify(ids) });
-  const sent = await sendTurn(ctx, core, guild, next, { key, text, images: queued.images ?? [], earlierId: earlier ? queued.earlierId! : 0, earlierEdits: earlier ? source!.edits : undefined, recentReply: queued.recentReply });
+  const sent = await sendTurn(ctx, core, guild, next, {
+    key, text, images: queued.images ?? [], parent: queued.parent, earlierId: earlier ? queued.earlierId! : 0,
+    earlierEdits: earlier ? source!.edits : undefined, recentReply: queued.recentReply,
+  });
   if (sent === "sent" && next.edits) {
     // The send has already gone out. A busy placeholder edit must not replay it.
     await showReply(ctx, guild, next, { content: COPY.looking }).catch(async error => {

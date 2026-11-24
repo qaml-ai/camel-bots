@@ -4,7 +4,7 @@ import type { Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, fillTemplate, fitText, idParts, isBusy, privately, userMention } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, STARTER_NOTES } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { askedPrivately, closeSameWording, getNote, readState, refreshCounts, rememberReply, unlessBusy, type Question, type State } from "./store.ts";
+import { askedPrivately, closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
 import { indexNote } from "./words.ts";
 import { named, notesCard, noteView } from "./views.ts";
 import { armWeekly, refuse, type Actor, type Result } from "./staff.ts";
@@ -193,14 +193,10 @@ export async function teachQuestion(
   let told = false;
   if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && !secret && row.channel_id && row.user_id) {
     const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${answer}`;
-    const post = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).catch(error => {
+    told = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
       unlessBusy(`couldn't tell ${row.user_id}`)(error);
-      return null;
+      return false;
     });
-    if (post) {
-      await rememberReply(ctx, guild, row.id, post.id);
-      told = true;
-    }
   }
   return { ok: true, text: saved ? fillTemplate(COPY.noteSaved, { title }) : "", saved, told, title, same };
 }

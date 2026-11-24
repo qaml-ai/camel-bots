@@ -6,7 +6,7 @@ import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEditedEvent,
 import { STOP, channelMention, isDayBudget, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, type Stop, type Timer } from "../core/index.ts";
 import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { addQuestion, agentKey, aiPending, askedPrivately, askerToday, beginReask, bumpDay, bumpNotes, cancelTurnTimers, countCheck, discordBusy, erasedLine, forgetQuestion, getNote, markTold, nextQuestionId, questionBy, questionChecks, rememberReply, replyContext, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
+import { addQuestion, agentKey, aiPending, askedPrivately, askerToday, beginReask, bumpDay, bumpNotes, cancelTurnTimers, countCheck, discordBusy, erasedLine, forgetQuestion, getNote, markTold, nextQuestionId, questionBy, questionChecks, replyContext, turnState, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
 import { normalize, search, strongMatch } from "./words.ts";
 import { notesForCheck, runCheck, type Verdict } from "./check.ts";
 import { aiPaused, eraseReply, fallback, isBudget, pauseAi, quoteText, replacePlaceholder, sendTurn, turnText } from "./agent.ts";
@@ -42,7 +42,7 @@ export function asked(content: string, namedFirst: boolean): string {
   return namedFirst && text === content.trim() ? text.replace(/^[^\s,:]{1,24}[,:]\s+/, "") : text;
 }
 
-// The gateway supplies a thread's parent on messages only. Keep it on the row for the edit timer.
+// The gateway supplies a thread's parent on messages only. A pending turn keeps it for the edit timer.
 function inHelpChannel(settings: HelpdeskSettings, channel: string, addressed: boolean, parent?: string): boolean {
   return !ADDRESSED_ONLY && (settings.helpChannels.includes(channel) || Boolean(addressed && parent && settings.helpChannels.includes(parent)));
 }
@@ -109,11 +109,12 @@ export async function reaskTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
   const data = timer.data as unknown as Correction;
   // A timer can roll back after a send. A replay gets a fresh key even for the same Discord edit.
   const [row] = await ctx.sql.query<Question & { nonce: string }>(
-    "select *, hex(randomblob(8)) as nonce from helpdesk_questions where guild_id = ? and id = ? and prompt = 'reask' and edits = ?",
+    "select *, hex(randomblob(8)) as nonce from helpdesk_questions where guild_id = ? and id = ? and edits = ?",
     timer.guild, Number(timer.key), data.edits);
-  if (!row) return; // A deletion, a later edit or a completed attempt owns this row now.
+  const pending = row && turnState(row.prompt);
+  if (!row || !pending?.reask) return; // A deletion, a later edit or a completed attempt owns this row now.
   if (row.status !== "answering") return eraseQuestion(ctx, core, timer.guild, { ...row, status: "answering" }, false);
-  const run = () => askCorrection(timer, ctx, core, row, data);
+  const run = () => askCorrection(timer, ctx, core, row, data, pending.parent);
   // Core drops a timer after five failures. Roll back the last try's partial writes before using K2.
   if (timer.tries < 4) return run();
   try {
@@ -124,10 +125,10 @@ export async function reaskTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
   }
 }
 
-async function askCorrection(timer: Timer, ctx: Ctx, core: HelpdeskCore, row: Question & { nonce: string }, data: Correction): Promise<void> {
+async function askCorrection(timer: Timer, ctx: Ctx, core: HelpdeskCore, row: Question & { nonce: string }, data: Correction, parent?: string): Promise<void> {
   const settings = await core.settings(timer.guild);
   const addressed = !row.quiet;
-  const inHelp = inHelpChannel(settings, row.channel_id, addressed, row.parent_id);
+  const inHelp = inHelpChannel(settings, row.channel_id, addressed, parent);
   if (!(await acceptsMessage(core, timer.guild, settings, inHelp, addressed, row.text))) return eraseQuestion(ctx, core, timer.guild, row, false);
   if (row.quiet && !data.waited) {
     // Allow the original question's cooldown to expire once. A newer cooldown belongs to another ask.
@@ -143,7 +144,7 @@ async function askCorrection(timer: Timer, ctx: Ctx, core: HelpdeskCore, row: Qu
   const edit = { row, key: `hd-edit-${row.message_id}-${row.asked_at.toString(36)}-${row.nonce}`, shown: "", recordedStatus: "" };
   await ask(ctx, core, settings, {
     guild: timer.guild, channel: row.channel_id, user: { id: row.user_id, name: row.user_name }, text: row.text, sourceId: row.message_id,
-    addressed, inHelp, private: false, replyTo: row.reply_to || null, images: data.images, edit,
+    addressed, inHelp, parent, private: false, replyTo: row.reply_to || null, images: data.images, edit,
   });
   if (edit.recordedStatus === "answering" && !edit.shown) return eraseQuestion(ctx, core, timer.guild, row, false);
   if (!edit.recordedStatus) {
@@ -187,13 +188,13 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     return false;
   }
   // An addressed pre-update message may have been a reply without a saved target. A quiet ask never was a reply.
-  const ratingTarget = q.edit?.row.reply_to === null && !quiet ? null : today.earlier;
+  const recent = q.edit?.row.reply_to === null && !quiet ? null : today.earlier;
   // Someone else is helping them: wait until they address the bot.
-  if (quiet && ratingTarget && ratingTarget.people_at > now - LIMITS.stepBackMs) return false;
+  if (quiet && recent && recent.people_at > now - LIMITS.stepBackMs) return false;
   // No check when the AI is paused (the checks are what costs).
   if (aiPaused(state)) return withoutAi(ctx, core, q, way);
-  const { source, recentReply } = await replyContext(ctx, q, ratingTarget);
-  const earlier = source?.text && !erasedLine(source) ? source : null;
+  const { source: ratingTarget, recentReply } = await replyContext(ctx, q, recent);
+  const earlier = ratingTarget?.text && !erasedLine(ratingTarget) ? ratingTarget : null;
   const notes = await notesForCheck(ctx, q.guild, state, earlier ? `${earlier.text}\n${q.text}` : q.text);
   let verdict: Verdict;
   try {
@@ -290,7 +291,7 @@ async function record(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, reply: 
       ...(q.edit.row.reply_to !== null ? { reply_to: q.replyTo ?? "" } : {}),
     });
   } else await addQuestion(ctx, q.guild, id, {
-    user: q.user, channel: q.channel, parent: q.parent, message: q.private ? "" : q.sourceId, replyTo: q.replyTo, text: q.text, norm: normalize(q.text), status: reply.status,
+    user: q.user, channel: q.channel, message: q.private ? "" : q.sourceId, replyTo: q.replyTo, text: q.text, norm: normalize(q.text), status: reply.status,
     mode: q.private && mode ? "private" : mode, quiet: q.inHelp && !q.addressed, notes: reply.notes, answer: reply.text,
     best: reply.best, bestConf: reply.bestConf, answerId,
   });
@@ -319,8 +320,7 @@ async function followUp(ctx: Ctx, core: HelpdeskCore, q: Asking, earlier: Questi
   if (value === 1) return void (await say(ctx, core, q, COPY.thanks));
   if (!(await goAhead(core, q))) return;
   const row = earlier.handed_at ? null : staffRow(earlier.id, way);
-  const reply = await say(ctx, core, q, { content: hasWay(way) ? COPY.sorry : COPY.sorryNoStaff, ...(row ? { components: [row] } : {}) });
-  if (reply && !q.private) await rememberReply(ctx, q.guild, earlier.id, reply);
+  await say(ctx, core, q, { content: hasWay(way) ? COPY.sorry : COPY.sorryNoStaff, ...(row ? { components: [row] } : {}) });
 }
 
 /** A note as the staff wrote it (the daily cap, the AI off), with the answer's buttons. */
@@ -353,7 +353,9 @@ async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Pr
   if (!q.private && !answerId) return updateQuestion(ctx, q.guild, id, { status: "unknown", mode: "" });
   const row = { id, user_id: q.user.id, user_name: q.user.name, status: "answering" };
   const key = q.edit?.key ?? agentKey(q.guild, q.sourceId, q.private ? "interaction" : "message");
-  const sent = await sendTurn(ctx, core, q.guild, row, { key, text, images: q.images, earlierId: earlier?.id ?? 0, earlierEdits: earlier?.edits, recentReply: found.recentReply }, q.private);
+  const sent = await sendTurn(ctx, core, q.guild, row, {
+    key, text, images: q.images, parent: q.parent, earlierId: earlier?.id ?? 0, earlierEdits: earlier?.edits, recentReply: found.recentReply,
+  }, q.private);
   if (sent === "sent") return;
   if (q.private) {
     if (sent === "keysFull") {

@@ -10,7 +10,7 @@ import {
 import { COPY, LIMITS, PAGE, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
 import {
-  STAFF_POSTED, aiPending, answerHandled, askedPrivately, closeSameWording, discordBusy, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, helpRequest, questionMessage, readState, rememberReply, setQuestionCheck,
+  STAFF_POSTED, aiPending, answerHandled, askedPrivately, closeSameWording, discordBusy, dropFinishedDeletion, erasedLine, forgetQuestion, getQuestion, helpRequest, questionMessage, readState, setQuestionCheck,
   setStaffDown, shownRow, teachForm, unansweredGroups, unlessBusy, updateQuestion, waiting, weekCounts, withoutClaim, type Question, type QuestionChange,
 } from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
@@ -322,12 +322,11 @@ export async function workQuestion(
   if (saved) await closeSameWording(ctx, core, guild, row, "answered", helpChannels);
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
-  const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).catch(error => {
+  const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
     unlessBusy("staff answer not posted")(error);
-    return null;
+    return false;
   });
-  if (posted) await rememberReply(ctx, guild, row.id, posted.id);
-  delivered = Boolean(posted);
+  delivered = posted;
   const where = channelMention(row.channel_id);
   const block = `${fillTemplate(COPY.staffAnsweredHere, { staff })}\n${fitText(answer, 1_200)}`;
   if (!posted && row.answer_id) {
@@ -345,10 +344,10 @@ export async function workQuestion(
     if (saved) added.push(COPY.savedAsNote);
     await update(added, change);
   }
-  if (posted) return finish({ ok: true, text: untitled ? COPY.answeredWithoutTitle : "", posted: true, saved });
+  if (posted) return finish({ ok: true, text: untitled ? COPY.answeredWithoutTitle : "", posted, saved });
   const feedback = delivered ? fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) })
     : fillTemplate(COPY.couldntReach, { channel: where });
-  return finish({ ok: true, text: untitled && delivered ? `${COPY.answeredWithoutTitle} ${feedback}` : feedback, posted: false, saved, fallback: delivered ? "reply" : "none" });
+  return finish({ ok: true, text: untitled && delivered ? `${COPY.answeredWithoutTitle} ${feedback}` : feedback, posted, saved, fallback: delivered ? "reply" : "none" });
 }
 
 /**

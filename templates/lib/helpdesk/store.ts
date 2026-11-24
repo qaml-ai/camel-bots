@@ -48,11 +48,6 @@ export const MIGRATIONS = [
   "alter table helpdesk_questions add column reply_to text",
   "alter table helpdesk_questions add column changed_reply text not null default ''",
   "alter table helpdesk_questions add column card_state text not null default '{}'",
-  "alter table helpdesk_questions add column parent_id text not null default ''",
-  `create table if not exists helpdesk_replies (guild_id text not null, message_id text not null, question integer not null,
-    primary key (guild_id, message_id), foreign key (guild_id, question) references helpdesk_questions(guild_id, id) on delete cascade)`,
-  "create index if not exists helpdesk_replies_question on helpdesk_replies (guild_id, question)",
-  "create index if not exists helpdesk_changed_reply on helpdesk_questions (guild_id, changed_reply) where changed_reply != ''",
 ];
 
 export interface Note {
@@ -75,7 +70,7 @@ export interface Question {
   status: string; mode: string; quiet: number; notes: string; best: number; best_conf: number; answer_id: string;
   answer: string; prompt: string; rating: number; cards: string; card_lines: string; card_done: number;
   claimed_by: string; staff_answer: string; people_at: number; handed_at: number; handoff_at: number; asked_at: number;
-  edits: number; prior_replies: number; parent_id: string; reply_to: string | null; changed_reply: string; card_state: string;
+  edits: number; prior_replies: number; reply_to: string | null; changed_reply: string; card_state: string;
 }
 
 /**
@@ -96,8 +91,9 @@ export const agentKey = (guild: string, origin: string, kind: "message" | "inter
   `hd-${kind}-${guild}-${origin}`;
 
 /** While queued or answering, keep references for this attempt. Older turns kept only the earlier row number. */
-export interface TurnState { key?: string; earlierId?: number; earlierEdits?: number; recentReply?: true; images?: Attachment[] }
+export interface TurnState { key?: string; earlierId?: number; earlierEdits?: number; recentReply?: true; images?: Attachment[]; parent?: string; reask?: true }
 export function turnState(prompt: string): TurnState {
+  if (prompt === "reask") return { reask: true };
   if (prompt.startsWith("{")) return JSON.parse(prompt) as TurnState;
   return /^\d+$/.test(prompt) ? { earlierId: Number(prompt) } : {};
 }
@@ -301,23 +297,13 @@ export async function questionBy(ctx: Ctx, guild: string, column: keyof typeof B
   return first(await ctx.sql.query<Question>(BY[column], guild, message));
 }
 
-/** Follow-ups and staff replies have their own Discord ids. Keep the link for the lifetime of the question. */
-export async function rememberReply(ctx: Ctx, guild: string, question: number, message: string): Promise<void> {
-  await ctx.sql.exec("insert or replace into helpdesk_replies (guild_id, message_id, question) values (?, ?, ?)", guild, message, question);
-}
-
-/** An unrelated reply uses recent context. A known target outside this person's public channel supplies none. */
+/** askerToday gives an eligible answer priority at any age. A different recorded answer or a K2 notice supplies no context. */
 export async function replyContext(ctx: Ctx, q: Asking, recent: Question | null): Promise<{ source: Question | null; recentReply?: true }> {
   if (!q.replyTo || recent?.answer_id === q.replyTo) return { source: recent };
-  const [row] = await ctx.sql.query<Question>(
-    `select q.* from (
-       select question as target from helpdesk_replies where guild_id = ? and message_id = ?
-       union all select id from helpdesk_questions where guild_id = ? and answer_id = ?
-       union all select id from helpdesk_questions where guild_id = ? and changed_reply != '' and changed_reply = ? limit 1
-     ) r left join helpdesk_questions q on q.guild_id = ? and q.id = r.target and q.user_id = ? and q.channel_id = ?
-       and q.id != ? and ${NOT_PRIVATE} and q.text != '' and q.prompt not in ('edited', 'deleted')`,
-    q.guild, q.replyTo, q.guild, q.replyTo, q.guild, q.replyTo, q.guild, q.user.id, q.channel, q.edit?.row.id ?? 0);
-  return row ? { source: row.id === null ? null : row } : { source: recent, recentReply: true };
+  const [recorded] = await ctx.sql.query(
+    `select 1 from helpdesk_questions where guild_id = ? and answer_id = ?
+     union all select 1 from helpdesk_questions where guild_id = ? and changed_reply = ? limit 1`, q.guild, q.replyTo, q.guild, q.replyTo);
+  return recorded ? { source: null } : { source: recent, recentReply: true };
 }
 
 /** The oldest question waiting for a turn, across every server. */
@@ -354,15 +340,14 @@ export async function askerToday(ctx: Ctx, q: Asking, since: number): Promise<As
 }
 
 const QUEUED_EARLIER = `select text, edits from helpdesk_questions where ${SAME_CHANNEL} and id = ?
-  and (case when ? = '' then asked_at >= ? else answer_id = ? or id =
-    (select question from helpdesk_replies where guild_id = ? and message_id = ?) end) and text != '' and prompt not in ('edited', 'deleted')`;
+  and (case when ? = '' then asked_at >= ? else answer_id = ? end) and text != '' and prompt not in ('edited', 'deleted')`;
 
 /** A public question getting its place in line re-reads the earlier words, including for rows queued before this rule. */
 export async function queuedEarlier(ctx: Ctx, q: Question & { guild_id: string }, queued: TurnState): Promise<Pick<Question, "text" | "edits"> | null> {
   const { earlierId } = queued;
   if (!earlierId || earlierId === q.id || (!q.edits && earlierId > q.id)) return null;
   const [row] = await ctx.sql.query<Pick<Question, "text" | "edits">>(QUEUED_EARLIER,
-    q.guild_id, q.user_id, q.channel_id, 1, earlierId, queued.recentReply ? "" : q.reply_to ?? "", Date.now() - LIMITS.followUpMs, q.reply_to, q.guild_id, q.reply_to);
+    q.guild_id, q.user_id, q.channel_id, 1, earlierId, queued.recentReply ? "" : q.reply_to ?? "", Date.now() - LIMITS.followUpMs, q.reply_to);
   return row ?? null;
 }
 
@@ -382,7 +367,7 @@ export async function markTold(ctx: Ctx, guild: string, user: string): Promise<v
 export interface NewQuestion {
   user: { id: string; name: string }; channel: string; message: string; text: string; norm: string; status: string; mode: string;
   quiet?: boolean; notes?: readonly number[]; best?: number; bestConf?: number; answer?: string; answerId?: string; handedAt?: number;
-  replyTo?: string | null; parent?: string;
+  replyTo?: string | null;
 }
 
 /**
@@ -397,22 +382,23 @@ export async function nextQuestionId(ctx: Ctx, guild: string): Promise<number> {
 /** A new question row, with the id nextQuestionId gave. */
 export async function addQuestion(ctx: Ctx, guild: string, id: number, q: NewQuestion): Promise<void> {
   await ctx.sql.exec(
-    `insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, quiet, notes, best, best_conf, answer, answer_id, handed_at, asked_at, reply_to, parent_id)
-     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `insert into helpdesk_questions (guild_id, id, user_id, user_name, channel_id, message_id, text, norm, status, mode, quiet, notes, best, best_conf, answer, answer_id, handed_at, asked_at, reply_to)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     guild, id, q.user.id, q.user.name, q.channel, q.message, q.text, q.norm, q.status, q.mode, q.quiet ? 1 : 0,
-    JSON.stringify(q.notes ?? []), q.best ?? 0, q.bestConf ?? 0, q.answer ?? "", q.answerId ?? "", q.handedAt ?? 0, Date.now(), q.replyTo ?? "", q.parent ?? "");
+    JSON.stringify(q.notes ?? []), q.best ?? 0, q.bestConf ?? 0, q.answer ?? "", q.answerId ?? "", q.handedAt ?? 0, Date.now(), q.replyTo ?? "");
 }
 
 /** The only update that can store new wording. All other changes can only erase it. */
 export async function beginReask(ctx: Ctx, guild: string, row: Question, text: string, norm: string, at: number): Promise<void> {
   const prior = utcDay(row.asked_at) === utcDay(at) ? row.prior_replies + Number(Boolean(row.mode)) : 0;
+  const prompt = JSON.stringify({ reask: true, parent: turnState(row.prompt).parent });
   await ctx.sql.exec(
     `update helpdesk_questions set text = ?, norm = ?, edits = edits + 1, prior_replies = ?, asked_at = ?,
-     status = 'answering', prompt = 'reask', answer = '', mode = '', notes = '[]', best = 0, best_conf = 0,
-     rating = 0, people_at = 0 where guild_id = ? and id = ?`, text, norm, prior, at, guild, row.id);
+     status = 'answering', prompt = ?, answer = '', mode = '', notes = '[]', best = 0, best_conf = 0,
+     rating = 0, people_at = 0 where guild_id = ? and id = ?`, text, norm, prior, at, prompt, guild, row.id);
 }
 
-export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "parent_id" | "message_id" | "text" | "norm" | "asked_at" | "edits" | "prior_replies" | "reply_to">>
+export type QuestionChange = Partial<Omit<Question, "id" | "user_id" | "user_name" | "channel_id" | "message_id" | "text" | "norm" | "asked_at" | "edits" | "prior_replies" | "reply_to">>
   & { text?: ""; norm?: ""; asked_at?: never; answered_at?: number; reply_to?: string };
 
 /** Change a question's row. The column names are the typed keys its callers wrote, never people's input. */

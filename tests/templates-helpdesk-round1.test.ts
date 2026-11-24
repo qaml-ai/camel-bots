@@ -85,8 +85,8 @@ const submit = (rig: TemplateRig, customId: string, options: { modal: string; fi
     ...(options.messageId ? { message: { id: options.messageId } } : {}),
   });
 const deleted = (rig: TemplateRig, ...messages: string[]) => raw(rig, { kind: "messageDeleted", channel: HELP, user: null, messages });
-const corrected = (rig: TemplateRig, row: QuestionRow, content: string) => raw(rig, {
-  kind: "messageEdited", user: bo, message: { id: row.message_id, content, editedAt: Date.now() },
+const corrected = (rig: TemplateRig, row: QuestionRow, content: string, channel: string = HELP) => raw(rig, {
+  kind: "messageEdited", channel, user: bo, message: { id: row.message_id, content, editedAt: Date.now() },
 });
 
 async function note(rig: TemplateRig, title: string, body: string, also = "") {
@@ -428,7 +428,7 @@ for (const storage of ["server", "bot"] as const) {
         settings(rig, { helpChannels: [HELP], answerAddressed: true });
         ok(await rig.message("Which gate?", { user: bo, channel, parent, mentionsBot: true }));
         const row = lastQuestion(rig);
-        ok(await raw(rig, { kind: "messageEdited", channel, user: bo, message: { id: row.message_id, content: "Which north gate?", editedAt: Date.now() } }));
+        ok(await corrected(rig, row, "Which north gate?", channel));
         settings(rig, { helpChannels: allowed ? [HELP] : [], answerAddressed: chat });
         const before = checks.length;
         const run = await nextTimer(rig, "reask");
@@ -437,6 +437,33 @@ for (const storage of ["server", "bot"] as const) {
       }
     });
   }
+
+  test(`a thread keeps its parent through queued corrections, and older turns use the mention setting (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    settings(rig, { helpChannels: [HELP], answerAddressed: false });
+    await note(rig, "Gate", "Meet at the north gate.");
+    decide(rig, CHECKED);
+    ok(await rig.message("Which gate?", { user: bo, channel: RULES, parent: HELP, mentionsBot: true }));
+    const row = lastQuestion(rig);
+    ok(await corrected(rig, row, "Which north gate?", RULES));
+    rig.refusals.set("agent.send", SERVICE_BUSY);
+    ok(await nextTimer(rig, "reask"));
+    rig.refusals.delete("agent.send");
+    assert.equal((await nextTimer(rig, "drain")).agentSends.length, 1);
+    ok(await corrected(rig, row, "When does the north gate open?", RULES));
+    assert.equal((await nextTimer(rig, "reask")).agentSends.length, 1);
+
+    for (const answerAddressed of [true, false]) {
+      ok(await rig.message("Is the gate open today?", { user: bo, channel: RULES, parent: HELP, mentionsBot: true }));
+      const older = lastQuestion(rig);
+      rig.exec("update helpdesk_questions set prompt = json_remove(prompt, '$.parent') where id = ?", older.id);
+      ok(await corrected(rig, older, "Is it open on Mondays?", RULES));
+      settings(rig, { helpChannels: [HELP], answerAddressed });
+      const run = await nextTimer(rig, "reask");
+      assert.equal(run.agentSends.length, Number(answerAddressed));
+      if (!answerAddressed) assert.equal(text(edits(run)[0]), COPY.changedWhileAnswering);
+    }
+  });
 
   test(`a chat correction clears the words and replaces or deletes the placeholder (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
     const rig = await start({ storage }); t.after(() => rig.close());
@@ -706,7 +733,7 @@ for (const storage of ["server", "bot"] as const) {
     assert.doesNotMatch(recovered.text, /breakfast|Stale history copy/);
   });
 
-  test(`a reply to Sorry uses its question and a reply to a member uses recent context (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
+  test(`a recorded answer uses its question, while replies to a member or Sorry use recent context (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
     const rig = await start({ storage }); t.after(() => rig.close());
     settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
     await note(rig, "Gate", "Meet at the north gate.");
@@ -720,10 +747,10 @@ for (const storage of ["server", "bot"] as const) {
     assert.match(text(sorry), /Sorry about that/);
     rig.exec("update helpdesk_questions set asked_at = ? where id = ?", Date.now() - 45 * 60_000, old.id);
     const checks = decide(rig, CHECKED);
-    for (const target of [sorry.id, old.message_id, rig.addHistory(HELP, "I can help", { user: ada }).id]) {
+    for (const target of [old.answer_id, old.message_id, rig.addHistory(HELP, "I can help", { user: ada }).id, sorry.id]) {
       ok(await rig.message("Where is the booking desk?", { user: bo, mentionsBot: true }));
       const recent = lastQuestion(rig);
-      const source = target === sorry.id ? old : recent;
+      const source = target === old.answer_id ? old : recent;
       rig.refusals.set("agent.send", SERVICE_BUSY);
       ok(await rig.message("What about tomorrow?", { user: bo, mentionsBot: true, replyTo: target }));
       assert.equal(checks.at(-1)!.state.earlier, source.text);
@@ -731,8 +758,6 @@ for (const storage of ["server", "bot"] as const) {
       const turn = (await nextTimer(rig, "drain")).agentSends[0]!;
       assert.ok(turn.text.includes(`Earlier, they asked: ${source.text}`));
     }
-    const differentAsker = await rig.message("Which gate?", { user: cy, mentionsBot: true, replyTo: sorry.id }); ok(differentAsker);
-    assert.equal(checks.at(-1)!.state.earlier, undefined);
   });
 
   test(`a reply to another member, a private ask or an erased question gets no context (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
@@ -749,8 +774,15 @@ for (const storage of ["server", "bot"] as const) {
     const erased = lastQuestion(rig);
     ok(await rig.agent({ text: "Ask the host.\nNotes: 1" }));
     ok(await corrected(rig, erased, "Updated."));
+    ok(await rig.message("Where is the meeting room?", { user: bo, mentionsBot: true }));
+    const changed = lastQuestion(rig);
+    ok(await corrected(rig, changed, "Where is meeting room two?"));
+    settings(rig, { helpChannels: [], answerAddressed: false });
+    ok(await nextTimer(rig, "reask"));
+    assert.equal(rig.query<{ changed_reply: string }>("select changed_reply from helpdesk_questions where id = ?", changed.id)[0]!.changed_reply, changed.answer_id);
+    settings(rig, { helpChannels: [HELP] });
     ok(await rig.message("Where is breakfast?", { user: bo, mentionsBot: true }));
-    for (const replyTo of [other.answer_id, privateAnswer, erased.answer_id]) {
+    for (const replyTo of [other.answer_id, privateAnswer, erased.answer_id, changed.answer_id]) {
       const follow = await rig.message("What time?", { user: bo, mentionsBot: true, replyTo }); ok(follow);
       assert.equal(checks.at(-1)!.state.earlier, undefined);
       assert.doesNotMatch(follow.agentSends[0]!.text, /Earlier, they asked/);

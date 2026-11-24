@@ -146,7 +146,8 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   member can correct it twice. The bot keeps the new words, checks the notes again and uses the same placeholder.
   The timer checks the current help channels, mention settings and quiet-channel rules. A correction that fails
   those gates or its last retry gets the changed-message notice. For an addressed thread, the timer uses the
-  parent saved with the original message. Older rows without a parent use the channel and mention settings. A verdict that keeps no question clears the words
+  parent from the original message, saved in the pending question's `prompt` JSON. Older rows without a parent
+  use the thread's own id and the current mention settings. A verdict that keeps no question clears the words
   and replaces the placeholder with its reply, or deletes it if it has nothing to say. A missing placeholder is
   replaced in the same channel. Each correction counts towards the usual limits. Once the question has gone to staff, has a card, claim,
   Check on them mark or staff answer, or has used both corrections, an edit during a turn changes the placeholder
@@ -178,12 +179,12 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   posted before that form opens the old one, whose empty title is refused the same way. Private asks have their
   own conversation keys. For “Earlier, they asked”, the check and the answer read the member's stored wording
   from the last 30 minutes in the same channel or thread. A public ask uses a public question and a private ask
-  uses a private one. A reply to an answer, the bot’s “Sorry…” or a staff answer the bot posted uses the linked
-  question at any age if it was public, belongs to the same person in that channel or thread, and still has its
-  words. If that question fails those checks, the reply gets no earlier wording. Replies to a member or an
-  unrelated message use the ordinary 30-minute window. Older follow-up posts whose ids were never saved use
-  that window too. A reply rating an older answer
-  still rates that answer. A queued turn rechecks its source before sending. The bot checks again at completion,
+  uses a private one. A reply to a question's recorded `answer_id` uses that question at any age if it was
+  public, belongs to the same person in that channel or thread, and still has its words. If it fails those
+  checks, or the reply is to its changed-message notice (`changed_reply`), the reply gets no earlier wording.
+  Replies to other messages, including a member's post, an unrecorded “Sorry…” or a separate staff answer, use
+  the ordinary 30-minute window. A reply rating an older answer still rates that answer. A queued turn
+  rechecks its source before sending. The bot checks again at completion,
   on timeout, on a delayed after-check and before delivering a delayed answer. If the source was erased or corrected, the
   intact follow-up keeps its placeholder and gets one fresh turn with its own words. A turn from before source
   tracking whose context cannot be checked also discards its draft. For an addressed question already in flight
