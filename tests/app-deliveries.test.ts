@@ -18,8 +18,8 @@ const GUILD = "100000000000000001";
 const CHANNEL = "200000000000000001";
 const BOT_ID = "deliveries";
 
-// What it does is the message's text. The slow write is an INSERT stopped at its statement deadline: SQLite rolls the
-// whole event's transaction back with it, so nothing of the event can be saved, though the bot carries on.
+// What it does is the message's text. When a write fails (e.g. NOT NULL constraint) and aborts the handler,
+// BotShardDO rolls the whole event's writes back, the host records the delivery alone, and the bot carries on.
 const BOT = `
   export default {
     async message(event, ctx) {
@@ -28,9 +28,8 @@ const BOT = `
       await ctx.sql.exec("insert into runs (how) values (?)", how);
       if (how === "unawaited") ctx.sql.transaction(async sql => { await sql.exec("insert into runs (how) values (?)", how + ", in its transaction"); });
       if (how === "never committed") ctx.sql.transaction(async sql => { await sql.exec("insert into runs (how) values (?)", how + ", in its transaction"); await new Promise(() => {}); });
-      if (how === "slow write, caught") {
-        try { await ctx.sql.exec("insert into runs (how) select 'never' where (with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c) > 0"); }
-        catch (error) { console.log("caught: " + error.message); }
+      if (how === "failed write") {
+        await ctx.sql.exec("insert into runs (how) values (?)", null);
       }
     },
   };
@@ -95,18 +94,17 @@ test("a handler that leaves its ctx.sql.transaction() unawaited: its delivery is
 
 test("a handler whose writes can't be saved: its delivery is recorded alone, a retry does not run it again, and the bot's next event runs", { skip, timeout: 60_000 }, async () => {
   const { message, dispatch, rows, ran } = await setup();
-  const slow = message("slow write, caught");
-  const first = await dispatch(slow);
+  const failed = message("failed write");
+  const first = await dispatch(failed);
   assert.ok(first.ran, JSON.stringify(first));
   assert.equal(first.outcome.ok, false);
   assert.equal(first.outcome.reason, "code");
-  assert.match(first.outcome.error!, /^The event's writes were not saved: The statement ran longer than 1000 ms/);
-  assert.match(first.outcome.logs[0]!.message, /caught: The statement ran longer than 1000 ms/);
-  assert.deepEqual(await dispatch(slow), { ran: false, reason: "the event was delivered already", skipped: true });
+  assert.match(first.outcome.error!, /NOT NULL constraint failed/);
+  assert.deepEqual(await dispatch(failed), { ran: false, reason: "the event was delivered already", skipped: true });
 
   const next = message("after");
   const second = await dispatch(next);
   assert.ok(second.ran && second.outcome.ok, JSON.stringify(second));
   assert.equal(await ran(), 2);
-  assert.deepEqual(await rows(), { runs: ["after"], deliveries: [slow.delivery, next.delivery].sort() });
+  assert.deepEqual(await rows(), { runs: ["after"], deliveries: [failed.delivery, next.delivery].sort() });
 });

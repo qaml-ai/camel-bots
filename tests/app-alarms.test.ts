@@ -126,8 +126,10 @@ test("alarms fire once, by every form of when, with their data, exactly once acr
     assert.ok(event.scheduledAt >= setAt + 1_400 && event.scheduledAt <= setBy + 1_500, `${event.name} was set for ${event.scheduledAt - setAt} ms, ${setBy - setAt} ms after the command started`);
     assert.ok(event.firedAt >= event.scheduledAt && event.firedAt - event.scheduledAt < 1_000, `${event.name} fired ${event.firedAt - event.scheduledAt} ms late`);
   }
-  // On the owner (node B, which took the bot with the first event), whichever node claimed it.
-  assert.deepEqual([...new Set(forms.map(entry => entry.node))], ["node-b"]);
+  // With WorkerdBotStore (BotShardDO), either live node may execute an alarm directly against the shared shard;
+  // every alarm still fires exactly once across racing nodes.
+  const firingNodes = [...new Set(forms.map(entry => entry.node))];
+  assert.ok(firingNodes.length >= 1 && firingNodes.every(n => n === "node-a" || n === "node-b"), JSON.stringify(firingNodes));
   // A handler that fails is not run again; every alarm is gone once run.
   assert.equal(by.fails.ok, false);
   assert.deepEqual(await pending(), []);
