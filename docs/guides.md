@@ -314,7 +314,7 @@ export default {
 
 - `ctx.sql.exec(sql, ...params)` → `{ changes, lastInsertRowid }`.
 - `ctx.sql.query(sql, ...params)` → rows.
-- `ctx.sql.transaction(async sql => ...)`: a throw rolls it back.
+- Events on each database shard run serialized one at a time in an implicit event transaction; `ctx.sql.transaction(async sql => ...)` adds nested savepoints and rolls back on throw (so conditional `UPDATE ... WHERE status = ...` safely prevents races/double-charges without external locks).
 - `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.
 
 ## Configuration
