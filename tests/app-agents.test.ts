@@ -53,7 +53,7 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
   const { pool } = await testDatabase();
   const start = async (name: string, botModel = options.botModel) => {
     const node = await createNode({
-      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
+      node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, ...(botModel ? { botModel } : {}) },
       web: { publicUrl: PUBLIC_URL, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -778,9 +778,12 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
     { stopped: "spend_limit", reply: "partial", costUsd: 1 },
     { error: "model exploded", code: "failed", costUsd: 0 },
   ];
-  for (const end of ends) {
+  for (const [i, end] of ends.entries()) {
     camelRun.state.script = async () => end;
     assert.equal(await failure("go"), null);
+    await env.delivered(17 + i);
+    // Keep local daily allowance open for the next simulated turn in this loop.
+    await a.db.query("delete from end_user_days");
   }
   const rows = (await env.delivered(19)).slice(16);
   assert.deepEqual(rows.map(row => [row.outcome.phase, row.outcome.stopped ?? null, row.outcome.error?.code ?? null]), [
@@ -809,6 +812,7 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   assert.deepEqual([prompts.at(-1)!.body.spendLimit, prompts.at(-1)!.body.bucket], [{ usd: 1 }, `bot:${BOT}`]);
   // An owner we gave their own budget (users.ai_daily_usd): their bot's day is that, and a turn's default a quarter of it.
   await a.db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 8)");
+  await a.credits.applyAllowances("rich");
   await a.db.query("insert into app_bots (bot, owner) values ($1, 'rich') on conflict (bot) do update set owner = excluded.owner", [BOT]);
   assert.equal(await failure("x"), null);
   const owned = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");

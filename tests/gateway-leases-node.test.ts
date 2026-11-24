@@ -38,7 +38,7 @@ test("leased: the shared app's shards spread over the gateway nodes; a drain han
   const objects = new MemoryObjectStore();
   const start = async (name: string) => {
     const node = await createNode({
-      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8, ownershipTtlMs: 2_000,
+      node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8, ownershipTtlMs: 2_000,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: { leased: true } },
       gatewayLeases: { tickMs: 100 },
       camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
@@ -137,7 +137,7 @@ test("leased: a drain hands its connections on at once, while a message it is st
   const vault = new LocalTokenVault(randomBytes(32));
   const start = async (name: string) => {
     const node = await createNode({
-      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
+      node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: { leased: true } },
       gatewayLeases: { tickMs: 100 },
       appGateways: { identifyIntervalMs: 0, reconnectBaseMs: 10 },

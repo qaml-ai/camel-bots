@@ -28,11 +28,11 @@ function setup(botCount = 1) {
         bucket, allowance: 1_000_000, allowanceSpent: 1_000_000, allowanceLeft: bucket === "builder" ? 300_000 : 0, paidSpent: bucket === "builder" ? 0 : 420_000,
       })) } };
     },
-    camelRun: { endUserUsage: async (owner: string, range: { from: number; to: number; step: string }) => {
+    usage: async (owner: string, range: { from: number; to: number; step: string }) => {
       usages.push({ owner, ...range });
       if (failUsage) throw new Error("usage unavailable");
       return { rows: [{ bucket: "builder", paid: 300_000 }, { bucket: "bot:b0", paid: 600_000 }, { bucket: decideBucket("b0"), paid: 400_000 }] } as EndUserUsage;
-    } },
+    },
   } as unknown as EndUserCredits;
   return { ledger: new CreditLedger({ db, credits }), gets, usages, clock: (now: number) => { clock = now; },
     balance: (value: number) => { balance = value; }, fail: (get: boolean, usage: boolean) => { failGet = get; failUsage = usage; } };
@@ -216,7 +216,7 @@ test("the shared snapshot is counted once; bot spend is its own, the recent-AI f
       { bucket: "builder", allowance: 1_000_000, allowanceSpent: 0, paidSpent: 0, allowanceLeft: 1_000_000 },
       ...["a", "b"].map(bot => ({ bucket: `bot:${bot}`, allowance: pool.allowance, allowanceLeft: pool.allowanceLeft, allowanceSpent: 50_000, paidSpent: bot === "a" ? 10_000 : 0, pool })),
     ] } }),
-    camelRun: { endUserUsage: async () => ({ rows: [{ bucket: "bot:a", raw: 250_000, paid: 0 }, { bucket: "decide:a", raw: 9_000_000, paid: 0 }] }) },
+    usage: async () => ({ rows: [{ bucket: "bot:a", raw: 250_000, paid: 0 }, { bucket: "decide:a", raw: 9_000_000, paid: 0 }] }),
   } as unknown as EndUserCredits;
   const today = await new CreditLedger({ db, credits }).today("owner", NOW);
   assert.deepEqual(today.botsPool, { freeCredits: 43.75, usedCredits: 17.5, leftCredits: 17.5, heldCredits: 8.75 });

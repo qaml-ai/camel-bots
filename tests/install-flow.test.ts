@@ -86,7 +86,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   const { pool } = await testDatabase();
   const publicUrl = "https://bots.example";
   node = await createNode({
-    node: "install-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "install-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },

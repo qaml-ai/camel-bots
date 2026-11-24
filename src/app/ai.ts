@@ -830,8 +830,8 @@ export class CamelRunAi implements Ai {
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     if (request.model) modelIgnored(bot, "ctx.ai");
     const { model, fallbackModel } = this.options;
-    // Route all ctx.ai calls (live, preview, heal, images, audio, and fallback models) onto CamelRun v2 when enabled.
-    const nativeTextApiKey = input.trim() ? this.options.nativeTextApiKey : undefined;
+    // Route all ctx.ai calls (live, preview, heal, images, audio, and fallback models) onto CamelRun v2 when configured.
+    const nativeTextApiKey = input.trim() ? (this.options.nativeTextApiKey ?? this.options.v2Tenant?.apiKey) : undefined;
     const nativeImages = nativeTextApiKey ? await this.nativeTextImages(files, remaining) : undefined;
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));

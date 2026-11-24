@@ -41,7 +41,7 @@ async function setup() {
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
   const node: BotsNode = await createNode({
-    node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    node: "node-a", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false },
   });

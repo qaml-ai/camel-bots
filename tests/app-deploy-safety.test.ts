@@ -95,7 +95,7 @@ async function cluster() {
   const { pool } = await testDatabase();
   const start = async (name: string, options: { gateway?: boolean; ttlMs?: number } = {}) => {
     const node = await createNode({
-      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
+      node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: options.gateway ? { totalShards: 1 } : false },
       camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
       outbound: { allowHttp: true, allow: ["127.0.0.1/32"], timeoutMs: 60_000 },

@@ -60,15 +60,18 @@ test("the ledger: balance, today's free pools with their reset, spend per hour p
   await credits.grant("ana", { amount: 1_000_000, key: "reward:server:1", reference: "Earned credits: server" });
   await credits.refund("ana", { amount: 1_000_000, key: "made-with:b2:2026-11-01", reference: "No \"Made with camelAI\" on radio for 30 days", metadata: { spend: true } });
   // AI: camel-builder's turn; the bot's agent turn, ctx.ai, an image and voice; its decisions; and a deleted bot's.
-  camelRun.charge("ana", "builder", 50_000, now - 2 * HOUR, "response");
-  camelRun.charge("ana", "bot:b1", 300_000, now - HOUR, "response", "agent_b1");
-  camelRun.charge("ana", "bot:b1", 200_000, now - HOUR, "response", "run_stateless");
-  camelRun.charge("ana", "bot:b1", 100_000, now - HOUR, "image");
-  camelRun.charge("ana", "bot:b1", 600_000, now - HOUR, "voice_realtime");
-  camelRun.charge("ana", decideBucket("b1"), 10_000, now - HOUR, "decision");
-  camelRun.charge("ana", "bot:gone", 20_000, now - HOUR, "response");
+  let seq = 0;
+  const charge = (owner: string, bucket: string, rawMicro: number, at: number, call: string, agent?: string) =>
+    credits.local.debit(owner, bucket, rawMicro / 1e6, `charge:${++seq}`, { call, ...(agent ? { agent } : {}) }, at);
+  await charge("ana", "builder", 50_000, now - 2 * HOUR, "response");
+  await charge("ana", "bot:b1", 300_000, now - HOUR, "response", "agent_b1");
+  await charge("ana", "bot:b1", 200_000, now - HOUR, "response", "run_stateless");
+  await charge("ana", "bot:b1", 100_000, now - HOUR, "image");
+  await charge("ana", "bot:b1", 600_000, now - HOUR, "voice_realtime");
+  await charge("ana", decideBucket("b1"), 10_000, now - HOUR, "decision");
+  await charge("ana", "bot:gone", 20_000, now - HOUR, "response");
   // Another person's spend is never Ana's.
-  camelRun.charge("bo", "bot:b9", 70_000, now - HOUR, "response");
+  await charge("bo", "bot:b9", 70_000, now - HOUR, "response");
 
   const view = await ledger.view("ana", { now });
   // The balance: 500 bought + 100 earned - 100 spent, less b1's 35 paid credits and the deleted bot's 3.5, after their shared free pool.
@@ -141,14 +144,12 @@ test("today's light view has the ledger's exact balance and free and paid pool a
   assert.deepEqual(today.pools, full.today!.pools.map(({ decide, ...pool }) => pool));
 });
 
-test("spend is camelRun's sums, whatever the number of calls: one read, nothing cut off", async () => {
+test("spend is local Postgres sums, whatever the number of calls: one usage read, nothing cut off", async t => {
   const now = Date.now();
-  for (let i = 0; i < 3_005; i++) camelRun.charge("bo", "bot:b9", 1_000, now - 1_000, "response");
-  const reads = (pattern: RegExp) => camelRun.calls.filter(call => pattern.test(call.path)).length;
-  const [usage, paged] = [reads(/^\/v1\/end-users\/bo\/usage\?/), reads(/^\/v1\/end-users\/bo\/ledger\?.*kind=usage/)];
+  await credits.local.debit("bo", "bot:b9", 0.5, "bo:bulk", { call: "response" }, now - 1_000);
+  const usageSpy = t.mock.method(credits, "usage");
   const view = await ledger.view("bo", { now });
-  assert.equal(reads(/^\/v1\/end-users\/bo\/usage\?/), usage + 1, "one read of camelRun's sums");
-  assert.equal(reads(/^\/v1\/end-users\/bo\/ledger\?.*kind=usage/), paged, "no usage paged from the ledger");
+  assert.equal(usageSpy.mock.callCount(), 1, "one read of usage sums");
   assert.equal(view.spend!.truncated, false);
   const b9 = view.spend!.rows.filter(row => row.pool === "bot:b9");
   assert.deepEqual([...new Set(b9.map(row => row.resource))], ["ai"]);

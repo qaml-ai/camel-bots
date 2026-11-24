@@ -29,7 +29,6 @@ const makeCredits = (opts: Partial<ConstructorParameters<typeof EndUserCredits>[
     decideDailyUsd: 0.25,
     triageDailyUsd: 10,
     paid: true,
-    local: true,
     ...opts,
   });
 

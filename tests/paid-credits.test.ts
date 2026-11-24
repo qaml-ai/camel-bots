@@ -40,16 +40,20 @@ after(async () => {
 
 const creditsOf = (paid?: boolean) => new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 10, ...(paid === undefined ? {} : { paid }) });
 const credits = creditsOf(true);
-camelRun.credits.settings.dailyLimit = 5_000_000;
+await credits.local.setSettings({ enabled: true, dailyLimit: 5_000_000 });
 await credits.configure();
 const purchasesOf = (skus = SKUS, rest = new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 })) =>
   new Purchases({ db, ownership, rest, credits, skus, applicationId: APP, node: "paid-credits-test" });
 const purchases = purchasesOf();
 /** One round on the lease, after any a receive started. */
 const tick = async (on = purchases) => { await on.settled(); return on.run(); };
-const balance = (user: string) => camelRun.endUser(user).balance / CREDIT_MICRO_USD;
+const balance = async (user: string) => (await credits.get(user)).balance / CREDIT_MICRO_USD;
 const CREDIT = 10_000;
-const ledger = (user: string, kind?: string) => camelRun.endUser(user).ledger.filter(entry => !kind || entry.kind === kind);
+const ledger = async (user: string, kind?: string) => (await credits.ledger(user, { limit: 100 })).entries.filter(entry => !kind || entry.kind === kind);
+const paidCharge = async (user: string, rawMicro: number, at = Date.now()) => {
+  await credits.local.update(user, { sharedAllowances: { "bot:*": 0 } });
+  await credits.local.debit(user, "bot:paid-test", rawMicro / 1e6, undefined, {}, at);
+};
 const consumes = (entitlement: string) => discord.find("POST", `/applications/${APP}/entitlements/${entitlement}/consume`).length;
 const row = async (entitlement: string) => (await db.query("select * from credit_purchases where entitlement = $1", [entitlement])).rows[0];
 const quiet = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -71,16 +75,20 @@ test("CREDIT_SKUS: four products by SKU id, or off; anything malformed stops the
   ] as const) assert.throws(() => parseCreditSkus(value), says);
 });
 
-test("paid on, camelRun gets the markup, no daily limit and bucket limits; with CREDIT_SKUS unset, those are left as they were", async () => {
-  const settings = camelRun.credits.settings;
+test("paid on, local credits get the markup, no daily limit and bucket limits; with CREDIT_SKUS unset, those are left as they were", async () => {
+  let settings = await credits.local.settings();
   assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0 }]);
-  Object.assign(settings, { markupBps: 0, dailyLimit: 5_000_000, bucketLimits: {} });
-  const calls = camelRun.calls.length;
-  await creditsOf().configure();
-  const put = camelRun.calls.slice(calls).find(call => call.method === "PUT" && call.path === "/v1/end-user-settings")!;
-  assert.deepEqual(Object.keys(put.body).sort(), ["allowances", "enabled", "sharedAllowances"]);
+  await credits.local.setSettings({ markupBps: 0, dailyLimit: 5_000_000, bucketLimits: {} });
+  const withoutPaid = creditsOf();
+  const puts: any[] = [];
+  const origSet = withoutPaid.local.setSettings.bind(withoutPaid.local);
+  withoutPaid.local.setSettings = async (body, sql) => { puts.push(body); return origSet(body, sql); };
+  await withoutPaid.configure();
+  assert.deepEqual(Object.keys(puts[0]).sort(), ["allowances", "enabled", "sharedAllowances"]);
+  settings = await credits.local.settings();
   assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [0, 5_000_000, {}]);
   await credits.configure();
+  settings = await credits.local.settings();
   assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0 }]);
 
   // The gateway: purchase events go to `purchases` when there is one, else nowhere.
@@ -99,7 +107,7 @@ test("a pack: granted once and consumed, though its event came twice, again chan
   assert.equal(await purchases.receive("ENTITLEMENT_CREATE", { ...pack }), false);
   assert.equal(await purchases.receive("GUILD_CREATE", { id: "1" }), false);
   await tick();
-  assert.equal(balance("300000000000000101"), 500);
+  assert.equal((await balance("300000000000000101")), 500);
   assert.equal(consumes(pack.id), 1);
   assert.equal(pack.consumed, true);
   const recorded = await row(pack.id);
@@ -107,8 +115,8 @@ test("a pack: granted once and consumed, though its event came twice, again chan
   assert.equal(await purchases.receive("ENTITLEMENT_UPDATE", { ...pack }), true);
   await tick();
   await purchases.reconcile();
-  assert.equal(balance("300000000000000101"), 500);
-  assert.equal(ledger("300000000000000101", "grant").length, 1);
+  assert.equal((await balance("300000000000000101")), 500);
+  assert.equal((await ledger("300000000000000101", "grant")).length, 1);
   assert.equal(consumes(pack.id), 1);
   const { rows: [events] } = await db.query("select count(*)::int as n, count(*) filter (where done_at is not null)::int as done from credit_events where data->>'id' = $1", [pack.id]);
   assert.deepEqual(events, { n: 2, done: 2 });
@@ -116,7 +124,7 @@ test("a pack: granted once and consumed, though its event came twice, again chan
   // One no event told us of: the reconciler grants and consumes it.
   const missed = store.buy(IDS.pack2500, "300000000000000101");
   await purchases.reconcile();
-  assert.equal(balance("300000000000000101"), 3_150);
+  assert.equal((await balance("300000000000000101")), 3_150);
   assert.equal(consumes(missed.id), 1);
 });
 
@@ -124,7 +132,7 @@ test("a consume Discord refused is tried again; the credit was granted first, on
   store.consumeFails = 1;
   const pack = store.buy(IDS.pack1000, "300000000000000102");
   await quiet(async () => { await purchases.receive("ENTITLEMENT_CREATE", { ...pack }); await tick(); });
-  assert.equal(balance("300000000000000102"), 1_050);
+  assert.equal((await balance("300000000000000102")), 1_050);
   let recorded = await row(pack.id);
   assert.deepEqual([recorded.consumed_at, recorded.consume_tries, pack.consumed], [null, 1, false]);
   assert.match(recorded.consume_error, /500/);
@@ -134,7 +142,7 @@ test("a consume Discord refused is tried again; the credit was granted first, on
   await db.query("update credit_purchases set consume_after = now() where entitlement = $1", [pack.id]);
   await tick();
   recorded = await row(pack.id);
-  assert.deepEqual([recorded.consumed_at !== null, consumes(pack.id), pack.consumed, balance("300000000000000102")], [true, 2, true, 1_050]);
+  assert.deepEqual([recorded.consumed_at !== null, consumes(pack.id), pack.consumed, (await balance("300000000000000102"))], [true, 2, true, 1_050]);
 });
 
 test("a plan: each month a camelRun lot spent first and expiring at its period's end; a renewal grants the next; its end takes the rest", async () => {
@@ -147,28 +155,31 @@ test("a plan: each month a camelRun lot spent first and expiring at its period's
   await purchases.receive("ENTITLEMENT_CREATE", { ...entitlement });
   await purchases.receive("SUBSCRIPTION_CREATE", { ...subscription });
   await tick();
-  assert.equal(balance(user), 1_750);
-  const months = () => camelRun.endUser(user).lots.filter(lot => lot.remaining > 0).map(lot => [lot.key, lot.remaining / CREDIT, lot.expiresAt]);
+  assert.equal((await balance(user)), 1_750);
+  const months = async () => (await credits.local.get(user, [])).lots.filter(lot => lot.key !== null && lot.remaining > 0).map(lot => [lot.key, lot.remaining / CREDIT, lot.expiresAt]);
   const firstKey = `discord-plan:${subscription.id}:${new Date(subscription.current_period_start).toISOString()}`;
-  assert.deepEqual(months(), [[firstKey, 1_250, Date.parse(subscription.current_period_end)]], "the month is a lot that expires at its period's end");
+  assert.deepEqual((await months()), [[firstKey, 1_250, Date.parse(subscription.current_period_end)]], "the month is a lot that expires at its period's end");
   assert.deepEqual(await purchases.wallet(user), { credits: 1_750, plan: { left: 1_250, renewsAt: subscription.current_period_end, endsAt: null } });
 
   // 350 credits of paid AI (200 raw, +75%): from the month first.
-  camelRun.charge(user, "other", 2_000_000, Date.now() - DAY);
-  assert.equal(balance(user), 1_400);
+  await paidCharge(user, 2_000_000, Date.now() - DAY);
+  assert.equal((await balance(user)), 1_400);
   assert.deepEqual((await purchases.wallet(user)).plan?.left, 900);
 
-  // Its period ends and Discord renews it: a SUBSCRIPTION_UPDATE, and no entitlement event. camelRun takes away what is
+  // Its period ends and Discord renews it: a SUBSCRIPTION_UPDATE, and no entitlement event. Local credits take away what is
   // left of the month (an expiry), not camel-bots; the pack's 500 untouched.
-  const ended = (key: string) => { camelRun.endUser(user).lots.find(lot => lot.key === key)!.expiresAt = Date.now() - 1; };
-  ended(firstKey);
+  const ended = async (key: string) => {
+    await db.query("update end_user_lots set expires_at = $1 where tenant = $2 and end_user = $3 and key in ($4, $5)",
+      [Date.now() - 1, credits.local.tenant, user, `entry:${key}`, `lot:${key}`]);
+  };
+  await ended(firstKey);
   store.renew(subscription, new Date(now + 60 * DAY));
   await purchases.receive("SUBSCRIPTION_UPDATE", { ...subscription });
   await tick();
-  assert.equal(balance(user), 1_750);
-  assert.deepEqual(ledger(user, "expiry").map(entry => [entry.amount, entry.metadata.lot]), [[-9_000_000, firstKey]]);
-  assert.deepEqual(ledger(user, "adjustment"), [], "nothing taken away here");
-  assert.equal(ledger(user, "grant").filter(entry => entry.key.startsWith("discord-plan:")).length, 2);
+  assert.equal((await balance(user)), 1_750);
+  assert.deepEqual((await ledger(user, "expiry")).map(entry => [entry.amount, entry.metadata.lot]), [[-9_000_000, firstKey]]);
+  assert.deepEqual((await ledger(user, "adjustment")), [], "nothing taken away here");
+  assert.equal((await ledger(user, "grant")).filter(entry => entry.key.startsWith("discord-plan:")).length, 2);
   const { rows: rowsNow } = await db.query("select lot, expired_at is not null as ended from credit_plan_months where subscription = $1 order by period_start", [subscription.id]);
   assert.deepEqual(rowsNow, [{ lot: true, ended: true }, { lot: true, ended: false }]);
   assert.deepEqual(await purchases.wallet(user), { credits: 1_750, plan: { left: 1_250, renewsAt: subscription.current_period_end, endsAt: null } });
@@ -176,21 +187,21 @@ test("a plan: each month a camelRun lot spent first and expiring at its period's
   await purchases.receive("SUBSCRIPTION_UPDATE", { ...subscription, status: 0, canceled_at: null, renewal_sku_ids: [] });
   await tick();
   await purchases.reconcile();
-  assert.equal(balance(user), 1_750);
+  assert.equal((await balance(user)), 1_750);
 
-  // Cancelled, then its period ends: camelRun takes what is left of the month, 70 credits spent today first.
-  camelRun.charge(user, "other", 400_000);
-  ended(`discord-plan:${subscription.id}:${new Date(subscription.current_period_start).toISOString()}`);
+  // Cancelled, then its period ends: local credits take what is left of the month, 70 credits spent today first.
+  await paidCharge(user, 400_000);
+  await ended(`discord-plan:${subscription.id}:${new Date(subscription.current_period_start).toISOString()}`);
   entitlement.ends_at = new Date(Date.now() - 60_000).toISOString();
   subscription.status = 1;
   await purchases.receive("ENTITLEMENT_UPDATE", { ...entitlement });
   await tick();
-  assert.equal(balance(user), 500);
+  assert.equal((await balance(user)), 500);
   assert.equal((await row(entitlement.id)).ended_at !== null, true);
   assert.deepEqual(await purchases.wallet(user), { credits: 500, plan: null });
   await purchases.reconcile();
-  assert.equal(balance(user), 500);
-  assert.equal(ledger(user, "expiry").length, 2);
+  assert.equal((await balance(user)), 500);
+  assert.equal((await ledger(user, "expiry")).length, 2);
 });
 
 test("a renewal the gateway missed: the reconciler reads the subscription once the month is over", async () => {
@@ -199,14 +210,14 @@ test("a renewal the gateway missed: the reconciler reads the subscription once t
   const { subscription, entitlement } = store.subscribe(IDS.plan, user, new Date(now - 30 * DAY), new Date(now - 60_000));
   await quiet(async () => { await purchases.receive("ENTITLEMENT_CREATE", { ...entitlement }); await tick(); });
   // Seen only once its period was over: nothing granted (its credits would expire as they came).
-  assert.equal(balance(user), 0);
+  assert.equal((await balance(user)), 0);
   const reads = () => discord.find("GET", new RegExp(`^/skus/${IDS.plan}/subscriptions\\?user_id=${user}$`)).length;
   const before = reads();
   store.renew(subscription, new Date(now + 30 * DAY));
   await purchases.reconcile();
   assert.equal(reads(), before + 1);
-  assert.equal(balance(user), 1_250, "the next month's granted");
-  assert.equal(ledger(user, "grant").length, 1);
+  assert.equal((await balance(user)), 1_250, "the next month's granted");
+  assert.equal((await ledger(user, "grant")).length, 1);
   // Now the month runs to the period's end: no read until then.
   await purchases.reconcile();
   assert.equal(reads(), before + 1);
@@ -218,32 +229,32 @@ test("a refund takes back what was granted, at most the balance; the rest is owe
   await purchases.receive("ENTITLEMENT_CREATE", { ...pack });
   await tick();
   // 700 credits spent.
-  camelRun.charge(user, "other", 4_000_000);
-  assert.equal(balance(user), 350);
+  await paidCharge(user, 4_000_000);
+  assert.equal((await balance(user)), 350);
   pack.deleted = true;
   await quiet(async () => { await purchases.receive("ENTITLEMENT_DELETE", { ...pack }); await tick(); });
   // 350 taken back; the 700 spent are owed: a negative adjustment, the balance below zero.
-  assert.equal(balance(user), -700);
+  assert.equal((await balance(user)), -700);
   const recorded = await row(pack.id);
   assert.deepEqual([recorded.deleted, recorded.clawed_back, recorded.unrecovered], [true, "3500000", "7000000"]);
-  assert.deepEqual(ledger(user, "refund").map(entry => [entry.amount, entry.key]), [[-3_500_000, `discord-refund:${pack.id}`]]);
-  assert.deepEqual(ledger(user, "adjustment").map(entry => [entry.amount, entry.key]), [[-7_000_000, `discord-refund-debt:${pack.id}`]]);
+  assert.deepEqual((await ledger(user, "refund")).map(entry => [entry.amount, entry.key]), [[-3_500_000, `discord-refund:${pack.id}`]]);
+  assert.deepEqual((await ledger(user, "adjustment")).map(entry => [entry.amount, entry.key]), [[-7_000_000, `discord-refund-debt:${pack.id}`]]);
   await purchases.reconcile();
-  assert.deepEqual([ledger(user, "refund").length, ledger(user, "adjustment").length, balance(user)], [1, 1, -700]);
+  assert.deepEqual([(await ledger(user, "refund")).length, (await ledger(user, "adjustment")).length, (await balance(user))], [1, 1, -700]);
   // Their next pack repays it first: nothing to spend until then, and the wallet says what they owe (below zero).
   assert.deepEqual(await purchases.wallet(user), { credits: -700, plan: null });
   const next = store.buy(IDS.pack1000, user);
   await purchases.receive("ENTITLEMENT_CREATE", { ...next });
   await tick();
-  assert.equal(balance(user), 350);
+  assert.equal((await balance(user)), 350);
 
   // A plan refunded in its first days, seen only by the reconciler: its month's credits taken back.
   const { entitlement } = store.subscribe(IDS.plan, "300000000000000106", new Date(Date.now() - 3_600_000), new Date(Date.now() + 30 * DAY));
   await purchases.reconcile();
-  assert.equal(balance("300000000000000106"), 1_250);
+  assert.equal((await balance("300000000000000106")), 1_250);
   entitlement.deleted = true;
   await purchases.reconcile();
-  assert.equal(balance("300000000000000106"), 0);
+  assert.equal((await balance("300000000000000106")), 0);
   assert.deepEqual((await row(entitlement.id)).unrecovered, "0");
   assert.deepEqual(await purchases.wallet("300000000000000106"), { credits: 0, plan: null });
 });
@@ -253,9 +264,9 @@ test("Application Test Mode purchases are granted, and recorded as tests; the op
   const pack = store.buy(IDS.pack2500, user, { type: 4 });
   await purchases.receive("ENTITLEMENT_CREATE", { ...pack });
   await tick();
-  assert.equal(balance(user), 2_650);
+  assert.equal((await balance(user)), 2_650);
   assert.equal((await row(pack.id)).test, true);
-  assert.match(ledger(user, "grant")[0]!.reference, /\(test\)$/);
+  assert.match((await ledger(user, "grant"))[0]!.reference ?? "", /\(test\)$/);
 
   const tool = opsTools(db, []).find(entry => entry.name === "purchases")!;
   const report = await tool.run({ days: 2 }) as { rows: Array<Record<string, number | string>>; summary: Record<string, unknown> };
@@ -282,10 +293,10 @@ test("a refund of an older pack takes and names the credits it granted", async (
   pack.deleted = true;
   await purchases.receive("ENTITLEMENT_DELETE", { ...pack });
   await tick();
-  assert.equal(balance(user), 0);
-  assert.deepEqual(ledger(user, "refund").map(entry => [entry.amount, entry.reference]), [[-10_000_000, "Refunded in Discord: 1000 credits"]]);
+  assert.equal((await balance(user)), 0);
+  assert.deepEqual((await ledger(user, "refund")).map(entry => [entry.amount, entry.reference]), [[-10_000_000, "Refunded in Discord: 1000 credits"]]);
   await purchases.reconcile();
-  assert.equal(ledger(user, "refund").length, 1);
+  assert.equal((await ledger(user, "refund")).length, 1);
 });
 
 test("a spend: taken once per key, refused whole when the balance is short, recorded", async () => {
@@ -294,26 +305,26 @@ test("a spend: taken once per key, refused whole when the balance is short, reco
   await purchases.receive("ENTITLEMENT_CREATE", { ...pack });
   await tick();
   assert.equal(await purchases.spend(user, 100, "made-with:bot1:2026-10-28", "No Made with camelAI on @mochi for 30 days"), true);
-  assert.equal(balance(user), 400);
+  assert.equal((await balance(user)), 400);
   assert.equal(await purchases.spend(user, 100, "made-with:bot1:2026-10-28", "No Made with camelAI on @mochi for 30 days"), true);
-  assert.equal(balance(user), 400);
+  assert.equal((await balance(user)), 400);
   assert.equal(await purchases.spend(user, 500, "made-with:bot2:2026-10-28", "No Made with camelAI on @quizzy for 30 days"), false);
-  assert.equal(balance(user), 400);
+  assert.equal((await balance(user)), 400);
   // camelRun refuses a key used again with other words (a bot renamed, were its name in them): why the made-with
   // switch's reference names the bot by its id.
   await assert.rejects(purchases.spend(user, 100, "made-with:bot1:2026-10-28", "No Made with camelAI on @mochi2 for 30 days"), /another entry|IDEMPOTENCY_CONFLICT|409/);
-  assert.equal(balance(user), 400);
+  assert.equal((await balance(user)), 400);
   const { rows } = await db.query("select key, credits from credit_spends where owner = $1", [user]);
   assert.deepEqual(rows, [{ key: "made-with:bot1:2026-10-28", credits: 100 }]);
   await assert.rejects(purchases.spend(user, 0.5, "made-with:bot3:2026-10-28", "x"), /whole number/);
   // camelRun's ledger says what it was: a spend, not a refund.
-  assert.deepEqual(ledger(user).filter(entry => entry.key === "made-with:bot1:2026-10-28").map(entry => [entry.kind, entry.amount]), [["spend", -1_000_000]]);
+  assert.deepEqual((await ledger(user)).filter(entry => entry.key === "made-with:bot1:2026-10-28").map(entry => [entry.kind, entry.amount]), [["spend", -1_000_000]]);
   // A spend posted as a refund before spends: its key again (a renewal retried) is camelRun's conflict, and taken already.
   await credits.refund(user, { amount: 1_000_000, key: "made-with:bot4:2026-10-01", reference: "No Made with camelAI on bot4 for 30 days", metadata: { spend: true } });
   await db.query("insert into credit_spends (key, owner, credits, reference) values ('made-with:bot4:2026-10-01', $1, 100, 'No Made with camelAI on bot4 for 30 days')", [user]);
-  assert.equal(balance(user), 300);
+  assert.equal((await balance(user)), 300);
   assert.equal(await purchases.spend(user, 100, "made-with:bot4:2026-10-01", "No Made with camelAI on bot4 for 30 days"), true);
-  assert.equal(balance(user), 300, "not taken twice");
+  assert.equal((await balance(user)), 300, "not taken twice");
 });
 
 test("a plan month bought later in a day: what was spent that day before it (from packs, an earlier month) isn't taken from the new month", async () => {
@@ -322,16 +333,16 @@ test("a plan month bought later in a day: what was spent that day before it (fro
   await purchases.receive("ENTITLEMENT_CREATE", { ...pack });
   await tick();
   // 350 credits of paid AI (200 raw, +75%) spent today, from the pack, before the plan.
-  camelRun.charge(user, "other", 2_000_000);
-  assert.equal(balance(user), 150);
+  await paidCharge(user, 2_000_000);
+  assert.equal((await balance(user)), 150);
   const { subscription, entitlement } = store.subscribe(IDS.plan, user, new Date(Date.now() - 60_000), new Date(Date.now() + 30 * DAY));
   await purchases.receive("ENTITLEMENT_CREATE", { ...entitlement });
   await purchases.receive("SUBSCRIPTION_CREATE", { ...subscription });
   await tick();
-  assert.equal(balance(user), 1_400);
+  assert.equal((await balance(user)), 1_400);
   assert.equal((await purchases.wallet(user)).plan?.left, 1_250, "the morning's 350 were the pack's");
   // Spent after it: the month's.
-  camelRun.charge(user, "other", 400_000);
+  await paidCharge(user, 400_000);
   assert.equal((await purchases.wallet(user)).plan?.left, 1_180);
 });
 
@@ -370,7 +381,7 @@ test("more than 100 plan entitlements: the reconciler lists them all, oldest fir
   const logs = console.log;
   console.log = () => {};
   try { await purchases.reconcile(); } finally { console.log = logs; }
-  assert.equal(balance(user), 1_250);
+  assert.equal((await balance(user)), 1_250);
   assert.equal((await row(oldest.id)).owner, user);
   const asked = pages().slice(before);
   assert.ok(asked.length >= 2 && asked.every(request => /[?&]after=\d+/.test(request.path)), asked.map(request => request.path).join(" "));
@@ -380,23 +391,29 @@ test("more than 100 plan entitlements: the reconciler lists them all, oldest fir
 test("an event that keeps failing is given up after 30 tries, loudly; the reconciler still grants it", async () => {
   const user = "300000000000000113";
   const pack = store.buy(IDS.pack500, user);
-  camelRun.fail("POST", /^\/v1\/end-users\/[^/]+\/entries$/, 400);
-  await quiet(async () => { await purchases.receive("ENTITLEMENT_CREATE", { ...pack }); await tick(); });
-  const event = async () => (await db.query("select tries, done_at, error from credit_events where data->>'id' = $1", [pack.id])).rows[0];
-  assert.deepEqual([(await event()).tries, (await event()).done_at], [1, null]);
-  // Its 29th failure was the last but one.
-  await db.query("update credit_events set tries = 29, next_at = now() where data->>'id' = $1", [pack.id]);
-  camelRun.fail("POST", /^\/v1\/end-users\/[^/]+\/entries$/, 400);
-  await quiet(() => tick());
-  const given = await event();
-  assert.equal(given.tries, 30);
-  assert.ok(given.done_at !== null);
-  assert.match(given.error, /^given up after 30 tries: /);
-  const { rows: [said] } = await db.query("select detail from ops_events where kind = 'purchase_event_abandoned' order by id desc limit 1");
-  assert.equal(said.detail.id, pack.id);
-  assert.equal(balance(user), 0);
-  await purchases.reconcile();
-  assert.equal(balance(user), 500);
+  const origPost = credits.local.post.bind(credits.local);
+  let failPost = true;
+  credits.local.post = async (...args) => { if (failPost) throw new Error("400 bad post"); return origPost(...args); };
+  try {
+    await quiet(async () => { await purchases.receive("ENTITLEMENT_CREATE", { ...pack }); await tick(); });
+    const event = async () => (await db.query("select tries, done_at, error from credit_events where data->>'id' = $1", [pack.id])).rows[0];
+    assert.deepEqual([(await event()).tries, (await event()).done_at], [1, null]);
+    // Its 29th failure was the last but one.
+    await db.query("update credit_events set tries = 29, next_at = now() where data->>'id' = $1", [pack.id]);
+    await quiet(() => tick());
+    const given = await event();
+    assert.equal(given.tries, 30);
+    assert.ok(given.done_at !== null);
+    assert.match(given.error, /^given up after 30 tries: /);
+    const { rows: [said] } = await db.query("select detail from ops_events where kind = 'purchase_event_abandoned' order by id desc limit 1");
+    assert.equal(said.detail.id, pack.id);
+    assert.equal((await balance(user)), 0);
+    failPost = false;
+    await purchases.reconcile();
+    assert.equal((await balance(user)), 500);
+  } finally {
+    credits.local.post = origPost;
+  }
 });
 
 test("a SKU id Discord lists with another type (the plan's group) holds that product, says so, and grants the others", async () => {
@@ -412,7 +429,7 @@ test("a SKU id Discord lists with another type (the plan's group) holds that pro
     await other.receive("ENTITLEMENT_CREATE", { ...pack });
     await tick(other);
   });
-  assert.equal(balance(user), 500);
+  assert.equal((await balance(user)), 500);
   const { rows: [held] } = await db.query("select done_at, error from credit_events where data->>'id' = $1", [entitlement.id]);
   assert.equal(held.done_at, null);
   assert.match(held.error, /plan's SKU is not confirmed/);
@@ -435,5 +452,5 @@ test("stopped (a drain): an event received is written down but starts no round h
   await holder.settled();
   const { rows: [event] } = await db.query("select done_at from credit_events where data->>'id' = $1", [pack.id]);
   assert.equal(event.done_at, null, "left for the node that holds the lease next");
-  assert.equal(balance(user), 0);
+  assert.equal((await balance(user)), 0);
 });

@@ -44,7 +44,7 @@ discord.handler = async req => {
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
-  node: "builder-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "builder-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   // Its own budget, as a test below uses it up.
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { dailyUsd: 10 } },
@@ -586,26 +586,35 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   assert.equal((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [counter.id])).rows[0].n, 0);
   assert.match((await tool("preview_transcript", { bot: "counter-bot", limit: 1 })).value.runs, /→ replied \(message \d+\): “answered: what's up\?” \(AI cost \$0\.02\)$/);
 
-  // The day's budget: the person's "builder" bucket as camelRun counts it (their builder's turns and the previews' AI
+  // The day's budget: the person's "builder" bucket as local credits count it (their builder's turns and the previews' AI
   // together), the previews' part from our own row.
   const day = camelRun.endUser(USERS.ana.id);
-  day.spent.builder = 1_520_000;
+  const setAnaBuilder = async (micro: number) => {
+    const today = new Date().toISOString().slice(0, 10);
+    await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+      values ($1, $2, $3::date, 'builder', $4, 0, 0)
+      on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+      [node.credits.local.tenant, USERS.ana.id, today, micro]);
+    day.spent.builder = micro;
+  };
+  await setAnaBuilder(1_520_000);
   assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
-  // camelRun busy: a 503 to try again, not a server error.
-  camelRun.down("GET", /^\/v1\/end-users\//);
+  // Credits busy: a 503 to try again, not a server error.
+  const origToday = node.credits.today.bind(node.credits);
+  node.credits.today = async () => { throw Object.assign(new Error("credits busy"), { status: 503 }); };
   const busy = await call(ana, "GET", "/api/builder/budget");
   assert.deepEqual([busy.status, busy.body.error.code], [503, "busy"]);
-  camelRun.heal();
-  // Used up between them: camelRun refuses a preview's AI at the line, in the daily limit's words, and the person's next
+  node.credits.today = origToday;
+  // Used up between them: refuses a preview's AI at the line, in the daily limit's words, and the person's next
   // message is refused before camelRun runs it.
-  day.spent.builder = 10_000_000;
+  await setAnaBuilder(10_000_000);
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
   assert.match(refused.outcome.error, /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
   // The agent itself has no limit of its own: the bucket is the day.
   assert.equal(camelRun.agent(agentId)!.spendLimit, undefined);
-  day.spent.builder = 0;
+  await setAnaBuilder(0);
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
 });
 

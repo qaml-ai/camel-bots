@@ -56,7 +56,7 @@ discord.handler = async req => {
 const { pool } = await testDatabase();
 const db = pool();
 const nodeConfig: Parameters<typeof createNode>[0] = {
-  node: "shared-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "shared-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -801,8 +801,16 @@ test("a requester with no credit left hears so, as for a message, and no brief i
   const token = (await namedInvite(mochi, "cy")).token;
   assert.equal((await api("cy", "POST", `/api/bot-invites/${token}/join`)).status, 200);
   const cy = camelRun.endUser(USERS.cy.id);
+  const setLocalSpent = async (owner: string, micro: number) => {
+    const today = new Date().toISOString().slice(0, 10);
+    await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+      values ($1, $2, $3::date, 'builder', $4, 0, 0)
+      on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+      [node.credits.local.tenant, owner, today, micro]);
+  };
   const [spent, balance] = [cy.spent.builder, cy.balance];
   cy.spent.builder = 1e12; cy.balance = 0;
+  await setLocalSpent(USERS.cy.id, 1e12);
   try {
     const before = await db.query("select count(*)::int as n from manager_briefs where person = $1", [USERS.cy.id]);
     const refused = await call("work_on_bot", { bot: "mochi", task: "Add /dice-reroll." }, builders.cy, { run: runOf("cy", "add a reroll") });
@@ -811,6 +819,7 @@ test("a requester with no credit left hears so, as for a message, and no brief i
     assert.equal((await db.query("select count(*)::int as n from manager_briefs where person = $1", [USERS.cy.id])).rows[0].n, before.rows[0].n);
   } finally {
     cy.spent.builder = spent; cy.balance = balance;
+    await setLocalSpent(USERS.cy.id, 0);
   }
   // Credit that runs out after that check, before its brief's turn: camelRun refuses the prompt for Cy's credit, and
   // the brief fails with the words Cy hears for a message; the owner is never billed in Cy's place.
@@ -818,7 +827,11 @@ test("a requester with no credit left hears so, as for a message, and no brief i
   const ahead = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-median." }, builders.ana, { run: runOf("ana", "add a median") })).value.brief as string;
   const late = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-mode." }, builders.cy, { run: runOf("cy", "add a mode") })).value.brief as string;
   assert.equal((await briefOf(late)).state, "pending");
+  const prevEnabled = camelRun.credits.settings.enabled;
+  camelRun.credits.settings.enabled = true;
+  camelRun.credits.settings.allowances = { builder: 5_000_000 };
   cy.spent.builder = 1e12; cy.balance = 0;
+  await setLocalSpent(USERS.cy.id, 1e12);
   try {
     // Ana's brief may itself wait behind one an earlier step left running. End it only once camelRun has its prompt:
     // the brief is marked sent before its prompt is posted, and a prompt that came after its end would start it again.
@@ -830,7 +843,9 @@ test("a requester with no credit left hears so, as for a message, and no brief i
     assert.match((await briefOf(late)).error, /used up/);
     assert.equal(prompts().some(prompt => prompt.requestId === late), false);
   } finally {
+    camelRun.credits.settings.enabled = prevEnabled;
     cy.spent.builder = spent; cy.balance = balance;
+    await setLocalSpent(USERS.cy.id, 0);
   }
   // Only an end user camelRun doesn't know bills the owner instead (and says so in the logs).
   camelRun.unknownEndUsers.add(USERS.cy.id);
@@ -1013,7 +1028,7 @@ test("two starting nodes reconcile empty shares once, run Builder's hooks and pr
   const stop = camelRun.hold("POST", new RegExp(`/v1/agents/${brief.agentId}/abort$`));
   let started: BotsNode[] | undefined;
   const starting = Promise.all(["reconcile-a", "reconcile-b"].map(async name => {
-    const next = await createNode({ ...nodeConfig, node: name, database: pool(), dir: tempDir() });
+    const next = await createNode({ ...nodeConfig, node: name, database: pool()});
     t.after(() => next.crash());
     return next;
   })).then(nodes => { started = nodes; });
@@ -1272,8 +1287,16 @@ test("a failed manager brief stays readable when no credit remains to deliver it
   const bot = (await call("create_bot", { name: "no-credit-status", description: "Failure visibility without another AI turn" }, builders.ana)).value.bot.id;
   const sent = (await call("work_on_bot", { bot, task: "Add a dice command" }, builders.ana)).value;
   const user = camelRun.endUser(USERS.ana.id)!;
+  const prevEnabled = camelRun.credits.settings.enabled;
+  camelRun.credits.settings.enabled = true;
+  camelRun.credits.settings.allowances = { builder: 5_000_000 };
   const spent = user.spent.builder, balance = user.balance;
   user.spent.builder = 1e12; user.balance = 0;
+  const today = new Date().toISOString().slice(0, 10);
+  await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+    values ($1, $2, $3::date, 'builder', 1000000000000, 0, 0)
+    on conflict (tenant, end_user, day, bucket) do update set allowance_spent = 1000000000000, paid_spent = 0, written_off = 0`,
+    [node.credits.local.tenant, USERS.ana.id, today]);
   try {
     camelRun.end(sent.agentId, sent.brief, { error: "Compaction failed: Summarization produced no text", usage: { costUsd: 0.02 } });
     await until(async () => (await briefOf(sent.brief)).state === "undelivered", "credit refusal recorded");
@@ -1282,7 +1305,12 @@ test("a failed manager brief stays readable when no credit remains to deliver it
     assert.equal(status.body.status, "failed");
     assert.equal(status.body.state, "undelivered");
     assert.match(status.body.error, /Compaction failed/);
-  } finally { user.spent.builder = spent; user.balance = balance; }
+  } finally {
+    camelRun.credits.settings.enabled = prevEnabled;
+    user.spent.builder = spent; user.balance = balance;
+    await db.query("delete from end_user_days where tenant = $1 and end_user = $2 and day = $3::date and bucket = 'builder'",
+      [node.credits.local.tenant, USERS.ana.id, today]);
+  }
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
 

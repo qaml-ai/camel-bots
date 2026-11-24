@@ -21,7 +21,7 @@ test("game status reaches live and preview handlers, uses the real owner and a s
   const camelRun = await fakeCamelRun(); t.after(() => camelRun.close());
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec(); t.after(() => v8.close());
-  const node = await createNode({ node: "games", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+  const node = await createNode({ node: "games", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1 } });
   t.after(() => node.crash());

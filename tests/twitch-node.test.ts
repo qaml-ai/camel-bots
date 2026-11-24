@@ -44,7 +44,7 @@ test("a release with `twitch` subscribes; Twitch's challenge and its signed go-l
   const start = async (name: string, withTwitch: boolean) => {
     const { pool } = await testDatabase();
     const node = await createNode({
-      node: name, database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+      node: name, database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
       discord: { token: "bot-token", applicationId: SHARED, publicKey: keys.publicKeyHex, apiBase: discord.url, gateway: false },
       camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
       web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters" },

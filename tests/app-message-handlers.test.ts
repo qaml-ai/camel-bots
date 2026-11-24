@@ -52,7 +52,7 @@ test("a bot without a message handler gets no messages, DMs neither; replies and
     await rest.stop();
   });
   node = await createNode({
-    node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: counted,
+    node: "node-a", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: counted,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
   });
@@ -231,7 +231,7 @@ test("Chat in DMs, through the node: the click opens the DM talking to the bot, 
     await rest.stop();
   });
   node = await createNode({
-    node: "node-b", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    node: "node-b", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
   });
@@ -278,7 +278,7 @@ test("round 3: dispatch skips consent reads until the first other server, then c
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] }
     : req.path === `/channels/${SHARED}` ? { body: { id: SHARED, guild_id: GUILD, type: 0 } } : undefined;
   const { pool } = await testDatabase();
-  node = await createNode({ node: "consent-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test", pool: v8,
+  node = await createNode({ node: "consent-test", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test", pool: v8,
     discord: { token: "test", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "test", configureCredits: false } });
   const { db, directory, versions, dispatcher } = node;

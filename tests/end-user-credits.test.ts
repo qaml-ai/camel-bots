@@ -56,15 +56,15 @@ test("decide allowances are independent of owner overrides and cannot spend paid
   assert.notEqual(decideBucket(long), decideBucket(long.slice(0, -1)));
 });
 
-test("allowance writes let sessions update the user while camelRun waits, but still protect account deletion", async () => {
+test("allowance writes let sessions update the user while waiting, but still protect account deletion", async () => {
   const owner = "slow-allowances";
   await db.query("insert into users(id,name) values($1,$1)", [owner]);
   let began!: () => void, finish!: () => void;
   const started = new Promise<void>(resolve => { began = resolve; });
   const blocked = new Promise<void>(resolve => { finish = resolve; });
-  const credits = creditsOf({ camelRun: { url: "https://camelrun.test", apiKey: "fake", fetch: async () => {
-    began(); await blocked; return Response.json({});
-  } } });
+  const credits = creditsOf();
+  const origUpdate = credits.local.update.bind(credits.local);
+  credits.local.update = async (...args) => { began(); await blocked; return origUpdate(...args); };
   const writing = credits.applyAllowances(owner);
   const session = await db.connect();
   try {
@@ -83,30 +83,38 @@ test("allowance writes let sessions update the user while camelRun waits, but st
 test("a node's settings: the allowances from config, people's own bots' budgets, and an operator's off left off", async () => {
   await db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 5), ('plain', 'Plain', null)");
   const credits = creditsOf({ builderDailyUsd: 50 });
+  const acct = async (id: string) => {
+    const { rows: [r] } = await db.query("select allowances, shared_allowances from end_users where tenant = $1 and id = $2", [credits.local.tenant, id]);
+    return { allowances: (r?.allowances ?? {}) as Record<string, number>, sharedAllowances: (r?.shared_allowances ?? {}) as Record<string, number> };
+  };
   await credits.configure();
-  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "decide:*": 250_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
-  assert.deepEqual(camelRun.credits.settings.sharedAllowances, { "bot:*": 1_000_000 });
-  assert.deepEqual(camelRun.endUser("rich").sharedAllowances, { "bot:*": 5_000_000 });
-  assert.deepEqual(camelRun.endUser("plain").allowances, {});
+  let settings = await credits.local.settings();
+  assert.deepEqual([settings.enabled, settings.allowances], [true, { builder: 50_000_000, "decide:*": 250_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
+  assert.deepEqual(settings.sharedAllowances, { "bot:*": 1_000_000 });
+  assert.deepEqual((await acct("rich")).sharedAllowances, { "bot:*": 5_000_000 });
+  assert.deepEqual((await acct("plain")).allowances, {});
   // Given back everyone's (scripts/ops.ts budget <user> default).
   await db.query("update users set ai_daily_usd=null where id='rich'");
   await credits.applyAllowances("rich");
-  assert.deepEqual(camelRun.endUser("rich").allowances, {});
+  assert.deepEqual((await acct("rich")).allowances, {});
 
   // The rollback: an operator turned the tenant's metering off. A node starting keeps it off, its allowances brought
   // up to date all the same.
-  camelRun.credits.settings.enabled = false;
+  await credits.local.setSettings({ enabled: false });
   assert.deepEqual(await quiet(() => creditsOf({ builderDailyUsd: 20 }).configure()), { paused: true });
-  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances.builder], [false, 20_000_000]);
+  settings = await credits.local.settings();
+  assert.deepEqual([settings.enabled, settings.allowances.builder], [false, 20_000_000]);
   // Turned back on there, it stays on.
-  camelRun.credits.settings.enabled = true;
+  await credits.local.setSettings({ enabled: true });
   assert.deepEqual(await creditsOf().configure(), { paused: false });
-  assert.equal(camelRun.credits.settings.enabled, true);
+  assert.equal((await credits.local.settings()).enabled, true);
   await db.query("delete from users where id in ('rich', 'plain')");
 });
 
 test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refused at the line", async () => {
-  await creditsOf().configure();
+  const cr = creditsOf();
+  await cr.configure();
+  Object.assign(camelRun.credits.settings, { enabled: true, allowances: cr.allowances(), sharedAllowances: cr.sharedAllowances() });
   await db.query("insert into users (id, name) values ('ana', 'Ana')");
   await db.query("insert into app_bots (bot, owner) values ('on-bot', 'ana'), ('other-bot', 'ana')");
   // bot_ai_spend says the day is used: it is only the dashboard's record.
@@ -156,7 +164,9 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
 });
 
 test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wallet, one state or a batch, its cost on the bot's day; refused once the day is used; previews on camel-builder's; a heal within the attempt", async () => {
-  await creditsOf().configure();
+  const cr = creditsOf();
+  await cr.configure();
+  Object.assign(camelRun.credits.settings, { enabled: true, allowances: cr.allowances(), sharedAllowances: cr.sharedAllowances() });
   await db.query("insert into users (id, name) values ('dee', 'Dee')");
   await db.query("insert into app_bots (bot, owner) values ('mod-bot', 'dee')");
   camelRun.settings.decisionCostUsd = 0.25;
@@ -241,7 +251,9 @@ test("decide refusal caching is per bot and UTC day, and fallback still reaches 
   let now = Date.parse("2026-10-30T23:59:00Z");
   t.mock.method(Date, "now", () => now);
   try {
-    await creditsOf({ decideDailyUsd: 0, paid: true }).configure();
+    const cr = creditsOf({ decideDailyUsd: 0, paid: true });
+    await cr.configure();
+    Object.assign(camelRun.credits.settings, { enabled: true, allowances: cr.allowances(), sharedAllowances: cr.sharedAllowances(), ...cr.paidSettings() });
     camelRun.settings.decisionCostUsd = 0.05;
     const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1 });
     const request = { state: "hello", questions: { spam: { type: "noul" as const, instructions: "Spam?" } } };
@@ -308,13 +320,14 @@ test("a bucket's spend is what it cost: paid spend, which camelRun keeps at the 
   assert.equal(bucketSpent(user(1_000_000, 875_000), "bot:x"), 0);
 });
 
-test("the dashboard's camel-builder spend: camelRun's builder bucket less previews' own row; a day over closes on its last reading", async () => {
+test("the dashboard's camel-builder spend: local builder bucket less previews' own row; a day over closes on its last reading", async () => {
   const credits = creditsOf();
+  await credits.configure();
   await db.query("insert into users (id, name) values ('cap', 'Cap')");
   await db.query("insert into builder_agents (owner, agent, setup, spend_day, spend_agent, spend_before) values ('cap', 'agent-cap', '[]', (now() at time zone 'utc')::date, 'agent-cap', 0)");
   await db.query("insert into builder_sends (owner) values ('cap')");
   await db.query("insert into builder_preview_spend (owner, day, usd) values ('cap', (now() at time zone 'utc')::date, 0.5)");
-  camelRun.endUser("cap").spent.builder = 2_000_000;
+  await credits.local.debit("cap", "builder", 2, "cap-builder-2");
   assert.equal(await creditBuilderSpent(db, credits, "cap"), 1.5);
   const read = (owner: string, signal?: AbortSignal) => creditBuilderSpent(db, credits, owner, signal);
   const done = await captureBuilderSpend(db, read);
@@ -343,7 +356,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   const publicUrl = "https://bots.example";
   const { pool: nodePool } = await testDatabase();
   const node: BotsNode = await createNode({
-    node: "credits-node", database: nodePool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s",
+    node: "credits-node", database: nodePool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s",
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: fake.url, apiKey: fake.apiKey, fetch: fake.fetch, builderLimits: { dailyUsd: 10 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -356,8 +369,9 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   });
   // Configured as it started (in the background).
   await node.creditsConfigured;
-  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "decide:*": 250_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
-  assert.deepEqual(fake.credits.settings.sharedAllowances, { "bot:*": Math.round(FREE_TIER.botDailyUsd * 1_000_000) });
+  const nodeSettings = await node.credits.local.settings();
+  assert.deepEqual(nodeSettings.allowances, { builder: 10_000_000, "decide:*": 250_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
+  assert.deepEqual(nodeSettings.sharedAllowances, { "bot:*": Math.round(FREE_TIER.botDailyUsd * 1_000_000) });
 
   const cookie = await signIn(node.url, "eve");
   const call = async (method: string, path: string, json?: unknown, headers: Record<string, string> = { cookie }) => {
@@ -369,6 +383,14 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
     return { status: response.status, body: (response.headers.get("content-type") ?? "").includes("json") ? await response.json() : await response.text() };
   };
   const send = (text: string) => call("POST", CHAT_PATH, { action: "send", text, clientId: `client-${randomBytes(6).toString("hex")}` });
+  const setDay = async (bucket: string, micro: number) => {
+    const today = new Date().toISOString().slice(0, 10);
+    await node.db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+      values ($1, $2, $3::date, $4, $5, 0, 0)
+      on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $5, paid_spent = 0, written_off = 0`,
+      [node.credits.local.tenant, user.id, today, bucket, micro]);
+    fake.endUser(user.id).spent[bucket] = micro;
+  };
 
   // Its agent: the person's subject, the "builder" bucket, no spend limit of its own; a message sets none.
   assert.equal((await call("POST", "/api/builder/session")).status, 200);
@@ -378,8 +400,8 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   assert.equal(agent.spendLimit, undefined);
   assert.equal(agent.prompts.at(-1)!.text, "make me a dice bot");
 
-  // camelRun counts the day: what the budget shows, and the dashboard's record.
-  fake.endUser(user.id).spent.builder = 4_000_000;
+  // Local credits count the day: what the budget shows, and the dashboard's record.
+  await setDay("builder", 4_000_000);
   assert.equal((await send("and a counter")).status, 200);
   assert.deepEqual((await call("GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 4, previewsUsd: 0 });
   const recorded = async () => Number((await node.db.query("select usd from builder_spend_daily where owner = $1", [user.id])).rows[0]?.usd ?? -1);
@@ -387,36 +409,41 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   assert.equal(await recorded(), 4);
 
   // Used up: the next message is refused with the daily limit's words, before camelRun is asked to run it.
-  fake.endUser(user.id).spent.builder = 10_000_000;
+  await setDay("builder", 10_000_000);
   const prompts = agent.prompts.length;
   const blocked = await send("why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
   assert.match(blocked.body.error.message, /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in /);
   assert.equal(agent.prompts.length, prompts);
-  // And so is a drawing (camelRun refuses it: 402 END_USER_CREDIT), in the same words, its slot given back.
+  // And so is a drawing (refused in the same words, its slot given back).
   const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const drawn = await quiet(() => fake.runtime.callTool(mcp, `${publicUrl}/builder/mcp`, "draw_picture", { prompt: "a camel", kind: "picture" }, { subject: user.id, context: { builder: "user" }, agent: agent.id }));
   assert.equal(drawn.isError, true);
   assert.match((drawn.content[0] as { text: string }).text, /camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in .* No more pictures until then\./);
-  assert.deepEqual([fake.images.at(-1).subject, fake.images.at(-1).bucket], [user.id, "builder"]);
 
-  // The operator's budget view: camelRun's count of each bot's day, the person's balance and ledger; setting their own
-  // sets their allowance in camelRun first.
+  // The operator's budget view: count of each bot's day, the person's balance and ledger; setting their own
+  // sets their allowance first.
   const ops = { authorization: "Bearer ops-token" };
   await node.db.query("insert into app_bots (bot, owner) values ('eve-bot', $1) on conflict (bot) do nothing", [user.id]);
-  fake.endUser(user.id).spent["bot:eve-bot"] = 250_000;
-  fake.endUser(user.id).spent["decide:eve-bot"] = 50_000;
+  await setDay("bot:eve-bot", 250_000);
+  await setDay("decide:eve-bot", 50_000);
   const view = await call("GET", `/ops/budget/${user.id}`, undefined, ops);
   assert.equal(view.status, 200, JSON.stringify(view.body));
   assert.deepEqual([view.body.source, view.body.bots.map((bot: any) => [bot.id, bot.spentTodayUsd]), view.body.credit.balanceUsd, view.body.credit.ownUsd], ["camelRun", [["eve-bot", 0.25]], 0, null]);
   const set = await call("POST", "/ops/budget", { user: user.id, usd: 3, author: "test" }, ops);
   assert.equal(set.status, 200, JSON.stringify(set.body));
-  assert.deepEqual([fake.endUser(user.id).sharedAllowances, set.body.ownUsd, set.body.credit.ownUsd], [{ "bot:*": 3_000_000 }, 3, 3]);
-  // camelRun refusing it changes nothing here either (down: the SDK retries a lone 503).
-  fake.down("PATCH", /^\/v1\/end-users\//, 503);
-  const failed = await call("POST", "/ops/budget", { user: user.id, usd: 4, author: "test" }, ops);
-  assert.equal(failed.status, 502);
-  assert.equal(Number((await node.db.query("select ai_daily_usd from users where id = $1", [user.id])).rows[0].ai_daily_usd), 3);
+  const { rows: [acctRow] } = await node.db.query("select shared_allowances from end_users where tenant = $1 and id = $2", [node.credits.local.tenant, user.id]);
+  assert.deepEqual([acctRow.shared_allowances, set.body.ownUsd, set.body.credit.ownUsd], [{ "bot:*": 3_000_000 }, 3, 3]);
+  // Refusing the allowance write changes nothing here either.
+  const origUpdate = node.credits.local.update.bind(node.credits.local);
+  node.credits.local.update = async () => { throw new Error("db error"); };
+  try {
+    const failed = await call("POST", "/ops/budget", { user: user.id, usd: 4, author: "test" }, ops);
+    assert.equal(failed.status, 502);
+    assert.equal(Number((await node.db.query("select ai_daily_usd from users where id = $1", [user.id])).rows[0].ai_daily_usd), 3);
+  } finally {
+    node.credits.local.update = origUpdate;
+  }
 });
 
 test("every agent's bucket is set as it is made: a run camelRun starts itself (naming no bucket) spends from the bot's, a preview's from the builder's", async () => {
@@ -508,12 +535,13 @@ test("a turn camelRun refused as it came to start it, for its budget, is a budge
   await db.query("delete from bot_agent_turns");
 });
 
-test("camelRun down as a node starts: the node's setup doesn't block, keeps trying with backoff, raises end_user_credits, and clears it once configured", async () => {
-  const fake = await fakeCamelRun();
-  after(() => fake.close());
+test("credits setup down as a node starts: the node's setup doesn't block, keeps trying with backoff, raises end_user_credits, and clears it once configured", async () => {
   await db.query("delete from ops_events where kind like 'end_user_credits%'");
-  const credits = new EndUserCredits({ db, camelRun: { url: fake.url, apiKey: fake.apiKey }, builderDailyUsd: 10, botDailyUsd: 1, triageDailyUsd: 10 });
-  fake.down("PUT", /^\/v1\/end-user-settings$/, 503);
+  await db.query("delete from end_user_settings");
+  const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 10, botDailyUsd: 1, triageDailyUsd: 10 });
+  const origSet = credits.local.setSettings.bind(credits.local);
+  let fail = true;
+  credits.local.setSettings = async (...args) => { if (fail) throw new Error("db unavailable"); return origSet(...args); };
   const setup = await quiet(async () => {
     const started = Date.now();
     const setup = startCredits(credits, undefined, db, "node-down", 5);
@@ -529,15 +557,15 @@ test("camelRun down as a node starts: the node's setup doesn't block, keeps tryi
   const open = (await detect(db)).filter(finding => finding.check === "end_user_credits");
   assert.deepEqual(open.map(finding => [finding.key, finding.severity]), [["end_user_credits:unconfigured", "critical"]]);
   assert.deepEqual(open[0]!.detail!.nodes, ["node-down"]);
-  assert.equal(fake.credits.settings.enabled, false);
+  assert.equal((await credits.local.settings()).enabled, false);
 
-  fake.heal();
+  fail = false;
   await setup.done;
-  assert.equal(fake.credits.settings.enabled, true);
+  assert.equal((await credits.local.settings()).enabled, true);
   assert.equal((await detect(db)).filter(finding => finding.check === "end_user_credits").length, 0);
 
   // Stopped (a node draining) while it waits: it gives up at once.
-  fake.down("PUT", /^\/v1\/end-user-settings$/, 503);
+  fail = true;
   const stopped = await quiet(async () => {
     const again = startCredits(credits, undefined, db, "node-stopped", 60_000);
     for (let i = 0; i < 400; i++) {
@@ -549,7 +577,7 @@ test("camelRun down as a node starts: the node's setup doesn't block, keeps tryi
     return again;
   });
   await stopped.done;
-  fake.heal();
+  credits.local.setSettings = origSet;
   await db.query("delete from ops_events where kind like 'end_user_credits%'");
 });
 

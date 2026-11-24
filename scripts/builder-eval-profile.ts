@@ -22,8 +22,6 @@ const unused = (reason: string): EnvSetting => ({ class: "unused", reason });
 
 /** Every setting the production node reads, plus retired names deployments can still supply. */
 export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
-  BOT_AGENTS_V2: product("Selects native v2 bot, preview and voice agents."),
-  BOT_AI_V2_TEXT: product("Selects native v2 for eligible bot text calls."),
   BOT_MODEL: product("Sets the model bots use for AI."),
   BOT_MODEL_FALLBACK: product("Sets the retry model for bot AI."),
   BUILDER_MODEL: product("Sets the v1 builder model."),
@@ -32,7 +30,6 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   CAMELRUN_SKILLS: product("Serves the SDK reference and authoring guides as camelRun v2 skills, which changes camel-builder's prompt."),
   BUILDER_THINKING: product("Sets thinking on the v1 path."),
   BUILDER_V2_MODEL: product("Sets the native builder model."),
-  BUILDER_V2_NEW: product("Selects v2 for new builders."),
   BUILDER_VISION_MODEL: product("Describes images for builders without vision."),
   BUILDER_WEB: product("Controls the builder's web tools and their prompt instructions."),
   MANAGER_V2_MODEL: product("Sets the native shared-bot manager model."),
@@ -47,7 +44,6 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   ERLC_API_KEY: secret("Enables ER:LC calls and the log feed."),
   GPT_CREDIT_MULTIPLIER: product("Scales GPT charges to local wallets."),
   HEAL_MODE: product("Controls automatic repairs and prompts in builder chats."),
-  LOCAL_END_USER_CREDITS: product("Selects local credit accounting."),
   MODERATION_BREAKER_COOLOFF_MIN: product("Sets how long tripped bots pause destructive actions."),
   MODERATION_BREAKER_CHANNELS: product("Caps destructive channel actions in the breaker window."),
   MODERATION_BREAKER_ERLC: product("Caps ER:LC bans in the breaker window."),
@@ -83,7 +79,6 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   WORKERD_MAX_CONCURRENT: processSetting(false, "Use the eval pool's capacity."),
   WORKERD_BIN: processSetting(false, "Use the locally installed workerd binary."),
 
-  BUILDER_V2_CANARY: local("The harness owns the canary placements."),
   BUILDER_V2_TENANT: local("The harness owns its camelRun tenant and key."),
   CAMELRUN_API_KEY: local("Authenticate to the eval's camelRun tenant."),
   CAMELRUN_URL: local("Connect to the harness's camelRun endpoint."),
@@ -159,7 +154,12 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   TRIAGE_USER_FAULT_HOURS: off("Sets the triage threshold for persistent user faults."),
   TRIAGE_WRITES: off("Controls triage writes to GitHub."),
 
+  BOT_AGENTS_V2: unused("Native v2 bot, preview and voice agents are now always on."),
+  BOT_AI_V2_TEXT: unused("Native v2 bot text calls are now always on."),
+  BUILDER_V2_CANARY: unused("Per-user v2 canary overrides are retired; all builders run on v2."),
+  BUILDER_V2_NEW: unused("Native v2 builders are now always on."),
   ISSUE_REPORT_TO: unused("Issue reports now go in the watcher's digest."),
+  LOCAL_END_USER_CREDITS: unused("Local Postgres end-user credit accounting is now always on."),
   OPS_MCP_USERS: unused("Production fixes the operator list in code."),
   OPS_MCP_CODE_USERS: unused("Production grants the same tool access to all operators."),
   OPS_MCP_SUPPORT_USERS: unused("Production grants the same support access to all operators."),
@@ -259,10 +259,6 @@ function compareLive(live: ProfileData, recorded: ProductionProfile, allowDrift:
   return { ...live, source: "live", drift };
 }
 
-// The CLI chooses one profile, then calls variantOverrides(env). Remember its actual rollout,
-// including a missing BUILDER_V2_NEW on a live revision when drift was allowed.
-let selectedRollout: "on" | "off" | undefined;
-
 /** Use the snapshot only when the caller selects it. */
 export async function productionProfile(
   options: { mode?: "live" | "recorded"; allowDrift?: boolean } = {},
@@ -280,7 +276,6 @@ export async function productionProfile(
     }
     profile = compareLive(live, recorded, options.allowDrift ?? process.env.ALLOW_DRIFT === "1");
   }
-  selectedRollout = profile.env.BUILDER_V2_NEW === "on" ? "on" : "off";
   return profile;
 }
 
@@ -288,19 +283,18 @@ function rejectThinking(name: string): never {
   throw new Error(`${name} would change nothing a v2 builder or manager runs. camelRun v2 accepts no thinking or reasoning field, the v2 builder and manager definitions send none, and camelRun runs every Azure model at low effort. Only v1 paths use builderThinking.`);
 }
 
-function validateOverrides(overrides: Record<string, unknown>, builderV2New: string | undefined): asserts overrides is Record<string, string> {
+function validateOverrides(overrides: Record<string, unknown>): asserts overrides is Record<string, string> {
   for (const [name, value] of Object.entries(overrides)) {
-    if (name === "MANAGER_THINKING") rejectThinking(name);
+    if (name === "MANAGER_THINKING" || name === "BUILDER_THINKING") rejectThinking(name);
     const setting = ENV_NAMES[name];
     if (setting?.class !== "product") throw new Error(`${name} is not a product setting. Only product settings can be overridden.`);
     if (setting.secret) throw new Error(`${name} is a secret and cannot be overridden.`);
     if (typeof value !== "string") throw new Error(`${name} must have a string environment value.`);
   }
-  if ("BUILDER_THINKING" in overrides && (overrides.BUILDER_V2_NEW ?? builderV2New) === "on") rejectThinking("BUILDER_THINKING");
 }
 
-/** Uses the selected rollout. Callers comparing multiple profiles can pass the baseline explicitly. */
-export function variantOverrides(env: Record<string, string | undefined>, profile?: Pick<ProductionProfile, "env">): Record<string, string> {
+/** Parses eval variant overrides from env. */
+export function variantOverrides(env: Record<string, string | undefined>): Record<string, string> {
   let overrides: Record<string, unknown> = {};
   if (env.MANAGER_THINKING !== undefined) rejectThinking("MANAGER_THINKING");
   if (env.MODEL !== undefined) overrides.BUILDER_V2_MODEL = env.MODEL;
@@ -315,8 +309,7 @@ export function variantOverrides(env: Record<string, string | undefined>, profil
     // Object spread preserves all own names (including an invalid "__proto__" for validation).
     overrides = { ...overrides, ...extra };
   }
-  const builderV2New = profile ? profile.env.BUILDER_V2_NEW : selectedRollout ?? env.BUILDER_V2_NEW ?? readRecorded().env.BUILDER_V2_NEW;
-  validateOverrides(overrides, builderV2New);
+  validateOverrides(overrides);
   return overrides;
 }
 
@@ -340,7 +333,7 @@ export function evalProductOptions(profile: ProductionProfile, overrides: Record
   forced: Record<string, string>;
   overrides: Record<string, string>;
 } {
-  validateOverrides(overrides, profile.env.BUILDER_V2_NEW);
+  validateOverrides(overrides);
   // Healing would prompt builders in the middle of a measured conversation.
   const forced = { HEAL_MODE: "off" };
   const processEnv: Record<string, string> = {};

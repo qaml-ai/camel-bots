@@ -18,10 +18,15 @@ test("routing selects only release metadata, without script or manifest bodies",
   await versions.release("routing", version.version);
   const queries: string[] = [];
   const queryDb = { query: (sql: string, values: unknown[]) => { queries.push(sql); return db.query(sql, values); } } as pg.Pool;
-  const dispatcher = new Dispatcher({ versions: new Versions(queryDb), db: queryDb } as any);
-  (dispatcher as any).onOwner = async () => ({ ran: false, reason: "forwarded" });
+  const dispatcher = new Dispatcher({
+    versions: new Versions(queryDb),
+    db: queryDb,
+    store: { open: async () => { throw new Error("stopped-after-routing"); } },
+    log: { write: async () => {} },
+    deliveries: { claim: async () => true },
+  } as any);
   assert.deepEqual(await dispatcher.dispatch({ kind: "message", bot: "routing", guild: "guild" } as any),
-    { ran: false, reason: "forwarded" });
+    { ran: false, reason: "stopped-after-routing", retry: true });
   assert.ok(queries.some(sql => sql.includes("bot_versions")));
   for (const sql of queries) {
     assert.doesNotMatch(sql, /\bscript\b|select\s+\*|\bv\.manifest\s*(?:,|from)/i);

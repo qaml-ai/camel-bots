@@ -54,32 +54,6 @@ export function builderV2TenantFromEnv(value: string | undefined): BuilderV2Tena
   return { tenantId: parsed.tenantId, apiKey: parsed.apiKey };
 }
 
-export function builderV2FromEnv(value: string | undefined): BuilderV2Config[] | undefined {
-  if (value === undefined) return undefined;
-  const invalid = () => new Error("Invalid BUILDER_V2_CANARY configuration");
-  let parsed: (Partial<BuilderV2Config> & { additional?: unknown }) | null;
-  try { parsed = JSON.parse(value); } catch { throw invalid(); }
-  if (!parsed || (parsed.additional !== undefined && !Array.isArray(parsed.additional))) throw invalid();
-  const owners = new Set<string>();
-  const tenants = new Set<string>();
-  const agents = new Set<string>();
-  // Older tasks read the first builder and ignore additional entries during rollout.
-  return [parsed, ...(parsed.additional ?? [])].map((entry: Partial<BuilderV2Config> | null) => {
-    if (!entry ||
-      typeof entry.owner !== "string" || !/^\d{17,20}$/.test(entry.owner) || owners.has(entry.owner) ||
-      typeof entry.tenantId !== "string" || !entry.tenantId || tenants.has(entry.tenantId) ||
-      typeof entry.agentId !== "string" || !entry.agentId || agents.has(entry.agentId) ||
-      typeof entry.apiKey !== "string" || !entry.apiKey) {
-      throw invalid();
-    }
-    const { owner, tenantId, agentId, apiKey } = entry;
-    owners.add(owner);
-    tenants.add(tenantId);
-    agents.add(agentId);
-    return { owner, tenantId, agentId, apiKey };
-  });
-}
-
 /** The identity has already passed signature, issuer, audience and expiry verification. */
 export function isBuilderV2Identity(config: BuilderV2Config | undefined, identity: RuntimeIdentity): boolean {
   return !!config && identity.tenant === config.tenantId && identity.agent === config.agentId &&

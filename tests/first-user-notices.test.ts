@@ -126,7 +126,7 @@ test("the idea's model call: one small run on the bots' model, on no one's budge
   camelRun.settings.runReply = () => ({ text: "Advantage rolls." });
   assert.equal(await ideas(bot), "advantage rolls");
   const run = camelRun.runs.at(-1);
-  assert.deepEqual([run.model, run.systemPrompt, run.subject, run.bucket, run.codeMode, run.spendLimit, run.dataCollection], ["azure/gpt-6-luna", IDEA_INSTRUCTIONS, undefined, undefined, false, { usd: FIRST_USER_LIMITS.idea.usd }, "deny"]);
+  assert.deepEqual([run.model, run.instructions, run.subject, run.bucket], ["azure/gpt-6-luna", IDEA_INSTRUCTIONS, undefined, undefined]);
   camelRun.settings.runReply = () => ({ status: "failed", text: "", error: { code: "runtime_error", message: "no" } });
   assert.equal(await ideas(bot), null);
   camelRun.settings.runReply = () => ({ text: "I would suggest adding many different things to this bot!" });
@@ -183,7 +183,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   const { pool } = await testDatabase();
   const db = pool();
   node = await createNode({
-    node: "tips-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "tips-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -346,7 +346,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   assert.deepEqual(await rows(tide), [{ kind: "follow_up", via: "dm", result: "skipped", idea: null, answer: null }]);
 
   // --- The first user besides the owner ---
-  camelRun.settings.runReply = body => body.name === "camelBots first-user idea" ? { text: "Advantage rolls" } : undefined;
+  camelRun.settings.runReply = body => body.instructions === IDEA_INSTRUCTIONS ? { text: "Advantage rolls" } : undefined;
   const vex = await goLive("gi", "vex");
   // Its owner's own use isn't one.
   await used(vex, USERS.gi.id);
@@ -362,7 +362,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
     ["Add advantage rolls", `${publicUrl}/bots/${vex}?ask=add+advantage+rolls`], ["Something else", `fu:u:o:${vex}`], ["Stop these", `fu:s:u:${vex}`],
   ]);
   assert.deepEqual(await rows(vex), [{ kind: "first_user", via: "dm", result: "sent", idea: "advantage rolls", answer: null }]);
-  const idea = camelRun.runs.find((entry: any) => entry.name === "camelBots first-user idea");
+  const idea = camelRun.runs.find((entry: any) => entry.instructions === IDEA_INSTRUCTIONS);
   assert.match(idea.input, /What it's for: Rolls dice for our group\nIts commands:\n- \/hello: Say hello/);
   // Once: another user later says nothing more.
   await used(vex, "300000000000000098");

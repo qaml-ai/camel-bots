@@ -73,7 +73,7 @@ rest.handler = req => {
 const camelRun = await fakeCamelRun();
 const { pool } = await testDatabase();
 const node: BotsNode = await createNode({
-  node: "acted-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: sandbox,
+  node: "acted-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: sandbox,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey },
   outbound: { allowHttp: true, allow: ["127.0.0.1/32"] },

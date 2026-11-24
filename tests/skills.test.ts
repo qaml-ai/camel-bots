@@ -322,7 +322,6 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
     publicUrl: PUBLIC_URL,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
-    v2New: true,
   });
 
   await builder.ensureAgent(OWNER);
@@ -404,7 +403,6 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
     publicUrl: PUBLIC_URL,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
-    v2New: true,
     v2Skills: false,
   });
   await builderOff.ensureAgent(OWNER);

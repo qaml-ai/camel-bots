@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AI_TOO_SLOW, CamelRunAi, HEAL_BUDGET_USED, previewSpent } from "../src/app/ai.ts";
-import { retryHandoffs } from "../src/app/camelrun.ts";
 import { migrate } from "../src/db.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -37,7 +36,7 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
   };
   const options = { db, url: "https://legacy.invalid", apiKey: "legacy-key", dailyUsd: 1,
     nativeTextApiKey: "native-key", model: "azure/gpt-6.1-terra", fallbackModel: "azure/gpt-6-luna",
-    fetch: retryHandoffs(fetcher, { baseMs: 1 }) };
+    fetch: fetcher };
   const ai = new CamelRunAi(options);
 
   // Live default-model text call: minimal payload (no model or images fields), metered to bot_ai_spend.

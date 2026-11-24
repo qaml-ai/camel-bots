@@ -72,7 +72,7 @@ test("a gate bot's authorize link, Discord's screen, and the authorized handler 
   const { pool } = await testDatabase();
   const vault = new LocalTokenVault(randomBytes(32));
   node = await createNode({
-    node: "join-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "join-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: SHARED, publicKey: keys.publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: SESSION_SECRET, oauthBase: "https://discord.test" },

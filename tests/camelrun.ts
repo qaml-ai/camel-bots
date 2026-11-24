@@ -626,9 +626,9 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       const facts = { model: "typesafe/jev-1.14-20261014", usage, costUsd: cost, ms: 300 };
       return [200, batch ? { ...facts, results: items.map(item => ({ answers: answer(item), usage: { inputTokens: 444, outputTokens: 0 }, costUsd: settings.decisionCostUsd })) } : { ...facts, answers: answer(items[0]) }];
     }
-    // A stateless run (ctx.ai): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
-    if (path === "/v1/runs" && method === "POST") {
-      checkDataPolicy(body, "run");
+    // A stateless run (ctx.ai / profiler / ideas): finished at once, its answer naming its input, at `runCostUsd`, unless `runReply` says otherwise.
+    if ((path === "/v1/runs" || path === "/v2/runs") && method === "POST") {
+      if (path === "/v1/runs") checkDataPolicy(body, "run");
       runs.push(body);
       const bucket = body.bucket ?? "default";
       const left = creditLeft(body.subject, bucket);

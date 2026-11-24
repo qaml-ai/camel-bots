@@ -17,10 +17,6 @@ import { twitchFromEnv } from "./twitch.ts";
 export type ProductOptions = ReturnType<typeof productOptionsFromEnv>;
 
 export function productOptionsFromEnv(env: Record<string, string | undefined>) {
-  const builderV2New = env.BUILDER_V2_NEW === "on";
-  const nativeBotAiText = env.BOT_AI_V2_TEXT === "on";
-  const nativeBotAgents = env.BOT_AGENTS_V2 === "on";
-  const localCredits = env.LOCAL_END_USER_CREDITS !== "0";
   const gptCostMultiplier = parseGptCostMultiplier(env.GPT_CREDIT_MULTIPLIER, DEFAULT_GPT_COST_MULTIPLIER);
   const builderThinking = thinkingLevel(env.BUILDER_THINKING);
   const builderPrompt = promptMode(env.BUILDER_PROMPT);
@@ -70,10 +66,7 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
   const creditSkus = parseCreditSkus(env.CREDIT_SKUS);
 
   return {
-    ...(builderV2New ? { builderV2New } : {}),
-    ...(nativeBotAiText ? { nativeBotAiText } : {}),
-    ...(nativeBotAgents ? { nativeBotAgents } : {}),
-    ...(localCredits ? { localCredits, gptCostMultiplier } : {}),
+    gptCostMultiplier,
     camelRun: {
       dailyUsd: FREE_TIER.botDailyUsd,
       decideDailyUsd: Number(env.DECIDE_DAILY_USD ?? 0.25),

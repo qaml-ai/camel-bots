@@ -41,7 +41,9 @@ async function rpc(name: string, input: object, handler = handle, token = "ops")
 }
 const good = (reply: any) => { assert.ok(!reply.result.isError, JSON.stringify(reply)); return reply.result.structuredContent; };
 const bad = (reply: any) => assert.equal(reply.result.isError, true, JSON.stringify(reply));
-const balance = () => camel.endUser(owner).balance / CREDIT_MICRO_USD;
+const balance = async (user = owner, src = credits) => (await src.local.get(user)).balance / CREDIT_MICRO_USD;
+const ledger = async (user = owner) => (await credits.local.ledger(user, { limit: 200 })).entries;
+const lots = async (user = owner) => (await credits.local.get(user)).lots;
 
 test("support is MCP-only; ops OAuth, team membership and separate opt-in write authorization", async () => {
   assert.ok(!opsTools(db, [actor]).some(tool => tool.name.startsWith("customer_") || tool.name === "report_reply" || tool.name === "purchase_reconcile"));
@@ -60,7 +62,7 @@ test("support is MCP-only; ops OAuth, team membership and separate opt-in write 
   who = actor;
   for (const supportUsers of [undefined, []]) bad(await rpc("report_reply", reply, createOpsMcp({ ...config, supportUsers })));
   bad(await rpc("report_reply", reply, createOpsMcp({ ...config, team: [reader] })));
-  assert.equal(balance(), 0);
+  assert.equal(await balance(), 0);
 });
 
 test("strict bad inputs reject unknown fields, names, amounts, unsafe pagination and blank reasons before work", async () => {
@@ -105,14 +107,14 @@ test("reply insertion/audit failure rolls back; retry after failure succeeds onc
 test("pack repair uses original entitlement key across concurrent retries and normal reconciliation", async () => {
   const pack = store.buy(ids.pack500, owner);
   const input = { ...args, entitlement: pack.id };
-  const before = balance();
+  const before = await balance();
   const concurrent = await Promise.all([rpc("purchase_reconcile", input), rpc("purchase_reconcile", input)]);
   assert.ok(concurrent.some(result => !result.result.isError));
   for (const result of concurrent.filter(result => result.result.isError)) assert.match(result.result.content[0].text, /busy/);
   good(await rpc("purchase_reconcile", input));
   await purchases.entitlement(pack);
-  assert.equal(balance() - before, 500);
-  assert.equal(camel.endUser(owner).ledger.filter(e => e.key === `discord:${pack.id}`).length, 1);
+  assert.equal((await balance()) - before, 500);
+  assert.equal((await ledger(owner)).filter(e => e.key === `discord:${pack.id}`).length, 1);
   assert.equal(good(await rpc("customer_purchases", args)).purchases.filter((p: any) => p.entitlement === pack.id).length, 1);
   const page = good(await rpc("customer_credit_ledger", { ...args, limit: 1 }));
   assert.equal(page.rows.length, 1);
@@ -122,7 +124,7 @@ test("pack repair uses original entitlement key across concurrent retries and no
 });
 
 test("repair refuses wrong owner/app/SKU/id/type, revoked, expired, future and unconfirmed consumed packs", async () => {
-  const before = balance();
+  const before = await balance();
   for (const extra of [{ user_id: reader }, { application_id: "500000000000000002" }, { sku_id: "600000000000000009" }, { type: 5 }, { ends_at: new Date(Date.now()-1000).toISOString() }, { starts_at: new Date(Date.now()+60000).toISOString() }, { starts_at: "invalid" }, { consumed: true }]) {
     const pack = store.buy(ids.pack500, owner, extra);
     bad(await rpc("purchase_reconcile", { ...args, entitlement: pack.id }));
@@ -136,20 +138,20 @@ test("repair refuses wrong owner/app/SKU/id/type, revoked, expired, future and u
   store.skus.find(s => s.id === ids.pack500)!.type = 5;
   bad(await rpc("purchase_reconcile", { ...args, entitlement: pack.id }));
   store.skus.find(s => s.id === ids.pack500)!.type = 3;
-  assert.equal(balance(), before);
+  assert.equal(await balance(), before);
 });
 
 test("plan repair retains original subscription period key and expiry, refuses expired/inactive/mismatched periods", async () => {
   const start = new Date(Date.now()-86400000), end = new Date(Date.now()+86400000);
   const { subscription, entitlement } = store.subscribe(ids.plan, owner, start, end);
   const input = { ...args, entitlement: entitlement.id };
-  const before = balance();
+  const before = await balance();
   good(await rpc("purchase_reconcile", input));
   good(await rpc("purchase_reconcile", input));
-  assert.equal(balance()-before, 1250);
-  const entry = camel.endUser(owner).ledger.find(e => e.key === `discord-plan:${subscription.id}:${start.toISOString()}`)!;
+  assert.equal((await balance()) - before, 1250);
+  const entry = (await ledger(owner)).find(e => e.key === `discord-plan:${subscription.id}:${start.toISOString()}`)!;
   assert.ok(entry);
-  assert.equal(camel.endUser(owner).lots.find(l => l.key === entry.key)?.expiresAt, end.getTime());
+  assert.equal((await lots(owner)).find(l => l.key === entry.key)?.expiresAt, end.getTime());
   for (const mutate of [() => { subscription.user_id=reader; }, () => { subscription.status=1; }, () => { subscription.current_period_end=new Date(Date.now()-1000).toISOString(); }, () => { subscription.sku_ids=[ids.pack500]; }]) {
     Object.assign(subscription, { user_id: owner, status: 0, current_period_end: end.toISOString(), sku_ids: [ids.plan] });
     mutate();
@@ -158,32 +160,32 @@ test("plan repair retains original subscription period key and expiry, refuses e
   Object.assign(subscription, { user_id: owner, status: 0, current_period_end: end.toISOString(), sku_ids: [ids.plan] });
   await db.query("update credit_plan_months set expired_at=now() where subscription=$1", [subscription.id]);
   bad(await rpc("purchase_reconcile", input));
-  assert.equal(balance()-before, 1250);
+  assert.equal((await balance()) - before, 1250);
 });
 
 test("live lookup discovers missing purchases without granting, excludes other users and arbitrary fields", async () => {
   const pack = store.buy(ids.pack1000, owner);
   const other = store.buy(ids.pack1000, reader);
   Object.assign(pack, { token: "secret-not-returned" });
-  const before = balance();
+  const before = await balance();
   const result = good(await rpc("customer_purchases", { ...args, limit: 100 }));
   assert.ok(result.discord_entitlements.some((e: any) => e.id === pack.id));
   assert.ok(!result.purchases.some((e: any) => e.entitlement === pack.id));
   assert.ok(!JSON.stringify(result).includes(other.id));
   assert.ok(!JSON.stringify(result).includes("secret-not-returned"));
-  assert.equal(balance(), before);
+  assert.equal(await balance(), before);
   assert.equal(good(await rpc("customer_purchases", { ...args, limit: 1 })).discord_may_have_more, true);
 });
 
 test("Discord/SKU read failures and audit failure stop repair before a grant", async () => {
   const pack = store.buy(ids.pack500, owner);
   const input = { ...args, entitlement: pack.id };
-  const before = balance();
+  const before = await balance();
   // A previous confirmation must not allow repair while a fresh SKU read fails.
   await purchases.checkSkus();
   rest.handler = req => req.path.endsWith("/skus") ? { status: 503, body: { message: "unavailable", code: 0 } } : store.handle(req);
   bad(await rpc("purchase_reconcile", input));
-  assert.equal(balance(), before);
+  assert.equal(await balance(), before);
   rest.handler = req => req.path.includes("/entitlements") ? { status: 503, body: { message: "unavailable", code: 0 } } : store.handle(req);
   bad(await rpc("customer_purchases", args));
   rest.handler = req => store.handle(req);
@@ -191,10 +193,10 @@ test("Discord/SKU read failures and audit failure stop repair before a grant", a
     if NEW.kind='support_purchase_reconcile_attempt' then raise exception 'audit unavailable'; end if; return NEW; end $$`);
   await db.query("create trigger reject_support_attempt before insert on ops_events for each row execute function reject_support_attempt()");
   bad(await rpc("purchase_reconcile", input));
-  assert.equal(balance(), before);
+  assert.equal(await balance(), before);
   await db.query("drop trigger reject_support_attempt on ops_events");
   good(await rpc("purchase_reconcile", input));
-  assert.equal(balance()-before, 500);
+  assert.equal((await balance()) - before, 500);
   const { rows } = await db.query("select kind, detail from ops_events where detail->>'entitlement'=$1 order by id", [pack.id]);
   assert.ok(rows.some(r => r.kind === "support_purchase_reconcile_failed"));
   assert.ok(rows.some(r => r.kind === "support_purchase_reconcile_ok" && r.detail.by === actor));
@@ -212,7 +214,7 @@ test("reply storage failure queues nothing and can be retried with the same key"
 });
 
 test("local ownership and revocation mismatches cannot receive support grants", async () => {
-  const before = balance();
+  const before = await balance();
   for (const [field, value] of [["owner", reader], ["sku", ids.pack1000], ["type", 4], ["clawed_back_at", new Date()], ["ended_at", new Date()]] as const) {
     const pack = store.buy(ids.pack500, owner);
     await db.query("insert into credit_purchases(entitlement,owner,sku,product,type,test) values($1,$2,$3,'pack500',1,false)", [pack.id,owner,ids.pack500]);
@@ -220,13 +222,13 @@ test("local ownership and revocation mismatches cannot receive support grants", 
     await db.query(`update credit_purchases set ${field}=$2 where entitlement=$1`, [pack.id,value]);
     bad(await rpc("purchase_reconcile", { ...args, entitlement: pack.id }));
   }
-  assert.equal(balance(), before);
+  assert.equal(await balance(), before);
 });
 
 test("repair and background rounds refuse the same active purchase lock without side effects", async () => {
   const pack = store.buy(ids.pack500, owner);
   const sql = await db.connect();
-  const before = balance();
+  const before = await balance();
   try {
     await sql.query("begin");
     await sql.query("select pg_advisory_xact_lock(hashtextextended(current_schema() || ':camel-bots:purchases',0))");
@@ -234,10 +236,10 @@ test("repair and background rounds refuse the same active purchase lock without 
     bad(result);
     assert.match(result.result.content[0].text, /busy/);
     assert.equal(await purchases.run(), undefined);
-    assert.equal(balance(), before);
+    assert.equal(await balance(), before);
   } finally { await sql.query("rollback"); sql.release(); }
   good(await rpc("purchase_reconcile", { ...args, entitlement: pack.id }));
-  assert.equal(balance()-before, 500);
+  assert.equal((await balance()) - before, 500);
 });
 
 test("account deletion removes its reply but preserves retry tombstone", async () => {
@@ -281,7 +283,7 @@ test("purchase work completes with a one-connection pool, including creditResume
   try {
     const pack = store.buy(ids.pack500, singleOwner);
     await onSingle.reconcilePurchase(singleOwner, pack.id);
-    assert.equal(camel.endUser(singleOwner).balance / CREDIT_MICRO_USD, 500);
+    assert.equal(await balance(singleOwner, singleCredits), 500);
     // Run the normal background path with an empty live listing to keep this test isolated.
     const fresh = new Purchases({ db: single, credits: singleCredits, ownership, rest: new DiscordRest({ token: "fake", baseUrl: rest.url, maxRetries: 0 }), skus, applicationId: app, node: "support-single-connection" });
     // An empty Discord listing keeps this isolated from other tests' live fake entitlements.
@@ -297,15 +299,15 @@ test("current PURCHASE plan entitlements and legacy/test plans retain verified p
     const person = `30000000000000008${type}`;
     const { subscription, entitlement } = store.subscribe(ids.plan,person,start,end,{ type });
     const input = { user: person, entitlement: entitlement.id, reason: "isolated entitlement-type regression" };
-    const before = camel.endUser(person).balance;
+    const before = (await credits.local.get(person)).balance;
     good(await rpc("purchase_reconcile",input));
     good(await rpc("purchase_reconcile",input));
     await purchases.entitlement(entitlement);
     await purchases.subscription(subscription);
-    const entries = camel.endUser(person).ledger.filter(e => e.key === `discord-plan:${subscription.id}:${start.toISOString()}`);
+    const entries = (await ledger(person)).filter(e => e.key === `discord-plan:${subscription.id}:${start.toISOString()}`);
     assert.equal(entries.length,1);
-    assert.equal(camel.endUser(person).balance-before,1250*CREDIT_MICRO_USD);
-    assert.equal(camel.endUser(person).lots.find(l => l.key === entries[0]!.key)?.expiresAt,end.getTime());
+    assert.equal((await credits.local.get(person)).balance - before, 1250*CREDIT_MICRO_USD);
+    assert.equal((await lots(person)).find(l => l.key === entries[0]!.key)?.expiresAt, end.getTime());
     const { rows: [row] } = await db.query("select type,test,subscription from credit_purchases where entitlement=$1",[entitlement.id]);
     assert.equal(row.type,type);
     assert.equal(row.test,type === 4);
@@ -322,22 +324,22 @@ test("PURCHASE plan type does not bypass ownership, application, SKU, subscripti
   for (const fields of [{ user_id: reader },{ application_id: "500000000000000002" },{ sku_id: "600000000000000009" },{ deleted: true },{ ends_at: new Date(Date.now()-1000).toISOString() }]) {
     Object.assign(entitlement,original,fields);
     bad(await rpc("purchase_reconcile",input));
-    assert.equal(camel.endUser(person).balance,0);
+    assert.equal((await credits.local.get(person)).balance, 0);
   }
   Object.assign(entitlement,original);
   for (const fields of [{ user_id: reader },{ sku_ids: [ids.pack500] },{ entitlement_ids: [] },{ status: 1 },{ current_period_start: new Date(Date.now()+60000).toISOString() },{ current_period_end: new Date(Date.now()-1000).toISOString() }]) {
     const saved = { ...subscription };
     Object.assign(subscription,fields);
     bad(await rpc("purchase_reconcile",input));
-    assert.equal(camel.endUser(person).balance,0);
+    assert.equal((await credits.local.get(person)).balance, 0);
     Object.assign(subscription,saved);
   }
   for (const type of [0,2,3,5,6,7,9]) {
     entitlement.type = type;
     bad(await rpc("purchase_reconcile",input));
-    assert.equal(camel.endUser(person).balance,0);
+    assert.equal((await credits.local.get(person)).balance, 0);
   }
   entitlement.type = 1;
   good(await rpc("purchase_reconcile",input));
-  assert.equal(camel.endUser(person).balance,1250*CREDIT_MICRO_USD);
+  assert.equal((await credits.local.get(person)).balance, 1250*CREDIT_MICRO_USD);
 });

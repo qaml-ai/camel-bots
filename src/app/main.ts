@@ -18,10 +18,9 @@ import { databaseUrl } from "../db.ts";
 import { WorkerdClient, WorkerdExec, safeWorkerdUrl, workerdSettings } from "../runtime/index.ts";
 import { createNode } from "./node.ts";
 import { releaseSha } from "./release.ts";
-import { builderV2FromEnv, builderV2TenantFromEnv } from "./builder-v2.ts";
+import { builderV2TenantFromEnv } from "./builder-v2.ts";
 
 const env = process.env;
-const builderV2Canary = builderV2FromEnv(env.BUILDER_V2_CANARY);
 const builderV2Tenant = builderV2TenantFromEnv(env.BUILDER_V2_TENANT);
 const required = (name: string) => {
   const value = env[name];
@@ -141,13 +140,11 @@ const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   ...(ecsAz ? { az: ecsAz } : {}),
   database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
-  dir: join(dir, "bots"),
   objects: env.S3_BUCKET ? new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" }) : new FsObjectStore(join(dir, "objects")),
   port,
   host: env.HOST ?? "0.0.0.0",
   ...(internalUrl ? { internalUrl } : {}),
   internalSecret: required("INTERNAL_SECRET"),
-  ...(builderV2Canary ? { builderV2Canary } : {}),
   ...(builderV2Tenant ? { builderV2Tenant } : {}),
   ...product,
   discord: {

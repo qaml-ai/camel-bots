@@ -137,7 +137,7 @@ after(async () => {
 /** DMs go at once here (each test's turns are its own); `gather` holds them for the person's next one. */
 const start = async (name: string, withGateway: boolean, gather = { ms: 0 }) => {
   const node = await createNode({
-    node: name, database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: name, database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { messages: 8, windowMs: 60_000, dailyUsd: 5 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -147,6 +147,20 @@ const start = async (name: string, withGateway: boolean, gather = { ms: 0 }) => 
   return node;
 };
 const node = await start("dm-a", true);
+await node.creditsConfigured;
+async function setBuilderDay(owner: string, micro: number, balance?: number) {
+  const day = new Date().toISOString().slice(0, 10);
+  const now = Date.now();
+  await db.query(`insert into end_users (tenant, id, balance, created_at, updated_at) values ($1, $2, $3, $5, $5)
+    on conflict (tenant, id) do update set balance = coalesce($4, end_users.balance), updated_at = $5`,
+    [node.credits.local.tenant, owner, balance ?? 0, balance ?? null, now]);
+  await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+    values ($1, $2, $3::date, 'builder', $4, 0, 0)
+    on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+    [node.credits.local.tenant, owner, day, micro]);
+  camelRun.endUser(owner).spent.builder = micro;
+  if (balance !== undefined) camelRun.endUser(owner).balance = balance;
+}
 // Up once it has handled READY: its heartbeats carry a sequence from then on. Before that, on a busy runner, an ack read
 // late (heartbeats are 50 ms apart here) has it identify again on a new session, 5 s on (identifies are spaced), and the
 // first session is dead.
@@ -530,8 +544,8 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   const offCard = posts("gu").find(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**"))!;
   assert.deepEqual(offCard.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Remove it", `cb:a:${off.id}:y`], ["Keep it", `cb:a:${off.id}:n`]]);
 
-  // What the drawing cost, camelRun counts in the person's "builder" bucket with its model calls: the person's day.
-  camelRun.endUser(USERS.gu.id).spent.builder = (0.0062 + 0.0132) * 1e6;
+  // What the drawing cost, local credits count in the person's "builder" bucket with its model calls: the person's day.
+  await setBuilderDay(USERS.gu.id, Math.round((0.0062 + 0.0132) * 1e6));
   const gu = await signIn("gu");
   assert.equal((await call(gu, "GET", "/api/builder/budget")).body.spentUsd, 0.0194);
   dm("gu", "never mind");
@@ -975,11 +989,11 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   await eventually(async () => (await counted())[0]?.messages === 8);
   assert.deepEqual(await counted(), [{ source: "dm", messages: 8 }]);
 
-  // Today's spend used up (the person's "builder" bucket, camelRun's): refused before camelRun runs anything, from
+  // Today's spend used up (the person's "builder" bucket): refused before camelRun runs anything, from
   // either side.
   dm("di", "hello");
   await prompted("di", "hello");
-  camelRun.endUser(USERS.di.id).spent.builder = 5_000_000;
+  await setBuilderDay(USERS.di.id, 5_000_000);
   dm("di", "hello again");
   await until(() => posts("di").some(request => /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\.$/.test(request.body.content ?? "")), 5000);
   const di = await signIn("di");
@@ -987,7 +1001,11 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   assert.equal(refused.status, 429);
   // camelRun's end-user credit refusing a message let through (402 END_USER_CREDIT; the day's read failed, so admit let
   // it through): the daily limit's words, not the service's.
-  camelRun.down("GET", /^\/v1\/end-users\//, 503);
+  const origToday = node.credits.today.bind(node.credits);
+  const prevEnabled = camelRun.credits.settings.enabled;
+  camelRun.credits.settings.enabled = true;
+  camelRun.credits.settings.allowances = { builder: 5_000_000 };
+  node.credits.today = async () => { throw new Error("credits unavailable"); };
   try {
     const sent = agentOf("di")!.prompts.length;
     const limited = () => posts("di").filter(request => /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\./.test(request.body.content ?? "")).length;
@@ -996,8 +1014,9 @@ test("limits: too long a message, too many in the window, and the day's spend, t
     await until(() => limited() > before, 5000);
     assert.equal(agentOf("di")!.prompts.length, sent);
   } finally {
-    camelRun.heal();
-    camelRun.endUser(USERS.di.id).spent.builder = 0;
+    camelRun.credits.settings.enabled = prevEnabled;
+    node.credits.today = origToday;
+    await setBuilderDay(USERS.di.id, 0);
   }
 });
 
@@ -2084,7 +2103,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     assert.ok(!posts("pc").some(post => /Something went wrong|own daily limit/.test(post.body.content ?? "")));
 
     // The day used up before camelRun runs anything: the same words and buttons; the web chat's refusal has its own code.
-    camelRun.endUser(USERS.pc.id).spent.builder = 5_000_000;
+    await setBuilderDay(USERS.pc.id, 5_000_000);
     dm("pc", "hello again");
     await until(() => told().length === 2, 5000);
     assert.deepEqual(told()[1]!.body.components, [buyRow(skus)]);
@@ -2107,7 +2126,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     assert.equal("components" in plainPost!.body, false);
 
     // The tenant's monthly cap stops a turn: not the person's day, so the daily limit's words, and nothing to buy.
-    camelRun.endUser(USERS.pc.id).spent.builder = 0;
+    await setBuilderDay(USERS.pc.id, 0);
     const offered = posts("pc").filter(post => JSON.stringify(post.body.components ?? []).includes('"style":6')).length;
     const toldBefore = told().length;
     dm("pc", "one more thing");
@@ -2120,7 +2139,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
   } finally {
     delete options.paidCredits;
     delete options.builder.config.paidCredits;
-    camelRun.endUser(USERS.pc.id).spent.builder = 0;
+    await setBuilderDay(USERS.pc.id, 0);
     refusePremium = false;
   }
 });
@@ -2130,7 +2149,6 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
   const options = (node.builderDm as unknown as { options: { paidCredits?: PaidCredits; builder: { config: { paidCredits?: PaidCredits } } } }).options;
   options.paidCredits = options.builder.config.paidCredits = paidCredits;
   const words = /^About 4 messages of today's free AI left\. It comes back at midnight UTC \((in about an hour|in \d+ hours)\), or buy credits to keep going\.$/;
-  const person = camelRun.endUser(USERS.lo.id);
   const turn = async (text: string) => {
     dm("lo", text);
     const prompt = await prompted("lo", text);
@@ -2150,7 +2168,7 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
     assert.equal((await budget()).freeLow, undefined);
 
     // Under $0.20 left, with no credits: a DM's answer says so once, and the web's read today doesn't again.
-    person.spent.builder = 4_850_000;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 0);
     assert.ok(footnoted(await turn("and a counter")));
     assert.equal(await turn("and a timer"), "Done.");
     assert.equal((await budget()).freeLow, undefined);
@@ -2163,22 +2181,21 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
 
     // Exactly $0.20 left isn't under it.
     await nextDay();
-    person.spent.builder = 4_800_000;
+    await setBuilderDay(USERS.lo.id, 4_800_000, 0);
     assert.equal((await budget()).freeLow, undefined);
 
     // A person with paid credit never sees it.
-    person.spent.builder = 4_850_000;
-    person.balance = 100;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 100);
     assert.equal(await turn("and a quiz"), "Done.");
     assert.equal((await budget()).freeLow, undefined);
-    person.balance = 0;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 0);
 
     // Nothing left: the used-up words instead (the message is refused), and no warning.
-    person.spent.builder = 5_000_000;
+    await setBuilderDay(USERS.lo.id, 5_000_000, 0);
     assert.equal((await budget()).freeLow, undefined);
 
     // Paid credits off: there is nothing to buy.
-    person.spent.builder = 4_850_000;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 0);
     delete options.paidCredits;
     delete options.builder.config.paidCredits;
     assert.equal((await budget()).freeLow, undefined);
@@ -2186,8 +2203,7 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
   } finally {
     delete options.paidCredits;
     delete options.builder.config.paidCredits;
-    person.spent.builder = 0;
-    person.balance = 0;
+    await setBuilderDay(USERS.lo.id, 0, 0);
   }
 });
 

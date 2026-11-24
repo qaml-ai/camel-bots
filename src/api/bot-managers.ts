@@ -649,8 +649,7 @@ export class BotManagers {
         },
       });
     } catch (error) {
-      const { status, code } = error as { status?: number; code?: string };
-      if (code === "builder_moving" && !row.stale) return false;
+      const { status } = error as { status?: number };
       console.error(JSON.stringify({ type: "manager_brief_delivery_failed", brief: id, status: status ?? null, error: (error as Error).message.slice(0, 300) }));
       if (row.stale || (status && status >= 400 && status < 500 && status !== 409 && status !== 429)) {
         await db.query("update manager_briefs set state = 'undelivered' where id = $1 and state = 'ended'", [id]);

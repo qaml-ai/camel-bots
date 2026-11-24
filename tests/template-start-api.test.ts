@@ -32,7 +32,7 @@ test("a template page signs in, copies and saves once; copy/save failures fall b
   };
   try {
     node = await createNode({
-      node: "template-start-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test", pool: v8,
+      node: "template-start-test", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test", pool: v8,
       discord: { token: "test-bot", applicationId: "900000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
       camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
       web: { publicUrl: "https://bots.example", clientSecret: "test", sessionSecret: "a-test-session-secret-at-least-32-characters", oauthBase: "https://discord.test" },

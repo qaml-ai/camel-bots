@@ -826,7 +826,6 @@ export class BuilderDm {
    */
   private async hold(author: RawUser, given: Waiting): Promise<Waiting[] | null> {
     const { db } = this.options;
-    if (!await this.waitForAdmission(author.id, given.channel)) return null;
     if (await termsAgreed(db, author.id)) return [...await BuilderDm.claim(db, author.id), given];
     type Held = { going: Waiting[] } | { id: string | null; card: boolean; remind: boolean };
     const held = await transaction<Held>(db, async sql => {
@@ -868,17 +867,6 @@ export class BuilderDm {
     const { rows } = await sql.query("delete from builder_dm_waiting where owner = $1 returning id, channel, kind, text, attachments, created_at", [owner]);
     return rows.sort((a, b) => Number(a.id) - Number(b.id))
       .map(row => ({ channel: row.channel, text: row.text, attached: row.attachments, ...(row.kind !== "message" ? { kind: row.kind } : { at: row.created_at.getTime() }) }));
-  }
-
-  private async waitForAdmission(owner: string, channel: Snowflake) {
-    try {
-      await this.options.builder.waitForAdmission(owner);
-      return true;
-    } catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "builder_moving") throw error;
-      await this.say(owner, channel, error.message);
-      return false;
-    }
   }
 
   /**
@@ -982,7 +970,6 @@ export class BuilderDm {
       ? `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})` : "";
     let sending = files;
     const prompt = async (to: string) => {
-      await builder.waitForAdmission(author.id);
       await builder.assertCurrentRuntime(author.id, to);
       return this.options.camelRun.prompt(to, {
         text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
@@ -1021,7 +1008,7 @@ export class BuilderDm {
       // camelRun's end-user credit refused it (the day's read failed, so admit let it through): the day used up.
       if (creditRefused(error)) return void await this.sayUsed(author.id, channel, this.dayUsed());
       const code = (error as { code?: string }).code;
-      return void await this.say(author.id, channel, code === "builder_moved" || code === "builder_moving" ? (error as Error).message
+      return void await this.say(author.id, channel, code === "builder_moved" ? (error as Error).message
         : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment."
         : (status === 400 || status === 413) && files.length ? `${files.length === 1 ? "That file" : "Those files"} couldn't be passed on to camel-builder. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`
@@ -2168,7 +2155,6 @@ export class BuilderDm {
       console.log(JSON.stringify({ type: "builder_dm_terms_changed", owner: user.id, version }));
       return;
     }
-    if (!await this.waitForAdmission(user.id, channel)) return;
     const { recorded, going } = await transaction(db, async sql => {
       await BuilderDm.lockWaiting(sql, user.id);
       return { recorded: await agreeToTerms(db, user.id, "discord", sql), going: await BuilderDm.claim(sql, user.id) };

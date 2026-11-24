@@ -59,7 +59,6 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
     publicUrl: "https://bots.camelai.com",
     model: "azure/gpt-6.1-terra",
     v2Tenant: { tenantId: "tnt_v2", apiKey: "cr_live_v2_key" },
-    v2Agents: true,
   });
 
   // 1. Release prepare/apply does zero v1 /v1/definitions calls.
@@ -106,7 +105,6 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
     publicUrl: "https://bots.camelai.com",
     model: "azure/gpt-6.1-terra-next",
     v2Tenant: { tenantId: "tnt_v2", apiKey: "cr_live_v2_key" },
-    v2Agents: true,
   });
   const beforeUpgrade = calls.length;
   await upgraded.send({
@@ -181,7 +179,6 @@ test("BotAgents with v2Agents skips CamelFS repo provisioning when agent has no 
     publicUrl: "https://bots.camelai.com",
     model: "azure/gpt-6.1-terra",
     v2Tenant: { tenantId: "tnt_v2", apiKey: "cr_live_v2_key" },
-    v2Agents: true,
   });
 
   await agents.send({

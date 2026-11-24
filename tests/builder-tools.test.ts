@@ -67,7 +67,7 @@ const voiceQueries: URL[] = [];
 let voiceLookupDown = false;
 const voiceFixture = { provider: "elevenlabs", id: "cat_voice", name: "Cat", description: "fun ".repeat(100), previewUrl: "https://example.com/cat.mp3", publicOwnerId: "owner", labels: {}, category: "professional" };
 const node: BotsNode = await createNode({
-  node: "tools-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "tools-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: async (url, init) => {
     if (new URL(String(url)).pathname === "/v1/voices/search") {

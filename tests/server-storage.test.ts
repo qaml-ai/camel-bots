@@ -44,7 +44,7 @@ test("server stores, shared fallback, previews, append-only migrations and legac
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "server-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
+  const node = await createNode({ node: "server-test", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
     pool: v8, discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   after(async () => { await node.crash(); v8.close(); await rest.stop(); });
@@ -140,7 +140,7 @@ test("a queued server event opens its database after idle eviction and keeps its
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "queued-server-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
+  const node = await createNode({ node: "queued-server-test", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
     pool: v8, discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });

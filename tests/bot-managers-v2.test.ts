@@ -84,7 +84,6 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     botDailyUsd: 0.45,
     decideDailyUsd: 0.25,
     triageDailyUsd: 10,
-    local: true,
   });
   await credits.configure();
 
@@ -333,7 +332,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
     publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra", thinking: "high",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
-    v2Tenant: V2_TENANT, v2New: true,
+    v2Tenant: V2_TENANT,
   });
   await deploy1.ensureAgent(OWNER);
   assert.equal(defCalls.length, 1);
@@ -361,7 +360,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
     publicUrl: PUBLIC_URL, v2Model: "openai/gpt-5",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
-    v2Tenant: V2_TENANT, v2New: true,
+    v2Tenant: V2_TENANT,
   });
   await deploy2.ensureAgent(OWNER);
   assert.equal(defCalls.length, 2);
@@ -484,7 +483,6 @@ test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page
     v2ManagerModel: "azure/gpt-6.1-terra",
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
-    v2New: true,
   });
 
   // Verify builder uses v2Model (luna) while manager & worker use v2ManagerModel (terra).

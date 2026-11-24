@@ -88,13 +88,15 @@ test("ctx.ai, images, transcription and decide: refused here in camelRun's words
   camelRun.credits.runMs = 0;
   camelRun.endUser("ana").spent["bot:b2"] = 1_000_000;
   camelRun.endUser("ana").spent["decide:b2"] = 250_000;
-  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1 });
+  await credits.debit("ana", "bot:b2", 1, "backoff-exhaust-b2");
+  await credits.debit("ana", "decide:b2", 0.25, "backoff-exhaust-decide-b2");
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, credits });
   const used = { message: dailyLimit(1), limit: "day" };
 
-  // The first image asks camelRun, which refuses it; the bot is out from then.
+  // The first image checks local credits, which refuses it; the bot is out from then.
   const images = camelRun.images.length;
   await assert.rejects(quiet(() => ai.image("b2", { prompt: "a camel" })), used);
-  assert.equal(camelRun.images.length, images + 1);
+  assert.equal(camelRun.images.length, images);
   assert.equal(await out("b2"), true);
 
   // Every AI call of the bot is refused the same way, none sent to camelRun.
@@ -102,17 +104,18 @@ test("ctx.ai, images, transcription and decide: refused here in camelRun's words
   for (let i = 0; i < 5; i++) await assert.rejects(quiet(() => ai.image("b2", { prompt: "again" })), used);
   await assert.rejects(quiet(() => ai.run("b2", { prompt: "hi" })), used);
   await assert.rejects(quiet(() => ai.transcribe("b2", { url: "https://cdn.discordapp.com/a.ogg" })), used);
-  // decide: its own allowance (used up here) is still asked, once a day; the bot's wallet is not.
+  // decide: its own allowance (used up here) is refused locally too.
   await assert.rejects(quiet(() => ai.decide("b2", { state: { text: "x" }, questions: { ok: { type: "noul" } } } as never)), used);
-  assert.deepEqual([camelRun.images.length, camelRun.runs.length, camelRun.decisions.length], [images + 1, runs, decisions + 1]);
+  assert.deepEqual([camelRun.images.length, camelRun.runs.length, camelRun.decisions.length], [images, runs, decisions]);
   // Another bot of the same owner shares the pool: refused too, in the same words.
   await assert.rejects(quiet(() => ai.run("b1", { prompt: "hi" })), used);
 
-  // Credits bought: the bot spends again at once (camelRun takes it, from the balance).
+  // Credits bought: the bot spends again at once (from local balance).
   await credits.grant("ana", { amount: 5_000_000, key: "backoff-test-pack" });
+  camelRun.endUser("ana").balance = 5_000_000;
   assert.equal(await out("b2"), false);
   assert.ok((await ai.image("b2", { prompt: "a camel" })).data.byteLength > 0);
-  assert.equal(camelRun.images.length, images + 2);
+  assert.equal(camelRun.images.length, images + 1);
 });
 
 test("agent sends: refused before the turn is recorded, in the day's words, until the owner's allowances change", async () => {
@@ -120,11 +123,12 @@ test("agent sends: refused before the turn is recorded, in the day's words, unti
   const manifest = { agents: { helper: { instructions: "Answer briefly." } } } as unknown as BotManifest;
   const agents = new BotAgents({
     db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { releasedManifest: async () => ({ manifest }) } as unknown as Versions,
-    node: "backoff", dailyUsd: 1,
+    node: "backoff", dailyUsd: 1, credits,
   } as ConstructorParameters<typeof BotAgents>[0]);
   const event = { kind: "schedule", bot: "b3", at: Date.now(), guild: null, channel: null, user: null } as unknown as BotEvent;
   const send = () => agents.send({ bot: "b3", event, name: null, key: "k", text: "hello", options: {} });
   camelRun.endUser("bo").spent["bot:b3"] = 1_000_000;
+  await credits.debit("bo", "bot:b3", 1, "backoff-exhaust-b3");
   await assert.rejects(quiet(send), { message: dailyLimit(1), limit: "day" });
   assert.equal(await out("b3"), true);
   const prompts = () => [...camelRun.agents.values()].reduce((total, agent) => total + agent.prompts.length, 0);
@@ -132,9 +136,10 @@ test("agent sends: refused before the turn is recorded, in the day's words, unti
   await assert.rejects(quiet(send), { message: dailyLimit(1), limit: "day" });
   assert.equal(prompts(), asked, "not sent to camelRun");
   assert.equal((await db.query("select count(*)::int as n from bot_agent_turns where bot = 'b3'")).rows[0].n, 0);
-  // The team gives Bo a bigger budget: their allowances change, and the bot is let through to camelRun again.
+  // The team gives Bo a bigger budget: their allowances change, and the bot is let through again.
   await db.query("update users set ai_daily_usd = 5 where id = 'bo'");
   await credits.applyAllowances("bo");
+  camelRun.endUser("bo").sharedAllowances["bot:*"] = 5_000_000;
   assert.equal(await out("b3"), false);
   await send();
   assert.equal(prompts(), asked + 1);

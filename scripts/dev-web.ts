@@ -72,7 +72,7 @@ const runtime = await testRuntime({ url: camelRunUrl });
 
 const database = process.env.DATABASE_URL ?? "postgres://postgres:test@127.0.0.1:55433/postgres";
 const node = await createNode({
-  node: "dev-web", database, dir: mkdtempSync(join(tmpdir(), "camel-bots-dev-")), objects: new MemoryObjectStore(),
+  node: "dev-web", database, objects: new MemoryObjectStore(),
   port: Number(process.env.PORT ?? 8080), host: "127.0.0.1", internalSecret: "dev",
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: {

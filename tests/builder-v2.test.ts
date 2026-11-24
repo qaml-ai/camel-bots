@@ -5,7 +5,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
-import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, sniffImageMime } from "../src/app/builder-v2.ts";
+import { BuilderV2, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, sniffImageMime } from "../src/app/builder-v2.ts";
 import { ACCOUNT_BANNED } from "../src/app/bans.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { nodeListener } from "../src/discord/http.ts";
@@ -121,13 +121,10 @@ test("a manager answer follows the builder's placement and its native run cannot
     values ('test-app', $1, 'test-app', 'mybot', 'test', 'test', 'ready')`, [config.owner]);
   await db.query("insert into discord_bots (bot, name, app) values ($1, 'mybot', 'test-app')", [bot]);
   await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
-  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'hold', $3)", [config.owner, legacy, config.agentId]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v1', $3)", [config.owner, legacy, config.agentId]);
   const brief = async (id: string) => db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, output)
     values ($1, $2, 'manager-test', $3, $4, $1, $1 || '_answer', 'task', 'prompt', 'ended', '{"status":"completed"}')`, [id, bot, config.owner, legacy]);
   await brief("mb_old");
-  assert.equal(await builder.managers.step("mb_old"), false);
-  assert.deepEqual(paths, []);
-  await db.query("update builder_agents set runtime = 'v1'");
   assert.equal(await builder.managers.step("mb_old"), true);
   await db.query("update manager_briefs set state = 'ended' where id = 'mb_old'"); // app ack lost before the route switched
   await db.query("update builder_agents set runtime = 'v2'");
@@ -179,14 +176,7 @@ test("a manager answer follows the builder's placement and its native run cannot
   assert.deepEqual(paths, [`POST ${nativePath}`, `POST ${nativePath}`]);
 });
 
-test("the deployment secret accepts the original entry and rejects conflicting cohort entries", () => {
-  assert.deepEqual(builderV2FromEnv(JSON.stringify(config)), [config]);
-  assert.deepEqual(builderV2FromEnv(JSON.stringify({ ...config, additional: [other] })), [config, other]);
-  for (const field of ["owner", "tenantId", "agentId"] as const) {
-    assert.throws(() => builderV2FromEnv(JSON.stringify({ ...config, additional: [{ ...other, [field]: config[field] }] })), /Invalid BUILDER_V2_CANARY/);
-  }
-  assert.throws(() => builderV2FromEnv(JSON.stringify({ ...config, additional: other })), /Invalid BUILDER_V2_CANARY/);
-  assert.throws(() => builderV2FromEnv("invalid"), /Invalid BUILDER_V2_CANARY/);
+test("the deployment secret parses BUILDER_V2_TENANT and rejects invalid entries", () => {
   assert.deepEqual(builderV2TenantFromEnv(JSON.stringify(config)), { tenantId: config.tenantId, apiKey: config.apiKey });
   assert.throws(() => builderV2TenantFromEnv('{"tenantId":"test","apiKey":" "}'), /Invalid BUILDER_V2_TENANT/);
 });
@@ -205,11 +195,11 @@ test("v2 builder admission is independent of the platform balance while account 
   };
   const builder = new Builder({ db, bots: {} as never, auth: {} as never, credits: {} as never, publicUrl,
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: transport },
-    v2Tenant: config, v2Canary: [other], limits: { messages: 1 },
+    v2Tenant: config, limits: { messages: 1 },
   });
-  await db.query("insert into users (id, name) values ($1, 'Shared owner'), ($2, 'Isolated owner')", [owner, other.owner]);
+  await db.query("insert into users (id, name) values ($1, 'Shared owner'), ($2, 'Other owner')", [owner, other.owner]);
   await db.query(`insert into builder_agents (owner, agent, setup, runtime, v2_agent) values
-    ($1, $2, '', 'v2', $3), ($4, $5, '', 'v2', null)`, [owner, alias, config.agentId, other.owner, other.agentId]);
+    ($1, $2, '', 'v2', $3), ($4, $5, '', 'v2', $5)`, [owner, alias, config.agentId, other.owner, other.agentId]);
   assert.equal(await builder.admit(owner, alias, "web", false), null);
   assert.equal(await builder.admit(owner, alias, "mcp", false), null);
   assert.equal(await builder.admit(owner, alias, "dm"), null);
@@ -221,14 +211,14 @@ test("v2 builder admission is independent of the platform balance while account 
   assert.deepEqual(billed, []);
 });
 
-test("the app routes two isolated builders and verifies their signed tools", async () => {
+test("the app routes v2 builders and verifies their signed tools", async () => {
   const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
   let route = "v1";
   let sessionOwner = config.owner;
   const builder = new Builder({
     db: { query: async (sql: string, params: string[]) => {
-      if (sql.includes("select runtime")) return { rows: [{ runtime: params[0] === config.owner ? route : "v2" }] };
-      if (sql.includes("select a.agent")) return { rows: [{ agent: "v1-ag", banned_at: null, runtime: params[0] === config.owner ? route : "v2" }] };
+      if (sql.includes("select runtime")) return { rows: [{ runtime: params[0] === config.owner ? route : "v2", agent: params[0] === config.owner ? config.agentId : other.agentId, v2_agent: params[0] === config.owner ? config.agentId : other.agentId }] };
+      if (sql.includes("select a.agent")) return { rows: [{ agent: params[0] === config.owner ? config.agentId : other.agentId, v2_agent: params[0] === config.owner ? config.agentId : other.agentId, banned_at: null, runtime: params[0] === config.owner ? route : "v2" }] };
       if (sql.includes("select banned_at")) return { rows: [{ banned_at: null }] };
       throw new Error("Unexpected query");
     } } as never,
@@ -237,7 +227,7 @@ test("the app routes two isolated builders and verifies their signed tools", asy
     credits: {} as never,
     publicUrl,
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: runtime.fetch },
-    v2Canary: [config, other],
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
   });
   const list = async (subject: string, agent = config.agentId, audience = toolsUrl, tenant = config.tenantId) => {
     const original = await runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
@@ -246,10 +236,7 @@ test("the app routes two isolated builders and verifies their signed tools", asy
     return builder.toolServerV2(new Request(toolsUrl, { method: "POST", headers: original.headers, body: await original.text() }));
   };
   await assert.rejects(() => list(config.owner), { status: 403 });
-  route = "hold";
-  await assert.rejects(() => builder.ensureAgent(config.owner), /Your builder is moving/);
   route = "v2";
-  assert.equal(await builder.ensureAgent(config.owner), config.agentId);
   const token = (owner: string) => builder.handleChat(new Request(publicUrl + "/api/builder/chat", {
     method: "POST",
     headers: { origin: publicUrl, "content-type": "application/json" },
@@ -273,13 +260,10 @@ test("the app routes two isolated builders and verifies their signed tools", asy
   for (const [subject, agent] of [[other.owner, config.agentId], [config.owner, other.agentId]]) {
     await assert.rejects(() => list(subject!, agent), { status: 403 });
   }
-  assert.equal(await builder.ensureAgent(other.owner), other.agentId);
-  assert.equal((await list(other.owner, other.agentId, toolsUrl, other.tenantId)).status, 200);
-  await assert.rejects(() => list(other.owner, other.agentId), { status: 403 });
+  assert.equal((await list(other.owner, other.agentId, toolsUrl, config.tenantId)).status, 200);
   assert.equal((await token(other.owner)).status, 401);
   sessionOwner = other.owner;
   assert.equal((await (await token(other.owner)).json()).agentId, other.agentId);
-  await assert.rejects(() => builder.ensureAgent("300000000000000003"), { status: 503, code: "builder_unavailable" });
 });
 
 test("a prepared builder switches new turns to v2 under the same agent ID on every app node", async () => {
@@ -317,37 +301,17 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   const first = app(), second = app();
   const client = new CamelRun({ url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2, builderV2: agent => second.v2ForAgent(agent) });
   await client.prompt(legacyAgent, { text: "First", requestId: "first" });
-  route.runtime = "hold";
-  await assert.rejects(() => first.ensureAgent(config.owner), { code: "builder_moving" });
-  await assert.rejects(() => second.assertCurrentRuntime(config.owner, legacyAgent), { code: "builder_moving", retryAfter: 2 });
-  const controller = new AbortController();
-  const cancelled = first.waitForAdmission(config.owner, controller.signal);
-  controller.abort();
-  await assert.rejects(cancelled, { name: "AbortError" });
-  first.admit = async () => null;
-  first.lead = async () => ({ text: null, team: [] });
-  const held = first.handleChat(new Request(publicUrl + "/api/builder/chat", {
-    method: "POST", headers: { origin: publicUrl, "content-type": "application/json" },
-    body: JSON.stringify({ action: "send", clientId: "waiting-web-id", text: "Wait for v2" }),
-  }), config.owner);
-  await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`]);
   route.runtime = "v2";
-  const sent = await held;
-  assert.equal(sent.status, 200, await sent.clone().text());
-  assert.equal((await sent.json()).requestId, "waiting-web-id");
   assert.equal(await first.ensureAgent(config.owner), legacyAgent);
   assert.equal((await second.session(config.owner)).agentId, legacyAgent);
   assert.equal((await client.prompt(legacyAgent, { text: "Second", requestId: "second" })).id, "second");
-  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`, `/v2/agents/${config.agentId}/runs`]);
+  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`]);
   const list = (agent: string) => runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
     subject: config.owner, agent, tenant: config.tenantId, context: { builder: "user" },
   }).then(request => second.toolServerV2(request));
   const result = await (await list(config.agentId)).json();
   assert.ok(result.result.tools.some(({ name }: { name: string }) => name === "create_bot"));
   await assert.rejects(() => list(legacyAgent), { status: 403 });
-  route.runtime = "hold";
-  await assert.rejects(() => list(config.agentId), { status: 403 });
 });
 
 test("two app nodes use one ready v2 placement for a new builder, including after a workspace setup failure", async () => {
@@ -399,7 +363,7 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
     db: pool(), bots: {} as never, auth: {} as never, credits: {} as never,
     publicUrl, model: "openrouter/meta/muse-ember", thinking: "high", v2Model: "azure/gpt-6.1-terra",
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
-    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey }, v2New: true,
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
   });
   const first = app(), second = app();
   await assert.rejects(() => first.ensureAgent(config.owner), { status: 503 });

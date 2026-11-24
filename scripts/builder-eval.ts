@@ -47,7 +47,6 @@ const me = await guardTenant(tenant, { expectedName: env.EVAL_TENANT });
 // The tenant's own money. Out of it, camelRun answers 402 and every brief is refused with the person's day-used words
 // (bot-managers.ts), which would read as the fake person's budget: stop here instead.
 if (typeof me.balanceUsd === "number" && me.balanceUsd <= 0) throw new Error(`The eval tenant has no credits left (${me.balanceUsd} USD): camelRun tops it up`);
-if (!product.options.builderV2New || !product.options.localCredits) throw new Error("The v2 eval requires native v2 builders and local end-user credits");
 const config = product.options.camelRun;
 const { builderPrompt: PROMPT, builderWeb: WEB, builderTemplates: TEMPLATES } = config;
 const MODEL = config.builderV2Model ?? config.builderModel ?? null;

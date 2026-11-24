@@ -67,9 +67,6 @@ test("the recorded product settings build the production models, budgets and fla
   }
   const standIns = Object.fromEntries(profile.secrets.map(name => [name, "eval-test-placeholder"]));
   const options = productOptionsFromEnv({ ...profile.env, ...standIns });
-  assert.equal(options.builderV2New, true);
-  assert.equal(options.nativeBotAiText, true);
-  assert.equal(options.nativeBotAgents, true);
   assert.equal(options.camelRun.builderV2Model, profile.env.BUILDER_V2_MODEL);
   assert.equal(options.camelRun.managerV2Model, profile.env.MANAGER_V2_MODEL);
   assert.equal(options.camelRun.botModel, profile.env.BOT_MODEL);
@@ -77,7 +74,6 @@ test("the recorded product settings build the production models, budgets and fla
   assert.equal(options.camelRun.builderThinking, "high");
   assert.equal(options.camelRun.dailyUsd, FREE_TIER.botDailyUsd);
   assert.equal(options.camelRun.builderLimits.dailyUsd, FREE_TIER.builderDailyUsd);
-  assert.equal(options.localCredits, true);
   assert.equal(options.gptCostMultiplier, 0.2);
   assert.ok(options.voice);
   assert.equal(!!options.paid, !!profile.env.CREDIT_SKUS);
@@ -159,19 +155,13 @@ test("variant overrides win over production and forced settings and only accept 
   }
 });
 
-test("thinking variants must change a path that uses thinking", async () => {
+test("thinking variants are rejected on v2", async () => {
   const profile = await recorded();
   const error = /would change nothing a v2 builder or manager runs.*no thinking or reasoning field.*every Azure model at low effort/;
   assert.throws(() => variantOverrides({ MANAGER_THINKING: "high" }), error);
   assert.throws(() => variantOverrides({ BUILDER_THINKING: "low" }), error);
   assert.throws(() => variantOverrides({ EVAL_ENV: '{"BUILDER_THINKING":"high"}' }), error);
   assert.throws(() => evalProductOptions(profile, { BUILDER_THINKING: "low" }), error);
-  const v1 = variantOverrides({ BUILDER_THINKING: "low", EVAL_ENV: '{"BUILDER_V2_NEW":"off"}' });
-  assert.equal(evalProductOptions(profile, v1).options.camelRun.builderThinking, "low");
-  assert.deepEqual(variantOverrides({ BUILDER_THINKING: "low" }, { env: {} }), { BUILDER_THINKING: "low" });
-  const { BUILDER_V2_NEW, ...liveEnv } = profile.env;
-  const live = await productionProfile({ mode: "live", allowDrift: true }, async () => ({ ...profile, env: liveEnv }));
-  assert.equal(evalProductOptions(live, variantOverrides({ BUILDER_THINKING: "low" })).options.camelRun.builderThinking, "low");
 });
 
 test("compare live values, absences and secret presence with the recorded profile", async () => {
@@ -219,5 +209,5 @@ test("production validations keep their messages and order", () => {
   assert.throws(() => productOptionsFromEnv({ VOICE: "on", CREATORS: "bad" }), { message: `Set CAMELRUN_WEBHOOK_SECRET (see the README's "Run locally")` });
   assert.throws(() => productOptionsFromEnv({ CREATORS: "bad", REFERRALS: "bad" }), { message: 'CREATORS must be "off", "team" or "on"' });
   assert.throws(() => productOptionsFromEnv({ REFERRALS: "bad" }), { message: 'REFERRALS must be "off", "team" or "on"' });
-  assert.throws(() => productOptionsFromEnv({ LOCAL_END_USER_CREDITS: "0", GPT_CREDIT_MULTIPLIER: "0" }), /GPT_CREDIT_MULTIPLIER/);
+  assert.throws(() => productOptionsFromEnv({ GPT_CREDIT_MULTIPLIER: "0" }), /GPT_CREDIT_MULTIPLIER/);
 });

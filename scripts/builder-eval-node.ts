@@ -157,7 +157,7 @@ export async function startEvalNode({ port, publicUrl, tenant, product, fetch, t
       // With production's VOICE=on, a preview joins no call and calls no voice API.
       // The profile supplies a dummy webhook secret so preview joins and speech work.
       ...product.options, builderV2Tenant: tenant,
-      node: "eval", database: db, dir, objects: new MemoryObjectStore(), host: "127.0.0.1", port: 0, internalSecret: "eval", pool,
+      node: "eval", database: db, objects: new MemoryObjectStore(), host: "127.0.0.1", port: 0, internalSecret: "eval", pool,
       // Discord is faked. camelBot's public application id makes the node's links match production's.
       discord: { token: camel.token, applicationId: camel.id, publicKey: camel.keys.publicKeyHex, apiBase: discord.url, gateway: false },
       camelRun: {

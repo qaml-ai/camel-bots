@@ -35,13 +35,25 @@ const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
 const DAY = 86_400_000, START = new Date();
 const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1 });
+await credits.configure();
+async function endUser(id: string) {
+  const view = await credits.get(id, ["builder", "bot:x"]);
+  const { rows: [acct] } = await db.query("select allowances, shared_allowances from end_users where tenant = $1 and id = $2", [credits.local.tenant, id]);
+  const ledger = (await credits.ledger(id, { limit: 100 })).entries;
+  return {
+    balance: view.balance,
+    allowances: (acct?.allowances ?? {}) as Record<string, number>,
+    sharedAllowances: (acct?.shared_allowances ?? {}) as Record<string, number>,
+    ledger,
+  };
+}
 let sequence = 0;
 const snowflake = (age: number) => String((BigInt(START.getTime() - age * DAY) - 1420070400000n) << 22n | BigInt(++sequence));
 const input = { socialUrl: "https://www.tiktok.com/@sky", videoUrl: "https://www.youtube.com/watch?v=camel", code: "sky", disclosure: true };
 const creatorRow = async (user: string) => (await db.query("select * from creators where user_id=$1", [user])).rows[0];
 const expectError = (work: Promise<unknown>, code: string, status?: number) => assert.rejects(work, (error: unknown) => error instanceof ApiError && error.code === code && (!status || error.status === status));
 beforeEach(async () => {
-  await db.query("truncate users, app_bots, bot_versions, ops_events, reward_codes cascade");
+  await db.query("truncate users, app_bots, bot_versions, ops_events, reward_codes, end_users, end_user_ledger, end_user_lots, end_user_days cascade");
   takeLimitHits();
 });
 async function person(options: { age?: number; days?: number; live?: boolean; created?: Date; name?: string; username?: string } = {}) {
@@ -198,16 +210,16 @@ test("approval writes both allowances and decisions always DM; a failed allowanc
   const f = await fixture(); await f.apply();
   await db.query("update users set notify_referrals=false where id=$1", [f.user]);
   let fail = true;
-  const update = credits.camelRun.endUserAllowances.bind(credits.camelRun);
-  t.mock.method(credits.camelRun, "endUserAllowances", async (...args: Parameters<typeof update>) => {
+  const update = credits.local.update.bind(credits.local);
+  t.mock.method(credits.local, "update", async (...args: Parameters<typeof update>) => {
     if (fail) { fail = false; throw new Error("camelRun offline"); } return update(...args);
   });
   assert.equal((await f.service.approve(f.user, { author: "Miguel", code: "SKY2" })).status, "approved");
   assert.equal((await creatorRow(f.user)).limits_on, false); assert.equal(f.messages.length, 1);
   assert.equal((await creatorRow(f.user)).limits_dirty, true);
   await f.service.round();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: (credits.options.builderDailyUsd * CREATORS.freeAiMultiplier) * 1e6 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": (credits.options.botDailyUsd * CREATORS.freeAiMultiplier) * 1e6 });
+  assert.deepEqual((await endUser(f.user)).allowances, { builder: (credits.options.builderDailyUsd * CREATORS.freeAiMultiplier) * 1e6 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": (credits.options.botDailyUsd * CREATORS.freeAiMultiplier) * 1e6 });
   assert.equal((await creatorRow(f.user)).limits_on, true);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
   const event = (await db.query("select detail from ops_events where kind='creator_approved'")).rows[0];
@@ -217,26 +229,25 @@ test("approval writes both allowances and decisions always DM; a failed allowanc
 
 test("a lost approval answer and failed removal leave a retry mark that clears both allowances", async t => {
   const f = await fixture();
-  const update = credits.camelRun.endUserAllowances.bind(credits.camelRun);
+  const update = credits.local.update.bind(credits.local);
   let applied = false;
-  const lost = t.mock.method(credits.camelRun, "endUserAllowances", async (...args: Parameters<typeof update>) => {
+  const lost = t.mock.method(credits.local, "update", async (...args: Parameters<typeof update>) => {
     assert.equal((await creatorRow(f.user)).limits_dirty, true, "the retry mark is already committed");
     if (applied) throw new Error("camelRun offline");
-    await update(...args); applied = true;
+    await update(args[0], args[1]); applied = true;
     throw new Error("camelRun answer lost");
   });
   await f.approve();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).allowances, { builder: 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).limits_on, false);
   await f.service.remove(f.user, { author: "Miguel" });
   assert.equal((await creatorRow(f.user)).status, "removed");
   assert.equal((await creatorRow(f.user)).limits_dirty, true);
   lost.mock.restore();
   await f.service.round();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, {});
-  assert.deepEqual(camelRun.calls.filter(c => c.method === "PATCH" && c.path === `/v1/end-users/${f.user}`).at(-1)?.body,
-    { allowances: { builder: null, "bot:*": null }, sharedAllowances: { "bot:*": null } });
+  assert.deepEqual((await endUser(f.user)).allowances, {});
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, {});
   assert.equal((await creatorRow(f.user)).limits_on, false);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
 });
@@ -245,12 +256,12 @@ test("startup after expiry records limits off, so approving a video posts creato
   const f = await fixture(); await f.approve();
   await db.query("update creators set active_until=$2 where user_id=$1", [f.user, new Date(START.getTime() - DAY)]);
   await credits.configure();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, {});
+  assert.deepEqual((await endUser(f.user)).allowances, {});
   assert.equal((await creatorRow(f.user)).limits_on, false);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
   await f.addApprovedVideo("https://youtu.be/return");
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).allowances, { builder: 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).limits_on, true);
 });
 
@@ -304,15 +315,15 @@ test("expiry restores the owner's budget, and approving a video after expiry res
   await db.query("update users set ai_daily_usd=2 where id=$1", [f.user]); await f.approve();
   f.time(new Date(START.getTime() + (CREATORS.weekDays + 1) * DAY)); await f.service.round();
   assert.equal((await f.service.status(f.user)).status, "ended"); assert.equal((await creatorRow(f.user)).limits_on, false);
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": 2_000_000 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": 2_000_000 });
   assert.equal(await f.referrals.isCreatorCode("SKY"), true);
   await f.maker(); await f.service.round();
   assert.equal((await creatorRow(f.user)).limits_on, false, "makers do not restart limits");
   await expectError(f.apply(), "already_applied", 409);
   await f.addApprovedVideo("https://youtu.be/returned");
   assert.equal((await creatorRow(f.user)).limits_on, true);
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).allowances, { builder: 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).active_until.getTime(), START.getTime() + (2 * CREATORS.weekDays + 1) * DAY);
 });
 
@@ -321,18 +332,18 @@ test("a creator gets the greatest allowance, a team budget stays in place otherw
   assert.equal(await botDailyUsd(db, live, 1), (credits.options.botDailyUsd * CREATORS.freeAiMultiplier));
   await db.query("update users set ai_daily_usd=8 where id=$1", [f.user]); await credits.applyAllowances(f.user, START);
   assert.equal(await botDailyUsd(db, live, 1), 8);
-  assert.equal(camelRun.endUser(f.user).sharedAllowances["bot:*"], 8_000_000);
+  assert.equal((await endUser(f.user)).sharedAllowances["bot:*"], 8_000_000);
   const high = new EndUserCredits({ ...credits.options, builderDailyUsd: 50, botDailyUsd: 10 });
-  await high.applyAllowances(f.user, START); assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 250_000_000 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": 50_000_000 });
+  await high.applyAllowances(f.user, START); assert.deepEqual((await endUser(f.user)).allowances, { builder: 250_000_000 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": 50_000_000 });
   assert.equal(await botDailyUsd(db, live, 10), 50);
   await db.query("update users set ai_daily_usd=null where id=$1", [f.user]); await credits.configure();
-  assert.equal(camelRun.endUser(f.user).allowances.builder, 5_000_000);
+  assert.equal((await endUser(f.user)).allowances.builder, 5_000_000);
   await f.service.remove(f.user, { author: "Miguel", reason: "operator request" });
-  assert.equal(await botDailyUsd(db, live, 1), 1); assert.deepEqual(camelRun.endUser(f.user).allowances, {});
+  assert.equal(await botDailyUsd(db, live, 1), 1); assert.deepEqual((await endUser(f.user)).allowances, {});
   // Not a creator now: the team's budget replaces everyone's, even a lower one.
   await db.query("update users set ai_daily_usd=0.5 where id=$1", [f.user]); await credits.applyAllowances(f.user, START);
-  assert.equal(await botDailyUsd(db, live, 1), 0.5); assert.equal(camelRun.endUser(f.user).sharedAllowances["bot:*"], 500_000);
+  assert.equal(await botDailyUsd(db, live, 1), 0.5); assert.equal((await endUser(f.user)).sharedAllowances["bot:*"], 500_000);
   await db.query("update users set ai_daily_usd=null where id=$1", [f.user]); await credits.applyAllowances(f.user, START);
   assert.equal(await f.referrals.isCreatorCode("SKY"), false); assert.equal(await f.referrals.lookup("SKY"), null);
   await expectError(f.apply(), "creator_removed", 403);
@@ -373,7 +384,7 @@ test("creator links and typed codes keep working after the creator deletes their
   assert.deepEqual(await f.referrals.redeemCreatorCode(typed, "SKY"), { credits: REFERRAL_CREDITS, waiting: false, pending: false });
   for (const friend of [linked, typed]) {
     assert.equal((await db.query("select referrer from referrals where friend=$1", [friend])).rows[0].referrer, f.user);
-    assert.equal(camelRun.endUser(friend).balance, microOfCredits(REFERRAL_CREDITS));
+    assert.equal((await endUser(friend)).balance, microOfCredits(REFERRAL_CREDITS));
   }
   assert.equal(await f.referrals.lookup(invite!), null, "normal invite codes still need a live bot");
   const refused = await person();
@@ -388,12 +399,12 @@ test("link and typed claims pay the friend once; failed typed payments return wa
     f.referrals.redeemCreatorCode(friend, "SKY"),
   ]);
   await f.referrals.round();
-  assert.equal(camelRun.endUser(friend).balance, microOfCredits(REFERRAL_CREDITS));
-  assert.equal(camelRun.endUser(friend).ledger.filter(e => e.kind === "grant").length, 1);
+  assert.equal((await endUser(friend)).balance, microOfCredits(REFERRAL_CREDITS));
+  assert.equal((await endUser(friend)).ledger.filter(e => e.kind === "grant").length, 1);
   const waiting = await person(); await messaged(waiting);
   const fail = new Referrals({ ...f.referrals.options, credits: { grant: async () => { throw new Error("offline"); } } as unknown as EndUserCredits });
   assert.deepEqual(await fail.redeemCreatorCode(waiting, "SKY"), { credits: REFERRAL_CREDITS, waiting: true, pending: false });
-  await f.referrals.round(); assert.equal(camelRun.endUser(waiting).balance, microOfCredits(REFERRAL_CREDITS));
+  await f.referrals.round(); assert.equal((await endUser(waiting)).balance, microOfCredits(REFERRAL_CREDITS));
   assert.equal((await f.referrals.summary(f.user, "https://bots.example")).link, "https://bots.example/r/SKY");
   await f.referrals.lookup("SKY"); assert.equal((await creatorRow(f.user)).views, 0);
   await f.referrals.lookup("SKY", { count: true }); assert.equal((await creatorRow(f.user)).views, 1);
@@ -460,8 +471,8 @@ test("off and uncovered rounds leave days, allowances and notices alone", async 
   assert.equal((await creatorRow(f.user)).limits_on, true); assert.equal(f.messages.length, 1);
   await db.query("update creators set active_until=now()-interval '1 day' where user_id=$1", [f.user]);
   await new EndUserCredits({ ...credits.options, creatorCovered: () => false }).configure();
-  assert.equal(camelRun.endUser(f.user).allowances.builder, 5_000_000);
-  await credits.configure(); assert.deepEqual(camelRun.endUser(f.user).allowances, {});
+  assert.equal((await endUser(f.user)).allowances.builder, 5_000_000);
+  await credits.configure(); assert.deepEqual((await endUser(f.user)).allowances, {});
 });
 
 test("report reuses all three spend sources, keeps team, reports flags and excludes void or old signups", async () => {
@@ -532,7 +543,7 @@ test("typed creator codes redeem with credit rewards off", async () => {
   const response = await api.call("/api/rewards/redeem", { code: "SKY" });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { credits: REFERRAL_CREDITS, waiting: false, pending: false });
-  assert.equal(camelRun.endUser(friend).balance, microOfCredits(REFERRAL_CREDITS));
+  assert.equal((await endUser(friend)).balance, microOfCredits(REFERRAL_CREDITS));
 });
 
 test("code check API requires sign-in and limits each user to thirty checks separately from applications", async t => {
@@ -624,12 +635,12 @@ test("a creator can keep using the builder past the standard dollar without an a
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }, publicUrl: "https://bots.example", limits: { dailyUsd: 1 } });
   const agent = await builder.ensureAgent(f.user);
   assert.equal(camelRun.agents.get(userAgentKey("https://bots.example", f.user))!.spendLimit, undefined);
-  camelRun.endUser(f.user).spent.builder = 2_000_000;
+  await credits.debit(f.user, "builder", 2, "creator-builder-spend-1");
   assert.equal(await builder.admit(f.user, agent, "web", false), null);
   await waitForBuilderSpend(f.user, agent, 2);
   assert.equal((await builder.budget(f.user)).dailyUsd, (credits.options.builderDailyUsd * CREATORS.freeAiMultiplier));
   assert.equal(Number((await db.query("select spend_usd from builder_agents where owner=$1", [f.user])).rows[0].spend_usd), (credits.options.builderDailyUsd * CREATORS.freeAiMultiplier));
-  camelRun.endUser(f.user).spent.builder = (credits.options.builderDailyUsd * CREATORS.freeAiMultiplier) * 1e6;
+  await credits.debit(f.user, "builder", (credits.options.builderDailyUsd * CREATORS.freeAiMultiplier) - 2, "creator-builder-spend-2");
   assert.equal((await builder.admit(f.user, agent, "web", false))?.credit, true);
   await waitForBuilderSpend(f.user, agent, (credits.options.builderDailyUsd * CREATORS.freeAiMultiplier));
 });
@@ -642,19 +653,19 @@ test("operator budgets retain creator allowances, higher personal budgets and re
     const response = await handle(new Request("https://test/ops/budget", { method: "POST", headers: { authorization: "Bearer test-token" },
       body: JSON.stringify({ user: f.user, usd, author: "Miguel" }) }));
     assert.equal(response?.status, 200); assert.equal((await response!.json()).dailyUsd, daily);
-    assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": daily! * 1e6 });
+    assert.deepEqual((await endUser(f.user)).allowances, { builder: 5_000_000 });
+    assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": daily! * 1e6 });
   }
   await f.service.remove(f.user, { author: "Miguel" });
-  assert.deepEqual(camelRun.endUser(f.user).allowances, {});
+  assert.deepEqual((await endUser(f.user)).allowances, {});
 });
 
 test("operator budget reset records creator limits after a failed post, and a failed budget write rolls back", async t => {
   const f = await fixture();
   await db.query("update users set ai_daily_usd=2 where id=$1", [f.user]);
   let fail = true;
-  const update = credits.camelRun.endUserAllowances.bind(credits.camelRun);
-  t.mock.method(credits.camelRun, "endUserAllowances", async (...args: Parameters<typeof update>) => {
+  const update = credits.local.update.bind(credits.local);
+  t.mock.method(credits.local, "update", async (...args: Parameters<typeof update>) => {
     if (fail) throw new Error("camelRun offline");
     return update(...args);
   });
@@ -672,12 +683,12 @@ test("operator budget reset records creator limits after a failed post, and a fa
   assert.equal((await db.query("select ai_daily_usd from users where id=$1", [f.user])).rows[0].ai_daily_usd, null);
   assert.deepEqual((await db.query("select detail from ops_events where kind='ai_budget_set'")).rows[0].detail,
     { usd: null, before: 2, author: "Miguel" });
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).allowances, { builder: 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": 5_000_000 });
   assert.equal((await creatorRow(f.user)).limits_on, true);
   assert.equal((await creatorRow(f.user)).limits_dirty, false);
   f.time(new Date(START.getTime() + (CREATORS.weekDays + 1) * DAY)); await f.service.round();
-  assert.deepEqual(camelRun.endUser(f.user).allowances, {});
+  assert.deepEqual((await endUser(f.user)).allowances, {});
   assert.equal((await creatorRow(f.user)).limits_on, false);
 });
 
@@ -851,7 +862,7 @@ test("rejecting newest videos moves expiry back, records the decision and DMs de
   await expectError(f.service.rejectVideo(f.user, { video: video.id, author: "Miguel" }), "creator_state", 409);
   const ended = await f.service.rejectVideo(f.user, { video: added.videos[1].id, author: "Miguel" });
   assert.equal(ended.activeUntil, new Date(START.getTime() + 3 * DAY).toISOString());
-  assert.equal(ended.status, "ended"); assert.deepEqual(camelRun.endUser(f.user).allowances, {});
+  assert.equal(ended.status, "ended"); assert.deepEqual((await endUser(f.user)).allowances, {});
   assert.equal(ended.videos[1].reason, "other");
 });
 
@@ -1309,8 +1320,8 @@ test("an on-time waiting video holds allowances, status and role, suppresses not
     ${CREATOR_STATUS_SQL.replaceAll("now()", "$2::timestamptz")}, ${dailyAllowanceSql("users", "1", "bot", "$2")} as daily from users where id=$1`, [f.user, now])).rows[0];
   assert.equal(sql.active, true); assert.equal(sql.creator, "approved"); assert.equal(Number(sql.daily), 5);
   await credits.applyAllowances(f.user, now);
-  assert.deepEqual(camelRun.endUser(f.user).allowances, { builder: 5_000_000 });
-  assert.deepEqual(camelRun.endUser(f.user).sharedAllowances, { "bot:*": 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).allowances, { builder: 5_000_000 });
+  assert.deepEqual((await endUser(f.user)).sharedAllowances, { "bot:*": 5_000_000 });
   const report = await creatorsReport(db, [], now);
   assert.equal(report.creators[0].status, "approved"); assert.equal(report.creators[0].held, true); assert.equal(report.creators[0].waiting, true);
   assert.equal(report.waiting_videos[0].held, true); assert.equal(report.summary.active, 1); assert.equal(report.summary.ended, 0);
@@ -1329,7 +1340,7 @@ test("rejecting a held video ends limits and the role at once, with one decision
   const rejected = await f.service.rejectVideo(f.user, { video: added.videos[0].id, reason: "not_found", note: "Please make it public.", author: "Miguel" });
   assert.equal(rejected.status, "ended"); assert.equal(rejected.activeUntil, added.activeUntil);
   assert.equal(rejected.videos[0].state, "rejected"); assert.equal(rejected.videos[0].note, "Please make it public.");
-  assert.deepEqual(camelRun.endUser(f.user).allowances, {}); assert.deepEqual(members.get(f.user), []);
+  assert.deepEqual((await endUser(f.user)).allowances, {}); assert.deepEqual(members.get(f.user), []);
   assert.equal(f.messages.at(-1)?.text, CREATOR_COPY.videoRejected(added.videos[0].url, "not_found", "ended", "https://bots.example/creators", "Please make it public."));
   assert.equal((await creatorRow(f.user)).ended_notified_for.toISOString(), added.activeUntil);
   const count = f.messages.length; await f.service.expire(); await f.service.round(); assert.equal(f.messages.length, count);
@@ -1868,9 +1879,9 @@ test("a creator code waits for a message; an already messaged friend qualifies a
   const f = await fixture(); await f.approve();
   const fresh = await person();
   assert.deepEqual(await f.referrals.redeemCreatorCode(fresh, "SKY"), { credits: REFERRAL_CREDITS, waiting: true, pending: true });
-  assert.equal(camelRun.endUser(fresh).balance, 0);
+  assert.equal((await endUser(fresh)).balance, 0);
   await messaged(fresh); await f.referrals.qualify(fresh);
-  assert.equal(camelRun.endUser(fresh).balance, microOfCredits(REFERRAL_CREDITS));
+  assert.equal((await endUser(fresh)).balance, microOfCredits(REFERRAL_CREDITS));
   const existing = await person(); await messaged(existing);
   assert.deepEqual(await f.referrals.redeemCreatorCode(existing, "SKY"), { credits: REFERRAL_CREDITS, waiting: false, pending: false });
   assert.equal((await db.query("select qualified_by from referrals where friend=$1", [existing])).rows[0].qualified_by, "message");

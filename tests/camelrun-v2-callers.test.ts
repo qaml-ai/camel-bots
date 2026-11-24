@@ -382,7 +382,6 @@ test("Builder describePicture, v2 catalog unwrapping, v2ForAgent (v2_agent match
     triageDailyUsd: 1,
     paid: false,
     team: [],
-    local: true,
   });
 
   const builder = new Builder({
@@ -466,7 +465,6 @@ test("Builder drawClaimed routes onto CamelRun v2 POST /v2/images + GET /v2/imag
     triageDailyUsd: 1,
     paid: false,
     team: [],
-    local: true,
   });
 
   const builder = new Builder({

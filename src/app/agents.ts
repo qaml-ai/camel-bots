@@ -116,10 +116,8 @@ export interface AgentsOptions {
   previewDailyUsd?: number;
   /** The model of every bot's agents (BOT_MODEL), whatever their manifests name; camelRun's default without it. */
   model?: string;
-  /** The shared v2 tenant, used for any `agt_...` bot agent and (when `v2Agents` is on) new agent provisioning. */
+  /** The shared v2 tenant: when set, all bot/preview/voice agents run directly on CamelRun v2. */
   v2Tenant?: BuilderV2Tenant;
-  /** Provision new bot/preview/voice agents directly on CamelRun v2 instead of v1 definitions/agents. */
-  v2Agents?: boolean;
   /** Local Postgres end-user credits (when enabled, checked before starting turns). */
   credits?: EndUserCredits;
 }
@@ -354,7 +352,7 @@ export class BotAgents {
    * know, and its message fails the release before anything changes). Returns what `apply` then applies.
    */
   async prepare(bot: string, botName: string, manifest: BotManifest): Promise<Array<{ name: string; id: string; revision: number }>> {
-    if (this.options.v2Agents && this.options.v2Tenant) {
+    if (this.options.v2Tenant) {
       return Object.keys(manifest.agents ?? {}).map(name => ({ name, id: "v2", revision: 1 }));
     }
     const prepared = [];
@@ -460,7 +458,7 @@ export class BotAgents {
 
   /** A definition gone from camelRun: already gone (or retired on v2) is fine. */
   private async deleteDefinition(id: string) {
-    if (id === "v2" || this.options.v2Agents) return;
+    if (id === "v2" || this.options.v2Tenant) return;
     await this.runtime.deleteDefinition(id).catch(error => {
       const status = (error as { status?: number }).status;
       if (status !== 404 && status !== 410) throw error;
@@ -533,7 +531,7 @@ export class BotAgents {
     const { db } = this.options;
     const names = Object.keys(manifest.agents ?? {});
     if (!names.length) return;
-    const v2 = Boolean(this.options.v2Agents && this.options.v2Tenant);
+    const v2 = Boolean(this.options.v2Tenant);
     const { rowCount } = await db.query(`
       select 1 from bot_agent_definitions where bot = $1 and name = any($2) and model is distinct from $3
         and not (model_failed is not distinct from $3 and model_failed_at > now() - $4 * interval '1 millisecond')
@@ -701,7 +699,7 @@ export class BotAgents {
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     let sessionId: string;
     let agentToken: string | undefined;
-    if (this.options.v2Agents && this.options.v2Tenant) {
+    if (this.options.v2Tenant) {
       const prepared = this.v2AgentSetup(bot, botName, voice.name, voice.config, voice.manifest, botSubject(bot, owner), { bot, agent: voice.name, key }, VOICE_NOTE);
       const provisioned = await this.upsertV2Agent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), prepared);
       sessionId = provisioned.id;
@@ -750,7 +748,7 @@ export class BotAgents {
       limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
       throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
     }
-    if (this.options.v2Agents && this.options.v2Tenant) {
+    if (this.options.v2Tenant) {
       const config = manifest.agents![name];
       const profile = await db.query("select name from discord_bots where bot = $1", [bot]);
       const botName = profile.rows[0]?.name ?? bot;
@@ -956,7 +954,7 @@ export class BotAgents {
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     let sessionId: string;
     let agentToken: string | undefined;
-    if (this.options.v2Agents && this.options.v2Tenant) {
+    if (this.options.v2Tenant) {
       const prepared = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key, preview: generation, code });
       const provisioned = await this.upsertV2Agent(this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), prepared).catch(async error => {
         const status = (error as { status?: number }).status ?? 0;

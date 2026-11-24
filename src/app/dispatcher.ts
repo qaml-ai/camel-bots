@@ -16,7 +16,7 @@ import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor, type WorkerdScopeOptions } from "../runtime/index.ts";
 import { refusalWords } from "../runtime/run.ts";
-import { NotOwner, TurnExpired, storeGroup, type BotDatabaseLike, type BotStoreLike, type PageCallRecord } from "../storage/index.ts";
+import { TurnExpired, storeGroup, type BotDatabaseLike, type BotStoreLike, type PageCallRecord } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
@@ -64,15 +64,6 @@ export const LOGS_PER_BOT = 1_000;
 export const LOGS_TRIM_EVERY = 100;
 /** The header carrying the cluster's shared secret on internal requests. */
 export const INTERNAL_SECRET_HEADER = "x-camel-internal";
-/** A forwarded event is forwarded at most this many times more (ownership can move while it is in flight). */
-const MAX_HOPS = 2;
-/**
- * How long a forward waits for an owner that is going away (draining: its 503 "draining"; or gone: its connection
- * refused) before giving up to its sender's retry. A draining node keeps its bots until its databases are snapshotted,
- * then lets them go, so asking where the bot is again shortly after finds the new owner (or this node), mostly within
- * seconds. Before (2026-10-18's deploy), each such event failed at once and waited out the inbox's backoff.
- */
-export const FORWARD_WAIT_MS = 30_000;
 /** An event that waited longer than this for its bot's turn (its events before it, its database) is logged, once a minute per bot at most. */
 export const TURN_WAIT_LOG_MS = 10_000;
 /** More than this many waiting events: shed new gateway background work. */
@@ -151,14 +142,6 @@ export function pageBusy(outcome: EventOutcome, pastShare: boolean): boolean {
   return pastShare && !outcome.ok && outcome.reason === "code" && !outcome.platform && outcome.error?.split("\n", 1)[0] === `Error: ${PAGE_BUSY}`;
 }
 
-/** A forward to the owner that got no good answer: refused there, or ownership moved under it. It may not have run. */
-class ForwardFailed extends Error {}
-/** The owner a forward went to is draining or gone: worth asking again where the bot is. */
-class OwnerAway extends ForwardFailed {}
-
-/** How long a failed forward of a preview's read waits before its one more try (previewQueryAnswer). */
-export const PREVIEW_QUERY_RETRY_MS = 500;
-
 export interface DispatcherOptions {
   publicUrl?: string;
   copies?: ServerCopies;
@@ -209,10 +192,6 @@ export interface DispatcherOptions {
   testServers?: TestServerCounter;
   /** People's DMs with the shared app (src/discord/dm-chat.ts): its bots' buttons there, and their name line's "can't read replies". */
   dmChat?: DmChat;
-  /** How long a preview's read waits before its one more try (PREVIEW_QUERY_RETRY_MS; tests shorten it). */
-  previewQueryRetryMs?: number;
-  /** How long a forward waits for a draining or gone owner (FORWARD_WAIT_MS; tests shorten it). */
-  forwardWaitMs?: number;
   pool?: CodeExecutor;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
@@ -464,8 +443,6 @@ export class Dispatcher {
   private readonly untrimmed = new Map<string, number>();
   /** Deliveries running here or waiting their bot's turn, by bot and delivery (`runOnce`). */
   private readonly storageTurns = new Map<string, StorageTurns>();
-  /** Existing single-store turns drain before a bot switches storage mode. */
-  private readonly legacyStorageTurns = new Map<string, Set<Promise<Dispatched>>>();
   private readonly delivering = new Map<string, Promise<Dispatched>>();
   /** What one page call's or fetch's lookups (`pageMember`) read of their bot once, for all of them: kept with the event. */
   private readonly pageLookups = new WeakMap<PageEvent, Promise<{ metadata: VersionMetadata | null; consent?: PublicConsent }>>();
@@ -487,15 +464,15 @@ export class Dispatcher {
   private readonly feeds: Feeds;
   constructor(options: DispatcherOptions) { this.options = options; this.feeds = options.feeds ?? new Feeds(options.db); }
 
-  /** Run `event` on its bot's owner, queued there in its `place` in the bot's line (taken now when not given). */
-  dispatch(event: BotEvent, hops = 0, place: Place = this.order.take(event.bot)): Promise<Dispatched> {
-    const run = this.route(event, hops, place).finally(() => place.go());
+  /** Run `event`, queued in its `place` in the bot's line (taken now when not given). */
+  dispatch(event: BotEvent, place: Place = this.order.take(event.bot)): Promise<Dispatched> {
+    const run = this.route(event, place).finally(() => place.go());
     this.running.add(run);
     void run.finally(() => this.running.delete(run)).catch(() => {});
     return run;
   }
 
-  private async route(event: BotEvent, hops: number, place: Place): Promise<Dispatched> {
+  private async route(event: BotEvent, place: Place): Promise<Dispatched> {
     const { versions, db } = this.options;
     const version = await versions.releasedMetadata(event.bot);
     if (!version) {
@@ -534,11 +511,11 @@ export class Dispatcher {
       const status = rows[0].app_status === "needs_token" ? "needs a new bot token" : rows[0].app_status === "deleted" ? "was deleted on Discord" : `is ${rows[0].app_status}`;
       return { ran: false, reason: `the bot's own Discord app ${status}` };
     }
-    if (hops === 0 && rows[0]?.shared_app && choseForDm(event) && event.user) {
+    if (rows[0]?.shared_app && choseForDm(event) && event.user) {
       await this.options.discord.directory.recordChoice(event.bot, event.user.id, event.at);
     }
     try {
-      return await this.onOwner(event.bot, hops, () => this.runOnce(event, place), "/internal/events", { event }, response => response.json() as Promise<Dispatched>, place);
+      return await this.runOnce(event, place);
     } catch (error) {
       // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
       console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason: (error as Error).message }));
@@ -600,65 +577,49 @@ export class Dispatcher {
     }
   }
 
-  /** Run a draft's event on the owner of its preview database: the handler's actions are recorded, not sent. */
-  preview(request: PreviewRequest, hops = 0): Promise<PreviewResult> {
-    return this.onOwner(request.store, hops, () => this.previewHere(request), "/internal/preview", request, response => response.json() as Promise<PreviewResult>);
+  /** Run a draft's event on its preview database: the handler's actions are recorded, not sent. */
+  preview(request: PreviewRequest): Promise<PreviewResult> {
+    return this.previewHere(request);
   }
 
   /**
-   * A read of a preview's database (its test data), on its owner: the statement runs inside an event that is then
+   * A read of a preview's database (its test data): the statement runs inside an event that is then
    * rolled back, so nothing it does is kept, with the store's own statement limits. Rows and values are capped.
    */
-  async previewQuery(request: PreviewQueryRequest, hops = 0): Promise<PreviewQueryResult> {
-    const answer = await this.previewQueryAnswer(request, hops);
+  async previewQuery(request: PreviewQueryRequest): Promise<PreviewQueryResult> {
+    const answer = await this.previewQueryAnswer(request);
     if ("error" in answer) throw new Error(answer.error);
     return answer;
   }
 
   /**
-   * previewQuery's answer, the statement's own error (no such column, a syntax error) as data: on another node, it is
-   * the asker's mistake to show as such, not a failed forward (an HTTP 500 there).
+   * previewQuery's answer, returning a statement error (no such column, syntax error) as data.
    */
-  async previewQueryAnswer(request: PreviewQueryRequest, hops = 0): Promise<PreviewQueryResult | { error: string }> {
-    // A read, safe to ask twice: where it was first asked, a forward that failed (the owner gone or draining past the
-    // wait, a node on the way answering 500 as ownership moved in a deploy) is tried once more, shortly, from where the
-    // store is now. A timeout is not: the wait was spent. 8 of these were 500s on 2026-11-09, all inside deploys.
-    try { return await this.previewQueryOnOwner(request, hops); }
-    catch (error) {
-      if (hops > 0 || !(error instanceof ForwardFailed)) throw error;
-      console.log(JSON.stringify({ type: "forward_retry", id: request.store, path: "/internal/preview-query", reason: error.message.slice(0, 200) }));
-      await new Promise(resolve => setTimeout(resolve, this.options.previewQueryRetryMs ?? PREVIEW_QUERY_RETRY_MS));
-      return this.previewQueryOnOwner(request, hops);
+  async previewQueryAnswer(request: PreviewQueryRequest): Promise<PreviewQueryResult | { error: string }> {
+    const database = await this.options.store.open(request.store);
+    // With a deadline (a live bot's, read for check), it waits as background work and leaves the line at the deadline.
+    await (request.deadline === undefined ? database.beginEvent() : database.beginEvent("background", { readOnly: true, deadline: request.deadline }));
+    try {
+      let rows: SqlRow[];
+      try { rows = await database.sql.query(request.sql, request.params ?? []); }
+      catch (error) { return { error: (error as Error).message }; }
+      const columns = rows.length ? Object.keys(rows[0]) : [];
+      const shown = rows.slice(0, PREVIEW_QUERY_LIMITS.rows).map(row => columns.map(column => shownValue(row[column])));
+      return { columns, rows: shown, ...(rows.length > shown.length ? { more: rows.length - shown.length } : {}) };
+    } finally {
+      database.abortEvent();
     }
   }
 
-  private previewQueryOnOwner(request: PreviewQueryRequest, hops: number): Promise<PreviewQueryResult | { error: string }> {
-    return this.onOwner(request.store, hops, async () => {
-      const database = await this.options.store.open(request.store);
-      // With a deadline (a live bot's, read for check), it waits as background work and leaves the line at the deadline.
-      await (request.deadline === undefined ? database.beginEvent() : database.beginEvent("background", { readOnly: true, deadline: request.deadline }));
-      try {
-        let rows: SqlRow[];
-        try { rows = await database.sql.query(request.sql, request.params ?? []); }
-        catch (error) { return { error: (error as Error).message }; }
-        const columns = rows.length ? Object.keys(rows[0]) : [];
-        const shown = rows.slice(0, PREVIEW_QUERY_LIMITS.rows).map(row => columns.map(column => shownValue(row[column])));
-        return { columns, rows: shown, ...(rows.length > shown.length ? { more: rows.length - shown.length } : {}) };
-      } finally {
-        database.abortEvent();
-      }
-    }, "/internal/preview-query", request, response => response.json() as Promise<PreviewQueryResult | { error: string }>);
-  }
-
   /** Delete a store's storage for good (`WorkerdBotStore.destroy`): a live bot's, or a preview generation's. */
-  async destroy(id: string, hops = 0): Promise<void> {
+  async destroy(id: string): Promise<void> {
     // Delete any preview generations belonging to `id` before wiping the root bot's shards.
     const { rows } = await this.options.db.query<{ bot: string }>(
       "select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--preview-') and shard_id !~ '--g[0-9]+$'",
       [id],
     );
     for (const row of rows) await this.destroy(row.bot);
-    return this.onOwner(id, hops, () => this.destroyHere(id), "/internal/destroy", { id }, async () => undefined);
+    return this.destroyHere(id);
   }
 
   /**
@@ -703,71 +664,15 @@ export class Dispatcher {
     return rowCount ? this.exportDatabase(target) : null;
   }
 
-  /** A consistent copy of a bot's live database (its shared one, with per-server storage), read on its owner. */
-  exportDatabase(bot: string, hops = 0): Promise<ArrayBuffer> {
-    return this.onOwner(bot, hops, async () => {
-      const database = await this.options.store.open(bot);
-      const dir = await mkdtemp(join(tmpdir(), "camel-bots-export-"));
-      try {
-        await database.exportTo(join(dir, "bot.sqlite"));
-        const file = await readFile(join(dir, "bot.sqlite"));
-        return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
-      } finally { await rm(dir, { recursive: true, force: true }); }
-    }, "/internal/export", { bot }, response => response.arrayBuffer());
-  }
-
-  /**
-   * `here` on the node that owns `id` (this one when it does, or when nobody live does), or `path` on the owner over
-   * internal HTTP, which goes through this again there with one more hop. An event's `place` in its bot's line is let go
-   * as it is sent there: the owner queues it in the order it gets it.
-   */
-  private async onOwner<T>(id: string, hops: number, here: () => Promise<T>, path: string, payload: object, read: (response: Response) => Promise<T>, place?: Place): Promise<T> {
-    const deadline = Date.now() + (this.options.forwardWaitMs ?? FORWARD_WAIT_MS);
-    for (let wait = 100, tries = 1; ; wait = Math.min(wait * 2, 2_000), tries++) {
-      try {
-        const route = await this.options.store.route(id);
-        if (route === "self") {
-          try { return await here(); }
-          catch (error) { if (!(error instanceof NotOwner)) throw error; return await this.remote(error.owner, path, payload, hops, read, place); }
-        }
-        return await this.remote(route.node, path, payload, hops, read, place);
-      } catch (error) {
-        // Its owner is draining or gone: ask again where the bot is, shortly, until it has let it go.
-        // A draining node doesn't wait: it would take the bot itself once the other lets it go, as it closes.
-        if (!(error instanceof OwnerAway) || this.draining || Date.now() + wait > deadline) throw error;
-        if (tries === 1) console.log(JSON.stringify({ type: "forward_waiting", id, path, reason: error.message.slice(0, 200) }));
-        await new Promise(resolve => setTimeout(resolve, wait));
-      }
-    }
-  }
-
-  private async remote<T>(node: string, path: string, payload: object, hops: number, read: (response: Response) => Promise<T>, place?: Place): Promise<T> {
-    if (hops >= MAX_HOPS) throw new ForwardFailed(`ownership kept moving while this was forwarded`);
-    const { rows } = await this.options.db.query("select url from app_nodes where node = $1", [node]);
-    if (!rows[0]) throw new Error(`node ${node} has no internal address`);
-    let response: Response;
+  /** A consistent copy of a bot's live database (its shared one, with per-server storage). */
+  async exportDatabase(bot: string): Promise<ArrayBuffer> {
+    const database = await this.options.store.open(bot);
+    const dir = await mkdtemp(join(tmpdir(), "camel-bots-export-"));
     try {
-      // Sent in its bot's order; the owner runs it, so the next event of the bot needn't wait for its answer.
-      if (place) await place.ready;
-      const sent = fetch(new URL(path, rows[0].url), {
-        method: "POST",
-        headers: { "content-type": "application/json", [INTERNAL_SECRET_HEADER]: this.options.internalSecret },
-        body: JSON.stringify({ ...payload, hops: hops + 1 }),
-        signal: AbortSignal.timeout(150_000),
-      });
-      place?.go();
-      response = await sent;
-    } catch (error) {
-      // Not answered at all (refused, reset: the node is gone or going) is worth trying again; a timeout may have run.
-      const away = (error as Error).name !== "TimeoutError" && (error as Error).name !== "AbortError";
-      throw new (away ? OwnerAway : Error)(`forwarding to ${node} failed: ${(error as Error).message}`);
-    }
-    if (!response.ok) {
-      const text = (await response.text()).slice(0, 200);
-      // A draining node answers 503 "draining" until it lets its bots go.
-      throw new (response.status === 503 ? OwnerAway : ForwardFailed)(`forwarding to ${node} failed: ${response.status} ${text}`);
-    }
-    return read(response);
+      await database.exportTo(join(dir, "bot.sqlite"));
+      const file = await readFile(join(dir, "bot.sqlite"));
+      return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
+    } finally { await rm(dir, { recursive: true, force: true }); }
   }
 
   /** An event given up on without running: tell the user when it is an interaction waiting on "thinking…". */
@@ -942,16 +847,7 @@ export class Dispatcher {
         if (!queue.users && !queue.queued && this.storageTurns.get(event.bot) === queue) this.storageTurns.delete(event.bot);
       }
     }
-    // Tracking completion does not delay legacy preparation or change its database queue's priorities.
-    const active = this.legacyStorageTurns.get(event.bot) ?? new Set<Promise<Dispatched>>();
-    this.legacyStorageTurns.set(event.bot, active);
-    const pending = this.runVersion(event, place, metadata, database);
-    active.add(pending);
-    try { return await pending; }
-    finally {
-      active.delete(pending);
-      if (!active.size && this.legacyStorageTurns.get(event.bot) === active) this.legacyStorageTurns.delete(event.bot);
-    }
+    return this.runVersion(event, place, metadata, database);
   }
 
   /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true` for workerd-backed shards. */
@@ -1109,13 +1005,6 @@ export class Dispatcher {
         othersServer = readsOthers && (other?.added === true || other?.stranger === true);
       }
       if (queue) {
-        const legacy = Promise.allSettled([...(this.legacyStorageTurns.get(event.bot) ?? [])]);
-        if (event.kind === "page") {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          try { await Promise.race([legacy, new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new TurnExpired()), Math.max(0, pageDeadline(event) - Date.now()));
-          })]); } finally { clearTimeout(timer); }
-        } else await legacy;
         // An idle server handle can be evicted while its event waits. Open and bind it only in the granted turn.
         database = await stores.open();
         host.sql = database.sql;

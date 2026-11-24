@@ -56,7 +56,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const { pool } = await testDatabase();
   const db = pool();
   node = await createNode({
-    node: "draws-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "draws-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { dailyUsd: 5 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -100,15 +100,26 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   };
   const ok = { approvedBy: { via: "api", from: USERS.ana.id } };
 
-  // Today's day, as camelRun's end-user credits count it (the person's "builder" bucket): $5, of which the turn has
+  // Today's day, as local credits count it (the person's "builder" bucket): $5, of which the turn has
   // spent $0.25 so far.
   const micro = (usd: number) => Math.round(usd * 1e6) / 1e6;
-  const bucket = () => camelRun.endUser(USERS.ana.id);
-  bucket().spent.builder = 250_000;
+  const setBuilderMicro = async (val: number) => {
+    const today = new Date().toISOString().slice(0, 10);
+    await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+      values ($1, $2, $3::date, 'builder', $4, 0, 0)
+      on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+      [node.credits.local.tenant, USERS.ana.id, today, val]);
+    camelRun.endUser(USERS.ana.id).spent.builder = val;
+  };
+  await setBuilderMicro(250_000);
   /** What drawings and previews charged today (builder_preview_spend, the dashboard's record of them). */
   const owed = async () => micro(Number((await db.query("select usd from builder_preview_spend where owner = $1 and day = (now() at time zone 'utc')::date", [USERS.ana.id])).rows[0]?.usd ?? 0));
-  /** The day's whole spend: camelRun's count of the bucket. */
-  const day = async () => micro((bucket().spent.builder ?? 0) / 1e6);
+  /** The day's whole spend: local credits' count of the bucket. */
+  const day = async () => {
+    const view = await node.credits.get(USERS.ana.id, ["builder"]);
+    const b = view.today.buckets.find(entry => entry.bucket === "builder");
+    return micro(((b?.allowanceSpent ?? 0) + (b?.paidSpent ?? 0)) / 1e6);
+  };
 
   // A picture: camelRun draws a JPEG (asked for as one), written into the agent's workspace, at the path it answers.
   const drawn = (await call("draw_picture", { prompt: "A cheerful twenty-sided die, flat colours", kind: "picture" })).value;
@@ -182,7 +193,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const quietly = async <T>(work: () => Promise<T>) => { console.error = () => {}; try { return await work(); } finally { console.error = errors; } };
   // A second node on the same database: another process's Builder, whose calls race this one's.
   const other = await createNode({
-    node: "draws-node-2", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "draws-node-2", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { dailyUsd: 5 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -265,15 +276,15 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.equal((await call("draw_picture", { prompt: "Died saving", kind: "picture" }, { key: "died-saving" })).value, "Error: That picture was drawn but not saved: draw it again.");
   assert.deepEqual([camelRun.images.length - asked, await owed()], [0, owedBefore]);
 
-  // The day's budget used: camelRun refuses the drawing (402 END_USER_CREDIT), in the daily limit's words; not billed,
+  // The day's budget used: refuses the drawing (402 END_USER_CREDIT), in the daily limit's words; not billed,
   // it keeps no slot.
   await newTurn();
-  const spent = bucket().spent.builder;
-  bucket().spent.builder = 5_000_000;
+  const spentBefore = Math.round((await day()) * 1e6);
+  await setBuilderMicro(5_000_000);
   const refused = await quietly(() => call("draw_picture", { prompt: "Over budget", kind: "picture" }));
   assert.match(String(refused.value), /^Error: camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\. No more pictures until then\./);
   assert.equal((await db.query("select count(*)::int as n from builder_calls where owner = $1 and result is null", [USERS.ana.id])).rows[0].n, 0);
-  bucket().spent.builder = spent;
+  await setBuilderMicro(spentBefore);
 
   // camelRun's refusal names its categories, never the prompt; out of credit (402), drawing isn't available. Neither
   // was billed: neither keeps a slot.

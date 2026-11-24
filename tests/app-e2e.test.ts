@@ -66,7 +66,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   const start = async (name: string, withGateway: boolean) => {
     dirs.set(name, tempDir());
     const node = await createNode({
-      node: name, database: pool(), dir: dirs.get(name)!, objects, port: 0, internalSecret: "test-secret", pool: v8,
+      node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
       schedulerTickMs: 50,
@@ -84,7 +84,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await gateway.until(() => shard() !== undefined, 15_000);
   const session = gateway.sessionOf(shard()!)!;
 
-  // Only an authenticated internal preview can buffer more than the public 1 MiB allowance.
+  // Public POST endpoints reject oversized bodies over the 1 MiB limit.
   const oversized = async (path: string, bytes: number, secret?: string) => {
     const response = await fetch(`${a.url}${path}`, {
       method: "POST",
@@ -94,9 +94,6 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     assert.equal(response.status, 413, `${path}: oversized body with ${secret ? "a supplied" : "no"} internal secret`);
     assert.equal(await response.text(), "too large");
   };
-  await oversized("/internal/preview", (1 << 20) + 1);
-  await oversized("/internal/preview", (1 << 20) + 1, "wrong-secret");
-  await oversized("/internal/preview", 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20) + 1, "test-secret");
   await oversized("/api/bots/counter/preview", (1 << 20) + 1, "test-secret");
 
   // Release the example as it is in the repository.
@@ -268,7 +265,7 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
   const { pool } = await testDatabase();
   const vault = new LocalTokenVault(randomBytes(32));
   const node = await createNode({
-    node: "byo-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    node: "byo-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: { totalShards: 1 } },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
     appGateways: { intervalMs: 50, identifyIntervalMs: 0 },

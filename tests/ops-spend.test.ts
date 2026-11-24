@@ -42,7 +42,7 @@ discord.handler = async req => {
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
-  node: "ops-spend-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "ops-spend-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -55,9 +55,18 @@ after(async () => {
 });
 const base = node.url;
 const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }, builderDailyUsd: 50, botDailyUsd: 1, triageDailyUsd: 10 });
+await node.creditsConfigured;
 const read = (owner: string, signal?: AbortSignal) => creditBuilderSpent(db, credits, owner, signal);
-/** What camelRun counts of `owner`'s "builder" bucket today, in USD. */
-const builderSpent = (owner: string, usd: number) => { camelRun.endUser(owner).spent.builder = Math.round(usd * 1e6); };
+/** What local credits count of `owner`'s "builder" bucket today, in USD. */
+const builderSpent = async (owner: string, usd: number) => {
+  const micro = Math.round(usd * 1e6);
+  const today = new Date().toISOString().slice(0, 10);
+  await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+    values ($1, $2, $3::date, 'builder', $4, 0, 0)
+    on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+    [credits.local.tenant, owner, today, micro]);
+  camelRun.endUser(owner).spent.builder = micro;
+};
 
 const signIn = (who: string) => signInAt(base, who);
 const miguel = await signIn("miguel");
@@ -91,13 +100,13 @@ test("camel-builder's spend is read from camelRun's credits as each message come
   await send(eve, "a dice bot");
   assert.equal(eveAgent().spendLimit, undefined);
   // Its turn spent 30 cents: the next message reads it, and keeps it without being held up by the write.
-  builderSpent(EVE.id, 0.3);
+  await builderSpent(EVE.id, 0.3);
   await send(eve, "with a /roll command");
   await eventually(async () => (await spendRows(EVE.id)).length === 1);
   assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(0), usd: 0.3, source: "limit", closed: false }]);
 
   // She is writing now: the watcher reads today's too (the turn that message started spent 20 cents more).
-  builderSpent(EVE.id, 0.5);
+  await builderSpent(EVE.id, 0.5);
   assert.deepEqual(await captureBuilderSpend(db, read, { delayMs: 0 }), { closed: 0, read: 1, failed: 0 });
   assert.deepEqual(await spendRows(EVE.id), [{ day: dayAgo(0), usd: 0.5, source: "limit", closed: false }]);
 
@@ -112,7 +121,7 @@ test("camel-builder's spend is read from camelRun's credits as each message come
   assert.equal((await spendRows(EVE.id))[0].usd, 0.5);
 
   // Today's first message starts today's row: a reading of yesterday taken after it counts for nothing.
-  builderSpent(EVE.id, 0.25);
+  await builderSpent(EVE.id, 0.25);
   await send(eve, "and a /coin command");
   await recordBuilderSpend(db, EVE.id, eveAgent().id, dayAgo(1), 5);
   await eventually(async () => (await spendRows(EVE.id)).length === 2);
@@ -122,7 +131,7 @@ test("camel-builder's spend is read from camelRun's credits as each message come
   ]);
   // Previews' and drawings' own row (builder_preview_spend) is taken out of the bucket's day.
   await db.query("insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, 0.05)", [EVE.id]);
-  builderSpent(EVE.id, 0.4);
+  await builderSpent(EVE.id, 0.4);
   await captureBuilderSpend(db, read, { delayMs: 0 });
   assert.equal((await spendRows(EVE.id))[1].usd, 0.35);
   await db.query("delete from builder_preview_spend where owner = $1", [EVE.id]);
@@ -181,7 +190,7 @@ test("a failing spend write never fails the message: it goes to camel-builder, a
   await db.query("alter table builder_spend_daily add constraint refuse_all check (false) not valid");
   console.error = (...args: unknown[]) => void logged.push(args.join(" "));
   try {
-    builderSpent(EVE.id, 0.2);
+    await builderSpent(EVE.id, 0.2);
     await send(eve, "written or not");
     assert.ok(eveAgent().prompts.some(prompt => prompt.text === "written or not"));
     await eventually(async () => logged.some(line => /builder_spend_record_failed/.test(line)));

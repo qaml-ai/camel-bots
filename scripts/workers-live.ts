@@ -59,7 +59,7 @@ rest.handler = request => {
 };
 const pool = new LocalWorkerdExec();
 const node = await createNode({
-  node: "workers-live", database: db, dir: mkdtempSync(join(tmpdir(), "workers-live-")), objects: new MemoryObjectStore(), port: Number(env.PORT ?? 8787),
+  node: "workers-live", database: db, objects: new MemoryObjectStore(), port: Number(env.PORT ?? 8787),
   internalSecret: "live", pool,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
   camelRun: { url: camelRunUrl, apiKey, builderModel: env.BUILDER_MODEL ?? "anthropic/claude-sonnet-5", builderLimits: { dailyUsd: 2 } },

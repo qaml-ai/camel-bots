@@ -81,9 +81,6 @@ test("CamelRun routes all runtime operations to /v2/* with v2 tenant credentials
     assert.equal(call.auth, "Bearer v2-secret-key");
     assert.ok(call.url.startsWith(BUILDER_V2_RUNTIME.replace(/\/v2$/, "")));
   }
-
-  // Retired v1 end-user credit calls refuse cleanly with 410.
-  await assert.rejects(() => client.endUser("u1", ["builder"]), (error: any) => error.status === 410 && error.code === "end_user_credits_retired");
 });
 
 test("CamelRun.history delegates through builderV2 for /ops/builder/<user>", async () => {
@@ -207,7 +204,6 @@ test("VoiceService.joinGateway refuses call start when local end-user credits ar
     botDailyUsd: 0.1,
     decideDailyUsd: 0.1,
     triageDailyUsd: 10,
-    local: true,
   });
   await credits.configure();
   // Exhaust today's bot allowance completely.

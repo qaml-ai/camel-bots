@@ -238,7 +238,7 @@ test("preview pageBuild records draft-only pages once, including preview_ui's su
 test("members of two link-added servers read only their own server's rows without a SQL filter", { timeout: 120_000 }, async t => {
   const rest = await new FakeRest().start();
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
-  const node = await createNode({ node: "member-page-data", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0,
+  const node = await createNode({ node: "member-page-data", database: pool(), objects: new MemoryObjectStore(), port: 0,
     internalSecret: "test", pool: executor,
     discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
