@@ -887,7 +887,7 @@ export class Builder {
   private async activeV2(owner: string, create = false): Promise<BuilderV2Entry | undefined> {
     let row = await this.ownerRoute(owner);
     if (create && this.config.v2Tenant) {
-      if (!row || row.runtime === "v1") {
+      if (!row || row.runtime === "v1" || (row.runtime === "v2" && !row.v2_agent)) {
         row = await this.prepareNewV2(owner, this.config.v2Tenant);
       } else if (row.runtime === "v2" && row.v2_agent) {
         const expectedSetup = this.v2BuilderDefinitionSpec().setup;
@@ -931,11 +931,11 @@ export class Builder {
     // owner lock as v1 setup, so two app nodes always return the same placement.
     return this.forOwner(owner, async sql => {
       const existing = await this.ownerRoute(owner, sql);
-      if (existing && existing.runtime !== "v1") return existing;
-      if (existing?.runtime === "v1") {
+      if (existing && existing.runtime === "v2" && existing.v2_agent) return existing;
+      if (existing) {
         const { rows: [upgraded] } = await sql.query<BuilderRoute>(`
           update builder_agents set runtime = 'v2', v2_agent = coalesce(v2_agent, $2), setup = $3, updated_at = now()
-          where owner = $1 and runtime = 'v1'
+          where owner = $1 and (runtime = 'v1' or (runtime = 'v2' and v2_agent is null))
           returning runtime, agent, v2_agent, setup`, [owner, agent, setup]);
         return upgraded!;
       }
@@ -1847,7 +1847,7 @@ export class Builder {
       new TemplateStarts(this.config.db).pending(owner),
     ]);
     const row = rows[0];
-    const v2 = row?.runtime === "v2" ? this.v2Config(owner, row) : undefined;
+    const v2 = row?.runtime === "v2" && row.v2_agent ? this.v2Config(owner, row) : undefined;
     const agentId = v2?.legacyAgentId ?? v2?.agentId ?? row?.agent ?? null;
     return { endpoint: CHAT_PATH, agentId, openBot: row?.open_bot ?? null, teamMessages, templateStart };
   }

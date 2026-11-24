@@ -418,3 +418,29 @@ test("@camel/ui prop names and required props match the page compiler's componen
     }
   }
 });
+
+test("efficiency primitives (ctx.timeLeftMs, ctx.sql.batch, ctx.shared.sql.batch, scope: 'guild' schedules) typecheck cleanly", async () => {
+  const source = `
+    import type { Bot, Manifest, SqlBatchResult, SqlBatchStatement } from "camel-bots";
+    export const manifest = {
+      storage: "server",
+      schedules: [{ name: "guild_sync", every: 3_600_000, scope: "guild" }],
+    } satisfies Manifest;
+    export default {
+      async schedule(event, ctx) {
+        const left: number = ctx.timeLeftMs();
+        const stmts: SqlBatchStatement[] = [
+          { sql: "insert into log (msg) values (?)", params: ["hi"] },
+          { sql: "select count(*) as n from log" },
+        ];
+        const results: SqlBatchResult[] = await ctx.sql.batch(stmts);
+        const sharedResults: SqlBatchResult[] = await ctx.shared.sql.batch([{ sql: "select 1 as ok" }]);
+        if (left < 5_000 && results.length && sharedResults.length) {
+          await ctx.schedule.at("job:continue", 1_000, { guild: event.guild });
+        }
+      },
+    } satisfies Bot;`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  const badScope = await typecheck({ "bot.ts": source.replace(`scope: "guild"`, `scope: "channel"`) });
+  assert.ok(badScope.length > 0);
+});

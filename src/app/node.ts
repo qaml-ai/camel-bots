@@ -1459,8 +1459,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }
   // Where other nodes send their bots' joins and presence reads: the Discord connections this node holds.
   await registerGateways();
-  // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
-  const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
+  // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time (and guild when scoped), an alarm by its claim.
+  const scheduler = new Scheduler(schedules, event => {
+    const key = event.once
+      ? `alarm:${event.claim}`
+      : event.guild
+        ? `schedule:${event.bot}:${event.guild}:${event.name}:${event.scheduledAt}`
+        : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`;
+    return event.jitterMs ? inbox.enqueue(key, [event], event.jitterMs) : inbox.submit(key, [event]);
+  }, config.schedulerTickMs);
   scheduler.start();
   feeds.start();
   started.push(() => { void feeds.stop(); });

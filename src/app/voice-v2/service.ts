@@ -616,8 +616,9 @@ export class VoiceService {
 
   async handle(request: Rpc) {
     const held = this.calls.get(keyOf(request.app, request.guild));
+    const bestEffort = request.command.op === "attribution" || request.command.op === "metrics" || request.command.op === "note";
     if (!held || held.call.session !== request.session) {
-      if (request.command.op === "attribution") return null;
+      if (bestEffort) return null;
       if (request.command.op === "leave" && request.command.ended) return { left: false };
       throw new HostError("The node is no longer holding this voice call");
     }
@@ -627,7 +628,10 @@ export class VoiceService {
       }
       return this.end(held, request.command.reason, request.command.ended);
     }
-    if (held.ending) throw new HostError("The voice call is ending");
+    if (held.ending) {
+      if (bestEffort) return null;
+      throw new HostError("The voice call is ending");
+    }
     if (request.command.op === "startRecording") return this.startRecording(held, request.command.given);
     if (request.command.op === "recordStop") {
       if (held.recordingWork) return held.recordingWork;
@@ -710,7 +714,7 @@ export class VoiceService {
     if (elevenlabs !== (typeof voice === "object" && voice.provider === "elevenlabs")) return true;
     if (event.type === "voice.agent.replied") {
       if (elevenlabs && data.late === true && typeof data.reply === "string" && data.reply.trim()) {
-        await this.command(call, { op: "note", text: "[The agent's late reply] " + data.reply });
+        await this.command(call, { op: "note", text: "[The agent's late reply] " + data.reply }).catch(() => null);
       }
       log("voice_agent_replied", { bot: call.bot, session: call.session, outcome: data.outcome, ms: data.ms, late: data.late, replyChars: data.replyChars ?? data.reply?.length });
     } else if (event.type === "voice.utterance" && typeof data.text === "string" && data.text.trim()) {
@@ -721,7 +725,7 @@ export class VoiceService {
         user: isSnowflake(data.speakerId) ? data.speakerId : null,
         at: typeof data.endedAt === "number" ? data.endedAt : ((event.created ?? 0) * 1000 || Date.now()),
         startedAt: typeof data.startedAt === "number" ? data.startedAt : undefined,
-      } : await this.command<Utterance | null>(call, { op: "attribution", text: data.text.trim(), seq: data.seq });
+      } : await this.command<Utterance | null>(call, { op: "attribution", text: data.text.trim(), seq: data.seq }).catch(() => null);
       const { user, roles } = attribution?.user ? await this.speaker(call, attribution.user) : { user: { id: "unknown", name: "Unknown speaker" }, roles: [] };
       if (call.options.only?.length && !call.options.only.includes(user.id) && !roles.some(role => call.options.only!.includes(role))) return true;
       await this.deps.accept(`voice:${event.id}`, [{

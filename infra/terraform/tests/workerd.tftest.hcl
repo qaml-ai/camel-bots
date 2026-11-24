@@ -178,8 +178,8 @@ run "default_dark_ship_safe" {
     error_message = "workerd task definition must target LINUX ARM64 (Graviton)."
   }
   assert {
-    condition     = aws_ecs_task_definition.workerd.cpu == "1024" && aws_ecs_task_definition.workerd.memory == "2048"
-    error_message = "workerd default CPU/memory must be 1024/2048."
+    condition     = aws_ecs_task_definition.workerd.cpu == "2048" && aws_ecs_task_definition.workerd.memory == "4096"
+    error_message = "workerd default CPU/memory must be 2048/4096."
   }
   assert {
     condition     = aws_ecs_service.workerd.network_configuration[0].assign_public_ip == false

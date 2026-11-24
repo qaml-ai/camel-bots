@@ -1160,3 +1160,158 @@ test("sniffImageMime detects PNG, JPEG, GIF, and WebP magic bytes and overrides 
   const uploaded = await client.upload("uploads/web", "misnamed.png", jpeg, "image/png");
   assert.equal(uploaded.contentType, "image/jpeg");
 });
+
+test("BuilderV2 handles both flat and nested input_required events, ignores malformed ones, and closes SSE cleanly on disconnect", async () => {
+  const flatEvent = {
+    seq: 1, runId: "run_flat", type: "input_required", createdAt: 1_700_000_000_000,
+    data: {
+      inputId: "in_flat_1", toolCallId: "tc_1", kind: "question",
+      prompt: { question: "Pick a color?", options: ["Red", "Blue"] },
+      expiresAt: Date.now() + 60_000,
+    },
+  };
+  const nestedEvent = {
+    seq: 2, runId: "run_flat", type: "input_required", createdAt: 1_700_000_001_000,
+    data: {
+      input: {
+        id: "in_nested_2", toolCallId: "tc_2", kind: "approval",
+        prompt: { tool: "bot__publish_bot", message: "Publish now?" },
+        status: "pending", expiresAt: Date.now() + 60_000,
+      },
+    },
+  };
+  const malformedEvent = {
+    seq: 3, runId: "run_flat", type: "input_required", createdAt: 1_700_000_002_000,
+    data: { inputId: "in_bad" },
+  };
+  const encoder = new TextEncoder();
+  const makeFetch = (mode: "poll" | "sse-events" | "sse-disconnect"): typeof fetch => async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/runs/run_flat")) {
+      return Response.json({
+        id: "run_flat", agentId: config.agentId, idempotencyKey: "req_flat_1",
+        startedAt: 1_700_000_000_000, status: "input_required", text: "", output: null,
+        batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    if (url.pathname.endsWith("/events") && !url.searchParams.has("follow")) {
+      if (mode === "poll") {
+        return Response.json({ events: [flatEvent, nestedEvent, malformedEvent], nextAfter: 3 });
+      }
+      return Response.json({ events: [], nextAfter: 0 });
+    }
+    if (url.pathname.endsWith("/events") && url.searchParams.get("follow") === "1") {
+      if (mode === "sse-disconnect") {
+        const body = new ReadableStream<Uint8Array>({
+          pull() {
+            const err = new TypeError("terminated");
+            (err as { cause?: unknown }).cause = { code: "ECONNRESET" };
+            throw err;
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(encoder.encode(
+              `data: ${JSON.stringify(flatEvent)}\n\n`
+              + `data: ${JSON.stringify(nestedEvent)}\n\n`
+              + `data: ${JSON.stringify(malformedEvent)}\n\n`,
+            ));
+            return;
+          }
+          const err = new TypeError("terminated");
+          throw err;
+        },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+
+  // 1. Long-poll events() handles flat, nested, and malformed input_required without crashing.
+  const pollClient = new BuilderV2(config, makeFetch("poll"));
+  const page = await pollClient.events("0", 0);
+  assert.equal(page.cursor, "3");
+  const inputs = page.events.filter(f => f.data.event?.type === "input_required").map(f => f.data.event?.input as any);
+  assert.equal(inputs.length, 2);
+  assert.equal(inputs[0].id, "in_flat_1");
+  assert.equal(inputs[0].kind, "question");
+  assert.equal(inputs[0].message, "Pick a color?");
+  assert.equal(inputs[1].id, "in_nested_2");
+  assert.equal(inputs[1].kind, "approval");
+  assert.equal(inputs[1].message, "Publish now?");
+
+  // 2. SSE chatEvents() projects both flat and nested input_required, skips malformed, and closes cleanly on upstream disconnect.
+  const sseClient = new BuilderV2(config, makeFetch("sse-events"));
+  const sseRes = await sseClient.chatFetch(`${BUILDER_V2_CHAT_ORIGIN}/v1/agents/${config.agentId}/events`, {
+    headers: { "last-event-id": "0" },
+  });
+  assert.equal(sseRes.status, 200);
+  const sseText = await sseRes.text();
+  assert.match(sseText, /"in_flat_1"/);
+  assert.match(sseText, /"in_nested_2"/);
+  assert.doesNotMatch(sseText, /"in_bad"/);
+
+  // 3. Immediate ECONNRESET / terminated closes SSE cleanly (does not reject reader).
+  const dropClient = new BuilderV2(config, makeFetch("sse-disconnect"));
+  const dropRes = await dropClient.chatFetch(`${BUILDER_V2_CHAT_ORIGIN}/v1/agents/${config.agentId}/events`, {
+    headers: { "last-event-id": "0" },
+  });
+  assert.equal(dropRes.status, 200);
+  const dropText = await dropRes.text();
+  assert.match(dropText, /event: ready/);
+});
+
+test("Builder state() does not 503 and POST chat self-heals a v2 row whose v2_agent is NULL", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ($1, 'Owner')", [config.owner]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, 'legacy-null-v2', '', 'v2', null)", [config.owner]);
+
+  const healedId = "agt_healed_001";
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method === "PUT" && url.pathname.startsWith("/v2/definitions/")) {
+      return Response.json({ slug: "camel-builder" });
+    }
+    if (init?.method === "PUT" && url.pathname.startsWith("/v2/agents/") && !url.pathname.endsWith("/repo")) {
+      return Response.json({ id: healedId });
+    }
+    if (init?.method === "PUT" && url.pathname === `/v2/agents/${healedId}/repo`) {
+      return Response.json({ repoId: "repo_healed_1" });
+    }
+    if (url.pathname === `/v2/agents/${healedId}` && (init?.method ?? "GET") === "GET") {
+      return Response.json({ id: healedId, repoId: "repo_healed_1", branch: "main", activeRunId: null, lastRun: null });
+    }
+    throw new Error(`Unexpected fetch ${init?.method ?? "GET"} ${url}`);
+  };
+
+  const builder = new Builder({
+    db,
+    bots: {} as any,
+    auth: { session: async () => ({ user: { id: config.owner, name: "Owner" } }) } as any,
+    camelRun: { url: "https://v1.test", apiKey: "v1-key", fetch: fakeFetch },
+    credits: { isLocal: false, today: async () => ({}) } as any,
+    publicUrl: "https://bots.test",
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
+    v2Skills: false,
+  });
+
+  // GET /api/builder succeeds cleanly instead of throwing 503 when runtime = 'v2' and v2_agent IS NULL.
+  const state = await builder.state(config.owner);
+  assert.equal(state.agentId, "legacy-null-v2");
+
+  // POST /api/builder/chat self-heals v2_agent via prepareNewV2().
+  const chatResponse = await builder.handleChat(new Request("https://bots.test/api/builder/chat", {
+    method: "POST",
+    headers: { origin: "https://bots.test", "content-type": "application/json" },
+    body: JSON.stringify({ action: "token" }),
+  }), config.owner);
+  assert.equal(chatResponse.status, 200);
+  const { rows: [repaired] } = await db.query("select runtime, agent, v2_agent from builder_agents where owner = $1", [config.owner]);
+  assert.deepEqual(repaired, { runtime: "v2", agent: "legacy-null-v2", v2_agent: healedId });
+});

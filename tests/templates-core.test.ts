@@ -362,7 +362,7 @@ test("timers: a delay over a year throws (a deadline passed as ms); sooner only 
 test("the sweep: one hourly manifest schedule for every module's sweep, daily on the first of each UTC day", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(await withProbes([], { alpha: ALPHA }), pool);
   try {
-    assert.deepEqual(rig.version.manifest.schedules, [{ name: "core:sweep", every: "17 * * * *" }]);
+    assert.deepEqual(rig.version.manifest.schedules, [{ name: "core:sweep", every: 3_600_000 }]);
     assert.deepEqual(logged(await rig.schedule("core:sweep"), /swept/), ["info: [alpha] swept true"]);
     assert.deepEqual(logged(await rig.schedule("core:sweep"), /swept/), ["info: [alpha] swept false"]);
   } finally { rig.close(); }

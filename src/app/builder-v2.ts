@@ -115,6 +115,15 @@ function eventStreamError(message: string) {
   return new CamelRunError(502, message, "builder_v2_event_stream");
 }
 
+function isStreamDisconnect(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const withCode = error as { code?: unknown; cause?: unknown };
+  const causeCode = withCode.cause && typeof withCode.cause === "object" ? (withCode.cause as { code?: unknown }).code : undefined;
+  const code = withCode.code ?? causeCode;
+  if (code === "ECONNRESET" || code === "EPIPE" || code === "UND_ERR_SOCKET" || code === "UND_ERR_BODY_TIMEOUT") return true;
+  return error.name === "TypeError" && /\bterminated\b/i.test(error.message);
+}
+
 /** The native front Worker writes complete SSE events over its hibernatable Agent connection. */
 async function* readNativeEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncGenerator<NativeEventBatch> {
   const reader = body.getReader();
@@ -563,11 +572,24 @@ export class BuilderV2 {
       case "tool_call_end":
         return [frame({ type: "tool_execution_end", toolCallId: event.data.callId, toolName: toolName(String(event.data.name)), isError: !event.data.ok })];
       case "input_required": {
-        const input = this.input(event.data.input as V2Input, requestId, Date.now());
+        const nested = event.data.input as Partial<V2Input> | undefined;
+        const raw: Partial<V2Input> & { inputId?: string } = nested && typeof nested === "object"
+          ? nested
+          : (event.data as Partial<V2Input> & { inputId?: string });
+        if (!raw?.prompt || typeof raw.prompt !== "object") return [];
+        const normalized: V2Input = {
+          id: String(raw.id ?? raw.inputId ?? ""),
+          toolCallId: String(raw.toolCallId ?? ""),
+          kind: raw.kind === "approval" ? "approval" : "question",
+          prompt: raw.prompt,
+          status: raw.status ?? "pending",
+          expiresAt: typeof raw.expiresAt === "number" ? raw.expiresAt : Date.now() + 900_000,
+        };
+        const input = this.input(normalized, requestId, event.createdAt ?? Date.now());
         return [{ id: "", data: { type: "snapshot" } }, frame({ type: "input_required", input }), { id, data: { type: "response", id: requestId } }];
       }
       case "input_resolved":
-        return [frame({ type: "input_resolved", id: event.data.id, state: event.data.status === "denied" ? "declined" : event.data.status })];
+        return [frame({ type: "input_resolved", id: event.data.id ?? event.data.inputId, state: event.data.status === "denied" ? "declined" : event.data.status })];
       case "run_started":
       case "run_resumed":
         return [{ id, data: { type: "snapshot", requestId, turn: streamingTurn(event.createdAt) } }];
@@ -717,6 +739,11 @@ export class BuilderV2 {
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof CamelRunError) throw error;
+      console.error(JSON.stringify({
+        type: "builder_v2_events_error",
+        agent: this.config.agentId,
+        error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+      }));
       throw eventStreamError("Could not read builder v2 events");
     } finally {
       clearTimeout(timer);
@@ -853,7 +880,7 @@ export class BuilderV2 {
           }
         } catch (error) {
           if (closed.signal.aborted) return;
-          if (signal.aborted) controller.close();
+          if (signal.aborted || isStreamDisconnect(error)) controller.close();
           else controller.error(error);
           stop();
         }

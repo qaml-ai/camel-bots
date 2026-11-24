@@ -77,6 +77,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       z.string().regex(/^\S+( \S+){4}$/, "a cron string has five fields"),
       z.number().int().min(60_000, "at least a minute").max(31 * 24 * 3600_000, "at most 31 days"),
     ]),
+    scope: z.enum(["bot", "guild"]).optional(),
   })).max(25).refine(unique, "schedule names must be unique").optional(),
   agents: z.record(name, z.strictObject({
     instructions: z.string().min(1).max(AGENT_LIMITS.instructions),
