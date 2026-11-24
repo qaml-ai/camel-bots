@@ -42,7 +42,8 @@ import { publicLinkKey } from "./public-link";
 import { ConfigRow } from "./config";
 import { SecretsRow } from "./secrets";
 import { UnsavedBar } from "./page/unsaved-bar";
-import { SettingsWindow, WindowRow } from "./settings-window";
+import { useLinkedRow } from "./linked-place";
+import { SettingsWindow, WindowRow, type WindowOpening } from "./settings-window";
 import { UnsavedDock, useUnsavedBlock } from "./unsaved-tabs";
 
 import {T, useI18n} from "@/i18n";
@@ -65,11 +66,12 @@ export function StatusChip({ status }: { status: DiscordApp["status"] }) {
   );
 }
 
-function Row({ title, hint, error, column, children }: { title: string; hint?: ReactNode; error?: string | null; column?: boolean; children?: ReactNode }) {
+function Row({ place, title, hint, error, column, children }: { place: "name" | "picture" | "one-screen"; title: string; hint?: ReactNode; error?: string | null; column?: boolean; children?: ReactNode }) {
+  const id = useLinkedRow(place);
   return (
-    <div className={cn("flex gap-4 border-t px-4 py-3.5 first:border-t-0", column ? "flex-col" : "flex-col sm:flex-row sm:items-center")}>
+    <div id={id} className={cn("flex scroll-mt-20 gap-4 border-t px-4 py-3.5 first:border-t-0", column ? "flex-col" : "flex-col sm:flex-row sm:items-center")}>
       <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
-        <b className="font-semibold text-dc-strong">{title}</b>
+        <b data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none">{title}</b>
         {hint ? <span className="text-[13px] text-muted-foreground">{hint}</span> : null}
         {error ? (
           <span role="alert" className="text-[13px] text-dc-red-text">
@@ -135,6 +137,7 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
   const client = useQueryClient();
   const command = useFirstCommand(bot);
   const check = useCheck(bot.id);
+  const id = useLinkedRow("app");
   const own = bot.app;
   const [pasting, setPasting] = useState(false);
   // Chosen from the menu: the field takes the focus, not the menu's button.
@@ -174,8 +177,8 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
   ) : null;
   const readsMessages = check.data?.handlers?.includes("message") ?? false;
   return (
-    <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
-      <b className="text-sm font-semibold text-dc-strong"><T source={"Discord app"} /></b>
+    <div id={id} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+      <b data-row-title tabIndex={-1} className="text-sm font-semibold text-dc-strong outline-none"><T source={"Discord app"} /></b>
       {/* Its picture at the top of its words where they run to several lines (a phone), centred beside one or two. */}
       <div className="flex flex-wrap items-start gap-3 max-md:gap-y-2 md:items-center">
         {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelBotFace camel={camel} size={40} />}
@@ -295,7 +298,7 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
 function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const { t } = useI18n();
   const client = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<WindowOpening | null>(null);
   const [confirm, confirmDialog] = useConfirm();
   // Saved, the window goes with the row's button that opened it: the focus goes to Turn off, which took its place.
   const turnOff = useRef<HTMLButtonElement>(null);
@@ -307,7 +310,7 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       toast.success(fresh.clientSecret ? translateText("Add to Discord is one screen for {value1} now", { value1: String(app.name) }) : translateText("{value1}'s client secret is removed", { value1: String(app.name) }));
       if (!fresh.clientSecret) return;
-      setOpen(false);
+      setOpen(null);
       window.setTimeout(() => turnOff.current?.focus(), 50);
     },
   });
@@ -326,16 +329,16 @@ function ClientSecretRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
   return (
     <>
       {app.clientSecret ? (
-        <Row title={t("Add to Discord in one screen")} hint={<>{t("Discord's own screen picks the server. Then you pick the channel here for {bot}.", { bot: bot.name })} {hint}</>} error={save.isError ? errorText(save.error) : null}>
+        <Row place="one-screen" title={t("Add to Discord in one screen")} hint={<>{t("Discord's own screen picks the server. Then you pick the channel here for {bot}.", { bot: bot.name })} {hint}</>} error={save.isError ? errorText(save.error) : null}>
           <Button ref={turnOff} variant="grey" className={small} disabled={save.isPending} onClick={() => void turnOffSecret()}>
              <T source={"Turn off"} /></Button>
         </Row>
       ) : (
-        <WindowRow title={t("Add to Discord in one screen")} summary={<>{t("Optional. Without it, Add to Discord still works, and you pick the channel here.")} {hint}</>} onOpen={() => setOpen(true)} />
+        <WindowRow place="one-screen" title={t("Add to Discord in one screen")} summary={<>{t("Optional. Without it, Add to Discord still works, and you pick the channel here.")} {hint}</>} onOpen={setOpen} />
       )}
       {confirmDialog}
       {open ? (
-        <SettingsWindow title={t("Add to Discord in one screen")} onClose={() => setOpen(false)}>
+        <SettingsWindow linkedRow={open.linkedRow} title={t("Add to Discord in one screen")} onClose={() => setOpen(null)}>
           <p className="text-sm text-muted-foreground">{t("Then Discord's own screen picks the server, and you pick the channel here. It takes two steps in Discord's Developer Portal.")}</p>
           {/* Why Discord didn't take a secret is the form's own line, under its box (secret-box.tsx). */}
           <ClientSecretForm appName={app.name} oauthPortalUrl={app.oauthPortalUrl} installRedirectUri={app.installRedirectUri} busy={save.isPending} onSecret={(secret) => save.mutateAsync(secret)} />
@@ -390,7 +393,7 @@ function NameRow({ bot }: { bot: Bot }) {
     },
   });
   return (
-    <Row
+    <Row place="name"
       title={t("Name")}
       hint={
         <>
@@ -458,7 +461,7 @@ function OwnNameRow({ bot, appId }: { bot: Bot; appId: string }) {
   useUnsavedBlock(changed && !locked);
   useFocusAfterRename(bot.id, id);
   return (
-    <Row
+    <Row place="name"
       title={t("Name")}
       hint={locked ? lockedHint(own.status) : t("Changes it in Discord too. Discord allows about two name changes an hour.")}
       error={refused ?? (update.isError ? discordSays(update.error) : null)}
@@ -546,7 +549,7 @@ function PictureRow({ bot }: { bot: Bot }) {
       },
     });
   return (
-    <Row title={t("Picture")} hint="Its picture here in Camel, and in its look in Discord when it has one." column>
+    <Row place="picture" title={t("Picture")} hint="Its picture here in Camel, and in its look in Discord when it has one." column>
       <PicturePicker
         label={translateMessage("Picture for {value1}", { value1: bot.name })}
         value={bot.picture ? null : { emoji: bot.avatarEmoji, color: pictureColor(bot.avatarEmoji, bot.avatarColor) ?? "#4f545c" }}
@@ -572,7 +575,7 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
   const [problem, setProblem] = useState<string | null>(null);
   const banner = app?.bannerUrl ?? null;
   return (
-    <Row
+    <Row place="picture"
       title={t("Picture and banner")}
       hint={locked ? lockedHint(own.status, "them") : "Changes them in Discord too."}
       error={problem ?? (update.isError ? discordSays(update.error) : null)}
@@ -655,13 +658,13 @@ function OwnPictureRow({ bot, app }: { bot: Bot; app: DiscordApp | undefined }) 
  */
 function ProfileRow({ bot, app }: { bot: Bot; app: DiscordApp }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<WindowOpening | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   return (
     <>
-      <WindowRow title={t("More profile options")} summary={t("About me, status and activity")} onOpen={() => setOpen(true)} />
+      <WindowRow place="profile" title={t("More profile options")} summary={t("About me, status and activity")} onOpen={setOpen} />
       {open ? (
-        <SettingsWindow title={t("More profile options")} box={box} onClose={() => setOpen(false)}>
+        <SettingsWindow linkedRow={open.linkedRow} title={t("More profile options")} box={box} onClose={() => setOpen(null)}>
           <ProfileMore bot={bot} app={app} box={box} />
         </SettingsWindow>
       ) : null}
@@ -801,13 +804,13 @@ function ProfileMore({ bot, app, box }: { bot: Bot; app: DiscordApp; box: { curr
  */
 function MoreRow({ bot }: { bot: Bot }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<WindowOpening | null>(null);
   const title = bot.banned ? t("Download") : t("Pause, download or delete");
   return (
     <>
-      <WindowRow title={title} summary={!bot.banned && bot.status === "paused" ? t("Paused") : undefined} onOpen={() => setOpen(true)} />
+      <WindowRow place="more" title={title} summary={!bot.banned && bot.status === "paused" ? t("Paused") : undefined} onOpen={setOpen} />
       {open ? (
-        <SettingsWindow title={title} onClose={() => setOpen(false)}>
+        <SettingsWindow linkedRow={open.linkedRow} title={title} onClose={() => setOpen(null)}>
           <MoreActions bot={bot} />
         </SettingsWindow>
       ) : null}

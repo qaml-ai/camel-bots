@@ -7,7 +7,7 @@ import { otherLooks } from "@/lib/look-shown";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
 import { setupReady, stepStatuses } from "@/pages/discord/bot/page/in-discord/logic";
-import type { BuilderChat, BuilderSnapshot } from "../contract";
+import type { Api, BuilderChat, BuilderSnapshot } from "../contract";
 import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch, ServerIdentity } from "../types";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
@@ -28,11 +28,13 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const speed = () => (fast() ? 0.15 : 1);
 const ALL = "All bots";
 const WHICH = "Which bot?";
+const MOCK_APPROVAL = "Please do that.";
 const AGENT = "agent_camel_builder";
 
 type Part = MockTurn["parts"][number];
 /** What the approved tools do, through the mock API. */
 export interface MockActions {
+  invite: Api["invite"];
   release: (id: string, version?: number) => Promise<{ version: number }>;
   rollback: (id: string, version: number) => Promise<{ version: number }>;
   remove: (id: string) => Promise<void>;
@@ -130,6 +132,10 @@ function seedChat(state: MockState): MockTurn[] {
       reply: turn.reply.replace(new RegExp(`^${entry.bot.name}\\b`), `@${entry.bot.name}`),
     })),
   );
+  // `?mockBuilderReply=<text>`: one more turn, camel-builder's own words (`{origin}` is this site's address), to try what its
+  // links look like.
+  const said = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("mockBuilderReply");
+  if (said) turns.push({ id: "mock-reply", user: "Where do I change that?", at: Date.now() - 1000, parts: [], reply: said.replaceAll("{origin}", window.location.origin) });
   return turns.sort((a, b) => a.at - b.at);
 }
 /** JSON text as the chat client parses it into `result.data`: an object, or undefined. */
@@ -279,6 +285,22 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         set({ status: "input_required", inputs: [full] });
       });
 
+    // `?mockApproval=<tool>&mockArgs=<json>`: a card for that tool waiting on the person (answering accepts: the call "runs").
+    if (text === MOCK_APPROVAL) {
+      const params = new URLSearchParams(window.location.search);
+      const args = safe(params.get("mockArgs") ?? "") ?? {};
+      const target = byId(String(args.bot ?? "")) ?? byName(String(args.bot ?? "")) ?? bots()[0];
+      const tool = params.get("mockApproval");
+      const outcome = await approved(`bot__${tool}`, args, async () => {
+        const bot = { id: target.bot.id, name: target.bot.name };
+        if (tool === "invite_editor") {
+          const { invite, expiresAt } = await actions.invite(bot.id, String(args.username ?? ""));
+          return { bot, username: invite.username, card: invite.id, link: "shown on the card", expiresAt };
+        }
+        return { bot, done: true };
+      }, { done: () => "Done.", declined: "OK, nothing changed.", failed: "That didn't work" });
+      return outcome === null ? undefined : finish(record, outcome);
+    }
     // Which bot: the last one it mentions, else the one being viewed when it's the one open (or none is), else ask.
     const mention = findMentions(text, bots().map((entry) => entry.bot.name)).at(-1);
     let targets: MockBot[] = [];
@@ -681,6 +703,11 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     settle({ answer });
   }
 
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mockApproval")) {
+    const at = Date.now();
+    snapshot = { ...snapshot, messages: [...snapshot.messages, userMessage("mock-approval", MOCK_APPROVAL, at, undefined, "sending")] };
+    queue = queue.then(() => turn("mock-approval", MOCK_APPROVAL, undefined, at));
+  }
   return {
     getSnapshot: () => snapshot,
     subscribe(listener) {

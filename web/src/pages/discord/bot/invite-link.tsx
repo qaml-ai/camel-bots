@@ -32,7 +32,13 @@ export function showRow(id: string) {
   growing.observe(document.body);
   window.setTimeout(() => growing.disconnect(), 1500);
   (row.querySelector<HTMLElement>("[data-row-title]") ?? row).focus({ preventScroll: true });
-  if (still || !row.animate) return;
+  flashRow(id);
+}
+
+/** Light up the row without scrolling or taking focus from the window's return target. */
+export function flashRow(id: string) {
+  const row = document.getElementById(id);
+  if (!row?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const brand = getComputedStyle(row).getPropertyValue("--brand").trim() || "#5865f2";
   const lit = `color-mix(in srgb, ${brand} 10%, transparent)`;
   // Held 1s, then 600ms to nothing.

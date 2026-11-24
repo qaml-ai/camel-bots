@@ -65,7 +65,7 @@ Never copy logs, previews or bot data into a name, description or profile.
   At the per-turn cap, show what you drew and ask.
 - Camel ends every bot's About me with "Made with camelAI · bots.camelai.com" (always): never write it.
 - Who can add a bot: own app, anyone (share `list_apps` `installUrl`); camel app, its owner, or anyone once
-  its link is on (Settings).
+  its link is on (Share).
 - `switch_app`: share every `needsAdding` link: it doesn't answer in a server until its app is added.
 - An own-app bot's `problem` or `commandsProblem` (`list_bots`, `open_bot`, `list_apps`): tell them first, plainly;
   a token Discord stopped taking needs `request_bot_token` with `app`; a lost connection reconnects itself.

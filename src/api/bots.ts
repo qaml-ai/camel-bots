@@ -848,7 +848,9 @@ export class Bots {
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
     const notAdded = await this.notAdded(ids, ownServers);
-    const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
+    const { rows: schedulePauses } = await this.deps.db.query(`select p.bot, p.guild, p.name, p.reason, p.failures, p.paused_at
+      from bot_schedule_pauses p where p.bot = any($1) and p.resumed_at is null
+      ${ownServers ? `and not ${otherServerSql("p.bot", "p.guild")}` : ""} order by p.paused_at, p.name`, [ids]);
     const dashboards = new Map<string, { live: PageTree[]; ui?: BotManifest["ui"]; draft: boolean | null; smallGuild: string | null }>();
     if (dashboard) {
       await Promise.all(rows.map(async row => {
@@ -1261,9 +1263,15 @@ export class Bots {
     return saved;
   }
 
-  async removeSecret(user: string, bot: string, name: string): Promise<void> {
+  async removeSecret(user: string, bot: string, name: string, approvedAt?: Date): Promise<void> {
     await this.owned(user, bot);
-    if (!(await this.secretsOn().remove(bot, name))) throw notFound(`${bot} has no secret ${name}`);
+    const secrets = this.secretsOn();
+    if (!await secrets.remove(bot, name, approvedAt)) {
+      if (approvedAt && (await secrets.names(bot)).includes(name)) {
+        throw new ApiError(409, "secret_changed", "This secret was saved again after you approved removing it. Check Secrets and approve a new removal if you still want to remove it.");
+      }
+      throw notFound(`${bot} has no secret ${name}`);
+    }
     await recordChange(this.deps.db, bot, user, "secret_removed", { name });
   }
 
@@ -1401,7 +1409,7 @@ export class Bots {
   }
 
   /**
-   * Its safety limits (src/shared/safety-limits.ts), for this bot alone: only its owner, signed in, sets them (camel-builder
+   * Its safety limits (src/shared/safety-limits.ts), for this bot alone: its owner or an editor, signed in, sets them (camel-builder
    * has no tool for it). Kept with who set them and when, and every change in bot_safety_limit_changes; all at their
    * defaults, the bot is back on them. The host reads them at its next event's first moderation action.
    */
@@ -1441,12 +1449,16 @@ export class Bots {
     return { profile: await this.profiles.get(bot), servers: await this.profiles.servers(bot, owner) };
   }
 
-  /** Change its profile (only on Camel's app: under its own app, the app's profile is its own everywhere). */
-  async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
+  /** A server profile is only available on Camel's app. Check before sending the person to its Picture row. */
+  async requireServerProfile(user: string, bot: string) {
     await this.worked(user, bot);
     if ((await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
     }
+  }
+
+  async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
+    await this.requireServerProfile(user, bot);
     const text = `${input?.displayName ?? ""} ${input?.bio ?? ""}`;
     if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     // Removing its look is about Discord only: its servers show camelBot, and its picture in Camel (Settings' Picture,

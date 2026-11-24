@@ -130,7 +130,7 @@ export const useServerProfile = (id: string, enabled = true) =>
     refetchInterval: (query) => (query.state.data?.servers.some((server) => server.state === "pending") ? 4000 : false),
   });
 /** Its secrets' names. */
-export const useBotSecrets = (id: string) => useQuery({ queryKey: keys.secrets(id), queryFn: () => api.botSecrets(id) });
+export const useBotSecrets = (id: string, enabled = true) => useQuery({ queryKey: keys.secrets(id), queryFn: () => api.botSecrets(id), enabled });
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id), refetchOnWindowFocus: true });
 /** Its newest events; switching `hideIgnored` keeps the bot's last list showing until the other one comes (never another bot's). */
 export const useEvents = (id: string, { hideIgnored = false } = {}) =>

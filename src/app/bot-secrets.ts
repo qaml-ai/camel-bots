@@ -127,9 +127,11 @@ export class BotSecrets {
     return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
   }
 
-  /** Whether there was one to remove. */
-  async remove(bot: string, name: string): Promise<boolean> {
-    return !!(await this.#db.query("delete from bot_secrets where bot = $1 and name = $2", [bot, name])).rowCount;
+  /** A builder approval covers only a value saved by then. Check in the delete so a concurrent replacement survives. */
+  async remove(bot: string, name: string, approvedAt?: Date): Promise<boolean> {
+    return !!(await this.#db.query(`
+      delete from bot_secrets where bot = $1 and name = $2 and ($3::timestamptz is null or updated_at <= $3)`,
+      [bot, name, approvedAt])).rowCount;
   }
 
   /** All of a bot's secrets, with the bot. */

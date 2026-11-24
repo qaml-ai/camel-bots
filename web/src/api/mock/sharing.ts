@@ -33,7 +33,7 @@ type MockBot = { id: string; name: string; avatarEmoji: string; avatarColor?: st
 /** A bot as the invite shows it to the named person. */
 const card = (found: MockBot) => ({ id: found.id, name: found.name, avatarEmoji: found.avatarEmoji, avatarColor: found.avatarColor ?? null, picture: found.picture ?? null });
 
-export function mockSharing(latency: () => Promise<unknown>, bots: () => MockBot[], search: string): Pick<Api, "sharing" | "setShared" | "invite" | "cancelInvite" | "removeCollaborator" | "botActivity" | "invitation" | "joinBot"> {
+export function mockSharing(latency: () => Promise<unknown>, bots: () => MockBot[], search: string): Pick<Api, "sharing" | "setShared" | "invite" | "editorInviteCard" | "cancelInvite" | "removeCollaborator" | "botActivity" | "invitation" | "joinBot"> {
   const params = new URLSearchParams(search);
   const seeded = params.get("mockShared");
   const screenshot = params.get("mockInvite");
@@ -111,6 +111,15 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => MockBot
       if (share.collaborators.some(person => person.username?.toLowerCase() === username)) throw new ApiError(409, "already_editor", `@${username} is already an editor.`);
       for (const entry of invites.values()) if (entry.bot === id && entry.invite.username === username && !entry.used) entry.revoked = true;
       return makeInvite(id, username);
+    },
+    async editorInviteCard(id, card) {
+      await latency();
+      owner(id, "add editors");
+      for (const [token, entry] of invites) {
+        if (entry.bot === id && entry.invite.id === card && pending(entry))
+          return { username: entry.invite.username, url: `${window.location.origin}/join/${token}` };
+      }
+      throw ended();
     },
     async cancelInvite(id, inviteId) {
       await latency();

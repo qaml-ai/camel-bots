@@ -1,3 +1,4 @@
+import { APPROVED_TOOLS } from "@shared/card-answers";
 import { translate as translateText } from "@/i18n";
 import type { ChatMessage, FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type BotRef, partBot } from "./current-bot";
@@ -16,7 +17,7 @@ import { isManagerCall, isWorkerCall, managerBriefId, managerNotice, workerAgent
 export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "botSecret" | "activity" | "hello" | "pickServer";
 
 /** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
-const APPROVALS = new Set(["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "set_made_with", "remove_app", "set_app_pictures"]);
+const APPROVALS = new Set<string>(APPROVED_TOOLS);
 /** A url input for a bot token: `/connect/<request id>`, recognized by its path, not its origin. */
 export const CONNECT_PATH = /^\/connect\/([A-Za-z0-9_-]+)$/;
 

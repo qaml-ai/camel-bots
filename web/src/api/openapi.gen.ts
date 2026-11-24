@@ -909,7 +909,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't */
+        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Its signed-in owner and editors can change these limits. camel-builder can't */
         put: operations["putApiBotsBy_idSafetylimits"];
         post?: never;
         delete?: never;
@@ -2053,6 +2053,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/editor-invite-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The editor invite made by this approval card, for its owner */
+        get: operations["getApiBotsBy_idEditorinvitecard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/invites": {
         parameters: {
             query?: never;
@@ -3125,6 +3142,10 @@ export interface components {
             username: string;
             /** @description How long it works: 1 to 30 days, 7 by default */
             days?: number;
+        };
+        EditorInviteCard: {
+            username: string;
+            url: string;
         };
         BotInvite: {
             /** @description The invite link: shown only now */
@@ -10023,6 +10044,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotSharing"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idEditorinvitecard: {
+        parameters: {
+            query?: {
+                /** @description The reference from the approved call */
+                card?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditorInviteCard"];
                 };
             };
             /** @description An error */

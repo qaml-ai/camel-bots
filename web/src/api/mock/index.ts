@@ -1406,6 +1406,7 @@ export const mockApi: Api = {
     // The person's one chat, about all their bots: the same one each time the page opens it (until a reload), as the
     // real one lives on the server, with what it's waiting on.
     const chat = (userChat ??= mockUserBuilder(state, {
+      invite: sharing.invite,
       release: (bot, version) => mockApi.release(bot, version), rollback: (bot, version) => mockApi.rollback(bot, version), remove: (bot) => mockApi.deleteBot(bot),
       look: (bot, patch) => mockApi.saveServerProfile(bot, patch),
       preview: (bot, request, commands) => mockPreview(bot, request, "builder", commands),

@@ -1067,7 +1067,10 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   assert.ok((await listTools(asAna)).some(tool => tool.name === "set_made_with"));
   assert.ok(!(await listTools(asAna, await new Builder(config).toolServer())).some(tool => tool.name === "set_made_with"));
   for (const context of [{ builder: "worker" }, { builder: "worker", heal: true }, { builder: "manager" }]) {
-    assert.ok(!(await listTools({ ...asAna, context })).some(tool => tool.name === "set_made_with"));
+    const tools = await listTools({ ...asAna, context });
+    for (const name of ["set_made_with", "bot_page", "invite_editor", "remove_bot_secret", "turn_off_public_link"]) {
+      assert.ok(!tools.some(tool => tool.name === name), name);
+    }
   }
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; as?: Identity; approved?: boolean; by?: string; request?: string; manager?: boolean } = {}) => {
     let as = options.as ?? asAna;
@@ -1088,6 +1091,18 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
     if (result.resultType === "input_required") return { waiting: true, error: false, value: null };
     return { waiting: false, error: result.isError === true, value: result.isError || name === "read_guide" ? result.content[0].text : JSON.parse(result.content[0].text) };
   };
+  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt)
+    values ('made-with-brief', $1, 'manager', $2, $3, 'request', 'manager-notice', 'task', 'prompt')`, [paidBot, owner, asAna.agent]);
+  for (const [name, args] of [
+    ["invite_editor", { bot: paidBot, username: "leo" }], ["remove_bot_secret", { bot: paidBot, name: "SCORE_KEY" }],
+    ["turn_off_public_link", { bot: paidBot }],
+  ] as const) {
+    assert.equal((await call(name, args, { approved: false })).waiting, true);
+    assert.match((await call(name, args, { by: USERS.bo.id })).value, /needs the person's own approval/);
+    const notice = await call(name, args, { request: "manager-notice" });
+    assert.equal(notice.error, true, name);
+    assert.match(notice.value, /This turn answers a manager agent's answer/, name);
+  }
   const set = (args: Record<string, unknown>, options?: Parameters<typeof call>[2]) => call("set_made_with", args, options);
   assert.equal((await set({ bot: paidBot, shown: false, credits: 100 }, { approved: false })).waiting, true);
   assert.match((await set({ bot: paidBot, shown: false, credits: 100 }, { by: USERS.bo.id })).value, /needs the person's own approval/);
@@ -1178,8 +1193,6 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
     assert.ok(withoutViews.value.bots.every((bot: any) => bot.madeWith === undefined));
   } finally { bots.madeWithViews = readViews; }
 
-  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt)
-    values ('made-with-brief', $1, 'manager', $2, $3, 'request', 'manager-notice', 'task', 'prompt')`, [paidBot, owner, asAna.agent]);
   assert.match((await set({ bot: paidBot, shown: false, credits: 0 }, { request: "manager-notice" })).value, /turn answers a manager agent's answer/);
   assert.equal(charges, 1);
   assert.match((await call("read_guide", { topic: "settings" })).value, /call set_made_with/);
@@ -1194,4 +1207,44 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   assert.equal(disabled.error, false);
   assert.ok(disabled.value.bots.every((bot: any) => bot.madeWith === undefined));
   assert.equal(reads, 0);
+
+  await db.query("update app_bots set paused = true where bot = any($1)", [[paidBot, shared]]);
+  await db.query("insert into bot_schedule_pauses (bot, name, reason, signature, failures) values ($1, 'daily', 'Missing Access in #quotes', 'access', 5)", [paidBot]);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, 'other-server')", [paidBot]);
+  await db.query(`insert into bot_schedule_pauses (bot, guild, name, reason, signature, failures) values
+    ($1, 'other-server', 'private-pause', 'private reason', 'access', 5),
+    ($1, 'own-server', 'weekly', 'own reason', 'access', 5)`, [paidBot]);
+  let unread = false, aiReads = 0;
+  const creditLedger = { today: async (person: string) => {
+    assert.equal(person, owner);
+    aiReads++;
+    if (unread) throw new Error("offline");
+    return { day: "2026-11-23", resetsAt: new Date(Date.now() + 3600_000).toISOString(), balance: 0, pools: [],
+      botsPool: { freeCredits: 100, usedCredits: 100, leftCredits: 0, heldCredits: 0 },
+      bots: [paidBot, shared, bare].map(bot => ({ bot, freeCredits: 5, paidCredits: 0, usesAi: true })),
+      botsForecast: null, pace: null, forecast: null, low: false };
+  } };
+  handler = await new Builder({ ...config, paidCredits: credits, creditLedger }).toolServer();
+  const pageList = (await call("list_bots", {})).value;
+  assert.equal(pageList.sharedAi.state, "out");
+  assert.equal(aiReads, 1);
+  assert.deepEqual(pageList.bots.filter((row: { usesAi?: boolean }) => row.usesAi).map((row: { id: string }) => row.id), [paidBot]);
+  const row = pageList.bots.find((row: { id: string }) => row.id === paidBot);
+  const page = (await call("bot_page", { bot: paidBot })).value;
+  assert.equal(row.page, publicUrl + "/bots/" + paidBot);
+  assert.equal(row.page, page.page);
+  assert.deepEqual(row.pausedSchedules, page.pausedSchedules.items);
+  assert.deepEqual(row.pausedSchedules.map((pause: { name: string }) => pause.name), ["daily", "weekly"]);
+  assert.equal(row.pausedSchedules[0].why, "Missing Access in #quotes");
+  assert.match(row.pausedSchedules[0].fix, /#quotes.*View Channel/);
+  assert.match(row.pausedSchedules[0].then, /resumeSchedule/);
+  assert.equal((await call("logs", { bot: paidBot })).value.sharedAi.state, "out");
+  const beforePrivate = aiReads;
+  for (const bot of [bare, shared]) assert.equal((await call("logs", { bot })).value.sharedAi, undefined);
+  assert.equal(aiReads, beforePrivate, "draft and collaborator logs skip the ledger");
+  unread = true;
+  const offline = (await call("list_bots", {})).value;
+  assert.equal(offline.sharedAi, undefined);
+  assert.ok(offline.bots.every((row: { usesAi?: true }) => !row.usesAi));
+  assert.deepEqual(offline.bots.map((row: { id: string }) => row.id), pageList.bots.map((row: { id: string }) => row.id));
 });

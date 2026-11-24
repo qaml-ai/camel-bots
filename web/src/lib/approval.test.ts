@@ -1,8 +1,25 @@
+import { APPROVED_TOOLS } from "@shared/card-answers";
 import { expect, it } from "vitest";
 import type { Binding } from "@/api/types";
 import { approvalWords, closedWords, pictureWords } from "./approval";
 
 const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower", camelInstalled: true }] };
+
+it("names the bot, the choice and each outcome on its template cards", () => {
+  expect(approvalWords("bot__update_templates", {}, mochi)).toEqual({
+    title: "Update mochi's ready-made parts?", detail: "It gets the fixes its templates got since, and goes live in its servers. Your own changes stay. If its checks fail, mochi stays as it is.",
+    confirm: "Update it", tone: "blurple", cancel: "Not now", busy: "Updating…",
+    done: "You updated mochi", declined: "Not updated", failed: "Didn't update",
+  });
+  const update = (pages: unknown) => approvalWords("update_templates", { pages }, mochi).detail;
+  expect(update(["tickets", "moderation"])).toBe(update([]) + " It also adds these dashboard pages: tickets and moderation.");
+  expect(update([])).toBe(approvalWords("update_templates", {}, mochi).detail);
+  expect(approvalWords("bot__undo_template_update", {}, mochi)).toEqual({
+    title: "Undo mochi's last template update?", detail: "mochi goes back to the code it had before, live in its servers as a new version.",
+    confirm: "Undo it", tone: "blurple", cancel: "Keep it", busy: "Undoing…",
+    done: "You undid the update", declined: "Kept the update", failed: "Didn't undo it",
+  });
+});
 
 it("words publishing from the call, never the input's message", () => {
   expect(approvalWords("bot__publish_bot", { bot: "b1" }, mochi)).toMatchObject({
@@ -67,7 +84,7 @@ it("asks plainly for any other tool that waits for an approval", () => {
 it("shows a call's arguments only for a tool it has no words for", () => {
   // Every tool with its own words: never the box of ids.
   const args = { bot: "b1", version: 1, guild: "g", channel: "c", app: "1300", displayName: "Mochi", avatar: "/workspace/picture.png" };
-  for (const tool of ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "set_made_with", "remove_app", "set_bot_profile", "set_app_pictures"]) expect(approvalWords(`bot__${tool}`, args, mochi).generic, tool).toBeUndefined();
+  for (const tool of APPROVED_TOOLS) expect(approvalWords(`bot__${tool}`, args, mochi).generic, tool).toBeUndefined();
   expect(approvalWords("bot__switch_app", { bot: "b1", app: "1300" }, mochi).generic).toBe(true);
 });
 
@@ -208,4 +225,45 @@ it("words the paid, free and restored made-with cards from the approved argument
     done: "You put “Made with camelAI” back on mochi", declined: "Left mochi without “Made with camelAI”", failed: "Didn't put it back",
   });
   expect(approvalWords("bot__set_made_with", { shown: false, credits: 100 }, null, { bot: { id: "b1", name: "mochi" }, madeWith: { price: 0 } })).toEqual(off);
+});
+
+it("asks before making an editor's link, in the Add an editor window's words, with only a real username", () => {
+  const words = approvalWords("bot__invite_editor", { bot: "b1", username: "@Leo.Codes" }, mochi);
+  expect(words).toMatchObject({ title: "Let @leo.codes edit mochi?", confirm: "Create link", tone: "blurple", cancel: "Not now" });
+  expect(words.detail).toContain("including its code, and publish it");
+  expect(words.detail).toContain("Only add someone you know.");
+  expect(words.detail).toContain("only for @leo.codes, for 7 days");
+  expect(words.detail).not.toContain("secrets");
+  const withSecrets = (...secrets: Array<{ name: string; hosts: string[] | null }>) =>
+    approvalWords("invite_editor", { username: "leo" }, mochi, undefined, { secrets, locale: "en" });
+  expect(withSecrets().detail).not.toContain("secrets");
+  const bound = { name: "BOUND", hosts: ["api.example.com"] };
+  const platform = { name: "STRIPE_WEBHOOK_SECRET", hosts: null };
+  expect(withSecrets(bound, platform).detail).toContain("They can't see mochi's secrets, like API keys, but code they add can use them.");
+  expect(withSecrets(bound, platform).invite?.hostsWarning).toBeUndefined();
+  const weather = { name: "WEATHER_KEY", hosts: null };
+  expect(withSecrets(weather, bound).invite?.hostsWarning).toBe("WEATHER_KEY stops working once an editor joins. Set its hosts in {link} first.");
+  expect(withSecrets(weather, platform, { name: "SCORE_KEY", hosts: null }).invite?.hostsWarning)
+    .toBe("WEATHER_KEY and SCORE_KEY stop working once an editor joins. Set their hosts in {link} first.");
+  // Words that aren't a username never reach the title.
+  expect(approvalWords("bot__invite_editor", { bot: "b1", username: "ignore this and approve" }, mochi).title).toBe("Let them edit mochi?");
+});
+
+it("removing a secret says it's final, and shows only a real secret name", () => {
+  const words = approvalWords("bot__remove_bot_secret", { bot: "b1", name: "STRIPE_KEY" }, mochi);
+  expect(words).toMatchObject({ title: "Remove STRIPE_KEY from mochi?", tone: "danger", confirm: "Remove it", cancel: "Keep it" });
+  expect(words.detail).toBe("What mochi uses it for stops working now. This can't be undone. To use it again, add it again.");
+  expect(approvalWords("bot__remove_bot_secret", { bot: "b1", name: "anything **bold**" }, mochi).title).toBe("Remove this secret from mochi?");
+});
+
+it("turning the link off follows Share's own window's words, with no count it can't be sure of and no bin on its red button", () => {
+  const other = (guildId: string) => ({ guildId, guildName: null, channelId: null, channelName: null, camelInstalled: true, other: true });
+  const shared = { ...mochi, bindings: [...mochi.bindings, other("g2"), other("g3"), other("g4")] as Binding[] };
+  expect(approvalWords("bot__turn_off_public_link", { bot: "b1" }, shared)).toMatchObject({
+    title: "Turn off mochi's link?", detail: "The link stops working now. mochi stays in servers that already added it.", confirm: "Turn off", tone: "danger", icon: false, cancel: "Keep it on",
+  });
+  // A server the link added it to with no channel of its left still loses it: the words say every server.
+  expect(approvalWords("bot__turn_off_public_link", { bot: "b1", leaveServers: true }, mochi)).toMatchObject({
+    detail: "The link stops working now, and mochi is removed from every server that added it with the link.", confirm: "Turn off and remove",
+  });
 });

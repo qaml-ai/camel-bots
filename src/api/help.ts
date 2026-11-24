@@ -1,8 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { redactTokens } from "../discord/apps.ts";
-import { scrub } from "../ops/events.ts";
+import { redactOpsTokens, scrub } from "../ops/events.ts";
 import { ERROR_KIND_SQL, USAGE_SQL } from "../ops/queries.ts";
 import type { Bots } from "./bots.ts";
 import type { Builder } from "./builder.ts";
@@ -144,7 +143,7 @@ export class Help {
     // Refused before the context is read (a dozen queries and camelRun); checked again under the lock below.
     await underLimit(db, owner);
     const context = redactContext(await this.gather(owner, input, request.userAgent));
-    const details = redactTokens(input.description.trim());
+    const details = redactOpsTokens(input.description.trim());
     const summary = firstLine(details);
     const stored = await transaction(db, async (sql): Promise<Replay> => {
       // One at a time per user, so the replay and the count hold until the insert.
@@ -398,7 +397,7 @@ async function replayOf(db: Db | Sql, owner: string, input: HelpInput): Promise<
   if (!row) return null;
   const asked = row.context as Partial<HelpContext>;
   const same = asked.topic === input.topic && asked.blocking === input.blocking && (asked.botId ?? null) === input.botId
-    && row.details === redactTokens(input.description.trim());
+    && redactOpsTokens(row.details ?? "") === redactOpsTokens(input.description.trim());
   if (!same) throw new ApiError(409, "request_changed", "This request changed since it was sent. Send it again as a new request.");
   return { sent: { id: row.id, replyEmail: row.reply_email, created: false }, unsent: row.unsent };
 }
@@ -414,5 +413,5 @@ async function underLimit(db: Db | Sql, owner: string) {
   throw tooMany("help_rate_limited", `You've sent a lot of requests in the last hour. Try again in ${Math.max(1, Math.ceil(wait / 60))} min, or ask in the camelAI Discord.`, wait);
 }
 
-/** A bot token pasted anywhere in it never reaches the row or the emails. */
-const redactContext = (context: HelpContext): HelpContext => JSON.parse(redactTokens(JSON.stringify(context)));
+/** Hide bot tokens and private editor invites in the context attached to the request. */
+const redactContext = (context: HelpContext): HelpContext => JSON.parse(redactOpsTokens(JSON.stringify(context)));

@@ -113,6 +113,7 @@ export interface Api {
   /** Share it (true) or stop sharing it (false): its owner only. */
   setShared(id: string, shared: boolean): Promise<import("./types").BotSharing>;
   /** A one-use link for a Discord username, shown only now; replaces that username's pending invite. Owner only. */
+  editorInviteCard(id: string, card: string): Promise<{ username: string; url: string }>;
   invite(id: string, username: string): Promise<import("./types").BotInvite>;
   cancelInvite(id: string, inviteId: string): Promise<import("./types").BotSharing>;
   /** Remove someone from a shared bot (its owner), or leave it (a collaborator, as themselves). */

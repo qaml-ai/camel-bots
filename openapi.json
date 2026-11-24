@@ -2638,7 +2638,7 @@
     },
     "/api/bots/{id}/safety-limits": {
       "put": {
-        "summary": "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't",
+        "summary": "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Its signed-in owner and editors can change these limits. camel-builder can't",
         "operationId": "putApiBotsBy_idSafetylimits",
         "parameters": [
           {
@@ -6222,6 +6222,53 @@
         }
       }
     },
+    "/api/bots/{id}/editor-invite-card": {
+      "get": {
+        "summary": "The editor invite made by this approval card, for its owner",
+        "operationId": "getApiBotsBy_idEditorinvitecard",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "card",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The reference from the approved call"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditorInviteCard"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/invites": {
       "post": {
         "summary": "Invite one Discord username (its owner): a one-use link, returned only here. Replaces only that username's pending invite; the first join shares the bot. 403 owner_only for a collaborator",
@@ -9231,6 +9278,21 @@
         },
         "required": [
           "username"
+        ]
+      },
+      "EditorInviteCard": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "url"
         ]
       },
       "BotInvite": {

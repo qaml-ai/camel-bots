@@ -195,7 +195,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
   // Too big a file: its limit as people say it, and where it's shrunk to fit (#174's words).
   camelRun.volumes.get(draft)!.files.set("/huge.png", { content: Buffer.alloc(700 * 1024 + 1), version: 1 });
-  assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), /That picture is over 700 KB\. Upload it in Settings → Picture instead: it's shrunk to fit there\./);
+  assert.equal(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), `Error: That picture is over 700 KB. Upload it in [Picture](${publicUrl}/bots/${dice}?tab=settings&open=picture). The page shrinks it to fit.`);
   assert.ok(String((await call("set_bot_profile", { bot: dice, bio: "x".repeat(151) }, { key: "p-2b", approvedBy: { via: "api", from: USERS.ana.id } })).value)
     .endsWith(": " + `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.`));
   // A bio saved before the line, too long for it now (until the next start cuts it): a new name alone still saves.

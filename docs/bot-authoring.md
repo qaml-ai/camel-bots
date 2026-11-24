@@ -75,7 +75,7 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 `ctx.discord.dm(user, message, { guild }?)` needs `messages`, except Chat in DMs clicks and server owners (`read_guide` replies).
 
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.
-  Only the owner raises limits, in the bot's Settings.
+  Owners and editors can raise limits in Safety limits.
 - Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
 - `reactions: true` with a `reaction` handler (both or neither); never bots' reactions. Reaction roles: keep message
   and emoji → role in `ctx.kv`.

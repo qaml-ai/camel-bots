@@ -10,6 +10,7 @@ import { fieldLabel, RadioGroup } from "@/components/discord/controls";
 import { Button } from "@/components/ui/button";
 import { BOT_VOICES, VOICE_PREVIEW_LIMITS, botVoice, previewLine, type BotVoice } from "@shared/voices";
 import { small } from "./problems";
+import { useLinkedRow } from "./linked-place";
 
 import { T, useI18n } from "@/i18n";
 
@@ -34,6 +35,7 @@ const voiceOf = (id: string | null | undefined): BotVoice => (id ? botVoice(id) 
 export function VoiceRow({ bot }: { bot: Bot }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
+  const id = useLinkedRow("voice");
   const client = useQueryClient();
   const update = useUpdateBot(bot.id);
   // The voice picked and not saved yet: the dot follows it at once; it's let go once its save has settled.
@@ -138,8 +140,8 @@ export function VoiceRow({ bot }: { bot: Bot }) {
     const sample = character.previewUrl;
     const state = playing?.voice === character.id ? playing.state : null;
     return (
-      <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
-        <b className="text-sm font-semibold text-dc-strong"><T source={"Voice"} /></b>
+      <div id={id} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+        <b data-row-title tabIndex={-1} className="text-sm font-semibold text-dc-strong outline-none"><T source={"Voice"} /></b>
         <span className="text-[13px] text-muted-foreground">
           {character.provider ?? translateMessage("openai")} · {character.name ?? character.id}
         </span>
@@ -163,9 +165,9 @@ export function VoiceRow({ bot }: { bot: Bot }) {
   }
 
   return (
-    <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+    <div id={id} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="grid min-w-0 gap-0.5 text-sm">
-        <b className="font-semibold text-dc-strong"><T source={"Voice"} /></b>
+        <b data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none"><T source={"Voice"} /></b>
         <span className="text-[13px] text-muted-foreground">
           {t("How {name} sounds in voice calls. Press play to hear a voice, and pick one to use it.", { name: bot.name })}
         </span>
