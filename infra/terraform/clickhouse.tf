@@ -80,6 +80,23 @@ variable "clickhouse_password_version" {
   default     = 1
 }
 
+variable "clickhouse_reads_enabled" {
+  description = "Enable ClickHouse OLAP read cutover (CLICKHOUSE_READS=true) on camel-bots and camel-bots-gateway once backfill --verify passes. Only takes effect when clickhouse_enabled = true."
+  type        = bool
+  default     = false
+}
+
+variable "pg_bot_events_retention_days" {
+  description = "Bounded Postgres bot_events retention window in days (0 disables pruning; otherwise must be an integer >= 7). Only takes effect when clickhouse_enabled = true."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.pg_bot_events_retention_days == 0 || (var.pg_bot_events_retention_days >= 7 && floor(var.pg_bot_events_retention_days) == var.pg_bot_events_retention_days)
+    error_message = "pg_bot_events_retention_days must be 0 (disabled) or an integer >= 7."
+  }
+}
+
 locals {
   clickhouse_name           = "${var.name}-clickhouse"
   clickhouse_container_name = "clickhouse"
@@ -89,11 +106,15 @@ locals {
   clickhouse_url            = "http://${local.clickhouse_hostname}:${local.clickhouse_http_port}"
 
   # Merged into camel-bots / camel-bots-gateway environment (ecs.tf); empty when clickhouse_enabled is false.
-  clickhouse_app_environment = var.clickhouse_enabled ? {
-    CLICKHOUSE_URL      = local.clickhouse_url
-    CLICKHOUSE_DATABASE = var.clickhouse_database
-    CLICKHOUSE_USER     = var.clickhouse_user
-  } : {}
+  clickhouse_app_environment = var.clickhouse_enabled ? merge(
+    {
+      CLICKHOUSE_URL      = local.clickhouse_url
+      CLICKHOUSE_DATABASE = var.clickhouse_database
+      CLICKHOUSE_USER     = var.clickhouse_user
+    },
+    var.clickhouse_reads_enabled ? { CLICKHOUSE_READS = "true" } : {},
+    var.pg_bot_events_retention_days >= 7 ? { PG_BOT_EVENTS_RETENTION_DAYS = tostring(var.pg_bot_events_retention_days) } : {},
+  ) : {}
 
   # Merged into camel-bots / camel-bots-gateway secrets (secrets.tf); empty when clickhouse_enabled is false.
   clickhouse_app_secrets = var.clickhouse_enabled ? {

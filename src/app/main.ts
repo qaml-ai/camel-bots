@@ -19,7 +19,7 @@ import { WorkerdClient, WorkerdExec, safeWorkerdUrl, workerdSettings } from "../
 import { createNode } from "./node.ts";
 import { releaseSha } from "./release.ts";
 import { builderV2TenantFromEnv } from "./builder-v2.ts";
-import { clickhouseConfigFromEnv } from "../analytics/index.ts";
+import { clickhouseConfigFromEnv, clickhouseReadsEnabledFromEnv, pgBotEventsRetentionDaysFromEnv } from "../analytics/index.ts";
 
 const env = process.env;
 const builderV2Tenant = builderV2TenantFromEnv(env.BUILDER_V2_TENANT);
@@ -202,7 +202,11 @@ const node = await createNode({
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   pool: workerdPool,
   workerdClient,
-  ...(clickhouseConfigFromEnv(env) ? { clickhouse: clickhouseConfigFromEnv(env)! } : {}),
+  ...(clickhouseConfigFromEnv(env) ? {
+    clickhouse: clickhouseConfigFromEnv(env)!,
+    clickhouseReads: clickhouseReadsEnabledFromEnv(env),
+    ...(pgBotEventsRetentionDaysFromEnv(env) !== undefined ? { pgBotEventsRetentionDays: pgBotEventsRetentionDaysFromEnv(env)! } : {}),
+  } : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 

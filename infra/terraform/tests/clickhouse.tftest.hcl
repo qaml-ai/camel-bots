@@ -295,6 +295,42 @@ run "enabled_wires_app_env_and_secret" {
     condition     = contains([for e in jsondecode(aws_ecs_task_definition.app["gateway"].container_definitions)[0].environment : e.name], "CLICKHOUSE_URL") && contains([for s in jsondecode(aws_ecs_task_definition.app["gateway"].container_definitions)[0].secrets : s.name], "CLICKHOUSE_PASSWORD")
     error_message = "camel-bots-gateway task definition must receive CLICKHOUSE_URL and CLICKHOUSE_PASSWORD when enabled."
   }
+  assert {
+    condition     = !contains(keys(local.app_environment), "CLICKHOUSE_READS") && !contains(keys(local.app_environment), "PG_BOT_EVENTS_RETENTION_DAYS")
+    error_message = "Phase 1B flags (CLICKHOUSE_READS, PG_BOT_EVENTS_RETENTION_DAYS) must default OFF even when clickhouse_enabled = true."
+  }
+}
+
+run "phase1b_reads_and_retention_opt_in" {
+  command = plan
+
+  variables {
+    clickhouse_enabled           = true
+    clickhouse_desired_count     = 1
+    clickhouse_reads_enabled     = true
+    pg_bot_events_retention_days = 14
+  }
+
+  assert {
+    condition     = local.app_environment["CLICKHOUSE_READS"] == "true" && local.app_environment["PG_BOT_EVENTS_RETENTION_DAYS"] == "14"
+    error_message = "Enabling Phase 1B flags must wire CLICKHOUSE_READS=true and PG_BOT_EVENTS_RETENTION_DAYS into app_environment."
+  }
+  assert {
+    condition     = contains([for e in jsondecode(aws_ecs_task_definition.app["nodes"].container_definitions)[0].environment : e.name], "CLICKHOUSE_READS") && contains([for e in jsondecode(aws_ecs_task_definition.app["nodes"].container_definitions)[0].environment : e.name], "PG_BOT_EVENTS_RETENTION_DAYS")
+    error_message = "camel-bots nodes task definition must receive CLICKHOUSE_READS and PG_BOT_EVENTS_RETENTION_DAYS when enabled."
+  }
+}
+
+run "reject_retention_below_minimum" {
+  command = plan
+  plan_options { target = [aws_ecs_task_definition.app] }
+
+  variables {
+    clickhouse_enabled           = true
+    pg_bot_events_retention_days = 3
+  }
+
+  expect_failures = [var.pg_bot_events_retention_days]
 }
 
 run "reject_multi_node_desired_count" {

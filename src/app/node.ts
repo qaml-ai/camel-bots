@@ -97,7 +97,7 @@ import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
 import { publicTextPreview } from "./public-text-preview.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
-import { AnalyticsSink, ClickHouseClient, ensureClickHouseSchema, safeClickHouseUrl, type ClickHouseConfig } from "../analytics/index.ts";
+import { AnalyticsSink, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type ClickHouseConfig } from "../analytics/index.ts";
 import { opsHandler } from "../ops/api.ts";
 import { Bans } from "./bans.ts";
 import { MigrationRepair } from "./migration-repair.ts";
@@ -374,6 +374,10 @@ export interface NodeConfig {
   workerdClient?: WorkerdClient;
   /** Optional ClickHouse configuration for Phase 1A analytics dual-writes (enabled when CLICKHOUSE_URL is set). */
   clickhouse?: ClickHouseConfig;
+  /** Optional Phase 1B flag enabling ClickHouse OLAP read cutover (CLICKHOUSE_READS=true; default false). */
+  clickhouseReads?: boolean;
+  /** Optional Phase 1B bounded Postgres bot_events retention window in days (PG_BOT_EVENTS_RETENTION_DAYS >= 7; default unset). */
+  pgBotEventsRetentionDays?: number;
   /** Optional pre-constructed AnalyticsSink (tests). */
   analytics?: AnalyticsSink;
 }
@@ -456,15 +460,30 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   bootPhase("migrated");
   // Optional ClickHouse dual-write sink (no-op when CLICKHOUSE_URL is unset). Schema init runs non-blockingly so a
   // ClickHouse outage can never delay or fail node startup.
+  let chClient: ClickHouseClient | undefined;
   let analytics: AnalyticsSink | undefined = config.analytics;
   const ownsAnalytics = !config.analytics && !!config.clickhouse;
   if (!analytics && config.clickhouse) {
-    const ch = new ClickHouseClient(config.clickhouse);
-    analytics = new AnalyticsSink({ client: ch });
-    console.log(JSON.stringify({ type: "clickhouse_configured", url: safeClickHouseUrl(ch.url), database: ch.database }));
-    void ensureClickHouseSchema(ch).catch(error => {
+    chClient = new ClickHouseClient(config.clickhouse);
+    analytics = new AnalyticsSink({ client: chClient });
+    console.log(JSON.stringify({
+      type: "clickhouse_configured",
+      url: safeClickHouseUrl(chClient.url),
+      database: chClient.database,
+      readsEnabled: config.clickhouseReads === true,
+      pgBotEventsRetentionDays: config.pgBotEventsRetentionDays ?? null,
+    }));
+    void ensureClickHouseSchema(chClient).catch(error => {
       console.error(JSON.stringify({ type: "clickhouse_schema_init_failed", error: error instanceof Error ? error.message : String(error) }));
     });
+  }
+  if (chClient) {
+    registerClickHouseReader(db, {
+      client: chClient,
+      readsEnabled: config.clickhouseReads === true,
+      ...(config.pgBotEventsRetentionDays !== undefined ? { pgBotEventsRetentionDays: config.pgBotEventsRetentionDays } : {}),
+    });
+    started.push(() => registerClickHouseReader(db, null));
   }
   if (analytics) {
     const sink = analytics;
@@ -1740,6 +1759,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await dms.settled();
       await testServers.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
+      registerClickHouseReader(db, null);
       if (analytics) {
         registerOpsAnalyticsSink(db, null);
         await analytics.drain();
@@ -1748,6 +1768,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       if (ownsPool) await db.end();
     },
     async crash() {
+      registerClickHouseReader(db, null);
       if (analytics) {
         registerOpsAnalyticsSink(db, null);
         analytics.stop();

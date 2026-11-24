@@ -1,0 +1,693 @@
+import type { Db } from "../db.ts";
+import {
+  formatClickHouseStringArray,
+  formatClickHouseTimestamp,
+  parseClickHouseTimestamp,
+  type ClickHouseClient,
+} from "./clickhouse.ts";
+import { CLICKHOUSE_USAGE_EXPR } from "./schema.ts";
+
+/**
+ * ClickHouse error-kind grouping expression matching Postgres `ERROR_KIND_SQL` (`src/ops/queries.ts`) 1-for-1:
+ * first line, hex strings (>= 8 hex chars) folded to 'X', digits folded to 'N', truncated to 100 UTF-8 chars.
+ */
+export const CLICKHOUSE_ERROR_KIND_EXPR = `substringUTF8(
+  replaceRegexpAll(
+    replaceRegexpAll(
+      splitByChar('\\n', ifNull(error, ''))[1],
+      '[0-9a-fA-F]{8,}',
+      'X'
+    ),
+    '[0-9]+',
+    'N'
+  ),
+  1,
+  100
+)`;
+
+export interface ClickHouseReadContext {
+  client: ClickHouseClient;
+  readsEnabled: boolean;
+  pgBotEventsRetentionDays?: number;
+  logger?: { error(line: string): void };
+}
+
+/** Per-database ClickHouse client & Phase 1B read/retention configuration registered by createNode(). */
+const readContexts = new WeakMap<object, ClickHouseReadContext>();
+
+/** Register (or clear with null) ClickHouse read/retention configuration for a Postgres Db pool. */
+export function registerClickHouseReader(db: Db, context: ClickHouseReadContext | null): void {
+  if (context) readContexts.set(db, context);
+  else readContexts.delete(db);
+}
+
+/** Return the registered ClickHouse context for a Db pool, if any. */
+export function getClickHouseContext(db: Db): ClickHouseReadContext | undefined {
+  return readContexts.get(db);
+}
+
+/** Return the registered ClickHouse client for a Db pool (regardless of whether OLAP reads are enabled). */
+export function getClickHouseClient(db: Db): ClickHouseClient | undefined {
+  return readContexts.get(db)?.client;
+}
+
+/** Return true when ClickHouse OLAP reads (`CLICKHOUSE_READS=true`) are enabled on this Db pool. */
+export function isClickHouseReadsEnabled(db: Db): boolean {
+  const ctx = readContexts.get(db);
+  return Boolean(ctx?.client && ctx.readsEnabled);
+}
+
+/** Return the registered ClickHouse client only when OLAP reads are enabled on this Db pool. */
+export function getClickHouseReadClient(db: Db): ClickHouseClient | undefined {
+  const ctx = readContexts.get(db);
+  return ctx?.readsEnabled ? ctx.client : undefined;
+}
+
+/** Return the configured Postgres `bot_events` retention window (days) registered on this Db pool, if any. */
+export function getPgBotEventsRetentionDays(db: Db): number | undefined {
+  return readContexts.get(db)?.pgBotEventsRetentionDays;
+}
+
+/**
+ * Run a ClickHouse OLAP read when `CLICKHOUSE_READS=true`, transparently falling back to Postgres on any
+ * ClickHouse error or timeout (logging `{ type: "clickhouse_read_fallback", query, error }`).
+ */
+export async function withClickHouseFallback<T>(
+  db: Db,
+  query: string,
+  runClickHouse: (ch: ClickHouseClient) => Promise<T>,
+  runPostgres: () => Promise<T>,
+): Promise<T> {
+  const ctx = readContexts.get(db);
+  if (!ctx?.client || !ctx.readsEnabled) return runPostgres();
+  try {
+    return await runClickHouse(ctx.client);
+  } catch (error) {
+    (ctx.logger ?? console).error(JSON.stringify({
+      type: "clickhouse_read_fallback",
+      query,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    return runPostgres();
+  }
+}
+
+export interface ClickHouseErrorHandlerRow {
+  bot: string;
+  name: string | null;
+  kind: string;
+  reason: string;
+  errorKind: string;
+  count: number;
+  lastAt: string | null;
+  example: string | null;
+}
+
+/**
+ * Read handler error aggregates from ClickHouse `bot_events FINAL` (replacing the heaviest scan in `Q.errors()`)
+ * and enrich bot names via a lightweight Postgres lookup on `discord_bots`.
+ */
+export async function readClickHouseErrorHandlers(
+  ch: ClickHouseClient,
+  db: Db,
+  options: { seconds: number; bots?: string[]; text: (value: unknown, chars: number) => string },
+): Promise<ClickHouseErrorHandlerRow[]> {
+  if (options.bots && options.bots.length === 0) return [];
+  const hasBots = Boolean(options.bots && options.bots.length > 0);
+  const rows = await ch.query<{
+    bot: string;
+    kind: string;
+    reason_key: string;
+    error_kind: string;
+    n: string | number;
+    last_at: string;
+    example: string | null;
+  }>(
+    `SELECT
+       bot,
+       kind,
+       ifNull(reason, 'error') AS reason_key,
+       ${CLICKHOUSE_ERROR_KIND_EXPR} AS error_kind,
+       toUInt64(count()) AS n,
+       max(at) AS last_at,
+       argMax(error, id) AS example
+     FROM bot_events FINAL
+     WHERE ok = 0
+       AND at > now64(3) - toIntervalSecond({seconds:UInt32})
+       ${hasBots ? "AND bot IN {bots:Array(String)}" : ""}
+     GROUP BY bot, kind, reason_key, error_kind
+     ORDER BY n DESC, last_at DESC
+     LIMIT 30`,
+    {
+      seconds: Math.max(1, Math.trunc(options.seconds)),
+      ...(hasBots ? { bots: formatClickHouseStringArray(options.bots!) } : {}),
+    },
+  );
+  if (!rows.length) return [];
+  const botIds = [...new Set(rows.map(row => row.bot))];
+  const { rows: nameRows } = await db.query<{ bot: string; name: string }>(
+    "select bot, name from discord_bots where bot = any($1)",
+    [botIds],
+  );
+  const names = new Map(nameRows.map(row => [row.bot, row.name]));
+  return rows.map(row => ({
+    bot: row.bot,
+    name: names.get(row.bot) ?? null,
+    kind: row.kind,
+    reason: row.reason_key,
+    errorKind: row.error_kind,
+    count: Number(row.n),
+    lastAt: parseClickHouseTimestamp(row.last_at)?.toISOString() ?? null,
+    example: row.example ? options.text(row.example, 200) : null,
+  }));
+}
+
+export interface ClickHouseEventHourRow {
+  day: string;
+  hour: string;
+  bot: string;
+  usage: string;
+  n: number;
+}
+
+/** Read hourly usage rollups from ClickHouse `ops_event_hours` (SummingMergeTree). */
+export async function readClickHouseEventHours(
+  ch: ClickHouseClient,
+  options: { since: Date; until?: Date; bots?: string[] },
+): Promise<ClickHouseEventHourRow[]> {
+  if (options.bots && options.bots.length === 0) return [];
+  const hasBots = Boolean(options.bots && options.bots.length > 0);
+  const sinceIso = formatClickHouseTimestamp(options.since).slice(0, 19);
+  const fromDay = options.since.toISOString().slice(0, 10);
+  const untilIso = options.until ? formatClickHouseTimestamp(options.until).slice(0, 19) : undefined;
+  const rows = await ch.query<{ day_str: string; hour: string; bot: string; usage: string; n: string | number }>(
+    `SELECT
+       toString(day) AS day_str,
+       hour,
+       bot,
+       usage,
+       sum(n) AS n
+     FROM ops_event_hours
+     WHERE day >= toDate({fromDay:String})
+       AND hour >= toDateTime({since:String}, 'UTC')
+       ${untilIso ? "AND hour < toDateTime({until:String}, 'UTC')" : ""}
+       ${hasBots ? "AND bot IN {bots:Array(String)}" : ""}
+     GROUP BY day, hour, bot, usage
+     ORDER BY hour, bot, usage`,
+    {
+      fromDay,
+      since: sinceIso,
+      ...(untilIso ? { until: untilIso } : {}),
+      ...(hasBots ? { bots: formatClickHouseStringArray(options.bots!) } : {}),
+    },
+  );
+  return rows.map(row => ({
+    day: row.day_str,
+    hour: parseClickHouseTimestamp(row.hour)?.toISOString() ?? row.hour,
+    bot: row.bot,
+    usage: row.usage,
+    n: Number(row.n),
+  }));
+}
+
+export interface ClickHouseEventDayRow {
+  day: string;
+  bot: string;
+  usage: string;
+  n: number;
+}
+
+/** Read daily usage rollups from ClickHouse `ops_event_days` (SummingMergeTree). */
+export async function readClickHouseEventDays(
+  ch: ClickHouseClient,
+  options: { fromDay: string; toDay?: string; bots?: string[] },
+): Promise<ClickHouseEventDayRow[]> {
+  if (options.bots && options.bots.length === 0) return [];
+  const hasBots = Boolean(options.bots && options.bots.length > 0);
+  const rows = await ch.query<{ day_str: string; bot: string; usage: string; n: string | number }>(
+    `SELECT
+       toString(day) AS day_str,
+       bot,
+       usage,
+       sum(n) AS n
+     FROM ops_event_days
+     WHERE day >= toDate({fromDay:String})
+       ${options.toDay ? "AND day <= toDate({toDay:String})" : ""}
+       ${hasBots ? "AND bot IN {bots:Array(String)}" : ""}
+     GROUP BY day, bot, usage
+     ORDER BY day, bot, usage`,
+    {
+      fromDay: options.fromDay,
+      ...(options.toDay ? { toDay: options.toDay } : {}),
+      ...(hasBots ? { bots: formatClickHouseStringArray(options.bots!) } : {}),
+    },
+  );
+  return rows.map(row => ({
+    day: row.day_str,
+    bot: row.bot,
+    usage: row.usage,
+    n: Number(row.n),
+  }));
+}
+
+export interface ClickHouseEventKindHourRow {
+  hour: string;
+  bot: string;
+  kind: string;
+  usage: string;
+  n: number;
+}
+
+/**
+ * Read hourly usage-by-kind rollups from ClickHouse `ops_event_kind_hours` (SummingMergeTree) plus the first
+ * partial hour from `bot_events FINAL` to preserve exact start-cutoff semantics (`Q.eventsHourly(..., "hour", ...)`).
+ */
+export async function readClickHouseEventKindHours(
+  ch: ClickHouseClient,
+  options: { hours: number; now?: Date },
+): Promise<ClickHouseEventKindHourRow[]> {
+  const now = options.now ?? new Date();
+  const since = new Date(now.getTime() - Math.max(1, Math.trunc(options.hours)) * 3600_000);
+  const sinceStr = formatClickHouseTimestamp(since);
+  const rows = await ch.query<{ hour: string; bot: string; kind: string; usage: string; n: string | number }>(
+    `SELECT
+       hour,
+       bot,
+       kind,
+       usage,
+       sum(n) AS n
+     FROM (
+       SELECT
+         hour,
+         bot,
+         kind,
+         usage,
+         sum(n) AS n
+       FROM ops_event_kind_hours
+       WHERE day >= toDate(toDateTime64({since:String}, 3, 'UTC'), 'UTC')
+         AND hour > toStartOfHour(toDateTime64({since:String}, 3, 'UTC'))
+       GROUP BY hour, bot, kind, usage
+       UNION ALL
+       SELECT
+         toStartOfHour(at) AS hour,
+         bot,
+         kind,
+         ${CLICKHOUSE_USAGE_EXPR} AS usage,
+         toUInt64(count()) AS n
+       FROM bot_events FINAL
+       WHERE at >= toDateTime64({since:String}, 3, 'UTC')
+         AND at < toStartOfHour(toDateTime64({since:String}, 3, 'UTC')) + toIntervalHour(1)
+       GROUP BY hour, bot, kind, usage
+     )
+     GROUP BY hour, bot, kind, usage
+     ORDER BY hour, bot, kind, usage`,
+    { since: sinceStr },
+  );
+  return rows.map(row => ({
+    hour: parseClickHouseTimestamp(row.hour)?.toISOString() ?? row.hour,
+    bot: row.bot,
+    kind: row.kind,
+    usage: row.usage,
+    n: Number(row.n),
+  }));
+}
+
+export interface ClickHouseEventKindDayRow {
+  day: string;
+  bot: string;
+  kind: string;
+  usage: string;
+  n: number;
+}
+
+/** Read daily usage-by-kind rollups from ClickHouse `ops_event_kind_days` (SummingMergeTree). */
+export async function readClickHouseEventKindDays(
+  ch: ClickHouseClient,
+  options: { days: number; now?: Date },
+): Promise<ClickHouseEventKindDayRow[]> {
+  const now = options.now ?? new Date();
+  const daysBack = Math.max(0, Math.trunc(options.days) - 1);
+  const fromDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysBack));
+  const fromDay = fromDate.toISOString().slice(0, 10);
+  const rows = await ch.query<{ day_str: string; bot: string; kind: string; usage: string; n: string | number }>(
+    `SELECT
+       toString(day) AS day_str,
+       bot,
+       kind,
+       usage,
+       sum(n) AS n
+     FROM ops_event_kind_days
+     WHERE day >= toDate({fromDay:String})
+     GROUP BY day, bot, kind, usage
+     ORDER BY day, bot, kind, usage`,
+    { fromDay },
+  );
+  return rows.map(row => ({
+    day: row.day_str,
+    bot: row.bot,
+    kind: row.kind,
+    usage: row.usage,
+    n: Number(row.n),
+  }));
+}
+
+export interface ClickHouseDailyEventStats {
+  events: number;
+  failed_events: number;
+  quiet: number;
+  heard: number;
+  ai: number;
+  untracked_events: number;
+  bots_active: number;
+  people_reached: number;
+}
+
+/**
+ * Read daily non-team event aggregates (`ops_event_days`) and exact distinct people reached (`bot_events FINAL`)
+ * for `Q.daily()`.
+ */
+export async function readClickHouseDailyEventStats(
+  ch: ClickHouseClient,
+  options: { days: number; memberRetentionDays: number; teamBots: string[]; now?: Date },
+): Promise<Map<string, ClickHouseDailyEventStats>> {
+  const now = options.now ?? new Date();
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const daysBack = Math.max(0, Math.trunc(options.days) - 1);
+  const fromDay = new Date(todayUtc.getTime() - daysBack * 86_400_000).toISOString().slice(0, 10);
+  const toDay = todayUtc.toISOString().slice(0, 10);
+  const peopleStartDay = new Date(todayUtc.getTime() - Math.min(daysBack, options.memberRetentionDays) * 86_400_000).toISOString().slice(0, 10);
+  const tomorrowStart = new Date(todayUtc.getTime() + 86_400_000).toISOString().slice(0, 10);
+  const hasTeam = options.teamBots.length > 0;
+  const teamParam = hasTeam ? { teamBots: formatClickHouseStringArray(options.teamBots) } : {};
+
+  const [dayUsageRows, peopleRows] = await Promise.all([
+    ch.query<{ day_str: string; bot: string; usage: string; n: string | number }>(
+      `SELECT
+         toString(day) AS day_str,
+         bot,
+         usage,
+         sum(n) AS n
+       FROM ops_event_days
+       WHERE day >= toDate({fromDay:String})
+         AND day <= toDate({toDay:String})
+         ${hasTeam ? "AND bot NOT IN {teamBots:Array(String)}" : ""}
+       GROUP BY day, bot, usage`,
+      { fromDay, toDay, ...teamParam },
+    ),
+    ch.query<{ day_str: string; people_reached: string | number }>(
+      `SELECT
+         toString(toDate(at, 'UTC')) AS day_str,
+         uniqExact(user_id) AS people_reached
+       FROM bot_events FINAL
+       WHERE at >= toDateTime64({peopleStart:String}, 3, 'UTC')
+         AND at < toDateTime64({tomorrowStart:String}, 3, 'UTC')
+         AND isNotNull(user_id)
+         AND ${CLICKHOUSE_USAGE_EXPR} = 'used'
+         ${hasTeam ? "AND bot NOT IN {teamBots:Array(String)}" : ""}
+       GROUP BY day_str`,
+      {
+        peopleStart: `${peopleStartDay} 00:00:00.000`,
+        tomorrowStart: `${tomorrowStart} 00:00:00.000`,
+        ...teamParam,
+      },
+    ),
+  ]);
+
+  const byDay = new Map<string, ClickHouseDailyEventStats>();
+  const ensure = (day: string): ClickHouseDailyEventStats => {
+    let cur = byDay.get(day);
+    if (!cur) {
+      cur = { events: 0, failed_events: 0, quiet: 0, heard: 0, ai: 0, untracked_events: 0, bots_active: 0, people_reached: 0 };
+      byDay.set(day, cur);
+    }
+    return cur;
+  };
+  const activeBotsByDay = new Map<string, Set<string>>();
+  for (const row of dayUsageRows) {
+    const n = Number(row.n);
+    if (!n) continue;
+    const stats = ensure(row.day_str);
+    if (row.usage === "used") {
+      stats.events += n;
+      let bots = activeBotsByDay.get(row.day_str);
+      if (!bots) { bots = new Set(); activeBotsByDay.set(row.day_str, bots); }
+      bots.add(row.bot);
+    } else if (row.usage === "quiet") {
+      stats.events += n;
+      stats.quiet += n;
+      let bots = activeBotsByDay.get(row.day_str);
+      if (!bots) { bots = new Set(); activeBotsByDay.set(row.day_str, bots); }
+      bots.add(row.bot);
+    } else if (row.usage === "failed") {
+      stats.failed_events += n;
+    } else if (row.usage === "heard") {
+      stats.heard += n;
+    } else if (row.usage === "ai") {
+      stats.ai += n;
+    } else if (row.usage === "untracked") {
+      stats.untracked_events += n;
+    }
+  }
+  for (const [day, bots] of activeBotsByDay) ensure(day).bots_active = bots.size;
+  for (const row of peopleRows) ensure(row.day_str).people_reached = Number(row.people_reached);
+  return byDay;
+}
+
+export interface ClickHouseBotRolling7d {
+  events: number;
+  quiet: number;
+  failed: number;
+  heard: number;
+  untracked: number;
+}
+
+export interface ClickHouseRolling7dResult {
+  counts: Map<string, ClickHouseBotRolling7d>;
+  peopleByBot: Map<string, Set<string>>;
+  lastEventByBot: Map<string, Date>;
+}
+
+/**
+ * Read rolling 7-day per-bot usage counts (from `ops_event_days` + `ops_event_hours` + first partial hour of
+ * `bot_events FINAL`), distinct people reached (`bot_events FINAL`), and latest event timestamp (`bot_events`)
+ * for `Q.dashboardUsers()` and `Q.dashboardBots()`.
+ */
+export async function readClickHouseRolling7d(
+  ch: ClickHouseClient,
+  options: { now?: Date } = {},
+): Promise<ClickHouseRolling7dResult> {
+  const now = options.now ?? new Date();
+  const since = new Date(now.getTime() - 7 * 86_400_000);
+  const sinceStr = formatClickHouseTimestamp(since);
+  const startDay = since.toISOString().slice(0, 10);
+
+  const [countRows, peopleRows, lastRows] = await Promise.all([
+    ch.query<{ bot: string; usage: string; n: string | number }>(
+      `SELECT bot, usage, sum(n) AS n
+       FROM (
+         SELECT bot, usage, sum(n) AS n
+         FROM ops_event_days
+         WHERE day > toDate({startDay:String})
+         GROUP BY bot, usage
+         UNION ALL
+         SELECT bot, usage, sum(n) AS n
+         FROM ops_event_hours
+         WHERE day = toDate({startDay:String})
+           AND hour > toStartOfHour(toDateTime64({since:String}, 3, 'UTC'))
+         GROUP BY bot, usage
+         UNION ALL
+         SELECT bot, ${CLICKHOUSE_USAGE_EXPR} AS usage, toUInt64(count()) AS n
+         FROM bot_events FINAL
+         WHERE at > toDateTime64({since:String}, 3, 'UTC')
+           AND at < toStartOfHour(toDateTime64({since:String}, 3, 'UTC')) + toIntervalHour(1)
+         GROUP BY bot, usage
+       )
+       GROUP BY bot, usage`,
+      { startDay, since: sinceStr },
+    ),
+    ch.query<{ bot: string; uid: string }>(
+      `SELECT DISTINCT bot, assumeNotNull(user_id) AS uid
+       FROM bot_events FINAL
+       WHERE at > toDateTime64({since:String}, 3, 'UTC')
+         AND isNotNull(user_id)
+         AND ${CLICKHOUSE_USAGE_EXPR} = 'used'`,
+      { since: sinceStr },
+    ),
+    ch.query<{ bot: string; last_at: string }>(
+      `SELECT bot, argMax(at, id) AS last_at
+       FROM bot_events
+       GROUP BY bot`,
+    ),
+  ]);
+
+  const counts = new Map<string, ClickHouseBotRolling7d>();
+  for (const row of countRows) {
+    const n = Number(row.n);
+    if (!n) continue;
+    let cur = counts.get(row.bot);
+    if (!cur) {
+      cur = { events: 0, quiet: 0, failed: 0, heard: 0, untracked: 0 };
+      counts.set(row.bot, cur);
+    }
+    if (row.usage === "used") cur.events += n;
+    else if (row.usage === "quiet") { cur.events += n; cur.quiet += n; }
+    else if (row.usage === "failed") cur.failed += n;
+    else if (row.usage === "heard") cur.heard += n;
+    else if (row.usage === "untracked") cur.untracked += n;
+  }
+
+  const peopleByBot = new Map<string, Set<string>>();
+  for (const row of peopleRows) {
+    let set = peopleByBot.get(row.bot);
+    if (!set) { set = new Set(); peopleByBot.set(row.bot, set); }
+    set.add(row.uid);
+  }
+
+  const lastEventByBot = new Map<string, Date>();
+  for (const row of lastRows) {
+    const parsed = parseClickHouseTimestamp(row.last_at);
+    if (parsed) lastEventByBot.set(row.bot, parsed);
+  }
+
+  return { counts, peopleByBot, lastEventByBot };
+}
+
+export interface ClickHouseSilentBotCandidate {
+  bot: string;
+  last_at: Date;
+  n: number;
+  lull_s: number;
+}
+
+/**
+ * Query ClickHouse `bot_events FINAL` for steady bots that have gone silent over the 7-day activity window
+ * (Phase 1 of `silentBots` in `src/ops/watcher.ts`).
+ */
+export async function readClickHouseSilentBotCandidates(
+  ch: ClickHouseClient,
+  eligible: ReadonlyArray<{ bot: string; no_msg: boolean }>,
+  thresholds: { perDay: number; quietHours: number; activeGapFactor: number },
+): Promise<ClickHouseSilentBotCandidate[]> {
+  if (!eligible.length) return [];
+  const withMsg = eligible.filter(e => !e.no_msg).map(e => e.bot);
+  const noMsg = eligible.filter(e => e.no_msg).map(e => e.bot);
+
+  const runGroup = async (bots: string[], excludeMessages: boolean): Promise<ClickHouseSilentBotCandidate[]> => {
+    if (!bots.length) return [];
+    const kindClause = excludeMessages ? "AND kind != 'message'" : "";
+    const joinedKindClause = excludeMessages ? "AND e.kind != 'message'" : "";
+    const rows = await ch.query<{ bot: string; last_at: string; n: string | number; lull_s: string | number }>(
+      `WITH
+         candidates AS (
+           SELECT bot, max(at) AS last_at
+           FROM bot_events FINAL
+           WHERE bot IN {bots:Array(String)}
+             AND at > now64(3) - toIntervalDay(9)
+             ${kindClause}
+           GROUP BY bot
+           HAVING last_at < now64(3) - toIntervalHour({quietHours:UInt32})
+         ),
+         week_raw AS (
+           SELECT e.bot AS bot, c.last_at AS last_at, e.at AS at
+           FROM bot_events AS e FINAL
+           INNER JOIN candidates AS c ON e.bot = c.bot
+           WHERE e.bot IN {bots:Array(String)}
+             AND e.at > now64(3) - toIntervalDay(16)
+             AND e.at > c.last_at - toIntervalDay(7)
+             AND e.at <= c.last_at
+             ${joinedKindClause}
+         ),
+         week AS (
+           SELECT
+             bot,
+             last_at,
+             toInt32(floor((toUnixTimestamp64Milli(last_at) - toUnixTimestamp64Milli(at)) / 86400000.0)) AS day,
+             (toUnixTimestamp64Milli(at) - toUnixTimestamp64Milli(
+               lagInFrame(at, 1, at) OVER (PARTITION BY bot ORDER BY at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+             )) / 1000.0 AS gap_s
+           FROM week_raw
+         ),
+         days AS (
+           SELECT
+             bot,
+             any(last_at) AS day_last_at,
+             day,
+             toUInt64(count()) AS day_n,
+             max(gap_s) AS day_lull_s
+           FROM week
+           GROUP BY bot, day
+         ),
+         steady AS (
+           SELECT
+             bot,
+             any(day_last_at) AS last_at,
+             sum(day_n) AS n,
+             quantileExactInclusive(0.5)(day_lull_s) AS lull_s
+           FROM days
+           GROUP BY bot
+           HAVING countIf(day_n >= {perDay:UInt32}) = 7
+         )
+       SELECT bot, last_at, n, lull_s
+       FROM steady
+       WHERE (toUnixTimestamp64Milli(now64(3)) - toUnixTimestamp64Milli(last_at)) / 1000.0
+         >= greatest(toFloat64({quietHours:UInt32}) * 3600.0, toFloat64({activeGapFactor:Float64}) * lull_s)`,
+      {
+        bots: formatClickHouseStringArray(bots),
+        perDay: Math.max(1, Math.trunc(thresholds.perDay)),
+        quietHours: Math.max(1, Math.trunc(thresholds.quietHours)),
+        activeGapFactor: thresholds.activeGapFactor,
+      },
+    );
+    return rows
+      .map(row => {
+        const lastAt = parseClickHouseTimestamp(row.last_at);
+        if (!lastAt) return null;
+        return { bot: row.bot, last_at: lastAt, n: Number(row.n), lull_s: Number(row.lull_s) };
+      })
+      .filter((row): row is ClickHouseSilentBotCandidate => row !== null);
+  };
+
+  const [a, b] = await Promise.all([runGroup(withMsg, false), runGroup(noMsg, true)]);
+  return [...a, ...b];
+}
+
+export interface ClickHouseChannelActivity {
+  bot: string;
+  channel: string;
+  max_at: Date;
+}
+
+/**
+ * Query ClickHouse `bot_events FINAL` for recent peer-bot activity in specific channels
+ * (Phase 2 of `silentBots` in `src/ops/watcher.ts`).
+ */
+export async function readClickHouseOtherChannelActivity(
+  ch: ClickHouseClient,
+  channels: readonly string[],
+  minSince: Date,
+): Promise<ClickHouseChannelActivity[]> {
+  if (!channels.length) return [];
+  const rows = await ch.query<{ bot: string; channel_id: string; max_at: string }>(
+    `SELECT
+       bot,
+       assumeNotNull(channel) AS channel_id,
+       max(at) AS max_at
+     FROM bot_events FINAL
+     WHERE at > toDateTime64({minSince:String}, 3, 'UTC')
+       AND isNotNull(channel)
+       AND assumeNotNull(channel) IN {channels:Array(String)}
+       AND kind IN ('message', 'command', 'interaction', 'reaction', 'member')
+     GROUP BY bot, channel_id`,
+    {
+      minSince: formatClickHouseTimestamp(minSince),
+      channels: formatClickHouseStringArray(channels),
+    },
+  );
+  return rows
+    .map(row => {
+      const maxAt = parseClickHouseTimestamp(row.max_at);
+      if (!maxAt) return null;
+      return { bot: row.bot, channel: row.channel_id, max_at: maxAt };
+    })
+    .filter((row): row is ClickHouseChannelActivity => row !== null);
+}

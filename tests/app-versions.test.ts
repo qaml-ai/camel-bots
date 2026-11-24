@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type pg from "pg";
 import { Drafts } from "../src/api/drafts.ts";
+import { ApiError } from "../src/api/http.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { Versions } from "../src/app/versions.ts";
 import { Dispatcher } from "../src/app/dispatcher.ts";
@@ -229,7 +230,7 @@ test("allocation retries are bounded and pin only once", async () => {
       const snapshot = await pin(version);
       await new Versions(db).create("exhausted", "winner", {});
       return { snapshot };
-    })), /five publish attempts/);
+    })), (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === "version_conflict" && /five publish attempts/.test(error.message));
   assert.equal(attempts, 5);
   assert.deepEqual(f.pinned, [1]);
 });

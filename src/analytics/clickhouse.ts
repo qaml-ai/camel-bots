@@ -64,6 +64,24 @@ export function formatClickHouseTimestamp(value: Date | string | number): string
   return date.toISOString().replace("T", " ").replace("Z", "");
 }
 
+/** Parse a ClickHouse UTC timestamp string (`YYYY-MM-DD HH:MM:SS[.mmm]` or ISO) into a Date. */
+export function parseClickHouseTimestamp(value: string | Date | null | undefined): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.includes("T")
+    ? (/[Zz]|[+-]\d{2}:?\d{2}$/.test(trimmed) ? trimmed : `${trimmed}Z`)
+    : `${trimmed.replace(" ", "T")}Z`;
+  const date = new Date(normalized);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Format a string array for ClickHouse HTTP `Array(String)` query parameters (`param_<name>=['a','b']`). */
+export function formatClickHouseStringArray(values: readonly string[]): string {
+  return `[${values.map(v => `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`).join(",")}]`;
+}
+
 /** Read ClickHouse connection settings from environment variables; returns undefined when CLICKHOUSE_URL is unset. */
 export function clickhouseConfigFromEnv(env: NodeJS.ProcessEnv = process.env): ClickHouseConfig | undefined {
   const rawUrl = env.CLICKHOUSE_URL?.trim();
@@ -77,6 +95,21 @@ export function clickhouseConfigFromEnv(env: NodeJS.ProcessEnv = process.env): C
     ...(env.CLICKHOUSE_PASSWORD !== undefined ? { password: env.CLICKHOUSE_PASSWORD } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   };
+}
+
+/** Return true when CLICKHOUSE_READS is explicitly enabled ("true" or "1") AND CLICKHOUSE_URL is configured. */
+export function clickhouseReadsEnabledFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!env.CLICKHOUSE_URL?.trim()) return false;
+  const raw = env.CLICKHOUSE_READS?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
+}
+
+/** Read PG_BOT_EVENTS_RETENTION_DAYS from env; returns undefined (disabled) unless set to an integer >= 7. */
+export function pgBotEventsRetentionDaysFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const raw = env.PG_BOT_EVENTS_RETENTION_DAYS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const days = Number(raw);
+  return Number.isSafeInteger(days) && days >= 7 ? days : undefined;
 }
 
 /**

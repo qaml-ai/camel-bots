@@ -25,6 +25,12 @@ import { ADDRESS_INVALID_MAX, DISCORD_INVALID_LIMIT, DISCORD_INVALID_WINDOW_MIN,
 import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 import { DEFAULT_LIMITS } from "../storage/index.ts";
+import {
+  readClickHouseOtherChannelActivity,
+  readClickHouseSilentBotCandidates,
+  withClickHouseFallback,
+} from "../analytics/index.ts";
+import { prunePgBotEvents } from "./event-prune.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -822,118 +828,206 @@ async function missingPermissions(db: Db): Promise<Finding[]> {
  * no finding: its other bots are quiet too, and its nights are in the lull. Nor does an own app that has left every
  * server its bot is added to (app_guilds): nothing reaches it there, and that is its owner's doing.
  */
-async function silentBots(db: Db): Promise<Finding[]> {
+export async function silentBots(db: Db): Promise<Finding[]> {
   const { perDay, quietHours, activeGapFactor, gapFactor } = THRESHOLDS.silentBot;
-  // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
-  // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
-  // Phase 1: find steady silent candidates using (bot, at) index probes to eliminate non-7-day bots before scanning
-  // the 7-day event window, and only run the server-activity lookup in Phase 2 when relevant bots exist.
-  const { rows: relevant } = await db.query<{ bot: string; name: string; last_at: Date; n: number; lull_s: number }>(`
-    with eligible as materialized (
-      select r.bot, d.name,
-        coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
-      from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
-        left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
-      where not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
-        -- Under its own app, the app still in one of its servers: one removed from them all (its owner kicked it, or
-        -- replaced it with another app) hears nothing there by their doing, and has its owner notice (app_not_in_server).
-        and (d.app is null or exists (
-          select 1 from discord_bindings g where g.bot = d.bot
-            and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))),
-    candidates as materialized (
-      select el.bot, el.name, el.no_msg, last_ev.at as last_at
-      from eligible el
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = el.bot and e.at > now() - interval '9 days'
-        order by e.at desc limit 1) last_ev
-      where not el.no_msg and last_ev.at < now() - make_interval(hours => $2)
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days')
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days')
-      union all
-      select el.bot, el.name, el.no_msg, last_ev.at as last_at
-      from eligible el
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = el.bot and e.at > now() - interval '9 days' and e.kind <> 'message'
-        order by e.at desc limit 1) last_ev
-      where el.no_msg and last_ev.at < now() - make_interval(hours => $2)
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days' and e.kind <> 'message')
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days' and e.kind <> 'message')),
-    week_raw as (
-      select c.bot, c.last_at, e.at from candidates c
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at) e
-      where not c.no_msg
-      union all
-      select c.bot, c.last_at, e.at from candidates c
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at and e.kind <> 'message') e
-      where c.no_msg),
-    week as (
-      select bot, floor(extract(epoch from last_at - at) / 86400)::int as day,
-        at - lag(at) over (partition by bot order by at) as gap
-      from week_raw),
-    days as (select bot, day, count(*)::int as n, coalesce(max(gap), interval '0') as lull from week group by 1, 2),
-    steady as (
-      select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
-      from days group by bot having count(*) filter (where n >= $1) = 7)
-    select c.bot, c.name, c.last_at, s.n, s.lull_s
-    from candidates c join steady s using (bot)
-    where extract(epoch from now() - c.last_at) >= greatest($2 * 3600, $3 * s.lull_s)`, [perDay, quietHours, activeGapFactor]);
-  if (!relevant.length) return [];
+  const formatFindings = (
+    relevant: Array<{ bot: string; name: string; last_at: Date; n: number; lull_s: number }>,
+    activityOf: Map<string, { owner_active: boolean; server_active: boolean }>,
+    now: number,
+  ): Finding[] => {
+    const findings: Finding[] = [];
+    for (const row of relevant) {
+      const act = activityOf.get(row.bot);
+      const serverActive = act?.server_active ?? false;
+      const ownerActive = act?.owner_active ?? false;
+      const quietMs = now - (row.last_at as Date).getTime();
+      const lullMs = Number(row.lull_s) * 1000;
+      const needMs = Math.max(quietHours * 3600_000, (serverActive ? activeGapFactor : gapFactor) * lullMs);
+      if (quietMs < needMs) continue;
+      const hours = (ms: number) => `${Math.round(ms / 360_000) / 10} h`;
+      findings.push({
+        key: `silent_bot:${row.bot}`, check: "silent_bot", severity: "warn",
+        summary: `@${row.name}: no events for ${hours(quietMs)} (${Math.round(row.n / 7)} a day the week before, longest daily lull about ${hours(lullMs)})${serverActive ? "; other bots in its servers had events meanwhile" : ""}`,
+        detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive, ownerActive },
+      });
+    }
+    return findings;
+  };
 
-  // Phase 2: only for the few steady silent bots, check owner activity and peer-bot activity in their servers.
-  const now = Date.now();
-  const minSince = new Date(Math.min(...relevant.map(r => Math.max(r.last_at.getTime(), now - 24 * 3600_000))));
-  const { rows: activity } = await db.query<{ bot: string; owner_active: boolean; server_active: boolean }>(`
-    with target as materialized (
-      select t.bot, t.last_at, greatest(t.last_at, now() - interval '24 hours') as since
-      from unnest($1::text[], $2::timestamptz[]) as t(bot, last_at)
-    ),
-    relevant_guilds as materialized (
-      select t.bot, t.since, g.guild
-      from target t join discord_bindings g on g.bot = t.bot
-    ),
-    relevant_channels as materialized (
-      select distinct ch.channel, ch.guild from bot_channels ch where ch.guild in (select guild from relevant_guilds)
-    ),
-    other_activity as materialized (
-      select o.bot, rc.guild, max(o.at) as max_at
-      from bot_events o join relevant_channels rc on rc.channel = o.channel
-      where o.at > $3::timestamptz
-        and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
-      group by o.bot, rc.guild
-    )
-    select t.bot,
-      exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = t.bot
-        and (u.last_seen_at > now() - interval '72 hours'
-          or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
-      exists (
-        select 1 from relevant_guilds rg join other_activity oa on oa.guild = rg.guild and oa.bot <> rg.bot and oa.max_at > rg.since
-        where rg.bot = t.bot) as server_active
-    from target t`, [relevant.map(r => r.bot), relevant.map(r => r.last_at), minSince]);
-  const activityOf = new Map(activity.map(row => [row.bot, row]));
+  return withClickHouseFallback(
+    db,
+    "silent_bots",
+    async ch => {
+      // Phase 1 (metadata in PG, 7-day activity scan in ClickHouse):
+      const { rows: eligible } = await db.query<{ bot: string; name: string; no_msg: boolean }>(`
+        select r.bot, d.name,
+          coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
+        from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
+          left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
+        where not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+          and (d.app is null or exists (
+            select 1 from discord_bindings g where g.bot = d.bot
+              and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))`);
+      if (!eligible.length) return [];
+      const namesByBot = new Map(eligible.map(e => [e.bot, e.name]));
+      const chCandidates = await readClickHouseSilentBotCandidates(ch, eligible, { perDay, quietHours, activeGapFactor });
+      if (!chCandidates.length) return [];
+      const relevant = chCandidates.map(c => ({ ...c, name: namesByBot.get(c.bot) ?? c.bot }));
 
-  const findings: Finding[] = [];
-  for (const row of relevant) {
-    const act = activityOf.get(row.bot);
-    const serverActive = act?.server_active ?? false;
-    const ownerActive = act?.owner_active ?? false;
-    const quietMs = now - (row.last_at as Date).getTime();
-    const lullMs = Number(row.lull_s) * 1000;
-    const needMs = Math.max(quietHours * 3600_000, (serverActive ? activeGapFactor : gapFactor) * lullMs);
-    if (quietMs < needMs) continue;
-    const hours = (ms: number) => `${Math.round(ms / 360_000) / 10} h`;
-    findings.push({
-      key: `silent_bot:${row.bot}`, check: "silent_bot", severity: "warn",
-      summary: `@${row.name}: no events for ${hours(quietMs)} (${Math.round(row.n / 7)} a day the week before, longest daily lull about ${hours(lullMs)})${serverActive ? "; other bots in its servers had events meanwhile" : ""}`,
-      detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive, ownerActive },
-    });
-  }
-  return findings;
+      // Phase 2: owner activity and guild/channel mapping from PG; peer-bot activity from ClickHouse.
+      const now = Date.now();
+      const sinceByBot = new Map(relevant.map(r => [r.bot, Math.max(r.last_at.getTime(), now - 24 * 3600_000)]));
+      const minSince = new Date(Math.min(...sinceByBot.values()));
+      const botIds = relevant.map(r => r.bot);
+      const [{ rows: ownerRows }, { rows: bindingRows }] = await Promise.all([
+        db.query<{ bot: string; owner_active: boolean }>(`
+          select t.bot,
+            exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = t.bot
+              and (u.last_seen_at > now() - interval '72 hours'
+                or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active
+          from unnest($1::text[]) as t(bot)`, [botIds]),
+        db.query<{ bot: string; guild: string }>(
+          "select bot, guild from discord_bindings where bot = any($1)",
+          [botIds],
+        ),
+      ]);
+      const guilds = [...new Set(bindingRows.map(r => r.guild))];
+      const { rows: channelRows } = guilds.length
+        ? await db.query<{ channel: string; guild: string }>(
+            "select distinct channel, guild from bot_channels where guild = any($1)",
+            [guilds],
+          )
+        : { rows: [] as Array<{ channel: string; guild: string }> };
+      const guildByChannel = new Map(channelRows.map(r => [r.channel, r.guild]));
+      const otherAct = channelRows.length
+        ? await readClickHouseOtherChannelActivity(ch, [...guildByChannel.keys()], minSince)
+        : [];
+
+      const guildOtherActivity = new Map<string, Array<{ bot: string; maxAtMs: number }>>();
+      for (const act of otherAct) {
+        const guild = guildByChannel.get(act.channel);
+        if (!guild) continue;
+        let list = guildOtherActivity.get(guild);
+        if (!list) { list = []; guildOtherActivity.set(guild, list); }
+        list.push({ bot: act.bot, maxAtMs: act.max_at.getTime() });
+      }
+      const guildsByBot = new Map<string, string[]>();
+      for (const row of bindingRows) {
+        let list = guildsByBot.get(row.bot);
+        if (!list) { list = []; guildsByBot.set(row.bot, list); }
+        list.push(row.guild);
+      }
+      const ownerActiveByBot = new Map(ownerRows.map(r => [r.bot, r.owner_active]));
+      const activityOf = new Map<string, { owner_active: boolean; server_active: boolean }>();
+      for (const row of relevant) {
+        const sinceMs = sinceByBot.get(row.bot)!;
+        const botGuilds = guildsByBot.get(row.bot) ?? [];
+        const serverActive = botGuilds.some(guild =>
+          (guildOtherActivity.get(guild) ?? []).some(oa => oa.bot !== row.bot && oa.maxAtMs > sinceMs),
+        );
+        activityOf.set(row.bot, {
+          owner_active: ownerActiveByBot.get(row.bot) ?? false,
+          server_active: serverActive,
+        });
+      }
+      return formatFindings(relevant, activityOf, now);
+    },
+    async () => {
+      // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
+      // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
+      // Phase 1: find steady silent candidates using (bot, at) index probes to eliminate non-7-day bots before scanning
+      // the 7-day event window, and only run the server-activity lookup in Phase 2 when relevant bots exist.
+      const { rows: relevant } = await db.query<{ bot: string; name: string; last_at: Date; n: number; lull_s: number }>(`
+        with eligible as materialized (
+          select r.bot, d.name,
+            coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
+          from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
+            left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
+          where not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+            -- Under its own app, the app still in one of its servers: one removed from them all (its owner kicked it, or
+            -- replaced it with another app) hears nothing there by their doing, and has its owner notice (app_not_in_server).
+            and (d.app is null or exists (
+              select 1 from discord_bindings g where g.bot = d.bot
+                and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))),
+        candidates as materialized (
+          select el.bot, el.name, el.no_msg, last_ev.at as last_at
+          from eligible el
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = el.bot and e.at > now() - interval '9 days'
+            order by e.at desc limit 1) last_ev
+          where not el.no_msg and last_ev.at < now() - make_interval(hours => $2)
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days')
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days')
+          union all
+          select el.bot, el.name, el.no_msg, last_ev.at as last_at
+          from eligible el
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = el.bot and e.at > now() - interval '9 days' and e.kind <> 'message'
+            order by e.at desc limit 1) last_ev
+          where el.no_msg and last_ev.at < now() - make_interval(hours => $2)
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days' and e.kind <> 'message')
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days' and e.kind <> 'message')),
+        week_raw as (
+          select c.bot, c.last_at, e.at from candidates c
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at) e
+          where not c.no_msg
+          union all
+          select c.bot, c.last_at, e.at from candidates c
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at and e.kind <> 'message') e
+          where c.no_msg),
+        week as (
+          select bot, floor(extract(epoch from last_at - at) / 86400)::int as day,
+            at - lag(at) over (partition by bot order by at) as gap
+          from week_raw),
+        days as (select bot, day, count(*)::int as n, coalesce(max(gap), interval '0') as lull from week group by 1, 2),
+        steady as (
+          select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
+          from days group by bot having count(*) filter (where n >= $1) = 7)
+        select c.bot, c.name, c.last_at, s.n, s.lull_s
+        from candidates c join steady s using (bot)
+        where extract(epoch from now() - c.last_at) >= greatest($2 * 3600, $3 * s.lull_s)`, [perDay, quietHours, activeGapFactor]);
+      if (!relevant.length) return [];
+
+      // Phase 2: only for the few steady silent bots, check owner activity and peer-bot activity in their servers.
+      const now = Date.now();
+      const minSince = new Date(Math.min(...relevant.map(r => Math.max(r.last_at.getTime(), now - 24 * 3600_000))));
+      const { rows: activity } = await db.query<{ bot: string; owner_active: boolean; server_active: boolean }>(`
+        with target as materialized (
+          select t.bot, t.last_at, greatest(t.last_at, now() - interval '24 hours') as since
+          from unnest($1::text[], $2::timestamptz[]) as t(bot, last_at)
+        ),
+        relevant_guilds as materialized (
+          select t.bot, t.since, g.guild
+          from target t join discord_bindings g on g.bot = t.bot
+        ),
+        relevant_channels as materialized (
+          select distinct ch.channel, ch.guild from bot_channels ch where ch.guild in (select guild from relevant_guilds)
+        ),
+        other_activity as materialized (
+          select o.bot, rc.guild, max(o.at) as max_at
+          from bot_events o join relevant_channels rc on rc.channel = o.channel
+          where o.at > $3::timestamptz
+            and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
+          group by o.bot, rc.guild
+        )
+        select t.bot,
+          exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = t.bot
+            and (u.last_seen_at > now() - interval '72 hours'
+              or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
+          exists (
+            select 1 from relevant_guilds rg join other_activity oa on oa.guild = rg.guild and oa.bot <> rg.bot and oa.max_at > rg.since
+            where rg.bot = t.bot) as server_active
+        from target t`, [relevant.map(r => r.bot), relevant.map(r => r.last_at), minSince]);
+      const activityOf = new Map(activity.map(row => [row.bot, row]));
+      return formatFindings(relevant, activityOf, now);
+    },
+  );
 }
 
 async function ownApps(db: Db): Promise<Finding[]> {
@@ -1937,6 +2031,10 @@ export class OpsWatcher {
       console.error(JSON.stringify({ type: "ops_digest_failed", error: (error as Error).message }));
       return false;
     });
+    // Bounded Postgres bot_events retention pruner (Phase 1B): opt-in via PG_BOT_EVENTS_RETENTION_DAYS >= 7
+    // with ClickHouse reachability & freshness guards; deletes at most 20,000 rows per 5-minute watcher tick.
+    await prunePgBotEvents(db, { signal: this.stopping.signal })
+      .catch(error => console.error(JSON.stringify({ type: "pg_bot_events_prune_failed", error: clip(error, 200) })));
     if (Date.now() - this.prunedAt > 3600_000) {
       this.prunedAt = Date.now();
       await pruneFetchHosts(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_prune_failed", error: (error as Error).message })));

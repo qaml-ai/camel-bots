@@ -1,6 +1,7 @@
 import { lockPublicBot, publicStorageProblem } from "../discord/public-consent.ts";
 import type pg from "pg";
 import { transaction } from "../db.ts";
+import { ApiError } from "../api/http.ts";
 import { isGeneratedPage } from "../api/pages.ts";
 import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
 
@@ -150,10 +151,10 @@ export class Versions {
         if (made) return made;
       } catch (error) {
         const conflict = error as { code?: string; constraint?: string };
-        if (conflict.code !== "23505" || conflict.constraint !== "bot_versions_pkey" || attempt === 4) throw error;
+        if (conflict.code !== "23505" || conflict.constraint !== "bot_versions_pkey") throw error;
       }
     }
-    throw new Error("The bot's version changed during all five publish attempts. Try publishing again.");
+    throw new ApiError(409, "version_conflict", "The bot's version changed during all five publish attempts. Try publishing again.");
   }
 
   /**
