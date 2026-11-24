@@ -55,6 +55,14 @@ export async function syncOwnGuildCommands(rest: DiscordRest, app: string, guild
 
 interface Job { app_id: string; guild_id: string; revision: number; claim: string; attempts: number }
 
+let lastClaim = 0;
+/** Monotonic positive 53-bit integer claim id: avoids Postgres nextval() which permanently pins RDS Proxy connections. */
+function nextClaim(): number {
+  const now = Date.now() * 1000;
+  lastClaim = now > lastClaim ? now : lastClaim + 1;
+  return lastClaim;
+}
+
 export class ServerCommandWorker {
   private readonly db: Db;
   private readonly sync: (app: string | null, guild: string) => Promise<unknown>;
@@ -73,11 +81,13 @@ export class ServerCommandWorker {
   }
   private async run(): Promise<number> {
     // One short statement claims the batch. No transaction is held while waiting on Discord.
+    // JS-generated monotonic bigint avoids nextval(), which pins RDS Proxy sessions.
+    const claim = nextClaim();
     const { rows } = await this.db.query<Job>(`update server_command_syncs q
-      set due_at = now() + interval '2 minutes', attempts = q.attempts + 1, claim = nextval('server_command_sync_claim')
+      set due_at = now() + interval '2 minutes', attempts = q.attempts + 1, claim = greatest(coalesce(q.claim, 0) + 1, $1::bigint)
       from (select app_id, guild_id from server_command_syncs where due_at <= now()
         order by due_at limit 3 for update skip locked) due
-      where q.app_id = due.app_id and q.guild_id = due.guild_id returning q.*`);
+      where q.app_id = due.app_id and q.guild_id = due.guild_id returning q.*`, [claim]);
     await Promise.all(rows.map(job => this.apply(job)));
     return rows.length;
   }

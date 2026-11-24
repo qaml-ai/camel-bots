@@ -6,7 +6,7 @@ import { Mixer } from "./media/mixer.ts";
 import { BargeInGuard } from "./media/echo-guard.ts";
 import { Jukebox, type AudioSource } from "./media/jukebox.ts";
 import { assemble, Recorder, type RecordingTracks } from "./media/recorder.ts";
-import { safeError } from "./media/diagnostic.ts";
+import { safeError, sanitizeDiagnostic } from "./media/diagnostic.ts";
 import type { Playback, VoiceCredentials, VoiceTransport } from "./media/contracts.ts";
 import type { Cut } from "./media/audio.ts";
 import { OpenAIPeer } from "./openai-peer.ts";
@@ -106,10 +106,21 @@ function playFrame(frame: Uint8Array) {
   // The canary's latency: from the last speaker's last packet to the first frame of the model's answer that plays.
   if (firstAudioPending && lastSpeechEnd !== undefined) {
     firstAudioPending = false;
-    const ms = Date.now() - lastSpeechEnd;
+    const firstAudioAt = Date.now();
+    const ms = firstAudioAt - lastSpeechEnd;
     if (ms >= 0 && ms <= 60_000) {
       firstAudioMs.push(ms);
       log("voice_v2_first_audio_ms", { call: settings.session, provider: settings.provider, ms, ...(currentResponse ? { response: currentResponse } : {}) });
+      port.postMessage({
+        type: "turn",
+        turn: {
+          id: currentResponse ? `${settings.session ?? "v2"}:${currentResponse}` : `${settings.session ?? "v2"}:${firstAudioAt}:${firstAudioMs.length}`,
+          speechEndAt: lastSpeechEnd,
+          askedAt: responseCreatedAt ?? firstAudioAt,
+          firstAudioAt,
+          ms,
+        },
+      });
     }
   }
   if (!response) {
@@ -206,12 +217,23 @@ let lastSpeakers = "";
 let lastSpeechEnd: number | undefined;
 let firstAudioPending = false;
 let currentResponse: string | undefined;
+let responseCreatedAt: number | undefined;
 const firstAudioMs: number[] = [];
 let noteTimer: ReturnType<typeof setInterval> | undefined;
 
 function onEvent(event: PeerEvent) {
   const { type, item_id: item, transcript } = event;
-  if (type === "error") log("voice_openai_event_error", {});
+  if (type === "error") {
+    const err = event.error;
+    log("voice_openai_event_error", {
+      call: settings.session,
+      provider: settings.provider,
+      ...(err?.code ? { code: err.code } : {}),
+      ...(err?.type ? { errorType: err.type } : {}),
+      ...(err?.param ? { param: err.param } : {}),
+      ...(typeof err?.message === "string" ? { message: sanitizeDiagnostic(err.message, 300) } : {}),
+    });
+  }
   if (type === "tool_text_written") log("voice_elevenlabs_tool_text_written");
   if (type === "audio.complete") response?.frames.end();
   if (type === "interruption") {
@@ -221,13 +243,24 @@ function onEvent(event: PeerEvent) {
   if (type === "response.created") {
     responseActive = true;
     currentResponse = event.response?.id;
+    responseCreatedAt = Date.now();
     response?.frames.end();
     discardResponse = !settings.speak;
     speaking = "";
   }
   if (type === "response.done") {
     responseActive = false;
-    if (event.response?.status === "failed") log("voice_response_failed", { response: event.response.id });
+    if (event.response?.status === "failed") {
+      const details = event.response.status_details;
+      log("voice_response_failed", {
+        call: settings.session,
+        response: event.response.id,
+        ...(details?.type ? { detailType: details.type } : {}),
+        ...(details?.reason ? { reason: details.reason } : {}),
+        ...(details?.error?.code ? { code: details.error.code } : {}),
+        ...(details?.error?.message ? { message: sanitizeDiagnostic(details.error.message, 300) } : {}),
+      });
+    }
   }
   if (type.startsWith("output_audio_buffer.")) {
     log(type, { response: event.response_id });
@@ -349,7 +382,7 @@ async function execute(command: Command) {
       return openai.offer();
     case "answer": return openai!.answer(command.sdp);
     case "connect_signed_url": {
-      const elevenlabs = new ElevenLabsPeer(command, playFrame, onEvent, lost);
+      const elevenlabs = new ElevenLabsPeer(command, playFrame, onEvent, lost, (type, fields) => log(type, { call: settings.session, ...fields }));
       peer = elevenlabs;
       return elevenlabs.connect();
     }
@@ -418,6 +451,13 @@ port.on("message", (message: { id: number; command: Command } | { source: number
   }
   void execute(message.command).then(
     result => port.postMessage({ type: "result", id: message.id, result }),
-    error => port.postMessage({ type: "result", id: message.id, error: safeError(error), ...(message.command.op === "audio" || message.command.op === "play" ? { detail: (error as Error).message } : {}) }),
+    error => {
+      const sanitized = sanitizeDiagnostic(error);
+      log("voice_worker_command_failed", { op: message.command.op, call: settings.session, provider: settings.provider, error: sanitized });
+      const detail = message.command.op === "audio" || message.command.op === "play"
+        ? (error as Error).message
+        : `Voice worker (${message.command.op}): ${sanitized}`;
+      port.postMessage({ type: "result", id: message.id, error: safeError(error), detail });
+    },
   );
 });

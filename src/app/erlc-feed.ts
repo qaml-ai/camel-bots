@@ -137,13 +137,32 @@ export class ErlcFeed {
     const { rows: feeds } = await db.query<Feed>("select bot, secret, events from erlc_feeds where server = $1 order by bot", [server]);
     try {
       let snapshot = null;
+      let triedKey = false;
       let lastError: unknown = new Error("no bot hearing this server has its key");
       // A key one of its bots holds: the first that works.
       for (const feed of feeds) {
-        const key = await this.#key(feed.bot, feed.secret);
+        let key = await this.#key(feed.bot, feed.secret);
+        if (!key || serverIdOf(key) !== server) {
+          key = await this.#key(feed.bot, feed.secret, true).catch(() => undefined);
+        }
         if (!key || serverIdOf(key) !== server) continue;
+        triedKey = true;
         try { snapshot = await this.#options.erlc.snapshot(key, feed.secret); break; }
         catch (error) { lastError = error; this.#keys.delete(feed.bot); }
+      }
+      if (!snapshot && !triedKey) {
+        // Every bot pointing at this server has removed or rotated its secret: detach them so polling stops looping forever.
+        for (const feed of feeds) {
+          const freshKey = await this.#key(feed.bot, feed.secret, true).catch(() => undefined);
+          const nextServer = freshKey ? serverIdOf(freshKey) : null;
+          await db.query("update erlc_feeds set server = $2, updated_at = now() where bot = $1 and server = $3", [feed.bot, nextServer, server]);
+          if (nextServer && nextServer !== server) {
+            await db.query("insert into erlc_servers (server) values ($1) on conflict do nothing", [nextServer]);
+          }
+        }
+        await db.query("delete from erlc_servers where server = $1 and not exists (select 1 from erlc_feeds where server = $1)", [server]);
+        console.log(JSON.stringify({ type: "erlc_feed_detached", server, feeds: feeds.length, reason: "no bot hearing this server has its key" }));
+        return;
       }
       if (!snapshot) throw lastError;
       const found = newEntries(snapshot.logs, cursor);

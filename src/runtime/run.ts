@@ -424,6 +424,7 @@ const decisionItem = (value: unknown, at: string): DecisionItem => {
   const given = record(value, at || "ctx.decide's request");
   const { state, questions } = given;
   if (typeof state !== "string" && (!state || typeof state !== "object")) throw new TypeError(`${at}state must be text, or a JSON object or array`);
+  if (typeof state === "string" && !state.trim()) throw new TypeError(`${at}state must be a non-empty string (ctx.decide: input must be a non-empty string)`);
   const asked = record(questions, `${at}questions`);
   if (!Object.keys(asked).length) throw new TypeError(`${at}questions needs a question: { id: { type: "noul" | "choice" | "score", instructions } }`);
   for (const [id, entry] of Object.entries(asked)) {

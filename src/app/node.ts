@@ -364,6 +364,8 @@ export interface NodeConfig {
   /** How often shared bots' open briefs are looked at, for those no node follows (30 s; src/api/bot-managers.ts). */
   managerSweepMs?: number;
   schedulerTickMs?: number;
+  /** Whether to apply deterministic cron stagger via event_inbox.due_at (default true; disable in fast tests). */
+  schedulerJitter?: boolean;
   /** How often due servers' bot profiles are applied (5 s). */
   serverProfilesTickMs?: number;
   /** How often the inbox looks for events to retry (1 s). */
@@ -1466,7 +1468,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       : event.guild
         ? `schedule:${event.bot}:${event.guild}:${event.name}:${event.scheduledAt}`
         : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`;
-    return event.jitterMs ? inbox.enqueue(key, [event], event.jitterMs) : inbox.submit(key, [event]);
+    return config.schedulerJitter !== false && event.jitterMs ? inbox.enqueue(key, [event], event.jitterMs) : inbox.submit(key, [event]);
   }, config.schedulerTickMs);
   scheduler.start();
   feeds.start();

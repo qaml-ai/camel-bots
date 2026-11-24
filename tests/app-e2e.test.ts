@@ -70,6 +70,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
       schedulerTickMs: 50,
+      schedulerJitter: false,
     });
     nodes.push(node);
     return node;
@@ -272,6 +273,7 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
     web: { publicUrl: "https://bots.example.com", clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters" },
     apps: { vault },
     schedulerTickMs: 50,
+    schedulerJitter: false,
   });
   nodes.push(node);
 

@@ -276,10 +276,13 @@ export class Schedules {
         // dispatched. A repeating schedule skips this time; an alarm waits, unclaimed and without using an attempt, and
         // fires (late) once the app is ready again. Looked at again each APP_WAIT_MS.
         const appDown = row.app_status !== null && row.app_status !== "ready";
-        // A paused bot's alarm waits the same way, unclaimed, for it to be resumed: dispatched, it is turned away unrun,
-        // and its 10 attempts were gone 5 minutes after it came due (14 dropped so, on 4 bots, Oct 24-28).
+        // A paused bot's alarm waits unclaimed for it to be resumed; its repeating schedules advance cleanly without
+        // enqueueing into event_inbox (which would otherwise drop them as `event_dropped`).
         if (row.source === "alarm" && row.paused === true && !row.taken_at) {
           await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, new Date(now.getTime() + APP_WAIT_MS), row.guild]);
+        } else if (row.source !== "alarm" && row.paused === true) {
+          const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
+          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, next(schedule, now), row.guild]);
         } else if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
           const later = row.source === "alarm" ? new Date(now.getTime() + APP_WAIT_MS) : next(row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) }, now);
           await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, later, row.guild]);

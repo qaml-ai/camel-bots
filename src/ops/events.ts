@@ -180,6 +180,13 @@ export function scrub(value: unknown, chars = ERROR_CHARS): string {
   return clip(redactSecrets(String(value instanceof Error ? value.message : value).slice(0, chars + 512).replace(/\s+/g, " ")), chars);
 }
 
+/** Safe JSON for Postgres jsonb: strips NUL escapes (\u0000) and replaces lone surrogates with U+FFFD. */
+function safeOpsJsonb(detail: Record<string, unknown>): string {
+  return JSON.stringify(detail)
+    .replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1")
+    .replace(/(?<!\\)((?:\\\\)*)\\ud[89a-f][0-9a-f]{2}/gi, "$1\\ufffd");
+}
+
 /** Record one event; returns once written (or dropped), and never throws. */
 export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, detail: Record<string, unknown> | null = null, node: string | null = null): Promise<void> {
   const now = Math.floor(Date.now() / 60_000);
@@ -193,7 +200,9 @@ export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, det
   if (!UNLIMITED.has(kind) && ++count > PER_MINUTE) return Promise.resolve();
   const failed = (error: unknown) => console.error(JSON.stringify({ type: "ops_event_failed", kind, error: (error as Error).message }));
   try {
-    return db.query("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4)", [kind, subject, detail && JSON.stringify(detail), node])
+    const cleanSubject = subject === null ? null : subject.replaceAll("\0", "");
+    const cleanDetail = detail && safeOpsJsonb(detail);
+    return db.query("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4)", [kind, cleanSubject, cleanDetail, node])
       .then(() => undefined, failed);
   } catch (error) {
     failed(error);

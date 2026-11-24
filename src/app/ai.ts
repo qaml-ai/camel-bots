@@ -639,6 +639,13 @@ export class CamelRunAi implements Ai {
   }
 
   private async decision(payer: AiPayer, request: DecisionRequest, options: AiCallOptions, failed: (kind: string) => void): Promise<DecisionResult> {
+    // Reject empty/whitespace-only string state locally before calling CamelRun (avoids wasted HTTP 400 round-trips and noisy decide_failed logs).
+    const items = "items" in request ? request.items : [request];
+    for (const item of items) {
+      if (typeof item.state === "string" && !item.state.trim()) {
+        throw new HostError("ctx.decide: input must be a non-empty string");
+      }
+    }
     const remaining = () => options.deadline === undefined ? Infinity : options.deadline - Date.now();
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
