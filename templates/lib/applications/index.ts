@@ -9,13 +9,13 @@ import { builderClick, canBuild, positionsCommand } from "./builder.ts";
 import { COPY } from "./copy.ts";
 import { ROLES_BACK } from "./problems.ts";
 import { ANSWERS_LEFT } from "./problem-words.ts";
-import { dropJob, recheckLeft } from "./cleanup.ts";
+import { cardJob, dropJob, recheckLeft } from "./cleanup.ts";
 import { decide, giveRoleAgain, interview, reopen } from "./decide.ts";
 import { cancelClick, cancelYes, draftTimer, dropTimer, kept, withdrawClick, withdrawYes } from "./end.ts";
 import { dashboardUi } from "./dashboard.ts";
 import { pingsClick, remindTimer } from "./pings.ts";
 import { recordsClick, recordsCommand, statusCommand } from "./records.ts";
-import { cardJob, postCardTimer, postMissingCards, sendClick } from "./send.ts";
+import { postCardTimer, postMissingCards, sendClick, sentTimer } from "./send.ts";
 import { SETTINGS, type AppsCore } from "./settings.ts";
 import { postPanel, recheckReviewChannel, settingsChanged, setupPick, syncTimer } from "./setup.ts";
 import { KIND_NAMES } from "./positions.ts";
@@ -143,9 +143,11 @@ export default defineModule({
   },
 
   async timer(timer, ctx, core) {
+    if (timer.kind === "catch-up") return sweep({ at: Date.now(), daily: timer.data === true }, ctx, core);
     if (timer.kind === "notes") return notesTimer(timer, ctx, core);
     if (timer.kind === "draft") return draftTimer(timer, ctx, core);
     if (timer.kind === "step") return stepTimer(timer, ctx, core);
+    if (timer.kind === "sent") return sentTimer(timer, ctx, core);
     if (timer.kind === "post-card") return postCardTimer(timer, ctx, core);
     if (timer.kind === "remind") return remindTimer(timer, ctx, core);
     if (timer.kind === "drop") return dropTimer(timer, core);

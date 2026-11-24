@@ -144,7 +144,11 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   it, asks for staff or thanks the bot. If a staff answer can't be posted, the page reports that it couldn't reach
   the asker. While a public question is queued, being written or waiting for Discord to show its answer, the
   member can correct it twice. The bot keeps the new words, checks the notes again and uses the same placeholder.
-  Each correction counts towards the usual limits. Once the question has gone to staff, has a card, claim,
+  The timer checks the current help channels, mention settings and quiet-channel rules. A correction that fails
+  those gates or its last retry gets the changed-message notice. For an addressed thread, the timer uses the
+  parent saved with the original message. Older rows without a parent use the channel and mention settings. A verdict that keeps no question clears the words
+  and replaces the placeholder with its reply, or deletes it if it has nothing to say. A missing placeholder is
+  replaced in the same channel. Each correction counts towards the usual limits. Once the question has gone to staff, has a card, claim,
   Check on them mark or staff answer, or has used both corrections, an edit during a turn changes the placeholder
   to “You changed your message, so ask again and I'll look.” A busy edit is retried. Deleting the message also
   removes that line. A message edited down to no words follows the deletion rule.
@@ -162,7 +166,8 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   help request and “I couldn't answer” card is redrawn on an edit or deletion that erases the words. It shows
   the notice and drops the answer. A closed card keeps its done look. Discord being busy delays a redraw by
   30 seconds, including when the row has already gone. Older cards use the configured help requests channel
-  because their rows only recorded the message id. New cards keep the channel where they were posted.
+  because their rows only recorded the message id. If Discord refuses the redraw, staff can delete the old card.
+  New cards keep their channel and their own history when another card takes over.
 - Answer and Teach on the page start with an empty note title. Staff type a title when saving a note.
   Both Discord Teach forms require a title. A help request card's Answer with Save ticked and
   an empty title sends the answer and tells staff that the note was skipped.
@@ -173,8 +178,11 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   posted before that form opens the old one, whose empty title is refused the same way. Private asks have their
   own conversation keys. For “Earlier, they asked”, the check and the answer read the member's stored wording
   from the last 30 minutes in the same channel or thread. A public ask uses a public question and a private ask
-  uses a private one. A reply uses the question it points to at any age if it was public, belongs to the same
-  person in the same channel or thread, and still has its words. Otherwise the reply gets no earlier wording. A reply rating an older answer
+  uses a private one. A reply to an answer, the bot’s “Sorry…” or a staff answer the bot posted uses the linked
+  question at any age if it was public, belongs to the same person in that channel or thread, and still has its
+  words. If that question fails those checks, the reply gets no earlier wording. Replies to a member or an
+  unrelated message use the ordinary 30-minute window. Older follow-up posts whose ids were never saved use
+  that window too. A reply rating an older answer
   still rates that answer. A queued turn rechecks its source before sending. The bot checks again at completion,
   on timeout, on a delayed after-check and before delivering a delayed answer. If the source was erased or corrected, the
   intact follow-up keeps its placeholder and gets one fresh turn with its own words. A turn from before source

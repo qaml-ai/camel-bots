@@ -1,12 +1,12 @@
 // What applications shows: the thread's intro, questions and check card, the review card staff decide on, and the
 // Full answers pages. Every change re-renders a whole message from the stored rows. What people wrote is shown with
 // `safe` (markdown escaped, mentions broken), so an answer can't ping or format anyone.
-import type { Button, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "camel-bots";
+import type { Button, Ctx, LayoutComponent, LayoutContainer, LayoutMessage, Row } from "camel-bots";
 import { COLORS, escapeMarkdown, fitText, joinList, pager, roleMention, userMention } from "../core/index.ts";
 import { COPY, inWords } from "./copy.ts";
 import type { Question } from "./positions.ts";
 import type { AppsSettings } from "./settings.ts";
-import type { Answer, App, Note, Vote } from "./store.ts";
+import { listAnswers, listNotes, listVotes, type Answer, type App, type Note, type Vote } from "./store.ts";
 
 export type Part = Exclude<LayoutComponent, LayoutContainer>;
 export const text = (content: string): Part => ({ type: "text", content });
@@ -204,6 +204,13 @@ function cardRows(app: App): Part[] {
     rows.push({ type: "section", text: `-# ${app.pinged.length ? COPY.pinged(mentionsOf(app.pinged)) : COPY.nobodyPinged}`, accessory: button("applications:pings", COPY.pingMe) });
   }
   return rows;
+}
+
+/** The review card as the stored rows say now. */
+export async function renderCard(ctx: Ctx, app: App) {
+  const guild = app.guild_id;
+  if (app.answers_deleted_at !== null || app.status === "withdrawn") return reviewCard({ app, answers: new Map(), votes: [], notes: [] });
+  return reviewCard({ app, answers: await listAnswers(ctx, guild, app.number), votes: await listVotes(ctx, guild, app.number), notes: await listNotes(ctx, guild, app.number) });
 }
 
 /** The card reviewers decide on: facts, AI notes, answers, votes, notes, the decision, and its buttons. */

@@ -133,7 +133,9 @@ export default defineModule({
     const question = row?.channel_id === event.channel;
     if (row && question) {
       const text = asked(content, true);
-      if (!(await reaskEdited(event, ctx, core, row, text))) await eraseQuestion(ctx, core, event.guild, row, !text);
+      // Keep a quiet question's mentions for the same skip check a new help-channel message gets.
+      const wording = row.quiet && text ? content.trim() : text;
+      if (!(await reaskEdited(event, ctx, core, row, wording))) await eraseQuestion(ctx, core, event.guild, row, !text);
     }
     await syncEdited(event, ctx, core, question);
   },

@@ -7,7 +7,7 @@ import { errorText, fitText, isDayBudget, type Timer } from "../core/index.ts";
 import { AI_SUMMARY, FLAG_AT, VERY_SHORT } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { isOpen, refuse, reviewerApp, reviewerCheck, type Actor, type Result } from "./reviewers.ts";
-import { refreshCard } from "./send.ts";
+import { refreshCard } from "./cleanup.ts";
 import type { AppsCore } from "./settings.ts";
 import { copiesOf, getApp, listAnswers, listPositions, saveApp, type Answer, type App, type Notes } from "./store.ts";
 import { tell } from "./thread.ts";

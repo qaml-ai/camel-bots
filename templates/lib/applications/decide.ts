@@ -8,7 +8,7 @@ import { LOCK_ACCEPTED, LOCK_DENIED } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { refreshRolesBack } from "./problems.ts";
 import { refuse, reviewerCheck, type Actor, type Result } from "./reviewers.ts";
-import { refreshCard } from "./send.ts";
+import { refreshCard } from "./cleanup.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { saveApp, type App, type Outcome, type Position } from "./store.ts";
 import { say, tell } from "./thread.ts";

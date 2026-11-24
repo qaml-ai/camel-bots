@@ -7,11 +7,50 @@ import type { Ctx } from "camel-bots";
 import type { Sweep } from "../core/index.ts";
 import { DAY, ENDED_DAYS, RECORD_DAYS } from "./config.ts";
 import { refreshPanels } from "./panel.ts";
-import { queueCard } from "./send.ts";
+import { queueCard, queueCopies } from "./cleanup.ts";
 import type { AppsCore } from "./settings.ts";
 import { deleteWritten, getApp, saveApp } from "./store.ts";
 
+const catchUpKey = "applications:cleanup-v32:";
+const COPY_BATCH = 200;
+type OldCopies = { number: number; thread_id: string; review_channel: string; review_message_id: string; cut_down: number };
+
+/** Queue the copies older versions could have left. Save the cursor with the jobs before retention can age out the row. */
+async function catchUp(run: Sweep, ctx: Ctx, core: AppsCore): Promise<boolean> {
+  // A first kv call makes the table in a database that hasn't used it yet.
+  await ctx.kv.get(catchUpKey);
+  const guilds = await ctx.sql.query<{ guild_id: string; cursor: string | null }>(
+    `select g.guild_id, kv.value as cursor from (select distinct guild_id from applications_apps) g
+     left join kv on kv.key = ? || g.guild_id where kv.value is not 'true' order by g.guild_id limit 51`, catchUpKey);
+  for (const [index, { guild_id: guild, cursor }] of guilds.entries()) {
+    let after = Number(cursor);
+    for (;;) {
+      if (index === 50 || core.callsLeft() < 50 || core.timeLeft() < 3_000) {
+        await core.timers.set({ guild, kind: "catch-up", key: "v32", when: 1_000, data: run.daily, sooner: true });
+        return false;
+      }
+      const rows = await ctx.sql.query<OldCopies>(
+        `select number, thread_id, review_channel, review_message_id, (answers_deleted_at is not null or status = 'withdrawn') as cut_down from applications_apps
+         where guild_id = ? and number > ? and
+           ((cut_down and review_message_id != '') or
+            (thread_id != '' and (answers_deleted_at is not null or status in ('withdrawn', 'cancelled', 'expired'))))
+         order by number limit ?`, guild, after, COPY_BATCH);
+      await queueCopies(ctx, core, guild, "card", rows.filter(r => r.cut_down && r.review_message_id)
+        .map(r => ({ number: r.number, channel: r.review_channel, message: r.review_message_id })));
+      await queueCopies(ctx, core, guild, "drop-thread", rows.filter(r => r.thread_id).map(r => ({ number: r.number, thread: r.thread_id })));
+      if (rows.length < COPY_BATCH) {
+        await ctx.kv.set(catchUpKey + guild, true);
+        break;
+      }
+      after = rows[rows.length - 1]!.number;
+      await ctx.kv.set(catchUpKey + guild, after);
+    }
+  }
+  return true;
+}
+
 export async function sweep(run: Sweep, ctx: Ctx, core: AppsCore): Promise<void> {
+  if (!await catchUp(run, ctx, core)) return;
   const now = run.at;
   const year = now - RECORD_DAYS * DAY;
   // The rows a year old whose answers were never deleted (Keep answers for was the maximum): their answers, votes and

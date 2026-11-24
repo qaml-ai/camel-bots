@@ -227,3 +227,18 @@ for (const door of ["command", "page"] as const) test(`Ruling 70: post-panel wit
     assert.deepEqual(moved.calls.filter(call => call.method === "setPermissions").map(call => call.args[0]), [fresh, fresh]);
   } finally { rig.close(); }
 });
+
+for (const storage of STORAGES) test(`G6. A review channel sync at the per-event cap waits and finishes on its timer (${storage})`, options, async t => {
+  const { rig, pick } = await start(t, storage);
+  try {
+    rig.refusals.set("setPermissions", "a handler can make at most 200 Discord actions per event");
+    ok(await pick([MEMBER]));
+    assert.deepEqual([settings(rig).reviewerRoles, syncTimers(rig)], [[MEMBER], 1]);
+    const waiting = await fire(rig, "sync");
+    ok(waiting);
+    assert.equal(syncTimers(rig), 1);
+    rig.refusals.clear();
+    const done = await fire(rig, "sync");
+    assert.deepEqual([perms(done), record(rig), syncTimers(rig)], [[[MEMBER, "in"], [IDS.roleA, "out"]], [MEMBER], 0]);
+  } finally { rig.close(); }
+});

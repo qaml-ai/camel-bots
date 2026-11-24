@@ -3,84 +3,38 @@
 // asked; a reminder is set, `applications:sent` goes on the bus, and the AI notes are read onto the card. A card the
 // review channel refused waits for a channel that takes it (setup, /settings, records' Post them again).
 import type { Ctx, InteractionEvent } from "camel-bots";
-import { errorText, fitMessage, type Job, type Timer } from "../core/index.ts";
-import { cleaned, dropItem, gone } from "./cleanup.ts";
+import type { PostResult, Timer } from "../core/index.ts";
 import { COPY } from "./copy.ts";
+import { postWasRefused } from "./discord.ts";
 import { freeFlags, readNotes } from "./ai.ts";
 import { pingTargets } from "./pings.ts";
 import { isOpen } from "./reviewers.ts";
 import { rereadEdits } from "./reread.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
-import { appsOf, getApp, listAnswers, listNotes, listPositions, listVotes, saveApp, cardless, type App, type Position } from "./store.ts";
-import { applicantApp, discordWait, say, tell } from "./thread.ts";
-import { button, checkCard, reviewCard, row } from "./views.ts";
-
-/** The review card as the stored rows say now. */
-export async function renderCard(ctx: Ctx, app: App) {
-  const guild = app.guild_id;
-  if (app.answers_deleted_at !== null || app.status === "withdrawn") return reviewCard({ app, answers: new Map(), votes: [], notes: [] });
-  return reviewCard({ app, answers: await listAnswers(ctx, guild, app.number), votes: await listVotes(ctx, guild, app.number), notes: await listNotes(ctx, guild, app.number) });
-}
-
-const queuedCard = (guild: string, number: number) => `applications:card:${guild}:${number}`;
-const address = (app: App) => ({ number: app.number, channel: app.review_channel, message: app.review_message_id });
-
-/** A queued edit reads the current state, so one job covers all changes made while it waits. */
-export async function queueCard(ctx: Ctx, core: AppsCore, app: App): Promise<void> {
-  const key = queuedCard(app.guild_id, app.number);
-  if (await ctx.kv.get(key)) return;
-  await core.queue.add(app.guild_id, "card", [address(app)], "send");
-  await ctx.kv.set(key, true);
-}
-
-/** Inline, a busy edit leaves the event's writes standing. In a job, the queue handles the wait. */
-export async function refreshCard(ctx: Ctx, core: AppsCore, app: App, job?: Job): Promise<void> {
-  if (!app.review_message_id) return;
-  const cutDown = app.answers_deleted_at !== null || app.status === "withdrawn";
-  try {
-    const card = fitMessage(await renderCard(ctx, app)) ?? COPY.gone;
-    await ctx.discord.edit(app.review_message_id, card, app.review_channel);
-  } catch (error) {
-    const wait = discordWait(error);
-    if (wait) {
-      if (job) throw wait;
-      return queueCard(ctx, core, app);
-    }
-    if (gone(error)) {
-      if (cutDown) {
-        await cleaned(ctx, core, app.guild_id, address(app));
-        await saveApp(ctx, app, { review_message_id: "", review_channel: "" });
-      }
-      return;
-    }
-    if (cutDown) {
-      if (job) return dropItem(job, ctx, core, address(app));
-      await core.queue.add(app.guild_id, "drop-card", [address(app)], "delete");
-    } else {
-      core.log(`application ${app.number}: card not updated: ${errorText(error)}`);
-    }
-    return;
-  }
-  if (cutDown) await cleaned(ctx, core, app.guild_id, address(app));
-}
-
-export async function cardJob(job: Job, ctx: Ctx, core: AppsCore): Promise<void> {
-  const data = job.data as { number: number; channel?: string; message?: string };
-  const app = await getApp(ctx, job.guild, data.number);
-  if (app) await refreshCard(ctx, core, app, job);
-  // A retained record can age out while the edit is waiting. Its Discord copy still needs to go.
-  else if (data.channel && data.message) await dropItem(job, ctx, core, { number: data.number, channel: data.channel, message: data.message });
-  await ctx.kv.delete(queuedCard(job.guild, data.number));
-}
+import { appsOf, getApp, listPositions, saveApp, cardless, type App, type Position } from "./store.ts";
+import { applicantApp, say, tell } from "./thread.ts";
+import { button, checkCard, renderCard, row } from "./views.ts";
 
 /** Post in the position's review channel, else the server's. A busy bulk post resumes from this application. */
-async function tryPostCard(ctx: Ctx, core: AppsCore, app: App, position: Position | undefined, settings: AppsSettings, batch = false) {
+async function tryPostCard(ctx: Ctx, core: AppsCore, app: App, position: Position | undefined, settings: AppsSettings, batch = false): Promise<PostResult> {
   const channel = position?.reviewChannel ?? settings.reviewChannel;
   const posted = await core.post({ guild: app.guild_id, channel, purpose: "review" }, await renderCard(ctx, app));
-  if (posted.ok) await saveApp(ctx, app, { review_channel: channel!, review_message_id: posted.id });
-  else if (posted.problem === "busy") {
-    // A bulk repost resumes at this number, including all the cards after it.
+  if (posted.ok) {
+    await saveApp(ctx, app, { review_channel: channel!, review_message_id: posted.id });
+    return posted;
+  }
+  if (posted.problem !== "busy" && posted.problem !== "other") return posted;
+  if (postWasRefused(posted.text)) {
+    // core.post reports a full host request queue as "other" and leaves a channel problem.
+    if (posted.problem === "other") await core.problem(app.guild_id, "review", null);
+    if (app.review_channel) await saveApp(ctx, app, { review_channel: "" });
     await core.timers.set({ guild: app.guild_id, kind: "post-card", key: batch ? `from-${app.number}` : String(app.number), when: 30_000, sooner: true });
+    return { ...posted, problem: "busy" };
+  }
+  if (posted.problem === "busy") {
+    // Delivery is uncertain. Older single and bulk retries skip a channel with no confirmed message id.
+    await saveApp(ctx, app, { review_channel: channel! });
+    await core.timers.cancel({ guild: app.guild_id, kind: "post-card", key: String(app.number) });
   }
   return posted;
 }
@@ -100,6 +54,7 @@ export async function postMissingCards(ctx: Ctx, core: AppsCore, guild: string, 
       if (from) await core.timers.set({ guild, kind: "post-card", key: `from-${app.number}`, when: 1_000, sooner: true });
       return posted;
     }
+    if (from && app.review_channel) continue;
     const result = await tryPostCard(ctx, core, app, positions.find(position => position.id === app.position_id), settings, true);
     if (result.ok) posted++;
     else if (result.problem === "busy" || !from) return posted;
@@ -114,9 +69,21 @@ export async function postCardTimer(timer: Timer, ctx: Ctx, core: AppsCore): Pro
     return;
   }
   const app = await getApp(ctx, timer.guild, Number(timer.key));
-  if (!app || !isOpen(app) || app.review_message_id) return;
+  if (!app || !isOpen(app) || app.review_message_id || app.review_channel) return;
   const position = (await listPositions(ctx, timer.guild)).find(p => p.id === app.position_id);
   await postCard(ctx, core, app, position, await core.settings(timer.guild));
+}
+
+async function postSent(ctx: Ctx, core: AppsCore, app: App): Promise<void> {
+  const message = { content: COPY.sent, components: [row(button(`applications:withdraw:${app.number}`, COPY.withdraw))] };
+  const id = await say(ctx, core, app, message, () =>
+    core.timers.set({ guild: app.guild_id, kind: "sent", key: String(app.number), when: 30_000, sooner: true }));
+  if (id) await saveApp(ctx, app, { sent_message_id: id });
+}
+
+export async function sentTimer(timer: Timer, ctx: Ctx, core: AppsCore): Promise<void> {
+  const app = await getApp(ctx, timer.guild, Number(timer.key));
+  if (app && isOpen(app) && !app.sent_message_id) await postSent(ctx, core, app);
 }
 
 /** Send application (`applications:send:{n}`), on the check card. */
@@ -139,10 +106,9 @@ export async function sendClick(event: InteractionEvent, ctx: Ctx, core: AppsCor
   await core.timers.cancel({ guild, kind: "draft", key: String(number) });
 
   if (app.check_message_id) await ctx.discord.edit(app.check_message_id, checkCard(app, answers, now), app.thread_id).catch(() => undefined);
-  const sent = await say(ctx, core, app, { content: COPY.sent, components: [row(button(`applications:withdraw:${number}`, COPY.withdraw))] });
+  await postSent(ctx, core, app);
 
   await saveApp(ctx, app, {
-    sent_message_id: sent ?? "",
     facts: { avatar: event.user.avatar ?? "", joinedAt: member?.joinedAt ?? null, before: before.length, lastOutcome: last ? COPY.outcomes[last.status] ?? "" : "", lastAt: last?.decided_at ?? last?.sent_at ?? 0 },
     ai: { state: settings.aiNotes ? "reading" : "off", fit: {}, flags: await freeFlags(ctx, app, answers) },
     pinged,

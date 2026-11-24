@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { COPY, PAGE } from "../templates/lib/applications/copy.ts";
 import { PRESETS, contentOf } from "../templates/lib/applications/positions.ts";
-import type { Run, TemplateRig } from "./template-harness.ts";
+import { IDS, components, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import { DAY, G, ada, appRow, apply, bo, dee, fire, ok, onCard, read, said, sendIt, server, skip } from "./templates-applications-rig.ts";
 
 const BUSY = "slow down: a bot can make 200 Discord actions per 10 s";
@@ -24,7 +24,7 @@ function both(name: string, check: (s: Server) => Promise<void>) {
   });
 }
 
-const posts = (run: Run, channel: string) => run.actions.filter(a => a.type === "send" && a.channel === channel);
+const posts = (run: Run, channel: string) => run.actions.filter(a => a.type === "send").filter(a => a.channel === channel);
 const jobs = (rig: TemplateRig, kind: string) => rig.query<{ tries: number; lane: string; not_before: number }>(
   "select tries,lane,not_before from core_queue where guild = ? and module = 'applications' and kind = ? order by id", G, kind);
 const timers = (rig: TemplateRig, kind: string) => rig.query<{ key: string; due: number; data: string | null }>(
@@ -36,9 +36,10 @@ function armed(rig: TemplateRig, kind: string, since: number) {
   return scheduled[0]!;
 }
 
-async function drain(rig: TemplateRig) {
+async function drain(rig: TemplateRig, only?: string) {
   // Advance only the queue's clocks. Drafts, reminders and unrelated timers keep their deadlines.
-  rig.exec("update core_queue set not_before = 0 where module = 'applications' and guild = ?", G);
+  rig.exec("update core_queue set not_before = case when ? is null or kind = ? then 0 else ? end where module = 'applications' and guild = ?",
+    only ?? null, only ?? null, Date.now() + DAY, G);
   rig.exec("update core_timers set due = 0 where module = 'core' and guild = '' and kind = 'queue'");
   const run = await rig.schedule("core:timer");
   ok(run);
@@ -81,7 +82,12 @@ both("A1. A busy first or next question is retried and can be answered", async (
   const { thread } = await apply(rig, panel);
   armed(rig, "step", since);
   rig.refusals.clear();
-  assert.match(said(await fire(rig, "step")), /Question 1 of 2/);
+  const first = posts(await fire(rig, "step"), thread);
+  assert.equal(first.length, 2);
+  assert.match(textOf(first[0]!.message), /Staff application/);
+  assert.ok(textOf(first[0]!.message).includes(COPY.introAi));
+  assert.deepEqual(components(first[0]!.message).map(c => [c.label, c.customId]), [[COPY.cancelApplication, "applications:cancel:1"]]);
+  assert.match(textOf(first[1]!.message), /Question 1 of 2/);
   rig.refuse.set(thread, BUSY);
   const answeredAt = Date.now();
   ok(await answer(rig, thread, "My first answer."));
@@ -94,7 +100,7 @@ both("A1. A busy first or next question is retried and can be answered", async (
   const second = await fire(rig, "step");
   assert.equal(posts(second, thread).length, 1);
   assert.match(said(second), /Question 2 of 2/);
-  const messages = JSON.parse(appRow(rig).question_messages) as Record<string, number>;
+  const messages = JSON.parse(appRow(rig).question_messages) as Record<string, number | string>;
   const id = Object.keys(messages).find(id => messages[id] === 1);
   assert.ok(id);
   assert.match(said(await answer(rig, thread, "My second answer.", bo, id)), /Check your answers/);
@@ -104,7 +110,7 @@ both("A1. A busy first or next question is retried and can be answered", async (
 both("A1. A busy replacement keeps the old check card until the new one is posted", async s => {
   const { rig } = s, thread = await checked(s);
   const before = appRow(rig), old = before.check_message_id;
-  const question = Object.keys(JSON.parse(before.question_messages))[0]!;
+  const question = Object.entries(JSON.parse(before.question_messages)).find(([, index]) => index === 0)![0];
   rig.refuse.set(thread, BUSY);
   const busy = await answer(rig, thread, "My corrected answer.", bo, question);
   ok(busy);
@@ -125,7 +131,7 @@ both("A1. A busy replacement keeps the old check card until the new one is poste
 both("A1. A draft retry posts nothing after Send or Cancel", async s => {
   for (const [i, user] of [bo, dee].entries()) {
     const n = i + 1, thread = await checked(s, user, n);
-    const first = Object.keys(JSON.parse(appRow(s.rig, n).question_messages))[0]!;
+    const first = Object.entries(JSON.parse(appRow(s.rig, n).question_messages)).find(([, index]) => index === 0)![0];
     s.rig.refuse.set(thread, BUSY);
     ok(await answer(s.rig, thread, "An updated answer.", user, first));
     assert.equal(timers(s.rig, "step").length, 1);
@@ -169,6 +175,8 @@ both("A2. A gone review card finishes its queued edit", async s => {
 both("A3. A refused cut-down deletes the review card instead", async s => {
   const { card } = await retained(s);
   s.rig.refusals.set(`edit:${card}`, REFUSED);
+  await drain(s.rig, "card");
+  assert.deepEqual(jobs(s.rig, "drop-card").map(j => j.lane), ["delete"]);
   const run = await drain(s.rig);
   assert.ok(run.actions.some(a => a.type === "delete" && a.messageId === card));
   assert.equal(appRow(s.rig).review_message_id, "");
@@ -179,13 +187,14 @@ both("A3. Three refusals keep the card on both problem lines until Recheck delet
   const { rig } = s, { card } = await retained(s);
   rig.refusals.set(`edit:${card}`, REFUSED);
   rig.refusals.set(`delete:${card}`, REFUSED);
+  await drain(rig, "card");
   for (const tries of [1, 2]) {
     await drain(rig);
-    assert.deepEqual(jobs(rig, "card").map(j => j.tries), [tries]);
+    assert.deepEqual(jobs(rig, "drop-card").map(j => j.tries), [tries]);
     assert.deepEqual(left(rig), []);
   }
   await drain(rig);
-  assert.deepEqual(jobs(rig, "card"), []);
+  assert.deepEqual(jobs(rig, "drop-card"), []);
   assert.deepEqual(left(rig), [{ number: 1, channel: s.review, message: card }]);
   const settings = await rig.click("core:s:go:applications", { messageId: s.panel, user: ada, permissions: ["manageServer"] });
   ok(settings);
@@ -203,6 +212,7 @@ both("A3. Recheck keeps the outcome when the card can be cut down again", async 
   const { rig } = s, { card } = await retained(s);
   rig.refusals.set(`edit:${card}`, REFUSED);
   rig.refusals.set(`delete:${card}`, REFUSED);
+  await drain(rig, "card"); // the refused edit queues the delete
   for (let i = 0; i < 3; i++) await drain(rig);
   assert.equal(left(rig).length, 1);
   ok(await recheck(s));
@@ -269,9 +279,15 @@ both("A4. A busy Send retries until it posts exactly one review card", async s =
   await sendIt(rig, thread);
   assert.equal(appRow(rig).review_message_id, "");
   armed(rig, "post-card", since);
+  rig.refuse.set(review, "Discord POST /channels/123/messages is rate limited for 2000 ms: not waited for, as the bot's other events are waiting their turn (try it again later)");
   const retryAt = Date.now();
   await fire(rig, "post-card");
   armed(rig, "post-card", retryAt);
+  rig.refuse.set(review, "the Discord request queue is full (200)");
+  const queueFullAt = Date.now();
+  await fire(rig, "post-card");
+  armed(rig, "post-card", queueFullAt);
+  assert.deepEqual(rig.query("select purpose from core_problems where guild = ? and module = 'applications' and purpose = 'review'", G), []);
   rig.refuse.clear();
   const run = await fire(rig, "post-card");
   assert.equal(posts(run, review).length, 1);
@@ -312,4 +328,213 @@ both("A4. Post them again resumes all remaining cards after a busy post", async 
   const ids = [appRow(rig).review_message_id, appRow(rig, 2).review_message_id];
   assert.ok(ids.every(Boolean) && ids[0] !== ids[1]);
   assert.deepEqual(timers(rig, "post-card"), []);
+});
+
+both("G1. The intro comes once when only the first question was busy", async ({ rig, panel }) => {
+  const original = rig.refusals.get.bind(rig.refusals);
+  let sends = 0;
+  rig.refusals.get = key => key === "send" && ++sends === 2 ? BUSY : original(key);
+  const { run, thread } = await apply(rig, panel);
+  rig.refusals.get = original;
+  const intro = posts(run, thread);
+  assert.equal(intro.length, 1);
+  assert.equal(JSON.parse(appRow(rig).question_messages).intro, intro[0]!.id);
+  assert.ok(textOf(intro[0]!.message).includes(COPY.introAi));
+  const retry = posts(await fire(rig, "step"), thread);
+  assert.equal(retry.length, 1);
+  assert.match(textOf(retry[0]!.message), /Question 1 of 2/);
+  // A reply to the intro answers the current question.
+  assert.match(said(await answer(rig, thread, "I help members.", bo, intro[0]!.id)), /Question 2 of 2/);
+});
+
+both("G2. Sent retries with Withdraw only while the application waits and the message is missing", async s => {
+  const { rig } = s, thread = await checked(s);
+  rig.refuse.set(thread, "Discord request timed out");
+  const since = Date.now();
+  await sendIt(rig, thread);
+  armed(rig, "sent", since);
+  assert.equal(appRow(rig).sent_message_id, "");
+  assert.ok(appRow(rig).review_message_id);
+  const later = Date.now();
+  assert.equal(posts(await fire(rig, "sent"), thread).length, 0);
+  armed(rig, "sent", later);
+  rig.refuse.clear();
+  const sent = posts(await fire(rig, "sent"), thread);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.id, appRow(rig).sent_message_id);
+  assert.ok(textOf(sent[0]!.message).includes(COPY.sent));
+  assert.deepEqual(components(sent[0]!.message).map(c => [c.label, c.customId]), [[COPY.withdraw, "applications:withdraw:1"]]);
+  rig.exec("insert into core_timers (module,guild,kind,key,due) values ('applications',?,'sent','1',0)", G);
+  assert.equal(posts(await fire(rig, "sent"), thread).length, 0);
+
+  const other = await checked(s, dee, 2);
+  rig.refuse.set(other, BUSY);
+  await sendIt(rig, other, dee, 2);
+  assert.equal(timers(rig, "sent").length, 1);
+  rig.refuse.clear();
+  ok(await onCard(rig, s.review, appRow(rig, 2).review_message_id, "applications:accept:2", ada));
+  assert.equal(appRow(rig, 2).status, "accepted");
+  assert.equal(posts(await fire(rig, "sent"), other).length, 0);
+  assert.equal(appRow(rig, 2).sent_message_id, "");
+});
+
+both("G3. The upgrade queues old cards and ended threads once before their records age out", async s => {
+  const { rig, review } = s, { thread, card } = await sent(s);
+  const now = Date.now();
+  rig.exec("update applications_apps set status = 'accepted', answers_deleted_at = ?, decided_at = ? where guild_id = ? and number = 1", now - DAY, now - 91 * DAY, G);
+  const id = (n: number) => String(650000000000000000n + BigInt(n));
+  for (const [i, status] of ["withdrawn", "cancelled", "expired", "denied", "drafting", "waiting", "interview"].entries()) {
+    rig.exec(`insert into applications_apps (guild_id, number, position_id, position_name, user_id, status, questions,
+      thread_id, review_channel, review_message_id, started_at, last_at, decided_at) values (?, ?, 'staff', 'Staff', ?, ?, '[]', ?, ?, ?, ?, ?, ?)`,
+      G, i + 2, bo.id, status, id(i), review, status === "withdrawn" ? id(20) : "", now, now, status === "cancelled" ? now - 31 * DAY : now);
+  }
+  const sweep = () => rig.schedule(rig.version.manifest.storage === "server" ? "core:server-sweep" : "core:sweep");
+  const queued = () => rig.query<{ n: number; lane: string; kind: string }>(
+    "select json_extract(data, '$.number') as n, lane, kind from core_queue where guild = ? and module = 'applications' order by n,kind", G)
+    .map(j => [j.n, j.lane, j.kind]);
+  const expected = [[1, "send", "card"], [1, "delete", "drop-thread"], [2, "send", "card"], [2, "delete", "drop-thread"],
+    [3, "delete", "drop-thread"], [4, "delete", "drop-thread"]];
+  ok(await sweep());
+  assert.deepEqual(queued(), expected);
+  assert.equal(appRow(rig, 3), undefined);
+  ok(await sweep());
+  assert.deepEqual(queued(), expected);
+
+  rig.refusals.set(`edit:${id(20)}`, "Unknown Message (10008)");
+  rig.refusals.set("deleteChannel", "Unknown Channel (10003)");
+  rig.refusals.set(`deleteChannel:${thread}`, REFUSED);
+  const first = await drain(rig);
+  assert.ok(first.actions.some(a => a.type === "edit" && a.messageId === card && textOf(a.message).includes("Answers deleted")));
+  assert.equal(appRow(rig, 2).review_message_id, "");
+  for (let i = 0; i < 2; i++) await drain(rig);
+  assert.deepEqual(left(rig), [{ number: 1, thread }]);
+  assert.equal(await leftLine(rig), PAGE.problem.answersLeft([1], false));
+  ok(await sweep());
+  assert.deepEqual(queued(), []); // the retained row still points at the cut-down card and refused thread
+});
+
+both("G4. Five Rechecks queue each listed copy once, including a newly listed item", async s => {
+  const { rig } = s, { thread, card } = await retained(s);
+  rig.refusals.set(`edit:${card}`, REFUSED);
+  rig.refusals.set(`delete:${card}`, REFUSED);
+  rig.refusals.set("deleteChannel", REFUSED);
+  await drain(rig, "card"); // the refused edit queues the delete
+  for (let i = 0; i < 3; i++) await drain(rig);
+  assert.equal(left(rig).length, 2);
+  for (let i = 0; i < 5; i++) ok(await recheck(s));
+  assert.deepEqual([jobs(rig, "drop-thread").length, jobs(rig, "drop-card").length], [1, 1]);
+  const extra = { number: 2, thread: "650000000000000022" };
+  rig.exec("update kv set value = ? where key = ?", JSON.stringify([...left(rig), extra]), `applications:left:${G}`);
+  ok(await recheck(s));
+  assert.deepEqual([jobs(rig, "drop-thread").length, jobs(rig, "drop-card").length], [2, 1]);
+  for (let i = 0; i < 3; i++) await drain(rig);
+  assert.deepEqual([jobs(rig, "drop-thread"), jobs(rig, "drop-card")], [[], []]);
+  rig.refusals.clear();
+  rig.refusals.set("deleteChannel", "Unknown Channel");
+  ok(await recheck(s));
+  const done = await drain(rig);
+  assert.ok(done.calls.some(c => c.method === "deleteChannel" && c.args.includes(thread)));
+  assert.deepEqual([left(rig), await leftLine(rig)], [[], undefined]);
+});
+
+both("G5. A timeout or 5xx leaves the review card for staff even with an older retry pending", async s => {
+  const { rig, review } = s;
+  for (const [i, user] of [bo, dee].entries()) {
+    const number = i + 1, thread = await checked(s, user, number);
+    const error = i === 0 ? "Discord POST /channels/123/messages timed out" : "Discord POST /channels/123/messages failed: 503";
+    rig.refuse.set(review, error);
+    await sendIt(rig, thread, user, number);
+    assert.deepEqual(timers(rig, "post-card"), []);
+    rig.refuse.clear();
+    for (const key of [String(number), `from-${number}`]) {
+      rig.exec("insert into core_timers (module,guild,kind,key,due) values ('applications',?,'post-card',?,0)", G, key);
+    }
+    assert.equal(posts(await fire(rig, "post-card"), review).length, 0);
+    assert.equal(appRow(rig, number).review_message_id, "");
+    const repost = await rig.click("applications:repost", { user: ada, messageId: s.panel });
+    ok(repost);
+    assert.equal(posts(repost, review).length, 1);
+    assert.ok(appRow(rig, number).review_message_id);
+  }
+});
+
+both("G7. Change an answer retries the selected question once and returns to the check card", async s => {
+  const { rig } = s, thread = await checked(s), check = appRow(rig).check_message_id;
+  rig.refuse.set(thread, BUSY);
+  ok(await rig.click("applications:change:1", { messageId: check, values: ["1"], channel: thread, user: bo }));
+  const [retry] = timers(rig, "step");
+  assert.ok(retry);
+  rig.refuse.clear();
+  const changed = posts(await fire(rig, "step"), thread);
+  assert.equal(changed.length, 1);
+  assert.match(textOf(changed[0]!.message), /Question 2 of 2/);
+  assert.ok(textOf(changed[0]!.message).includes(COPY.changingAnswer));
+  rig.exec("insert into core_timers (module,guild,kind,key,due,data) values ('applications',?,'step',?,0,?)", G, retry.key, retry.data);
+  assert.equal(posts(await fire(rig, "step"), thread).length, 0);
+  assert.match(said(await answer(rig, thread, "I host puzzle nights every Friday.")), /Check your answers[\s\S]*every Friday/);
+  assert.equal(appRow(rig).changing, -1);
+});
+
+both("G7. A position with no questions retries the intro and goes straight to Send", async s => {
+  const { rig, panel } = s;
+  rig.exec("update applications_positions set custom = json_set(custom, '$.questions', json('[]')) where guild_id = ? and id = 'staff'", G);
+  rig.refusals.set("send", BUSY);
+  const { thread } = await apply(rig, panel);
+  rig.refusals.clear();
+  const messages = posts(await fire(rig, "step"), thread);
+  assert.equal(messages.length, 2);
+  assert.ok(textOf(messages[0]!.message).includes(COPY.introAi));
+  assert.equal(messages[1]!.id, appRow(rig).check_message_id);
+  assert.deepEqual(components(messages[1]!.message).map(c => c.customId), ["applications:send:1", "applications:cancel:1"]);
+  await sendIt(rig, thread);
+  assert.ok(appRow(rig).review_message_id);
+});
+
+both("G7. A refused cut-down of a withdrawn card queues its deletion", async s => {
+  const { rig } = s, { thread, card } = await sent(s);
+  rig.refusals.set(`edit:${card}`, REFUSED);
+  ok(await rig.click("applications:withdraw-yes:1", { user: bo, channel: thread }));
+  assert.equal(appRow(rig).status, "withdrawn");
+  assert.deepEqual(jobs(rig, "drop-card").map(j => j.lane), ["delete"]);
+  assert.ok((await drain(rig)).actions.some(a => a.type === "delete" && a.messageId === card));
+  assert.equal(appRow(rig).review_message_id, "");
+});
+
+both("G7. Pre-v32 delete jobs without a number can be rechecked after the last refusal", async s => {
+  const { rig, review } = s, { thread } = await apply(rig, s.panel);
+  rig.exec("update applications_apps set status = 'cancelled' where guild_id = ? and number = 1", G);
+  const card = { channel: review, message: "650000000000000090" };
+  for (const [kind, item] of [["drop-thread", { thread }], ["drop-card", card]] as const) {
+    rig.exec("insert into core_queue (module,guild,kind,lane,data,tries,not_before) values ('applications',?,?,'delete',?,2,0)", G, kind, JSON.stringify(item));
+  }
+  rig.exec("insert into core_timers (module,guild,kind,key,due) values ('core','','queue','drain',0)");
+  rig.refusals.set("deleteChannel", REFUSED);
+  rig.refusals.set("delete", REFUSED);
+  await drain(rig);
+  assert.deepEqual(left(rig), [{ number: 1, thread }, card]);
+  assert.equal(await leftLine(rig), PAGE.problem.answersLeft([1], true));
+  ok(await recheck(s));
+  rig.refusals.set("deleteChannel", "Unknown Channel (10003)");
+  rig.refusals.set("delete", "Unknown Message (10008)");
+  await drain(rig);
+  assert.deepEqual([left(rig), await leftLine(rig), appRow(rig).thread_id], [[], undefined, ""]);
+});
+
+both("G3. The catch-up covers a second batch and a second server independently", async ({ rig }) => {
+  const storage = rig.version.manifest.storage;
+  const sweep = (guild: string) => rig.schedule(storage === "server" ? "core:server-sweep" : "core:sweep", guild);
+  const seed = (guild: string, count: number) => rig.execIn(guild, `with recursive apps(n) as (select 1 union all select n + 1 from apps where n < ?)
+    insert into applications_apps (guild_id, number, position_id, position_name, user_id, status, questions, started_at, last_at,
+      answers_deleted_at, thread_id, review_channel, review_message_id) select ?, n, 'staff', 'Staff', ?, 'accepted', '[]', 1, 1, 2,
+      cast(650000000000000000 + n as text), ?, cast(660000000000000000 + n as text) from apps`, count, guild, bo.id, IDS.general);
+  const counts = (guild: string) => rig.queryIn<{ kind: string; n: number }>(guild,
+    "select kind, count(*) as n from core_queue where module = 'applications' and guild = ? group by kind order by kind", guild).map(j => [j.kind, j.n]);
+  seed(G, 225);
+  ok(await sweep(G));
+  assert.deepEqual(counts(G), [["card", 225], ["drop-thread", 225]]);
+  ok(await rig.message("hello", { guild: IDS.guildB, channel: IDS.otherGeneral }));
+  seed(IDS.guildB, 1);
+  ok(await sweep(IDS.guildB));
+  assert.deepEqual(counts(IDS.guildB), [["card", 1], ["drop-thread", 1]]);
+  assert.deepEqual(counts(G), [["card", 225], ["drop-thread", 225]]);
 });

@@ -4,7 +4,7 @@ import type { Ctx, InteractionEvent } from "camel-bots";
 import { channelMention, fitText } from "../core/index.ts";
 import { COPY, inWords } from "./copy.ts";
 import { refuse, reviewerApp, reviewerCheck, type Actor, type Result } from "./reviewers.ts";
-import { refreshCard } from "./send.ts";
+import { refreshCard } from "./cleanup.ts";
 import type { AppsCore } from "./settings.ts";
 import { addNote, listAnswers, listVotes, setVote } from "./store.ts";
 import { tell } from "./thread.ts";

@@ -2,9 +2,10 @@
 // answer changeable before Send (reply to its question, press another choice, or Change an answer on the check card),
 // and the one cheap AI check that may hold back an obvious non-answer ("brb") with a button to keep it.
 import type { Ctx, InteractionEvent, Message, MessageEvent, Questions } from "camel-bots";
-import { classifyRefusal, errorText, fitText, isBusy, privately, type Timer } from "../core/index.ts";
+import { errorText, fitText, privately, type Timer } from "../core/index.ts";
 import { HASH_MIN, HOLD_NON_ANSWERS, LONG_MAX, NOT_ANSWER_AT, NOT_ANSWER_LENGTH, SHORT_MAX } from "./config.ts";
 import { COPY } from "./copy.ts";
+import { discordWait } from "./discord.ts";
 import { armDraft } from "./end.ts";
 import { hash64, type Question } from "./positions.ts";
 import { rereadEdits } from "./reread.ts";
@@ -15,13 +16,6 @@ import { button, checkCard, choicesOf, introMessage, messageLink, questionMessag
 const NOT_ANSWER = {
   notAnswer: { type: "noul", instructions: "The message is not an attempt to answer the question. It is chat, a question for the staff, a test, or something like \"brb\" or \"wait\"." },
 } as const satisfies Questions;
-
-/** Preserve the queue's wait (including its shorter backlog wait). The per-event Discord cap also resets next run. */
-export function discordWait(error: unknown): Error | undefined {
-  const text = errorText(error);
-  if (isBusy(error)) return new Error(text);
-  if (classifyRefusal(text) === "busy") return new Error(`slow down: ${text}`);
-}
 
 /** Post in the application's thread (the bot's own), in a try: the new message's id, or null when Discord refused. */
 export async function say(ctx: Ctx, core: AppsCore, app: App, message: Message, onBusy?: () => Promise<void>): Promise<string | null> {
@@ -74,9 +68,20 @@ export async function ask(ctx: Ctx, core: AppsCore, app: App, i: number, answer?
   if (id) await saveApp(ctx, app, { question_messages: { ...app.question_messages, [id]: i } });
 }
 
+/** Remember the intro separately from the numbered questions. Older drafts have no intro field. */
+async function postIntro(ctx: Ctx, core: AppsCore, app: App, retry: StepRetry): Promise<boolean> {
+  let busy = false;
+  const id = await say(ctx, core, app, introMessage(app, await core.settings(app.guild_id)), async () => {
+    busy = true;
+    await retryStep(core, app, retry);
+  });
+  await saveApp(ctx, app, { question_messages: { ...app.question_messages, intro: id ?? "" } });
+  return !busy;
+}
+
 /** The intro and the first question (or the check card, for a position with none). */
 export async function startThread(ctx: Ctx, core: AppsCore, app: App): Promise<void> {
-  await say(ctx, core, app, introMessage(app, await core.settings(app.guild_id)));
+  if (!await postIntro(ctx, core, app, {})) return;
   if (app.questions.length) await ask(ctx, core, app, 0);
   else await postCheckCard(ctx, core, app);
 }
@@ -101,6 +106,7 @@ export async function stepTimer(timer: Timer, ctx: Ctx, core: AppsCore): Promise
   const app = await getApp(ctx, timer.guild, Number(timer.key));
   if (app?.status !== "drafting") return;
   const retry = (timer.data ?? {}) as StepRetry;
+  if (app.question_messages.intro === "" && !await postIntro(ctx, core, app, retry)) return;
   if (atCheck(app)) {
     if (!app.check_message_id || app.check_message_id === retry.check) await postCheckCard(ctx, core, app);
   } else if (app.changing >= 0) {
@@ -187,7 +193,7 @@ export async function draftMessage(event: MessageEvent, ctx: Ctx, core: AppsCore
   const replied = event.message.replyTo === undefined ? undefined : app.question_messages[event.message.replyTo];
   const current = currentOf(app);
   // A reply to an earlier question's message changes that answer; a reply to anything else answers the current one.
-  const earlier = replied !== undefined && replied !== current;
+  const earlier = typeof replied === "number" && replied !== current;
   const i = earlier ? replied : current;
   const held = app.held;
   if (held) await saveApp(ctx, app, { held: null });

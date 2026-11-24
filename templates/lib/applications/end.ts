@@ -7,7 +7,7 @@ import { DAY, DELETE_AFTER, NUDGE_BEFORE } from "./config.ts";
 import { COPY } from "./copy.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { deleteWritten, getApp, saveApp, type App, type Status } from "./store.ts";
-import { refreshCard } from "./send.ts";
+import { refreshCard } from "./cleanup.ts";
 import { applicantApp, orBusy, say, tell } from "./thread.ts";
 import { button, row } from "./views.ts";
 

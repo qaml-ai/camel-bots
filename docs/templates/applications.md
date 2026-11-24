@@ -362,12 +362,15 @@ one message, and replying to the question fixes it.
 
 Changing from the select: the bot posts that question again with `-# Changing your answer`; the next answer
 replaces it; then the check card comes again. A reply to the question's first message does the same in one step.
-If Discord is busy when a question or check card is due, the bot checks again in 30 seconds. It posts whichever
-step the open draft still needs. The previous check card stays until Discord accepts its replacement.
+If Discord is busy when the intro, a question or the check card is due, the bot checks again in 30 seconds.
+It posts the missing intro first, then whichever step the open draft still needs. A position with no questions
+goes straight from the intro to the check card. The previous check card stays until Discord accepts its replacement.
 
 **After Send**: the check card's buttons go, its footer reads `Sent {time}.` The bot posts:
 `✅ Sent! The staff will read it soon, and you'll hear back in this thread.` with a button `Withdraw`
-(secondary, `applications:withdraw:{n}`). The first message the applicant writes there while it waits gets, once:
+(secondary, `applications:withdraw:{n}`). If Discord is busy, the bot checks again in 30 seconds and posts
+Sent! with Withdraw while staff are still reviewing the application and the message is missing.
+The first message the applicant writes there while it waits gets, once:
 `Thanks. The staff will answer here once they've read your application. Until then, they may not see messages
 here.` (`told_waiting`; the hot path's lookup covers waiting applications for this.)
 
@@ -413,9 +416,11 @@ The applicant isn't told who accepted or denied them; an interviewer is named be
 Posted with `core.post({ purpose: "review" })` when an application is sent. Layout, one container. Accent: waiting
 brand, interview warn, accepted good, denied bad, withdrawn muted.
 
-A busy Discord gets another try in 30 seconds while the application still waits for its card. Post them again
-resumes the remaining cards the same way. A channel that refuses a post still needs staff attention. When a
-card edit meets a busy Discord, one queued update reads the latest application and puts its decision on the card.
+A rate limit or camel's backlog gets another try in 30 seconds while the application still waits for its card.
+Post them again resumes the remaining cards after the same kind of refusal. After a timeout, connection error
+or Discord server error, the message may already be in the channel. Staff can check there and use Post the review
+cards if it is missing. When a card edit meets a busy Discord, one queued update reads the latest application
+and puts its decision on the card.
 
 1. Section, thumbnail the applicant's avatar:
    - `## {emoji} {name} · #{number} · {Waiting | Interview | Accepted | Denied | Withdrawn}`
@@ -691,7 +696,7 @@ All tables have `guild_id` first in their key; Discord ids are TEXT.
 | Table | Key | Columns | Kept |
 |---|---|---|---|
 | `applications_positions` | guild_id, id | open, give_roles, take_roles, required_roles, reviewer_roles (JSON lists), review_channel, min_account_days, min_member_days, sort, removed, custom (JSON or null: name, emoji, description, criteria, questions), based_on (hash of the code version it was copied from, or null), updated_at | while the server has the bot |
-| `applications_apps` | guild_id, number | position_id, position_name, emoji, user_id, user_name, status (drafting, waiting, interview, accepted, denied, withdrawn, cancelled, expired), questions (JSON snapshot), step, changing, question_messages (JSON: message id per question), held (a held non-answer's text, or null), told_waiting, thread_id, check_message_id, sent_message_id, review_channel, review_message_id, announce_message_id, started_at, sent_at, decided_at, decided_by, reason, reapply_at (null: usual, 0: now, -1: never), given_roles, taken_roles (JSON), ai (JSON), answers_deleted_at, updated_at | a year after the decision or withdrawal; cancelled and expired drafts 30 days |
+| `applications_apps` | guild_id, number | position_id, position_name, emoji, user_id, user_name, status (drafting, waiting, interview, accepted, denied, withdrawn, cancelled, expired), questions (JSON snapshot), step, changing, question_messages (question message IDs and the intro message ID), held (a held non-answer's text, or null), told_waiting, thread_id, check_message_id, sent_message_id, review_channel, review_message_id, announce_message_id, started_at, sent_at, decided_at, decided_by, reason, reapply_at (null: usual, 0: now, -1: never), given_roles, taken_roles (JSON), ai (JSON), answers_deleted_at, updated_at | a year after the decision or withdrawal; cancelled and expired drafts 30 days |
 | `applications_answers` | guild_id, number, question_id | text, files (JSON: names, message link), message_id, hash, at | until `keepAnswers` after the decision; at once on cancel, withdraw or expiry |
 | `applications_votes` | guild_id, number, user_id | vote (1 or -1), at | with the answers |
 | `applications_notes` | guild_id, number, id | user_id, text, at | with the answers |
@@ -721,8 +726,13 @@ and records, `(guild_id, status)` for the queue; `applications_answers (guild_id
   the bot tries deleting the card. After three refused attempts it keeps the thread or card IDs and the application
   number. /settings and the page's Needs fixing list the affected numbers. Let the bot see those channels and give
   it Manage Threads where the threads were opened. Recheck in /settings retries the listed items, even after the
-  records have been deleted. Staff can delete the copies by hand and press Recheck too. Each item leaves the list
+  records have been deleted. Pressing it again adds only items that still need a job. Staff can delete the copies by hand and press Recheck too. Each item leaves the list
   once cleaned up or already gone. The server keeps up to 200 outstanding items and drops the oldest if more arrive.
+- Once per server after the update, the bot checks the IDs left on old application records before those records
+  expire. It cuts down review cards whose answers were deleted, including withdrawn applications, and deletes
+  threads due to go. For 1,000 applications with both copies, up to 1,000 edits and 1,000 thread deletes go
+  through the queue. A refused edit can add one card delete. The queue allows 30 edits and 50 deletes a minute,
+  shared with the bot's other work. A deleted record with no IDs left on a job or the Recheck list cannot be traced.
 - Nothing about members who never applied is kept. Reviewers' ids are kept in decisions for the cards and records.
 
 **Why these numbers.** 90 days covers a re-application after a no (the wait is 7 days) and a trial period after a
@@ -780,9 +790,9 @@ The AI never decides, sorts, hides or delays an application, and applicants neve
 **Layouts** for the panel, intro, questions, check card, review card, builder, records and status. **Forms** only
 where the fields are fixed: the builder's position and question forms, a decision's message, a denial, a note.
 **Timers**: `draft` per application (moved on each answer; fires a day before `timeToFinish` runs out for the
-nudge, then at the end), `remind` per waiting application (`remindAfter` after Send). The `step` and `post-card`
-timers retry busy posts. **Queue**: thread and card deletes in the `delete` lane, card edits in `send` with a delete
-as the fallback for a refused cut-down. **`post()`**: the panel (`panel`), review cards (`review`), reminders (`remind`), welcomes
+nudge, then at the end), `remind` per waiting application (`remindAfter` after Send). The `step` and `sent`
+timers retry busy thread posts. The `post-card` timer retries a review post that hit a rate limit or backlog.
+Thread and card deletes use the `delete` lane. Card edits use `send`. **`post()`**: the panel (`panel`), review cards (`review`), reminders (`remind`), welcomes
 (`announce`). The bot sends thread messages with `ctx.discord.send` and logs refusals.
 **`settingsChanged`** (core v2): a new review channel picked in /settings posts
 the cards of waiting applications that have none.

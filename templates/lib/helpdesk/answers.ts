@@ -174,6 +174,9 @@ export async function questionsDeleted(event: MessageDeletedEvent, ctx: Ctx, cor
   for (const row of rows) {
     if (messages.includes(row.message_id)) {
       await eraseQuestion(ctx, core, event.guild, row, true, messages.includes(row.answer_id || row.changed_reply));
+    } else if (row.edits && aiPending(row)) {
+      // Only the corrected question's placeholder was removed. Deliver its answer in a new message.
+      await updateQuestion(ctx, event.guild, row.id, { answer_id: "" });
     } else if (row.mode) {
       await updateQuestion(ctx, event.guild, row.id, { status: "removed" });
       if (isAnswer(row.mode) && row.rating !== -1) await bumpNotes(ctx, event.guild, idList(row.notes), "unhelpful");
