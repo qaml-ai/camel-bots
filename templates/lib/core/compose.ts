@@ -44,8 +44,8 @@ const ID = /^[a-z][a-z0-9-]{0,15}$/;
 const SOMETHING_WRONG = "Something went wrong with that. Try again in a moment; if it keeps happening, tell the server's staff.";
 const SETTINGS_COMMAND: Command = { name: "settings", description: "Change this bot's settings for this server", requires: ["manageServer"], ephemeral: true };
 const HELP_COMMAND: Command = { name: "help", description: "What this bot can do", ephemeral: true };
-/** The one manifest schedule behind every module's `sweep`: hourly (interval, naturally phased per bot). A sweep cut short goes on from a core timer. */
-const SWEEP = { name: "core:sweep", every: 3_600_000 } as const;
+/** The one manifest schedule behind every module's `sweep`: hourly. A sweep cut short goes on from a core timer. */
+const SWEEP = { name: "core:sweep", every: "17 * * * *" } as const;
 const SWEEP_REST = "sweep";
 const SERVER_SWEEP = "core:server-sweep";
 /** A busy timer (Discord or camel said wait) runs again this much later. */
