@@ -153,10 +153,20 @@ for (const others of [false, true]) {
       assert.deepEqual(feeds.reads, []);
 
       feeds.clear();
+      const listed = await addChannels(rig, [UC], { guild });
+      assert.match(answer(listed), /is already on the list\.$/);
+      assert.deepEqual(feeds.watches, others ? [] : [YT]);
+
+      feeds.clear();
       const panel = ok(await rig.command("settings", {}, { guild }));
       ok(await rig.click("core:s:flip:streams:shorts", { guild, messageId: rig.lastMessageId(panel) }));
       assert.equal(rowFor(rig, "youtube", UC, guild)?.shorts, 1);
       assert.deepEqual(feeds.watches, others ? [] : [YT_SHORTS]);
+
+      feeds.clear();
+      const moved = await addChannels(rig, [UC], { guild, where: OTHER });
+      assert.match(answer(moved), /is already on the list\. I changed where it posts and who it pings\./);
+      assert.deepEqual(feeds.watches, others ? [] : [YT, YT_SHORTS]);
 
       // The dashboard Add uses the server's Shorts setting too.
       ok(await rig.click("streams:remove", { guild, values: [`youtube:${UC}`] }));
@@ -168,6 +178,33 @@ for (const others of [false, true]) {
     } finally { rig.close(); }
   });
 }
+
+test("an owner's Add with Shorts on claims the existing feed and starts one Shorts watch", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await streamsBot();
+  try {
+    rig.othersServer = true;
+    feeds.serve(YT);
+    ok(await addChannels(rig, [UC]));
+    assert.deepEqual(feeds.watches, [YT]);
+
+    rig.othersServer = false;
+    setStreams(rig, { shorts: true }, IDS.guildB);
+    feeds.clear();
+    ok(await addChannels(rig, [UC], { guild: IDS.guildB }));
+    assert.deepEqual(feeds.watches, [YT, YT_SHORTS]);
+    assert.deepEqual(kv(rig, `streams:yt:${UC}`), { feed: "uploads", shorts: true, fails: 0 });
+  } finally { rig.close(); }
+});
+
+test("an owner's Add of a listed channel with no recorded feed state makes no watch call", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await streamsBot();
+  try {
+    addRow(rig, { platform: "youtube", key: UC, shorts: 1 });
+    assert.equal(kv(rig, `streams:yt:${UC}`), undefined);
+    assert.match(answer(await addChannels(rig, [UC])), /is already on the list\.$/);
+    assert.deepEqual(feeds.calls, []);
+  } finally { rig.close(); }
+});
 
 test("an owner's Add claims a FEATURED channel's existing Shorts watch and skips its manifest uploads", { skip, timeout: 120_000 }, async () => {
   const files = await streamsFiles();

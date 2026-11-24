@@ -193,6 +193,8 @@ export async function spendLookup(ctx: Ctx, guild: string, handle = false): Prom
 
 /** The plain words for a follow past others' half (OTHERS_SHARE). */
 export const OVER_SHARE = "The bot's owner has set how many channels other servers can follow, and that's reached.";
+/** Camel's limits on what the bot follows, in a server the owner doesn't run: no counts of the owner's. */
+export const CAMEL_FULL_OTHERS = "The bot can't follow more channels right now. Ask its owner.";
 
 /** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */
 export async function anyShorts(ctx: Ctx, key: string): Promise<boolean> {

@@ -6,7 +6,7 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-b
 import { errorText, isBusy, joinList, privately, type GeneralKey } from "../core/index.ts";
 import { COOLDOWN, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import type { SETTINGS, StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, spendLookup, type Channel, type Platform } from "./store.ts";
+import { CAMEL_FULL_OTHERS, counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, spendLookup, type Channel, type Platform } from "./store.ts";
 export { shortsOverShare } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
@@ -92,8 +92,6 @@ const LOOKUP_WAIT = "Wait a minute before adding more channels.";
 const HANDLES_USED = "This server has looked up as many YouTube @names as it may today. Paste the channel's link instead, like youtube.com/channel/UC…";
 /** In a server the owner doesn't run, the day's @names are shared by all such servers. */
 const HANDLES_USED_OTHERS = "Servers the bot's owner doesn't run have used today's YouTube @name lookups. Paste the channel's link instead, like youtube.com/channel/UC…";
-/** Camel's limits on what the bot follows, in a server the owner doesn't run: no counts of the owner's. */
-export const CAMEL_FULL_OTHERS = "The bot can't follow more channels right now. Ask its owner.";
 const FULL = `This server follows ${LIMITS.server} channels, the most it can. Remove one first.`;
 
 /**
@@ -186,6 +184,7 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   const platform: Platform = link.platform;
   const existing = await getRow(ctx, form.guild, platform, key);
   if (existing && existing.source !== "member" && existing.state !== "blocked") {
+    if (platform === "youtube") await claimWatches(ctx, key, { feed: true, shorts: Boolean(existing.shorts) });
     const shown = safe(existing.name, 60);
     if (!form.where && !form.ping) return { text: `**${shown}** is already on the list.` };
     Object.assign(existing, { post_channel: form.where ?? existing.post_channel, ping_role: form.ping ?? existing.ping_role });
@@ -400,13 +399,11 @@ export async function onSettingsChanged(guild: string, changed: ReadonlyArray<Ex
     const on = settings.shorts && !(await shortsOverShare(ctx, guild));
     await core.problem(guild, "shorts", settings.shorts && !on ? SHORTS_OVER : null);
     await ctx.shared.sql.exec("update streams_channels set shorts = ? where guild_id = ? and platform = 'youtube'", on ? 1 : 0, guild);
-    const watches = [];
     for (const row of await serverRows(ctx, guild)) {
       if (row.platform !== "youtube") continue;
       const state = await syncWatch(ctx, row.key);
-      if (on && state) watches.push({ id: row.key, state });
+      if (on && state) await claimWatches(ctx, row.key, { feed: false, shorts: true }, state);
     }
-    for (const { id, state } of watches) await claimWatches(ctx, id, { feed: false, shorts: true }, state);
   }
 }
 

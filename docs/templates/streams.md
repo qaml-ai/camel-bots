@@ -570,11 +570,17 @@ shapes is taken for this module's: one nobody follows is unwatched (8.6), and kv
 to remove it calls `unwatch`. The Shorts feed is watched while any server following the channel has Shorts on (kept
 right on adds, removals and `settingsChanged`). `FEATURED`'s YouTube channels go in the manifest's `feeds` instead
 (their uploads URLs), as its Twitch ones go in `twitch.channels`, and are never unwatched by code.
-In the owner's servers, Add re-watches the channel's feeds and turning on Shorts re-watches Shorts, so camel counts them as the owner's.
+In one of the owner's servers, Add re-watches a YouTube channel's feed if the bot already watches it. This includes
+channels the server already lists. Add also re-watches the channel's existing Shorts feed when the server's row wants Shorts.
+Turning Shorts on re-watches the Shorts feeds the bot already watches for this server's channels. camel counts each
+re-watched feed as the owner's, outside other people's half. These claims skip a `FEATURED` channel's uploads feed,
+which the manifest holds.
 
 **The cap.** camel allows 20 feeds a bot and 100 an owner, shared with any other module's feeds. A channel is one
 feed, or two while a server wants its Shorts. So a bot follows 20 YouTube channels at most (10 if every one has Shorts
-on). `watch` throws past either cap; `ctx.feeds.list()` having 20 says which (5.5's two refusals).
+on). In an owner's server, `watch` throws past either cap and `ctx.feeds.list()` having 20 says which (5.5's two
+refusals). Other people's servers together can use at most half of camel's limits. That's 10 feeds and 50 Twitch
+channels per bot, and 50 feeds and 150 Twitch channels across an owner's bots.
 
 **Adding a channel.** One `ctx.feeds.read(uploads URL)` (cached 5 minutes; 30 reads an owner a minute, so a form of 10
 links fits): it shows the channel exists, and the newest item's `author` is its name (no videos yet: the id, until the

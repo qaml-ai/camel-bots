@@ -125,7 +125,10 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   and a server not seen since the update counts as others' until it is (it fails closed). A FEATURED channel (the
   manifest's own) isn't counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts
   feed, watched from code, is. One query counts them, each channel once.
-  In the owner's servers, Add re-watches the channel's feeds and turning on Shorts re-watches Shorts, so camel counts them as the owner's.
+  In one of the owner's servers, Add re-watches the feed of a YouTube channel the bot already watches, even when the
+  server already lists the channel. Add also re-watches its existing Shorts feed if the row wants Shorts. Turning
+  Shorts on re-watches the Shorts feeds the bot already watches for this server's channels. camel counts those feeds
+  as the owner's, outside other people's half. These claims skip a FEATURED channel's uploads feed because the manifest holds it.
   A new follow past that half (Add channels, card and page; a member's link and its Check; a blocked member's row
   taken over), and turning Shorts on past it, say "The bot's owner has set
   how many channels other servers can follow, and that's reached." (Shorts: refused on the page; through /settings the

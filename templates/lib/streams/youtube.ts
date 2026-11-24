@@ -7,7 +7,7 @@ import type { Ctx, FeedEvent } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
 import { FEATURED, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
 import { SETTINGS, type StreamsCore } from "./settings.ts";
-import { anyFollow, anyShorts, followedKeys, rowsFor, saveRow, type Channel } from "./store.ts";
+import { anyFollow, anyShorts, CAMEL_FULL_OTHERS, followedKeys, rowsFor, saveRow, type Channel } from "./store.ts";
 import { fanOut, featuredRows, later, NO_ALERTS_CHANNEL, stopHearing, systemChannel, type Video } from "./deliver.ts";
 import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
@@ -140,10 +140,12 @@ export async function startWatching(ctx: Ctx, id: string, shorts: boolean, spend
  * Re-watch the feeds this server wants so camel counts them as the owner's. Only events in one of the owner's
  * servers may claim (Add channels, the setup card, the page or /settings). The daily sweep and other events without
  * a server also see ctx.othersServer === false. A claim there would hand a stranger's watch to the owner.
+ * Only a recorded watch can be claimed. Without a kv state, the uploads default would start a new watch.
  */
 export async function claimWatches(ctx: Ctx, id: string, kinds: { feed: boolean; shorts: boolean }, state?: FeedState): Promise<void> {
   if (ctx.othersServer !== false) return;
-  state ??= await feedState(ctx, id);
+  state ??= await ctx.shared.kv.get<FeedState>(stateKey(id));
+  if (!state) return;
   if (kinds.feed && (state.feed !== "uploads" || !isFeatured(id))) await setWatch(ctx, feedUrl(id, state.feed), true);
   if (kinds.shorts && wantedFeeds(state).includes("shorts")) await setWatch(ctx, feedUrl(id, "shorts"), true);
 }
@@ -157,7 +159,7 @@ function youtubeDown(error: unknown): string {
 async function feedCapText(ctx: Ctx, error: unknown): Promise<string> {
   if (!/Feed limit/i.test(errorText(error))) return youtubeDown(error);
   // In a server the owner doesn't run, without the owner's counts.
-  if (ctx.othersServer === true) return "The bot can't follow more channels right now. Ask its owner.";
+  if (ctx.othersServer === true) return CAMEL_FULL_OTHERS;
   const watched = await ctx.feeds.list().catch(() => []);
   return watched.length >= 20 ? "This bot follows 20 YouTube feeds, the most camel allows. Remove a YouTube channel first."
     : "Your bots follow 100 feeds together, the most camel allows.";
