@@ -2,6 +2,7 @@
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
 // the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
+import { errorText } from "../core/index.ts";
 import { FEATURED, HANDLES, LEFT_CHECKS, LOOKUPS, OTHERS_SHARE, UNREACHABLE_DAYS } from "./config.ts";
 
 export const MIGRATIONS = [
@@ -149,6 +150,14 @@ const featuredKeys = () => JSON.stringify(FEATURED.map(entry => (entry.platform 
 const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 /** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
 const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
+
+export function missingServer(text: string): "unlisted" | "unreachable" | null {
+  if (text.includes("reads only servers the bot is added to")) return "unlisted";
+  if (/\(10004\)|\bUnknown Guild\b|can't see that channel/.test(text)) return "unreachable";
+  return null;
+}
+
+const ownerNotes = new WeakMap<Ctx, Map<string, Promise<boolean>>>();
 /**
  * Streams commands and buttons, and the page's Add and settings, note the owner's server when camel says it's theirs.
  * When camel says it's someone else's now, take the note back only if the app can read the server. After a move,
@@ -156,10 +165,24 @@ const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
  * refusal would undo (Add then answers in words instead).
  */
 export async function noteOwn(ctx: Ctx, guild: string): Promise<boolean> {
+  let notes = ownerNotes.get(ctx);
+  if (!notes) { notes = new Map(); ownerNotes.set(ctx, notes); }
+  const prior = notes.get(guild);
+  if (prior) { await prior; return false; }
+  const change = settleOwn(ctx, guild);
+  notes.set(guild, change);
+  return change;
+}
+
+async function settleOwn(ctx: Ctx, guild: string): Promise<boolean> {
   const key = `${ownPrefix}${guild}`, noted = Boolean(await ctx.shared.kv.get(key));
   if (ctx.othersServer === false && !noted) { await ctx.shared.kv.set(key, { at: Date.now() }); return true; }
   if (ctx.othersServer === true && noted) {
-    try { await ctx.discord.getServer(guild); } catch { return false; }
+    try { await ctx.discord.getServer(guild); }
+    catch (error) {
+      if (missingServer(errorText(error))) return false;
+      throw error;
+    }
     await ctx.shared.kv.delete(key);
     return true;
   }

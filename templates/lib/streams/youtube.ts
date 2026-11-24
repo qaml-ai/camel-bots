@@ -7,7 +7,7 @@ import type { Ctx, FeedEvent } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
 import { FEATURED, UNREACHABLE_DAYS, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
 import { SETTINGS, type StreamsCore } from "./settings.ts";
-import { anyFollow, anyShorts, CAMEL_FULL_OTHERS, followedKeys, rowsFor, saveLeftChecks, saveRow, serversToCheck, type Channel } from "./store.ts";
+import { anyFollow, anyShorts, CAMEL_FULL_OTHERS, followedKeys, missingServer, rowsFor, saveLeftChecks, saveRow, serversToCheck, type Channel } from "./store.ts";
 import { fanOut, featuredRows, later, NO_ALERTS_CHANNEL, stopHearing, systemChannel, type Video } from "./deliver.ts";
 import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
@@ -199,7 +199,8 @@ export async function syncWatch(ctx: Ctx, id: string): Promise<FeedState | null>
 
 /**
  * The daily check of every channel followed: one read of its feed (cached; it throws for one camel is backing off).
- * Two days failing: each server following it sees the problem, and an uploads feed falls back to the channel feed.
+ * After two failing days, each server following the channel gets the notice as the day's room allows.
+ * An uploads feed falls back to the channel feed.
  * A channel on the fallback goes back to its uploads feed as soon as that reads again. Then camel's list is set right.
  */
 export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
@@ -292,28 +293,31 @@ async function reconcile(ctx: Ctx, core: StreamsCore, ids: readonly string[]): P
   }
 }
 
+function serverWait(text: string): "held" | "busy" | null {
+  // camel refused these requests before they reached Discord.
+  if (/Discord actions per event|request queue is full|not sent:|slow down: a bot can make/i.test(text)) return "held";
+  // A Discord 5xx counts as an unclear check even though core would retry it as busy.
+  return isBusy(text) && !/failed: 5\d\d\b/i.test(text) ? "busy" : null;
+}
+
 /**
  * camel stops listing a link-added server when Discord removes camelBot from it. It also stops listing any server
  * removed through camel. On a bot's own app, removing the app keeps every binding, including strangers' servers.
  * camel also keeps listing an owner's server when camelBot is removed from it. If Discord answers Unknown Guild
  * or Missing Access, servers not noted as the owner's get 14 days for the app to return.
  */
-async function goneFrom(ctx: Ctx, guild: string, onBusy?: (reason: string) => void):
-  Promise<"present" | "unlisted" | "unreachable" | "busy" | "unclear"> {
+async function goneFrom(ctx: Ctx, guild: string, onWait?: (wait: "held" | "busy", guild: string, reason: string) => void):
+  Promise<"present" | "unlisted" | "unreachable" | "held" | "busy" | "unclear"> {
   try {
     await ctx.discord.getServer(guild);
     return "present";
   } catch (error) {
     const text = errorText(error);
-    if (text.includes("reads only servers the bot is added to")) return "unlisted";
-    if (/\(10004\)|\bUnknown Guild\b|can't see that channel/.test(text)) return "unreachable";
-    const refused = /Discord actions per event|request queue is full|not sent:/i.test(text);
-    // A Discord 5xx counts as an unclear check even though core would retry it as busy.
-    if (refused || (isBusy(error) && !/failed: 5\d\d\b/i.test(text))) {
-      onBusy?.(text);
-      return "busy";
-    }
-    return "unclear";
+    const missing = missingServer(text);
+    if (missing) return missing;
+    const wait = serverWait(text);
+    if (wait) onWait?.(wait, guild, text);
+    return wait ?? "unclear";
   }
 }
 
@@ -344,16 +348,22 @@ export async function leftServer(ctx: Ctx, core: StreamsCore, guild: string, pro
 /**
  * Even a server that never posts gets checked. Stop starting reads 10 seconds into the 30-second event, when core
  * has under 14 seconds left. That leaves time for one slow read and the rest of the sweep.
+ * A Discord wait on a read or removal stops the batch. A held read or any other removal failure skips only that
+ * server. In each case the server keeps its turn for tomorrow.
  */
 export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<void> {
-  const stopped = (reason: string) => console.warn(`[streams] the server check stopped for today: ${reason}`);
+  const warnWait = (wait: "held" | "busy", guild: string, reason: string) => {
+    const action = wait === "busy" ? "the server check stopped for today" : "skipped the server check";
+    console.warn(`[streams] ${action}: ${guild}: ${reason}`);
+  };
   const floor = Math.max(300, core.callsLeft() - 300);
   const checks: Record<string, number> = {};
   const unreachable: Record<string, number | null> = {};
   for (const { guild_id, unreachable_since, own } of await serversToCheck(ctx)) {
     if (core.callsLeft() < floor || core.timeLeft() < 14_000) break;
-    const status = await goneFrom(ctx, guild_id, stopped);
+    const status = await goneFrom(ctx, guild_id, warnWait);
     if (status === "busy") break;
+    if (status === "held") continue;
     const now = Date.now();
     checks[guild_id] = now;
     if (status === "unclear") continue;
@@ -371,12 +381,13 @@ export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<voi
     try {
       await ctx.shared.sql.transaction(() => dropServer(ctx, core, guild_id, status, floor));
     } catch (error) {
-      if (isBusy(error)) {
-        delete checks[guild_id];
-        stopped(errorText(error));
+      delete checks[guild_id];
+      const reason = errorText(error);
+      if (serverWait(reason) === "busy") {
+        warnWait("busy", guild_id, reason);
         break;
       }
-      console.warn(`[streams] couldn't remove channels from ${guild_id}: ${errorText(error)}`);
+      console.warn(`[streams] couldn't remove channels from ${guild_id}: ${reason}`);
     }
   }
   await saveLeftChecks(ctx, checks, unreachable);

@@ -607,8 +607,9 @@ A video deleted and uploaded again is a new id, and is posted.
 **Failures.** camel retries a failing feed, backing off up to 6 hours, and doesn't tell the bot. So the daily sweep
 reads each feed it follows once with `ctx.feeds.read` (cached, and it throws without fetching while a failing feed
 waits for its retry), in a `try`; one refused for the owner's 30 a minute waits a day. After two daily reads in a row
-that throw, each server following the channel gets the problem on /settings and the setup card: "YouTube hasn't
-answered about **Sam Plays** for a day. I'll keep trying." The next read that works clears both.
+that throw, the notice goes to each server following the channel as the day's room allows. On /settings and the
+setup card it says "YouTube hasn't answered about **Sam Plays** for a day. I'll keep trying." The next read that
+works clears the notice from both places as the day's room allows.
 
 **The fallback.** When the uploads feed fails two daily reads in a row, the sweep reads the channel feed once. If that
 works, it watches the channel feed instead (`feed = "all"`; camel's first poll is silent) and skips `/shorts/` links
@@ -657,13 +658,13 @@ questions: {
   `ctx.discord.delete`.
 - **Sweep** (hourly): the live safety net (8.3). **Daily**, first: up to 10 `ctx.discord.getServer` reads of servers
   with active channels (10, "The bot removed from a server"), within 300 calls and the event's first 10 seconds.
-  Then one `ctx.feeds.read` per followed YouTube feed (failures and the fallback, 8.4),
-  `ctx.feeds.list()` against the rows, watching what rows lack and unwatching every URL of
-  ours no row wants any more (never `FEATURED`'s): a removal or feed switch whose unwatch failed, or an add that
-  rolled back after its watch, would otherwise hold one of camel's 20 feeds a bot for ever; and one
-  `ctx.twitch.following()`: rows whose login is `not_found` become `gone`, rows it lacks are followed again (follows
-  are idempotent), logins it follows with no rows are unfollowed (never `FEATURED`'s). It also deletes `blocked` rows
-  over 90 days old, kv proofs over a day old, and kv feed states no row follows.
+  Then one `ctx.feeds.read` per followed YouTube feed (failures and the fallback, 8.4), `ctx.feeds.list()` against
+  the rows, watching what rows lack and unwatching every URL of ours no row wants any more (never `FEATURED`'s): a
+  removal or feed switch whose unwatch failed, or an add that rolled back after its watch, would otherwise hold one
+  of camel's 20 feeds a bot for ever; and one `ctx.twitch.following()`: rows whose login is `not_found` become
+  `gone`, rows it lacks are followed again (follows are idempotent), logins it follows with no rows are unfollowed
+  (never `FEATURED`'s). It also deletes `blocked` rows over 90 days old, kv proofs over a day old, and kv feed
+  states no row follows.
 
 ### 8.7 Cost per day
 
@@ -716,7 +717,7 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
   bot's or an integration's, Notify me refuses it and the setup card says why. The setup card offers Make a ping role
   whenever the ping role isn't the bot's own.
 - **The bot removed from a server.** After a refused alert, the bot clears a server's channels only if camel no
-  longer lists it. Before the rest of its daily work, the bot also checks up to 10 servers with channels, even if
+  longer lists it. Before the rest of its daily work, the bot also checks up to 10 servers with active channels, even if
   they never post, those due to be cleared first. It clears a server at once if camel no longer lists it. If Discord
   says the app is missing, the setup stays for servers noted as the owner's (any streams command or button there
   notes it). For other servers the bot waits until Discord says the app is still missing at least 14 days later. A

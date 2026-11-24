@@ -203,17 +203,17 @@ async function applyRead(ctx: Ctx, row: Channel, stream: { id: string; startedAt
  * The hourly safety net: live rows not read for an hour get one stream read per channel (SWEEP_LOGINS at most; the rest
  * next hour). Offline: ended as the offline event would have. So a lost end leaves "live" up an hour at most.
  */
-export async function liveSafetyNet(ctx: Ctx, core: StreamsCore): Promise<void> {
+export async function liveSafetyNet(ctx: Ctx, core: StreamsCore, floor = { calls: 150, ms: 3_000 }): Promise<void> {
   const rows = await staleLive(ctx, Date.now() - 3_600_000);
   const logins = [...new Set(rows.map(row => row.key))].slice(0, SWEEP_LOGINS);
   for (const login of logins) {
     // A login is a read or two and its servers' settings, edits and saves: past the room left, the rest go next hour.
-    if (core.timeLeft() < 3_000 || core.callsLeft() < 150) return;
+    if (core.timeLeft() < floor.ms || core.callsLeft() < floor.calls) return;
     let stream;
     try { stream = await ctx.twitch.stream(login); } catch (error) { console.warn(`[streams] safety net: ${login}: ${errorText(error)}`); continue; }
     const replay = stream ? null : await lastBroadcast(ctx, login);
     for (const row of rows.filter(found => found.key === login)) {
-      if (core.timeLeft() < 3_000 || core.callsLeft() < 150) return;
+      if (core.timeLeft() < floor.ms || core.callsLeft() < floor.calls) return;
       // Each server alone; one Discord asked to wait with is read again next hour.
       try {
         await ctx.shared.sql.transaction(async () => {

@@ -32,9 +32,9 @@ optional key, `YOUTUBE_API`-style `YOUTUBE_KEY` in `ctx.secrets`, is only for ty
   Shorts), the Shorts feed (`UUSH…`) while a server following the channel has Shorts on, or the channel feed
   (`channel_id=UC…`) as the fallback when the uploads feed fails. Videos older than 2 days, or older than the
   server's own row, aren't posted; 3 from a channel in 10 minutes, then one "…and n more" line. A daily `read` of each
-  feed is the failure check (camel says nothing when a feed fails): after two days failing, each server following the
-  channel sees "YouTube hasn't answered about X for a day. I'll keep trying.", and an uploads feed switches to the
-  channel feed. camel's first poll of the new watch is silent, so nothing old posts.
+  feed is the failure check (camel says nothing when a feed fails). After two days failing, "YouTube hasn't answered
+  about X for a day. I'll keep trying." goes to each server following the channel as the day's room allows, and an
+  uploads feed switches to the channel feed. camel's first poll of the new watch is silent, so nothing old posts.
 - **Members' own channels** (Members link their own, off): from the posted panel a member types their channel, gets a
   `cb-XXXXX` code for their bio, and presses Check; camel's read of the channel's bio proves it. Then their go-lives
   post in the members' channel, ping nobody, and pass a few checks first: still in the server, their role if one is
@@ -122,11 +122,11 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   when camel says a server is the owner's on a streams command or button, the page's Add or its settings); the
   note is taken back at those same moments when camel says the server is someone else's now (handed over, or an
   editor removed from the bot) and the bot's app can read the server (after a move, camel says so before the new app
-  is added), and the page's Add answers in words so that stays. Every other server's rows are
-  counted, and in an others' server always its own, so a stranger's server from before this release counts at once,
-  and a server not seen since the update counts as others' until it is (it fails closed). A FEATURED channel (the
-  manifest's own) isn't counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts
-  feed, watched from code, is. One query counts them, each channel once.
+  is added), and the page's Add answers in words so that stays. Every other server's rows are counted, and in an
+  others' server always its own, so a stranger's server from before this release counts at once, and a server not seen
+  since the update counts as others' until it is (it fails closed). A FEATURED channel (the manifest's own) isn't
+  counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts feed, watched from
+  code, is. One query counts them, each channel once.
   In one of the owner's servers, Add re-watches the feed of a YouTube channel the bot already watches, even when the
   server already lists the channel. Add also re-watches its existing Shorts feed if the row wants Shorts. Turning
   Shorts on re-watches the Shorts feeds the bot already watches for this server's channels. camel counts those feeds
