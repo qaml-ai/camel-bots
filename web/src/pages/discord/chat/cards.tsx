@@ -5,8 +5,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, ApiError, collaborates, type Bot, type BuilderChat, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, useMe, usePreviewServer, useServerProfile } from "@/api/queries";
+import { errorText, keys, storeApp, useBotSecrets, useMe, usePreviewServer, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { PagePill } from "@/components/discord/page-link";
+import { botPagePath } from "@shared/bot-page-places";
+import { LinkField } from "../bot/invite-link";
 import { Dots } from "@/components/discord/dots";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
@@ -21,7 +24,7 @@ import { type CardKind, activitySetupBot, botSecretRequest, installRequestBot, s
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
 import { pickKey } from "@/lib/server-copy";
-import { UNKNOWN_BOT, unknownBotReason } from "@shared/card-answers";
+import { UNKNOWN_BOT, editorApprovalReason, unknownBotReason } from "@shared/card-answers";
 import { toolName } from "@/lib/steps";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
@@ -253,12 +256,35 @@ function NewPicture({ label, path, chat }: { label: "Picture" | "Banner"; path: 
   );
 }
 
+function EditorInviteResult({ card, bot, botId }: { card: unknown; bot: Bot | null; botId: string | null }) {
+  const { t } = useI18n();
+  const { data } = useQuery({
+    queryKey: ["editorInviteCard", botId, card],
+    queryFn: () => api.editorInviteCard(botId!, card as string),
+    enabled: !!bot && bot.sharing?.role !== "collaborator" && typeof card === "string" && !!card,
+    retry: false,
+  });
+  if (!data || !bot || bot.sharing?.role === "collaborator") {
+    return botId ? <PagePill bot={bot} place="editors" href={botPagePath(botId, "editors")} /> : null;
+  }
+  const who = "@" + data.username;
+  return (
+    <div className="basis-full">
+      <div className="grid max-w-[440px] gap-1.5">
+        <LinkField url={data.url} label={t("The link for {who}", { who })} copyText={t("Copy")} icon={<Lock aria-hidden className="size-4 flex-none text-dc-subtle" />} />
+        <p className="text-[13px] text-muted-foreground">{t("Send it to {who}. It works once, only for them, for 7 days.", { who })}</p>
+      </div>
+    </div>
+  );
+}
+
 /**
  * The person's one check before what can't be undone: publishing (a new version, or an earlier one again), rolling
  * back, deleting, or any other call that asks first. It runs only once they say so. Only for a bot they have: one
  * missing from their list is looked for again, and the card offers nothing until it's found.
  */
 function ApprovalCard({ part, chat, bots }: CardProps) {
+  const { locale } = useI18n();
   const client = useQueryClient();
   const input = part.state === "input_required" ? part.input : undefined;
   const args = (input?.detail.arguments ?? part.args ?? {}) as Record<string, unknown>;
@@ -274,12 +300,15 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   // before this page opened: unknown, so every change is said.
   const asked = useRef<ApprovalContext["current"]>(undefined);
   if (input && profile) asked.current = profile.profile;
+  const pendingInvite = toolName(tool) === "invite_editor" && !!input && !!bot && bot.sharing?.role !== "collaborator";
+  const secrets = useBotSecrets(bot?.id ?? "", pendingInvite);
   const context: ApprovalContext =
     looks && bot && profile
       ? { elsewhere: profile.profile ? otherLooks(profile.servers, bot.id) : otherLooksOnceSet(profile.servers), shared: sharesAServer(profile.servers), current: input ? profile.profile : asked.current }
-      : {};
+      : { secrets: pendingInvite ? secrets.data?.secrets : undefined, locale };
   const words = approvalWords(tool, args, bot, data, context);
-  const outcome = inputOutcome(part);
+  const skippedUpdate = part.state === "done" && toolName(tool) === "update_templates" && typeof data?.status === "string" && data.status !== "applied";
+  const outcome = skippedUpdate ? "failed" : inputOutcome(part);
   const { problem, answer } = useAnswer(chat);
   const [choice, setChoice] = useState<boolean | null>(null);
   // A bot the card names, not in the list: maybe made a moment ago. Read the list again, once.
@@ -291,13 +320,16 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   }, [unknown, looked, client]);
   // Still not in the list: camel-builder named a bot they don't have (an id it made up, one deleted). Declined once,
   // with why, so it looks the bot up and asks again with a card that can be approved; Cancel stays, should that fail.
-  const declined = useRef(false);
+  const declined = useRef<string | null>(null);
   const missing = unknown && looked && typeof args.bot === "string" ? args.bot : null;
+  const ownerOnly = bot?.sharing?.role === "collaborator" ? editorApprovalReason(toolName(tool)) : null;
+  const reason = missing ? unknownBotReason(missing) : ownerOnly;
   useEffect(() => {
-    if (!missing || !input || declined.current) return;
-    declined.current = true;
-    void answer(input, { action: "decline", content: { reason: unknownBotReason(missing) } });
-  }, [missing, input, answer]);
+    if (!reason || !input || declined.current === input.id) return;
+    declined.current = input.id;
+    void answer(input, { action: "decline", content: { reason } });
+  }, [reason, input, answer]);
+  if (ownerOnly && (input || outcome === "declined")) return <AnswerError input={input} local={problem} />;
   if (unknown)
     return looked ? (
       // Nothing to approve: only a way to tell camel-builder no.
@@ -327,12 +359,14 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
   // camel-builder's own words about a release, kept apart from the card's.
   const summary = toolName(tool) === "publish_bot" && typeof args.summary === "string" && args.summary.trim() ? args.summary.trim() : null;
 
+  const botId = bot?.id ?? (data?.bot as { id?: string } | undefined)?.id ?? (typeof args.bot === "string" ? args.bot : null);
+  const hostsWarning = words.invite?.hostsWarning?.split("{link}");
   let footer: ReactNode;
   if (input && !busy) {
     footer = (
       <>
         <Button variant={words.tone} size="sm" className="px-3.5" onClick={() => (setChoice(true), void answer(input, true))}>
-          {words.tone === "green" ? <Rocket aria-hidden /> : words.tone === "danger" ? <Trash2 aria-hidden /> : toolName(tool) === "rollback_bot" ? <Undo2 aria-hidden /> : null}
+          {words.tone === "green" ? <Rocket aria-hidden /> : words.tone === "danger" && words.icon !== false ? <Trash2 aria-hidden /> : toolName(tool) === "rollback_bot" ? <Undo2 aria-hidden /> : null}
           {translateText(words.confirm)}
         </Button>
         <Button variant="grey" size="sm" className="px-3.5" onClick={() => (setChoice(false), void answer(input, false))}>
@@ -356,12 +390,16 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
     footer = (
       <>
         <Resolved>{translateText(words.done)}</Resolved>
+        {words.invite && <EditorInviteResult card={data?.card} bot={bot} botId={botId} />}
         {words.note ? <p className="basis-full text-[13px] text-muted-foreground">{translateText(words.note)}</p> : null}
       </>
     );
   else if (outcome === "declined") footer = <Resolved tone="muted">{translateText(words.declined)}</Resolved>;
   else if (closed) footer = <Resolved tone="muted">{closed}</Resolved>;
-  else if (outcome === "failed") footer = <Resolved tone="warn">{`${translateText(words.failed)}. ${part.result?.text ?? ""}`.trim()}</Resolved>;
+  else if (outcome === "failed") {
+    const detail = skippedUpdate ? data?.whatHappened : part.result?.text;
+    footer = <Resolved tone="warn">{`${translateText(words.failed)}. ${detail ?? ""}`.trim()}</Resolved>;
+  }
 
   return (
     <>
@@ -369,6 +407,9 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
         <p className="font-semibold text-dc-strong">{translateText(words.title)}</p>
         {words.images ? <NewPictures images={words.images} chat={chat} /> : null}
         <p className="text-sm">{translateText(words.detail)}</p>
+        {hostsWarning && bot ? (
+          <p className="text-sm">{hostsWarning[0]}<PagePill bot={bot} place="secrets" href={botPagePath(bot.id, "secrets")} />{hostsWarning[1]}</p>
+        ) : null}
         {/* A call it has no words for: what it would run with, as it is. */}
         {words.generic ? <Arguments input={input} args={args} /> : null}
         {summary ? (

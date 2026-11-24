@@ -970,11 +970,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       firstUsers: hellos,
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
+    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     builder = new Builder({
       sharedActivity: activityLaunch.sharedKnown,
       qualifyReferral: owner => referrals.qualify(owner),
       get templateUpdates() { return templateUpdates; },
-      db, bots, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
+      db, bots, publicLinks, creditLedger, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
       ...(config.builderV2Canary ? { v2Canary: config.builderV2Canary } : {}),
       ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
@@ -1039,7 +1040,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });
-    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     const links = publicLinks, sharing = builder.sharing, making = builder;
     bans = new Bans({
       db, node: config.node,

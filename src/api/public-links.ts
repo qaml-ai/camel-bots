@@ -58,6 +58,7 @@ export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "n
 export type PublicPage = { url: string | null; ownApp: boolean; portalUrl: string | null; why?: PublicLinkWhy;
   terms: { url: string; edited: boolean; updatedAt: string } | null; privacy: { url: string; edited: boolean; updatedAt: string } | null };
 export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } | { on: false; url: null; canTurnOn: false; why: PublicLinkWhy }) & { servers: number; available: boolean; page: PublicPage | null };
+type TurnOffOptions = { remove: boolean; camelAppOnly?: boolean; requireOn?: boolean };
 type LinkBot = {
   bot: string; owner: string; name: string; app: string | null; version: number | null; dm_chat_carried: boolean;
   manifest: BotManifest | null; handlers: string[] | null; code: string | null; on: boolean | null; ever_public: boolean | null; blocked_at: Date | null;
@@ -241,9 +242,15 @@ export class PublicLinks {
     await recordChange(this.db, bot, user, reset ? "public_link_code" : "public_link_on");
     return this.view(bot);
   }
-  async turnOff(bot: string, user: string, remove: boolean, block = false, reason?: string): Promise<PublicLink> {
+  async turnOff(bot: string, user: string, removal: TurnOffOptions, block?: boolean, reason?: string): Promise<PublicLink & { removedServers: number }>;
+  async turnOff(bot: string, user: string, removal: boolean | TurnOffOptions, block?: boolean, reason?: string): Promise<PublicLink>;
+  async turnOff(bot: string, user: string, removal: boolean | TurnOffOptions, block = false, reason?: string) {
+    const { remove, camelAppOnly, requireOn } = typeof removal === "boolean" ? { remove: removal } : removal;
     const guilds = await this.locked(bot, async sql => {
-      await this.bot(bot, sql);
+      const row = await this.bot(bot, sql);
+      // The builder card approves the Camel-app switch. setApp takes this same lock.
+      if (camelAppOnly && row.app) throw refusal("own_app", row.name);
+      if (requireOn && row.on !== true) throw new ApiError(409, "link_already_off", "The public link is already off.");
       if (block) await sql.query(`insert into bot_public_links (bot, code, made_by, "on", blocked_at, blocked_by) values ($1, $2, $3, false, now(), $3)
         on conflict (bot) do nothing`, [bot, newCode(), user]);
       await sql.query(`update bot_public_links set "on" = false, changed_at = now(),
@@ -268,7 +275,9 @@ export class PublicLinks {
     await this.syncLater(bot, guilds);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
-    return this.view(bot);
+    const view = await this.view(bot);
+    // The builder's card reports the servers actually removed under the lock. The page shows the remaining count.
+    return typeof removal === "boolean" ? view : { ...view, removedServers: remove ? guilds.length : 0 };
   }
   private async leaveVoice(bot: string, guilds: string[]) {
     const results = await Promise.allSettled(guilds.map(guild => this.options.voice?.leave(bot, guild)));

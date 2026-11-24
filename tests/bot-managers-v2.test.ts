@@ -53,6 +53,7 @@ test("toolServerV2 exposes all non-file orchestration tools (including work_on_b
     "add_channel", "add_all_channels", "uninstall", "list_apps", "switch_app", "remove_app",
     "update_app_profile", "set_app_pictures", "enable_message_content", "enable_server_members",
     "set_bot_profile", "draw_picture", "save_file", "set_made_with",
+    "bot_page", "invite_editor", "remove_bot_secret", "turn_off_public_link",
     "template_updates", "update_templates", "undo_template_update",
     "pick_test_server", "post_hello", "search_voices", "report_issue",
     "check", "save", "preview", "preview_ui", "preview_data", "preview_transcript", "read_test_server", "logs", "failures",
@@ -250,6 +251,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.equal(mgrToolNames.has("save"), true);
   assert.equal(mgrToolNames.has("preview"), true);
   assert.equal(mgrToolNames.has("publish_bot"), false);
+  for (const tool of ["bot_page", "invite_editor", "remove_bot_secret", "turn_off_public_link"]) assert.equal(mgrToolNames.has(tool), false, tool);
   assert.equal(mgrToolNames.has("read_draft_file"), false);
 
   // Verify manager can call `check` using its native run ID (`req: run_mgr_101`).

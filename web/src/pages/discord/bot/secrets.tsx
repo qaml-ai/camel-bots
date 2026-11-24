@@ -13,6 +13,8 @@ import { normalizeSecretHosts, unboundSecret } from "@shared/secret-hosts";
 import { secretName } from "@/lib/secrets";
 import { ago } from "@/lib/time";
 import { small } from "./problems";
+import { showRow } from "./invite-link";
+import { useLinkedPlace } from "./linked-place";
 
 import {T, useI18n} from "@/i18n";
 
@@ -31,6 +33,10 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
   const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
   const [editing, setEditing] = useState<{ name: string; fixed: boolean; requested?: boolean } | null>(asked ? { name: secretName(asked), fixed: true, requested: true } : null);
+  useLinkedPlace(SECRETS_ROW_ID, { ready: !!secrets.data?.available, open: () => {
+    // A link asking for a named secret already scrolls here and focuses its value field.
+    if (!asked) showRow(SECRETS_ROW_ID);
+  } });
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (asked) row.current?.scrollIntoView({ block: "center" });

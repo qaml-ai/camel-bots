@@ -257,6 +257,12 @@ test("BUILDER_TEMPLATES: use_template, create_bot's templates, their prompt line
     assert.equal(enabled.mcpServers[0].approval.tools[name], "always");
     assert.equal(disabled.mcpServers[0].approval.tools[name], undefined);
   }
+  for (const name of ["invite_editor", "remove_bot_secret", "turn_off_public_link"]) {
+    assert.equal(on[name].needsApproval, true);
+    assert.equal(enabled.mcpServers[0].approval.tools[name], "always");
+    assert.equal(disabled.mcpServers[0].approval.tools[name], "always");
+  }
+  assert.equal(on.bot_page.needsApproval, undefined);
   assert.equal(enabled.mcpServers[0].approval.tools.template_updates, undefined);
   // Writing a template's files (up to about 160) takes longer than the 60 s default: create_bot has use_template's 120 s with templates, its own without.
   assert.deepEqual([on.use_template!.timeoutMs, on.create_bot!.timeoutMs, off.create_bot!.timeoutMs], [120_000, 120_000, undefined]);

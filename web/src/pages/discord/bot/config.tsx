@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
@@ -11,7 +11,8 @@ import { DurationField, PickerField, TimeZoneField, usePickerTargets } from "./c
 import { draftReducer, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, settingsPatch, shownValues } from "./page/settings-edits";
 import { UnsavedBar } from "./page/unsaved-bar";
 import { useUnsavedLeave, useUnsavedReport } from "./page/unsaved-guard";
-import { SettingsWindow, WindowRow } from "./settings-window";
+import { SettingsWindow, WindowRow, type WindowOpening } from "./settings-window";
+import { LinkedPlace } from "./linked-place";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -36,39 +37,49 @@ const linkButton = "inline-flex min-h-6 items-center justify-self-start rounded-
 export function ConfigRow({ bot }: { bot: Bot }) {
   const { t, number } = useI18n();
   const unpublished = bot.releasedVersion === null;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<WindowOpening | null>(null);
+  const link = useContext(LinkedPlace);
+  const leave = useUnsavedLeave();
   // The live bot's settings at its defaults (a bot never published has none).
   const live = useQuery({ queryKey: keys.config(bot.id, false), queryFn: () => api.botConfig(bot.id, false), refetchOnWindowFocus: false, enabled: !unpublished });
   const view = hasSettings(live.data) ? live.data : undefined;
   // Nothing live, but a draft that may have settings to test with.
   const testing = unpublished || (!view && !!live.data && bot.draftChanged);
+  // A link waits for real settings and a server the picker offers, including in the test copy.
+  const draft = useQuery({ queryKey: keys.config(bot.id, true), queryFn: () => api.botConfig(bot.id, true), refetchOnWindowFocus: false, enabled: testing && link?.place === "config" });
+  const settings = testing ? draft.data : view;
+  const ready = hasSettings(settings) && (!link?.server || !!settings?.guilds.some(guild => guild.id === link.server));
+  const openOn = (opening: WindowOpening) => {
+    if (open && open.server !== opening.server) leave(() => setOpen(opening));
+    else setOpen(opening);
+  };
   const count = view ? Object.keys(view.schema).length : 0;
   const changed = view ? Object.keys(view.overrides).length : 0;
   return <>
     {view
       // The whole row opens the window, as a Discord settings row does: its name, a quiet count, a chevron.
-      ? <WindowRow title={t("Configuration")} onOpen={() => setOpen(true)} summary={<>
+      ? <WindowRow place="config" ready={ready} title={t("Configuration")} onOpen={openOn} summary={<>
         {count === 1 ? t("1 setting") : t("{count} settings", { count: number(count) })}
         {changed ? <>{" "}<span aria-hidden="true">· </span>{t("{count} changed", { count: number(changed) })}</> : null}
       </>} />
-      : testing ? <WindowRow title={t("Configuration")} onOpen={() => setOpen(true)} summary={t("For testing only")} />
+      : testing ? <WindowRow place="config" ready={ready} title={t("Configuration")} onOpen={openOn} summary={t("For testing only")} />
       // None (or not read yet): the row says so, and opens nothing.
-      : <WindowRow title={t("Configuration")} summary={live.error
+      : <WindowRow place="config" title={t("Configuration")} summary={live.error
         ? <span role="alert" className="text-dc-red-text">{errorText(live.error)} <Button variant="ghost" size="sm" onClick={() => void live.refetch()}>{t("Try again")}</Button></span>
         : live.isPending ? <span role="status">{t("Loading settings…")}</span>
         : t("No settings yet. Ask camel-builder to add some, like a welcome message you can change here.")} />}
     {/* Open, it stays open whatever the row shows meanwhile (a publish elsewhere, a read that failed). */}
-    {open ? <ConfigWindow bot={bot} startOnDraft={testing} onClose={() => setOpen(false)} /> : null}
+    {open ? <ConfigWindow key={open.server} bot={bot} startOnDraft={testing} opening={open} onClose={() => setOpen(null)} /> : null}
   </>;
 }
 
 /** The Configuration window: where it opened from gets the focus back as it closes (the dialog's own). */
-function ConfigWindow({ bot, startOnDraft, onClose }: { bot: Bot; startOnDraft: boolean; onClose: () => void }) {
+function ConfigWindow({ bot, startOnDraft, opening, onClose }: { bot: Bot; startOnDraft: boolean; opening: WindowOpening; onClose: () => void }) {
   const { t } = useI18n();
   const box = useRef<HTMLDivElement | null>(null);
   const focusWindow = useCallback(() => box.current?.focus(), []);
-  return <SettingsWindow title={t("Configuration")} box={box} onClose={onClose}>
-    <ConfigSettings bot={bot} startOnDraft={startOnDraft} onFocusLost={focusWindow} />
+  return <SettingsWindow linkedRow={opening.linkedRow} title={t("Configuration")} box={box} onClose={onClose}>
+    <ConfigSettings bot={bot} startOnDraft={startOnDraft} initialServer={opening.server} onFocusLost={focusWindow} />
   </SettingsWindow>;
 }
 
@@ -80,7 +91,7 @@ function ConfigWindow({ bot, startOnDraft, onClose }: { bot: Bot; startOnDraft: 
  * "Values for" while something is unsaved: held back, the bar shakes (unsaved-tabs.tsx). Its own export so a test can
  * draw it without the window.
  */
-export function ConfigSettings({ bot, startOnDraft, onFocusLost }: { bot: Bot; startOnDraft: boolean; onFocusLost: () => void }) {
+export function ConfigSettings({ bot, startOnDraft, initialServer, onFocusLost }: { bot: Bot; startOnDraft: boolean; initialServer?: string; onFocusLost: () => void }) {
   const { t } = useI18n();
   const leave = useUnsavedLeave();
   const unpublished = bot.releasedVersion === null;
@@ -93,7 +104,7 @@ export function ConfigSettings({ bot, startOnDraft, onFocusLost }: { bot: Bot; s
   const choosing = changes && !draftOnly;
   const [chosePreview, setChosePreview] = useState(startOnDraft);
   const preview = unpublished || draftOnly || (choosing && chosePreview);
-  const [guilds, setGuilds] = useState<{ live: string | null; preview: string | null }>({ live: null, preview: null });
+  const [guilds, setGuilds] = useState({ live: startOnDraft ? null : initialServer ?? null, preview: startOnDraft ? initialServer ?? null : null });
   const [saving, setSaving] = useState(false);
   // Servers a defaults save made too large to merge: named under the form, since the save itself stood.
   const [overflowing, setOverflowing] = useState<string[]>([]);

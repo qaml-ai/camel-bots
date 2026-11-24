@@ -168,8 +168,11 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${picture}`)).arrayBuffer()), PNG);
   assert.equal((await api(ana, "GET", `/api/bots/${dice}/profile`)).body.profile.avatarUrl !== null, true);
   // With that look, an emoji or no picture would split it: refused, saying what the person can do; nothing changes.
-  assert.match(String(await call("update_bot", { bot: "dice", emoji: "🐙" })), /has a look in Discord, and camel-builder can't draw an emoji as its picture there.*Settings → Picture/);
-  assert.match(String(await call("set_bot_profile", { bot: dice, avatar: "none" }, { key: "s-2", approvedBy: { via: "api", from: USERS.ana.id } })), /To go back to its emoji, the person picks it in dice's Settings → Picture/);
+  const place = `[Picture](${publicUrl}/bots/${dice}?tab=settings&open=picture)`;
+  assert.equal(await call("update_bot", { bot: "dice", emoji: "🐙" }),
+    `Error: dice has a look in Discord, and camel-builder can't draw an emoji as its picture there, so Camel and Discord would show different pictures. Ask the person to pick the emoji in ${place} so both pictures change.`);
+  assert.equal(await call("set_bot_profile", { bot: dice, avatar: "none" }, { key: "s-2", approvedBy: { via: "api", from: USERS.ana.id } }),
+    `Error: Its picture is one, in Camel and in Discord, and camel-builder can't draw its emoji as its picture there. To go back to its emoji, the person picks it in ${place} so both pictures change. To change it, send a picture.`);
   assert.deepEqual([(await listed(dice)).avatarEmoji, (await listed(dice)).picture], ["🎲", picture]);
   // Its emoji as it is, or anything else, still goes.
   assert.equal((await call("update_bot", { bot: "dice", emoji: "🎲", description: "Rolls dice for the table" })).description, "Rolls dice for the table");

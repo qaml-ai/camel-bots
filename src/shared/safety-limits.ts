@@ -1,11 +1,11 @@
 /**
- * A bot's safety limits, which its owner can raise for that bot alone (the web app's Settings → Safety limits;
+ * A bot's safety limits, which its owner and editors can raise for that bot alone (the web app's Settings → Safety limits;
  * PUT /api/bots/:id/safety-limits): the rate of its moderation and role actions (MANAGE_LIMITS.moderationPerMinute), up
  * to SAFETY_RATE_CEILING, each kind's limit in the moderation breaker (src/discord/breaker.ts), up to SAFETY_CEILING
  * times the default, and whether a moderation action past the rate waits for room instead of failing (on by default;
- * its owner can turn it off). Stored in bot_safety_limits with who set them and when (migrations/137); the host reads
- * them at the bot's first moderation action of an event. camel-builder can't change them: only the owner, signed in. The
- * watcher lists bots with raised ones (raised_safety_limits).
+ * they can turn it off). Stored in bot_safety_limits with who set them and when (migrations/137); the host reads
+ * them at the bot's first moderation action of an event. Only the signed-in owner and editors can change them.
+ * camel-builder can't. The watcher lists bots with raised limits (raised_safety_limits).
  *
  * No imports: the web app imports this file too, as `@shared/safety-limits` (web/vite.config.ts).
  */
@@ -23,18 +23,18 @@ export interface SafetyLimits {
   breaker: Record<SafetyKind, number>;
 }
 
-/** Everyone's limits, and every bot's until its owner raises them. */
+/** The limits for every bot until its owner or an editor changes them. */
 export const SAFETY_DEFAULTS: SafetyLimits = Object.freeze({
   moderationPerMinute: 120,
   queue: true,
   breaker: Object.freeze({ members: 20, channels: 5, roles: 5, expressions: 10, events: 5, messages: 500, joins: 50, voice: 60, ranks: 60, erlc: 20 }),
 });
 
-/** The most an owner can raise a breaker limit to: this many times its default. */
+/** The highest breaker limit is this many times its default. */
 export const SAFETY_CEILING = 5;
 
 /**
- * The most an owner can raise the moderation rate to, a minute: bots on the shared camel app share one Discord rate
+ * The highest moderation rate per minute: bots on the shared camel app share one Discord rate
  * limit budget, so theirs is lower. A bot that moves to the shared app with more set is held to this (moderationRate).
  */
 export const SAFETY_RATE_CEILING = Object.freeze({ sharedApp: 300, ownApp: 1000 });

@@ -1051,6 +1051,48 @@ test("approval admission uses current collaborator access and asks names to retr
   const bot = (await call("create_bot", { name: "approval-target", description: "Immutable approval targets" }, builders.ana)).value.bot.id;
   const invite = await namedInvite(bot, "bo");
   await api("bo", "POST", `/api/bot-invites/${invite.token}/join`);
+  const read = await call("bot_page", { bot }, builders.bo);
+  assert.equal(read.value.page, `${publicUrl}/bots/${bot}`);
+  assert.equal(read.value.editors.you, "editor");
+  assert.equal(read.value.secrets, undefined);
+  for (const [name, args, why] of [
+    ["invite_editor", { username: "cy" }, "invite an editor"],
+    ["remove_bot_secret", { name: "SCORE_KEY" }, "remove its secrets"],
+    ["turn_off_public_link", { leaveServers: true }, "turn off its public link"],
+  ] as const) {
+    const refused = await call(name, { bot, ...args }, builders.bo, { approved: true });
+    assert.equal(refused.error, true);
+    assert.ok(refused.value.includes(`Only approval-target's owner can ${why}`));
+  }
+  const makeLink = () => call("invite_editor", { bot, username: "cy" }, builders.ana, { approved: true, key: "editor-link" });
+  const made = await makeLink();
+  assert.equal(made.error, false);
+  assert.ok(made.value.link === "shown on the card", "the tool result should contain the placeholder");
+  assert.ok(!JSON.stringify(made).includes("/join/"));
+  const cardPath = `/api/bots/${bot}/editor-invite-card?card=${encodeURIComponent(made.value.card)}`;
+  const card = await api("ana", "GET", cardPath);
+  assert.equal(card.status, 200);
+  assert.ok(card.body.url.startsWith(publicUrl + "/join/"));
+  assert.equal(card.body.username, "cy");
+  assert.equal((await api("bo", "GET", cardPath)).status, 404);
+  const retry = (await makeLink()).value;
+  assert.ok(retry.card === made.value.card && retry.link === made.value.link && !JSON.stringify(retry).includes("/join/"));
+  const secret = await api("ana", "PUT", `/api/bots/${bot}/secrets/SCORE_KEY`, { hosts: ["api.example"], value: randomBytes(16).toString("hex") });
+  assert.equal(secret.status, 200);
+  const removed = await call("remove_bot_secret", { bot, name: "SCORE_KEY" }, builders.ana, { approved: true });
+  assert.equal(removed.error, false);
+  assert.deepEqual(removed.value.remaining, []);
+  assert.deepEqual((await api("ana", "GET", `/api/bots/${bot}/secrets`)).body.secrets, []);
+  // A link is on only for a live bot that keeps each server's data (strangers' adds check the same); otherwise it's
+  // already off and turning it off is refused.
+  await db.query("insert into bot_versions (bot, version, script, source_hash, manifest) values ($1, 1, '', 'live', $2)", [bot, { storage: "server" }]);
+  await db.query("insert into bot_releases (bot, version) values ($1, 1)", [bot]);
+  await db.query("insert into bot_public_links (bot, code, made_by) values ($1, 'approval-target', $2)", [bot, USERS.ana.id]);
+  assert.equal((await call("bot_page", { bot }, builders.ana)).value.publicLink.on, true);
+  const off = await call("turn_off_public_link", { bot }, builders.ana, { approved: true });
+  assert.equal(off.error, false);
+  assert.equal(off.value.on, false);
+  assert.equal((await call("bot_page", { bot }, builders.ana)).value.publicLink.on, false);
   const declined: { action: string; content?: unknown }[] = [];
   const gate = { config: { db }, deleted: async () => [], answerInput: async (_agent: string, _id: string, answer: { action: string; content?: unknown }) => { declined.push(answer); } } as unknown as Builder;
   const input = (ref: string) => ({ id: "input", agent: builders.bo.agent, kind: "approval" as const, detail: { tool: "bot__publish_bot", arguments: { bot: ref } } });
@@ -1063,6 +1105,66 @@ test("approval admission uses current collaborator access and asks names to retr
   assert.match(JSON.stringify(declined.at(-1)), /the person has no bot/);
   assert.equal(await Builder.prototype.declineUnknownBot.call(gate, USERS.ana.id, input(bot)), false);
   await api("ana", "DELETE", `/api/bots/${bot}`);
+});
+
+test("editor invite cards return 404 when their invite is no longer usable", async t => {
+  const made = await call("create_bot", { name: "invite-cards", description: "Checks editor invite cards" }, builders.ana);
+  assert.equal(made.error, false);
+  const bot = made.value.bot.id;
+  const botPath = `/api/bots/${bot}`;
+  t.after(async () => { await api("ana", "DELETE", botPath); });
+
+  const makeCard = async (username: string) => {
+    const invite = await call("invite_editor", { bot, username }, builders.ana, { approved: true });
+    assert.equal(invite.error, false);
+    assert.equal(invite.value.inviteId, undefined);
+    const ref = invite.value.card;
+    const path = `${botPath}/editor-invite-card?card=${encodeURIComponent(ref)}`;
+    const card = await api("ana", "GET", path);
+    assert.equal(card.status, 200);
+    const { rows: [saved] } = await db.query<{ id: string }>("select result->>'inviteId' as id from builder_calls where key = $1", [ref]);
+    assert.ok(saved?.id);
+    return { path, ref, inviteId: saved.id, token: new URL(card.body.url).pathname.slice("/join/".length) };
+  };
+  const missing = async (path: string) => {
+    const card = await api("ana", "GET", path);
+    assert.equal(card.status, 404);
+    assert.equal(card.body.error.message, "No such editor invite card.");
+  };
+
+  await t.test("used by the editor", async () => {
+    const { path, token } = await makeCard("cy");
+    const joined = await api("cy", "POST", `/api/bot-invites/${token}/join`);
+    assert.equal(joined.status, 200);
+    assert.equal(joined.body.role, "collaborator");
+    await missing(path);
+  });
+  await t.test("cancelled by the owner", async () => {
+    const { path, inviteId } = await makeCard("dee");
+    assert.equal((await api("ana", "DELETE", `${botPath}/invites/${inviteId}`)).status, 200);
+    await missing(path);
+  });
+  await t.test("replaced by a newer invite for the same username", async () => {
+    const { path } = await makeCard("dee");
+    await makeCard("dee");
+    await missing(path);
+  });
+  await t.test("expired in the invite table", async () => {
+    const { path, inviteId } = await makeCard("dee");
+    await db.query("update bot_invites set expires_at = now() where id = $1", [inviteId]);
+    await missing(path);
+  });
+  await t.test("revoked when the bot is unshared", async () => {
+    assert.equal((await api("ana", "PUT", `${botPath}/sharing`)).body.shared, true);
+    const { path } = await makeCard("dee");
+    assert.equal((await api("ana", "DELETE", `${botPath}/sharing`)).status, 200);
+    await missing(path);
+  });
+  await t.test("saved before the result included an invite id", async () => {
+    const { path, ref } = await makeCard("dee");
+    await db.query("update builder_calls set result = result - 'inviteId' where key = $1", [ref]);
+    await missing(path);
+  });
 });
 
 test("a compaction failure and a placeholder each notify the requester while a brief queued behind two still runs", async () => {

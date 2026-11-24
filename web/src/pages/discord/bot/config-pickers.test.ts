@@ -165,13 +165,13 @@ test("Configuration is one row on the tab; its window shows \"Values for\" only 
   expect(row(false)).toContain("Loading settings…");
   // Settings: the whole row is one button that opens the window, named Configuration, with a count.
   const one = row(false, withSettings);
-  expect(one).toMatch(new RegExp(`<button type="button" aria-haspopup="dialog"[^>]*>.*>Configuration</b><span[^>]*>${count} settings</span>`));
+  expect(one).toMatch(new RegExp(`<button [^>]*type="button" aria-haspopup="dialog"[^>]*>.*>Configuration</b><span[^>]*>${count} settings</span>`));
   expect(one).not.toContain("changed");
   expect(row(false, { ...withSettings, overrides: { greeting: "Hi", tone: "formal" } })).toContain(`${count} settings <span aria-hidden="true">· </span>2 changed`);
   // Nothing live, and a draft with changes (or a bot never published): its settings are only for testing, and the row
   // opens the window without reading the draft (a draft that doesn't build says so in the window, not on the tab).
   for (const testing of [row(true, without), row(true, without, withSettings), row(true, undefined, undefined, null), row(true, undefined, withSettings, null)]) {
-    expect(testing).toMatch(/<button type="button" aria-haspopup="dialog"[^>]*>.*>Configuration<\/b><span[^>]*>For testing only<\/span>/);
+    expect(testing).toMatch(/<button [^>]*type="button" aria-haspopup="dialog"[^>]*>.*>Configuration<\/b><span[^>]*>For testing only<\/span>/);
     expect(testing).not.toContain(`${count} settings`);
     expect(testing).not.toContain("No settings yet");
   }

@@ -284,6 +284,7 @@ export const BotInviteInput = z.object({
   username: z.string().describe("The editor's Discord username (@handle)"),
   days: z.number().int().min(1).max(30).optional().describe("How long it works: 1 to 30 days, 7 by default"),
 }).meta({ id: "BotInviteInput" });
+export const EditorInviteCard = z.object({ username: z.string(), url: z.string() }).meta({ id: "EditorInviteCard" });
 export const BotInvite = z.object({ url: z.string().describe("The invite link: shown only now"), expiresAt: z.string(), invite: PendingBotInvite }).meta({ id: "BotInvite" });
 const InvitationBot = z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable() });
 export const BotInvitation = z.discriminatedUnion("status", [

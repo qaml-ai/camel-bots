@@ -13,6 +13,32 @@
  * No imports: the web app imports this file too, as `@shared/card-answers`.
  */
 
+/**
+ * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
+ * their approval in the identity token): what can't be undone.
+ */
+export const APPROVED_TOOLS = [
+  "publish_bot", "rollback_bot", "update_templates", "undo_template_update", "delete_bot", "uninstall", "add_all_channels",
+  "enable_server_members", "set_made_with", "remove_app", "set_bot_profile", "set_app_pictures",
+  "invite_editor", "remove_bot_secret", "turn_off_public_link",
+] as const;
+/** Only module ids can add a dashboard page (templates/assemble.ts, PAGE_PATH). */
+export function templatePageList(pages: unknown, locale: string): string {
+  if (!Array.isArray(pages)) return "";
+  const ids = pages.filter((page): page is string => typeof page === "string" && /^[a-z][a-z0-9-]{0,15}$/.test(page));
+  return new Intl.ListFormat(locale).format(new Set(ids));
+}
+
+const ownerActions: Record<string, string> = {
+  invite_editor: "invite an editor",
+  remove_bot_secret: "remove its secrets",
+  turn_off_public_link: "turn off its public link",
+};
+
+export const editorApprovalReason = (tool: string) => Object.hasOwn(ownerActions, tool)
+  ? `Only the bot's owner can ${ownerActions[tool]}. Ask its owner.`
+  : null;
+
 const YES = new Set([
   "y", "yes", "yeah", "yea", "yep", "yup", "ya", "yah", "yess", "yesss", "ok", "okay", "okey", "k", "kk", "sure", "confirm", "confirmed",
   "approve", "approved", "agreed", "absolutely", "definitely", "proceed", "go", "👍", "✅", "si", "sí", "oui", "ja", "tak", "sim", "da", "evet",

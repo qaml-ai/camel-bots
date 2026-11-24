@@ -2,7 +2,7 @@ import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ShieldAlert } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
 import { errorText, storeBot, useMe } from "@/api/queries";
@@ -13,9 +13,10 @@ import { Select, Switch } from "@/components/discord/controls";
 import { currentLimits, raises, sameLimits } from "@/lib/safety-limits";
 import { SAFETY_DEFAULTS, SAFETY_KINDS, SAFETY_LABELS, raisedText, safetyChoices, safetyLimitsChanged, safetyLimitsRaised, safetyRateCeiling, safetyRateChoices, type SafetyKind, type SafetyLimits } from "@shared/safety-limits";
 import { cn } from "@/lib/utils";
+import { flashRow } from "./invite-link";
 import { UnsavedBar } from "./page/unsaved-bar";
 import { small } from "./problems";
-import { SettingsWindow, WindowRow } from "./settings-window";
+import { SettingsWindow, WindowRow, type WindowOpening } from "./settings-window";
 import { useUnsavedBlock } from "./unsaved-tabs";
 
 import {T, useI18n} from "@/i18n";
@@ -32,40 +33,56 @@ const fold = "group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm fo
  * and the moderation breaker's limit for each kind, up to 5 times its default. On the tab, one row that says how many
  * differ from the defaults and opens them in a window (settings-window.tsx). There a change shows the unsaved changes
  * bar (page/unsaved-bar.tsx), whose "Save changes" saves it; raising one asks first, with what it risks. Back to
- * defaults saves at once. Only its owner can: camel-builder explains it and links here.
+ * defaults saves at once. Its signed-in owner and editors can change these limits; camel-builder explains it and links here.
  */
 export function SafetyRow({ bot }: { bot: Bot }) {
   const { t, number } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<WindowOpening | null>(null);
   const now = currentLimits(bot);
   // How many limits differ from their defaults, as saved.
   const changed = Number(now.moderationPerMinute !== SAFETY_DEFAULTS.moderationPerMinute) + Number(now.queue !== SAFETY_DEFAULTS.queue)
     + SAFETY_KINDS.filter((kind) => now.breaker[kind] !== SAFETY_DEFAULTS.breaker[kind]).length;
   return (
     <>
-      <WindowRow title={t("Safety limits")} summary={changed ? t("{count} changed", { count: number(changed) }) : t("Default limits")} onOpen={() => setOpen(true)} />
-      {open ? <SafetyWindow bot={bot} onClose={() => setOpen(false)} /> : null}
+      <WindowRow place="safety" title={t("Safety limits")} summary={changed ? t("{count} changed", { count: number(changed) }) : t("Default limits")} onOpen={setOpen} />
+      {open ? <SafetyWindow opening={open} bot={bot} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }
 
-function SafetyWindow({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+function SafetyWindow({ bot, opening, onClose }: { bot: Bot; opening: WindowOpening; onClose: () => void }) {
   const { t } = useI18n();
   const box = useRef<HTMLDivElement | null>(null);
   return (
-    <SettingsWindow title={t("Safety limits")} box={box} onClose={onClose}>
-      <SafetyForm bot={bot} box={box} />
+    <SettingsWindow linkedRow={opening.linkedRow} title={t("Safety limits")} box={box} onClose={onClose}>
+      <SafetyForm bot={bot} box={box} opening={opening} />
     </SettingsWindow>
   );
 }
 
+/** Bring a linked stop into the window's scroll area, including the last row on a phone. */
+export function showSafetyStop(stop: SafetyKind) {
+  const id = `safety-stop-${stop}`;
+  document.getElementById(id)?.scrollIntoView({ block: "center" });
+  flashRow(id);
+}
+
 /** The limits, in the window. `box`: the window, where the focus goes when what had it goes with a save. */
-function SafetyForm({ bot, box }: { bot: Bot; box: { current: HTMLDivElement | null } }) {
+export function SafetyForm({ bot, box, opening }: { bot: Bot; box: { current: HTMLDivElement | null }; opening: WindowOpening }) {
   const { t, number, date } = useI18n();
   const client = useQueryClient();
   const me = useMe();
   const now = currentLimits(bot);
   const [draft, setDraft] = useState<SafetyLimits>(now);
+  const [stopsOpen, setStopsOpen] = useState(!!opening.stop);
+  useLayoutEffect(() => {
+    const { stop } = opening;
+    if (!stop) return;
+    // Following another stop while the window is open keeps any unsaved edits.
+    setStopsOpen(true);
+    const frame = requestAnimationFrame(() => showSafetyStop(stop));
+    return () => cancelAnimationFrame(frame);
+  }, [opening]);
   const [confirming, setConfirming] = useState(false);
   const queueId = useId();
   const formId = useId();
@@ -132,16 +149,17 @@ function SafetyForm({ bot, box }: { bot: Bot; box: { current: HTMLDivElement | n
         </div>
         {/* The ten stops, one fold deeper: most people never change them. Shut, it says how many differ from the
             default. */}
-        <Collapsible>
+        <Collapsible open={stopsOpen} onOpenChange={setStopsOpen}>
           <CollapsibleTrigger className={`${fold} text-left font-semibold text-dc-strong`}>
             <ChevronRight aria-hidden className="size-4 flex-none text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
             <T source={"Runaway-bot stops"} />
             {stopsChanged ? <>{" "}<span className="font-normal text-muted-foreground"><span aria-hidden="true">· </span>{t("{count} changed", { count: number(stopsChanged) })}</span></> : null}
           </CollapsibleTrigger>
-          <CollapsibleContent className="grid gap-3 pt-2">
-            <span className="text-[13px] text-muted-foreground"><T source={"Past one of these in 10 minutes,"} /> {bot.name}<T source={"'s bans, kicks and deletes are stopped for 30 minutes and you're told."} /></span>
+          {/* Give the fold the highlight's full width. Each row keeps 8px inside its painted edges. */}
+          <CollapsibleContent className="-mx-2 grid gap-3 pt-2">
+            <span className="mx-2 text-[13px] text-muted-foreground"><T source={"Past one of these in 10 minutes,"} /> {bot.name}<T source={"'s bans, kicks and deletes are stopped for 30 minutes and you're told."} /></span>
             {SAFETY_KINDS.map((kind) => (
-              <div key={kind} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div key={kind} id={`safety-stop-${kind}`} className="-my-1 flex flex-col gap-2 rounded-[6px] px-2 py-1 sm:flex-row sm:items-center">
                 <span className="min-w-0 flex-1 text-sm text-dc-strong first-letter:uppercase">{translateText(SAFETY_LABELS[kind])}</span>
                 <LimitSelect label={translateText(SAFETY_LABELS[kind])} value={draft.breaker[kind]} defaultValue={SAFETY_DEFAULTS.breaker[kind]} onChange={(value) => setDraft({ ...draft, breaker: { ...draft.breaker, [kind as SafetyKind]: value } })} />
               </div>

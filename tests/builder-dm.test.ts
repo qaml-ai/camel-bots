@@ -8,7 +8,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, choiceForm, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { APPROVED_TOOLS, typedApproval } from "../src/shared/card-answers.ts";
+import { APPROVALS, BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
@@ -27,6 +28,7 @@ import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  page: { id: "300000000000000063", username: "page", global_name: "Page", avatar: null },
   delivery: { id: "300000000000000062", username: "delivery", global_name: "Delivery", avatar: null },
   mw: { id: "300000000000000061", username: "mw", global_name: "Mw", avatar: null },
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: "abc" },
@@ -80,7 +82,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
-  delivery: "700000000000000062",
+  page: "700000000000000063", delivery: "700000000000000062",
   mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
@@ -90,7 +92,7 @@ const DMS: Record<Who, string> = {
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
+const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -1364,6 +1366,123 @@ test("a worker's status line says how it ended", () => {
   assert.equal(ended({ stopped: "spend_limit" }), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
   assert.equal(ended({ error: "boom" }, { status: "failed" }), "❌ **@dice**: couldn't finish");
   assert.equal(builderToolStatus("bot__work_on_bot", { bot: "dice" }), "🧑‍🔧 handing @dice to its worker");
+});
+
+test("every approved tool has a Discord DM card", () => {
+  for (const tool of APPROVED_TOOLS) assert.ok(Object.hasOwn(APPROVALS, tool), tool);
+});
+
+test("page approvals in DMs show only the owner's cards and decline an editor before posting", async t => {
+  const ownerBot = "b00000000000000e1", editedBot = "b00000000000000e2";
+  t.after(async () => {
+    await db.query("delete from app_bots where bot = any($1)", [[ownerBot, editedBot]]);
+    await db.query("delete from discord_bots where bot = any($1)", [[ownerBot, editedBot]]);
+  });
+  await owns("page", ownerBot);
+  await owns("ana", editedBot);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'card-mochi'), ($2, 'card-pebble')", [ownerBot, editedBot]);
+  await db.query("insert into bot_shares (bot) values ($1)", [editedBot]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [editedBot, USERS.page.id]);
+
+  const cases = [
+    ["invite_editor", { username: " @LE_O " }, "Let @le\\_o edit card-mochi?", "Create link", "Not now", 1],
+    ["remove_bot_secret", { name: "SCORE_KEY" }, "Remove SCORE\\_KEY from card-mochi?", "Remove it", "Keep it", 4],
+    ["turn_off_public_link", {}, "Turn off card-mochi's link?", "Turn off", "Keep it on", 4],
+    ["turn_off_public_link", { leaveServers: true }, "Turn off card-mochi's link?", "Turn off and remove", "Keep it on", 4],
+  ] as const;
+  dm("page", "show the page actions");
+  const { requestId } = await prompted("page", "show the page actions");
+  const agent = agentOf("page")!;
+  const requests = [ownerBot, editedBot].flatMap(bot => cases.flatMap(([name, args]) =>
+    [name, `bot__${name}`].map(tool => ({ kind: "approval" as const, message: "Allow?", detail: { tool, arguments: { bot, ...args } } }))));
+  const inputs = camelRun.suspend(agent.id, requestId, requests);
+  await eventually(async () => Object.keys((await turnOf(requestId))?.inputs ?? {}).length === cases.length * 2);
+  await until(() => inputs.slice(cases.length * 2).every(input => input.state === "declined"));
+  for (const [index, input] of inputs.entries()) {
+    const [name, args, title, yes, no, style] = cases[Math.floor(index / 2) % cases.length];
+    const card = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${input.id}:y`);
+    if (requests[index].detail.arguments.bot === editedBot) {
+      assert.equal(input.state, "declined");
+      assert.match((input.answer?.content as { reason: string }).reason, /^Only the bot's owner can/);
+      assert.equal(card, undefined);
+      continue;
+    }
+    assert.equal(input.state, "pending");
+    assert.ok(card);
+    assert.equal(card.body.content.split("\n")[0], `**${title}**`);
+    if (name === "invite_editor") assert.equal(card.body.content.split("\n")[1], "-# They can change anything in card-mochi, including its code, and publish it. Only add someone you know. The link works once, only for @le\\_o, for 7 days.");
+    if (name === "remove_bot_secret") assert.equal(card.body.content.split("\n")[1], "-# What card-mochi uses it for stops working now. This can't be undone. To use it again, add it again.");
+    if (name === "turn_off_public_link") assert.equal(card.body.content.split("\n")[1], "leaveServers" in args
+      ? "-# The link stops working now, and card-mochi is removed from every server that added it with the link."
+      : "-# The link stops working now. card-mochi stays in servers that already added it.");
+    assert.deepEqual(card.body.components[0].components.map((b: { label: string; style: number }) => [b.label, b.style]), [[yes, style], [no, 2]]);
+    assert.equal(typedApproval("yes", requests[index].detail.tool), false);
+    await interact("page", `cb:a:${input.id}:${index === 0 ? "y" : "n"}`);
+  }
+  const resumed = camelRun.resumeOf(requestId);
+  await eventually(async () => (await turnOf(requestId)).request === resumed);
+  const link = `${publicUrl}/join/test-editor-invite`;
+  const invite = inputs[0];
+  const ref = "test-invite-card-ref";
+  t.mock.method(Builder.prototype, "editorInviteCard", async (person: string, bot: string, card: string) => {
+    assert.deepEqual([person, bot, card], [USERS.page.id, ownerBot, ref]);
+    return { username: "le_o", url: link };
+  });
+  const posted = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${invite.id}:y`)!;
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolName: "invite_editor", toolCallId: invite.toolCallId,
+    result: { content: [{ type: "text", text: JSON.stringify({ username: "le_o", link: "shown on the card", card: ref }) }] }, isError: false });
+  await until(() => contentOf("page", posted).content.endsWith(`Send it to @le\\_o. It works once, only for them, for 7 days.\n<${link}>`));
+  camelRun.end(agent.id, resumed, { reply: `Open [Settings](${publicUrl}/bots/${ownerBot}?tab=settings).` });
+  await eventually(async () => (await turnOf(requestId)).state === "ended");
+  assert.ok([...posts("page"), ...edits("page")].some(post => post.body.content?.includes(`[Settings ↗](<${publicUrl}/bots/${ownerBot}?tab=settings>)`)));
+});
+
+test("DM template approval cards show the choice and whether the approved update went through", async () => {
+  const bot = "b00000000000000e3";
+  await owns("page", bot);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'card-template')", [bot]);
+  dm("page", "update the ready-made parts");
+  const { requestId } = await prompted("page", "update the ready-made parts");
+  const agent = agentOf("page")!;
+  const cases = [
+    ["update_templates", "Update card-template's ready-made parts?", "Update it", "Not now", "Updating…", "You updated card-template"],
+    ["update_templates", "Update card-template's ready-made parts?", "Update it", "Not now", "Updating…", "Didn't update"],
+    ["undo_template_update", "Undo card-template's last template update?", "Undo it", "Keep it", "Undoing…", "You undid the update"],
+    ["undo_template_update", "Undo card-template's last template update?", "Undo it", "Keep it", "", "Kept the update"],
+    ["update_templates", "Update card-template's ready-made parts?", "Update it", "Not now", "Updating…", "-# Closed"],
+    ["undo_template_update", "Undo card-template's last template update?", "Undo it", "Keep it", "Undoing…", "-# Closed"],
+  ] as const;
+  const inputs = camelRun.suspend(agent.id, requestId, cases.map(([tool], i) => ({
+    kind: "approval", message: "Allow?", detail: { tool: `bot__${tool}`, arguments: { bot, ...(i === 0 ? { pages: ["tickets", "moderation"] } : {}) } },
+  })));
+  for (const [i, input] of inputs.entries()) {
+    const [, title, yes, no, busy, declined] = cases[i];
+    await carded(requestId, input.id);
+    const post = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${input.id}:y`)!;
+    const buttons = post.body;
+    assert.equal(buttons.content.split("\n")[0], `**${title}**`);
+    assert.equal(buttons.content.split("\n")[1], cases[i][0] === "update_templates"
+      ? "-# It gets the fixes its templates got since, and goes live in its servers. Your own changes stay. If its checks fail, card-template stays as it is." +
+        (i === 0 ? " It also adds these dashboard pages: tickets and moderation." : "")
+      : "-# card-template goes back to the code it had before, live in its servers as a new version.");
+    assert.deepEqual(buttons.components[0].components.map((b: { label: string; style: number }) => [b.label, b.style]), [[yes, 1], [no, 2]]);
+    await interact("page", `cb:a:${input.id}:${busy ? "y" : "n"}`);
+    await until(() => contentOf("page", post).content === buttons.content + "\n" + (busy || declined));
+  }
+  const resumed = camelRun.resumeOf(requestId);
+  await eventually(async () => (await turnOf(requestId)).request === resumed);
+  for (const [i, input] of inputs.slice(0, 3).entries()) {
+    const [tool, title, , , , done] = cases[i];
+    camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolName: tool, toolCallId: input.toolCallId,
+      result: { content: [{ type: "text", text: JSON.stringify({ status: i === 1 ? "failed" : "applied" }) }] }, isError: false });
+    await until(() => edits("page").some(edit => edit.body.content?.startsWith(`**${title}**`) && edit.body.content.endsWith("\n" + done)));
+  }
+  camelRun.end(agent.id, resumed, { reply: "Done." });
+  await eventually(async () => (await turnOf(requestId)).state === "ended");
+  for (const [i, input] of inputs.entries()) {
+    const post = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${input.id}:y`)!;
+    assert.equal(contentOf("page", post).content, post.body.content + "\n" + cases[i][5]);
+  }
 });
 
 test("an approval about a bot the person doesn't have gets no card: it's declined, saying why, and camel-builder asks again", async () => {

@@ -347,15 +347,19 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const bot = typeof detail.arguments?.bot === "string" ? (await bots.list(owner.id)).find(entry => entry.id === detail.arguments.bot) : undefined;
       const named = bot ? `@${bot.name}` : "a bot";
       if (tool === "publish_bot") return { kind: "approval", action: "publish", bot: bot?.name ?? null, message: `camel-builder asks to publish ${named}. If the person wants it live, call publish_bot.` };
-      const page = `That is confirmed on the bot's page: ${bot ? `${origin}/bots/${bot.id}` : origin}.`;
+      const card = `Confirm on the card in the camelBots web chat (${origin}) or in your camelBot DMs.`;
       // set_made_with: which way, and the charge its card shows (src/api/builder.ts).
       if (tool === "set_made_with") {
         const on = detail.arguments?.shown === true;
         const charge = on ? "" : detail.arguments?.credits === 0 ? ", free right now" : `, for ${MADE_WITH_OFF_CREDITS} credits now and ${MADE_WITH_OFF_CREDITS} every ${MADE_WITH_OFF_DAYS} days`;
-        return { kind: "approval", action: on ? "put back Made with camelAI" : "take off Made with camelAI", bot: bot?.name ?? null, message: `camel-builder asks to ${on ? "put “Made with camelAI” back on" : "take “Made with camelAI” off"} ${named}${charge}. ${page}` };
+        return { kind: "approval", action: on ? "put back Made with camelAI" : "take off Made with camelAI", bot: bot?.name ?? null, message: `camel-builder asks to ${on ? "put “Made with camelAI” back on" : "take “Made with camelAI” off"} ${named}${charge}. ${card}` };
       }
-      const verb = ({ rollback_bot: "roll back", delete_bot: "delete", uninstall: "remove from a channel", add_all_channels: "add to every channel of a server" } as Record<string, string>)[tool] ?? tool;
-      return { kind: "approval", action: verb, bot: bot?.name ?? null, message: `camel-builder asks to ${verb} ${named}. ${page}` };
+      const verb = ({
+        rollback_bot: "roll back", delete_bot: "delete", uninstall: "remove from a channel", add_all_channels: "add to every channel of a server",
+        invite_editor: "invite someone to edit", remove_bot_secret: "remove a saved secret from", turn_off_public_link: "turn off the public link for",
+      } as Record<string, string>)[tool] ?? tool;
+      const leave = tool === "turn_off_public_link" && detail.arguments?.leaveServers === true ? " The bot will leave every server that added it with the link." : "";
+      return { kind: "approval", action: verb, bot: bot?.name ?? null, message: `camel-builder asks to ${verb} ${named}.${leave} ${card}` };
     }
     if (input.kind === "question") {
       const questions = (detail.questions ?? []) as Array<{ question: string; options?: Array<{ label: string }>; allowOther?: boolean }>;
