@@ -84,6 +84,7 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   reads are capped at **60 calls to Twitch a minute** (`TWITCH_LIMITS.readsPerMinute`); cached answers are free
   (stream 30 s, channel 60 s, user 10 min, videos 5 min). Twitch's own budget is 800 calls a minute for the app, 100
   of them kept for subscriptions and alerts. Channels: **100 a bot, 300 an owner** (shared by all its bots).
+  Other people's servers share at most half of each, 50 a bot and 150 an owner, so the owner's own servers always have room.
 - **How a go-live is learned: pushed, not polled.** Twitch posts to camel's `/webhooks/twitch`, signed with the
   EventSub secret; camel turns it into one inbox row per bot that hears the channel, a few seconds after Twitch saw
   it. **Requests per hour per stream: none.** The module's own reads are 1 per go-live at most (only when Twitch was
@@ -94,8 +95,9 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   token would have to be the owner's key. This module doesn't. (`ctx.fetch` is used only for YouTube @names: at most
   10 a form.)
 - **YouTube needs no key**: the public feeds need none, and camel's poller does the fetching. Limits: **20 feeds a bot,
-  100 an owner** (shared with any other module's feeds; a channel is 1 feed, or 2 while a server wants its Shorts), a
-  poll every **5 to 15 minutes**, up to **10 new items a poll**, seen items kept 30 days, failures backed off to 6
+  100 an owner** (shared with any other module's feeds; a channel is 1 feed, or 2 while a server wants its Shorts).
+  Other people's servers share at most half of each, 10 a bot and 50 an owner, so the owner's own servers always have room.
+  camel polls every **5 to 15 minutes**, up to **10 new items a poll**, with seen items kept 30 days, failures backed off to 6
   hours, and `ctx.feeds.read` cached **5 minutes** at **30 reads an owner a minute**.
 - **The optional `YOUTUBE_KEY`** (a free YouTube Data API key, the bot owner's, in `ctx.secrets`, so the bot only ever
   holds a stand-in) resolves `@name` and `youtube.com/@name`: `channels.list?forHandle`, 1 unit of the key's 10,000 a
@@ -122,8 +124,10 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   counted, and in an others' server always its own, so a stranger's server from before this release counts at once,
   and a server not seen since the update counts as others' until it is (it fails closed). A FEATURED channel (the
   manifest's own) isn't counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts
-  feed, watched from code, is. One query counts them, each channel once. A new follow past it (Add channels, card and page; a member's
-  link and its Check; a blocked member's row taken over), and turning Shorts on past it, say "The bot's owner has set
+  feed, watched from code, is. One query counts them, each channel once.
+  In the owner's servers, Add re-watches the channel's feeds and turning on Shorts re-watches Shorts, so camel counts them as the owner's.
+  A new follow past that half (Add channels, card and page; a member's link and its Check; a blocked member's row
+  taken over), and turning Shorts on past it, say "The bot's owner has set
   how many channels other servers can follow, and that's reached." (Shorts: refused on the page; through /settings the
   rows stay without Shorts and a `shorts` problem says why.) camel's own limits are said there without the owner's
   counts: "The bot can't follow more channels right now. Ask its owner." The owner's own adds are never counted or

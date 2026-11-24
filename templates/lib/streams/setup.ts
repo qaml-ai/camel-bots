@@ -10,7 +10,7 @@ import { counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, save
 export { shortsOverShare } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
-import { channelOfHandle, startWatching, syncWatch } from "./youtube.ts";
+import { channelOfHandle, claimWatches, startWatching, syncWatch } from "./youtube.ts";
 import { readLink, safe } from "./links.ts";
 import { markTested } from "./history.ts";
 import { listCard, liveAlert, panelCard, roleHazard, roleText, setupCard, where, type AlertView } from "./views.ts";
@@ -211,7 +211,7 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
     return platform === "twitch" ? { twitch: safe(existing.name, 60) } : { text: `Following **${safe(existing.name, 60)}** on YouTube. New videos go to ${destination}, usually within 15 minutes.` };
   }
   if (platform === "twitch") return addTwitch(ctx, form, key, own);
-  const watched = await startWatching(ctx, key, () => lookup(ctx, form));
+  const watched = await startWatching(ctx, key, Boolean(own.shorts), () => lookup(ctx, form));
   if ("refused" in watched) {
     const stop = watched.refused === LOOKUP_WAIT || watched.refused === CAMEL_FULL_OTHERS || /the most camel allows/.test(watched.refused);
     return { text: watched.refused, ...(stop ? { stop: true as const } : {}) };
@@ -400,7 +400,13 @@ export async function onSettingsChanged(guild: string, changed: ReadonlyArray<Ex
     const on = settings.shorts && !(await shortsOverShare(ctx, guild));
     await core.problem(guild, "shorts", settings.shorts && !on ? SHORTS_OVER : null);
     await ctx.shared.sql.exec("update streams_channels set shorts = ? where guild_id = ? and platform = 'youtube'", on ? 1 : 0, guild);
-    for (const row of (await serverRows(ctx, guild)).filter(found => found.platform === "youtube")) await syncWatch(ctx, row.key);
+    const watches = [];
+    for (const row of await serverRows(ctx, guild)) {
+      if (row.platform !== "youtube") continue;
+      const state = await syncWatch(ctx, row.key);
+      if (on && state) watches.push({ id: row.key, state });
+    }
+    for (const { id, state } of watches) await claimWatches(ctx, id, { feed: false, shorts: true }, state);
   }
 }
 

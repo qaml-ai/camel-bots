@@ -99,11 +99,15 @@ async function moreLine(ctx: Ctx, core: StreamsCore, row: Channel, channel: stri
 
 /**
  * The bot starts watching a channel (Add channels): one read of its uploads feed shows it exists and gives its name,
- * the channel feed when that 404s, then a watch. A channel the bot watches already needs neither. Its name, or what to
- * say instead.
+ * the channel feed when that 404s, then a watch. For an existing watch, skip the lookup and claim the feeds this
+ * server wants if it's one of the owner's. Its name, or what to say instead.
  */
-export async function startWatching(ctx: Ctx, id: string, spend?: () => Promise<string | null>): Promise<{ name: string | null } | { refused: string }> {
-  if (await ctx.shared.kv.get(stateKey(id))) return { name: null };
+export async function startWatching(ctx: Ctx, id: string, shorts: boolean, spend?: () => Promise<string | null>): Promise<{ name: string | null } | { refused: string }> {
+  const state = await ctx.shared.kv.get<FeedState>(stateKey(id));
+  if (state) {
+    await claimWatches(ctx, id, { feed: true, shorts }, state);
+    return { name: null };
+  }
   // The reads below are a lookup of the server's (Add channels counts them): the words when they're used up.
   const wait = spend ? await spend() : null;
   if (wait) return { refused: wait };
@@ -130,6 +134,18 @@ export async function startWatching(ctx: Ctx, id: string, spend?: () => Promise<
   }
   await ctx.shared.kv.set(stateKey(id), { feed, shorts: false, fails: 0 });
   return { name: items[0]?.author ?? null };
+}
+
+/**
+ * Re-watch the feeds this server wants so camel counts them as the owner's. Only events in one of the owner's
+ * servers may claim (Add channels, the setup card, the page or /settings). The daily sweep and other events without
+ * a server also see ctx.othersServer === false. A claim there would hand a stranger's watch to the owner.
+ */
+export async function claimWatches(ctx: Ctx, id: string, kinds: { feed: boolean; shorts: boolean }, state?: FeedState): Promise<void> {
+  if (ctx.othersServer !== false) return;
+  state ??= await feedState(ctx, id);
+  if (kinds.feed && (state.feed !== "uploads" || !isFeatured(id))) await setWatch(ctx, feedUrl(id, state.feed), true);
+  if (kinds.shorts && wantedFeeds(state).includes("shorts")) await setWatch(ctx, feedUrl(id, "shorts"), true);
 }
 
 function youtubeDown(error: unknown): string {
@@ -161,20 +177,22 @@ async function setWatch(ctx: Ctx, url: string, on: boolean): Promise<boolean> {
 
 /**
  * The bot's watches of one channel made right after rows changed (an add, a removal, Shorts turned on or off): the
- * Shorts feed while a server wants Shorts, and nothing once no server follows it. FEATURED's are the manifest's.
+ * Shorts feed while a server wants Shorts, and nothing once no server follows it. Return the previous state so a
+ * server turning Shorts on can claim an existing watch without repeating one it just made.
  */
-export async function syncWatch(ctx: Ctx, id: string): Promise<void> {
+export async function syncWatch(ctx: Ctx, id: string): Promise<FeedState | null> {
   const state = await ctx.shared.kv.get<FeedState>(stateKey(id));
-  if (!state) return;
+  if (!state) return null;
   if (!(await anyFollow(ctx, "youtube", id)) && !isFeatured(id)) {
     // The state goes only once camel has let go of every URL: a failed unwatch is tried again (the daily sweep, by URL).
     const feed = await setWatch(ctx, feedUrl(id, state.feed), false);
     const shorts = !state.shorts || await setWatch(ctx, feedUrl(id, "shorts"), false);
     if (feed && shorts) await ctx.shared.kv.delete(stateKey(id));
-    return;
+    return null;
   }
   const shorts = state.feed === "uploads" && await anyShorts(ctx, id);
   if (shorts !== state.shorts && await setWatch(ctx, feedUrl(id, "shorts"), shorts)) await ctx.shared.kv.set(stateKey(id), { ...state, shorts });
+  return state;
 }
 
 /**

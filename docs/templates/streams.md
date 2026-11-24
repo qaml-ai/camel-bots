@@ -397,7 +397,8 @@ row  "Check" (primary, `streams:proof`) · "Cancel" (`streams:proof:no`)
   - Not there: "I don't see **cb-7F3KQ** in your bio yet. Twitch can take up to 10 minutes to show me a change, so try
     again in a few minutes." camel keeps a channel's bio for 10 minutes once anything reads it, which is why the form
     submit reads nothing: a member who adds the code before the first Check is seen at once.
-  - The bot's 100 Twitch channels: "This bot follows as many Twitch channels as camel allows. Ask the staff."
+  - When a Twitch channel limit is reached in one of the owner's servers, "This bot can't follow more Twitch channels right now. Ask the server's staff to remove one."
+    In someone else's server, "The bot can't follow more channels right now. Ask its owner."
   - Older than 30 minutes: "That code ran out. Press Link my channel to start again."
   - A 60-second cooldown per member: "Give it a minute, then try again."
 - **Cancel**: "Okay. Nothing changed."
@@ -569,6 +570,7 @@ shapes is taken for this module's: one nobody follows is unwatched (8.6), and kv
 to remove it calls `unwatch`. The Shorts feed is watched while any server following the channel has Shorts on (kept
 right on adds, removals and `settingsChanged`). `FEATURED`'s YouTube channels go in the manifest's `feeds` instead
 (their uploads URLs), as its Twitch ones go in `twitch.channels`, and are never unwatched by code.
+In the owner's servers, Add re-watches the channel's feeds and turning on Shorts re-watches Shorts, so camel counts them as the owner's.
 
 **The cap.** camel allows 20 feeds a bot and 100 an owner, shared with any other module's feeds. A channel is one
 feed, or two while a server wants its Shorts. So a bot follows 20 YouTube channels at most (10 if every one has Shorts

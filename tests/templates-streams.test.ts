@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, textOf, type Run } from "./template-harness.ts";
 import { OVER_SHARE } from "../templates/lib/streams/store.ts";
-import { logs, PAGE, pageBot, read, RETRO, seedTwitchShare, seedYouTubeRows, streamsHosts } from "./templates-streams-page-rig.ts";
+import { call, logs, PAGE, pageBot, read, RETRO, seedTwitchShare, seedYouTubeRows, streamsHosts } from "./templates-streams-page-rig.ts";
 import {
   addChannels, addRow, ALERTS, answer, bareBot, bo, cy, DAY, edits, events, feedUrl, fireAll, held, HOUR, kv, MEMBERS, mentions, ok, PING,
   pool, problems, QUIET, rowFor, rows, sent, sends, setStreams, setup, skip, streamsBot, streamsFiles, streamsSettings, sweep, timers,
@@ -131,6 +131,66 @@ test("5. A YouTube channel is added by one read of its uploads feed and one watc
     const gone = await addChannels(rig, ["youtube.com/channel/UCnope"]);
     assert.match(answer(gone), /I can't find that YouTube channel\. Paste its link, like youtube\.com\/channel\/UC…/);
     assert.equal(rowFor(rig, "youtube", "UCnope"), undefined);
+  } finally { rig.close(); }
+});
+
+for (const others of [false, true]) {
+  test(`Add and turning Shorts on ${others ? "leave existing watches alone in another server" : "claim the server's feeds in an owner's server"}`, { skip, timeout: 120_000 }, async () => {
+    const { rig, feeds } = await pageBot();
+    try {
+      const guild = IDS.guildB, fallback = feedUrl(RETRO, "all");
+      rig.othersServer = true;
+      setStreams(rig, { shorts: true });
+      feeds.serve(YT).serve(fallback);
+      ok(await addChannels(rig, [UC, RETRO]));
+      assert.deepEqual(feeds.watches, [YT, YT_SHORTS, fallback]);
+
+      rig.othersServer = others;
+      feeds.clear();
+      ok(await addChannels(rig, [UC, RETRO], { guild }));
+      assert.equal(rows(rig, guild).length, 2);
+      assert.deepEqual(feeds.watches, others ? [] : [YT, fallback]);
+      assert.deepEqual(feeds.reads, []);
+
+      feeds.clear();
+      const panel = ok(await rig.command("settings", {}, { guild }));
+      ok(await rig.click("core:s:flip:streams:shorts", { guild, messageId: rig.lastMessageId(panel) }));
+      assert.equal(rowFor(rig, "youtube", UC, guild)?.shorts, 1);
+      assert.deepEqual(feeds.watches, others ? [] : [YT_SHORTS]);
+
+      // The dashboard Add uses the server's Shorts setting too.
+      ok(await rig.click("streams:remove", { guild, values: [`youtube:${UC}`] }));
+      feeds.clear();
+      await call(rig, "add", { links: UC }, "owner", { guild });
+      assert.equal(rowFor(rig, "youtube", UC, guild)?.shorts, 1);
+      assert.deepEqual(feeds.watches, others ? [] : [YT, YT_SHORTS]);
+      assert.deepEqual(feeds.reads, []);
+    } finally { rig.close(); }
+  });
+}
+
+test("an owner's Add claims a FEATURED channel's existing Shorts watch and skips its manifest uploads", { skip, timeout: 120_000 }, async () => {
+  const files = await streamsFiles();
+  const entries = [{ platform: "youtube", id: UC }];
+  files["lib/streams/config.ts"] = files["lib/streams/config.ts"]!.replace(/(export const FEATURED:[^\n]* = )\[\];/, `$1${JSON.stringify(entries)};`);
+  const { rig, feeds } = await streamsBot(files);
+  try {
+    feeds.watching.add(YT); // The manifest's uploads watch.
+    feeds.serve(YT);
+    rig.othersServer = true;
+    await setup(rig);
+    ok(await rig.click("streams:remove", { values: [`youtube:${UC}`] }));
+    setStreams(rig, { shorts: true });
+    ok(await addChannels(rig, [UC]));
+    assert.ok(feeds.watching.has(YT_SHORTS));
+
+    rig.othersServer = false;
+    setStreams(rig, { shorts: true }, IDS.guildB);
+    await setup(rig, IDS.guildB);
+    ok(await rig.click("streams:remove", { guild: IDS.guildB, values: [`youtube:${UC}`] }));
+    feeds.clear();
+    ok(await addChannels(rig, [UC], { guild: IDS.guildB }));
+    assert.deepEqual(feeds.watches, [YT_SHORTS]);
   } finally { rig.close(); }
 });
 
@@ -278,8 +338,7 @@ test("Camel's Twitch and feed limits in another server give only the owner's nex
   } finally { rig.close(); }
 });
 
-// A member's words name no counts of the owner's anywhere, and the staff are who they can ask.
-test("a member's Check keeps its Camel limit words, without the owner's counts, in another server", { skip, timeout: 120_000 }, async () => {
+test("a member's Check names who to ask when camel refuses the Twitch follow", { skip, timeout: 120_000 }, async () => {
   const { rig, twitch } = await streamsBot();
   try {
     rig.othersServer = true;
@@ -289,11 +348,19 @@ test("a member's Check keeps its Camel limit words, without the owner's counts, 
     const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(answer(form))?.[1];
     assert.ok(code);
     twitch.know("bo_live", { description: code });
-    for (const error of ["a bot hears 100 Twitch channels at most", "one person's bots hear 300 Twitch channels at most together"]) {
-      twitch.fail("follow", error);
-      assert.equal(answer(await rig.click("streams:proof", { user: bo })), "This bot follows as many Twitch channels as camel allows. Ask the staff.");
-      assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
-      rig.exec("delete from core_cooldowns where name = 'check'");
+    for (const others of [true, false]) {
+      rig.othersServer = others;
+      const limits = others
+        ? ["For them, a bot hears 50 Twitch channels at most", "For them, one person's bots hear 150 Twitch channels at most together"]
+        : ["a bot hears 100 Twitch channels at most", "one person's bots hear 300 Twitch channels at most together"];
+      for (const error of limits) {
+        twitch.fail("follow", error);
+        assert.equal(answer(await rig.click("streams:proof", { user: bo })), others
+          ? "The bot can't follow more channels right now. Ask its owner."
+          : "This bot can't follow more Twitch channels right now. Ask the server's staff to remove one.");
+        assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
+        rig.exec("delete from core_cooldowns where name = 'check'");
+      }
     }
   } finally { rig.close(); }
 });
@@ -866,6 +933,21 @@ test("31. Six videos from one channel in 10 minutes: three posts, then one …an
     assert.match(textOf(edits(posts[5]!)[0]!.message), /…and 3 more new videos/);
     assert.equal(edits(posts[5]!)[0]!.id, more.id, "the same line, edited");
     assert.equal(rowFor(rig, "youtube", UC)!.burst_n, 6);
+  } finally { rig.close(); }
+});
+
+test("the serverless daily check makes no claim when the watched feeds already match", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await streamsBot();
+  try {
+    rig.othersServer = true;
+    setStreams(rig, { shorts: true });
+    feeds.serve(YT);
+    ok(await addChannels(rig, [UC]));
+    assert.deepEqual(feeds.watches, [YT, YT_SHORTS]);
+    feeds.clear();
+    await sweep(rig);
+    assert.deepEqual(feeds.reads, [YT]);
+    assert.deepEqual(feeds.asked("watch"), []);
   } finally { rig.close(); }
 });
 
