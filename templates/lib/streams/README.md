@@ -168,6 +168,7 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   `liveSafetyNet`, `dailyTwitch`), `deliver.ts` (fan-out, timers, FEATURED's rows, `systemChannel`).
 - **YouTube**: `youtube.ts` (`onFeed`, `postVideo`, the watch and its fallback, the daily check, `channelOfHandle`,
   and `leftServer`, which lets go of what a server that removed the bot followed).
+  The daily sweep also checks up to 10 servers with channels. It removes their channels only when Discord or camel says the bot is gone, never when Discord is slow or down.
 - **Members**: `members.ts` (the panel, the code, Check, the checks, Remove). **Pings**: `pings.ts` (`pingFor`,
   `checkPingRole`, Notify me and its queue job). **Reading what people paste**: `links.ts`.
 - **The table**: `store.ts` (`MIGRATIONS`, every query). **Commands and customIds**: `index.ts`.

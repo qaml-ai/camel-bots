@@ -439,6 +439,10 @@ export async function sweep(rig: TemplateRig, options: { daily?: boolean } = {})
   return ok(await rig.schedule("core:sweep", null));
 }
 
+/** The servers this event asked Discord about, including reads that threw. */
+export const serverReads = (run: Run): string[] =>
+  run.calls.filter(call => call.method === "getServer").map(call => String(call.args[0]));
+
 /** The setup card's message id (its buttons are pressed on it). */
 export async function setup(rig: TemplateRig, guild: string = IDS.guildA): Promise<{ run: Run; id: string }> {
   const run = await rig.command("stream setup", {}, { guild });

@@ -707,11 +707,10 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
   moderator role is never handed out by a member's press. If the role the bot made is later given permissions, or is a
   bot's or an integration's, Notify me refuses it and the setup card says why. The setup card offers Make a ping role
   whenever the ping role isn't the bot's own.
-- **The bot removed from a server.** Nothing tells a bot it left: its next alert's post is refused, and then
-  `ctx.discord.getServer(guild)` answers "reads only servers the bot is added to". The server's rows are deleted and its
-  follows let go (`stopHearing`, `syncWatch`), so the server's channels stop counting against camel's caps (8.4, 8.6).
-  Any other answer (a channel it can't see, one deleted, Discord busy) leaves the rows: only that message says the bot
-  is gone, and no server's channels are deleted over a refusal that doesn't.
+- **The bot removed from a server.** A refused alert can trigger a server check. The daily sweep also checks up to 10
+  servers with channels, even if they never post. Only when Discord or camel says the bot is gone does the bot delete
+  that server's rows and release the follows only it used (`stopHearing`, `syncWatch`, 8.4, 8.6). If Discord is slow
+  or down, the server keeps its channels.
 - **A ping role that can't be pinged.** Not mentionable: the setup card, Test alert, the role select and each alert
   that pings say how to fix it. Under a persona (a server with two or more camel bots), role pings fail whatever the
   role. The module can't see that, so Test alert says it in general terms (section 11).

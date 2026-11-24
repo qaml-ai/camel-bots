@@ -7,7 +7,7 @@ import type { Ctx, FeedEvent } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
 import { FEATURED, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
 import { SETTINGS, type StreamsCore } from "./settings.ts";
-import { anyFollow, anyShorts, CAMEL_FULL_OTHERS, followedKeys, rowsFor, saveRow, type Channel } from "./store.ts";
+import { anyFollow, anyShorts, CAMEL_FULL_OTHERS, followedKeys, rowsFor, saveLeftChecks, saveRow, serversToCheck, type Channel } from "./store.ts";
 import { fanOut, featuredRows, later, NO_ALERTS_CHANNEL, stopHearing, systemChannel, type Video } from "./deliver.ts";
 import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
@@ -286,20 +286,25 @@ async function reconcile(ctx: Ctx, core: StreamsCore, ids: readonly string[]): P
 }
 
 /**
- * The bot isn't in `guild` any more, as a post's refusal says: Discord answers "isn't added to" a channel, "can't see"
- * it, or that it "was deleted". Then the server's rows go, and every channel it alone follows is let go — a Twitch
- * follow, a YouTube feed — so a server that removed the bot doesn't hold a slot of camel's caps (100 Twitch channels, 20
- * feeds) for ever. A bot can't list its servers, so a refusal is how it finds out. False when the bot is still there: the
- * channel is the problem then, which core.post shows on /settings.
+ * Whether the bot is definitely out of `guild`: camel no longer lists the server for it (camel drops one only when
+ * Discord removes the bot, never for an outage), or Discord answers the server read with Unknown Guild (10004) or
+ * Missing Access (50001, the host's "can't see that channel" on this read). A Discord that is busy, slow or down says
+ * nothing about where the bot is, so it keeps the server's rows. A bot can't list its servers: this read is how it finds out.
  */
-export async function leftServer(ctx: Ctx, guild: string, problem: string): Promise<boolean> {
-  if (problem !== "not_added" && problem !== "no_access" && problem !== "gone") return false;
-  try { await ctx.discord.getServer(guild); return false; }
-  catch (error) {
-    // Only "not one of the bot's servers" says so: a Discord that is busy or down says nothing about where the bot is, and a
-    // server's channels are not deleted over one.
-    if (!/reads only servers the bot is added to|isn't in this server/.test(errorText(error))) return false;
+async function goneFrom(ctx: Ctx, guild: string): Promise<boolean> {
+  try {
+    await ctx.discord.getServer(guild);
+    return false;
+  } catch (error) {
+    return /reads only servers the bot is added to|isn't in this server|\(10004\)|\bUnknown Guild\b|can't see that channel/.test(errorText(error));
   }
+}
+
+/**
+ * The server's rows go, and every channel it alone follows is let go (a Twitch follow, a YouTube feed), so a server
+ * that removed the bot doesn't hold a slot of camel's limits or of other people's half for ever.
+ */
+async function dropServer(ctx: Ctx, guild: string): Promise<void> {
   const rows = await ctx.shared.sql.query<Channel>("select * from streams_channels where guild_id = ?", guild);
   await ctx.shared.sql.exec("delete from streams_channels where guild_id = ?", guild);
   for (const row of rows) {
@@ -307,7 +312,25 @@ export async function leftServer(ctx: Ctx, guild: string, problem: string): Prom
     else await syncWatch(ctx, row.key);
   }
   console.warn(`[streams] the bot is no longer in ${guild}: its ${rows.length} channels are gone, and what only it followed`);
+}
+
+/** A refused post may mean only its channel is gone. Check the server before releasing its follows. */
+export async function leftServer(ctx: Ctx, guild: string, problem: string): Promise<boolean> {
+  if (problem !== "not_added" && problem !== "no_access" && problem !== "gone") return false;
+  if (!await goneFrom(ctx, guild)) return false;
+  await dropServer(ctx, guild);
   return true;
+}
+
+/** Check membership even when none of a server's channels ever posts. An unclear answer waits its turn again. */
+export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<void> {
+  const checks: Record<string, number> = {};
+  for (const { guild_id } of await serversToCheck(ctx)) {
+    if (core.callsLeft() < 150 || core.timeLeft() < 4_000) break;
+    if (await goneFrom(ctx, guild_id)) await dropServer(ctx, guild_id);
+    checks[guild_id] = Date.now();
+  }
+  await saveLeftChecks(ctx, checks);
 }
 
 /**

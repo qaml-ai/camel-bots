@@ -9,7 +9,7 @@ import { MEMBER_KEYS, SETTINGS } from "./settings.ts";
 import { MIGRATIONS, channelPingRoles, counts, serverRows } from "./store.ts";
 import { inServer, rowNow, seedFeatured, type Payload } from "./deliver.ts";
 import { dailyTwitch, goLive, goOffline, liveSafetyNet, onTwitch, refreshAlert } from "./live.ts";
-import { dailyFeeds, onFeed, postVideo } from "./youtube.ts";
+import { dailyFeeds, onFeed, postVideo, sweepLeftServers } from "./youtube.ts";
 import { checkPingRole, notifyClick, roleJob } from "./pings.ts";
 import { cancelProof, checkProof, linkCard, linkForm, unlink } from "./members.ts";
 import { listCommand, onSettingsChanged, setupClick, setupView } from "./setup.ts";
@@ -107,6 +107,7 @@ export default defineModule({
       if (core.callsLeft() < 300) break;
       if (Date.now() - (value.at ?? 0) > 86_400_000) await ctx.shared.kv.delete(key);
     }
+    await sweepLeftServers(ctx, core);
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
     // The history log's cut: last and on its own, so a failure here undoes only the cut.

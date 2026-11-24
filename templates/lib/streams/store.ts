@@ -2,7 +2,7 @@
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
 // the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
-import { FEATURED, HANDLES, LOOKUPS, OTHERS_SHARE } from "./config.ts";
+import { FEATURED, HANDLES, LEFT_CHECKS, LOOKUPS, OTHERS_SHARE } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists streams_channels (guild_id text not null, platform text not null, key text not null, ext_id text,
@@ -88,6 +88,27 @@ export async function rowsFor(ctx: Ctx, platform: Platform, key: string, extId?:
 export async function serverRows(ctx: Ctx, guild: string): Promise<Channel[]> {
   return ctx.shared.sql.query<Channel>(
     "select * from streams_channels where guild_id = ? order by source = 'member', state = 'blocked', platform desc, name collate nocase", guild);
+}
+
+const leftChecksKey = "streams:left-checks";
+
+/** Servers with rows, never checked first (NULL), then oldest check first. Only the day's batch leaves SQLite. */
+export async function serversToCheck(ctx: Ctx): Promise<{ guild_id: string }[]> {
+  await kvReady(ctx);
+  return ctx.shared.sql.query<{ guild_id: string }>(`with checked as materialized (
+      select stamp.key as guild_id, stamp.value as at from kv, json_each(kv.value) as stamp where kv.key = ?
+    )
+    select servers.guild_id from (select distinct guild_id from streams_channels) as servers
+    left join checked using (guild_id) order by checked.at, servers.guild_id limit ?`, leftChecksKey, LEFT_CHECKS);
+}
+
+/** Merge today's checks into the shared kv map and forget every server whose last row went away. */
+export async function saveLeftChecks(ctx: Ctx, checks: Record<string, number>): Promise<void> {
+  await ctx.shared.sql.exec(`insert into kv (key, value)
+    select ?, json_group_object(stamp.key, stamp.value)
+    from json_each(json_patch(coalesce((select value from kv where key = ?), '{}'), ?)) as stamp
+    where exists (select 1 from streams_channels where guild_id = stamp.key)
+    on conflict (key) do update set value = excluded.value`, leftChecksKey, leftChecksKey, JSON.stringify(checks));
 }
 
 /** Whether any server still follows a channel (so the bot keeps hearing it). */

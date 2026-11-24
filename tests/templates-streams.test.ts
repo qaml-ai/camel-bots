@@ -6,11 +6,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, textOf, type Run } from "./template-harness.ts";
+import { LEFT_CHECKS } from "../templates/lib/streams/config.ts";
 import { OVER_SHARE } from "../templates/lib/streams/store.ts";
 import { call, logs, PAGE, pageBot, read, RETRO, seedTwitchShare, seedYouTubeRows, streamsHosts } from "./templates-streams-page-rig.ts";
 import {
   addChannels, addRow, ALERTS, answer, bareBot, bo, cy, DAY, edits, events, feedUrl, fireAll, held, HOUR, kv, MEMBERS, mentions, ok, PING,
-  pool, problems, QUIET, rowFor, rows, sent, sends, setStreams, setup, skip, streamsBot, streamsFiles, streamsSettings, sweep, timers,
+  pool, problems, QUIET, rowFor, rows, sent, sends, serverReads, setStreams, setup, skip, streamsBot, streamsFiles, streamsSettings, sweep, timers,
   UC, videoLine, YT, YT_ALL, YT_SHORTS,
 } from "./templates-streams-rig.ts";
 
@@ -1184,6 +1185,11 @@ test("A refusal that says the bot isn't in the server clears that server's rows 
     ok(await video.rig.feed(YT, { id: "yt:video:abc", title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }));
     assert.equal(rows(video.rig, IDS.guildB).length, 1, "the bot is still in the server: only that channel is the problem");
     assert.ok(video.feeds.watching.has(YT));
+    video.rig.refusals.set(`getServer:${IDS.guildB}`, "Discord timed out");
+    const slow = ok(await video.rig.feed(YT, { id: "yt:video:slow", title: "Another", link: "https://www.youtube.com/watch?v=slow" }));
+    assert.deepEqual(serverReads(slow), [IDS.guildB]);
+    assert.equal(rows(video.rig, IDS.guildB).length, 1);
+    assert.ok(video.feeds.watching.has(YT));
     video.rig.refuse.set(ALERTS, "camelBot isn't added to channel 200000000000000041 (add it there, or pick another channel)");
     video.rig.refusals.set(`getServer:${IDS.guildB}`, "ctx.discord.getServer reads only servers the bot is added to");
     ok(await video.rig.feed(YT, { id: "yt:video:def", title: "Another", link: "https://www.youtube.com/watch?v=def", author: "Sam Plays" }));
@@ -1193,6 +1199,106 @@ test("A refusal that says the bot isn't in the server clears that server's rows 
 });
 
 // --- Commands, settings and the sweep (13, 5.4, 6) ----------------------------------------------------------------
+
+for (const refusal of [
+  "ctx.discord.getServer reads only servers the bot is added to",
+  "the bot isn't in this server",
+  "Discord refused it: 404 (10004)",
+  "Discord refused it: 404 Unknown Guild",
+  "the bot's Discord app can't see that channel (it needs View Channel there)",
+]) {
+  test(`the daily sweep releases only the departed server's channels when getServer says "${refusal}"`, { skip, timeout: 120_000 }, async () => {
+    const { rig, feeds, twitch } = await streamsBot();
+    try {
+      const solo = "UCabcdefghijkl1234567890";
+      feeds.serve(YT).serve(feedUrl(solo));
+      twitch.know("sam").know("bob");
+      ok(await addChannels(rig, [UC, solo, "sam", "bob"], { guild: IDS.guildB }));
+      addRow(rig, { platform: "youtube", key: UC });
+      addRow(rig, { platform: "twitch", key: "sam" });
+      const kept = rows(rig);
+      assert.equal(rows(rig, IDS.guildB).length, 4);
+      assert.deepEqual(feeds.watching, new Set([YT, feedUrl(solo)]));
+      rig.refusals.set(`getServer:${IDS.guildB}`, refusal);
+      feeds.clear();
+      twitch.clear();
+
+      assert.deepEqual(serverReads(await sweep(rig)), [IDS.guildA, IDS.guildB]);
+      assert.deepEqual(rows(rig, IDS.guildB), []);
+      assert.deepEqual(rows(rig), kept);
+      assert.deepEqual(feeds.unwatches, [feedUrl(solo)]);
+      assert.deepEqual([...feeds.watching], [YT]);
+      assert.deepEqual(feeds.reads, [YT], "the daily feed check sees only the surviving channel");
+      assert.deepEqual(twitch.calls, ["unfollow:bob", "following"]);
+      assert.deepEqual([...twitch.heard.keys()], ["sam"]);
+      assert.deepEqual(Object.keys(kv<Record<string, number>>(rig, "streams:left-checks")!), [IDS.guildA]);
+    } finally { rig.close(); }
+  });
+}
+
+test("an inconclusive server read keeps its channels and is tried again on a later day", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds, twitch } = await streamsBot();
+  try {
+    const errors = ["Discord timed out", "Discord answered HTTP 503", "rate limited (try it again later)",
+      "busy", "database unavailable", "An other server can only be used from an event in that same server."];
+    const guilds = errors.map((_, i) => String(100000000000000100n + BigInt(i)));
+    feeds.serve(YT);
+    for (const [i, guild] of guilds.entries()) {
+      addRow(rig, { platform: "twitch", key: `quiet${i}` }, guild);
+      twitch.know(`quiet${i}`);
+      addRow(rig, { platform: "youtube", key: UC }, guild);
+      rig.refusals.set(`getServer:${guild}`, errors[i]!);
+    }
+    feeds.watching.add(YT);
+    for (let day = 0; day < 2; day++) {
+      assert.deepEqual(serverReads(await sweep(rig)), guilds);
+      for (const guild of guilds) assert.equal(rows(rig, guild).length, 2);
+      assert.deepEqual(feeds.unwatches, []);
+      assert.deepEqual(twitch.unfollows, []);
+      const checked = kv<Record<string, number>>(rig, "streams:left-checks")!;
+      for (const guild of guilds) assert.ok(checked[guild]! > 0);
+    }
+  } finally { rig.close(); }
+});
+
+test("the daily sweep checks ten distinct servers, never-checked first, then the least recently checked", { skip, timeout: 120_000 }, async () => {
+  const { rig } = await streamsBot();
+  try {
+    const guilds = Array.from({ length: LEFT_CHECKS + 3 }, (_, i) => String(100000000000000100n + BigInt(i)));
+    for (const guild of guilds) addRow(rig, { platform: "twitch", key: "sam" }, guild);
+    addRow(rig, { platform: "twitch", key: "bob" }, guilds[0]!);
+    const first = serverReads(await sweep(rig));
+    assert.equal(first.length, 10);
+    assert.deepEqual(first, guilds.slice(0, LEFT_CHECKS));
+    assert.deepEqual(serverReads(await sweep(rig, { daily: false })), []);
+
+    // A server lost its last row between sweeps. Give the others distinct previous times in reverse id order.
+    rig.execIn(null, "delete from streams_channels where guild_id = ?", first[0]!);
+    const times = Object.fromEntries(first.map((guild, i) => [guild, LEFT_CHECKS - i]));
+    rig.execIn(null, "update kv set value = ? where key = 'streams:left-checks'", JSON.stringify(times));
+    const due = [...guilds.slice(LEFT_CHECKS), ...first.slice(1).reverse()];
+    assert.deepEqual(serverReads(await sweep(rig)), due.slice(0, LEFT_CHECKS));
+    assert.deepEqual(Object.keys(kv<Record<string, number>>(rig, "streams:left-checks")!).sort(), guilds.slice(1));
+  } finally { rig.close(); }
+});
+
+for (const [budget, threshold] of [["callsLeft", 150], ["timeLeft", 4_000]] as const) {
+  test(`the daily server check stops mid-batch when ${budget} runs low`, { skip, timeout: 120_000 }, async () => {
+    const files = await streamsFiles(), core = "lib/core/core.ts";
+    // The module has room on its first budget check, then falls just below the threshold.
+    files[core] = files[core]!.replace(`${budget}: () => ${budget}(s)`, `${budget}: (() => {
+      const first = [${threshold}];
+      return () => first.shift() ?? ${threshold - 1};
+    })()`);
+    const { rig } = await streamsBot(files);
+    try {
+      for (const guild of [IDS.guildA, IDS.guildB]) addRow(rig, { platform: "twitch", key: "sam" }, guild);
+      assert.deepEqual(serverReads(await sweep(rig)), [IDS.guildA]);
+      assert.deepEqual(Object.keys(kv<Record<string, number>>(rig, "streams:left-checks")!), [IDS.guildA]);
+      assert.deepEqual(serverReads(await sweep(rig)), [IDS.guildB]);
+    } finally { rig.close(); }
+  });
+}
 
 test("/stream list names who is live and the channels followed, asks a member to wait 10 seconds, and says when there is nobody", { skip, timeout: 120_000 }, async () => {
   const { rig } = await streamsBot();
