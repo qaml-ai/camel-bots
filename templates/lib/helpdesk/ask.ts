@@ -26,7 +26,7 @@ export interface Asking {
 }
 
 /** What the slow path knows once the check ran. */
-interface Found { settings: HelpdeskSettings; state: State; way: Way; verdict: Verdict; earlier: Question | null; ratingTarget: Question | null; recentReply?: true; hasNotes: boolean }
+interface Found { settings: HelpdeskSettings; state: State; way: Way; verdict: Verdict; earlier: Question | null; ratingTarget: Question | null; hasNotes: boolean }
 
 const LETTERS = /[\p{L}\p{N}]/u;
 
@@ -135,20 +135,24 @@ async function askCorrection(timer: Timer, ctx: Ctx, core: HelpdeskCore, row: Qu
     const wait = await core.cooldown(timer.guild, row.user_id, "ask", 0);
     if (wait) return core.timers.set({ guild: timer.guild, kind: "reask", key: timer.key, when: wait, data: { ...data, waited: true } });
   }
+  let replyTo: string | null = null;
   if (row.reply_to === null && !row.quiet) {
-    // Before reply_to existed, Discord alone knew which answer this message pointed to. Read only that id.
+    // The previous prompt was erased. Get only the reference from the asker's own Discord message.
     const [message] = await ctx.discord.fetchMessages(row.channel_id, { before: String(BigInt(row.message_id) + 1n), limit: 1 })
       .catch(error => { unlessBusy("original reply target unavailable")(error); return []; });
-    if (message?.id === row.message_id && message.author.id === row.user_id) row.reply_to = message.replyTo ?? "";
+    if (message?.id === row.message_id && message.author.id === row.user_id) {
+      replyTo = message.replyTo ?? null;
+      row.reply_to = replyTo ? "reply" : "";
+    }
   }
   const edit = { row, key: `hd-edit-${row.message_id}-${row.asked_at.toString(36)}-${row.nonce}`, shown: "", recordedStatus: "" };
   await ask(ctx, core, settings, {
     guild: timer.guild, channel: row.channel_id, user: { id: row.user_id, name: row.user_name }, text: row.text, sourceId: row.message_id,
-    addressed, inHelp, parent, private: false, replyTo: row.reply_to || null, images: data.images, edit,
+    addressed, inHelp, parent, private: false, replyTo, images: data.images, edit,
   });
   if (edit.recordedStatus === "answering" && !edit.shown) return eraseQuestion(ctx, core, timer.guild, row, false);
   if (!edit.recordedStatus) {
-    await updateQuestion(ctx, timer.guild, row.id, { status: "removed", text: "", norm: "", answer: "", prompt: "edited", answer_id: "", changed_reply: edit.shown });
+    await updateQuestion(ctx, timer.guild, row.id, { status: "removed", text: "", norm: "", answer: "", prompt: "edited", answer_id: edit.shown, reply_to: "", changed_reply: "" });
   }
   if (!edit.shown && row.answer_id) await eraseReply(ctx, core, timer.guild, row, false);
 }
@@ -187,13 +191,13 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     if (q.private) await say(ctx, core, q, COPY.limit);
     return false;
   }
-  // An addressed pre-update message may have been a reply without a saved target. A quiet ask never was a reply.
+  // Without a verified target, a correction must not pick an unrelated recent question. A quiet ask never was a reply.
   const recent = q.edit?.row.reply_to === null && !quiet ? null : today.earlier;
   // Someone else is helping them: wait until they address the bot.
   if (quiet && recent && recent.people_at > now - LIMITS.stepBackMs) return false;
   // No check when the AI is paused (the checks are what costs).
   if (aiPaused(state)) return withoutAi(ctx, core, q, way);
-  const { source: ratingTarget, recentReply } = await replyContext(ctx, q, recent);
+  const ratingTarget = await replyContext(ctx, q, recent);
   const earlier = ratingTarget?.text && !erasedLine(ratingTarget) ? ratingTarget : null;
   const notes = await notesForCheck(ctx, q.guild, state, earlier ? `${earlier.text}\n${q.text}` : q.text);
   let verdict: Verdict;
@@ -213,7 +217,7 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
   }
   await countCheck(ctx, q.guild, q.user.id);
   q.tally.checked = 1;
-  return act(ctx, core, q, { settings, state, way, verdict, earlier, ratingTarget, recentReply, hasNotes: notes.titles.length > 0 });
+  return act(ctx, core, q, { settings, state, way, verdict, earlier, ratingTarget, hasNotes: notes.titles.length > 0 });
 }
 
 async function act(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Promise<boolean> {
@@ -288,7 +292,7 @@ async function record(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, reply: 
     await updateQuestion(ctx, q.guild, id, {
       status: reply.status, mode, notes: JSON.stringify(reply.notes ?? []), best: reply.best ?? 0, prompt: "",
       best_conf: reply.bestConf ?? 0, answer: reply.text ?? "", answer_id: answerId,
-      ...(q.edit.row.reply_to !== null ? { reply_to: q.replyTo ?? "" } : {}),
+      ...(q.edit.row.reply_to !== null ? { reply_to: q.edit.row.reply_to } : {}),
     });
   } else await addQuestion(ctx, q.guild, id, {
     user: q.user, channel: q.channel, message: q.private ? "" : q.sourceId, replyTo: q.replyTo, text: q.text, norm: normalize(q.text), status: reply.status,
@@ -354,7 +358,8 @@ async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Pr
   const row = { id, user_id: q.user.id, user_name: q.user.name, status: "answering" };
   const key = q.edit?.key ?? agentKey(q.guild, q.sourceId, q.private ? "interaction" : "message");
   const sent = await sendTurn(ctx, core, q.guild, row, {
-    key, text, images: q.images, parent: q.parent, earlierId: earlier?.id ?? 0, earlierEdits: earlier?.edits, recentReply: found.recentReply,
+    key, text, images: q.images, parent: q.parent, earlierId: earlier?.id ?? 0, earlierEdits: earlier?.edits,
+    replyTo: earlier && q.replyTo === earlier.answer_id ? q.replyTo : undefined,
   }, q.private);
   if (sent === "sent") return;
   if (q.private) {

@@ -6,7 +6,7 @@ import type { AgentConfig, AgentEvent, Attachment, ContentMessage, Ctx } from "c
 import { isDayBudget, errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { agentKey, askedPrivately, bumpDay, bumpNotes, cancelTurnTimers, discordBusy, erasedLine, forgetQuestion, getNote, getQuestion, idList, notesById, oldestWaiting,
+import { agentKey, askedPrivately, bumpDay, bumpNotes, cancelTurnTimers, contextIntact, discordBusy, erasedLine, forgetQuestion, getNote, getQuestion, idList, notesById, oldestWaiting,
   queuedEarlier, readState, turnState, turnTimerKey, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
 import { answerMessage, refreshAnswer, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
@@ -56,7 +56,7 @@ export function turnText(input: TurnInput): { text: string; ids: number[] } {
   return { text: [...head, ...(blocks.length ? blocks : ["(none)"]), ...tail].join("\n"), ids };
 }
 
-export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number; earlierEdits?: number; recentReply?: true; parent?: string }
+export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number; earlierEdits?: number; replyTo?: string; parent?: string }
 
 /** The daily limit field, with camel's words as a fallback on older platforms. */
 export const isBudget = (error: unknown) => isDayBudget(error, /^(?=[\s\S]*(?:budget|allowance))(?=[\s\S]*(?:today|daily|used|spent|run out|midnight))/i);
@@ -75,7 +75,7 @@ export async function pauseAi(ctx: Ctx): Promise<void> {
 export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id" | "user_id" | "user_name" | "status">, prompt: Prompt, privateAsk = false): Promise<"sent" | "waiting" | "full" | "keysFull" | "budget" | "failed"> {
   const { key, images, earlierId } = prompt;
   const saved = JSON.stringify({
-    key, earlierId, earlierEdits: prompt.earlierEdits, recentReply: prompt.recentReply, parent: prompt.parent, ...(images.length ? { images } : {}),
+    key, earlierId, earlierEdits: prompt.earlierEdits, replyTo: prompt.replyTo, parent: prompt.parent, ...(images.length ? { images } : {}),
   });
   const late = { guild, kind: "late", key: turnTimerKey(row.id, key) };
   const forget = { guild, kind: "forget", key };
@@ -225,20 +225,24 @@ type Placeholder = { message: string; channel: string; changed?: boolean };
  * The last Discord step of an answer. Discord too busy for it is no reason to undo the row: a `show` timer retries.
  * A placeholder can outlive its question, so its edit or deletion keeps the target in the timer.
  */
-async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, target: Placeholder | null, step: Promise<unknown>): Promise<void> {
-  await step.catch(async error => {
+async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, target: Placeholder | null, step: Promise<unknown>): Promise<boolean> {
+  return step.then(() => true, async error => {
     if (discordBusy(error)) await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, ...(target ? { data: target } : {}) });
     else console.warn(`[helpdesk] answer ${row.id} not shown: ${errorText(error)}`);
+    return false;
   });
 }
 
-function clearReply(ctx: Ctx, target: Placeholder) {
-  return target.changed ? ctx.discord.edit(target.message, COPY.changedWhileAnswering, target.channel) : ctx.discord.delete(target.message, target.channel);
+async function clearReply(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, target: Placeholder): Promise<void> {
+  const step = target.changed ? ctx.discord.edit(target.message, COPY.changedWhileAnswering, target.channel) : ctx.discord.delete(target.message, target.channel);
+  const delivered = await tidy(ctx, core, guild, { id }, target, step);
+  // Only the delivered, fixed notice may be kept here. A refused edit can leave different words on Discord.
+  if (delivered && target.changed) await updateQuestion(ctx, guild, id, { changed_reply: target.message });
 }
 
 export async function eraseReply(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, changed: boolean): Promise<void> {
   const target = { message: row.answer_id, channel: row.channel_id, changed };
-  await tidy(ctx, core, guild, row, target, clearReply(ctx, target));
+  await clearReply(ctx, core, guild, row.id, target);
 }
 
 /** A question whose turn won't come (an error, the line full): the best note as written, or "I couldn't write…". */
@@ -276,8 +280,7 @@ function retryKey(guild: string, message: string, key: string): string {
 async function dropIfContextErased(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, key: string): Promise<boolean> {
   const { earlierId, earlierEdits = 0, images, parent } = turnState(row.prompt);
   if (earlierId === 0) return false;
-  const source = earlierId ? await getQuestion(ctx, guild, earlierId) : null;
-  if (source?.text && !erasedLine(source) && source.edits === earlierEdits) return false;
+  if (earlierId && await contextIntact(ctx, guild, row, earlierId, earlierEdits)) return false;
   // The old key still contains the erased context even if its reset is delayed. The retry never uses that key.
   await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
   await cancelTurnTimers(ctx, guild, row);
@@ -371,7 +374,7 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
   if (next.notes !== JSON.stringify(ids)) await updateQuestion(ctx, guild, next.id, { notes: JSON.stringify(ids) });
   const sent = await sendTurn(ctx, core, guild, next, {
     key, text, images: queued.images ?? [], parent: queued.parent, earlierId: earlier ? queued.earlierId! : 0,
-    earlierEdits: earlier ? source!.edits : undefined, recentReply: queued.recentReply,
+    earlierEdits: earlier ? source!.edits : undefined, replyTo: earlier ? queued.replyTo : undefined,
   });
   if (sent === "sent" && next.edits) {
     // The send has already gone out. A busy placeholder edit must not replay it.
@@ -428,10 +431,8 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
       if (target.changed) {
         if (!shown || shown.prompt === "deleted") target.changed = false;
         else if (shown.prompt !== "edited") return;
-        // An older busy edit kept the placeholder id only in its timer.
-        else if (!shown.changed_reply && !shown.answer_id) await updateQuestion(ctx, timer.guild, id, { changed_reply: target.message });
       }
-      return tidy(ctx, core, timer.guild, { id }, target, clearReply(ctx, target));
+      return clearReply(ctx, core, timer.guild, id, target);
     }
     if (target) {
       if (shown?.status === "answering" && turnState(shown.prompt).key === target.key && !(await dropIfContextErased(ctx, core, timer.guild, shown, target.key))) {

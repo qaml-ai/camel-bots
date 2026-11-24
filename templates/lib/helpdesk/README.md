@@ -168,7 +168,7 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   the notice and drops the answer. A closed card keeps its done look. Discord being busy delays a redraw by
   30 seconds, including when the row has already gone. Older cards use the configured help requests channel
   because their rows only recorded the message id. If Discord refuses the redraw, staff can delete the old card.
-  New cards keep their channel and their own history when another card takes over.
+  New cards keep their channel and staff action receipts by card kind. The message IDs stay in the original cards list.
 - Answer and Teach on the page start with an empty note title. Staff type a title when saving a note.
   Both Discord Teach forms require a title. A help request card's Answer with Save ticked and
   an empty title sends the answer and tells staff that the note was skipped.
@@ -187,9 +187,11 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   rechecks its source before sending. The bot checks again at completion,
   on timeout, on a delayed after-check and before delivering a delayed answer. If the source was erased or corrected, the
   intact follow-up keeps its placeholder and gets one fresh turn with its own words. A turn from before source
-  tracking whose context cannot be checked also discards its draft. For an addressed question already in flight
-  at the update, the bot looks up its reply target on the original Discord message. If that lookup fails, the
-  correction uses just the corrected words. All earlier wording comes from the help desk's own rows.
+  tracking whose context cannot be checked also discards its draft. The pending prompt keeps the matched reply's
+  target ID and loses it with the words on an edit or deletion, even under version 31. For a corrected reply or an
+  addressed question whose reply status is unknown, the bot looks up the reference on the asker's original Discord
+  message. If that lookup fails, the correction uses just the corrected words. All earlier wording comes from the
+  help desk's own rows.
 - Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
   Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
   doesn't show every channel. Otherwise refused in the page's words, before anything is read. A help channel saved

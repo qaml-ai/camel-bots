@@ -1,0 +1,318 @@
+// A question, from the message to the placeholder. The cheap path first: outside help channels and not addressed,
+// nothing beyond core's two queries; in a help channel, the skip rules (chat, members helping each other, raids) stop
+// most messages before any query or AI. Then the slow path: limits, the conversation, one ctx.decide (check.ts), and
+// what it found: a written answer (agent.ts), a note as written, or one of the fixed replies (COPY in config.ts).
+import type { Attachment, CommandEvent, ContentMessage, Ctx, MessageEvent } from "camel-bots";
+import { STOP, channelMention, isDayBudget, errorText, escapeMarkdown, fillTemplate, fitText, isBusy, type Stop } from "../core/index.ts";
+import { ADDRESSED_ONLY, CHAT_MODULE, COPY, LIMITS } from "./config.ts";
+import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
+import { addQuestion, agentKey, askedPrivately, askerToday, bumpDay, bumpNotes, countCheck, getNote, markTold, nextQuestionId, questionBy, unlessBusy, updateQuestion, type DayCounts, type Note, type Question, type State } from "./store.ts";
+import { normalize, search, strongMatch } from "./words.ts";
+import { notesForCheck, runCheck, type Verdict } from "./check.ts";
+import { aiPaused, fallback, isBudget, pauseAi, quoteText, sendTurn, turnText } from "./agent.ts";
+import { answerMessage, hasWay, isAnswer, rate, refreshAnswer, staffEnding, staffRow, staffWay, type Way } from "./answers.ts";
+import { ensureState } from "./notes.ts";
+import { postCard } from "./staff.ts";
+import { following, syncPosted } from "./importer.ts";
+
+/**
+ * A question as the slow path sees it. sourceId is the Discord message id or the private command's interaction id.
+ * `tally`: the day's counts it adds to, written once at the end.
+ */
+export interface Asking {
+  guild: string; channel: string; user: { id: string; name: string }; text: string; sourceId: string;
+  addressed: boolean; inHelp: boolean; private: boolean; images: Attachment[]; replyTo: string | null; tally: DayCounts;
+}
+
+/** What the slow path knows once the check ran. */
+interface Found { settings: HelpdeskSettings; state: State; way: Way; verdict: Verdict; earlier: Question | null; ratingTarget: Question | null; hasNotes: boolean }
+
+const LETTERS = /[\p{L}\p{N}]/u;
+
+/** In a help channel, messages it never judges (before any query): chat, other bots' commands, mentions of members. */
+export function skipped(content: string): boolean {
+  const text = content.trim();
+  return !text || /<@!?\d+>/.test(text) || (text.length < 8 && !text.includes("?")) || !LETTERS.test(text) || /^[!?.$-]\p{L}/u.test(text);
+}
+
+/** The question as asked of the bot: without its mention in front, or its name in front ("mochi, how do I…"). */
+export function asked(content: string, namedFirst: boolean): string {
+  const text = content.replace(/^\s*(<@[!&]?\d+>[\s,:]*)+/, "").trim();
+  return namedFirst && text === content.trim() ? text.replace(/^[^\s,:]{1,24}[,:]\s+/, "") : text;
+}
+
+/** Every message the bot hears. STOP for a help-channel message it judged a question, so a chat module stays out. */
+export async function onMessage(event: MessageEvent, ctx: Ctx, core: HelpdeskCore): Promise<Stop | void> {
+  const guild = event.guild;
+  const message = event.message;
+  if (!guild || message.fromBot) return;
+  const settings = await core.settings(guild);
+  if (following(settings, event.channel)) await syncPosted(event, ctx);
+  // A help channel's thread counts as the help channel only when the bot is addressed there. The event doesn't say
+  // whether a thread is private, and a private one's quiet questions would be kept and shown to staff who can't see it.
+  const inHelp = !ADDRESSED_ONLY && [event.channel, message.mentionsBot ? event.parent : null].some(channel => settings.helpChannels.includes(channel ?? ""));
+  if (message.forOtherBot) return;
+  if (!message.mentionsBot) {
+    if (!inHelp) return;
+    // Members helping each other (a reply to someone else's question makes the bot step back from it), chat and a raid
+    // pass a message over.
+    const passed = message.replyTo || skipped(message.content) || (await core.raid.get(guild));
+    if (passed) return message.replyTo ? othersHelping(ctx, guild, message.replyTo, event.user.id) : undefined;
+  } else if (!inHelp && (CHAT_MODULE || !settings.answerAddressed)) return;
+  const judged = await ask(ctx, core, settings, {
+    guild, channel: event.channel, user: { id: event.user.id, name: event.user.name }, sourceId: message.id,
+    text: message.mentionsBot ? asked(message.content, !message.replyTo) : message.content,
+    addressed: message.mentionsBot, inHelp, private: false, replyTo: message.replyTo ?? null,
+    images: (message.attachments ?? []).filter(file => file.contentType?.startsWith("image/")).slice(0, 4),
+  });
+  return inHelp && judged ? STOP : undefined;
+}
+
+/** `faq ask question:`: the same check, answered privately. */
+export async function askCommand(event: CommandEvent, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  const text = String(event.options.question ?? "").trim();
+  if (!text) return;
+  await ask(ctx, core, await core.settings(event.guild!), {
+    guild: event.guild!, channel: event.channel, user: { id: event.user.id, name: event.user.name }, text, sourceId: event.interaction.id,
+    addressed: true, inHelp: false, private: true, images: [], replyTo: null,
+  });
+}
+
+async function othersHelping(ctx: Ctx, guild: string, replyTo: string, user: string): Promise<void> {
+  const question = await questionBy(ctx, guild, "message_id", replyTo);
+  if (question && question.user_id !== user) await updateQuestion(ctx, guild, question.id, { people_at: Date.now() });
+}
+
+/** The slow path, then the day's counts in one write. True when it judged the message a question (answered or not). */
+export async function ask(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, question: Omit<Asking, "tally">): Promise<boolean> {
+  const q: Asking = { ...question, tally: {} };
+  const judged = await judge(ctx, core, settings, q);
+  await bumpDay(ctx, q.guild, q.tally);
+  return judged;
+}
+
+async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q: Asking): Promise<boolean> {
+  const state = await ensureState(ctx, core, q.guild);
+  const way = staffWay(core, settings, state);
+  const quiet = q.inHelp && !q.addressed;
+  if (q.addressed && q.images.length && !LETTERS.test(q.text)) {
+    await say(ctx, core, q, COPY.pictureAlone);
+    return true;
+  }
+  const now = Date.now();
+  const today = await askerToday(ctx, q, now - LIMITS.followUpMs);
+  const checksUsed = today.checks >= LIMITS.checksPerPerson || (quiet && state.checked >= LIMITS.checksPerServer);
+  if (today.replied >= settings.perPerson) {
+    // Past their answers for today: told once when they ask the bot, silent (and left to others) in a help channel.
+    if (quiet) return false;
+    await limitReached(ctx, core, q, way, today.told);
+    return true;
+  }
+  if (checksUsed) {
+    if (q.private) await say(ctx, core, q, COPY.limit);
+    return false;
+  }
+  const earlier = today.earlier;
+  // Someone else is helping them: wait until they address the bot.
+  if (quiet && earlier && earlier.people_at > now - LIMITS.stepBackMs) return false;
+  // No check when the AI is paused (the checks are what costs).
+  if (aiPaused(state)) return withoutAi(ctx, core, q, way);
+  // An explicit reply can rate an old answer. Its wording still has the same 30-minute limit as other context.
+  let ratingTarget = earlier;
+  if (q.replyTo && q.replyTo !== earlier?.answer_id) {
+    const replied = await questionBy(ctx, q.guild, "answer_id", q.replyTo);
+    if (replied && replied.user_id === q.user.id && replied.channel_id === q.channel && !askedPrivately(replied)) ratingTarget = replied;
+  }
+  const notes = await notesForCheck(ctx, q.guild, state, earlier ? `${earlier.text}\n${q.text}` : q.text);
+  let verdict: Verdict;
+  try {
+    verdict = await runCheck(ctx, q.guild, {
+      server: serverName(state), topic: settings.topic, question: q.text, earlier: earlier?.text ?? null,
+      answeredBefore: ratingTarget !== null && isAnswer(ratingTarget.mode), addressed: q.addressed, notes, confidence: settings.confidence,
+    });
+  } catch (error) {
+    const said = errorText(error);
+    console.warn(`[helpdesk] the check didn't run: ${said}`);
+    // The AI service saying wait: no answer, no guess. Nothing is kept, and whoever asked is asked to try again.
+    if (isBusy(error) && !isDayBudget(error)) return busy(ctx, core, q);
+    // The AI allowance used (paused for the day), or decisions unavailable (this question only): notes as written.
+    if (isBudget(error)) await pauseAi(ctx);
+    return withoutAi(ctx, core, q, way);
+  }
+  await countCheck(ctx, q.guild, q.user.id);
+  q.tally.checked = 1;
+  return act(ctx, core, q, { settings, state, way, verdict, earlier, ratingTarget, hasNotes: notes.titles.length > 0 });
+}
+
+async function act(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Promise<boolean> {
+  const { verdict, way, settings, ratingTarget } = found;
+  const server = serverName(found.state);
+  const quiet = q.inHelp && !q.addressed;
+  switch (verdict.kind) {
+    case "thanks": await followUp(ctx, core, q, ratingTarget!, way, 1); return true;
+    case "unhappy": await followUp(ctx, core, q, ratingTarget!, way, -1); return true;
+    case "chat":
+      // Not a question: a greeting when addressed (unless a chat module answers those), else nothing.
+      if (q.private || (q.addressed && !CHAT_MODULE)) await say(ctx, core, q, fillTemplate(COPY.greeting, { name: escapeMarkdown(q.user.name), server }));
+      return false;
+    case "answer": await answer(ctx, core, q, found); return true;
+    case "staff":
+      // Only the staff can do it: offered to them; quiet in a help channel when there's no way to reach them.
+      if ((!quiet || hasWay(way)) && (await goAhead(core, q))) {
+        await record(ctx, core, q, way, { status: "staff", text: `${COPY.onlyStaff} ${hasWay(way) ? COPY.onlyStaffButton : COPY.askAStaffMember}`, counts: { asked: 1 } });
+      }
+      return true;
+    case "offtopic":
+      if (!quiet) await say(ctx, core, q, fillTemplate(COPY.offTopic, { server }));
+      return true;
+    default: await unknown(ctx, core, q, found); return true;
+  }
+}
+
+const serverName = (state: State) => state.server_name || COPY.thisServer;
+
+/**
+ * Whether it may reply now: 15 s between one person's questions in a help channel. Asked directly (a mention, its
+ * name, a reply, `faq ask`) it always answers; their answers and checks a day bound the cost.
+ */
+async function goAhead(core: HelpdeskCore, q: Asking): Promise<boolean> {
+  return q.addressed || (await core.cooldown(q.guild, q.user.id, "ask", LIMITS.cooldownMs)) === 0;
+}
+
+/** A reply to the question (privately for `faq ask`): its id ("" for a private one), or null when Discord refused (shown in /settings). */
+async function say(ctx: Ctx, core: HelpdeskCore, q: Asking, message: string | ContentMessage): Promise<string | null> {
+  const content = typeof message === "string" ? { content: fitText(message, 2_000) } : message;
+  try {
+    return (await ctx.reply({ ...content, ...(q.private ? { ephemeral: true } : {}) })).id ?? "";
+  } catch (error) {
+    // Discord saying wait is no refusal: the event fails, and nothing it wrote is kept.
+    if (isBusy(error)) throw error;
+    await core.problem(q.guild, "answer", `I can't post in ${channelMention(q.channel)}. ${errorText(error)}`);
+    return null;
+  }
+}
+
+interface Reply {
+  status: string; counts?: DayCounts; notes?: number[]; best?: number; bestConf?: number;
+  /** The reply's text ("" posts nothing); `message` builds the reply from the row's id instead (a note's buttons). */
+  text?: string; mode?: string; message?: (id: number) => ContentMessage;
+}
+
+/**
+ * A question's row and its reply, with Ask the staff when the server has a way (`faq ask`'s are mode "private"). Its
+ * id comes first, so the reply's buttons can name it and the row is written once, with the reply's id.
+ */
+async function record(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, reply: Reply): Promise<{ id: number; answerId: string }> {
+  const id = await nextQuestionId(ctx, q.guild);
+  const mode = reply.mode ?? (reply.text ? "reply" : "");
+  const row = staffRow(id, way);
+  const answerId = !reply.text ? ""
+    : (await say(ctx, core, q, reply.message && !q.private ? reply.message(id) : { content: fitText(reply.text, 2_000), ...(row ? { components: [row] } : {}) })) ?? "";
+  await addQuestion(ctx, q.guild, id, {
+    user: q.user, channel: q.channel, message: q.private ? "" : q.sourceId, text: q.text, norm: normalize(q.text), status: reply.status,
+    mode: q.private && mode ? "private" : mode, quiet: q.inHelp && !q.addressed, notes: reply.notes, answer: reply.text,
+    best: reply.best, bestConf: reply.bestConf, answerId,
+  });
+  for (const [column, count] of Object.entries(reply.counts ?? {}) as Array<[keyof DayCounts, number]>) q.tally[column] = (q.tally[column] ?? 0) + count;
+  return { id, answerId };
+}
+
+/** The check didn't run because the AI service is busy: true when the asker was told so (nobody is in a help channel). */
+async function busy(ctx: Ctx, core: HelpdeskCore, q: Asking): Promise<boolean> {
+  const quiet = q.inHelp && !q.addressed;
+  if (!quiet) await say(ctx, core, q, COPY.answeringMany);
+  return !quiet;
+}
+
+/** Past `perPerson` answers today: told once a day (`faq ask` every time), then silence. */
+async function limitReached(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way, told: boolean): Promise<void> {
+  if (!q.private && told) return;
+  await markTold(ctx, q.guild, q.user.id);
+  await record(ctx, core, q, way, { status: "limited", text: hasWay(way) ? `${COPY.limit} ${COPY.limitButton}` : COPY.limit });
+}
+
+/** A follow-up that says thanks (✅, rated helped) or that the answer didn't help (rated, and the staff offered). */
+async function followUp(ctx: Ctx, core: HelpdeskCore, q: Asking, earlier: Question, way: Way, value: 1 | -1): Promise<void> {
+  await refreshAnswer(ctx, q.guild, await rate(ctx, q.guild, earlier, value), way);
+  if (value === 1 && !q.private) return void (await ctx.discord.react("✅").catch(unlessBusy("no ✅")));
+  if (value === 1) return void (await say(ctx, core, q, COPY.thanks));
+  if (!(await goAhead(core, q))) return;
+  const row = earlier.handed_at ? null : staffRow(earlier.id, way);
+  await say(ctx, core, q, { content: hasWay(way) ? COPY.sorry : COPY.sorryNoStaff, ...(row ? { components: [row] } : {}) });
+}
+
+/** A note as the staff wrote it (the daily cap, the AI off), with the answer's buttons. */
+async function quote(ctx: Ctx, core: HelpdeskCore, q: Asking, note: Note, way: Way): Promise<void> {
+  if (!(await goAhead(core, q))) return;
+  const text = quoteText(note);
+  await bumpNotes(ctx, q.guild, [note.id], "uses");
+  await record(ctx, core, q, way, {
+    status: "quoted", mode: "quote", notes: [note.id], counts: { asked: 1, quoted: 1 }, text: q.private ? `${text}\n${COPY.quoted}` : text,
+    message: id => answerMessage(q.guild, { id, mode: "quote", answer: text, rating: 0, handed_at: 0, staff_answer: "", user_name: q.user.name }, [note], way),
+  });
+}
+
+/** The notes answer it: a written answer (the placeholder now, the agent's answer when its turn ends). */
+async function answer(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Promise<void> {
+  const { verdict, settings, state, way, earlier } = found;
+  // Past the server's written answers today: the best note as written, which costs nothing.
+  if (state.written >= settings.dailyAnswers) return verdict.best ? quote(ctx, core, q, verdict.best, way) : unknown(ctx, core, q, found);
+  if (!(await goAhead(core, q))) return;
+  const { text, ids } = turnText({
+    server: serverName(state), topic: settings.topic, mode: verdict.mode, notes: verdict.turnNotes, earlier: earlier?.text ?? null,
+    name: q.user.name, question: q.text, private: q.private,
+  });
+  // A private answer streams into the command's reply, so nothing may reply first; else the placeholder, then its turn.
+  const { id, answerId } = await record(ctx, core, q, way, {
+    status: "answering", mode: verdict.mode, notes: ids, counts: { asked: 1 }, text: q.private ? "" : COPY.looking, message: () => ({ content: COPY.looking }),
+    ...(verdict.full ? { best: verdict.best!.id, bestConf: verdict.bestConf } : {}),
+  });
+  // The placeholder was refused (shown in /settings): no turn to write into it.
+  if (!q.private && !answerId) return updateQuestion(ctx, q.guild, id, { status: "unknown", mode: "" });
+  const row = { id, user_id: q.user.id, user_name: q.user.name, status: "answering" };
+  const key = agentKey(q.guild, q.sourceId, q.private ? "interaction" : "message");
+  const sent = await sendTurn(ctx, core, q.guild, row, { key, text, images: q.images, earlierId: earlier?.text ? earlier.id : 0 }, q.private);
+  if (sent === "sent") return;
+  if (q.private) {
+    if (sent === "keysFull") {
+      const reply = await fallback(ctx, core, q.guild, id, sent);
+      await say(ctx, core, q, reply ?? COPY.answeringMany);
+      return;
+    }
+    const said = sent === "budget" ? `${COPY.aiPaused} ${staffEnding(way)}` : COPY.answeringMany;
+    await updateQuestion(ctx, q.guild, id, { status: "unsure", answer: said });
+    return void (await say(ctx, core, q, said));
+  }
+  // The note about the line is only a nicety: Discord too busy for it must not undo the question and its placeholder.
+  if (sent === "waiting") await ctx.discord.edit(answerId, COPY.lookingQueued).catch(error => console.warn(`[helpdesk] placeholder not edited: ${errorText(error)}`));
+  else await fallback(ctx, core, q.guild, id, sent);
+}
+
+/** Nothing in the notes: "I don't know" when addressed (quiet in a help channel, as set), and on the unanswered list. */
+async function unknown(ctx: Ctx, core: HelpdeskCore, q: Asking, found: Found): Promise<void> {
+  const { settings, way } = found;
+  const quiet = q.inHelp && !q.addressed && settings.whenUnknown === "quiet";
+  const text = found.hasNotes ? `${COPY.unknown} ${staffEnding(way)}\n${COPY.savedForStaff}` : COPY.noNotes;
+  const speak = !quiet && (await goAhead(core, q));
+  const { id } = await record(ctx, core, q, way, { status: "unknown", text: speak ? text : "", counts: { asked: 1, unknown: 1 } });
+  if (settings.unknownToStaff === "each") await postCard(ctx, core, q.guild, id, "unanswered", settings);
+}
+
+/**
+/**
+ * No check could run (the AI paused, busy or down): a note as written when the words match it clearly, or "I can't
+ * answer right now." In a help channel, with no check to tell questions from chat, only a message with a "?" goes on
+ * the unanswered list.
+ */
+async function withoutAi(ctx: Ctx, core: HelpdeskCore, q: Asking, way: Way): Promise<boolean> {
+  const match = strongMatch(await search(ctx, q.guild, q.text, 2));
+  const note = match ? await getNote(ctx, q.guild, match.id) : null;
+  if (note) {
+    await quote(ctx, core, q, note, way);
+    return true;
+  }
+  const quiet = q.inHelp && !q.addressed;
+  if (quiet && !q.text.includes("?")) return false;
+  await record(ctx, core, q, way, { status: "unknown", text: quiet ? "" : `${COPY.aiPaused} ${staffEnding(way)}`, counts: { asked: 1, unknown: 1 } });
+  return true;
+}

@@ -4,12 +4,14 @@
 // channel, #spam the rules channel.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { TURN_LIMITS } from "../src/app/agents.ts";
 import { checkTypes } from "../src/runtime/typecheck.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { Rpc, type WireMessage } from "../src/runtime/rpc.ts";
-import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs, templateModule } from "../src/templates/assemble.ts";
+import { fileHash } from "../src/templates/record.ts";
+import { readReleased } from "../src/templates/released.ts";
 import { components, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { cleanAnswer, parseUsed } from "../templates/lib/helpdesk/agent.ts";
 import { COPY, LIMITS } from "../templates/lib/helpdesk/config.ts";
@@ -101,6 +103,240 @@ const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.
 
 const CHECKED = { asks: 0.95, answered: 0.9, best: ["n1", 0.9] as [string, number], topic: 0.9, supported: 0.9, refuses: 0.05 };
 
+/** Overlay the released files, including the page. The pool runs a git archive without repository history. */
+async function release31(t: TestContext, storage: "server" | "bot") {
+  const { files, modules } = await assembleTemplate(["helpdesk"]);
+  files["bot.ts"] = botTs(modules, true, storage);
+  const old: Record<string, string> = { "bot.ts": files["bot.ts"], "NOTES.md": files["NOTES.md"] };
+  for (const [path, hash] of Object.entries(readReleased().versions[31]!)) {
+    if (!["core", "helpdesk"].includes(templateModule(path) ?? "")) continue;
+    const fixture = new URL(`./fixtures/templates-v31/${path}.txt`, import.meta.url);
+    old[path] = existsSync(fixture) ? readFileSync(fixture, "utf8") : files[path];
+    assert.equal(fileHash(old[path]), hash, `version 31 needs its released copy of ${path}`);
+  }
+  const rig = await TemplateRig.start(old, pool);
+  t.after(() => rig.close());
+  ok(await rig.command("help"));
+  settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each" });
+  await note(rig, "Bookings", "Contact the host.");
+  return { rig, old, files };
+}
+
+async function answeredQuestion(rig: TemplateRig, words: string) {
+  decide(rig, CHECKED);
+  const ask = await rig.message(words, { user: bo, mentionsBot: true }); ok(ask);
+  const answer = await rig.agent({ key: ask.agentSends[0]!.key, text: "Contact the host.\nNotes: 1" }); ok(answer);
+  const row = lastQuestion(rig);
+  assert.equal(row.status, "answered");
+  assert.ok(edits(answer).some(e => e.messageId === row.answer_id && text(e).includes("Contact the host.")));
+  return row;
+}
+
+async function pageQuestions(rig: TemplateRig, view = "all") {
+  const run = await rig.pageAs("owner", "data", "helpdesk_questions", { view }); ok(run);
+  return (run.outcome.result as { rows: { id: number; text?: string; said: string; checked: boolean; where_line?: string }[] }).rows;
+}
+
+const newColumns = ["edits", "prior_replies", "reply_to", "changed_reply", "card_state"];
+const columnInfo = (rig: TemplateRig) => rig.query<{ name: string; required: number; dflt_value: string }>(
+  `select name, "notnull" as required, lower(dflt_value) as dflt_value from pragma_table_info('helpdesk_questions') order by cid`).filter(c => newColumns.includes(c.name));
+const defaults = { edits: 0, prior_replies: 0, reply_to: null, changed_reply: "", card_state: "{}" };
+const questionDefaults = (rig: TemplateRig) => rig.query(`select ${newColumns.join(", ")} from helpdesk_questions order by id`);
+
+for (const storage of ["server", "bot"] as const) {
+  test(`Update: version 31 questions, cards and Check on them survive the first version 32 event (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const { rig, files } = await release31(t, storage);
+      const answered = await answeredQuestion(rig, "How do I change booking 5814?");
+      const request = await answeredQuestion(rig, "Can the host change the date?");
+      ok(await rig.click(`helpdesk:staff:${request.id}`, { user: bo, messageId: request.answer_id }));
+      const requestCard = lastQuestion(rig).card_id;
+      assert.ok(requestCard);
+      const marked = await answeredQuestion(rig, "Can I speak to the host?");
+      ok(await rig.pageAs("owner", "method", "helpdesk_question", { action: "check", question: marked.id }));
+      const closed = await answeredQuestion(rig, "Can I leave early?");
+      ok(await rig.click(`helpdesk:staff:${closed.id}`, { user: bo, messageId: closed.answer_id }));
+      const closedCard = lastQuestion(rig).card_id;
+      ok(await rig.click(`helpdesk:card:done:${closed.id}`, { user: ada, channel: STAFF, messageId: closedCard }));
+      decide(rig, { asks: 1, topic: 1 });
+      ok(await rig.message("Do you allow dogs?", { user: cy, mentionsBot: true }));
+      const unknown = lastQuestion(rig);
+      assert.ok(unknown.card_id);
+      assert.equal(unknown.status, "unknown");
+      const before = await pageQuestions(rig);
+      assert.equal(before.length, 5);
+      const waiting = await pageQuestions(rig, "waiting");
+      assert.deepEqual(waiting.map(q => q.id).sort(), [request.id, marked.id].sort());
+      assert.ok(waiting.find(q => q.id === marked.id)?.checked);
+      assert.deepEqual((await pageQuestions(rig, "unanswered")).map(q => q.id), [unknown.id]);
+      await rig.update(files);
+      assert.deepEqual(columnInfo(rig), []);
+      const first = await rig.command("help"); ok(first);
+      assert.equal(first.sql.filter(s => /^alter table helpdesk_questions add column/i.test(s)).length, 5);
+      assert.deepEqual(columnInfo(rig).map(c => [c.name, c.required, c.dflt_value]), [
+        ["edits", 1, "0"], ["prior_replies", 1, "0"], ["reply_to", 0, "null"], ["changed_reply", 1, "''"], ["card_state", 1, "'{}'"],
+      ]);
+      assert.deepEqual(questionDefaults(rig), before.map(() => defaults));
+      assert.deepEqual(await pageQuestions(rig), before);
+      assert.deepEqual(await pageQuestions(rig, "waiting"), waiting);
+      const take = await rig.click(`helpdesk:card:take:${request.id}`, { user: ada, channel: STAFF, messageId: requestCard }); ok(take);
+      assert.ok(edits(take).some(e => e.messageId === requestCard && text(e).includes("Ada is on it.")));
+      const dismiss = await rig.click(`helpdesk:card:dismiss:${unknown.id}`, { user: ada, channel: STAFF, messageId: unknown.card_id }); ok(dismiss);
+      assert.ok(edits(dismiss).some(e => e.messageId === unknown.card_id && components(e.message).length === 0));
+      assert.deepEqual(await pageQuestions(rig, "unanswered"), []);
+      const edit = await corrected(rig, answered, "Different words."); ok(edit);
+      assert.deepEqual([edit.agentSends, edits(edit)], [[], []]);
+      assert.deepEqual(rig.query("select text, norm, answer, prompt, answer_id from helpdesk_questions where id = ?", answered.id),
+        [{ text: "", norm: "", answer: "", prompt: "edited", answer_id: answered.answer_id }]);
+      const erased = (await pageQuestions(rig)).find(q => q.id === answered.id)!;
+      assert.deepEqual([erased.where_line, erased.text, erased.said], [COPY.editedMessage, undefined, ""]);
+      const closedEdit = await corrected(rig, closed, "Changed."); ok(closedEdit);
+      const redrawn = edits(closedEdit).find(e => e.messageId === closedCard);
+      assert.ok(redrawn && text(redrawn).includes("Done by Ada."));
+      assert.deepEqual(components(redrawn.message), []);
+    });
+
+  test(`Undo: version 31 answers a new question and reads its dashboard on the migrated database (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const { rig, old, files } = await release31(t, storage);
+      await rig.update(files);
+      const before = await answeredQuestion(rig, "Can I book before noon?");
+      // A v32 reply is still being written when the owner undoes the update.
+      ok(await rig.message("What about Saturday?", { user: bo, mentionsBot: true, replyTo: before.answer_id }));
+      const pending = lastQuestion(rig);
+      const prompt = () => rig.query<{ prompt: string }>("select prompt from helpdesk_questions where id = ?", pending.id)[0]!.prompt;
+      assert.equal(JSON.parse(prompt()).replyTo, before.answer_id);
+      await rig.update(old);
+      ok(await corrected(rig, pending, "Never mind."));
+      assert.equal(prompt(), "edited");
+      assert.ok(!JSON.stringify(questionDefaults(rig)).includes(before.answer_id));
+      const after = await answeredQuestion(rig, "Can I book after noon?");
+      assert.deepEqual(columnInfo(rig).map(c => c.name), newColumns);
+      assert.deepEqual(questionDefaults(rig).at(-1), defaults);
+      const rows = await pageQuestions(rig);
+      for (const q of [before, after]) {
+        const shown = rows.find(row => row.id === q.id);
+        assert.deepEqual([shown?.text, shown?.said], [q.text, "Contact the host."]);
+      }
+    });
+
+  test(`Editing or deleting a question clears its reply target and its changed-message notice (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF });
+      await note(rig, "Bookings", "Contact the host.");
+      const source = await answeredQuestion(rig, "Where is my booking?");
+      for (const remove of [false, true]) {
+        ok(await rig.message("Is booking 5814 ready?", { user: bo, mentionsBot: true, replyTo: source.answer_id }));
+        const row = lastQuestion(rig);
+        const saved = () => rig.query<{ text: string; prompt: string; reply_to: string; changed_reply: string }>(
+          "select text, prompt, reply_to, changed_reply from helpdesk_questions where id = ?", row.id)[0]!;
+        assert.equal(saved().reply_to, "reply");
+        assert.equal(JSON.parse(saved().prompt).replyTo, source.answer_id);
+        // Keep the erased row so a missing clear cannot pass just because the row was dropped.
+        rig.exec("update helpdesk_questions set status = 'answered' where id = ?", row.id);
+        ok(await rig.pageAs("owner", "method", "helpdesk_question", { action: "check", question: row.id }));
+        rig.exec("update helpdesk_questions set status = 'answering' where id = ?", row.id);
+        const busy = `edit:${row.answer_id}`;
+        rig.refusals.set(busy, "You are being rate limited.");
+        ok(await corrected(rig, row, "A different booking."));
+        assert.deepEqual(saved(), { text: "", prompt: "edited", reply_to: "", changed_reply: "" });
+        const checks = decide(rig, CHECKED);
+        const duringRetry = await rig.message("Which desk?", { user: bo, mentionsBot: true, replyTo: row.answer_id }); ok(duringRetry);
+        assert.equal(checks[0]!.state.earlier, undefined);
+        assert.doesNotMatch(duringRetry.agentSends[0]!.text, /Earlier, they asked|5814/);
+        rig.refusals.delete(busy);
+        const shown = await nextTimer(rig, "show");
+        assert.deepEqual(edits(shown).map(e => [e.messageId, text(e)]), [[row.answer_id, COPY.changedWhileAnswering]]);
+        assert.equal(saved().changed_reply, row.answer_id);
+        const erased = remove ? await deleted(rig, row.message_id) : await corrected(rig, row, "Changed again."); ok(erased);
+        assert.ok(erased.actions.some(a => a.type === "delete" && a.messageId === row.answer_id));
+        assert.deepEqual(saved(), { text: "", prompt: remove ? "deleted" : "edited", reply_to: "", changed_reply: "" });
+      }
+      ok(await rig.message("What about Sunday?", { user: bo, mentionsBot: true, replyTo: source.answer_id }));
+      const row = lastQuestion(rig);
+      ok(await rig.click(`helpdesk:staff:${row.id}`, { user: bo, messageId: row.answer_id }));
+      assert.equal(JSON.parse(rig.query<{ prompt: string }>("select prompt from helpdesk_questions where id = ?", row.id)[0]!.prompt).replyTo, source.answer_id);
+      ok(await deleted(rig, row.message_id));
+      assert.deepEqual(rig.query("select text, prompt, reply_to, changed_reply from helpdesk_questions where id = ?", row.id),
+        [{ text: "", prompt: "deleted", reply_to: "", changed_reply: "" }]);
+    });
+
+  test(`Private reply targets, card history and notices stay out of public checks, queued turns and delivery (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each" });
+      await note(rig, "Bookings", "Contact the host.");
+      decide(rig, { asks: 1, topic: 1 });
+      ok(await rig.command("faq ask", { question: "Who can see private booking 5814?" }, { user: bo }));
+      const privateRow = lastQuestion(rig);
+      assert.ok(privateRow.card_id);
+      assert.deepEqual(rig.query<{ card_state: string }>("select card_state from helpdesk_questions where id = ?", privateRow.id).map(q => JSON.parse(q.card_state)),
+        [{ unanswered: { channel: STAFF } }]);
+      const notice = "730000000000000001";
+      const privateAnswer = privateRow.answer_id || "730000000000000002";
+      // Exercise a row with all the references present, including an older private row known only by its shape.
+      rig.exec("update helpdesk_questions set mode = 'reply', reply_to = 'reply', answer_id = ?, changed_reply = ?, card_state = ? where id = ?",
+        privateAnswer, notice, JSON.stringify({ unanswered: { channel: STAFF, lines: '["Private staff receipt 5814"]' } }), privateRow.id);
+      const checks = decide(rig, CHECKED);
+      rig.refusals.set("agent.send", SERVICE_BUSY);
+      ok(await rig.message("Where is the booking desk?", { user: bo, mentionsBot: true, replyTo: notice }));
+      assert.equal(checks.at(-1)!.state.earlier, undefined);
+      assert.doesNotMatch(JSON.stringify(checks.at(-1)!.state), /5814/);
+      const queued = lastQuestion(rig);
+      rig.exec(`update helpdesk_questions set reply_to = 'reply',
+        prompt = json_set(prompt, '$.earlierId', ?, '$.replyTo', ?) where id = ?`, privateRow.id, privateAnswer, queued.id);
+      rig.refusals.delete("agent.send");
+      const send = (await nextTimer(rig, "drain")).agentSends[0]!;
+      assert.equal(send.options.data?.earlier, "0");
+      assert.match(send.text, /Where is the booking desk/);
+      assert.doesNotMatch(send.text, /Earlier, they asked|5814/);
+      for (const id of [privateRow.card_id, notice]) assert.ok(!send.text.includes(id));
+      const running = await rig.message("Is the desk open?", { user: bo, mentionsBot: true }); ok(running);
+      rig.exec("update helpdesk_questions set prompt = json_set(prompt, '$.earlierId', ?) where id = ?", privateRow.id, lastQuestion(rig).id);
+      const before = checks.length;
+      const end = await rig.agent({ key: running.agentSends[0]!.key, text: "Private draft about 5814.\nNotes: 1" }); ok(end);
+      assert.equal(checks.length, before, "the private draft never reaches the after-check");
+      assert.deepEqual(end.actions, []);
+      assert.doesNotMatch(JSON.stringify(end.agentSends), /5814/);
+    });
+
+  test(`Card state keeps routing and staff action receipts through an edit and a deletion (${storage} storage)`,
+    { skip, timeout: 120_000 }, async t => {
+      const rig = await start({ storage }); t.after(() => rig.close());
+      settings(rig, { helpChannels: [HELP], staffChannel: STAFF, unknownToStaff: "each" });
+      decide(rig, { asks: 1, topic: 1 });
+      ok(await rig.message("Can I change reservation 5814?", { user: bo, mentionsBot: true }));
+      const row = lastQuestion(rig);
+      const teach = await rig.pageAs("owner", "method", "helpdesk_question", {
+        action: "teach", question: row.id, answer: "The staff code is lantern.", tell: true, save: false,
+      }); ok(teach);
+      assert.ok(sends(teach, HELP).some(a => text(a).includes("lantern")));
+      const pass = await rig.click(`helpdesk:staff:${row.id}`, { user: bo, messageId: row.answer_id }); ok(pass);
+      const request = lastQuestion(rig).card_id;
+      assert.ok(request && request !== row.card_id);
+      const metadata = () => JSON.parse(rig.query<{ card_state: string }>("select card_state from helpdesk_questions where id = ?", row.id)[0]!.card_state);
+      const expected = { unanswered: { channel: STAFF, done: 1, lines: JSON.stringify(["-# Answered by Ada."]) }, request: { channel: STAFF } };
+      assert.deepEqual(metadata(), expected);
+      settings(rig, { helpChannels: [HELP], staffChannel: RULES });
+      for (const remove of [false, true]) {
+        // A cached message key and free-form card line must both disappear, even on a retained deletion.
+        const saved = metadata();
+        saved[row.card_id] = { channel: STAFF, lines: '["Private booking 5814"]' };
+        saved.unanswered.lines = JSON.stringify(["-# Answered by Ada.", "The staff code is lantern."]);
+        rig.exec("update helpdesk_questions set card_state = ? where id = ?", JSON.stringify(saved), row.id);
+        const run = remove ? await deleted(rig, row.message_id) : await corrected(rig, row, "Changed words."); ok(run);
+        assert.deepEqual(metadata(), expected);
+        const cards = edits(run).filter(e => e.channel === STAFF);
+        assert.deepEqual(cards.map(e => e.messageId), [row.card_id, request]);
+        for (const card of cards) {
+          assert.ok(text(card).includes(remove ? COPY.deletedMessage : COPY.editedMessage));
+          assert.doesNotMatch(text(card), /5814|lantern|Changed words/);
+        }
+      }
+    });
+}
+
 /** Observe the real runtime boundary. A reset refusal leaves the key live until another alarm succeeds. */
 function agentCalls(t: TestContext) {
   const calls = { resets: [] as string[], sends: [] as string[], refuse: false };
@@ -143,7 +379,9 @@ test("ordinary question changes can only erase wording", async () => {
     // @ts-expect-error Only a re-ask can replace the search wording.
     const norm: QuestionChange = { norm: "gate" };
     // @ts-expect-error Only a re-ask can move the time the question was asked.
-    const time: QuestionChange = { asked_at: 123 };`;
+    const time: QuestionChange = { asked_at: 123 };
+    // @ts-expect-error The Discord message id belongs only in a pending prompt.
+    const target: QuestionChange = { reply_to: "730000000000000001" };`;
   assert.deepEqual(checkTypes(files), []);
 });
 
@@ -718,7 +956,12 @@ for (const storage of ["server", "bot"] as const) {
     assert.ok(sent.text.includes(`Earlier, they asked: ${old.text}`));
     assert.doesNotMatch(sent.text, /breakfast/);
     assert.equal(sent.options.data?.earlier, String(old.id));
-    ok(await corrected(rig, lastQuestion(rig), "What about three?"));
+    const reply = lastQuestion(rig);
+    Object.assign(rig.addHistory(HELP, "Stale history copy", { user: bo }), { id: reply.message_id, replyTo: old.answer_id });
+    ok(await corrected(rig, reply, "What about three?"));
+    const [correcting] = rig.query<{ reply_to: string | null; prompt: string }>("select reply_to, prompt from helpdesk_questions where id = ?", reply.id);
+    assert.equal(correcting!.reply_to, null);
+    assert.equal(JSON.parse(correcting!.prompt).replyTo, undefined);
     const revised = (await nextTimer(rig, "reask")).agentSends[0]!;
     assert.equal(checks.at(-1)!.state.earlier, old.text);
     assert.ok(revised.text.includes(`Earlier, they asked: ${old.text}`));
@@ -726,7 +969,6 @@ for (const storage of ["server", "bot"] as const) {
     // A question already in flight at upgrade can recover the reference. Discord supplies no prompt words.
     const row = lastQuestion(rig);
     rig.exec("update helpdesk_questions set reply_to = null where id = ?", row.id);
-    Object.assign(rig.addHistory(HELP, "Stale history copy", { user: bo }), { id: row.message_id, replyTo: old.answer_id });
     ok(await corrected(rig, row, "And four?"));
     const recovered = (await nextTimer(rig, "reask")).agentSends[0]!;
     assert.ok(recovered.text.includes(`Earlier, they asked: ${old.text}`));
