@@ -2,7 +2,7 @@
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
 // the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
-import { FEATURED, HANDLES, LEFT_CHECKS, LOOKUPS, OTHERS_SHARE } from "./config.ts";
+import { FEATURED, HANDLES, LEFT_CHECKS, LOOKUPS, OTHERS_SHARE, UNREACHABLE_DAYS } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists streams_channels (guild_id text not null, platform text not null, key text not null, ext_id text,
@@ -94,7 +94,7 @@ const leftChecksKey = "streams:left-checks";
 const unreachableKey = "streams:unreachable-since";
 type ServerCheck = { guild_id: string; unreachable_since: number | null; own: number };
 
-/** Oldest check first. A server's oldest row takes its place in line until its first check. */
+/** Check servers due for removal first, then by oldest check or first active row. */
 export async function serversToCheck(ctx: Ctx): Promise<ServerCheck[]> {
   await kvReady(ctx);
   return ctx.shared.sql.query<ServerCheck>(`with checked as (
@@ -103,9 +103,11 @@ export async function serversToCheck(ctx: Ctx): Promise<ServerCheck[]> {
     select servers.guild_id,
       json_extract((select value from kv where key = ?), '$."' || servers.guild_id || '"') as unreachable_since,
       exists (select 1 from kv where key = ? || servers.guild_id) as own
-    from (select guild_id, min(added_at) as first_add from streams_channels group by guild_id) as servers
-    left join checked using (guild_id) order by coalesce(checked.at, servers.first_add), servers.guild_id limit ?`,
-    leftChecksKey, unreachableKey, ownPrefix, LEFT_CHECKS);
+    from (select guild_id, min(added_at) as first_add from streams_channels where state <> 'blocked' group by guild_id) as servers
+    left join checked using (guild_id)
+    order by case when own = 0 and unreachable_since <= ? then 0 else 1 end,
+      coalesce(checked.at, servers.first_add), servers.guild_id limit ?`,
+    leftChecksKey, unreachableKey, ownPrefix, Date.now() - UNREACHABLE_DAYS * 86_400_000, LEFT_CHECKS);
 }
 
 /** Merge the day's checks and changed first-seen times. A null clears a mark. Both maps forget servers without rows. */
@@ -149,8 +151,8 @@ const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
 /**
  * Note this event's server as the owner's when camel says so (`ctx.othersServer` false), or take the note back when
- * camel says it's someone else's now (handed over, or an editor removed from the bot): staff's Add, the setup card,
- * the page's settings, a member's link. True when this call changed the note, which a page method's refusal would undo
+ * camel says it's someone else's now (handed over, or an editor removed from the bot). Commands, buttons and page
+ * changes carry this server context. True when this call changed the note, which a page method's refusal would undo
  * (Add then answers in words instead).
  */
 export async function noteOwn(ctx: Ctx, guild: string): Promise<boolean> {

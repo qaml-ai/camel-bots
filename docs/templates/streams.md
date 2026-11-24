@@ -488,9 +488,9 @@ One table, made by `migrations` (append-only).
   an unwatch that failed is tried again rather than forgotten.
 - `streams:join:<guild>`: the id of the role Make a ping role made: the only role 🔔 Notify me gives out.
 - `streams:proof:<guild>:<user>` `{ login, code, at }` (30 minutes) and `streams:proofs:<guild>` `{ hour, count }`.
-- `streams:left-checks` maps each server ID to its last daily check. `streams:unreachable-since` maps each server
-  where Discord says the app is missing to the first such check since the last successful read. The daily sweep
-  forgets servers with no channel rows in both maps.
+- `streams:left-checks` maps each server ID to its last daily check. `streams:unreachable-since` maps each server not
+  noted as the owner's where Discord says the app is missing to the first such check since the last successful read.
+  The daily sweep forgets servers with no channel rows in both maps.
 
 **What is kept**: public channel data (names, the latest stream's title and game, which each new stream overwrites)
 and message ids. No member messages, ever. A removed server channel's row is deleted. A member's row is deleted when
@@ -653,7 +653,9 @@ questions: {
 - **Queue**: only for Notify me's "slow down" (`moderation` lane).
 - **`core.post`** for every alert (purposes `live`, `member-live`, `video`); edits are `ctx.discord.edit`, deletes
   `ctx.discord.delete`.
-- **Sweep** (hourly): the live safety net (8.3). **Daily**: one `ctx.feeds.read` per followed YouTube feed (failures
+- **Sweep** (hourly): the live safety net (8.3). **Daily**, first: up to 10 `ctx.discord.getServer` reads of servers
+  with channels (10, "The bot removed from a server"), within 300 calls and the event's first 10 seconds. Then one
+  `ctx.feeds.read` per followed YouTube feed (failures
   and the fallback, 8.4); `ctx.feeds.list()` against the rows, watching what rows lack and unwatching every URL of
   ours no row wants any more (never `FEATURED`'s): a removal or feed switch whose unwatch failed, or an add that
   rolled back after its watch, would otherwise hold one of camel's 20 feeds a bot for ever; and one
@@ -669,6 +671,7 @@ questions: {
 | Edits (refreshes, ends) | 3-4 | ~60 | ~150 |
 | Twitch reads | ~5 | ~100 | ~250 |
 | YouTube reads by the bot | 1 a channel (the daily check) | ~3 (3 channels) | ~10 (10 channels) |
+| Server checks (Discord reads) | 10 at most | 10 at most | 10 at most |
 | `feed` events | 0-2 | ~5 | ~15 |
 | `ctx.decide` | 0 | ~15 ($0.0002) | ~40 ($0.0004) |
 | `ctx.ai`, agents | none | none | none |
@@ -712,10 +715,12 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
   whenever the ping role isn't the bot's own.
 - **The bot removed from a server.** After a refused alert, the bot clears a server's channels only if camel no
   longer lists it. Before the rest of its daily work, the bot also checks up to 10 servers with channels, even if
-  they never post. It clears a server at once if camel no longer lists it. If Discord says the app is missing, the
-  setup stays for servers noted as the owner's. For other servers the bot waits until Discord says the app is still
-  missing at least 14 days later. A successful read clears that date. A slow or down Discord never clears a server's
-  channels. After removal, the bot lets go of the feeds and follows only that server used (8.4, 8.6).
+  they never post, those due to be cleared first. It clears a server at once if camel no longer lists it. If Discord
+  says the app is missing, the setup stays for servers noted as the owner's (any streams command or button there
+  notes it). For other servers the bot waits until Discord says the app is still missing at least 14 days later. A
+  successful read clears that date. A slow or down Discord never clears a server's channels, and a busy one stops
+  the day's checks. A cleared server's FEATURED channels come back with its next command or button. After removal, the bot lets go of the feeds and follows only that server used (8.4, 8.6); with few calls
+  left, the rest waits for the next daily sweep, which lets go of what no row follows.
 - **A ping role that can't be pinged.** Not mentionable: the setup card, Test alert, the role select and each alert
   that pings say how to fix it. Under a persona (a server with two or more camel bots), role pings fail whatever the
   role. The module can't see that, so Test alert says it in general terms (section 11).

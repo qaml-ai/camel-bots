@@ -213,6 +213,7 @@ export async function liveSafetyNet(ctx: Ctx, core: StreamsCore): Promise<void> 
     try { stream = await ctx.twitch.stream(login); } catch (error) { console.warn(`[streams] safety net: ${login}: ${errorText(error)}`); continue; }
     const replay = stream ? null : await lastBroadcast(ctx, login);
     for (const row of rows.filter(found => found.key === login)) {
+      if (core.timeLeft() < 3_000 || core.callsLeft() < 150) return;
       // Each server alone; one Discord asked to wait with is read again next hour.
       try {
         await ctx.shared.sql.transaction(async () => {

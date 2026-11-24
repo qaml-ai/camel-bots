@@ -286,11 +286,11 @@ async function reconcile(ctx: Ctx, core: StreamsCore, ids: readonly string[]): P
 }
 
 /**
- * camel stops listing a server when Discord removes the bot or camelBot from a link-added server, or when the owner,
- * the team or that server's staff remove it through camel. An outage leaves the list alone. camel keeps listing an
- * owner's server while the bot's app is missing from it. Discord can answer Unknown Guild or Missing Access then.
+ * camel stops listing a link-added server when Discord removes camelBot from it. It also stops listing any server
+ * removed through camel. On a bot's own app, removing the app keeps every binding, including strangers' servers.
+ * Discord can then answer Unknown Guild or Missing Access. Servers the owner doesn't run get 14 days for the app to return.
  */
-async function goneFrom(ctx: Ctx, guild: string): Promise<"present" | "unlisted" | "unreachable" | "unclear"> {
+async function goneFrom(ctx: Ctx, guild: string): Promise<"present" | "unlisted" | "unreachable" | "busy" | "unclear"> {
   try {
     await ctx.discord.getServer(guild);
     return "present";
@@ -298,21 +298,25 @@ async function goneFrom(ctx: Ctx, guild: string): Promise<"present" | "unlisted"
     const text = errorText(error);
     if (text.includes("reads only servers the bot is added to")) return "unlisted";
     if (/\(10004\)|\bUnknown Guild\b|can't see that channel/.test(text)) return "unreachable";
+    // A Discord 5xx counts as an unclear check even though core would retry it as busy.
+    if (isBusy(error) && !/failed: 5\d\d\b/i.test(text)) return "busy";
     return "unclear";
   }
 }
 
-/** Delete all rows. Only active follows need releasing. dailyTwitch and reconcile pick up any left for later. */
-async function dropServer(ctx: Ctx, core: StreamsCore, guild: string, reason: "unlisted" | "unreachable"): Promise<void> {
+/** Delete all rows. Only active follows need releasing. The next daily sweep picks up any left for later. */
+async function dropServer(ctx: Ctx, core: StreamsCore, guild: string, reason: "unlisted" | "unreachable", floor = 300): Promise<void> {
   const rows = await ctx.shared.sql.query<Pick<Channel, "platform" | "key">>(
     "select platform, key from streams_channels where guild_id = ? and state <> 'blocked'", guild);
   const { changes } = await ctx.shared.sql.exec("delete from streams_channels where guild_id = ?", guild);
+  await ctx.shared.kv.delete(`streams:seeded:${guild}`);
   for (const row of rows) {
-    if (core.callsLeft() < 300) break;
+    if (core.callsLeft() < floor) break;
     if (row.platform === "twitch") await stopHearing(ctx, row.key);
     else await syncWatch(ctx, row.key);
   }
-  console.warn(`[streams] removed ${changes} channel rows from ${guild} (${reason})`);
+  const why = reason === "unlisted" ? "camel no longer lists the server" : `the bot's app has been missing for ${UNREACHABLE_DAYS} days`;
+  console.warn(`[streams] removed ${changes} channel rows from ${guild}: ${why}`);
 }
 
 /** After a refused post, only camel's own list can confirm removal. */
@@ -324,20 +328,21 @@ export async function leftServer(ctx: Ctx, core: StreamsCore, guild: string, pro
 }
 
 /**
- * Even a server that never posts gets checked. An unclear answer counts as checked and keeps the first-seen time. Its
- * 10 seconds are its own, from here: the sweep's other modules may have run before it.
+ * Even a server that never posts gets checked. Stop starting reads 10 seconds into the 30-second event, when core
+ * has under 14 seconds left. That leaves time for one slow read and the rest of the sweep.
  */
 export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<void> {
-  const started = Date.now();
+  const floor = Math.max(300, core.callsLeft() - 300);
   const checks: Record<string, number> = {};
   const unreachable: Record<string, number | null> = {};
   for (const { guild_id, unreachable_since, own } of await serversToCheck(ctx)) {
-    if (core.callsLeft() < 300 || core.timeLeft() < 14_000 || Date.now() - started >= 10_000) break;
+    if (core.callsLeft() < floor || core.timeLeft() < 14_000) break;
     const status = await goneFrom(ctx, guild_id);
+    if (status === "busy") break;
     const now = Date.now();
     checks[guild_id] = now;
     if (status === "unclear") continue;
-    if (status === "present") {
+    if (status === "present" || (own && status === "unreachable")) {
       if (unreachable_since !== null) unreachable[guild_id] = null;
       continue;
     }
@@ -346,12 +351,14 @@ export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<voi
         unreachable[guild_id] = now;
         continue;
       }
-      if (own || now - unreachable_since < UNREACHABLE_DAYS * 86_400_000) continue;
+      if (now - unreachable_since < UNREACHABLE_DAYS * 86_400_000) continue;
     }
     try {
-      await ctx.shared.sql.transaction(() => dropServer(ctx, core, guild_id, status));
+      await ctx.shared.sql.transaction(() => dropServer(ctx, core, guild_id, status, floor));
     } catch (error) {
       console.warn(`[streams] couldn't remove channels from ${guild_id}: ${errorText(error)}`);
+      delete checks[guild_id];
+      break;
     }
   }
   await saveLeftChecks(ctx, checks, unreachable);
