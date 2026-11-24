@@ -223,7 +223,9 @@ export function SetupWindow({ bot, app, rows, initial, statuses, lastChecks, onM
   useEffect(() => {
     if (step === 1 && !done) return watchMappingReturn(mappingCopied, onMark);
   }, [step, done, mappingCopied, onMark]);
-  const nextReady = justOpened || (step < 4 && done) || (step === 1 && mappingCopied);
+  // Already set up (every step checked, say reopened from the chat): step 4 ends the visit, nothing is left for later.
+  const setUp = statuses.every(status => status !== "todo");
+  const nextReady = justOpened || setUp || (step < 4 && done) || (step === 1 && mappingCopied);
   const next = () => {
     if (step === 4 || finished) { onClose(); return; }
     if (step === 1) onMark();
@@ -235,7 +237,7 @@ export function SetupWindow({ bot, app, rows, initial, statuses, lastChecks, onM
     progress={<Bars statuses={finished ? ["checked", "checked", "checked", "checked"] : statuses} step={step} />}
     onClose={onClose} onBack={step > 1 && !finished ? () => go((step - 1) as Step) : undefined}
     footer={<div className="right"><button className={`btn ${nextReady ? "blurple" : "grey"}`} onClick={next}>
-      {justOpened ? t("Done") : step === 4 ? t("Finish later") : t("Next")}</button></div>}>
+      {justOpened || (step === 4 && setUp) ? t("Done") : step === 4 ? t("Finish later") : t("Next")}</button></div>}>
     {step === 1 && <Mapping bot={bot} app={app} marked={done} onCopied={() => setMappingCopied(true)} />}
     {step === 2 && <Activities app={app} botId={bot.id} lastChecks={lastChecks} />}
     {step === 3 && <Secret app={app} botId={bot.id} admin={rows.some(r => r.access === "guildAdmin")} replace={replace} lastChecks={lastChecks} />}
