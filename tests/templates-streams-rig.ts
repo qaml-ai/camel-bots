@@ -310,6 +310,18 @@ export async function streamsFiles(): Promise<Record<string, string>> {
   return (await assembleTemplate(["streams"])).files;
 }
 
+/** Give streams successive budget readings in each event, keeping the final reading for the rest of the event. */
+export async function budgetFiles(budget: "callsLeft" | "timeLeft", readings: number[], remaining: number) {
+  const files = await streamsFiles(), path = "lib/core/core.ts";
+  const original = `${budget}: () => ${budget}(s)`;
+  assert.ok(files[path]!.includes(original));
+  files[path] = files[path]!.replace(original, `${budget}: (() => {
+    const readings: number[] = ${JSON.stringify(readings)};
+    return () => readings.shift() ?? ${remaining};
+  })()`);
+  return files;
+}
+
 /** streams's files plus the probe module that records its bus events (a bot with two modules: `/stream …`). */
 async function withProbe(from: string[] | Record<string, string>): Promise<Record<string, string>> {
   const assembled = Array.isArray(from) ? (await assembleTemplate(from)) : undefined;

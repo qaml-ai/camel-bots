@@ -5,7 +5,7 @@
 // sent, so there is no seen list here. The daily sweep reads each feed once, since camel says nothing when one fails.
 import type { Ctx, FeedEvent } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
-import { FEATURED, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
+import { FEATURED, UNREACHABLE_DAYS, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
 import { SETTINGS, type StreamsCore } from "./settings.ts";
 import { anyFollow, anyShorts, CAMEL_FULL_OTHERS, followedKeys, rowsFor, saveLeftChecks, saveRow, serversToCheck, type Channel } from "./store.ts";
 import { fanOut, featuredRows, later, NO_ALERTS_CHANNEL, stopHearing, systemChannel, type Video } from "./deliver.ts";
@@ -66,8 +66,8 @@ export async function postVideo(ctx: Ctx, core: StreamsCore, row: Channel, video
   const line = fillLine(template, { ping: mention, name, title: safe(video.title), url: video.url });
   const posted = await core.post({ guild, channel, purpose: "video" }, videoPost(line, video.url, notifyRole(row, settings, made), mention && role ? [role] : []));
   if (!posted.ok && posted.problem === "busy") return later(core, guild, { action: "video", channel: row.key, video }, 30_000);
-  // The bot was removed from the server: its rows and watches go, and there is no row left to save.
-  if (!posted.ok && await leftServer(ctx, guild, posted.problem)) return;
+  // When camel no longer lists this server, leftServer deletes its rows. Saving this one would bring it back.
+  if (!posted.ok && await leftServer(ctx, core, guild, posted.problem)) return;
   if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "video", NO_ALERTS_CHANNEL);
   if (posted.ok && mention) row.last_ping_at = now;
   await saveRow(ctx, row);
@@ -92,7 +92,7 @@ async function moreLine(ctx: Ctx, core: StreamsCore, row: Channel, channel: stri
   }
   const posted = await core.post({ guild: row.guild_id, channel, purpose: "video" }, text);
   if (!posted.ok && posted.problem === "busy") return later(core, row.guild_id, { action: "video", channel: row.key, video }, 30_000);
-  if (!posted.ok && await leftServer(ctx, row.guild_id, posted.problem)) return;
+  if (!posted.ok && await leftServer(ctx, core, row.guild_id, posted.problem)) return;
   row.burst_message = posted.ok ? posted.id : null;
   await saveRow(ctx, row);
 }
@@ -286,51 +286,75 @@ async function reconcile(ctx: Ctx, core: StreamsCore, ids: readonly string[]): P
 }
 
 /**
- * Whether the bot is definitely out of `guild`: camel no longer lists the server for it (camel drops one only when
- * Discord removes the bot, never for an outage), or Discord answers the server read with Unknown Guild (10004) or
- * Missing Access (50001, the host's "can't see that channel" on this read). A Discord that is busy, slow or down says
- * nothing about where the bot is, so it keeps the server's rows. A bot can't list its servers: this read is how it finds out.
+ * camel stops listing a server when Discord removes the bot or camelBot from a link-added server, or when the owner,
+ * the team or that server's staff remove it through camel. An outage leaves the list alone. camel keeps listing an
+ * owner's server while the bot's app is missing from it. Discord can answer Unknown Guild or Missing Access then.
  */
-async function goneFrom(ctx: Ctx, guild: string): Promise<boolean> {
+async function goneFrom(ctx: Ctx, guild: string): Promise<"present" | "unlisted" | "unreachable" | "unclear"> {
   try {
     await ctx.discord.getServer(guild);
-    return false;
+    return "present";
   } catch (error) {
-    return /reads only servers the bot is added to|isn't in this server|\(10004\)|\bUnknown Guild\b|can't see that channel/.test(errorText(error));
+    const text = errorText(error);
+    if (text.includes("reads only servers the bot is added to")) return "unlisted";
+    if (/\(10004\)|\bUnknown Guild\b|can't see that channel/.test(text)) return "unreachable";
+    return "unclear";
   }
 }
 
-/**
- * The server's rows go, and every channel it alone follows is let go (a Twitch follow, a YouTube feed), so a server
- * that removed the bot doesn't hold a slot of camel's limits or of other people's half for ever.
- */
-async function dropServer(ctx: Ctx, guild: string): Promise<void> {
-  const rows = await ctx.shared.sql.query<Channel>("select * from streams_channels where guild_id = ?", guild);
-  await ctx.shared.sql.exec("delete from streams_channels where guild_id = ?", guild);
+/** Delete all rows. Only active follows need releasing. dailyTwitch and reconcile pick up any left for later. */
+async function dropServer(ctx: Ctx, core: StreamsCore, guild: string, reason: "unlisted" | "unreachable"): Promise<void> {
+  const rows = await ctx.shared.sql.query<Pick<Channel, "platform" | "key">>(
+    "select platform, key from streams_channels where guild_id = ? and state <> 'blocked'", guild);
+  const { changes } = await ctx.shared.sql.exec("delete from streams_channels where guild_id = ?", guild);
   for (const row of rows) {
+    if (core.callsLeft() < 300) break;
     if (row.platform === "twitch") await stopHearing(ctx, row.key);
     else await syncWatch(ctx, row.key);
   }
-  console.warn(`[streams] the bot is no longer in ${guild}: its ${rows.length} channels are gone, and what only it followed`);
+  console.warn(`[streams] removed ${changes} channel rows from ${guild} (${reason})`);
 }
 
-/** A refused post may mean only its channel is gone. Check the server before releasing its follows. */
-export async function leftServer(ctx: Ctx, guild: string, problem: string): Promise<boolean> {
+/** After a refused post, only camel's own list can confirm removal. */
+export async function leftServer(ctx: Ctx, core: StreamsCore, guild: string, problem: string): Promise<boolean> {
   if (problem !== "not_added" && problem !== "no_access" && problem !== "gone") return false;
-  if (!await goneFrom(ctx, guild)) return false;
-  await dropServer(ctx, guild);
+  if (await goneFrom(ctx, guild) !== "unlisted") return false;
+  await dropServer(ctx, core, guild, "unlisted");
   return true;
 }
 
-/** Check membership even when none of a server's channels ever posts. An unclear answer waits its turn again. */
+/**
+ * Even a server that never posts gets checked. An unclear answer counts as checked and keeps the first-seen time. Its
+ * 10 seconds are its own, from here: the sweep's other modules may have run before it.
+ */
 export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<void> {
+  const started = Date.now();
   const checks: Record<string, number> = {};
-  for (const { guild_id } of await serversToCheck(ctx)) {
-    if (core.callsLeft() < 150 || core.timeLeft() < 4_000) break;
-    if (await goneFrom(ctx, guild_id)) await dropServer(ctx, guild_id);
-    checks[guild_id] = Date.now();
+  const unreachable: Record<string, number | null> = {};
+  for (const { guild_id, unreachable_since, own } of await serversToCheck(ctx)) {
+    if (core.callsLeft() < 300 || core.timeLeft() < 14_000 || Date.now() - started >= 10_000) break;
+    const status = await goneFrom(ctx, guild_id);
+    const now = Date.now();
+    checks[guild_id] = now;
+    if (status === "unclear") continue;
+    if (status === "present") {
+      if (unreachable_since !== null) unreachable[guild_id] = null;
+      continue;
+    }
+    if (status === "unreachable") {
+      if (unreachable_since === null) {
+        unreachable[guild_id] = now;
+        continue;
+      }
+      if (own || now - unreachable_since < UNREACHABLE_DAYS * 86_400_000) continue;
+    }
+    try {
+      await ctx.shared.sql.transaction(() => dropServer(ctx, core, guild_id, status));
+    } catch (error) {
+      console.warn(`[streams] couldn't remove channels from ${guild_id}: ${errorText(error)}`);
+    }
   }
-  await saveLeftChecks(ctx, checks);
+  await saveLeftChecks(ctx, checks, unreachable);
 }
 
 /**

@@ -488,6 +488,9 @@ One table, made by `migrations` (append-only).
   an unwatch that failed is tried again rather than forgotten.
 - `streams:join:<guild>`: the id of the role Make a ping role made: the only role 🔔 Notify me gives out.
 - `streams:proof:<guild>:<user>` `{ login, code, at }` (30 minutes) and `streams:proofs:<guild>` `{ hour, count }`.
+- `streams:left-checks` maps each server ID to its last daily check. `streams:unreachable-since` maps each server
+  where Discord says the app is missing to the first such check since the last successful read. The daily sweep
+  forgets servers with no channel rows in both maps.
 
 **What is kept**: public channel data (names, the latest stream's title and game, which each new stream overwrites)
 and message ids. No member messages, ever. A removed server channel's row is deleted. A member's row is deleted when
@@ -571,7 +574,7 @@ to remove it calls `unwatch`. The Shorts feed is watched while any server follow
 right on adds, removals and `settingsChanged`). `FEATURED`'s YouTube channels go in the manifest's `feeds` instead
 (their uploads URLs), as its Twitch ones go in `twitch.channels`, and are never unwatched by code.
 In one of the owner's servers, Add re-watches a YouTube channel's feed if the bot already watches it. This includes
-channels the server already lists. Add also re-watches the channel's existing Shorts feed when the server's row wants Shorts.
+channels the server already lists. Add also re-watches its existing Shorts feed when the server's row wants Shorts.
 Turning Shorts on re-watches the Shorts feeds the bot already watches for this server's channels. camel counts each
 re-watched feed as the owner's, outside other people's half. These claims skip a `FEATURED` channel's uploads feed,
 which the manifest holds.
@@ -707,10 +710,12 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
   moderator role is never handed out by a member's press. If the role the bot made is later given permissions, or is a
   bot's or an integration's, Notify me refuses it and the setup card says why. The setup card offers Make a ping role
   whenever the ping role isn't the bot's own.
-- **The bot removed from a server.** A refused alert can trigger a server check. The daily sweep also checks up to 10
-  servers with channels, even if they never post. Only when Discord or camel says the bot is gone does the bot delete
-  that server's rows and release the follows only it used (`stopHearing`, `syncWatch`, 8.4, 8.6). If Discord is slow
-  or down, the server keeps its channels.
+- **The bot removed from a server.** After a refused alert, the bot clears a server's channels only if camel no
+  longer lists it. Before the rest of its daily work, the bot also checks up to 10 servers with channels, even if
+  they never post. It clears a server at once if camel no longer lists it. If Discord says the app is missing, the
+  setup stays for servers noted as the owner's. For other servers the bot waits until Discord says the app is still
+  missing at least 14 days later. A successful read clears that date. A slow or down Discord never clears a server's
+  channels. After removal, the bot lets go of the feeds and follows only that server used (8.4, 8.6).
 - **A ping role that can't be pinged.** Not mentionable: the setup card, Test alert, the role select and each alert
   that pings say how to fix it. Under a persona (a server with two or more camel bots), role pings fail whatever the
   role. The module can't see that, so Test alert says it in general terms (section 11).
@@ -881,9 +886,14 @@ watches; `rig.feed(url, item)` sends a `feed` event; `rig.fetches.set(urlPart, {
     are refused for the caps; removing a channel (unwatch, unfollow) frees the slot and the same add works.
 34. Given the daily `ctx.feeds.read` of UC123's feed throwing on two days running, then both servers' /settings show
     "YouTube hasn't answered"; the next read that works clears them.
-34b. Given servers A and B follow `bob` and UC123, but only B follows UC123, when B's post is refused as the bot not
-    added and `getServer` of B throws, then B's rows are deleted, and `bob`'s follow and UC123's feed (only B wanted
-    them) are let go; A keeps its channels.
+34b. Given A follows `sam` and only B follows `bob` and UC123, when B's alert is refused and camel no longer lists B,
+    B's rows go, its Twitch follow and YouTube feed are released, and A keeps its channels. Any other answer to the
+    server check keeps B's setup.
+34c. Before the rest of the daily work, check up to 10 servers, including ones that never post. A server missing
+    from camel's list loses its channels at once. If Discord says the app is missing, an owner-noted server keeps
+    its setup. Another server loses its channels only if Discord still says the app is missing at least 14 days
+    after the first such answer. A successful read clears the date. A timeout, 5xx or rate limit keeps the setup
+    and any date already recorded.
 
 **Live checks** (by hand, once, in the test server)
 

@@ -128,7 +128,8 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   In one of the owner's servers, Add re-watches the feed of a YouTube channel the bot already watches, even when the
   server already lists the channel. Add also re-watches its existing Shorts feed if the row wants Shorts. Turning
   Shorts on re-watches the Shorts feeds the bot already watches for this server's channels. camel counts those feeds
-  as the owner's, outside other people's half. These claims skip a FEATURED channel's uploads feed because the manifest holds it.
+  as the owner's, outside other people's half. These claims skip a FEATURED channel's uploads feed because the
+  manifest holds it.
   A new follow past that half (Add channels, card and page; a member's link and its Check; a blocked member's row
   taken over), and turning Shorts on past it, say "The bot's owner has set
   how many channels other servers can follow, and that's reached." (Shorts: refused on the page; through /settings the
@@ -166,9 +167,12 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   `views.ts` (the alert, ended card, video post, setup card, list, panel, member cards).
 - **Twitch**: `live.ts` (`onTwitch`, the fan-out's per-server part, `goLive`, `goOffline`, `refreshAlert`,
   `liveSafetyNet`, `dailyTwitch`), `deliver.ts` (fan-out, timers, FEATURED's rows, `systemChannel`).
-- **YouTube**: `youtube.ts` (`onFeed`, `postVideo`, the watch and its fallback, the daily check, `channelOfHandle`,
-  and `leftServer`, which lets go of what a server that removed the bot followed).
-  The daily sweep also checks up to 10 servers with channels. It removes their channels only when Discord or camel says the bot is gone, never when Discord is slow or down.
+- **YouTube**: `youtube.ts` (`onFeed`, `postVideo`, the watch and its fallback, the daily check, `channelOfHandle`).
+- **Servers that removed the bot** (`youtube.ts`). A refused alert clears the server's channels only if camel no
+  longer lists it for the bot. Before the rest of its daily work, the bot checks up to 10 servers with channels.
+  It clears a server at once if camel no longer lists it. If Discord says the app is missing, the bot keeps the
+  setup for servers noted as the owner's. It clears any other server only if Discord still says the app is missing
+  at least 14 days later. A successful read clears the date. A slow or down Discord never clears a server's channels.
 - **Members**: `members.ts` (the panel, the code, Check, the checks, Remove). **Pings**: `pings.ts` (`pingFor`,
   `checkPingRole`, Notify me and its queue job). **Reading what people paste**: `links.ts`.
 - **The table**: `store.ts` (`MIGRATIONS`, every query). **Commands and customIds**: `index.ts`.
@@ -184,10 +188,11 @@ Two indexes: `(platform, key)` for the fan-out and `(guild_id, member_id)`.
 `ctx.kv`: `streams:yt:<id>` (which feed is watched, Shorts, failed daily reads), `streams:join:<guild>` (the role Make
 a ping role made, the only one Notify me gives), `streams:proof:<guild>:<user>` (a bio code, 30 minutes),
 `streams:proofs:<guild>` (codes started this hour), `streams:seeded:<guild>` (FEATURED's rows made),
-`streams:log:<guild>:…` (the dashboard's history, below). The daily sweep deletes old codes, blocked rows and log
-entries past a server's newest 500 or 30 days, unwatches a feed no row wants any more (a removal or switch whose unwatch
-failed), and forgets a feed state only once camel watches none of its URLs. A feed state's `since` is when its daily
-reads started failing.
+`streams:left-checks` (each server's last check), `streams:unreachable-since` (when Discord first said the app was
+missing from each server), and `streams:log:<guild>:…` (the dashboard's history, below). The daily sweep deletes old
+codes, blocked rows and log entries past a server's newest 500 or 30 days. It unwatches a feed no row wants any more
+(a removal or switch whose unwatch failed) and forgets its state only once camel watches none of its URLs. A feed
+state's `since` is when its daily reads started failing.
 
 ## Dashboard (`page.tsx`, `dashboard.ts`, `history.ts`, words in `PAGE` at the end of `views.ts`)
 

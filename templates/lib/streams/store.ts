@@ -91,24 +91,33 @@ export async function serverRows(ctx: Ctx, guild: string): Promise<Channel[]> {
 }
 
 const leftChecksKey = "streams:left-checks";
+const unreachableKey = "streams:unreachable-since";
+type ServerCheck = { guild_id: string; unreachable_since: number | null; own: number };
 
-/** Servers with rows, never checked first (NULL), then oldest check first. Only the day's batch leaves SQLite. */
-export async function serversToCheck(ctx: Ctx): Promise<{ guild_id: string }[]> {
+/** Oldest check first. A server's oldest row takes its place in line until its first check. */
+export async function serversToCheck(ctx: Ctx): Promise<ServerCheck[]> {
   await kvReady(ctx);
-  return ctx.shared.sql.query<{ guild_id: string }>(`with checked as materialized (
+  return ctx.shared.sql.query<ServerCheck>(`with checked as (
       select stamp.key as guild_id, stamp.value as at from kv, json_each(kv.value) as stamp where kv.key = ?
     )
-    select servers.guild_id from (select distinct guild_id from streams_channels) as servers
-    left join checked using (guild_id) order by checked.at, servers.guild_id limit ?`, leftChecksKey, LEFT_CHECKS);
+    select servers.guild_id,
+      json_extract((select value from kv where key = ?), '$."' || servers.guild_id || '"') as unreachable_since,
+      exists (select 1 from kv where key = ? || servers.guild_id) as own
+    from (select guild_id, min(added_at) as first_add from streams_channels group by guild_id) as servers
+    left join checked using (guild_id) order by coalesce(checked.at, servers.first_add), servers.guild_id limit ?`,
+    leftChecksKey, unreachableKey, ownPrefix, LEFT_CHECKS);
 }
 
-/** Merge today's checks into the shared kv map and forget every server whose last row went away. */
-export async function saveLeftChecks(ctx: Ctx, checks: Record<string, number>): Promise<void> {
-  await ctx.shared.sql.exec(`insert into kv (key, value)
-    select ?, json_group_object(stamp.key, stamp.value)
-    from json_each(json_patch(coalesce((select value from kv where key = ?), '{}'), ?)) as stamp
-    where exists (select 1 from streams_channels where guild_id = stamp.key)
-    on conflict (key) do update set value = excluded.value`, leftChecksKey, leftChecksKey, JSON.stringify(checks));
+/** Merge the day's checks and changed first-seen times. A null clears a mark. Both maps forget servers without rows. */
+export async function saveLeftChecks(ctx: Ctx, checks: Record<string, number>, unreachable: Record<string, number | null>): Promise<void> {
+  await kvReady(ctx);
+  for (const [key, patch] of [[leftChecksKey, checks], [unreachableKey, unreachable]] as const) {
+    await ctx.shared.sql.exec(`insert into kv (key, value)
+      select ?, json_group_object(stamp.key, stamp.value)
+      from json_each(json_patch(coalesce((select value from kv where key = ?), '{}'), ?)) as stamp
+      where exists (select 1 from streams_channels where guild_id = stamp.key)
+      on conflict (key) do update set value = excluded.value`, key, key, JSON.stringify(patch));
+  }
 }
 
 /** Whether any server still follows a channel (so the bot keeps hearing it). */
@@ -134,7 +143,7 @@ const ownPrefix = "streams:own:";
  * and Twitch follow cost camel nothing new, whichever server's row has them.
  */
 const featuredKeys = () => JSON.stringify(FEATURED.map(entry => (entry.platform === "twitch" ? entry.id.toLowerCase() : entry.id)));
-/** The pool's SQL reads the kv table, which camel makes at the store's first kv call: a bot that never made one yet. */
+/** camel creates the kv table on its first kv call. Make it available to the pool and the daily check's SQL. */
 const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 /** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
 const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;

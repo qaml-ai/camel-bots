@@ -97,17 +97,18 @@ export default defineModule({
   },
 
   async sweep(sweep, ctx, core) {
-    if (TWITCH) await liveSafetyNet(ctx, core);
     // The daily work is bot-wide, all in the shared store: once a day, in the shared sweep (a one-database bot's only
     // sweep), never again in each server's under per-server storage.
-    if (!sweep.daily || ctx.shared.sql !== ctx.sql) return;
+    const daily = sweep.daily && ctx.shared.sql === ctx.sql;
+    if (daily) await sweepLeftServers(ctx, core);
+    if (TWITCH) await liveSafetyNet(ctx, core);
+    if (!daily) return;
     await ctx.shared.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
     // A code's kv row is one delete each: a pile started by a raid waits for the next day rather than eat the sweep.
     for (const { key, value } of await ctx.shared.kv.list<{ at?: number }>("streams:proof:")) {
       if (core.callsLeft() < 300) break;
       if (Date.now() - (value.at ?? 0) > 86_400_000) await ctx.shared.kv.delete(key);
     }
-    await sweepLeftServers(ctx, core);
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
     // The history log's cut: last and on its own, so a failure here undoes only the cut.
