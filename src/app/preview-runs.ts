@@ -159,6 +159,14 @@ export async function previewMessageChannel(db: Db, bot: string, messageId: stri
   return { ...(rows[0].sent ? { sent: rows[0].sent } : {}), home: rows[0].home === "general" ? "general" : "try" };
 }
 
+let lastPreviewRev = 0;
+/** Monotonic positive 53-bit integer rev: avoids Postgres nextval() which permanently pins RDS Proxy connections. */
+function nextPreviewRev(): number {
+  const now = Date.now() * 1000;
+  lastPreviewRev = now > lastPreviewRev ? now : lastPreviewRev + 1;
+  return lastPreviewRev;
+}
+
 export class PreviewRuns {
   private readonly db: Db;
   /** Who waits on each bot's runs in this process. */
@@ -168,8 +176,8 @@ export class PreviewRuns {
   /** A run begun: shown as running until `finish`. Returns its seq. */
   async start(input: { bot: string; owner: string; actor: PreviewActor; code: PreviewCode; request: PreviewRunRequest; clientId?: string }): Promise<number> {
     const { rows } = await this.db.query(
-      "insert into preview_runs (bot, owner, actor, kind, code, client_id, request) values ($1, $2, $3, 'run', $4, $5, $6) returning seq",
-      [input.bot, input.owner, input.actor, input.code, input.clientId ?? null, jsonb(input.request)]);
+      "insert into preview_runs (bot, owner, actor, kind, code, client_id, request, rev) values ($1, $2, $3, 'run', $4, $5, $6, $7::bigint) returning seq",
+      [input.bot, input.owner, input.actor, input.code, input.clientId ?? null, jsonb(input.request), nextPreviewRev()]);
     this.wake(input.bot);
     void this.prune(input.bot);
     return Number(rows[0].seq);
@@ -178,8 +186,8 @@ export class PreviewRuns {
   /** What came of a run. */
   async finish(bot: string, seq: number, outcome: EventOutcome, actions: PreviewAction[], costUsd = 0): Promise<PreviewRun> {
     const { rows } = await this.db.query(
-      `update preview_runs set outcome = $3, actions = $4, cost_usd = $5, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 returning ${COLUMNS}`,
-      [bot, seq, jsonb(outcome), jsonb(actions), costUsd]);
+      `update preview_runs set outcome = $3, actions = $4, cost_usd = $5, rev = greatest(rev + 1, $6::bigint) where bot = $1 and seq = $2 returning ${COLUMNS}`,
+      [bot, seq, jsonb(outcome), jsonb(actions), costUsd, nextPreviewRev()]);
     this.wake(bot);
     // Pruned meanwhile (hundreds of runs while it ran): it is still the caller's answer.
     return rows[0] ? runOf(rows[0]) : { seq, rev: 0, at: Date.now(), actor: "person", kind: "run", code: null, clientId: null, request: null, outcome, actions, costUsd };
@@ -193,13 +201,13 @@ export class PreviewRuns {
 
   /** What a running run has done so far (an agent's answer as it streams), shown while it runs. */
   async progress(bot: string, seq: number, actions: PreviewAction[]): Promise<void> {
-    await this.db.query(`update preview_runs set actions = $3, rev = nextval('preview_runs_rev') where bot = $1 and seq = $2 and outcome is null`, [bot, seq, jsonb(actions)]);
+    await this.db.query(`update preview_runs set actions = $3, rev = greatest(rev + 1, $4::bigint) where bot = $1 and seq = $2 and outcome is null`, [bot, seq, jsonb(actions), nextPreviewRev()]);
     this.wake(bot);
   }
 
   /** A reset of the bot's test data, in its transcript. */
   async reset(bot: string, owner: string, actor: PreviewActor): Promise<PreviewRun> {
-    const { rows } = await this.db.query(`insert into preview_runs (bot, owner, actor, kind) values ($1, $2, $3, 'reset') returning ${COLUMNS}`, [bot, owner, actor]);
+    const { rows } = await this.db.query(`insert into preview_runs (bot, owner, actor, kind, rev) values ($1, $2, $3, 'reset', $4::bigint) returning ${COLUMNS}`, [bot, owner, actor, nextPreviewRev()]);
     this.wake(bot);
     void this.prune(bot);
     return runOf(rows[0]);

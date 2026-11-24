@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scheduleLimit, Schedules } from "../src/app/schedules.ts";
+import { scheduleJitterMs, scheduleLimit, Schedules, staggeredSpec } from "../src/app/schedules.ts";
+import { Inbox } from "../src/app/inbox.ts";
 import { PreviewSchedules } from "../src/app/preview-schedules.ts";
 import { pauseFailingSchedules, resumeSchedules } from "../src/ops/schedule-pauses.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -139,4 +140,99 @@ test("failing schedules pause only that server, and cancel does not resume anoth
   assert.equal((await db.query("select count(*)::int as n from bot_schedule_pauses where resumed_at is null")).rows[0].n, 1);
   await resumeSchedules(db, "b", "same", "owner", GUILD);
   assert.equal((await db.query("select count(*)::int as n from bot_schedule_pauses where resumed_at is null")).rows[0].n, 0);
+});
+
+test("core:sweep and 17 * * * * crons stagger across minutes 0..59, manifest crons carry 0..45s jitter, and Inbox.enqueue defers due_at", async () => {
+  const { pool } = await testDatabase();
+  const db = pool(), schedules = new Schedules(db);
+
+  // Staggering spreads 30 bots deterministically across many distinct minutes instead of all hitting :17.
+  const minutes = new Set<number>();
+  for (let i = 0; i < 30; i++) {
+    const bot = `bot_${i}`;
+    await schedules.sync(bot, { schedules: [{ name: "core:sweep", every: "17 * * * *" }] });
+    const { rows: [row] } = await db.query<{ cron: string; next_at: Date }>("select cron, next_at from bot_schedules where bot = $1 and name = 'core:sweep'", [bot]);
+    assert.match(row!.cron, /^\d+ \* \* \* \*$/);
+    const minute = Number(row!.cron.split(" ")[0]);
+    assert.ok(minute >= 0 && minute <= 59);
+    assert.equal(row!.next_at.getUTCMinutes(), minute);
+    minutes.add(minute);
+    // Re-syncing preserves next_at (unchanged spec).
+    const before = row!.next_at.getTime();
+    await schedules.sync(bot, { schedules: [{ name: "core:sweep", every: "17 * * * *" }] });
+    const { rows: [after] } = await db.query<{ next_at: Date }>("select next_at from bot_schedules where bot = $1 and name = 'core:sweep'", [bot]);
+    assert.equal(after!.next_at.getTime(), before);
+  }
+  assert.ok(minutes.size >= 15, `expected core:sweep spread across >=15 distinct minutes, got ${minutes.size}`);
+  assert.equal(staggeredSpec("bot_a", "custom", { cron: "0 9 * * *", intervalMs: null }).cron, "0 9 * * *");
+
+  // Claiming a manifest cron attaches deterministic jitterMs in 0..45,000 ms.
+  await db.query("update bot_schedules set next_at = now() - interval '1 second' where bot in ('bot_0', 'bot_1', 'bot_2')");
+  const claimed = await schedules.claimDue();
+  assert.equal(claimed.length, 3);
+  for (const ev of claimed) {
+    const expected = scheduleJitterMs(ev.bot, ev.name, ev.guild);
+    assert.ok(expected >= 0 && expected <= 45_000);
+    assert.equal(ev.jitterMs ?? 0, expected);
+  }
+
+  // Inbox.enqueue with delayMs stores session = null and due_at in the future (does not run immediately).
+  const dispatched: string[] = [];
+  const inbox = new Inbox({
+    db, node: "n1", session: () => "s1",
+    dispatch: async event => { dispatched.push(event.bot); return { ran: true, node: "n1", outcome: { ok: true, wallMs: 1, logs: [] } }; },
+  });
+  const ok = await inbox.enqueue("schedule:bot_0:core:sweep:123", [claimed[0]!], 20_000);
+  assert.equal(ok, true);
+  assert.equal(dispatched.length, 0);
+  const { rows: [queued] } = await db.query<{ session: string | null; attempts: number; due_ahead: boolean }>(
+    "select session, attempts, due_at > now() + interval '10 seconds' as due_ahead from event_inbox where key = $1",
+    ["schedule:bot_0:core:sweep:123"],
+  );
+  assert.deepEqual(queued, { session: null, attempts: 0, due_ahead: true });
+});
+
+test("manifest schedules with scope: 'guild' fan out one isolated event per installed server, skipping paused guilds", async () => {
+  const { pool } = await testDatabase();
+  const db = pool(), schedules = new Schedules(db);
+  await db.query("insert into users (id, name) values ('owner', 'owner')");
+  await db.query("insert into app_bots (bot, owner) values ('multi', 'owner'), ('empty', 'owner')");
+  await db.query("insert into discord_bots (bot, name) values ('multi', 'Multi'), ('empty', 'Empty')");
+  await db.query("insert into discord_bindings (bot, guild) values ('multi', $1), ('multi', $2)", [GUILD, OTHER]);
+
+  await schedules.sync("multi", { schedules: [{ name: "guild_tick", every: 300_000, scope: "guild" }] });
+  await schedules.sync("empty", { schedules: [{ name: "guild_tick", every: 300_000, scope: "guild" }] });
+
+  // Pause OTHER guild only.
+  await db.query("insert into bot_schedule_pauses (bot, name, guild, reason, signature, failures) values ('multi', 'guild_tick', $1, 'failing', 'sig_1', 50)", [OTHER]);
+  await db.query("update bot_schedules set next_at = now() - interval '1 second'");
+
+  const first = await schedules.claimDue();
+  assert.deepEqual(first.map(e => ({ bot: e.bot, name: e.name, guild: e.guild })), [{ bot: "multi", name: "guild_tick", guild: GUILD }]);
+
+  // Resume OTHER guild: next tick fans out to both guilds with distinct deterministic jitter.
+  await resumeSchedules(db, "multi", "guild_tick", "owner", OTHER);
+  await db.query("update bot_schedules set next_at = now() - interval '1 second'");
+  const second = await schedules.claimDue();
+  assert.deepEqual(second.map(e => e.guild), [GUILD, OTHER]);
+  for (const ev of second) {
+    assert.equal(ev.jitterMs ?? 0, scheduleJitterMs("multi", "guild_tick", ev.guild));
+  }
+
+  // Verify the 202611241930 migration SQL spreads legacy :17 core:sweep rows and backfills v2_agent.
+  await db.query("insert into bot_schedules (bot, name, source, cron, interval_ms, next_at) values ('legacy_1', 'core:sweep', 'manifest', '17 * * * *', null, now() + interval '10 minutes'), ('legacy_2', 'core:sweep', 'manifest', '17 * * * *', null, now() - interval '10 minutes')");
+  await db.query("insert into users (id, name) values ('u_mig', 'Mig')");
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ('u_mig', 'agt_backfill_123', '', 'v2', null)");
+  const migrationSql = (await import("node:fs")).readFileSync(new URL("../migrations/202611241930_stagger_core_sweep_and_backfill_v2_agent.sql", import.meta.url), "utf8");
+  await db.query(migrationSql);
+  const { rows: migSweeps } = await db.query<{ bot: string; cron: string; future: boolean }>(
+    "select bot, cron, next_at > now() as future from bot_schedules where bot in ('legacy_1', 'legacy_2') order by bot",
+  );
+  assert.equal(migSweeps.length, 2);
+  for (const r of migSweeps) {
+    assert.match(r.cron, /^\d+ \* \* \* \*$/);
+    assert.equal(r.future, true);
+  }
+  const { rows: [migAgent] } = await db.query<{ v2_agent: string | null }>("select v2_agent from builder_agents where owner = 'u_mig'");
+  assert.equal(migAgent!.v2_agent, "agt_backfill_123");
 });

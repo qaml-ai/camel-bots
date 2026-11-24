@@ -364,6 +364,8 @@ export interface NodeConfig {
   /** How often shared bots' open briefs are looked at, for those no node follows (30 s; src/api/bot-managers.ts). */
   managerSweepMs?: number;
   schedulerTickMs?: number;
+  /** Whether to apply deterministic cron stagger via event_inbox.due_at (default true; disable in fast tests). */
+  schedulerJitter?: boolean;
   /** How often due servers' bot profiles are applied (5 s). */
   serverProfilesTickMs?: number;
   /** How often the inbox looks for events to retry (1 s). */
@@ -1459,8 +1461,15 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }
   // Where other nodes send their bots' joins and presence reads: the Discord connections this node holds.
   await registerGateways();
-  // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time, an alarm by its claim.
-  const scheduler = new Scheduler(schedules, event => inbox.submit(event.once ? `alarm:${event.claim}` : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`, [event]), config.schedulerTickMs);
+  // Claimed schedules and alarms run through the inbox: a repeating schedule's run by its time (and guild when scoped), an alarm by its claim.
+  const scheduler = new Scheduler(schedules, event => {
+    const key = event.once
+      ? `alarm:${event.claim}`
+      : event.guild
+        ? `schedule:${event.bot}:${event.guild}:${event.name}:${event.scheduledAt}`
+        : `schedule:${event.bot}:${event.name}:${event.scheduledAt}`;
+    return config.schedulerJitter !== false && event.jitterMs ? inbox.enqueue(key, [event], event.jitterMs) : inbox.submit(key, [event]);
+  }, config.schedulerTickMs);
   scheduler.start();
   feeds.start();
   started.push(() => { void feeds.stop(); });

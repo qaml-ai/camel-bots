@@ -70,6 +70,20 @@ export class Inbox {
   }
 
   /**
+   * Enqueue `events` under `key` to run after `delayMs` (via `event_inbox.due_at`, picked up by `sweep()`).
+   * When `delayMs <= 0`, submits immediately. Returns false when `key` was already written.
+   */
+  async enqueue(key: string, events: BotEvent[], delayMs = 0): Promise<boolean> {
+    if (!(delayMs > 0)) return this.submit(key, events);
+    const { db } = this.#options;
+    const { rowCount } = await db.query(
+      "insert into event_inbox (key, events, node, session, attempts, due_at) values ($1, $2, null, null, 0, now() + $3 * interval '1 millisecond') on conflict do nothing",
+      [key, JSON.stringify(events), Math.round(delayMs)],
+    );
+    return !!rowCount;
+  }
+
+  /**
    * As `submit`, but resolves once `events` are written (false: `key` was submitted before) and runs them after: for a
    * caller that must answer soon, as a webhook must. A node lost before they run leaves the row for another to retry.
    */

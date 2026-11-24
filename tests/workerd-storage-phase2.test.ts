@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { migrate } from "../src/db.ts";
 import { ExportTooLarge, exportBotData } from "../src/app/export.ts";
+import { Bots } from "../src/api/bots.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { dashboardBots } from "../src/ops/queries.ts";
 import { STORAGE_TOTALS_SQL } from "../src/ops/storage-totals.ts";
@@ -420,4 +421,151 @@ test("Stage 2.2: WorkerdBotStore records throttled shard sizes into bot_snapshot
   await store.destroy(botId);
   const afterDestroy = await pgCtx.pool.query("select bot from bot_snapshots where bot = any($1::text[])", [[botId, guildId]]);
   assert.equal(afterDestroy.rows.length, 0);
+});
+
+test("ctx.timeLeftMs, ctx.sql.batch / ctx.shared.sql.batch, and previewData with 20 tables work end-to-end on workerd", { skip: skipReason, timeout: 60_000 }, async (t) => {
+  const pgCtx = await createIsolatedPool();
+  const pool = new LocalWorkerdExec();
+  const store = new WorkerdBotStore({ db: pgCtx.pool, client: () => pool.client() });
+  t.after(async () => {
+    await store.close();
+    pool.close();
+    await pgCtx.cleanup();
+  });
+
+  const botId = `bot_primitives_${Date.now()}`;
+  const sharedShard = botId;
+  const serverShard = `${botId}--g100000000000000001`;
+  const serverDb = await store.open(serverShard);
+  const sharedDb = await store.open(sharedShard);
+  await serverDb.migrate([
+    "create table items (id integer primary key, label text not null, qty integer not null)",
+  ]);
+  await sharedDb.migrate([
+    "create table globals (k text primary key not null, v text not null)",
+  ]);
+
+  const botSrc = `
+    export const manifest = { storage: "server", commands: [{ name: "run", description: "Run batch" }] };
+    export default {
+      async command(_event, ctx) {
+        const left = ctx.timeLeftMs();
+        const batchRes = await ctx.sql.batch([
+          { sql: "insert into items (id, label, qty) values (?, ?, ?)", params: [1, "apple", 3] },
+          { sql: "insert into items (id, label, qty) values (?, ?, ?)", params: [2, "pear", 5] },
+          { sql: "select sum(qty) as total from items" },
+        ]);
+        let rolledBack = false;
+        try {
+          await ctx.sql.batch([
+            { sql: "insert into items (id, label, qty) values (?, ?, ?)", params: [3, "should_not_persist", 9] },
+            { sql: "insert into items (id, label, qty) values (?, ?, ?)", params: [1, "dup", 1] },
+          ]);
+        } catch {
+          rolledBack = true;
+        }
+        const sharedRes = await ctx.shared.sql.batch([
+          { sql: "insert into globals (k, v) values (?, ?)", params: ["ran", "yes"] },
+          { sql: "select k, v from globals where k = ?", params: ["ran"] },
+        ]);
+        const afterRows = await ctx.sql.query("select id from items order by id");
+        await ctx.reply(JSON.stringify({
+          left,
+          total: batchRes[2].rows[0].total,
+          firstChanges: batchRes[0].changes,
+          firstRowid: batchRes[0].lastInsertRowid,
+          rolledBack,
+          ids: afterRows.map(r => r.id),
+          sharedVal: sharedRes[1].rows[0].v,
+        }));
+      },
+    };
+  `;
+
+  const bundled = await bundleBot({ "bot.ts": botSrc }, "bot.ts", { pool });
+  const version: BotVersion = { bot: botId, version: 1, script: bundled.script, manifest: bundled.manifest, createdAt: Date.now() };
+  const { host, replies } = makeBotHost(serverDb.sql, sharedDb.sql);
+  await serverDb.beginEvent("interactive");
+  await sharedDb.beginEvent("barrier");
+  const outcome = await runEvent({
+    version,
+    event: {
+      kind: "command", bot: botId, guild: "100000000000000001", channel: "200000000000000001",
+      user: { id: "300000000000000001", name: "ada" }, at: Date.now(), name: "run", options: {},
+      interaction: { id: "i-prim", token: "t-prim" },
+    },
+    host,
+    pool: pool.scoped({ shard: serverShard, nativeSql: true }),
+  });
+  await sharedDb.commitEvent();
+  serverDb.abortEvent();
+  assert.equal(outcome.ok, true, outcome.error);
+  const parsed = JSON.parse(String(replies[0]));
+  assert.ok(parsed.left > 0 && parsed.left <= 30_000, `unexpected timeLeftMs: ${parsed.left}`);
+  assert.equal(parsed.total, 8);
+  assert.equal(parsed.firstChanges, 1);
+  assert.equal(parsed.firstRowid, 1);
+  assert.equal(parsed.rolledBack, true);
+  assert.deepEqual(parsed.ids, [1, 2]);
+  assert.equal(parsed.sharedVal, "yes");
+
+  // previewData with 20 tables succeeds on workerd without hitting SQLite's compound SELECT limit.
+  const manyBot = `bot_many_tables_${Date.now()}`;
+  const previewShard = `${manyBot}--preview-1`;
+  const previewDb = await store.open(previewShard);
+  const tableMigrations: string[] = [];
+  for (let i = 1; i <= 20; i++) {
+    tableMigrations.push(`create table t_${String(i).padStart(2, "0")} (id integer primary key, v text not null)`);
+  }
+  await previewDb.migrate(tableMigrations);
+  await previewDb.beginEvent("interactive");
+  await previewDb.sql.batch!(
+    Array.from({ length: 20 }, (_, i) => ({
+      sql: `insert into t_${String(i + 1).padStart(2, "0")} (id, v) values (?, ?)`,
+      params: [1, `row_${i + 1}`],
+    })),
+  );
+  await previewDb.commitEvent();
+
+  await pgCtx.pool.query("insert into users (id, name) values ('owner_many', 'Owner')");
+  await pgCtx.pool.query(
+    "insert into app_bots (bot, owner, preview_generation) values ($1, 'owner_many', 1)",
+    [manyBot],
+  );
+  const bots = new Bots({
+    db: pgCtx.pool,
+    dispatcher: {
+      previewQuery: async ({ store: shard, sql, params }: { store: string; sql: string; params?: any[] }) => {
+        const d = await store.open(shard);
+        await d.beginEvent("background", { readOnly: true });
+        try {
+          const rows = await d.sql.query(sql, params ?? []);
+          const columns = rows.length ? Object.keys(rows[0]!) : [];
+          return { columns, rows: rows.map(r => columns.map(c => r[c] as any)) };
+        } finally {
+          d.abortEvent();
+        }
+      },
+      previewQueryBatch: async ({ store: shard, statements }: { store: string; statements: Array<{ sql: string; params?: any[] }> }) => {
+        const d = await store.open(shard);
+        await d.beginEvent("background", { readOnly: true });
+        try {
+          const batch = await d.sql.batch!(statements);
+          return batch.map(entry => {
+            const columns = entry.rows.length ? Object.keys(entry.rows[0]!) : [];
+            return { columns, rows: entry.rows.map(r => columns.map(c => r[c] as any)) };
+          });
+        } finally {
+          d.abortEvent();
+        }
+      },
+    } as any,
+  } as any);
+
+  const data = await bots.previewData("owner_many", manyBot);
+  assert.ok("tables" in data);
+  assert.equal(data.tables.length, 20);
+  for (const tbl of data.tables) {
+    assert.equal(tbl.rows, 1, `expected 1 row in ${tbl.name}`);
+  }
 });

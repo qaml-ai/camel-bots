@@ -2376,9 +2376,10 @@ export class Bots {
       const unknown = set ? null : await this.unknownSchedule(bot, previewGeneration, name);
       request = { kind: "schedule", schedule: name, ...(set?.kind === "at" ? { once: true } : {}), ...(options.alarm ? { auto: true } : {}) };
       event = bundled => {
-        if (!set && !bundled.manifest.schedules?.some(entry => entry.name === name)) throw badRequest(unknown!(bundled.manifest.schedules?.map(entry => entry.name) ?? []));
+        const manifestEntry = bundled.manifest.schedules?.find(entry => entry.name === name);
+        if (!set && !manifestEntry) throw badRequest(unknown!(bundled.manifest.schedules?.map(entry => entry.name) ?? []));
         return {
-          kind: "schedule", bot, name, guild: set?.guild ?? null, channel: null, user: null, at: now,
+          kind: "schedule", bot, name, guild: set?.guild ?? (manifestEntry?.scope === "guild" ? guild : null), channel: null, user: null, at: now,
           scheduledAt: set?.kind === "at" ? set.nextAt : now, firedAt: now,
           ...(set?.kind === "at" ? { once: true as const } : {}), ...(set?.data !== undefined && set?.data !== null ? { data: set.data } : {}),
         };
@@ -2797,8 +2798,21 @@ export class Bots {
     for (const [table, column, type] of columns.rows) tables.set(String(table), [...(tables.get(String(table)) ?? []), { name: String(column), type: String(type ?? "") }]);
     const listed = where && store === root && servers.length ? { servers } : {};
     if (!tables.size) return { tables: [], ...listed };
-    const counts = await query([...tables.keys()].map(name => `select '${name.replace(/'/g, "''")}' as tbl, count(*) as n from "${name.replace(/"/g, '""')}"`).join(" union all "));
-    const rows = new Map(counts.rows.map(([table, count]) => [String(table), Number(count)]));
+    const names = [...tables.keys()];
+    const countSqls = names.map(name => `select count(*) as n from "${name.replace(/"/g, '""')}"`);
+    const rows = new Map<string, number>();
+    if (typeof this.deps.dispatcher.previewQueryBatch === "function") {
+      const batch = await this.deps.dispatcher.previewQueryBatch({ store, statements: countSqls.map(text => ({ sql: text })) }).catch(error => {
+        throw new ApiError(400, "query_failed", `The query failed: ${(error as Error).message}`);
+      });
+      for (const [index, name] of names.entries()) rows.set(name, Number(batch[index]?.rows[0]?.[0] ?? 0));
+    } else {
+      const counts = await Promise.all(names.map(async (name, index) => {
+        const result = await query(countSqls[index]!);
+        return [name, Number(result.rows[0]?.[0] ?? 0)] as const;
+      }));
+      for (const [name, count] of counts) rows.set(name, count);
+    }
     return { tables: [...tables].map(([name, cols]) => ({ name, columns: cols, rows: rows.get(name) ?? 0 })), ...listed };
   }
 

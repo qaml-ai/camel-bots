@@ -472,13 +472,31 @@ function checkPragmaTokens(tokens: SqlToken[], startIdx: number): void {
   throw new Error(`Not allowed: PRAGMA ${q.name} is not permitted`);
 }
 
+function effectiveStatementHeadIdx(tokens: SqlToken[], startIdx: number): number {
+  let idx = startIdx;
+  if (tokens[idx]?.kind === "word" && tokens[idx]!.upper === "EXPLAIN") {
+    idx +=
+      tokens[idx + 1]?.kind === "word" &&
+      tokens[idx + 1]!.upper === "QUERY" &&
+      tokens[idx + 2]?.kind === "word" &&
+      tokens[idx + 2]!.upper === "PLAN"
+        ? 3
+        : 1;
+  }
+  return idx;
+}
+
+function assertNotForbiddenStatementStart(tokens: SqlToken[], startIdx: number): void {
+  const head = tokens[effectiveStatementHeadIdx(tokens, startIdx)];
+  if (head?.kind === "word" && FORBIDDEN_KEYWORDS.has(head.upper)) {
+    throw new Error(`Not allowed: ${head.upper} is not permitted`);
+  }
+}
+
 function checkUntrustedRestrictions(tokens: SqlToken[]): void {
-  // 1. Forbidden keywords (ATTACH, DETACH, VACUUM, ANALYZE, REINDEX) and load_extension(...)
+  // 1. Block load_extension(...) function calls anywhere in the statement.
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
-    if (tok.kind === "word" && FORBIDDEN_KEYWORDS.has(tok.upper)) {
-      throw new Error(`Not allowed: ${tok.upper} is not permitted`);
-    }
     if (
       isNameToken(tok) &&
       tok.upper === "LOAD_EXTENSION" &&
@@ -489,18 +507,12 @@ function checkUntrustedRestrictions(tokens: SqlToken[]): void {
     }
   }
 
-  // Locate effective statement start (skipping EXPLAIN [QUERY PLAN]).
-  let headIdx = 0;
-  if (tokens[0]?.kind === "word" && tokens[0].upper === "EXPLAIN") {
-    headIdx =
-      tokens[1]?.kind === "word" &&
-      tokens[1].upper === "QUERY" &&
-      tokens[2]?.kind === "word" &&
-      tokens[2].upper === "PLAN"
-        ? 3
-        : 1;
-  }
+  // Locate effective statement start (skipping EXPLAIN [QUERY PLAN]) and block forbidden
+  // statement-leading commands (ATTACH, DETACH, VACUUM, ANALYZE, REINDEX) without false-positiving
+  // on ordinary column/table/alias identifiers like `attach` or `analyze`.
+  const headIdx = effectiveStatementHeadIdx(tokens, 0);
   const head = tokens[headIdx];
+  assertNotForbiddenStatementStart(tokens, 0);
 
   // 2. PRAGMA allowlist
   if (head?.kind === "word" && head.upper === "PRAGMA") {
@@ -508,7 +520,8 @@ function checkUntrustedRestrictions(tokens: SqlToken[]): void {
     return;
   }
 
-  // 3. CREATE restrictions: TEMP/TEMPORARY, VIRTUAL TABLE, CREATE TABLE ... AS SELECT
+  // 3. CREATE restrictions: TEMP/TEMPORARY, VIRTUAL TABLE, CREATE TABLE ... AS SELECT,
+  //    and forbidden commands at statement starts inside CREATE TRIGGER ... BEGIN ... END bodies.
   if (head?.kind === "word" && head.upper === "CREATE") {
     const second = tokens[headIdx + 1];
     if (second?.kind === "word" && (second.upper === "TEMP" || second.upper === "TEMPORARY")) {
@@ -530,6 +543,34 @@ function checkUntrustedRestrictions(tokens: SqlToken[]): void {
           throw new Error(
             "CREATE TABLE ... AS SELECT is not supported: create the table, then INSERT ... SELECT into it",
           );
+        }
+      }
+    }
+    const isCreateTrigger =
+      (second?.kind === "word" && second.upper === "TRIGGER") ||
+      (tokens[headIdx + 2]?.kind === "word" && tokens[headIdx + 2]!.upper === "TRIGGER");
+    if (isCreateTrigger) {
+      let inBody = false;
+      let caseDepth = 0;
+      for (let i = headIdx + 1; i < tokens.length; i++) {
+        const t = tokens[i]!;
+        if (!inBody) {
+          if (t.kind === "word" && t.upper === "BEGIN") {
+            inBody = true;
+            assertNotForbiddenStatementStart(tokens, i + 1);
+          }
+          continue;
+        }
+        if (t.kind === "word" && t.upper === "CASE") {
+          caseDepth++;
+        } else if (t.kind === "word" && t.upper === "END") {
+          if (caseDepth > 0) caseDepth--;
+          else inBody = false;
+        } else if (t.kind === "punct" && t.raw === ";" && caseDepth === 0) {
+          const next = tokens[i + 1];
+          if (next && !(next.kind === "word" && next.upper === "END")) {
+            assertNotForbiddenStatementStart(tokens, i + 1);
+          }
         }
       }
     }
@@ -767,7 +808,14 @@ export function checkSqlStatement(
     for (const tok of tokens) {
       if (tok.kind === "punct" && tok.raw === "(") paren++;
       else if (tok.kind === "punct" && tok.raw === ")") paren = Math.max(0, paren - 1);
-      else if (paren === 0 && tok.kind === "word" && WRITE_KEYWORDS.has(tok.upper)) {
+      else if (
+        paren === 0 &&
+        tok.kind === "word" &&
+        (tok.upper === "INSERT" ||
+          tok.upper === "UPDATE" ||
+          tok.upper === "DELETE" ||
+          tok.upper === "REPLACE")
+      ) {
         isWrite = true;
         break;
       }
@@ -1222,6 +1270,62 @@ export class NativeSqlSession {
       this.pendingOps.push({ sql, params });
     }
     return rows;
+  }
+
+  async batch(
+    statements: ReadonlyArray<{ sql: string; params?: unknown[] }>,
+  ): Promise<Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }>> {
+    if (this.brokenError) throw this.brokenError;
+    if (statements.length === 0) return [];
+    if (statements.length > 500) {
+      throw new Error("ctx.sql.batch takes at most 500 statements per call");
+    }
+
+    const runAll = (): {
+      out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }>;
+      newWrites: StagedOp[];
+    } => {
+      const out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }> = [];
+      const newWrites: StagedOp[] = [];
+      for (const item of statements) {
+        const { isWrite, readOnlyNoop } = checkSqlStatement(item.sql, this.readOnly, {
+          trusted: this.trusted,
+          objectExists: (type, name) => this.objectExists(type, name),
+        });
+        if (readOnlyNoop) {
+          out.push({ rows: [], changes: 0, lastInsertRowid: null });
+          continue;
+        }
+        const params = decodeSqlParams(item.params ?? []);
+        if (isWrite) this.checkStorageCap();
+        const cursor = this.execStatementInternal(item.sql, params);
+        const rows = this.collectRows(cursor);
+        if (isWrite) {
+          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
+            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+          }
+          const meta = this.storage.sql
+            .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
+            .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+          const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
+          const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
+          newWrites.push({ sql: item.sql, params });
+          out.push({ rows, changes, lastInsertRowid });
+        } else {
+          out.push({ rows, changes: 0, lastInsertRowid: null });
+        }
+      }
+      return { out, newWrites };
+    };
+
+    const { out, newWrites } = this.runDry(() => {
+      this.replayPending();
+      return runAll();
+    });
+    for (const op of newWrites) {
+      this.pendingOps.push(op);
+    }
+    return out;
   }
 
   async begin(): Promise<number> {
@@ -1681,6 +1785,18 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                     Array.isArray(args.params) ? args.params : [],
                   );
                 }
+                if (name === "sql_batch") {
+                  const stmts = Array.isArray(args.statements) ? args.statements : [];
+                  return sqlSession.batch(
+                    stmts.map((s) => {
+                      const item = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
+                      return {
+                        sql: String(item.sql ?? ""),
+                        params: Array.isArray(item.params) ? item.params : [],
+                      };
+                    }),
+                  );
+                }
                 if (name === "sql_begin") {
                   return sqlSession.begin();
                 }
@@ -1736,7 +1852,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     const sqlMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/sql$/);
     if (sqlMatch && request.method === "POST") {
       let body: {
-        statements?: Array<string | { sql: string; params?: unknown[]; kind?: "exec" | "query" }>;
+        statements?: Array<string | { sql: string; params?: unknown[]; kind?: "exec" | "query" | "batch" }>;
         readOnly?: boolean;
         trusted?: boolean;
         dryRun?: boolean;
@@ -1776,19 +1892,21 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                     .toArray().length > 0,
               });
               if (checked.readOnlyNoop) {
-                const isQuery = typeof item !== "string" && item.kind ? item.kind === "query" : false;
-                out.push(isQuery ? { rows: [] } : { changes: 0, lastInsertRowid: null });
+                const kind = typeof item !== "string" ? item.kind : undefined;
+                if (kind === "batch") out.push({ rows: [], changes: 0, lastInsertRowid: null });
+                else out.push(kind === "query" ? { rows: [] } : { changes: 0, lastInsertRowid: null });
                 continue;
               }
               const params = decodeSqlParams(rawParams);
               if (checked.isWrite && this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
                 throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
               }
-              const isQuery =
-                typeof item !== "string" && item.kind ? item.kind === "query" : checked.isQuery;
+              const kind = typeof item !== "string" ? item.kind : undefined;
+              const isBatch = kind === "batch";
+              const isQuery = kind ? kind === "query" : checked.isQuery;
               const prepared = prepareSqlWithParamOverflow(sql, params);
               const cursor = this.ctx.storage.sql.exec(prepared.sql, ...prepared.bindParams);
-              if (isQuery) {
+              if (isBatch || isQuery) {
                 const rows: Record<string, unknown>[] = [];
                 let bytes = 0;
                 for (const row of cursor) {
@@ -1813,7 +1931,20 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 if (checked.isWrite && this.ctx.storage.sql.databaseSize > maxStorageBytes) {
                   throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
                 }
-                out.push({ rows });
+                if (isBatch) {
+                  if (!checked.isWrite) {
+                    out.push({ rows, changes: 0, lastInsertRowid: null });
+                  } else {
+                    const meta = this.ctx.storage.sql
+                      .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
+                      .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+                    const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
+                    const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
+                    out.push({ rows, changes, lastInsertRowid });
+                  }
+                } else {
+                  out.push({ rows });
+                }
               } else {
                 cursor.toArray();
                 if (!checked.isWrite) {

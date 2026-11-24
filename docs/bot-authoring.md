@@ -31,11 +31,10 @@ AI errors' `error.limit === "day"`: today's budget is used up (`read_guide` ai).
 ## Schedules and alarms
 <!-- index: schedules: later, repeating: schedules, alarms -->
 
-- Schedules (the manifest's or `ctx.schedule.every`: cron in UTC, or ms, 60000 at least) and alarms
-  (`ctx.schedule.at`) run the `schedule` handler; their names share one namespace per bot. An alarm fires once, not once
-  cancelled or replaced.
-- A failed run isn't retried (write what it must not lose before it acts); none run while the bot is paused. One
-  missed while the service was down fires once, late (`scheduledAt`, `firedAt`).
+- Schedules (manifest or `ctx.schedule.every`: UTC cron or ms >= 60000; `scope: "guild"` fans out 1 event/server) and
+  alarms (`ctx.schedule.at`) run `schedule` (one namespace/bot). Alarms fire once unless cancelled or replaced.
+- Failed runs aren't retried (write first); none run while paused; missed runs fire late (`scheduledAt`, `firedAt`).
+  Check `ctx.timeLeftMs() < 5_000` in long loops and continue via `ctx.schedule.at`.
 
 ## Rules for your SQL
 

@@ -165,7 +165,9 @@ const CARD_TREE = tree("k5-card", "Welcome card", [
  * (`highlight`), announcements whose times are on the server's clock (`columnZones`, from the table's own answer)
  * with a row switch that's off while its channel is gone (`disabledUnless`), and the automod log of long words with
  * a Switch column pinned at the right (§5), XP settings whose number boxes are sized by their `max` (§5), and a
- * ticket list whose window holds a short table of questions and answers (§5).
+ * ticket list whose window holds a short table of questions and answers (§5). Two lists of people (the renderer's look
+ * fixes, 2026-11-24): who opened each ticket, a long name with a detail, a Tag and a Reopen that only one row shows,
+ * so a phone puts its Tags under the names; and who closed them, short names whose Tags fit beside them.
  */
 const BOARD_TREE = tree("k5-board", "Server board", [
   n("Section", { columns: lit(3) }, [
@@ -206,6 +208,21 @@ const BOARD_TREE = tree("k5-board", "Server board", [
       n("Tag", { text: row("price") }),
       text([row("line")], { size: lit("sm"), tone: lit("muted") }),
       n("Button", { action: lit("k5_board_buy"), label: lit("Buy"), args: { args: { id: row("id") } } }),
+    ]) }),
+  ]),
+  n("Section", { title: lit("People who opened tickets"), icon: lit("ticket") }, [
+    n("List", { of: data(5, "rows"), opens: lit("ticket") }, undefined, { row: n("Section", {}, [
+      n("Person", { name: row("memberName"), avatar: row("avatar"), time: row("opened"), detail: row("name") }),
+      n("Tag", { text: row("category"), when: row("canReopen") }),
+      text([row("line")]),
+      n("Button", { action: lit("k5_board_reopen"), label: lit("Reopen"), args: { args: { id: row("id") } }, when: row("canReopen") }),
+    ]) }),
+  ]),
+  n("Section", { title: lit("People who closed tickets"), icon: lit("ticket") }, [
+    n("List", { of: data(5, "rows"), opens: lit("ticket") }, undefined, { row: n("Section", {}, [
+      n("Person", { name: row("closer"), time: row("closed") }),
+      n("Tag", { text: lit("Staff") }),
+      text([row("name")]),
     ]) }),
   ]),
   n("Window", { id: lit("ticket"), title: lit("Ticket") }, undefined, { row: n("Section", {}, [
@@ -454,11 +471,11 @@ export function kit5Data(name: string, args: Record<string, unknown>): { value: 
     ] } };
     case "k5_board_tickets": return { value: { rows: [
       { id: "t1", name: "#ticket-0412 · Mika", line: "Closed by Rin, yesterday", mine: true, canReopen: true, by: "Mika", avatar: "https://cdn.discordapp.com/embed/avatars/2.png", category: "Report a member",
-        opened: "2026-11-16T22:05:00.000Z", first: 1_260_000, closer: "Rin", answers: [
+        memberName: "Mika of the Northern Watch", opened: "2026-11-16T22:05:00.000Z", closed: "2026-11-17T10:30:00.000Z", first: 1_260_000, closer: "Rin", answers: [
         { question: "What's your in-game name?", answer: "MikaTheBrave" }, { question: "Who are you reporting?", answer: "Pebble, for spam in #off-topic" },
         { question: "What happened?", answer: "They posted the same link eight times in a minute and kept going after a warning." }] },
       { id: "t2", name: "#ticket-0409 · Dax", line: "Closed by Sol, 3 days ago", canReopen: false, by: "Dax", avatar: "https://cdn.discordapp.com/embed/avatars/3.png", category: "Billing",
-        opened: "2026-11-14T09:40:00.000Z", first: 5_400_000, closer: "Sol", answers: [
+        memberName: "Dax", opened: "2026-11-14T09:40:00.000Z", closed: "2026-11-14T14:10:00.000Z", first: 5_400_000, closer: "Sol", answers: [
         { question: "What's your in-game name?", answer: "Daxter" }, { question: "What happened?", answer: "Lost my role after the update." }] },
     ] } };
     case "k5_alert_preview": {

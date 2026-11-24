@@ -275,7 +275,7 @@ Up to 20 subscriptions/bot, 100/owner. Other people's servers and DMs share 10 p
 
 ## Digests
 
-Keep per-source bookmarks in `ctx.kv` (last id/time), not "last 24h". On error, keep its bookmark, post others, note failure. Dedupe today's post; advance bookmarks only after send succeeds.
+Keep per-source bookmarks in `ctx.kv` (last id/time), not "last 24h". On error, keep its bookmark, post others, note failure. Dedupe today's post; advance bookmarks only after send succeeds. For multi-server bots, declare manifest schedules with `scope: "guild"` so each installed server runs in its own isolated 30 s event (`event.guild` set) with deterministic jitter; in long loops check `if (ctx.timeLeftMs() < 5_000)` to save a cursor and continue via `await ctx.schedule.at("job:continue", 1_000, { cursor })`.
 
 ## Module example
 <!-- index: module: before coding: files, manifest, commands, handlers, events, CPU and time -->
@@ -314,6 +314,8 @@ export default {
 
 - `ctx.sql.exec(sql, ...params)` → `{ changes, lastInsertRowid }`.
 - `ctx.sql.query(sql, ...params)` → rows.
+- `ctx.sql.batch([{ sql, params? }, ...])` (and `ctx.shared.sql.batch`) → `[{ rows, changes, lastInsertRowid }, ...]`: runs up to 500 statements atomically in one round-trip (prefer over sequential `exec`/`query` loops to stay inside the 30 s event wall limit).
+- `ctx.timeLeftMs()`: remaining event wall-time ms (zero RPC cost); in long loops, break when `< 5_000`, save a cursor, and continue in a fresh event with `await ctx.schedule.at("job:continue", 1_000, { cursor })`.
 - Events on each database shard run serialized one at a time in an implicit event transaction; `ctx.sql.transaction(async sql => ...)` adds nested savepoints and rolls back on throw (so conditional `UPDATE ... WHERE status = ...` safely prevents races/double-charges without external locks).
 - `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.
 

@@ -21,6 +21,142 @@ export { BotShardDO };
 export type Env = BotShardEnv;
 
 const TEXT_ENCODER = new TextEncoder();
+const SHARD_RETRY_DELAYS_MS = [100, 250, 500, 1000] as const;
+
+export interface DoErrorClassification {
+  message: string;
+  explicitRetryable: boolean;
+  transient: boolean;
+}
+
+/**
+ * Classify a Durable Object stub `fetch()` error thrown by workerd cluster routing.
+ *
+ * When a cluster peer is draining (`this node is draining`), restarting (`Connection refused`),
+ * or handing off an actor (`handed off`), workerd rejects `stub.fetch()` with a disconnected
+ * `Error: Network connection lost.` (setting `retryable = true` when the request never ran).
+ * Catching these prevents unhandled rejections from dropping the HTTP response (ALB 502).
+ */
+export function classifyDoError(err: unknown): DoErrorClassification {
+  const message = err instanceof Error ? err.message : String(err);
+  const record = (typeof err === "object" && err !== null ? err : null) as {
+    retryable?: unknown;
+    overloaded?: unknown;
+  } | null;
+  const explicitRetryable = record?.retryable === true;
+  const overloaded = record?.overloaded === true;
+  const transient =
+    explicitRetryable ||
+    overloaded ||
+    /network connection lost|this node is draining|connection refused|handed off|durable object reset|overloaded|disconnected/i.test(
+      message,
+    );
+  return { message, explicitRetryable, transient };
+}
+
+function isIdempotentShardRequest(
+  method: string,
+  subpath: string | undefined,
+  bodyBytes: ArrayBuffer | undefined,
+): boolean {
+  const upper = method.toUpperCase();
+  if (upper === "GET" || upper === "HEAD" || upper === "DELETE") return true;
+  if (subpath === "export" || subpath === "migrate") return true;
+  if (subpath === "sql" && bodyBytes && bodyBytes.byteLength > 0) {
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(bodyBytes)) as {
+        readOnly?: unknown;
+        dryRun?: unknown;
+      };
+      if (parsed?.readOnly === true || parsed?.dryRun === true) return true;
+    } catch {
+      // Malformed JSON will fail validation in BotShardDO; no need to treat as idempotent.
+    }
+  }
+  return false;
+}
+
+/**
+ * Forward a request to `BotShardDO` with fresh stub re-resolution and bounded retry on transient
+ * cluster handoff / peer-draining disconnects. Always returns an HTTP Response so workerd never
+ * closes the connection with "the handler sent no response" (which causes ALB 502s).
+ */
+export async function fetchShardWithRetry(
+  env: Env,
+  shardId: string,
+  request: Request,
+  options: {
+    subpath?: string;
+    isWebSocket?: boolean;
+    retryDelaysMs?: readonly number[];
+  } = {},
+): Promise<Response> {
+  const method = request.method.toUpperCase();
+  const hasBody = method !== "GET" && method !== "HEAD" && !options.isWebSocket;
+  let bodyBytes: ArrayBuffer | undefined;
+  if (hasBody) {
+    try {
+      bodyBytes = await request.arrayBuffer();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return Response.json({ ok: false, error: `Failed to read request body: ${message}` }, { status: 400 });
+    }
+  }
+
+  const idempotent = options.isWebSocket === true || isIdempotentShardRequest(method, options.subpath, bodyBytes);
+  const delays = options.retryDelaysMs ?? SHARD_RETRY_DELAYS_MS;
+  const maxAttempts = delays.length + 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const stub = env.BOT_SHARD_DO.getByName(shardId);
+    const attemptReq = hasBody
+      ? new Request(request.url, {
+          method: request.method,
+          headers: request.headers,
+          body: bodyBytes,
+        })
+      : attempt === 1
+        ? request
+        : new Request(request);
+
+    try {
+      return await stub.fetch(attemptReq);
+    } catch (err) {
+      const info = classifyDoError(err);
+      const canRetry =
+        attempt < maxAttempts && (info.explicitRetryable || (idempotent && info.transient));
+      if (canRetry) {
+        const delayMs = delays[attempt - 1]!;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+
+      console.error(
+        JSON.stringify({
+          type: "workerd_shard_fetch_error",
+          shardId,
+          method,
+          subpath: options.subpath ?? (options.isWebSocket ? "exec" : "info"),
+          attempt,
+          transient: info.transient,
+          retryable: info.explicitRetryable,
+          error: info.message.slice(0, 200),
+        }),
+      );
+
+      if (info.transient) {
+        return Response.json(
+          { ok: false, error: info.message, retryable: info.explicitRetryable || idempotent },
+          { status: 503, headers: { "retry-after": "1" } },
+        );
+      }
+      return Response.json({ ok: false, error: info.message }, { status: 500 });
+    }
+  }
+
+  // Unreachable, satisfies TypeScript control-flow analysis.
+  return Response.json({ ok: false, error: "Shard temporarily unavailable", retryable: true }, { status: 503 });
+}
 
 /**
  * Constant-time token comparison using SHA-256 digests so neither token length nor prefix leaks via timing.
@@ -84,8 +220,7 @@ export default {
       }
       const shardId = url.searchParams.get("shard");
       if (shardId) {
-        const stub = env.BOT_SHARD_DO.getByName(shardId);
-        return stub.fetch(request);
+        return fetchShardWithRetry(env, shardId, request, { isWebSocket: true });
       }
 
       // Stateless Worker mode: zero Durable Object overhead (ideal for loadScript & Phase 1 proxy exec)
@@ -103,8 +238,7 @@ export default {
     const shardMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)(?:\/(sql|migrate|export|import))?$/);
     if (shardMatch) {
       const shardId = decodeURIComponent(shardMatch[1]!);
-      const stub = env.BOT_SHARD_DO.getByName(shardId);
-      return stub.fetch(request);
+      return fetchShardWithRetry(env, shardId, request, { subpath: shardMatch[2] });
     }
 
     // 3. Direct RGBA -> PNG encoding endpoint: POST /v1/encode-png

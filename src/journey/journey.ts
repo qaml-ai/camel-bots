@@ -63,7 +63,15 @@ export class BotJourney {
   }
   /** Telemetry never changes the outcome of sign-in, publishing or installation. */
   async safely(work: () => Promise<unknown>): Promise<void> {
-    try { await retrying(work); } catch { console.error(JSON.stringify({ type: 'bot_journey_failed' })); }
+    try { await retrying(work); } catch (error) {
+      const err = error as { message?: string; code?: string; status?: number };
+      console.error(JSON.stringify({
+        type: 'bot_journey_failed',
+        error: String(err?.message ?? error).slice(0, 300),
+        ...(err?.code ? { code: err.code } : {}),
+        ...(err?.status !== undefined ? { status: err.status } : {}),
+      }));
+    }
   }
   async resolve(visitor: string, touch: Touch): Promise<void> {
     const body = JSON.stringify({ attribution_id: visitor, touch: {

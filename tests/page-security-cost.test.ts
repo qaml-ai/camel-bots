@@ -170,11 +170,11 @@ const leastCpu = async (baseline: () => { data(): Promise<unknown> }, work: () =
   return { baselineMs: least[0]!, workMs: least[1]! };
 };
 /**
- * How much name work a shape may add over its baseline: half the baseline's CPU, or 100 ms on a fast machine. Both are
+ * How much name work a shape may add over its baseline: half the baseline's CPU, and never under 250 ms (main's flat limit since 1f475e221). Both are
  * the same machine's CPU, so a slower runner moves them together (on 2-core CI runners, 2026-11-24, the most a shape
  * added was 78.65 ms on a 383 ms baseline), while a name pass that grows with the shape still shows.
  */
-const nameWorkCap = (baselineMs: number) => Math.max(100, baselineMs / 2);
+const nameWorkCap = (baselineMs: number) => Math.max(250, baselineMs / 2);
 /** `values` behind a Proxy that counts reads of its entries: work done on what was sent, the same on any machine. */
 const countedReads = <T>(values: T[]) => {
   const counter = { reads: 0 };

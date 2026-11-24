@@ -62,7 +62,7 @@ function visible(event: BotEvent): BotVisibleEvent {
   const { delivery: _, chain: _chain, dmChoice: _choice, ...rest } = event as BotEvent & { delivery?: string; chain?: number; dmChoice?: true };
   if (rest.kind === "page") { const { pageAuth: _auth, ...shown } = rest; return shown; }
   if ("interaction" in rest) return { ...rest, interaction: { id: rest.interaction.id } } as BotVisibleEvent;
-  if (rest.kind === "schedule") { const { claim: _claim, ...shown } = rest; return shown; }
+  if (rest.kind === "schedule") { const { claim: _claim, jitterMs: _jitter, ...shown } = rest; return shown; }
   return rest as BotVisibleEvent;
 }
 
@@ -113,6 +113,8 @@ export interface ScriptRun {
   readOnly?: boolean;
   /** The shared SQL host is a different database from the event SQL host. */
   separateSharedStorage?: boolean;
+  /** Remaining wall-time budget (ms) exposed to `ctx.timeLeftMs()`; defaults to `limits.wallMs`. */
+  wallBudgetMs?: number;
 }
 
 /**
@@ -120,7 +122,7 @@ export interface ScriptRun {
  * what SANDBOX_LIMITS.codeCharacters (codemode.ts) bounds, so a script too long for it can't load or run at all.
  */
 export function sandboxCode(run: ScriptRun): string {
-  return `return (\n${PRELUDE}\n)(${[run.event ?? null, run.script, run.handler, { ...run.limits, logLength: EVENT_LIMITS.logLength, readOnly: run.readOnly === true, separateSharedStorage: run.separateSharedStorage === true }, HANDLERS, run.secrets ?? {}, run.commandPrefix ?? "", run.config ?? {}, run.othersServer === true].map(literal).join(", ")});`;
+  return `return (\n${PRELUDE}\n)(${[run.event ?? null, run.script, run.handler, { ...run.limits, wallBudgetMs: run.wallBudgetMs ?? run.limits.wallMs, logLength: EVENT_LIMITS.logLength, readOnly: run.readOnly === true, separateSharedStorage: run.separateSharedStorage === true }, HANDLERS, run.secrets ?? {}, run.commandPrefix ?? "", run.config ?? {}, run.othersServer === true].map(literal).join(", ")});`;
 }
 
 /**
@@ -133,7 +135,8 @@ export async function execute(options: ScriptRun & {
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number; sqlWrote?: true; deliveryRecorded?: true; databaseSizeBytes?: number }> {
   const { limits } = options;
-  const code = sandboxCode(options);
+  const wallBudgetMs = options.wallBudgetMs ?? (options.clock ? Math.max(0, Math.round(options.clock.end() - Date.now())) : limits.wallMs);
+  const code = sandboxCode({ ...options, wallBudgetMs });
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === "page" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -307,7 +310,7 @@ export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit"
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_bot_role", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member",
   "discord_get_role", "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker", "discord_set_server_commands", "discord_set_server_forms",
-  "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "images_render_svg", "images_encode_png", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
+  "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_batch", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "images_render_svg", "images_encode_png", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
   "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command",
@@ -318,7 +321,7 @@ export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit"
  * A list of what is allowed, so a tool added later is refused in reads until someone decides it only reads.
  */
 export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[number]>([
-  "error_info", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "file_put", "file_read", "file_info", "crypto_hmac", "crypto_equal",
+  "error_info", "sql_exec", "sql_query", "sql_batch", "sql_begin", "sql_commit", "sql_rollback", "file_put", "file_read", "file_info", "crypto_hmac", "crypto_equal",
   "discord_get_channel", "discord_fetch_messages", "discord_list_roles", "discord_bot_role", "discord_get_role", "discord_fetch_member",
   "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites",
   "discord_fetch_audit_log", "discord_list_pins", "discord_list_emojis", "discord_list_stickers", "discord_list_events", "voice_list",
@@ -421,6 +424,7 @@ const decisionItem = (value: unknown, at: string): DecisionItem => {
   const given = record(value, at || "ctx.decide's request");
   const { state, questions } = given;
   if (typeof state !== "string" && (!state || typeof state !== "object")) throw new TypeError(`${at}state must be text, or a JSON object or array`);
+  if (typeof state === "string" && !state.trim()) throw new TypeError(`${at}state must be a non-empty string (ctx.decide: input must be a non-empty string)`);
   const asked = record(questions, `${at}questions`);
   if (!Object.keys(asked).length) throw new TypeError(`${at}questions needs a question: { id: { type: "noul" | "choice" | "score", instructions } }`);
   for (const [id, entry] of Object.entries(asked)) {
@@ -817,6 +821,53 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     sql_query: args => {
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
       return serial(async () => (await storage(args).sql.query(sql, params)).map(encodeRow));
+    },
+    sql_batch: args => {
+      if (!Array.isArray(args.statements)) throw new TypeError("statements must be an array");
+      if (args.statements.length > 500) throw new RangeError("ctx.sql.batch takes at most 500 statements per call");
+      const statements = args.statements.map((entry, index) => {
+        const item = record(entry, `statements[${index}]`);
+        return {
+          sql: string(item.sql, `statements[${index}].sql`),
+          params: item.params === undefined ? [] : sqlParams(item.params),
+        };
+      });
+      return serial(async () => {
+        const target = storage(args);
+        if (target.sql.batch) {
+          const results = await target.sql.batch(statements);
+          return results.map(entry => ({
+            rows: entry.rows.map(encodeRow),
+            changes: entry.changes,
+            lastInsertRowid: entry.lastInsertRowid,
+          }));
+        }
+        if (!statements.length) return [];
+        const depth = (await target.sql.begin()) ?? target.open + 1;
+        target.open = depth;
+        try {
+          const out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }> = [];
+          for (const stmt of statements) {
+            const stripped = stmt.sql.replace(/^\s*(?:--[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*/, "").trim();
+            const isRead = /^(?:SELECT|VALUES|PRAGMA|EXPLAIN)\b/i.test(stripped)
+              || (/^WITH\b/i.test(stripped) && !/\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(stripped));
+            if (isRead) {
+              const rows = await target.sql.query(stmt.sql, stmt.params);
+              out.push({ rows: rows.map(encodeRow), changes: 0, lastInsertRowid: null });
+            } else {
+              const res = await target.sql.exec(stmt.sql, stmt.params);
+              out.push({ rows: [], changes: res.changes, lastInsertRowid: res.lastInsertRowid });
+            }
+          }
+          await target.sql.commit(depth);
+          target.open = depth - 1;
+          return out;
+        } catch (error) {
+          target.open = Math.min(target.open, depth - 1);
+          await target.sql.rollback(depth).catch(() => {});
+          throw error;
+        }
+      });
     },
     // Transactions nest (savepoints), each named by its depth: `open` is the innermost's, so a handler stopped inside
     // them rolls back each.

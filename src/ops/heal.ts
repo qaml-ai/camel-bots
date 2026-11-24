@@ -221,19 +221,42 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
     entry.ids = [...entry.ids, ...row.ids].slice(0, 20);
   }
   const bots = [...new Set([...merged.values()].map(entry => entry.bot))];
-  const { rows: facts } = await db.query(`
-    select x.bot, d.name, b.bot is not null as exists, b.owner, u.name as owner_name, coalesce(b.paused, false) as paused,
-      coalesce(${TEAM_SQL("b.owner")}, false) as team, r.version as live_version, i.risk_reasons,
+  const facts = bots.length ? (await db.query(`
+    with target as materialized (
+      select x.bot, b.bot is not null as exists, b.owner, coalesce(b.paused, false) as paused, b.updated_at, b.saved_at
+      from unnest($2::text[]) as x(bot)
+      left join app_bots b on b.bot = x.bot
+    ),
+    owners as materialized (
+      select distinct owner from target where owner is not null
+    ),
+    breakers as (
+      select bot, max(tripped_at) as tripped_at from moderation_breakers where bot = any($2::text[]) group by bot
+    ),
+    previews as (
+      select bot, max(at) as last_at from preview_runs where bot = any($2::text[]) group by bot
+    ),
+    versions as (
+      select bot, max(created_at) as last_at from bot_versions where bot = any($2::text[]) group by bot
+    ),
+    sends as (
+      select owner, max(at) as last_at from builder_sends where owner in (select owner from owners) group by owner
+    ),
+    refusals as (
+      select distinct o.subject as owner from ops_events o
+      where o.kind = 'builder_turn_error' and o.subject in (select owner from owners) and (o.detail->>'refusal')::boolean
+    )
+    select t.bot, d.name, t.exists, t.owner, u.name as owner_name, t.paused,
+      coalesce(${TEAM_SQL("t.owner")}, false) as team, r.version as live_version, i.risk_reasons,
       m.tripped_at as breaker_at,
-      exists (select 1 from ops_events o where o.kind = 'builder_turn_error' and o.subject = b.owner and (o.detail->>'refusal')::boolean) as refusals,
-      greatest(b.updated_at, b.saved_at, w.started_at,
-        (select max(p.at) from preview_runs p where p.bot = x.bot),
-        (select max(v.created_at) from bot_versions v where v.bot = x.bot),
-        (select max(s.at) from builder_sends s where s.owner = b.owner)) as touched_at
-    from unnest($2::text[]) as x(bot)
-    left join app_bots b on b.bot = x.bot left join discord_bots d on d.bot = x.bot left join users u on u.id = b.owner
-    left join bot_releases r on r.bot = x.bot left join bot_insights i on i.bot = x.bot
-    left join lateral (select max(tripped_at) as tripped_at from moderation_breakers where bot = x.bot) m on true left join bot_workers w on w.bot = x.bot`, [team, bots]);
+      (rf.owner is not null) as refusals,
+      greatest(t.updated_at, t.saved_at, w.started_at, p.last_at, v.last_at, s.last_at) as touched_at
+    from target t
+    left join discord_bots d on d.bot = t.bot left join users u on u.id = t.owner
+    left join bot_releases r on r.bot = t.bot left join bot_insights i on i.bot = t.bot
+    left join breakers m on m.bot = t.bot left join bot_workers w on w.bot = t.bot
+    left join previews p on p.bot = t.bot left join versions v on v.bot = t.bot
+    left join sends s on s.owner = t.owner left join refusals rf on rf.owner = t.owner`, [team, bots])).rows : [];
   const factOf = new Map(facts.map(row => [row.bot as string, row]));
   const now = Date.now();
   const candidates: HealCandidate[] = [...merged.values()].map(entry => {

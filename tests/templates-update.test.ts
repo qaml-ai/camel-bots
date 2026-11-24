@@ -651,7 +651,7 @@ test("a bot's files past their total, or its bundle past the script limit, fail 
   const parts: Record<string, string> = {};
   for (let n = 0; n < 11; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
   const imports = Object.keys(parts).map((_, n) => `import { large${n} } from './large${n}.ts';`).join("\n");
-  parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log(${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")});\n`;
+  parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log([${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")}].join("").length);\n`;
   assert.ok(Object.values(parts).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > BUNDLE_LIMITS.totalBytes);
   const w = await rig(t, { files, config: synthetic(parts) });
   const calls = w.camel.calls.length;
