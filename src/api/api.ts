@@ -1681,6 +1681,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
+  route("GET", "/api/bots/:id/secrets/:name/ask", async (_request, params, context) => {
+    const person = signedIn(context).user.id;
+    return ok(S.SecretAsk, await config.builder?.secretAsk(person, params.id, params.name) ?? { asked: false });
+  });
   route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
     const owner = signedIn(context).user.id;
     const input = await body(request, S.SetBotSecret);
@@ -2288,6 +2292,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: PreviewConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
+  { method: "GET", path: "/api/bots/{id}/secrets/{name}/ask", summary: "What camel-builder's waiting request for this secret asks for (its hosts and body setting), for the bot's owner", response: S.SecretAsk },
   {
     method: "PUT", path: "/api/bots/{id}/secrets/{name}", body: S.SetBotSecret, response: S.BotSecret,
     summary: "Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault",

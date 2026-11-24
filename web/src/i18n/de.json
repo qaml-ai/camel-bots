@@ -3069,6 +3069,7 @@
   "Hosts (comma-separated)": "Hosts (durch Kommas getrennt)",
   "Use hostnames like api.stripe.com or *.example.com": "Verwende Hostnamen wie api.stripe.com oder *.example.com",
   "Leave the value blank to keep it": "Lass den Wert leer, um ihn beizubehalten",
+  "To let it go somewhere new, paste its value again.": "Um ihn an neue Orte zu senden, füge seinen Wert erneut ein.",
   "Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address": "Verwende einen öffentlichen Hostnamen wie api.stripe.com oder *.example.com, kein öffentliches Suffix und keine private Adresse",
   "HMAC or platform use only": "Nur für HMAC oder Plattformzugriff",
   "Leave hosts empty for HMAC or platform-only secrets; ctx.fetch cannot send them.": "Lass die Hosts für reine HMAC- oder Plattform-Geheimnisse leer; ctx.fetch kann sie nicht senden.",

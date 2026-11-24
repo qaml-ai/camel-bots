@@ -10,7 +10,7 @@ import type {
   ManagerBriefState, TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, SecretAsk, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -286,6 +286,7 @@ export interface Api {
   removeServerBotPicture(guildId: string, botId: string, id: string, preview: boolean): Promise<void>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
+  botSecretAsk(id: string, name: string): Promise<SecretAsk>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
   setBotSecret(id: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<BotSecret>;
   removeBotSecret(id: string, name: string): Promise<void>;

@@ -1,7 +1,7 @@
 import { announcementRunning } from "@shared/announcements";
 import { FREE_TIER } from "@shared/free-tier";
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
-import { mockSharing } from "./sharing";
+import { mockSharing, mockSharingOf } from "./sharing";
 import { mockPublicLinks } from "./public-links";
 import { mockHistory } from "./history";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
@@ -1212,6 +1212,12 @@ export const mockApi: Api = {
     const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt, hosts: find(id).secretHosts?.[name] ?? null, inBody: find(id).secretInBody?.[name] ?? false }));
     return { secrets, max: 10, available: true };
   },
+  async botSecretAsk(id, name) {
+    await latency();
+    if (mockSharingOf(id)?.role === "collaborator") return { asked: false };
+    const asks = find(id).secretAsks;
+    return asks && Object.hasOwn(asks, name) ? { asked: true, ...asks[name] } : { asked: false };
+  },
   async setBotSecret(id, name, value, hosts, inBody) {
     await latency();
     const entry = find(id);
@@ -1222,6 +1228,7 @@ export const mockApi: Api = {
     if (hosts !== undefined || !(name in secrets)) (entry.secretHosts ??= {})[name] = hosts ?? [];
     if (inBody !== undefined || !(name in secrets)) (entry.secretInBody ??= {})[name] = inBody ?? false;
     secrets[name] = new Date().toISOString();
+    delete entry.secretAsks?.[name];
     save(state);
     return { name, hosts: entry.secretHosts?.[name] ?? null, inBody: entry.secretInBody?.[name] ?? false, updatedAt: secrets[name] };
   },

@@ -27,6 +27,7 @@ it("selects the requested place before the tab, including the old Dashboard addr
 });
 
 it("leaves focus to a secret request, token fix, install picker or setup sheet", () => {
+  expect(botSearch.parse({ tab: "settings", secret: "MY_KEY", hosts: "example.com", inBody: "true" })).toEqual({ tab: "settings", secret: "MY_KEY" });
   expect(linkedPlaceOf({ tab: "settings", secret: "MY_KEY" })).toBeUndefined();
   expect(linkedPlaceOf({ tab: "settings", fix: "token" })).toBeUndefined();
   expect(linkedPlaceOf({ tab: "channels", pick: "1" })).toBeUndefined();
@@ -35,7 +36,7 @@ it("leaves focus to a secret request, token fix, install picker or setup sheet",
 });
 
 it("finishes a link on its own tab and preserves unrelated search fields", () => {
-  const fields = { secret: "MY_KEY", hosts: "example.com", inBody: "true" };
+  const fields = { secret: "MY_KEY" };
   for (const open of BOT_PAGE_PLACE_IDS) {
     const result = finishedPlaceSearch({ tab: "activity", open, server: "123456789012345678", stop: "members", ...fields });
     expect(result).toEqual({ ...fields, tab: BOT_PAGE_PLACES[open].tab, open: undefined, server: undefined, stop: undefined });

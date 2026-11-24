@@ -2032,30 +2032,41 @@ export class Builder {
 
   /**
    * An approval camel-builder asked for about a bot the person doesn't have (an id it made up, or one deleted since):
-   * declined at once, with why. An install/uninstall card for an other server is declined too. This avoids a card
-   * with nothing to approve. Whether it was declined. (camelRun asks before the tool runs, so the tool can't refuse
-   * it first.)
+   * declined at once, with why. So are an editor's card for an owner-only action on a bot they edit (remove_app: the
+   * app of a bot they edit), and an install/uninstall card for an other server. This avoids a card with nothing to
+   * approve, or one that is then refused. Whether it was declined. (camelRun asks before the tool runs, so the tool
+   * can't refuse it first.)
    */
   async declineUnknownBot(owner: string, input: Pick<AgentInput, "id" | "agent" | "kind" | "detail">): Promise<boolean> {
     if (input.kind !== "approval") return false;
-    const bot = (input.detail.arguments as { bot?: unknown } | undefined)?.bot;
+    const args = input.detail.arguments;
     const tool = String(input.detail.tool ?? "").replace(/^bot__/, "");
-    if (typeof bot !== "string" || !(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
-    let reason: string;
-    const access = BOT_ID.test(bot) && await botAccess(this.config.db, owner, bot);
-    if (access) {
-      const ownerOnly = access.role === "collaborator" && editorApprovalReason(tool);
-      if (ownerOnly) reason = ownerOnly;
-      else {
-        const guild = (input.detail.arguments as { guild?: unknown }).guild;
-        if ((tool !== "uninstall" && tool !== "add_all_channels") || typeof guild !== "string" || !await isOtherServer(this.config.db, bot, guild)) return false;
-        reason = otherServerReason(tool === "uninstall");
-      }
+    if (!(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
+    let reason: string | null;
+    if (tool === "remove_app") {
+      if (typeof args?.app !== "string" || !/^\d{15,21}$/.test(args.app)) return false;
+      const { rows: [running] } = await this.config.db.query<{ bot: string }>(`
+        select d.bot from discord_apps a join discord_bots d on d.app = a.application_id
+        where a.application_id = $1 and a.owner <> $2`, [args.app, owner]);
+      if (!running || (await botAccess(this.config.db, owner, running.bot))?.role !== "collaborator") return false;
+      reason = editorApprovalReason(tool);
     } else {
-      const [gone] = await this.deleted(owner, bot);
-      reason = BOT_ID.test(bot) ? unknownBotReason(bot, gone && deletedNote(gone))
-        : `This approval requires the bot's immutable id, not its name "${bot.slice(0, 100)}". Call list_bots, then call ${tool} again with that bot's id; its new card asks the person. No action was taken.`;
+      const bot = args?.bot;
+      if (typeof bot !== "string") return false;
+      const access = BOT_ID.test(bot) && await botAccess(this.config.db, owner, bot);
+      if (access) {
+        reason = access.role === "collaborator" ? editorApprovalReason(tool) : null;
+        const guild = args?.guild;
+        if ((tool === "uninstall" || tool === "add_all_channels") && typeof guild === "string" && await isOtherServer(this.config.db, bot, guild)) {
+          reason = otherServerReason(tool === "uninstall");
+        }
+      } else {
+        const [gone] = await this.deleted(owner, bot);
+        reason = BOT_ID.test(bot) ? unknownBotReason(bot, gone && deletedNote(gone))
+          : `This approval requires the bot's immutable id, not its name "${bot.slice(0, 100)}". Call list_bots, then call ${tool} again with that bot's id; its new card asks the person. No action was taken.`;
+      }
     }
+    if (!reason) return false;
     try {
       await this.answerInput(input.agent, input.id, { action: "decline", content: { reason } }, { id: owner });
     } catch (error) {
@@ -2615,17 +2626,48 @@ export class Builder {
     throw new Error("No client secret was added: the person closed the card first");
   }
 
+  /** camel-builder's request_bot_secret waiting on this secret: a url input at its bot's page for that name, the owner's only. */
+  private async pendingSecretInput(owner: string, bot: string, name: string) {
+    const { rows: [row] } = await this.config.db.query<{ agent: string }>(`
+      select a.agent from builder_agents a join app_bots b using (owner) where b.owner = $1 and b.bot = $2`, [owner, bot]);
+    if (!row) return;
+    const page = secretPageUrl(this.config.publicUrl, bot, name);
+    for (const input of await this.pendingInputs(row.agent)) {
+      const url = input.detail?.url;
+      if (input.kind === "url" && typeof url === "string" && url.split(/&(?:hosts|inBody)=/)[0] === page) return { agent: row.agent, id: input.id, url };
+    }
+  }
+
   /**
-   * A secret was set on a bot's page: camel-builder's request_bot_secret waiting on it (a url input at that bot's page
-   * for that name) is answered as the owner, so it goes on. Whether one was.
+   * What that waiting request asks for, for the Secrets form to suggest: its hosts and whether it may go in a request
+   * body. They come from the call's own record (the url input this server made), never from the page's address, so
+   * a link from anywhere can't choose where a secret goes. Nothing asked for anyone but the bot's owner.
+   */
+  async secretAsk(person: string, bot: string, name: string): Promise<{ asked: boolean; hosts?: string[]; inBody?: boolean }> {
+    try {
+      const input = await this.pendingSecretInput(person, bot, name);
+      if (!input) return { asked: false };
+      const params = new URL(input.url).searchParams;
+      const hosts = params.get("hosts");
+      return {
+        asked: true,
+        ...(hosts !== null && { hosts: normalizeSecretHosts(hosts.split(",").filter(Boolean)) }),
+        ...(params.has("inBody") && { inBody: params.get("inBody") === "true" }),
+      };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_secret_ask_failed", bot, error: (error as Error).message }));
+      return { asked: false };
+    }
+  }
+
+  /**
+   * A secret was set on a bot's page: camel-builder's request_bot_secret waiting on it is answered as the owner, so it
+   * goes on. Whether one was.
    */
   async secretAdded(owner: string, bot: string, name: string): Promise<boolean> {
-    const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
-    if (!row) return false;
-    const page = secretPageUrl(this.config.publicUrl, bot, name);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && typeof entry.detail?.url === "string" && entry.detail.url.split(/&(?:hosts|inBody)=/)[0] === page);
+    const input = await this.pendingSecretInput(owner, bot, name);
     if (!input) return false;
-    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    await this.answerInput(input.agent, input.id, { action: "accept" }, { id: owner });
     return true;
   }
 
