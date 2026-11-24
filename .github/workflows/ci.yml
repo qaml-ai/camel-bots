@@ -38,17 +38,21 @@ jobs:
       fail-fast: ${{ github.ref != 'refs/heads/main' }}
       matrix:
         include:
-          - { name: 'test (1)', kind: test, shard: 1, timeout: 15 }
-          - { name: 'test (2)', kind: test, shard: 2, timeout: 15 }
-          - { name: 'test (3)', kind: test, shard: 3, timeout: 15 }
-          - { name: 'test (4)', kind: test, shard: 4, timeout: 15 }
-          - { name: 'test (5)', kind: test, shard: 5, timeout: 15 }
-          - { name: 'test (6)', kind: test, shard: 6, timeout: 15 }
+          - { name: 'test (1)', kind: test, shard: 1, timeout: 18 }
+          - { name: 'test (2)', kind: test, shard: 2, timeout: 18 }
+          - { name: 'test (3)', kind: test, shard: 3, timeout: 18 }
+          - { name: 'test (4)', kind: test, shard: 4, timeout: 18 }
+          - { name: 'test (5)', kind: test, shard: 5, timeout: 18 }
+          - { name: 'test (6)', kind: test, shard: 6, timeout: 18 }
+          - { name: 'test (7)', kind: test, shard: 7, timeout: 18 }
+          - { name: 'test (8)', kind: test, shard: 8, timeout: 18 }
+          - { name: 'test (9)', kind: test, shard: 9, timeout: 18 }
+          - { name: 'test (10)', kind: test, shard: 10, timeout: 18 }
           - { name: web, kind: web, timeout: 6 }
           - { name: e2e, kind: e2e, timeout: 8 }
     env:
-      TEST_SHARD: ${{ matrix.shard }}/6
-      TEST_CONCURRENCY: '4'
+      TEST_SHARD: ${{ matrix.shard }}/10
+      TEST_CONCURRENCY: '2'
       TEST_DATABASE_PER_FILE: 'true'
     steps:
       - uses: actions/checkout@v4
