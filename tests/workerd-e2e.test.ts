@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
   bundleBot,
+  DEFAULT_WORKERD_HTTP_TIMEOUT_MS,
   loadScript,
   runEvent,
   workerdBinary,
@@ -20,6 +21,7 @@ import {
   WorkerdExec,
   WorkerdHttpError,
 } from "../src/runtime/index.ts";
+import { WorkerdBotDatabase } from "../src/storage/workerd-store.ts";
 import type { BotEvent, BotHost, BotVersion, SqlRow, SqlValue } from "../src/types.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -665,6 +667,173 @@ const mainWorker :Workerd.Worker = (
     const rbOut = await call("rollback");
     assert.equal(rbOut.ok, true, rbOut.error);
     assert.equal(rbOut.sqlWrote, undefined);
+
+    await client.wipeShard(shardId);
+  });
+
+  await t.test("readOnly shardSql bypasses write-turn queue and nativeSql atomically records delivery without extra HTTP commit", async () => {
+    assert.equal(DEFAULT_WORKERD_HTTP_TIMEOUT_MS, 45_000);
+    const shardId = `e2e-turn-delivery-${Date.now()}`;
+    await client.wipeShard(shardId);
+
+    // Seed committed row + an expired delivery (>30 days old)
+    await client.shardSql(shardId, [
+      { sql: "CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL)" },
+      { sql: "INSERT INTO items (id, body) VALUES (1, 'committed')" },
+      { sql: "CREATE TABLE _camel_deliveries (id TEXT PRIMARY KEY NOT NULL, at INTEGER NOT NULL)" },
+      { sql: "INSERT INTO _camel_deliveries (id, at) VALUES ('expired-del', ?)", params: [Date.now() - 31 * 24 * 3600_000], kind: "exec" },
+    ], false, { trusted: true });
+
+    const src = `
+      export const manifest = {
+        commands: [
+          { name: "slow", description: "Stage write then await host fetch" },
+          { name: "fail", description: "Stage write then throw" },
+          { name: "noop", description: "No SQL writes" },
+        ],
+      };
+      export default {
+        async command(event: any, ctx: any) {
+          if (event.name === "slow") {
+            await ctx.sql.exec("INSERT INTO items (id, body) VALUES (2, 'uncommitted-yet')");
+            await ctx.fetch("https://slow.invalid/wait");
+          } else if (event.name === "fail") {
+            await ctx.sql.exec("INSERT INTO items (id, body) VALUES (3, 'should-rollback')");
+            throw new Error("boom");
+          }
+          await ctx.reply("ok:" + event.name);
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const version: BotVersion = {
+      bot: "e2e-turn-delivery",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+
+    let releaseFetch!: () => void;
+    let fetchEntered!: () => void;
+    const fetchEnteredPromise = new Promise<void>((resolve) => { fetchEntered = resolve; });
+    const fetchGate = new Promise<void>((resolve) => { releaseFetch = resolve; });
+
+    const { host } = makeFakeHost();
+    host.fetch = async () => {
+      fetchEntered();
+      await fetchGate;
+      return { status: 200, headers: {}, body: "{}" };
+    };
+
+    // Start slow write event holding BotShardDO turnTail with atomic delivery param
+    const slowPromise = runEvent({
+      version,
+      event: {
+        kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
+        user: { id: "u1", name: "ada" }, at: Date.now(), name: "slow", options: {},
+        interaction: { id: "i-slow", token: "secret" },
+      },
+      host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true, delivery: "del-slow-1" }),
+    });
+
+    await fetchEnteredPromise;
+
+    // While slow event holds turnTail, a readOnly shardSql (like delivered()) must return immediately
+    // and observe ONLY committed state (id=1), never the uncommitted staged insert (id=2).
+    const readStarted = performance.now();
+    const roRes = await client.shardSql(
+      shardId,
+      [
+        { sql: "SELECT id, body FROM items ORDER BY id", kind: "query" },
+        { sql: "SELECT 1 AS ok FROM _camel_deliveries WHERE id = ?", params: ["del-slow-1"], kind: "query" },
+      ],
+      true,
+    );
+    const readElapsedMs = performance.now() - readStarted;
+    assert.ok(readElapsedMs < 500, `readOnly shardSql blocked behind write turn (${readElapsedMs.toFixed(0)}ms)`);
+    assert.deepEqual(roRes.results?.[0]?.rows, [{ id: 1, body: "committed" }]);
+    assert.deepEqual(roRes.results?.[1]?.rows, []);
+
+    // Release slow event -> commits item 2 + del-slow-1 atomically and prunes expired-del
+    releaseFetch();
+    const slowOut = await slowPromise;
+    assert.equal(slowOut.ok, true, slowOut.error);
+    assert.equal(slowOut.sqlWrote, true);
+    assert.equal(slowOut.deliveryRecorded, true);
+
+    const afterSlow = await client.shardSql(
+      shardId,
+      [
+        { sql: "SELECT id, body FROM items ORDER BY id", kind: "query" },
+        { sql: "SELECT id FROM _camel_deliveries ORDER BY id", kind: "query" },
+      ],
+      true,
+    );
+    assert.deepEqual(afterSlow.results?.[0]?.rows, [{ id: 1, body: "committed" }, { id: 2, body: "uncommitted-yet" }]);
+    assert.deepEqual(afterSlow.results?.[1]?.rows, [{ id: "del-slow-1" }], "atomic delivery recorded and expired pruned");
+
+    // A handler with zero SQL writes still atomically records its delivery and reports sqlWrote=undefined
+    const noopOut = await runEvent({
+      version,
+      event: {
+        kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
+        user: { id: "u1", name: "ada" }, at: Date.now(), name: "noop", options: {},
+        interaction: { id: "i-noop", token: "secret" },
+      },
+      host: makeFakeHost().host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true, delivery: "del-noop-1" }),
+    });
+    assert.equal(noopOut.ok, true, noopOut.error);
+    assert.equal(noopOut.sqlWrote, undefined);
+    assert.equal(noopOut.deliveryRecorded, true);
+
+    // Skipping delivery in commitEvent when deliveryRecorded is true makes 0 HTTP shardSql calls
+    let httpSqlCalls = 0;
+    const countingClient = new Proxy(client, {
+      get(target, prop, receiver) {
+        if (prop === "shardSql") {
+          return (...args: Parameters<WorkerdClient["shardSql"]>) => {
+            httpSqlCalls++;
+            return target.shardSql(...args);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const dbHandle = new WorkerdBotDatabase(shardId, countingClient);
+    await dbHandle.beginEvent("interactive");
+    assert.equal(await dbHandle.delivered("del-noop-1"), true);
+    httpSqlCalls = 0;
+    await dbHandle.commitEvent();
+    assert.equal(httpSqlCalls, 0, "commitEvent without fallback delivery makes 0 HTTP shardSql calls");
+    await dbHandle.close();
+
+    // Failed handler rolls back writes and does NOT record delivery natively
+    const failOut = await runEvent({
+      version,
+      event: {
+        kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
+        user: { id: "u1", name: "ada" }, at: Date.now(), name: "fail", options: {},
+        interaction: { id: "i-fail", token: "secret" },
+      },
+      host: makeFakeHost().host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true, delivery: "del-fail-1" }),
+    });
+    assert.equal(failOut.ok, false);
+    assert.equal(failOut.deliveryRecorded, undefined);
+    const afterFail = await client.shardSql(
+      shardId,
+      [
+        { sql: "SELECT id FROM items WHERE id = 3", kind: "query" },
+        { sql: "SELECT id FROM _camel_deliveries WHERE id = 'del-fail-1'", kind: "query" },
+      ],
+      true,
+    );
+    assert.deepEqual(afterFail.results?.[0]?.rows, []);
+    assert.deepEqual(afterFail.results?.[1]?.rows, []);
 
     await client.wipeShard(shardId);
   });

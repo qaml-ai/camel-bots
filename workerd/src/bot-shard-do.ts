@@ -1050,6 +1050,9 @@ function bindableParams(params: SqlParamValue[]): SqlStorageValue[] {
 // - 100% read-your-own-writes consistency for queries mid-event
 // - ZERO output-gate deadlocks, ZERO 30s DO resets, ZERO leaked writes on throw/timeout/disconnect!
 const DRY_RUN_SENTINEL = Symbol("NativeSqlDryRunRollback");
+const DELIVERIES_TABLE_SQL =
+  "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
+const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
 
 interface StagedOp {
   sql: string;
@@ -1258,11 +1261,12 @@ export class NativeSqlSession {
   }
 
   /**
-   * Atomically commits all staged writes for this event in a single synchronous SQLite transaction.
+   * Atomically commits all staged writes (and optional delivery key into `_camel_deliveries`) for this event
+   * in a single synchronous SQLite transaction.
    * Any nested `ctx.sql.transaction()` left open by the handler is rolled back first (matching LocalDatabase).
-   * Returns true iff at least one committed statement actually wrote rows/schema (`cursor.rowsWritten > 0`).
+   * `wrote` is true iff at least one committed handler statement actually wrote rows/schema (`cursor.rowsWritten > 0`).
    */
-  commitEvent(): boolean {
+  commitEvent(options?: { delivery?: string }): { wrote: boolean; deliveryRecorded: boolean } {
     if (this.brokenError) {
       const err = this.brokenError;
       this.abortAll();
@@ -1270,32 +1274,49 @@ export class NativeSqlSession {
     }
     if (this.readOnly) {
       this.abortAll();
-      return false;
+      return { wrote: false, deliveryRecorded: false };
     }
     if (this.savepoints.length > 0) {
       this.pendingOps.length = this.savepoints[0]!;
       this.savepoints.length = 0;
     }
-    if (this.pendingOps.length === 0) return false;
+    const delivery = options?.delivery;
+    if (this.pendingOps.length === 0 && !delivery) {
+      return { wrote: false, deliveryRecorded: false };
+    }
 
     let wrote = false;
+    let deliveryRecorded = false;
     try {
       this.storage.transactionSync(() => {
-        this.checkStorageCap();
-        for (const op of this.pendingOps) {
-          const cursor = this.execStatementInternal(op.sql, op.params);
-          cursor.toArray();
-          if (cursor.rowsWritten > 0) wrote = true;
+        if (this.pendingOps.length > 0) {
+          this.checkStorageCap();
+          for (const op of this.pendingOps) {
+            const cursor = this.execStatementInternal(op.sql, op.params);
+            cursor.toArray();
+            if (cursor.rowsWritten > 0) wrote = true;
+          }
+          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
+            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+          }
         }
-        if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-          throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+        if (delivery) {
+          const now = Date.now();
+          this.storage.sql.exec(DELIVERIES_TABLE_SQL).toArray();
+          this.storage.sql
+            .exec("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", delivery, now)
+            .toArray();
+          this.storage.sql
+            .exec("delete from _camel_deliveries where at < ?", now - DELIVERIES_KEPT_MS)
+            .toArray();
+          deliveryRecorded = true;
         }
       });
     } finally {
       this.pendingOps.length = 0;
       this.savepoints.length = 0;
     }
-    return wrote;
+    return { wrote, deliveryRecorded };
   }
 
   /** Discards all staged uncommitted writes and open savepoints. */
@@ -1605,6 +1626,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const memParam = Number(url.searchParams.get("memoryLimitBytes") ?? "");
       const memoryLimitBytes =
         Number.isFinite(memParam) && memParam > 0 ? Math.floor(memParam) : undefined;
+      const deliveryParam = url.searchParams.get("delivery");
+      const delivery = nativeSql && !readOnly && deliveryParam ? deliveryParam : undefined;
 
       const sqlSession = nativeSql
         ? new NativeSqlSession(this.ctx.storage, { readOnly, maxStorageBytes })
@@ -1629,8 +1652,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
                 sqlSession.abortAll();
               } else {
-                const wrote = sqlSession.commitEvent();
+                const { wrote, deliveryRecorded } = sqlSession.commitEvent(delivery ? { delivery } : undefined);
                 if (wrote) outcome.result.sqlWrote = true;
+                if (deliveryRecorded) outcome.result.deliveryRecorded = true;
               }
               if (outcome.ok) {
                 outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
@@ -1736,7 +1760,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
           ? Math.floor(body.maxStorageBytes)
           : DEFAULT_MAX_STORAGE_BYTES;
 
-      return await this.withTurn(() => {
+      const executeSql = () => {
         try {
           const runStatements = (): unknown[] => {
             const out: unknown[] = [];
@@ -1836,7 +1860,11 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 : 400;
           return Response.json({ ok: false, error: message }, { status });
         }
-      });
+      };
+
+      // Pure read-only queries read committed SQLite state directly without queuing behind a long-running
+      // `/v1/exec` write turn (NativeSqlSession only mutates SQLite inside synchronous `transactionSync()` on commit).
+      return readOnly && !dryRun ? executeSql() : await this.withTurn(executeSql);
     }
 
     // 5. Append-only SHA-256 verified migrations: POST /v1/shards/:shardId/migrate

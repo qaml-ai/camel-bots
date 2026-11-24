@@ -4,13 +4,15 @@ import { errorText, type WireMessage } from "./rpc.ts";
 
 export const DEFAULT_WORKERD_MAX_CONCURRENT = 128;
 export const DEFAULT_WORKERD_CONNECT_TIMEOUT_MS = 10_000;
-export const DEFAULT_WORKERD_HTTP_TIMEOUT_MS = 15_000;
+export const DEFAULT_WORKERD_HTTP_TIMEOUT_MS = 45_000;
 
 /** Per-execution routing hints sent as query parameters on `/v1/exec`. */
 export interface WorkerdScopeOptions {
   shard?: string;
   nativeSql?: boolean;
   readOnly?: boolean;
+  /** Optional delivery id recorded atomically into `_camel_deliveries` on nativeSql commit. */
+  delivery?: string;
 }
 
 export interface WorkerdExecOptions extends WorkerdScopeOptions {
@@ -202,6 +204,7 @@ export function execWebSocketUrl(baseUrl: string, scope?: WorkerdScopeOptions): 
   if (scope?.shard) url.searchParams.set("shard", scope.shard);
   if (scope?.nativeSql) url.searchParams.set("nativeSql", "1");
   if (scope?.readOnly) url.searchParams.set("readOnly", "1");
+  if (scope?.delivery) url.searchParams.set("delivery", scope.delivery);
   return url.toString();
 }
 

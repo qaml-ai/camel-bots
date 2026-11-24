@@ -852,7 +852,7 @@ export class Dispatcher {
   }
 
   /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true` for workerd-backed shards. */
-  private executionPool(database: BotDatabaseLike, readOnly: boolean): CodeExecutor | undefined {
+  private executionPool(database: BotDatabaseLike, readOnly: boolean, delivery?: string): CodeExecutor | undefined {
     const pool = this.options.pool;
     if (!pool || !database.isWorkerd) return pool;
     const scopedPool = pool as CodeExecutor & { scoped?: (options: WorkerdScopeOptions) => CodeExecutor };
@@ -861,6 +861,7 @@ export class Dispatcher {
       shard: database.bot,
       nativeSql: true,
       ...(readOnly ? { readOnly: true } : {}),
+      ...(!readOnly && delivery ? { delivery } : {}),
     });
   }
 
@@ -1058,7 +1059,7 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      const pool = this.executionPool(database, pageRead(event));
+      const pool = this.executionPool(database, pageRead(event), claimed ? undefined : delivery);
       outcome = await runEvent({ version, event, host, clock, ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
@@ -1081,7 +1082,8 @@ export class Dispatcher {
       // It ends the event, saved or not. Whether the handler changed rows it kept (bot_events.worked) is the commit's
       // own word, read before the delivery's row goes in.
       try {
-        const { wrote } = await database.commitEvent(delivery ? { delivery } : {});
+        const commitDelivery = delivery && !outcome.deliveryRecorded ? delivery : undefined;
+        const { wrote } = await database.commitEvent(commitDelivery ? { delivery: commitDelivery } : {});
         if (wrote || outcome.sqlWrote) worked = true;
         if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
       } catch (error) {
