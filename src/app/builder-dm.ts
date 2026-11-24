@@ -41,7 +41,9 @@ import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNE
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, isAccountBanned, led, resumeId, type Builder } from "../api/builder.ts";
 import { ACCOUNT_BANNED, accountBanned } from "./bans.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
-import { typedApproval } from "../shared/card-answers.ts";
+import { unboundSecret } from "../shared/secret-hosts.ts";
+import { botPagePath, chatSiteLink } from "../shared/bot-page-places.ts";
+import { templatePageList, typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { attachedBlock } from "../shared/attached.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
@@ -53,7 +55,7 @@ import { TurnText, toolStatus } from "./turns.ts";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
 import { creditRefused, creditStopped, refusedAtStart } from "./credits.ts";
 import { shownReply } from "./reply-text.ts";
-import { busyAgentLimit, opsEvent } from "../ops/events.ts";
+import { busyAgentLimit, clip, opsEvent } from "../ops/events.ts";
 import { transaction } from "../db.ts";
 import { agreeToTerms, termsAgreed, termsChanged } from "../api/terms.ts";
 import { recordCreateRun } from "../discord/bio-test.ts";
@@ -152,7 +154,18 @@ export { resumeId };
  * The approved tools, as their cards ask. Their buttons are the web chat card's (web/src/lib/approval.ts): `yes` takes
  * the bot's name and the version the call asks for.
  */
-const APPROVALS: Record<string, { verb: string; yes: string | ((name: string, version?: number) => string); no: string; danger?: boolean }> = {
+interface PageCardArgs { pages?: unknown; username?: unknown; name?: unknown; leaveServers?: unknown }
+type EditorSecrets = { secrets: { name: string; hosts: string[] | null }[]; href: string };
+interface DmApproval {
+  verb: string;
+  yes: string | ((name: string, version?: number) => string);
+  no: string;
+  danger?: boolean;
+  words?: (name: string, args: PageCardArgs, editorSecrets?: EditorSecrets) => { title: string; detail: string; yes?: string };
+  outcome?: { busy: string; done: (name: string) => string; declined: string; failed: string };
+}
+
+export const APPROVALS: Record<string, DmApproval> = {
   publish_bot: { verb: "Publish", yes: (_, version) => version ? `Publish v${version}` : "Publish", no: "Not now" },
   rollback_bot: { verb: "Roll back", yes: "Roll back", no: "Not now" },
   delete_bot: { verb: "Delete", yes: name => `Delete ${name}`, no: "Keep it", danger: true },
@@ -161,6 +174,55 @@ const APPROVALS: Record<string, { verb: string; yes: string | ((name: string, ve
   set_made_with: { verb: "Take “Made with camelAI” off", yes: "Take it off", no: "Not now" },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
+  invite_editor: {
+    outcome: { busy: "Creating link…", done: () => "You made an editor link", declined: "No link made", failed: "Didn't make the link" },
+    verb: "Invite an editor to", yes: "Create link", no: "Not now",
+    words: (name, args, editorSecrets) => {
+      const username = String(args.username ?? "").trim().replace(/^@/, "").toLowerCase();
+      const who = /^(?!.*\.\.)[a-z0-9_.]{2,32}$/.test(username) ? `@${escapeMarkdown(username)}` : "them";
+      const lines = [`They can change anything in ${name}, including its code, and publish it.`];
+      if (editorSecrets?.secrets.length) {
+        lines.push(`They can't see ${name}'s secrets, like API keys, but code they add can use them.`);
+        const unbound = editorSecrets.secrets.filter(unboundSecret).map(secret => "`" + secret.name + "`");
+        const link = `[Secrets ↗](<${editorSecrets.href}>)`;
+        if (unbound.length === 1) lines.push(`${unbound[0]} stops working once an editor joins. Set its hosts in ${link} first.`);
+        else if (unbound.length) lines.push(`${new Intl.ListFormat("en").format(unbound)} stop working once an editor joins. Set their hosts in ${link} first.`);
+      }
+      lines.push(`Only add someone you know. The link works once, only for ${who}, for 7 days.`);
+      return { title: `Let ${who} edit ${name}?`, detail: lines.join(" ") };
+    },
+  },
+  remove_bot_secret: {
+    verb: "Remove a secret from", yes: "Remove it", no: "Keep it", danger: true,
+    words: (name, args) => {
+      const key = typeof args.name === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(args.name) ? escapeMarkdown(args.name) : "this secret";
+      return { title: `Remove ${key} from ${name}?`, detail: `What ${name} uses it for stops working now. This can't be undone. To use it again, add it again.` };
+    },
+  },
+  turn_off_public_link: {
+    verb: "Turn off the public link for", yes: "Turn off", no: "Keep it on", danger: true,
+    words: (name, args) => {
+      const title = `Turn off ${name}'s link?`;
+      return args.leaveServers === true
+        ? { title, detail: `The link stops working now, and ${name} is removed from every server that added it with the link.`, yes: "Turn off and remove" }
+        : { title, detail: `The link stops working now. ${name} stays in servers that already added it.` };
+    },
+  },
+  update_templates: {
+    verb: "Update", yes: "Update it", no: "Not now",
+    words: (name, args) => {
+      const list = templatePageList(args.pages, "en");
+      return { title: `Update ${name}'s ready-made parts?`,
+        detail: `It gets the fixes its templates got since, and goes live in its servers. Your own changes stay. If its checks fail, ${name} stays as it is.` +
+          (list ? ` It also adds these dashboard pages: ${list}.` : "") };
+    },
+    outcome: { busy: "Updating…", done: name => `You updated ${name}`, declined: "Not updated", failed: "Didn't update" },
+  },
+  undo_template_update: {
+    verb: "Undo", yes: "Undo it", no: "Keep it",
+    words: name => ({ title: `Undo ${name}'s last template update?`, detail: `${name} goes back to the code it had before, live in its servers as a new version.` }),
+    outcome: { busy: "Undoing…", done: () => "You undid the update", declined: "Kept the update", failed: "Didn't undo it" },
+  },
   // Its card's words are lookCard's.
   set_bot_profile: { verb: "Change the look of", yes: "Change it", no: "Not now" },
   set_app_pictures: { verb: "Change", yes: "Change it", no: "Not now" },
@@ -202,6 +264,25 @@ export function uploadNames(names: string[]): string[] {
     for (let n = 2; taken.has(name); n++) name = base.replace(/(\.[^.]*)?$/, extension => `-${n}${extension}`);
     taken.add(name);
     return name;
+  });
+}
+
+/** Mark site links in Markdown and filter the bare addresses Discord also makes clickable. */
+export function dmReply(text: string, publicUrl: string, publishCard = false): string {
+  const reply = shownReply(text, { publishCard });
+  if (!/https?:\/\//i.test(reply)) return reply;
+  const origin = new URL(publicUrl).origin;
+  const inline = /(`+)[\s\S]*?\1(?!`)|(?<![!\\])\[((?:\\.|[^\]\\\n])+)\]\((?:<(https?:\/\/[^\s<>]*)>|(https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))*))\)|https?:\/\/[^\s<>`]+/gi;
+  return reply.replace(inline, (match, code, words, wrapped, address) => {
+    if (code) return match;
+    if (words) {
+      const site = chatSiteLink(wrapped ?? address, origin);
+      return site ? `[${words.endsWith(" ↗") ? words : words + " ↗"}](<${site.href}>)` : match;
+    }
+    // Sentence punctuation or a closing Markdown delimiter belongs to the surrounding text.
+    const bare = match.replace(/[.,!?;:)\]]+$/, "");
+    const site = chatSiteLink(bare, origin);
+    return site ? site.href + match.slice(bare.length) : match;
   });
 }
 
@@ -331,6 +412,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "save_file": return "📥 saving a file";
     case "publish_bot": return "🚀 publishing";
     case "post_hello": return `👋 posting${bot ? `${bot}'s` : " its"} hello`;
+    case "update_templates": case "undo_template_update": return APPROVALS[toolName(name)].outcome!.busy;
     case "rollback_bot": return "⏪ rolling back";
     case "delete_bot": return "🗑 deleting";
     case "remove_app": return "🗑 removing a Discord app";
@@ -344,7 +426,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
  * A card's state, as builder_dm_turns.inputs keeps it, by input id. An approval's card keeps its tool and the bot it
  * names, for the status line once it's approved, and the bot's id (`target`), for a Publish card once it closes unanswered.
  */
-interface CardRow { message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string; tool?: string; bot?: string; target?: string }
+interface CardRow { callId?: string; message: Snowflake; content: string; picks?: Record<string, string[]>; state?: string; answering?: string; tool?: string; bot?: string; target?: string }
 
 /**
  * A tool call's status line in the DM, as it starts. A call that asks first (an approval: publishing, deleting, a
@@ -502,7 +584,7 @@ export interface BuilderDmOptions {
    * Publishing from a DM card (cb:p:<bot>), and what it would release; without them, no Publish card. `profiles`: where
    * a bot's look shows, for set_bot_profile's card.
    */
-  bots?: Pick<Bots, "owned" | "get" | "changes" | "release"> & Partial<Pick<Bots, "profiles">>;
+  bots?: Pick<Bots, "owned" | "get" | "changes" | "release"> & Partial<Pick<Bots, "profiles" | "secrets">>;
   /**
    * People's DMs with the app (src/discord/dm-chat.ts): /camel create switches them to camel-builder with its box, and
    * Try it here to the bot just published. Without it, no Try it here card.
@@ -744,7 +826,6 @@ export class BuilderDm {
    */
   private async hold(author: RawUser, given: Waiting): Promise<Waiting[] | null> {
     const { db } = this.options;
-    if (!await this.waitForAdmission(author.id, given.channel)) return null;
     if (await termsAgreed(db, author.id)) return [...await BuilderDm.claim(db, author.id), given];
     type Held = { going: Waiting[] } | { id: string | null; card: boolean; remind: boolean };
     const held = await transaction<Held>(db, async sql => {
@@ -786,17 +867,6 @@ export class BuilderDm {
     const { rows } = await sql.query("delete from builder_dm_waiting where owner = $1 returning id, channel, kind, text, attachments, created_at", [owner]);
     return rows.sort((a, b) => Number(a.id) - Number(b.id))
       .map(row => ({ channel: row.channel, text: row.text, attached: row.attachments, ...(row.kind !== "message" ? { kind: row.kind } : { at: row.created_at.getTime() }) }));
-  }
-
-  private async waitForAdmission(owner: string, channel: Snowflake) {
-    try {
-      await this.options.builder.waitForAdmission(owner);
-      return true;
-    } catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || error.code !== "builder_moving") throw error;
-      await this.say(owner, channel, error.message);
-      return false;
-    }
   }
 
   /**
@@ -900,7 +970,6 @@ export class BuilderDm {
       ? `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})` : "";
     let sending = files;
     const prompt = async (to: string) => {
-      await builder.waitForAdmission(author.id);
       await builder.assertCurrentRuntime(author.id, to);
       return this.options.camelRun.prompt(to, {
         text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
@@ -939,7 +1008,7 @@ export class BuilderDm {
       // camelRun's end-user credit refused it (the day's read failed, so admit let it through): the day used up.
       if (creditRefused(error)) return void await this.sayUsed(author.id, channel, this.dayUsed());
       const code = (error as { code?: string }).code;
-      return void await this.say(author.id, channel, code === "builder_moved" || code === "builder_moving" ? (error as Error).message
+      return void await this.say(author.id, channel, code === "builder_moved" ? (error as Error).message
         : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment."
         : (status === 400 || status === 413) && files.length ? `${files.length === 1 ? "That file" : "Those files"} couldn't be passed on to camel-builder. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`
@@ -1187,7 +1256,7 @@ export class BuilderDm {
     if (input.kind === "approval") {
       const tool = toolName(String(input.detail.tool ?? ""));
       const known = APPROVALS[tool];
-      const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown; label?: unknown; shown?: unknown; credits?: unknown };
+      const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown; label?: unknown; shown?: unknown; credits?: unknown } & PageCardArgs;
       const name = typeof args.bot === "string"
         ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
         : undefined;
@@ -1205,7 +1274,15 @@ export class BuilderDm {
       const pictures = tool === "set_app_pictures" ? pictureWords(args as { avatar?: unknown; banner?: unknown }) : null;
       const whose = name ? `@${name}` : app ? (app.bot ? `@${app.bot}` : app.name) : "this bot";
       const madeWith = tool === "set_made_with" ? madeWithCard(args, name) : null;
-      const lines = [
+      const botId = args.bot;
+      const editorSecrets = tool === "invite_editor" && name && typeof botId === "string"
+        ? await this.options.bots?.secrets?.(owner, botId).then(({ secrets }) => ({
+          secrets, href: new URL(botPagePath(botId, "secrets"), this.options.publicUrl).href,
+        })).catch(() => undefined)
+        : undefined;
+      const words = known?.words?.(escapeMarkdown(name ?? "this bot"), args, editorSecrets);
+      const style = known?.danger ? ButtonStyle.danger : words ? ButtonStyle.primary : ButtonStyle.success;
+      const lines = words ? [`**${words.title}**`, `-# ${words.detail}`] : [
         madeWith ? madeWith.title : look ? look.title
           : tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**`
           : tool === "add_all_channels" ? `**Add ${name ? `@${name}` : "this bot"} to every channel of a server?**`
@@ -1226,7 +1303,7 @@ export class BuilderDm {
       return {
         content: lines.join("\n"),
         components: [row([
-          button(madeWith?.yes ?? look?.yes ?? (pictures?.removes ? "Remove it" : typeof known?.yes === "function" ? known.yes(name ?? "this bot", typeof args.version === "number" ? args.version : undefined) : known?.yes ?? "Allow"), known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(words?.yes ?? madeWith?.yes ?? look?.yes ?? (pictures?.removes ? "Remove it" : typeof known?.yes === "function" ? known.yes(name ?? "this bot", typeof args.version === "number" ? args.version : undefined) : known?.yes ?? "Allow"), style, { customId: `cb:a:${id}:y` }),
           button(look?.no ?? (pictures?.removes ? "Keep it" : known?.no ?? "Not now"), ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
         // For its status line once it's approved (callStatus).
@@ -1240,11 +1317,15 @@ export class BuilderDm {
     if (input.kind === "url") {
       const url = String(input.detail.url ?? "");
       // The app's own install page (request_install) is Discord's "add to a server" screen.
-      const path = URL.canParse(url) ? new URL(url).pathname : "";
-      const copyServer = URL.canParse(url) && new URL(url).searchParams.has("copyServer");
+      const page = URL.canParse(url) ? new URL(url) : null;
+      const path = page?.pathname ?? "";
+      const copyServer = page?.searchParams.has("copyServer");
+      // The setup window's own words only on our own site (request_activity_setup builds it from publicUrl).
+      const setup = page?.origin === new URL(this.options.publicUrl).origin && /^\/bots\/[^/]+$/.test(path) && page.searchParams.get("setup") === "discord";
       const label = copyServer ? "Pick the server" : /^\/bots\/[^/]+\/add$/.test(path) ? "Add to Discord" : /^\/client-secret\/[^/]+$/.test(path) ? "Add the client secret" : /^\/connect\/[^/]+$/.test(path) ? "Add the bot token"
-        : /^\/bots\/[^/]+$/.test(path) && new URL(url).searchParams.has("secret") ? "Add it on its page" : "Open";
-      return { content: `**${clipText(input.message, 300)}**\n-# It opens in your browser.`, components: url.startsWith("https://") ? [row([
+        : setup ? "Set it up"
+        : /^\/bots\/[^/]+$/.test(path) && page?.searchParams.has("secret") ? "Add it on its page" : "Open";
+      return { content: `**${clipText(input.message, 300)}**\n-# ${setup ? "You set it up on the web. 4 steps, about 5 minutes." : "It opens in your browser."}`, components: url.startsWith("https://") ? [row([
         button(label, ButtonStyle.link, { url }),
         ...(copyServer ? [button("I picked one", ButtonStyle.secondary, { customId: `cb:u:${id}:done` }), button("Not now", ButtonStyle.secondary, { customId: `cb:u:${id}:no` })] : []),
       ])] : [] };
@@ -1294,10 +1375,10 @@ export class BuilderDm {
       }).catch(error => {
         if (dmDeliveryRefused(error) || (error instanceof DiscordApiError && error.status === 403)) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_post_failed", turn: turn.id, input: input.id, error: (error as Error).message }));
-        const where = input.kind === "approval" ? `Reply "yes" here, or answer it in the web chat: ${this.options.publicUrl}` : `Answer it in the web chat: ${this.options.publicUrl}`;
+        const where = input.kind === "approval" && typedApproval("yes", tool ?? "", [], input.detail.arguments ?? {}) ? `Reply "yes" here, or answer it in the web chat: ${this.options.publicUrl}` : `Answer it in the web chat: ${this.options.publicUrl}`;
         return this.say(turn.owner, turn.channel, `${clipText(content, 1_500)}\n-# ${where}`);
       });
-      turn.inputs[input.id] = { message: sent.id, content, ...(tool ? { tool } : {}), ...(bot ? { bot } : {}), ...(target ? { target } : {}) };
+      turn.inputs[input.id] = { message: sent.id, content, ...(tool && APPROVALS[tool]?.outcome ? { callId: input.toolCallId } : {}), ...(tool ? { tool } : {}), ...(bot ? { bot } : {}), ...(target ? { target } : {}) };
       await this.options.db.query("update builder_dm_turns set inputs = jsonb_set(inputs, array[$2], $3::jsonb), updated_at = now() where id = $1", [turn.id, input.id, JSON.stringify(turn.inputs[input.id])]);
     }
     return pending.length;
@@ -1335,19 +1416,62 @@ export class BuilderDm {
   }
 
   /**
-   * A card answered or closed: its buttons go, and it says how (once: a second settling of it changes nothing). An
-   * answer given here says what it was (`answering`, kept before it was sent), whichever settles the card first.
+   * Close the card once. Editor invites and template cards also show the result of the call after approval.
+   * An answer given here keeps its words in `answering` before it is sent.
    */
-  private async settleCard(turn: TurnRow, input: string, state: string, outcome: string) {
+  private async settleCard(turn: TurnRow, input: string, state: string, outcome: string, closeAnswered = false) {
     const { rows } = await this.options.db.query(`
       update builder_dm_turns set inputs = jsonb_set(inputs, array[$2, 'state'], to_jsonb($3::text)), updated_at = now()
-      where id = $1 and inputs ? $2 and not (inputs -> $2 ? 'state') returning inputs -> $2 as card`, [turn.id, input, state]);
+      where id = $1 and inputs ? $2 and (not (inputs -> $2 ? 'state') or (($3 in ('done', 'failed') or $4) and inputs -> $2 ->> 'state' = 'answered'))
+      returning inputs -> $2 as card`, [turn.id, input, state, closeAnswered]);
     const card = rows[0]?.card as CardRow | undefined;
-    if (turn.inputs[input]) turn.inputs[input].state ??= state;
+    if (turn.inputs[input]) turn.inputs[input].state = card?.state ?? turn.inputs[input].state ?? state;
     if (!card) return;
-    const shown = state === "answered" || state === "declined" ? card.answering ?? outcome : outcome;
+    const words = card.tool && APPROVALS[card.tool]?.outcome;
+    const shown = words && state === "answered" ? words.busy : words && state === "declined" ? words.declined
+      : state === "answered" || state === "declined" ? card.answering ?? outcome : outcome;
     await this.options.rest.patch(`/channels/${turn.channel}/messages/${card.message}`, { dm: true, dmSource: { kind: "camel-builder", person: turn.owner }, body: { content: `${card.content}\n${shown}`, components: [], allowed_mentions: NONE } })
-      .catch(error => console.error(JSON.stringify({ type: "builder_dm_card_failed", turn: turn.id, error: (error as Error).message })));
+      .catch(error => console.error(JSON.stringify({ type: "builder_dm_card_failed", turn: turn.id, error: clip(error) })));
+  }
+
+  /** Update the original approval card with its own call's result. */
+  private async finishApprovalCard(turn: TurnRow, tool: string, callId: string, failed: boolean,
+    result: { content?: Array<{ text?: string }> } | undefined, signal: AbortSignal) {
+    const words = APPROVALS[tool]?.outcome;
+    if (!words) return;
+    const found = Object.entries(turn.inputs).find(([, card]) => card.tool === tool && card.callId === callId && card.state === "answered");
+    if (!found) return;
+    const [id, card] = found;
+    let label = words.done(escapeMarkdown(card.bot ?? "this bot"));
+    if (!failed && (tool === "update_templates" || tool === "invite_editor")) {
+      // V2 persists the result in history before announcing the call ended.
+      const text = result?.content?.[0]?.text ?? (await this.options.camelRun.history(turn.agent, 20, signal).catch(() => null))
+        ?.entries.findLast(({ message }) => message.role === "toolResult" && message.toolCallId === callId)?.message.content?.[0]?.text;
+      let data: { status?: string; card?: string } | undefined;
+      try { data = JSON.parse(text); } catch { /* An old card may have no result. */ }
+      if (tool === "invite_editor") {
+        const invite = card.target && typeof data?.card === "string"
+          ? await this.options.builder.editorInviteCard(turn.owner, card.target, data.card).catch(() => null) : null;
+        if (invite) {
+          const who = `@${escapeMarkdown(invite.username)}`;
+          label = `Send it to ${who}. It works once, only for them, for 7 days.\n<${invite.url}>`;
+        } else if (card.target) {
+          label += `. [Editors](<${new URL(botPagePath(card.target, "editors"), this.options.publicUrl).href}>)`;
+        }
+      } else if (data?.status) failed = data.status !== "applied";
+      else label = BuilderDm.outcome("answered");
+    }
+    await this.settleCard(turn, id, failed ? "failed" : "done", failed ? words.failed : label);
+  }
+
+  /** An approved call can be skipped by the resumed run. Its busy line ends with the turn too. */
+  private async closeCards(turn: TurnRow) {
+    for (const [id, card] of Object.entries(turn.inputs)) {
+      const awaitingResult = !!(card.tool && APPROVALS[card.tool]?.outcome);
+      if (!card.state || (awaitingResult && card.state === "answered")) {
+        await this.settleCard(turn, id, "closed", BuilderDm.outcome("closed"), awaitingResult);
+      }
+    }
   }
 
   /** What an answer given here will say on its card (or nothing, `outcome` null: the answer didn't go through). */
@@ -1641,6 +1765,9 @@ export class BuilderDm {
             const status = callStatus(String(event.toolName ?? ""), event.args, Object.values(turn.inputs));
             folded.status = status && name === "set_app_pictures" ? await this.picturesLine(turn.owner, event.args) : status;
           }
+          if (event.type === "tool_execution_end") {
+            await this.finishApprovalCard(turn, toolName(String(event.toolName ?? "")), event.toolCallId, event.isError, event.result, signal);
+          }
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "save") saved = true;
           // A brief to a shared bot's manager agent (work_on_bot on a shared bot): followed as a worker is, to its answer.
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "work_on_bot") {
@@ -1655,7 +1782,7 @@ export class BuilderDm {
           // A long answer says it's still at it, and how long, with what it does now (or did last).
           if (folded.status) lastStatus = folded.status;
           const working = Date.now() - begunAt;
-          stream!.show(shownReply(folded.text), working >= BUILDER_DM_LIMITS.progressMs ? progressLine(working, folded.status || lastStatus) : folded.status);
+          stream!.show(dmReply(folded.text, this.options.publicUrl), working >= BUILDER_DM_LIMITS.progressMs ? progressLine(working, folded.status || lastStatus) : folded.status);
           // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
           let record: RequestRecord | null = null;
           if (ending) {
@@ -1689,7 +1816,7 @@ export class BuilderDm {
         }
         // Every card closed unanswered (a new message superseded them): nothing resumes it.
         const cards = Object.values(turn.inputs);
-        if (cards.length && cards.every(card => card.state && !["answered", "declined"].includes(card.state))) {
+        if (cards.length && cards.every(card => card.state && !["answered", "declined", "done", "failed"].includes(card.state))) {
           turn.state = "ended";
           await this.save(turn);
           return;
@@ -1707,7 +1834,7 @@ export class BuilderDm {
         // Closed without an answer (a new message, an expiry), or answered a moment ago and not yet resumed.
         settledAt ??= Date.now();
         if (Date.now() - settledAt < BUILDER_DM_LIMITS.resumeGraceMs) continue;
-        for (const [id, card] of Object.entries(turn.inputs)) if (!card.state) await this.settleCard(turn, id, "closed", "-# Closed");
+        await this.closeCards(turn);
         turn.state = "ended";
         await this.save(turn);
         return;
@@ -1825,7 +1952,7 @@ export class BuilderDm {
     const result = record.outcome?.result;
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
-      await stream.finish(shownReply(streamed));
+      await stream.finish(dmReply(streamed, this.options.publicUrl));
       if (stream.dmFailed) return this.endRefused(turn);
       const shown = new Set(stream.presented);
       turn.state = "waiting";
@@ -1834,8 +1961,9 @@ export class BuilderDm {
       await this.postCards(turn, shown);
       return;
     }
+    await this.closeCards(turn);
     // As shown: no closing "publish it?" when the Publish card follows (a save), no tables.
-    const text = shownReply(result?.reply || streamed, { publishCard: saved });
+    const text = dmReply(result?.reply || streamed, this.options.publicUrl, saved);
     const failed = record.outcome?.error || (result?.error && !["aborted", "cancelled"].includes(String(result.code)));
     const { paidCredits } = this.options;
     const limitStop = stopped === "spend_limit" || result?.code === "spend_limit";
@@ -2027,7 +2155,6 @@ export class BuilderDm {
       console.log(JSON.stringify({ type: "builder_dm_terms_changed", owner: user.id, version }));
       return;
     }
-    if (!await this.waitForAdmission(user.id, channel)) return;
     const { recorded, going } = await transaction(db, async sql => {
       await BuilderDm.lockWaiting(sql, user.id);
       return { recorded: await agreeToTerms(db, user.id, "discord", sql), going: await BuilderDm.claim(sql, user.id) };

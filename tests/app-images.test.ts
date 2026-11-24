@@ -29,7 +29,7 @@ test("the draw bot: /draw posts an image its embed shows, Redo redraws it, a men
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
   const node = await createNode({
-    node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    node: "node-a", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1 },
   });

@@ -10,7 +10,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundleBot, BundleError, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
-import { SqliteWorkers } from "../src/storage/index.ts";
 import { diffFiles, failureSignature, healMode, healVerdict, HEAL_LIMITS, type ReplayRun } from "../src/ops/heal-verdict.ts";
 import { eventOf, replayEvents } from "../src/ops/heal-replay.ts";
 import { Healer, dayHasRoom, healPrompt, pickCandidates, type HealerOptions } from "../src/ops/healer.ts";
@@ -28,8 +27,7 @@ after(async () => { await db.end().catch(() => {}); });
 
 const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const pool = new LocalWorkerdExec();
-const workers = new SqliteWorkers({ size: 1, dedicated: 0 });
-after(async () => { pool.close(); await workers.close(); });
+after(async () => { pool.close(); });
 
 test("HEAL_MODE: off by default, shadow when asked, anything else refused", () => {
   assert.equal(healMode(undefined), "off");
@@ -167,13 +165,13 @@ test("replayEvents: the live host's validation fails the same in replay, against
   assert.equal(eventOf({ kind: "command", bot: "b", at: 1, truncated: 40_000 }), null, "a payload cut at capture isn't replayed");
   assert.equal((eventOf(events[0].payload) as CommandEvent).interaction.token, "replay");
   const data = database(3);
-  const before = await replayEvents({ bot: "b-stats", script: live.script, manifest: live.manifest, events, database: data, pool, workers });
+  const before = await replayEvents({ bot: "b-stats", script: live.script, manifest: live.manifest, events, database: data, pool });
   assert.deepEqual(before.map(entry => [entry.event, entry.ok, entry.kind]), [["1", false, KIND], ["2", true, undefined]]);
   assert.match(before[0].error!, /^Error: invalid message: embeds\[0\]\.fields\[0\]\.value/);
-  const afterFix = await replayEvents({ bot: "b-stats", script: fixed.script, manifest: fixed.manifest, events, database: data, pool, workers });
+  const afterFix = await replayEvents({ bot: "b-stats", script: fixed.script, manifest: fixed.manifest, events, database: data, pool });
   assert.deepEqual(afterFix.map(entry => entry.ok), [true, true]);
   // Without the data, its query fails (state), on both: no copy, no fair replay.
-  const empty = await replayEvents({ bot: "b-stats", script: live.script, manifest: live.manifest, events, database: null, pool, workers });
+  const empty = await replayEvents({ bot: "b-stats", script: live.script, manifest: live.manifest, events, database: null, pool });
   assert.deepEqual(empty.map(entry => entry.kind), ["state:sql_schema", "state:sql_schema"]);
 });
 
@@ -190,7 +188,7 @@ test("replayEvents: missing tables and columns reproduce on the copied schema, r
       if (rows[0].n !== 3) throw new Error("lost existing data");
     } };`;
     const events = ["1", "2"].map(id => ({ id, payload: capturePayload(command(id, 1)) }));
-    const input = { bot: "b-schema", events, database: database(3), pool, workers };
+    const input = { bot: "b-schema", events, database: database(3), pool };
     const live = await bundleBot({ "bot.ts": source(false) }, "bot.ts", { pool });
     const fixed = await bundleBot({ "bot.ts": source(true) }, "bot.ts", { pool });
     const old = await replayEvents({ ...input, ...live });
@@ -248,7 +246,7 @@ test("replayEvents: per-server storage runs each event in its server's copy with
   // yet (empty, then the migrations), and an event with no server (the shared database as ctx.sql).
   const events = [G1, G1, G2, null].map((guild, index) => ({ id: String(index + 1), payload: capturePayload({ ...command(`50000000000000001${index}`, 1), guild }) }));
   const data = serverData(), asked: string[] = [];
-  const input = { bot: "b-servers", events, database: data.database, server: async (guild: string) => { asked.push(guild); return data.servers[guild] ?? null; }, pool, workers };
+  const input = { bot: "b-servers", events, database: data.database, server: async (guild: string) => { asked.push(guild); return data.servers[guild] ?? null; }, pool };
   const old = await replayEvents({ ...input, ...live });
   assert.deepEqual(asked, [G1, G2], "a server's copy is read when its events are reached, once for those in a row");
   assert.deepEqual(old.map(run => [run.event, run.ok, run.kind]), [["1", false, "state:sql_schema"], ["2", false, "state:sql_schema"], ["3", false, "state:sql_schema"], ["4", true, undefined]], JSON.stringify(old));
@@ -276,7 +274,7 @@ test("replayEvents: a bot with one database gets its migrations when it declares
     if (rows[0].n !== 3) throw new Error("lost existing data");
   } };`;
   const events = ["1", "2"].map(id => ({ id, payload: capturePayload(command(id, 1)) }));
-  const input = { bot: "b-one", events, database: database(3), server: async () => { throw new Error("a bot with one database has no server copies"); }, pool, workers };
+  const input = { bot: "b-one", events, database: database(3), server: async () => { throw new Error("a bot with one database has no server copies"); }, pool };
   const without = await bundleBot({ "bot.ts": source("") }, "bot.ts", { pool });
   assert.deepEqual((await replayEvents({ ...input, ...without })).map(run => run.kind), ["state:sql_schema", "state:sql_schema"]);
   const declared = await bundleBot({ "bot.ts": source(', migrations: ["create table feeds (id integer primary key)"]') }, "bot.ts", { pool });
@@ -347,7 +345,7 @@ test("Healer: HEAL_MODE off attempts nothing; shadow prompts the heal worker on 
   await seed("b-stats", 3);
   const fake = fakeWorker();
   const exported: string[] = [];
-  const options = { db, team: [], bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS(), "NOTES.md": "# stats" }), exportDatabase: async (bot: string) => { exported.push(bot); return database(1); } };
+  const options = { db, team: [], bundle, check, pool, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS(), "NOTES.md": "# stats" }), exportDatabase: async (bot: string) => { exported.push(bot); return database(1); } };
   assert.deepEqual(await new Healer({ ...options, mode: "off" }).round(), { mode: "off", attempted: 0, skipped: "off" });
   assert.equal((await db.query("select count(*)::int as n from heal_attempts")).rows[0].n, 0);
 
@@ -415,7 +413,7 @@ test("Healer: missing schema is attempted and verified only against an exported 
     await db.query("update bot_events set error = 'Error: no such table: feeds' where bot = $1 and not ok", [bot]);
     const fake = fakeWorker(files => ({ ...files, "bot.ts": source.replace('await ctx.sql.query("select count(*) from feeds");',
       'await ctx.sql.exec("create table if not exists feeds (id integer primary key)"); await ctx.sql.query("select count(*) from feeds");') }));
-    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options,
+    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, ...POLL, ...fake.options,
       sources: async () => ({ "bot.ts": source }), exportDatabase: async () => { if (!copied) throw new Error("export unavailable"); return database(1); } });
     assert.equal((await healer.round()).attempted, 1);
     const { rows: [row] } = await db.query("select state, kind, reason, replay from heal_attempts where bot = $1", [bot]);
@@ -440,7 +438,7 @@ test("Healer: per-server storage replays against each event's server's copy; a f
     const fake = fakeWorker(() => ({ "bot.ts": SERVER_BOT(true, !switched) }));
     const asked: string[] = [];
     const data = serverData();
-    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": SERVER_BOT() }),
+    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": SERVER_BOT() }),
       exportDatabase: async () => data.database, exportServerDatabase: async (_bot, guild) => { asked.push(guild); return data.servers[guild] ?? null; } });
     assert.equal((await healer.round()).attempted, 1);
     const { rows: [row] } = await db.query("select state, kind, reason, replay from heal_attempts where bot = $1", [bot]);
@@ -480,7 +478,7 @@ test("Healer: sampled regression fails; no samples is noted; successes are cappe
     }
     const fake = fakeWorker(files => ({ ...files, "bot.ts": FIXED(files["bot.ts"]).replace(
       "const rows =", mode === "regression" ? 'if (event.options.size < 10) throw new Error("small stats broke"); const rows =' : "const rows =") }));
-    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS() }), exportDatabase: async () => database(1) });
+    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS() }), exportDatabase: async () => database(1) });
     assert.equal((await healer.round()).attempted, 1);
     const { rows: [row] } = await db.query("select state, reason, replay from heal_attempts where bot = $1", [bot]);
     assert.equal(row.state, mode === "regression" ? "fix_failed" : "verified", row.reason);
@@ -510,7 +508,7 @@ test("Healer: a worker that changes nothing, a fix that fails check or still fai
   ];
   for (const [bot, fake, state, reason] of cases) {
     await seed(bot, 3);
-    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS() }), exportDatabase: async () => database(1) });
+    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS() }), exportDatabase: async () => database(1) });
     assert.equal((await healer.round()).attempted, 1, bot);
     const { rows: [row] } = await db.query("select state, reason from heal_attempts where bot = $1", [bot]);
     assert.equal(row.state, state, `${bot}: ${row.reason}`);
@@ -525,7 +523,7 @@ test("Healer: the day's $20 is never passed: no attempt starts once a whole atte
   await seed("b-cap", 2);
   await db.query("insert into heal_attempts (bot, version, class, kind, signature, mode, state, cost_usd) values ('b-other', 1, 'validation', $1, 'x', 'shadow', 'fix_failed', 19.6)", [KIND]);
   const fake = fakeWorker();
-  const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS() }), exportDatabase: async () => database(1) });
+  const healer = new Healer({ db, mode: "shadow", bundle, check, pool, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": STATS() }), exportDatabase: async () => database(1) });
   const result = await healer.round();
   assert.equal(result.attempted, 0);
   assert.match(result.skipped!, /the day's \$20 is spent \(\$19\.60\)/);
@@ -541,7 +539,7 @@ test("Healer: the day's $20 is never passed: no attempt starts once a whole atte
 test("Healer: our failures are `error` (the version's sources unrecorded); the watcher opens heal_errors past 3 and half; old attempts are pruned", async () => {
   await seed("b-err", 2);
   const fake = fakeWorker();
-  const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => null, exportDatabase: async () => database(1) });
+  const healer = new Healer({ db, mode: "shadow", bundle, check, pool, ...POLL, ...fake.options, sources: async () => null, exportDatabase: async () => database(1) });
   assert.equal((await healer.round()).attempted, 1);
   const { rows: [row] } = await db.query("select state, reason, finished_at from heal_attempts where bot = 'b-err'");
   assert.deepEqual([row.state, row.reason, fake.prompts.length], ["error", "v3's sources were not recorded", 0]);

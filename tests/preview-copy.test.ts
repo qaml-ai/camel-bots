@@ -201,7 +201,7 @@ test("a node's dispatcher previews its server copy and falls back when Discord l
   t.after(() => camel.close());
   const { pool: makePool } = await testDatabase();
   const node = await createNode({
-    node: "preview-copy-node", database: makePool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0,
+    node: "preview-copy-node", database: makePool(), objects: new MemoryObjectStore(), port: 0,
     internalSecret: "preview-copy-test", pool,
     discord: { token: "fake-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: camel.url, apiKey: camel.apiKey, fetch: camel.fetch, configureCredits: false },

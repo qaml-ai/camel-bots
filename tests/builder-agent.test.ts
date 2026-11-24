@@ -44,7 +44,7 @@ discord.handler = async req => {
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
-  node: "builder-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "builder-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   // Its own budget, as a test below uses it up.
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { dailyUsd: 10 } },
@@ -125,7 +125,7 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   assert.deepEqual(fields, {
     name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
     fileTools: true, builtins: ["ask_user", "web_search", "web_fetch"], delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000, maxSeconds: 300 }, dataCollection: "deny",
-    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }],
+    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always", invite_editor: "always", remove_bot_secret: "always", turn_off_public_link: "always" } } }],
     applyOnUpdate: true,
   });
   assert.match(systemPrompt, /^# You are camel-builder/);
@@ -150,11 +150,10 @@ test("the chat route reaches the user's own agent; nobody else's", async () => {
   assert.equal(camelRun.agents.size, 2);
 });
 
-test("Stop on camel-builder's reply ends that reply only: its workers (work_on_bot) go on, each with its own Stop", async () => {
+test("Stop on camel-builder's reply aborts the agent", async () => {
   const before = camelRun.agent(agentId)!.aborts ?? 0;
   assert.equal((await call(ana, "POST", CHAT_PATH, { action: "stop" })).status, 200);
   assert.equal(camelRun.agent(agentId)!.aborts, before + 1);
-  assert.equal(camelRun.agent(agentId)!.abortedChildren, "keep");
 });
 
 test("messages: the person's own words, with the bot they view as metadata; at most 8,000 characters", async () => {
@@ -281,7 +280,9 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   // Open one: its draft (made now, from its saved code) at /bot, the workspace kept.
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
   // testServer: a bot in no server, so the made-up one (docs/test-server-copy.md).
+  // inDiscord: on Camel's app, with no page yet (camelBot's Activities are off on this node).
   assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null,
+    inDiscord: { opens: false, app: "camelBot", nothingToSetUp: true, firstPage: null, pages: "none: it needs a page first (work_on_bot)", camelBotOff: true },
     testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." } });
   const hook = await call(ana, "POST", `/api/bots/${counter.id}/webhooks`, { name: "github" });
   assert.equal(hook.status, 200);
@@ -584,26 +585,35 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   assert.equal((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [counter.id])).rows[0].n, 0);
   assert.match((await tool("preview_transcript", { bot: "counter-bot", limit: 1 })).value.runs, /→ replied \(message \d+\): “answered: what's up\?” \(AI cost \$0\.02\)$/);
 
-  // The day's budget: the person's "builder" bucket as camelRun counts it (their builder's turns and the previews' AI
+  // The day's budget: the person's "builder" bucket as local credits count it (their builder's turns and the previews' AI
   // together), the previews' part from our own row.
   const day = camelRun.endUser(USERS.ana.id);
-  day.spent.builder = 1_520_000;
+  const setAnaBuilder = async (micro: number) => {
+    const today = new Date().toISOString().slice(0, 10);
+    await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+      values ($1, $2, $3::date, 'builder', $4, 0, 0)
+      on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+      [node.credits.local.tenant, USERS.ana.id, today, micro]);
+    day.spent.builder = micro;
+  };
+  await setAnaBuilder(1_520_000);
   assert.deepEqual((await call(ana, "GET", "/api/builder/budget")).body, { dailyUsd: 10, spentUsd: 1.52, previewsUsd: 0.02 });
-  // camelRun busy: a 503 to try again, not a server error.
-  camelRun.down("GET", /^\/v1\/end-users\//);
+  // Credits busy: a 503 to try again, not a server error.
+  const origToday = node.credits.today.bind(node.credits);
+  node.credits.today = async () => { throw Object.assign(new Error("credits busy"), { status: 503 }); };
   const busy = await call(ana, "GET", "/api/builder/budget");
   assert.deepEqual([busy.status, busy.body.error.code], [503, "busy"]);
-  camelRun.heal();
-  // Used up between them: camelRun refuses a preview's AI at the line, in the daily limit's words, and the person's next
+  node.credits.today = origToday;
+  // Used up between them: refuses a preview's AI at the line, in the daily limit's words, and the person's next
   // message is refused before camelRun runs it.
-  day.spent.builder = 10_000_000;
+  await setAnaBuilder(10_000_000);
   const refused = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
   assert.match(refused.outcome.error, /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
   // The agent itself has no limit of its own: the bucket is the day.
   assert.equal(camelRun.agent(agentId)!.spendLimit, undefined);
-  day.spent.builder = 0;
+  await setAnaBuilder(0);
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
 });
 

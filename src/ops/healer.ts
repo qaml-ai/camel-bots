@@ -7,7 +7,6 @@ import type { Ai } from "../app/ai.ts";
 import type { RequestRecord } from "../app/camelrun.ts";
 import { HEAL_SCHEMA_INSTRUCTIONS } from "../api/bot-workers.ts";
 import type { CodeExecutor } from "../runtime/index.ts";
-import { SqliteWorkers } from "../storage/index.ts";
 import { clip, opsEvent, redactSecrets } from "./events.ts";
 import { healCandidates, type HealCandidate } from "./heal.ts";
 import { replayEvents } from "./heal-replay.ts";
@@ -40,8 +39,8 @@ export interface HealerOptions {
   team?: string[];
   /** A version's sources (src/api/drafts.ts `version`), or null when they weren't recorded. */
   sources(bot: string, version: number): Promise<Record<string, string> | null>;
-  /** A scratch camelRun volume holding `files`: its id, its files as they are now, and its removal. */
-  scratch(bot: string, attempt: string, files: Record<string, string>): Promise<Scratch>;
+  /** A scratch camelRun repo/volume holding `files`: its id, its files as they are now, and its removal. */
+  scratch(bot: string, attempt: string, files: Record<string, string>, version?: number): Promise<Scratch>;
   /** The bot's heal worker with `scratch` at /bot (BotWorkers.ensureHeal): its agent id. */
   worker(bot: string, scratch: { id: string }): Promise<string>;
   /** Start the worker's run (camelRun's prompt), and read it back. */
@@ -63,8 +62,6 @@ export interface HealerOptions {
   /** A bot's secrets, for its replays' fetches. */
   secrets?: (bot: string) => NonNullable<BotHost["secrets"]>;
   pool?: CodeExecutor;
-  /** The replays' SQLite worker threads; by default one of the healer's own, started on its first replay. */
-  workers?: SqliteWorkers;
   limits?: Partial<HealLimits>;
   /** This node, in the attempts' events. */
   node?: string;
@@ -147,15 +144,13 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 export class Healer {
   private readonly options: HealerOptions;
   readonly limits: HealLimits;
-  private readonly workers: SqliteWorkers;
   constructor(options: HealerOptions) {
     this.options = options;
     this.limits = { ...HEAL_LIMITS, ...options.limits };
-    this.workers = options.workers ?? new SqliteWorkers({ size: 1, dedicated: 0 });
   }
 
-  /** Stop the replays' SQLite worker (its own, when it made one). */
-  async close() { if (!this.options.workers) await this.workers.close(); }
+  /** Clean up any resources held by the healer. */
+  async close() {}
 
   /** One round: nothing with HEAL_MODE off; else the picked candidates' attempts, one after another. */
   async round(signal: AbortSignal = new AbortController().signal): Promise<{ mode: HealMode; attempted: number; skipped?: string }> {
@@ -243,7 +238,7 @@ export class Healer {
     if (!live) throw new Error(`no version ${candidate.version}`);
     const sources = await this.options.sources(bot, candidate.version);
     if (!sources) throw new Error(`v${candidate.version}'s sources were not recorded`);
-    const scratch = await this.options.scratch(bot, id, sources);
+    const scratch = await this.options.scratch(bot, id, sources, candidate.version);
     /** Where the attempt keeps its copies of servers' databases (per-server storage), once it has one. */
     let copies: string | undefined;
     try {
@@ -341,7 +336,7 @@ export class Healer {
       // Run the same payloads against the same snapshot on both versions. replayEvents rolls back each event,
       // including schema changes, so one replay cannot repair the baseline or poison a later sample.
       const replay = (script: string, manifest: BotManifest) => replayEvents({
-        bot, script, manifest, events: [...events, ...successes], database, ...(perServer ? { server } : {}), signal, workers: this.workers,
+        bot, script, manifest, events: [...events, ...successes], database, ...(perServer ? { server } : {}), signal,
         ...(this.options.pool ? { pool: this.options.pool } : {}),
         ...(this.options.ai ? {
           ai: (request, options) => this.options.ai!.run({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options),

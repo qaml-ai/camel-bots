@@ -6,7 +6,8 @@ import { after } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
 import { MIGRATIONS, compareMigrations, migrate } from "../src/db.ts";
-import { BotStore, MemoryObjectStore, Ownership, SqliteWorkers, type CompactionPolicy, type StorageLimits } from "../src/storage/index.ts";
+import { LocalWorkerdExec } from "../src/runtime/index.ts";
+import { MemoryObjectStore, Ownership, WorkerdBotStore } from "../src/storage/index.ts";
 
 /** CI's Postgres service; locally, camelRun's agent-runtime-pg container works. */
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:test@127.0.0.1:55432/postgres";
@@ -76,15 +77,14 @@ export function tempDir() {
   return dir;
 }
 
-export interface TestNode { name: string; db: pg.Pool; ownership: Ownership; store: BotStore; dir: string }
+export interface TestNode { name: string; db: pg.Pool; ownership: Ownership; store: WorkerdBotStore; dir: string }
 
-/** A cluster of nodes over one schema and one object store, each with its own pool, files and ownership. */
-export async function testCluster(options: { ttlMs?: number; workers?: number | ConstructorParameters<typeof SqliteWorkers>[0]; limits?: Partial<StorageLimits>; compaction?: Partial<CompactionPolicy> } = {}) {
+/** A cluster of nodes over one Postgres schema and one shared local workerd `BotShardDO` instance. */
+export async function testCluster(options: { ttlMs?: number; maxStorageBytes?: number } = {}) {
   const { pool } = await testDatabase();
   const objects = new MemoryObjectStore();
-  // The nodes share the SQLite workers, as nodes in one process may (each bot's database there has a handle of its own).
-  const workers = new SqliteWorkers(typeof options.workers === "object" ? options.workers : { size: options.workers ?? 2 });
-  cleanups.push(() => workers.close());
+  const workerd = new LocalWorkerdExec();
+  cleanups.push(() => workerd.close());
   const admin = pool();
   const nodes: TestNode[] = [];
   const node = async (name: string): Promise<TestNode> => {
@@ -92,18 +92,27 @@ export async function testCluster(options: { ttlMs?: number; workers?: number | 
     const ownership = new Ownership(db, { node: name, ttlMs: options.ttlMs ?? 60_000 });
     await ownership.start();
     const dir = tempDir();
-    const store = new BotStore({ db, objects, ownership, dir, workers, limits: options.limits, compaction: options.compaction });
+    const store = new WorkerdBotStore({
+      db,
+      client: () => workerd.client(),
+      ...(options.maxStorageBytes !== undefined ? { maxStorageBytes: options.maxStorageBytes } : {}),
+    });
     const created = { name, db, ownership, store, dir };
     nodes.push(created);
     return created;
   };
-  cleanups.push(() => { for (const { ownership } of nodes) ownership.stop(); });
+  cleanups.push(async () => {
+    for (const { store, ownership } of nodes) {
+      await store.close().catch(() => {});
+      ownership.stop();
+    }
+  });
   /** Kill a node: it stops renewing and its heartbeat is made to expire now (as it would after its TTL). */
   const kill = async (killed: TestNode) => {
     killed.ownership.stop();
     await admin.query("update nodes set expires_at = now() - interval '1 millisecond' where node = $1", [killed.name]);
   };
-  return { admin, objects, workers, node, kill };
+  return { admin, objects, workerd, node, kill };
 }
 
 type Value = string | number | bigint | null | Uint8Array;

@@ -23,7 +23,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKERD_DIR = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(WORKERD_DIR, "..");
 const WORKERD_BIN =
-  process.env.WORKERD_BIN || "/tmp/camel-bots-workerd-quickjs-poc/bin/workerd";
+  process.env.WORKERD_BIN ||
+  (fs.existsSync(path.join(REPO_ROOT, "node_modules/.bin/workerd"))
+    ? path.join(REPO_ROOT, "node_modules/.bin/workerd")
+    : "/tmp/camel-bots-workerd-quickjs-poc/bin/workerd");
 const PRELUDE_PATH = path.join(REPO_ROOT, "src/runtime/prelude.js");
 const TMP_DIR = path.join(WORKERD_DIR, ".tmp-verify");
 
@@ -235,8 +238,20 @@ function openWebSocket(rawUrl, headers = {}) {
 /**
  * Runs one v8-exec wire execution over WebSocket against /v1/exec.
  */
-async function runExecWs(urlPath, { code, tools = [], cpuMs = 2000, timeoutMs = 15000, maxOutputCharacters = 32000, headers = {}, onTool } = {}) {
-  const ws = await openWebSocket(`${SINGLE_BASE}${urlPath}`, headers);
+async function runExecWs(
+  urlPath,
+  {
+    baseUrl = SINGLE_BASE,
+    code,
+    tools = [],
+    cpuMs = 2000,
+    timeoutMs = 15000,
+    maxOutputCharacters = 32000,
+    headers = {},
+    onTool,
+  } = {},
+) {
+  const ws = await openWebSocket(`${baseUrl}${urlPath}`, headers);
   const execId = crypto.randomUUID();
   const outputEvents = [];
   const toolCalls = [];
@@ -361,7 +376,6 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "../dist/worker.js"),
     (name = "quickjs.wasm", wasm = embed "../dist/quickjs.wasm"),
-    (name = "resvg.wasm", wasm = embed "../dist/resvg.wasm"),
   ],
   compatibilityDate = "2026-04-01",
   durableObjectNamespaces = [
@@ -430,7 +444,7 @@ const mainWorker :Workerd.Worker = (
     const authShard = await httpJson(SINGLE_BASE, "GET", "/v1/shards/auth-check", undefined, authHeaders);
     assert.equal(authShard.status, 200);
     assert.equal(authShard.json.shardId, "auth-check");
-    assert.equal(authShard.json.maxDatabaseSizeBytes, 100 * 1024 * 1024);
+    assert.equal(authShard.json.maxDatabaseSizeBytes, 400 * 1024 * 1024);
     console.log("  PASS: /health, /ready, 401 missing/wrong token, 200 valid token");
 
     // ------------------------------------------------------------------------
@@ -779,7 +793,7 @@ const mainWorker :Workerd.Worker = (
     );
     assert.equal(shardInfo.status, 200);
     assert.ok(shardInfo.json.databaseSizeBytes > 0);
-    assert.equal(shardInfo.json.maxDatabaseSizeBytes, 100 * 1024 * 1024);
+    assert.equal(shardInfo.json.maxDatabaseSizeBytes, 400 * 1024 * 1024);
 
     const directSql = await httpJson(
       SINGLE_BASE,
@@ -790,27 +804,6 @@ const mainWorker :Workerd.Worker = (
     );
     assert.equal(directSql.status, 200);
     assert.deepEqual(directSql.json.results[0].rows, [{ id: "k1" }, { id: "outer_ok" }]);
-
-    // Test native DO alarm() hook
-    const alarmAt = Date.now() + 200;
-    const setAlarm = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/shards/preview%3Atest%3A1/alarm",
-      { name: "smoke-alarm", fireAtMs: alarmAt, data: { ping: 1 } },
-      authHeaders,
-    );
-    assert.equal(setAlarm.status, 200);
-    await sleep(450);
-    const alarmRows = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/shards/preview%3Atest%3A1/sql",
-      { statements: [{ sql: "SELECT name, fired_at FROM _camel_do_alarms WHERE name = ?", params: ["smoke-alarm"] }], readOnly: true },
-      authHeaders,
-    );
-    assert.equal(alarmRows.status, 200);
-    assert.ok(alarmRows.json.results[0].rows[0]?.fired_at > 0, "Native DO alarm() must fire and record fired_at");
 
     const wipeRes = await httpJson(
       SINGLE_BASE,
@@ -832,6 +825,598 @@ const mainWorker :Workerd.Worker = (
     assert.equal(afterWipe.status, 200);
     assert.deepEqual(afterWipe.json.results[0].rows, [], "Wiped preview shard must have zero tables");
     console.log("  PASS: Native SQLite, $bytes/$bigint, nested tx commit/rollback, cap, readOnly, DELETE wipe");
+
+    // ------------------------------------------------------------------------
+    // 3b. Full SQL Guard Parity (host tables, PRAGMA allowlist, DDL/keyword blocks)
+    // ------------------------------------------------------------------------
+    console.log("=== [3b/6] Full SQL guard parity (host tables, PRAGMAs, TEMP/VIRTUAL/ATTACH/CTAS) ===");
+    const guardShard = encodeURIComponent("guard:test:1");
+    // Seed host tables + a user table using trusted mode
+    const seedGuard = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${guardShard}/sql`,
+      {
+        trusted: true,
+        statements: [
+          "CREATE TABLE IF NOT EXISTS user_notes (id INTEGER PRIMARY KEY, body TEXT)",
+          { sql: "INSERT INTO user_notes (id, body) VALUES (?, ?)", params: [1, "hello"] },
+          "CREATE TABLE IF NOT EXISTS _camel_deliveries (id TEXT PRIMARY KEY NOT NULL, at INTEGER NOT NULL)",
+          { sql: "INSERT INTO _camel_deliveries (id, at) VALUES (?, ?)", params: ["del-1", 1000] },
+          "CREATE TABLE IF NOT EXISTS _camel_page_calls (id TEXT PRIMARY KEY NOT NULL, args TEXT NOT NULL, state TEXT NOT NULL, result TEXT, at INTEGER NOT NULL)",
+          { sql: "INSERT INTO _camel_page_calls (id, args, state, result, at) VALUES (?, ?, ?, ?, ?)", params: ["pc-1", "{}", "ok", "1", 1000] },
+          "CREATE TABLE IF NOT EXISTS _camel_migrations (id INTEGER PRIMARY KEY, checksum TEXT NOT NULL)",
+          { sql: "INSERT INTO _camel_migrations (id, checksum) VALUES (?, ?)", params: [0, "abc"] },
+          "CREATE TABLE IF NOT EXISTS _camel_do_alarms (name TEXT PRIMARY KEY, fire_at INTEGER NOT NULL, data TEXT NOT NULL, fired_at INTEGER)",
+          { sql: "INSERT INTO _camel_do_alarms (name, fire_at, data, fired_at) VALUES (?, ?, ?, NULL)", params: ["a1", 2000, "{}"] },
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(seedGuard.status, 200, JSON.stringify(seedGuard.json));
+
+    // SELECT on ALL host tables MUST succeed (untrusted & readOnly!)
+    for (const tbl of ["_camel_deliveries", "_camel_page_calls", "_camel_migrations", "_camel_do_alarms"]) {
+      const sel = await httpJson(
+        SINGLE_BASE,
+        "POST",
+        `/v1/shards/${guardShard}/sql`,
+        { statements: [`SELECT * FROM ${tbl}`], readOnly: true },
+        authHeaders,
+      );
+      assert.equal(sel.status, 200, `SELECT on host table ${tbl} must be allowed: ${JSON.stringify(sel.json)}`);
+      assert.equal(sel.json.results[0].rows.length, 1);
+    }
+
+    // Allowed read-only PRAGMAs (both with-arg and without-arg) MUST pass our SQL guard!
+    // Note: workerd's own C++ SQLite authorizer permits schema/metadata PRAGMAs and may return
+    // `not authorized: SQLITE_AUTH` for a few low-level ones (e.g. integrity_check); verify
+    // our guard allows every allowlisted PRAGMA (never returning `Not allowed: PRAGMA ...`).
+    const workerdAllowedPragmas = [
+      "PRAGMA table_info(user_notes)",
+      "PRAGMA table_xinfo(user_notes)",
+      "PRAGMA table_list",
+      "PRAGMA index_list(user_notes)",
+      "PRAGMA foreign_key_list(user_notes)",
+      "PRAGMA foreign_key_check",
+    ];
+    for (const p of workerdAllowedPragmas) {
+      const pr = await httpJson(
+        SINGLE_BASE,
+        "POST",
+        `/v1/shards/${guardShard}/sql`,
+        { statements: [p], readOnly: true },
+        authHeaders,
+      );
+      assert.equal(pr.status, 200, `Allowlisted PRAGMA must succeed: ${p} -> ${JSON.stringify(pr.json)}`);
+    }
+    const guardAllowedExtraPragmas = [
+      "PRAGMA integrity_check",
+      "PRAGMA quick_check",
+      "PRAGMA page_count",
+      "PRAGMA page_size",
+      "PRAGMA max_page_count",
+      "PRAGMA freelist_count",
+      "PRAGMA user_version",
+      "PRAGMA schema_version",
+      "PRAGMA data_version",
+      "PRAGMA collation_list",
+      "PRAGMA function_list",
+      "PRAGMA pragma_list",
+    ];
+    for (const p of guardAllowedExtraPragmas) {
+      const pr = await httpJson(
+        SINGLE_BASE,
+        "POST",
+        `/v1/shards/${guardShard}/sql`,
+        { statements: [p], readOnly: true },
+        authHeaders,
+      );
+      if (pr.status !== 200) {
+        assert.ok(
+          !/^Not allowed: PRAGMA/i.test(String(pr.json.error ?? "")),
+          `Our guard must allow ${p}, got: ${JSON.stringify(pr.json)}`,
+        );
+      }
+    }
+
+    // Forbidden SQL statements MUST ALL be refused with 400!
+    const refusedStatements = [
+      // Host table write/DDL attacks (unquoted, double-quoted, bracket-quoted, backtick-quoted, CTE, trigger, FK)
+      "INSERT INTO _camel_deliveries (id, at) VALUES ('hack', 1)",
+      'INSERT INTO "_camel_deliveries" (id, at) VALUES (\'hack\', 1)',
+      "UPDATE [_camel_page_calls] SET state = 'hacked'",
+      "DELETE FROM `_camel_migrations`",
+      "REPLACE INTO _camel_do_alarms (name, fire_at, data) VALUES ('x', 1, '{}')",
+      "DROP TABLE _camel_deliveries",
+      "ALTER TABLE _camel_migrations ADD COLUMN evil TEXT",
+      "ALTER TABLE user_notes RENAME TO _camel_deliveries",
+      "CREATE INDEX idx_evil ON _camel_deliveries(at)",
+      "CREATE TRIGGER trig_evil AFTER INSERT ON _camel_deliveries BEGIN SELECT 1; END",
+      "CREATE TRIGGER trig_body AFTER INSERT ON user_notes BEGIN DELETE FROM _camel_deliveries; END",
+      "CREATE TABLE fk_host (id TEXT PRIMARY KEY REFERENCES _camel_deliveries(id))",
+      "WITH x AS (SELECT 1) DELETE FROM _camel_deliveries",
+      // Non-allowlisted PRAGMAs & argument/assignment bypasses
+      "PRAGMA journal_mode",
+      "PRAGMA writable_schema = ON",
+      "PRAGMA foreign_keys = OFF",
+      "PRAGMA page_size = 8192",
+      "PRAGMA user_version = 42",
+      "PRAGMA user_version(42)",
+      "PRAGMA max_page_count(10)",
+      "PRAGMA table_info = 'user_notes'",
+      // Forbidden keywords / DDL / functions
+      "ATTACH DATABASE ':memory:' AS extra",
+      "DETACH DATABASE main",
+      "VACUUM",
+      "ANALYZE",
+      "REINDEX",
+      "CREATE TEMP TABLE tmp_bad (id INTEGER PRIMARY KEY)",
+      "CREATE TEMPORARY VIEW tmp_v AS SELECT 1",
+      "CREATE VIRTUAL TABLE v_bad USING fts5(body)",
+      "CREATE TABLE ctas_bad AS SELECT * FROM user_notes",
+      "SELECT load_extension('evil.so')",
+    ];
+    for (const badSql of refusedStatements) {
+      const r = await httpJson(
+        SINGLE_BASE,
+        "POST",
+        `/v1/shards/${guardShard}/sql`,
+        { statements: [badSql] },
+        authHeaders,
+      );
+      assert.equal(r.status, 400, `Forbidden SQL must be refused (400): ${badSql} -> ${JSON.stringify(r)}`);
+      assert.match(
+        String(r.json.error ?? ""),
+        /Not allowed:|CREATE TABLE \.\.\. AS SELECT/,
+        `Expected guard refusal for ${badSql}, got: ${JSON.stringify(r.json)}`,
+      );
+    }
+    console.log(
+      `  PASS: SQL guard (${workerdAllowedPragmas.length + guardAllowedExtraPragmas.length} PRAGMAs + 4 host SELECTs allowed, ${refusedStatements.length} attacks refused)`,
+    );
+
+    // ------------------------------------------------------------------------
+    // 3c. Event-Level Rollback + Async Host Tool Inside Transaction (Zero Deadlock!)
+    // ------------------------------------------------------------------------
+    console.log("=== [3c/6] Event-level rollback on error/disconnect & async host tool inside tx ===");
+    const txEventShard = "txevent:test:1";
+    await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${encodeURIComponent(txEventShard)}/sql`,
+      { statements: ["CREATE TABLE IF NOT EXISTS ledger (id TEXT PRIMARY KEY, amount INTEGER NOT NULL)"] },
+      authHeaders,
+    );
+
+    const txEventBotScript = `
+      const __bot = {
+        default: {
+          async command(event, ctx) {
+            if (event.name === "write_then_throw") {
+              await ctx.sql.exec("INSERT INTO ledger (id, amount) VALUES (?, ?)", "leaked_top", 100);
+              await ctx.sql.transaction(async (tx) => {
+                await tx.exec("INSERT INTO ledger (id, amount) VALUES (?, ?)", "leaked_tx", 200);
+                // Await a real async host tool inside the transaction to prove zero output-gate deadlock!
+                await ctx.reply("mid-tx-before-throw");
+              });
+              throw new Error("unhandled-handler-crash");
+            } else if (event.name === "tx_with_async_tool_commit") {
+              await ctx.sql.transaction(async (tx) => {
+                await tx.exec("INSERT INTO ledger (id, amount) VALUES (?, ?)", "committed_async", 500);
+                const rowsBeforeReply = await tx.query("SELECT id, amount FROM ledger ORDER BY id");
+                await ctx.reply(JSON.stringify({ sawOwnWrite: rowsBeforeReply.length === 1 }));
+                await tx.exec("UPDATE ledger SET amount = 777 WHERE id = ?", "committed_async");
+              });
+            }
+          }
+        }
+      };
+    `;
+
+    // 3c-1. Unhandled handler error rolls back ALL event writes (including committed inner ctx.sql.transaction!)
+    let sawMidTxReply = false;
+    const crashEv = await runExecWs(`/v1/exec?shard=${encodeURIComponent(txEventShard)}&nativeSql=1`, {
+      headers: authHeaders,
+      tools: ["sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "reply"],
+      code: buildPreludeCall(prelude, {
+        event: { kind: "command", name: "write_then_throw" },
+        script: txEventBotScript,
+        handler: "command",
+      }),
+      onTool: async (name, args) => {
+        if (name === "reply") {
+          sawMidTxReply = args.message === "mid-tx-before-throw";
+          await sleep(150);
+          return { id: "r_mid" };
+        }
+        throw new Error("unexpected tool " + name);
+      },
+    });
+    assert.equal(crashEv.ok, true, crashEv.error);
+    const crashEvOutcome = JSON.parse(crashEv.result.output[crashEv.result.returned.index]);
+    assert.equal(crashEvOutcome.ok, false);
+    assert.equal(sawMidTxReply, true, "Host must receive WS tool call immediately inside open ctx.sql.transaction");
+
+    const afterCrashRows = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${encodeURIComponent(txEventShard)}/sql`,
+      { statements: ["SELECT id, amount FROM ledger"], readOnly: true },
+      authHeaders,
+    );
+    assert.deepEqual(
+      afterCrashRows.json.results[0].rows,
+      [],
+      "Zero writes may leak after an unhandled handler error!",
+    );
+
+    // 3c-2. Successful event with async host tool inside ctx.sql.transaction commits cleanly!
+    const asyncCommitReplies = [];
+    const okEv = await runExecWs(`/v1/exec?shard=${encodeURIComponent(txEventShard)}&nativeSql=1`, {
+      headers: authHeaders,
+      tools: ["sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "reply"],
+      code: buildPreludeCall(prelude, {
+        event: { kind: "command", name: "tx_with_async_tool_commit" },
+        script: txEventBotScript,
+        handler: "command",
+      }),
+      onTool: async (name, args) => {
+        if (name === "reply") {
+          await sleep(150);
+          asyncCommitReplies.push(JSON.parse(args.message));
+          return { id: "r_ok" };
+        }
+        throw new Error("unexpected tool " + name);
+      },
+    });
+    assert.equal(okEv.ok, true, okEv.error);
+    assert.deepEqual(asyncCommitReplies, [{ sawOwnWrite: true }]);
+
+    const afterOkRows = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${encodeURIComponent(txEventShard)}/sql`,
+      { statements: ["SELECT id, amount FROM ledger ORDER BY id"], readOnly: true },
+      authHeaders,
+    );
+    assert.deepEqual(afterOkRows.json.results[0].rows, [{ id: "committed_async", amount: 777 }]);
+
+    // 3c-3. Abrupt WebSocket disconnect mid-async-tool rolls back staged writes!
+    const discWs = await openWebSocket(
+      `${SINGLE_BASE}/v1/exec?shard=${encodeURIComponent(txEventShard)}&nativeSql=1`,
+      authHeaders,
+    );
+    await new Promise((resolve, reject) => {
+      discWs.on("message", (raw) => {
+        const msg = JSON.parse(raw);
+        if (msg.type === "request" && msg.method === "tool" && msg.params.name === "hang") {
+          discWs.close();
+          resolve();
+        }
+      });
+      discWs.on("error", reject);
+      discWs.send(
+        JSON.stringify({
+          type: "request",
+          id: "disc-1",
+          method: "execute",
+          params: {
+            code: `
+              await tools.sql_exec({ sql: "INSERT INTO ledger (id, amount) VALUES (?, ?)", params: ["leaked_disc", 999] });
+              await tools.hang({});
+            `,
+            tools: ["sql_exec", "hang"],
+          },
+        }),
+      );
+    });
+    await sleep(150);
+    const afterDiscRows = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${encodeURIComponent(txEventShard)}/sql`,
+      { statements: ["SELECT id, amount FROM ledger ORDER BY id"], readOnly: true },
+      authHeaders,
+    );
+    assert.deepEqual(
+      afterDiscRows.json.results[0].rows,
+      [{ id: "committed_async", amount: 777 }],
+      "Abrupt WS disconnect must roll back staged event writes!",
+    );
+    console.log("  PASS: Event-level rollback on throw & WS disconnect + async host tool inside tx");
+
+    // ------------------------------------------------------------------------
+    // 3d. /migrate Endpoint (append-only, idempotent, checksum & removal checks)
+    // ------------------------------------------------------------------------
+    console.log("=== [3d/6] POST /v1/shards/:id/migrate (append-only, SHA-256 verified) ===");
+    const migShard = encodeURIComponent("migrate:test:1");
+    const mig1 = `
+      CREATE TABLE parents (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+      CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, event TEXT NOT NULL);
+      CREATE TRIGGER trg_parent_ins AFTER INSERT ON parents BEGIN
+        INSERT INTO audit_log (event) VALUES ('added:' || NEW.name);
+      END;
+    `;
+    const mig2 = `
+      CREATE TABLE children (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        parent_id INTEGER NOT NULL REFERENCES parents(id),
+        payload BLOB,
+        big INTEGER,
+        score REAL,
+        note TEXT
+      );
+      CREATE INDEX idx_children_parent ON children(parent_id);
+      CREATE VIEW v_parent_counts AS SELECT p.id, p.name, COUNT(c.id) AS cnt FROM parents p LEFT JOIN children c ON c.parent_id = p.id GROUP BY p.id;
+    `;
+
+    const mRun1 = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/migrate`,
+      { sqls: [mig1, mig2] },
+      authHeaders,
+    );
+    assert.equal(mRun1.status, 200, JSON.stringify(mRun1.json));
+    assert.equal(mRun1.json.applied, 2);
+    assert.equal(mRun1.json.total, 2);
+
+    // Idempotent re-run applies 0
+    const mRun2 = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/migrate`,
+      { sqls: [mig1, mig2] },
+      authHeaders,
+    );
+    assert.equal(mRun2.status, 200, JSON.stringify(mRun2.json));
+    assert.equal(mRun2.json.applied, 0);
+    assert.equal(mRun2.json.total, 2);
+
+    // Checksum mismatch -> 409
+    const mModified = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/migrate`,
+      { sqls: [mig1 + " -- tampered", mig2] },
+      authHeaders,
+    );
+    assert.equal(mModified.status, 409, JSON.stringify(mModified.json));
+    assert.match(mModified.json.error, /Migration 1 changed/);
+
+    // Removed migration -> 409
+    const mRemoved = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/migrate`,
+      { sqls: [mig1] },
+      authHeaders,
+    );
+    assert.equal(mRemoved.status, 409, JSON.stringify(mRemoved.json));
+    assert.match(mRemoved.json.error, /append-only/);
+
+    // Guard-violating migration -> 400 and rolls back atomically (does not record _camel_migrations row!)
+    const mBad = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/migrate`,
+      { sqls: [mig1, mig2, "CREATE TABLE ok_temp (id INTEGER PRIMARY KEY); DELETE FROM _camel_migrations;"] },
+      authHeaders,
+    );
+    assert.equal(mBad.status, 400, JSON.stringify(mBad.json));
+
+    // Append valid 3rd migration (bulk_rows table for >10k export/import test!)
+    const mig3 = `CREATE TABLE bulk_rows (id INTEGER PRIMARY KEY, label TEXT NOT NULL, val INTEGER NOT NULL);`;
+    const mRun3 = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/migrate`,
+      { sqls: [mig1, mig2, mig3] },
+      authHeaders,
+    );
+    assert.equal(mRun3.status, 200, JSON.stringify(mRun3.json));
+    assert.equal(mRun3.json.applied, 1);
+    assert.equal(mRun3.json.total, 3);
+    console.log("  PASS: /migrate append-only, trigger splitting, idempotency, 409 mismatch/removal, atomic guard rollback");
+
+    // ------------------------------------------------------------------------
+    // 3e. Round-Trip /export -> /import Fidelity (BLOBs, 64-bit BigInts, NULLs, REALs,
+    //     AUTOINCREMENT sqlite_sequence, FKs, Triggers, Indexes, Views, Host Tables, >10,000 rows!)
+    // ------------------------------------------------------------------------
+    console.log("=== [3e/6] Round-trip /export -> /import fidelity (>10,500 rows, BLOBs, 64-bit BigInts, FKs, triggers) ===");
+    // Populate parents (insert 3, delete id 3 so sqlite_sequence = 3 > max(id) = 2!), children, host tables
+    const blobA = Buffer.from([0x00, 0x01, 0xde, 0xad, 0xbe, 0xef, 0xff]);
+    const popSrc = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/sql`,
+      {
+        trusted: true,
+        statements: [
+          { sql: "INSERT INTO parents (name) VALUES (?)", params: ["alpha"] },
+          { sql: "INSERT INTO parents (name) VALUES (?)", params: ["beta"] },
+          { sql: "INSERT INTO parents (name) VALUES (?)", params: ["deleted-gamma"] },
+          { sql: "DELETE FROM parents WHERE name = ?", params: ["deleted-gamma"] },
+          {
+            sql: "INSERT INTO children (parent_id, payload, big, score, note) VALUES (?, ?, ?, ?, ?)",
+            params: [1, { $bytes: blobA.toString("base64") }, { $bigint: "9007199254740993" }, 3.141592653589793, "héllo 🌍"],
+          },
+          {
+            sql: "INSERT INTO children (parent_id, payload, big, score, note) VALUES (?, ?, ?, ?, ?)",
+            params: [2, null, { $bigint: "-9007199254740995" }, -0.5, ""],
+          },
+          {
+            sql: "INSERT INTO children (parent_id, payload, big, score, note) VALUES (?, ?, ?, ?, ?)",
+            params: [1, { $bytes: "" }, { $bigint: "1234567890123456789" }, 0, null],
+          },
+          "CREATE TABLE IF NOT EXISTS _camel_deliveries (id TEXT PRIMARY KEY NOT NULL, at INTEGER NOT NULL)",
+          { sql: "INSERT INTO _camel_deliveries (id, at) VALUES (?, ?)", params: ["inbox:1", 1700000001] },
+          "CREATE TABLE IF NOT EXISTS _camel_page_calls (id TEXT PRIMARY KEY NOT NULL, args TEXT NOT NULL, state TEXT NOT NULL, result TEXT, at INTEGER NOT NULL)",
+          { sql: "INSERT INTO _camel_page_calls (id, args, state, result, at) VALUES (?, ?, ?, ?, ?)", params: ["call:1", "hash1", "ok", "{\"x\":1}", 1700000002] },
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(popSrc.status, 200, JSON.stringify(popSrc.json));
+
+    // Seed 10,500 rows into bulk_rows (using 21 batches of 500 via /import append OR recursive CTE!)
+    const seedBulk = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${migShard}/sql`,
+      {
+        statements: [
+          `WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 10500)
+           INSERT INTO bulk_rows (id, label, val) SELECT x, 'row-' || x, x * 7 FROM cnt`,
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(seedBulk.status, 200, JSON.stringify(seedBulk.json));
+
+    // Paginated export from source shard (maxRowsPerPage = 1000 -> forces 11+ pages!)
+    let exportCursor = null;
+    let exportedSchema = null;
+    let sourceStats = null;
+    const exportedPages = [];
+    for (;;) {
+      const page = await httpJson(
+        SINGLE_BASE,
+        "POST",
+        `/v1/shards/${migShard}/export`,
+        { cursor: exportCursor, maxRowsPerPage: 1000 },
+        authHeaders,
+      );
+      assert.equal(page.status, 200, JSON.stringify(page.json));
+      if (page.json.schema) exportedSchema = page.json.schema;
+      exportedPages.push(page.json.chunks);
+      if (page.json.done) {
+        sourceStats = page.json.stats;
+        break;
+      }
+      exportCursor = page.json.nextCursor;
+      assert.ok(exportCursor, "Non-done export page must return nextCursor");
+    }
+    assert.ok(exportedPages.length >= 11, `Expected >=11 paginated export pages for 10,500+ rows, got ${exportedPages.length}`);
+    assert.equal(sourceStats.tables.bulk_rows.rowCount, 10500);
+    assert.equal(sourceStats.tables.parents.rowCount, 2);
+    assert.equal(sourceStats.tables.audit_log.rowCount, 3);
+    assert.equal(sourceStats.tables._camel_migrations.rowCount, 3);
+    assert.equal(sourceStats.tables._camel_deliveries.rowCount, 1);
+    assert.equal(sourceStats.tables._camel_page_calls.rowCount, 1);
+
+    // Import into brand-new target shard via reset -> append (with duplicate retry!) -> finalize
+    const dstShard = encodeURIComponent("import:target:1");
+    const resetRes = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${dstShard}/import`,
+      { mode: "reset", schema: { tables: exportedSchema.tables } },
+      authHeaders,
+    );
+    assert.equal(resetRes.status, 200, JSON.stringify(resetRes.json));
+
+    for (let p = 0; p < exportedPages.length; p++) {
+      const chunks = exportedPages[p];
+      if (!chunks.length) continue;
+      const appRes = await httpJson(
+        SINGLE_BASE,
+        "POST",
+        `/v1/shards/${dstShard}/import`,
+        { mode: "append", chunks },
+        authHeaders,
+      );
+      assert.equal(appRes.status, 200, JSON.stringify(appRes.json));
+      // Replay page 0 a second time to verify idempotent chunk retry!
+      if (p === 0) {
+        const retryRes = await httpJson(
+          SINGLE_BASE,
+          "POST",
+          `/v1/shards/${dstShard}/import`,
+          { mode: "append", chunks },
+          authHeaders,
+        );
+        assert.equal(retryRes.status, 200, JSON.stringify(retryRes.json));
+      }
+    }
+
+    const finRes = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${dstShard}/import`,
+      {
+        mode: "finalize",
+        schema: {
+          indexes: exportedSchema.indexes,
+          triggers: exportedSchema.triggers,
+          views: exportedSchema.views,
+          sequences: exportedSchema.sequences,
+        },
+      },
+      authHeaders,
+    );
+    assert.equal(finRes.status, 200, JSON.stringify(finRes.json));
+    const importStats = finRes.json.stats;
+
+    // Export stats from target shard & assert 100% cryptographic parity!
+    const dstStatsRes = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${dstShard}/export`,
+      { statsOnly: true },
+      authHeaders,
+    );
+    assert.equal(dstStatsRes.status, 200, JSON.stringify(dstStatsRes.json));
+    assert.equal(importStats.schemaSha256, sourceStats.schemaSha256, "schemaSha256 must match 100%");
+    assert.equal(importStats.totalRows, sourceStats.totalRows, "totalRows must match 100%");
+    assert.deepEqual(importStats.tables, sourceStats.tables, "Per-table row counts & SHA-256 checksums must match 100%!");
+    assert.deepEqual(dstStatsRes.json.stats.tables, sourceStats.tables);
+
+    // Verify exact 64-bit BigInts, BLOBs, REALs, NULLs, view, and sqlite_sequence on target shard!
+    const verifyDst = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${dstShard}/sql`,
+      {
+        statements: [
+          "SELECT id, payload, CAST(big AS TEXT) AS big_txt, typeof(big) AS big_type, score, note FROM children ORDER BY id",
+          "SELECT id, name, cnt FROM v_parent_counts ORDER BY id",
+          { sql: "INSERT INTO parents (name) VALUES (?)", params: ["delta"] },
+          "SELECT id, name FROM parents WHERE name = 'delta'",
+          "SELECT COUNT(*) AS c FROM audit_log",
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(verifyDst.status, 200, JSON.stringify(verifyDst.json));
+    const dstChildren = verifyDst.json.results[0].rows;
+    assert.deepEqual(
+      dstChildren.map((r) => [r.big_txt, r.big_type]),
+      [
+        ["9007199254740993", "integer"],
+        ["-9007199254740995", "integer"],
+        ["1234567890123456789", "integer"],
+      ],
+      "64-bit BigInts must round-trip with bit-exact SQLite integer fidelity!",
+    );
+    assert.equal(dstChildren[0].payload.$bytes, blobA.toString("base64"));
+    assert.equal(dstChildren[0].score, 3.141592653589793);
+    assert.equal(dstChildren[0].note, "héllo 🌍");
+    assert.equal(dstChildren[1].payload, null);
+    assert.equal(dstChildren[1].note, "");
+    assert.equal(dstChildren[2].note, null);
+    assert.deepEqual(verifyDst.json.results[1].rows, [
+      { id: 1, name: "alpha", cnt: 2 },
+      { id: 2, name: "beta", cnt: 1 },
+    ]);
+    // sqlite_sequence was 3 (even though max(id) was 2), so next AUTOINCREMENT id MUST be 4!
+    assert.equal(verifyDst.json.results[3].rows[0].id, 4, "sqlite_sequence must be preserved (next id = 4)");
+    // Trigger did NOT fire during import (3 original audit rows) and DID fire on the new insert (+1 = 4)!
+    assert.equal(verifyDst.json.results[4].rows[0].c, 4, "Trigger must not fire during import and must fire after finalize");
+    console.log(
+      `  PASS: Round-trip /export -> /import (${exportedPages.length} pages, ${importStats.totalRows} rows, SHA-256 & 64-bit BigInts & sqlite_sequence matched 100%)`,
+    );
 
     // ------------------------------------------------------------------------
     // 4. Spectre & Sandbox Hardening Tests
@@ -963,42 +1548,9 @@ const mainWorker :Workerd.Worker = (
     console.log("  PASS: Frozen clock, zero dangerous globals, CPU interrupt, OOM, stack overflow, Promise throw, timeout, healthy recovery");
 
     // ------------------------------------------------------------------------
-    // 5. renderSvg (with SSRF/XXE rejection!) & encodePng
+    // 5. encodePng
     // ------------------------------------------------------------------------
-    console.log("=== [5/6] renderSvg (valid + SSRF/XXE/script/CSS bypass rejections) & encodePng ===");
-
-    const validSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80">
-      <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1e293b"/><stop offset="100%" stop-color="#3b82f6"/></linearGradient></defs>
-      <rect width="200" height="80" rx="8" fill="url(#g)"/>
-      <text x="16" y="48" fill="#ffffff" font-family="Noto Mono" font-size="20">CAMEL BOTS</text>
-    </svg>`;
-    const svgRes = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/render-svg",
-      { svg: validSvg, options: { width: 200 } },
-      authHeaders,
-    );
-    assert.equal(svgRes.status, 200, JSON.stringify(svgRes.json));
-    assert.equal(svgRes.json.width, 200);
-    assert.equal(svgRes.json.height, 80);
-    const svgPng = Buffer.from(svgRes.json.dataBase64, "base64");
-    assert.equal(svgPng.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-
-    // Malicious SVG payloads MUST all be rejected with 400
-    const badSvgs = [
-      `<svg xmlns="http://www.w3.org/2000/svg"><image href="http://169.254.169.254/latest/meta-data/"/></svg>`,
-      `<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>`,
-      `<?xml-stylesheet type="text/xsl" href="https://evil.test/x.xsl"?><svg/>`,
-      `<svg><script>alert(1)</script></svg>`,
-      `<svg><foreignObject><body xmlns="http://www.w3.org/1999/xhtml">x</body></foreignObject></svg>`,
-      `<svg><style>@import url("https://evil.test/a.css");</style></svg>`,
-      `<svg><rect style="fill: u\\72l(https://evil.test/x.png)"/></svg>`,
-    ];
-    for (const payload of badSvgs) {
-      const bad = await httpJson(SINGLE_BASE, "POST", "/v1/render-svg", { svg: payload }, authHeaders);
-      assert.equal(bad.status, 400, `Malicious SVG must be rejected: ${payload}`);
-    }
+    console.log("=== [5/6] encodePng ===");
 
     // encodePng 16x16 RGBA
     const w = 16;
@@ -1043,9 +1595,10 @@ const mainWorker :Workerd.Worker = (
   console.log("  PASS: Zero QuickJS gc_obj_list / WASM abort assertions in workerd logs");
 
   // --------------------------------------------------------------------------
-  // 6. 2-Node `workerd --experimental` S3 Cluster Failover
+  // 6. 2-Node `workerd --experimental` S3 Cluster (Embedded mainWorker, Auth Token,
+  //    aws_credentials_file Atomic Rotation, Cross-Node WS /v1/exec, SIGTERM Failover)
   // --------------------------------------------------------------------------
-  console.log("=== [6/6] 2-node workerd --experimental S3 cluster failover ===");
+  console.log("=== [6/6] 2-node S3 cluster (embedded mainWorker, auth, creds rotation, WS exec, SIGTERM failover) ===");
   const s3 = await startMockS3(0);
   const clusterDir = path.join(TMP_DIR, "cluster");
   const diskA = path.join(clusterDir, "disk-a");
@@ -1059,14 +1612,26 @@ const mainWorker :Workerd.Worker = (
   const NODE_B_HTTP = 18882;
   const NODE_B_PEER = 17882;
 
-  const awsEnv = {
-    ...process.env,
-    PATH: `${path.join(WORKERD_DIR, "node_modules/.bin")}:${process.env.PATH}`,
-    AWS_ENDPOINT_URL: s3.url,
-    AWS_ACCESS_KEY_ID: "testkey",
-    AWS_SECRET_ACCESS_KEY: "testsecret",
-    AWS_REGION: "us-east-1",
+  // Write initial aws_credentials_file (exact format generated by entrypoint.sh for ECS task roles)
+  const credsPath = path.join(clusterDir, "aws-creds.env");
+  const writeCredsAtomic = (ak, sk, tok) => {
+    const tmp = `${credsPath}.tmp`;
+    fs.writeFileSync(
+      tmp,
+      `AWS_ACCESS_KEY_ID=${ak}\nAWS_SECRET_ACCESS_KEY=${sk}\nAWS_SESSION_TOKEN=${tok}\n`,
+      { mode: 0o600 },
+    );
+    fs.renameSync(tmp, credsPath);
   };
+  writeCredsAtomic("ASIAINITIALKEY0001", "initial-secret-0001", "session-token-v1");
+
+  // Clean environment WITHOUT static AWS_ACCESS_KEY_ID so workerd MUST read aws_credentials_file!
+  const clusterEnv = { ...process.env };
+  delete clusterEnv.AWS_ACCESS_KEY_ID;
+  delete clusterEnv.AWS_SECRET_ACCESS_KEY;
+  delete clusterEnv.AWS_SESSION_TOKEN;
+  delete clusterEnv.AWS_ENDPOINT_URL;
+  delete clusterEnv.AWS_REGION;
 
   let procA = null;
   let procB = null;
@@ -1074,45 +1639,54 @@ const mainWorker :Workerd.Worker = (
   const logB = fs.createWriteStream(path.join(clusterDir, "node-b.log"));
 
   try {
-    await execAsync(
-      WORKERD_BIN,
-      [
-        "deploy",
-        "--experimental",
-        ".",
-        "--bucket",
-        "s3://camel-cluster/prod",
-        "--endpoint",
-        s3.url,
-        "--region",
-        "us-east-1",
-      ],
-      { cwd: WORKERD_DIR, env: awsEnv },
-    );
-
-    const makeClusterCapnp = (peerAddr, httpPort, diskPath) => `using Workerd = import "/workerd/workerd.capnp";
+    // NO `workerd deploy` step! Embed mainWorker directly (exact config generated by entrypoint.sh).
+    const makeClusterCapnp = (peerPort, httpPort, diskPath) => `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   cluster = (
     bucket = "s3://camel-cluster/prod",
+    bucketOptions = [
+      "aws_region=us-west-2",
+      "aws_endpoint=${s3.url}",
+      "aws_credentials_file=${credsPath}",
+    ],
     key = "${clusterKey}",
-    address = "${peerAddr}",
+    address = "0.0.0.0:${peerPort}",
+    advertise = "127.0.0.1:${peerPort}",
+    stopTimeoutMs = 45000,
   ),
   services = [
+    (name = "main", worker = .mainWorker),
     (name = "do-storage", disk = (path = "${diskPath}", writable = true)),
   ],
   sockets = [
-    (name = "http", address = "127.0.0.1:${httpPort}", service = "camel-bots-workerd"),
+    (name = "http", address = "127.0.0.1:${httpPort}", http = (), service = "main"),
+  ],
+);
+
+const mainWorker :Workerd.Worker = (
+  modules = [
+    (name = "worker.js", esModule = embed "../../dist/worker.js"),
+    (name = "quickjs.wasm", wasm = embed "../../dist/quickjs.wasm"),
+  ],
+  compatibilityDate = "2026-04-01",
+  durableObjectNamespaces = [
+    (className = "BotShardDO", uniqueKey = "camel-bots-bot-shard-do", enableSql = true),
+  ],
+  durableObjectStorage = (localDisk = "do-storage"),
+  bindings = [
+    (name = "BOT_SHARD_DO", durableObjectNamespace = "BotShardDO"),
+    (name = "WORKERD_AUTH_TOKEN", text = "${AUTH_TOKEN}"),
   ],
 );
 `;
     const capnpA = path.join(clusterDir, "node-a.capnp");
     const capnpB = path.join(clusterDir, "node-b.capnp");
-    fs.writeFileSync(capnpA, makeClusterCapnp(`127.0.0.1:${NODE_A_PEER}`, NODE_A_HTTP, diskA));
-    fs.writeFileSync(capnpB, makeClusterCapnp(`127.0.0.1:${NODE_B_PEER}`, NODE_B_HTTP, diskB));
+    fs.writeFileSync(capnpA, makeClusterCapnp(NODE_A_PEER, NODE_A_HTTP, diskA));
+    fs.writeFileSync(capnpB, makeClusterCapnp(NODE_B_PEER, NODE_B_HTTP, diskB));
 
     procA = spawn(WORKERD_BIN, ["serve", "--experimental", "--verbose", capnpA, "config"], {
       cwd: WORKERD_DIR,
-      env: awsEnv,
+      env: clusterEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
     procA.stdout.pipe(logA);
@@ -1120,7 +1694,7 @@ const config :Workerd.Config = (
 
     procB = spawn(WORKERD_BIN, ["serve", "--experimental", "--verbose", capnpB, "config"], {
       cwd: WORKERD_DIR,
-      env: awsEnv,
+      env: clusterEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
     procB.stdout.pipe(logB);
@@ -1149,31 +1723,66 @@ const config :Workerd.Config = (
     const baseB = `http://127.0.0.1:${NODE_B_HTTP}`;
     const shard = encodeURIComponent("cluster:guild:42");
 
-    // Write on Node A
-    const wA = await httpJson(baseA, "POST", `/v1/shards/${shard}/sql`, {
-      statements: [
-        "CREATE TABLE IF NOT EXISTS balances (user_id TEXT PRIMARY KEY NOT NULL, coins INTEGER NOT NULL)",
-        { sql: "INSERT INTO balances (user_id, coins) VALUES (?, ?)", params: ["alice", 50] },
-      ],
-    });
-    assert.equal(wA.status, 200, JSON.stringify(wA.json));
+    // Verify Bearer auth enforcement on BOTH cluster nodes (WORKERD_AUTH_TOKEN stays local, never in S3!)
+    assert.equal((await httpJson(baseA, "GET", `/v1/shards/${shard}`)).status, 401);
+    assert.equal((await httpJson(baseB, "GET", `/v1/shards/${shard}`)).status, 401);
+    assert.ok(
+      s3.requestLog.some((r) => r.auth.includes("ASIAINITIALKEY0001") && r.sessionToken === "session-token-v1"),
+      "Initial S3 requests must use aws_credentials_file v1 credentials",
+    );
 
-    // Read & mutate on Node B (cross-node forwarding to owning DO)
-    const rB = await httpJson(baseB, "POST", `/v1/shards/${shard}/sql`, {
-      statements: [{ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] }],
-      readOnly: true,
+    // Cross-node WebSocket /v1/exec?shard=...&nativeSql=1: write via WS on Node A!
+    const wsWriteA = await runExecWs(`/v1/exec?shard=${shard}&nativeSql=1`, {
+      baseUrl: baseA,
+      headers: authHeaders,
+      tools: ["sql_exec", "sql_query", "reply"],
+      code: `
+        await tools.sql_exec({ sql: "CREATE TABLE IF NOT EXISTS balances (user_id TEXT PRIMARY KEY NOT NULL, coins INTEGER NOT NULL)" });
+        await tools.sql_exec({ sql: "INSERT INTO balances (user_id, coins) VALUES (?, ?)", params: ["alice", 50] });
+        const rows = await tools.sql_query({ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] });
+        return rows[0].coins;
+      `,
     });
-    assert.equal(rB.status, 200, JSON.stringify(rB.json));
-    assert.deepEqual(rB.json.results[0].rows, [{ coins: 50 }]);
+    assert.equal(wsWriteA.ok, true, wsWriteA.error);
+    assert.equal(JSON.parse(wsWriteA.result.output[wsWriteA.result.returned.index]), 50);
 
-    const wB = await httpJson(baseB, "POST", `/v1/shards/${shard}/sql`, {
-      statements: [
-        { sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [50, "alice"] },
-        { sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] },
-      ],
+    // Cross-node WebSocket /v1/exec?shard=...&nativeSql=1: read & mutate via WS on Node B!
+    const wsMutateB = await runExecWs(`/v1/exec?shard=${shard}&nativeSql=1`, {
+      baseUrl: baseB,
+      headers: authHeaders,
+      tools: ["sql_exec", "sql_query"],
+      code: `
+        await tools.sql_exec({ sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [50, "alice"] });
+        const rows = await tools.sql_query({ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] });
+        return rows[0].coins;
+      `,
     });
-    assert.equal(wB.status, 200, JSON.stringify(wB.json));
-    assert.deepEqual(wB.json.results[1].rows, [{ coins: 100 }]);
+    assert.equal(wsMutateB.ok, true, wsMutateB.error);
+    assert.equal(JSON.parse(wsMutateB.result.output[wsMutateB.result.returned.index]), 100);
+
+    // Atomic aws_credentials_file rotation! Rotate credentials while cluster is live.
+    const logLenBeforeRotation = s3.requestLog.length;
+    writeCredsAtomic("ASIAROTATEDKEY0002", "rotated-secret-0002", "session-token-v2");
+
+    // Trigger S3 activity (wait for lease renewal or new shard claim) and verify rotated creds are used!
+    const rotShard = encodeURIComponent("cluster:rotated:99");
+    let sawRotatedCreds = false;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await httpJson(
+        baseB,
+        "POST",
+        `/v1/shards/${rotShard}/sql`,
+        { statements: ["CREATE TABLE IF NOT EXISTS ping (id INTEGER PRIMARY KEY)"] },
+        authHeaders,
+      );
+      const recent = s3.requestLog.slice(logLenBeforeRotation);
+      if (recent.some((r) => r.auth.includes("ASIAROTATEDKEY0002") && r.sessionToken === "session-token-v2")) {
+        sawRotatedCreds = true;
+        break;
+      }
+      await sleep(250);
+    }
+    assert.ok(sawRotatedCreds, "workerd must reload aws_credentials_file on atomic rename!");
 
     await sleep(500);
 
@@ -1184,20 +1793,25 @@ const config :Workerd.Config = (
     procA = null;
     assert.equal(exitA.code, 0, `Node A graceful exit expected 0, got ${JSON.stringify(exitA)}`);
 
-    const afterFailover = await httpJson(baseB, "POST", `/v1/shards/${shard}/sql`, {
-      statements: [
-        { sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [50, "alice"] },
-        { sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] },
-      ],
+    // Verify failover via WebSocket /v1/exec on Node B!
+    const wsAfterFailover = await runExecWs(`/v1/exec?shard=${shard}&nativeSql=1`, {
+      baseUrl: baseB,
+      headers: authHeaders,
+      tools: ["sql_exec", "sql_query"],
+      code: `
+        await tools.sql_exec({ sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [50, "alice"] });
+        const rows = await tools.sql_query({ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] });
+        return rows[0].coins;
+      `,
     });
-    assert.equal(afterFailover.status, 200, JSON.stringify(afterFailover.json));
-    assert.deepEqual(
-      afterFailover.json.results[1].rows,
-      [{ coins: 150 }],
+    assert.equal(wsAfterFailover.ok, true, wsAfterFailover.error);
+    assert.equal(
+      JSON.parse(wsAfterFailover.result.output[wsAfterFailover.result.returned.index]),
+      150,
       "Node B must preserve 100 coins and increment to 150 after Node A SIGTERM handover!",
     );
     console.log(
-      `  PASS: 2-node S3 cluster cross-node forwarding & SIGTERM failover (50 -> 100 -> 150, ${s3.listKeys().length} S3 objects)`,
+      `  PASS: 2-node embedded-mainWorker S3 cluster (auth, creds rotation, cross-node WS /v1/exec, SIGTERM failover 50->100->150, ${s3.listKeys().length} S3 objects)`,
     );
   } finally {
     await Promise.all([killProc(procA), killProc(procB)]);

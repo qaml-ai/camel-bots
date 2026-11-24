@@ -8,6 +8,7 @@ import type { CodeExecutor, Guest } from "./codemode.ts";
 import { errorText, type WireMessage } from "./rpc.ts";
 import {
   DEFAULT_WORKERD_CONNECT_TIMEOUT_MS,
+  WorkerdClient,
   WorkerdExec,
   type WorkerdScopeOptions,
   workerdSettings,
@@ -62,15 +63,14 @@ export function workerdBinary(env: NodeJS.ProcessEnv = process.env): string | un
 
 /**
  * Whether `workerd` can execute bot code here: either `WORKERD_URL` points at a running service,
- * or both the `workerd` binary and built `workerd/dist` bundle (`worker.js`, `quickjs.wasm`, `resvg.wasm`) exist.
+ * or both the `workerd` binary and built `workerd/dist` bundle (`worker.js`, `quickjs.wasm`) exist.
  */
 export function workerdAvailable(env: NodeJS.ProcessEnv = process.env, distDir = workerdDistDir()): boolean {
   if (env.WORKERD_URL?.trim()) return true;
   const bin = workerdBinary(env);
   if (!bin || !existsSync(bin)) return false;
   return existsSync(join(distDir, "worker.js"))
-    && existsSync(join(distDir, "quickjs.wasm"))
-    && existsSync(join(distDir, "resvg.wasm"));
+    && existsSync(join(distDir, "quickjs.wasm"));
 }
 
 async function allocateLoopbackPort(): Promise<number> {
@@ -103,7 +103,6 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "worker.js"),
     (name = "quickjs.wasm", wasm = embed "quickjs.wasm"),
-    (name = "resvg.wasm", wasm = embed "resvg.wasm"),
   ],
   compatibilityDate = "2026-04-01",
   durableObjectNamespaces = [
@@ -179,6 +178,14 @@ export class LocalWorkerdExec implements CodeExecutor {
     return {
       open: () => this.openWithScope(scope),
     };
+  }
+
+  /** Ensure workerd is running and return a `WorkerdClient` pointing at it. */
+  async client(): Promise<WorkerdClient> {
+    const exec = await this.ensureStarted();
+    const settings = workerdSettings(this.env);
+    const authToken = this.env.WORKERD_URL?.trim() ? settings.authToken : undefined;
+    return new WorkerdClient({ url: exec.url, ...(authToken ? { authToken } : {}) });
   }
 
   open(): Guest {
@@ -285,7 +292,7 @@ export class LocalWorkerdExec implements CodeExecutor {
     if (!bin || !existsSync(bin)) {
       throw new Error("workerd binary not found (run `npm install` or set WORKERD_BIN)");
     }
-    for (const file of ["worker.js", "quickjs.wasm", "resvg.wasm"]) {
+    for (const file of ["worker.js", "quickjs.wasm"]) {
       const target = join(this.distDir, file);
       if (!existsSync(target)) {
         throw new Error(`workerd bundle missing ${file} in ${this.distDir} (run \`npm run build:workerd\`)`);
@@ -299,7 +306,7 @@ export class LocalWorkerdExec implements CodeExecutor {
     this.tmpDir = dir;
     try {
       mkdirSync(join(dir, "do-storage"), { recursive: true });
-      for (const file of ["worker.js", "quickjs.wasm", "resvg.wasm"]) {
+      for (const file of ["worker.js", "quickjs.wasm"]) {
         symlinkSync(join(this.distDir, file), join(dir, file));
       }
       const configPath = join(dir, "config.capnp");

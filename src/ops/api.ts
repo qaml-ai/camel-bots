@@ -32,6 +32,7 @@ import type { Bans } from "../app/bans.ts";
 import { givenSteps, type MigrationRepair } from "../app/migration-repair.ts";
 import { validateSourcePatch, type SourceRepair } from "../app/source-repair.ts";
 import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
+import type { WorkerdBotStore } from "../storage/workerd-store.ts";
 
 /**
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
@@ -91,6 +92,8 @@ export interface OpsApiConfig {
   migrationRepair?: MigrationRepair;
   /** For `repair/sources`: audited partial-patch repair of a bot's live sources (src/app/source-repair.ts). Without it, 503. */
   sourceRepair?: SourceRepair;
+  /** For `storage`: workerd BotShardDO storage status, canary migration, and batch sweep. */
+  storage?: WorkerdBotStore;
 }
 
 /** The most a person's own daily bots pool may be: a guard against a typo ($200 for $20), not a policy. */
@@ -232,6 +235,14 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (command === "ban" || command === "unban" || command === "bans") return await bans(command, request, url.searchParams);
     if (command === "repair") return await repair(rest, request);
     if (command === "budget" && request.method === "POST") return await setBudget(request);
+    if (command === "storage") {
+      if (!config.storage) return json({ error: "workerd storage is not enabled on this node" }, 503);
+      if (rest.length === 1 && rest[0] === "status" && request.method === "GET") {
+        try { return json(await config.storage.status()); }
+        catch (error) { return json({ error: clip(error) }, 500); }
+      }
+      return json({ error: "Use GET /ops/storage/status" }, 405);
+    }
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
     if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";

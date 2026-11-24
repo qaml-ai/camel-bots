@@ -35,8 +35,8 @@ export type BotChangeKind =
   // Where it runs.
   | "channel_added" | "channel_removed"
   | "public_link_on" | "public_link_off" | "public_link_code" | "public_server_removed" | "public_text"
-  // Its code: saved (its hash, never the code), released, rolled back, a version's label.
-  | "code_saved" | "released" | "rolled_back" | "version_label"
+  // Its code: saved (its hash, never the code), released, rolled back, draft reset, a version's label.
+  | "code_saved" | "released" | "rolled_back" | "draft_reset" | "version_label"
   // Sharing (src/api/sharing.ts): on and off, named invites made and cancelled, editors joining, removed and leaving.
   | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left"
   // Banned and unbanned by the camelBots team (src/app/bans.ts): the team's reason stays in the detail, never shown to its owner.
@@ -281,6 +281,7 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
       again: on(detail.again), heal: on(detail.heal), templateUpdate: on(detail.templateUpdate),
     });
     case "rolled_back": return only({ version: typeof detail.version === "number" ? detail.version : undefined, copyOf: typeof detail.copyOf === "number" ? detail.copyOf : undefined });
+    case "draft_reset": return only({ target: typeof detail.target === "string" ? detail.target : undefined, version: typeof detail.version === "number" ? detail.version : undefined });
     // The team's: its version and that it was the team's, never its reason.
     case "migrations_restored":
     case "sources_repaired": return only({ version: typeof detail.version === "number" ? detail.version : undefined, byTeam: true });

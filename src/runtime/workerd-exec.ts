@@ -4,13 +4,15 @@ import { errorText, type WireMessage } from "./rpc.ts";
 
 export const DEFAULT_WORKERD_MAX_CONCURRENT = 128;
 export const DEFAULT_WORKERD_CONNECT_TIMEOUT_MS = 10_000;
-export const DEFAULT_WORKERD_HTTP_TIMEOUT_MS = 15_000;
+export const DEFAULT_WORKERD_HTTP_TIMEOUT_MS = 45_000;
 
 /** Per-execution routing hints sent as query parameters on `/v1/exec`. */
 export interface WorkerdScopeOptions {
   shard?: string;
   nativeSql?: boolean;
   readOnly?: boolean;
+  /** Optional delivery id recorded atomically into `_camel_deliveries` on nativeSql commit. */
+  delivery?: string;
 }
 
 export interface WorkerdExecOptions extends WorkerdScopeOptions {
@@ -59,6 +61,7 @@ export interface WorkerdShardInfo {
 export interface WorkerdSqlStatement {
   sql: string;
   params?: unknown[];
+  kind?: "exec" | "query";
 }
 
 export interface WorkerdSqlResponse {
@@ -67,12 +70,95 @@ export interface WorkerdSqlResponse {
     changes?: number;
     lastInsertRowid?: number | string | null;
   }>;
+  databaseSizeBytes?: number;
   [key: string]: unknown;
 }
 
 export interface WorkerdWipeResult {
   ok: boolean;
   wiped: boolean;
+}
+
+export interface WorkerdMigrateResult {
+  ok: boolean;
+  shardId: string;
+  applied: number;
+  total: number;
+  databaseSizeBytes: number;
+}
+
+export interface WorkerdShardSchema {
+  tables: Array<{ name: string; sql: string }>;
+  indexes: Array<{ name: string; tableName: string; sql: string }>;
+  triggers: Array<{ name: string; tableName: string; sql: string }>;
+  views: Array<{ name: string; sql: string }>;
+  sequences: Array<{ name: string; seq: number }>;
+}
+
+export interface WorkerdExportCursor {
+  tableIndex: number;
+  afterRowid?: number;
+  offset?: number;
+}
+
+export interface WorkerdExportChunk {
+  table: string;
+  columns: string[];
+  rows: unknown[][];
+}
+
+export interface WorkerdShardStats {
+  tables: Record<string, { rowCount: number; sha256: string }>;
+  totalRows: number;
+  schemaSha256: string;
+  databaseSizeBytes: number;
+}
+
+export interface WorkerdExportRequest {
+  cursor?: WorkerdExportCursor | null;
+  maxRowsPerPage?: number;
+  maxBytesPerPage?: number;
+  includeSchema?: boolean;
+  includeChecksums?: boolean;
+  statsOnly?: boolean;
+}
+
+export interface WorkerdExportResponse {
+  ok: boolean;
+  shardId: string;
+  schema?: WorkerdShardSchema;
+  chunks: WorkerdExportChunk[];
+  nextCursor: WorkerdExportCursor | null;
+  done: boolean;
+  stats?: WorkerdShardStats;
+}
+
+export type WorkerdImportRequest =
+  | {
+      mode: "reset";
+      schema: Pick<WorkerdShardSchema, "tables">;
+      maxStorageBytes?: number;
+    }
+  | {
+      mode: "append";
+      chunks: WorkerdExportChunk[];
+      replace?: boolean;
+      maxStorageBytes?: number;
+    }
+  | {
+      mode: "finalize";
+      schema?: Partial<Pick<WorkerdShardSchema, "indexes" | "triggers" | "views" | "sequences">>;
+      maxStorageBytes?: number;
+    };
+
+export interface WorkerdImportResponse {
+  ok: boolean;
+  shardId: string;
+  mode: "reset" | "append" | "finalize";
+  tablesCreated?: number;
+  rowsInserted?: number;
+  databaseSizeBytes?: number;
+  stats?: WorkerdShardStats;
 }
 
 export class WorkerdHttpError extends Error {
@@ -118,6 +204,7 @@ export function execWebSocketUrl(baseUrl: string, scope?: WorkerdScopeOptions): 
   if (scope?.shard) url.searchParams.set("shard", scope.shard);
   if (scope?.nativeSql) url.searchParams.set("nativeSql", "1");
   if (scope?.readOnly) url.searchParams.set("readOnly", "1");
+  if (scope?.delivery) url.searchParams.set("delivery", scope.delivery);
   return url.toString();
 }
 
@@ -195,6 +282,14 @@ export class WorkerdExec implements CodeExecutor {
     return {
       open: () => this.openWithScope(merged),
     };
+  }
+
+  /** Return a `WorkerdClient` targeting this executor's workerd service. */
+  async client(): Promise<WorkerdClient> {
+    return new WorkerdClient({
+      url: this.url,
+      ...(this.authToken ? { authToken: this.authToken } : {}),
+    });
   }
 
   open(): Guest {
@@ -496,19 +591,36 @@ export class WorkerdClient {
       body = JSON.stringify(options.body);
     }
     const timeout = options.timeoutMs ?? this.timeoutMs;
-    const timeoutSignal = AbortSignal.timeout(timeout);
-    const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-    const response = await this.fetchImpl(endpoint, {
-      method,
-      headers,
-      ...(body !== undefined ? { body } : {}),
-      signal,
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new WorkerdHttpError(response.status, text);
+    const maxAttempts = 3;
+    for (let attempt = 1; ; attempt++) {
+      const timeoutSignal = AbortSignal.timeout(timeout);
+      const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+      try {
+        const response = await this.fetchImpl(endpoint, {
+          method,
+          headers,
+          ...(body !== undefined ? { body } : {}),
+          signal,
+        });
+        if (!response.ok) {
+          const text = await response.text().catch(() => "");
+          if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, attempt * 350));
+            continue;
+          }
+          throw new WorkerdHttpError(response.status, text);
+        }
+        return await response.json() as T;
+      } catch (err) {
+        if (err instanceof WorkerdHttpError || options.signal?.aborted || attempt >= maxAttempts) {
+          throw err;
+        }
+        if ((err as { name?: string })?.name === "TimeoutError" || (err as { name?: string })?.name === "AbortError") {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, attempt * 350));
+      }
     }
-    return await response.json() as T;
   }
 
   health(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<WorkerdHealth> {
@@ -527,22 +639,71 @@ export class WorkerdClient {
     shardId: string,
     statements: readonly WorkerdSqlStatement[],
     readOnly?: boolean,
-    options?: { signal?: AbortSignal; timeoutMs?: number },
+    options?: { trusted?: boolean; dryRun?: boolean; maxStorageBytes?: number; signal?: AbortSignal; timeoutMs?: number },
   ): Promise<WorkerdSqlResponse> {
+    const { trusted, dryRun, maxStorageBytes, ...reqOpts } = options ?? {};
     return this.request<WorkerdSqlResponse>("POST", `/v1/shards/${encodeURIComponent(shardId)}/sql`, {
-      ...options,
+      ...reqOpts,
       auth: true,
-      body: { statements, ...(readOnly !== undefined ? { readOnly } : {}) },
+      body: {
+        statements,
+        ...(readOnly !== undefined ? { readOnly } : {}),
+        ...(trusted !== undefined ? { trusted } : {}),
+        ...(dryRun !== undefined ? { dryRun } : {}),
+        ...(maxStorageBytes !== undefined ? { maxStorageBytes } : {}),
+      },
     });
   }
 
   wipeShard(shardId: string, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<WorkerdWipeResult> {
     return this.request<WorkerdWipeResult>("DELETE", `/v1/shards/${encodeURIComponent(shardId)}`, { ...options, auth: true });
   }
+
+  shardMigrate(
+    shardId: string,
+    sqls: readonly string[],
+    options?: { maxStorageBytes?: number; signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<WorkerdMigrateResult> {
+    const { maxStorageBytes, ...reqOpts } = options ?? {};
+    return this.request<WorkerdMigrateResult>("POST", `/v1/shards/${encodeURIComponent(shardId)}/migrate`, {
+      ...reqOpts,
+      auth: true,
+      body: {
+        sqls: [...sqls],
+        ...(maxStorageBytes !== undefined ? { maxStorageBytes } : {}),
+      },
+    });
+  }
+
+  shardExport(
+    shardId: string,
+    request: WorkerdExportRequest = {},
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<WorkerdExportResponse> {
+    return this.request<WorkerdExportResponse>("POST", `/v1/shards/${encodeURIComponent(shardId)}/export`, {
+      ...options,
+      auth: true,
+      body: request,
+    });
+  }
+
+  shardImport(
+    shardId: string,
+    request: WorkerdImportRequest,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<WorkerdImportResponse> {
+    return this.request<WorkerdImportResponse>("POST", `/v1/shards/${encodeURIComponent(shardId)}/import`, {
+      timeoutMs: 120_000,
+      ...options,
+      auth: true,
+      body: request,
+    });
+  }
 }
 
 /**
- * Parse `workerd` settings from environment variables (`WORKERD_URL`, `WORKERD_AUTH_TOKEN`, `WORKERD_MAX_CONCURRENT`).
+ * Parse `workerd` settings from environment variables
+ * (`WORKERD_URL`, `WORKERD_AUTH_TOKEN`, `WORKERD_MAX_CONCURRENT`).
  */
 export function workerdSettings(env: NodeJS.ProcessEnv = process.env): WorkerdSettings {
   const url = env.WORKERD_URL?.trim() || undefined;

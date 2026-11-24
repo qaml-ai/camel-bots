@@ -75,3 +75,31 @@ html[data-compact] .act-center .dash-empty-icon { margin-bottom: 8px; }
 .act-picks .dash-item.is-opens:has(.act-pick-name:disabled) { cursor: default; }
 .act-picks .dash-msg-go { color: var(--muted-foreground); }
 .act-picks .act-pick-current { color: var(--dc-strong); }
+
+/* A bot's own picture where an empty card's icon would be: the picture alone, at the icon's size. */
+.dash-empty-icon.is-picture { background: none; }
+.dash-empty-icon.is-picture .dash-pic { --size: 40px; }
+.act-picks .act-pick-away { width: 16px; height: 16px; }
+
+/* camelBot's offer under a card's head, as an app is listed: its picture, then a line in bold, a line and the button,
+   under each other, so a longer language only wraps. */
+.act-make { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; padding: 16px; border-top: 1px solid var(--border); }
+.act-make-pic { width: 40px; height: 40px; }
+.act-make-title { color: var(--dc-strong); font-weight: 600; overflow-wrap: anywhere; }
+.act-make-note { margin-top: 2px; color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: pretty; }
+.act-make-btns { margin-top: 12px; }
+
+/* Where a button that leaves Discord goes, in small print under it. */
+.act-away { margin-top: 6px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.dash-empty > .act-away { margin-top: 8px; }
+.dash-card-words > .act-away { margin-top: 4px; }
+
+/* Picture-in-picture, seen after the full card: the card's title, the offer's line in bold and its button, at
+   Discord's small size, and nothing else. */
+html[data-compact] :is(.act-make-pic, .act-make-note, .act-away, .act-offer .dash-card-note) { display: none; }
+html[data-compact] .act-make { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 14px; }
+html[data-compact] .act-make-btns { margin-top: 8px; }
+html[data-compact] .act-card .dash-btn { min-height: 32px; height: 32px; padding-inline: 12px; }
+
+/* No word alone on a card line. */
+.act-card .dash-card-note { text-wrap: pretty; }

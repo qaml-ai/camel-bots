@@ -79,7 +79,7 @@ test("the setup link resumes at the missing step and an observed launch complete
   await expect(dialog.getByRole("heading", { name: "It works" })).toBeVisible({ timeout: 12_000 });
   await dialog.getByRole("button", { name: "Done" }).click();
   const card = page.getByTestId("in-discord");
-  await expect(card.getByRole("heading", { name: "juniper's dashboard opens in Discord" })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "juniper's dashboard opens inside Discord" })).toBeVisible();
   await card.getByRole("button", { name: "Setup details" }).click();
   await expect(dialog).toBeFocused();
   await dialog.getByRole("button", { name: "Replace", exact: true }).click();

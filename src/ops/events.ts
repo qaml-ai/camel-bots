@@ -140,8 +140,13 @@ const UNLIMITED = new Set<OpsEventKind>(["mcp_oauth", "ops_code_read", "limit_hi
 /** camelRun refused a run because the tenant has as many agents busy as it allows (429 BUSY_AGENT_LIMIT). */
 export const busyAgentLimit = (error: unknown) => (error as { code?: string }).code === "BUSY_AGENT_LIMIT";
 
+// Hide private editor invites and inbound webhook tokens in ops and support text.
+export const redactOpsTokens = (text: string) => redactTokens(text)
+  .replace(/(\/(?:join|api\/bot-invites)\/)[\w-]{43}(?![\w-])/g, "$1[invite removed]")
+  .replace(/(\/hooks\/[^/\s]+\/[^/\s]+\/)[\w-]{43}(?![\w-])/g, "$1[webhook token removed]");
+
 export function clip(error: unknown, chars = ERROR_CHARS): string {
-  const text = redactTokens(String(error instanceof Error ? error.message : error).replace(/\s+/g, " ").trim());
+  const text = redactOpsTokens(String(error instanceof Error ? error.message : error).replace(/\s+/g, " ").trim());
   return text.length > chars ? `${text.slice(0, chars)}…` : text;
 }
 
@@ -164,7 +169,7 @@ const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: strin
  * (src/ops/mcp.ts), which a scheduled agent reads too.
  */
 export function redactSecrets(text: string): string {
-  return SECRETS_IN_TEXT.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), redactTokens(text));
+  return SECRETS_IN_TEXT.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), redactOpsTokens(text));
 }
 
 /**

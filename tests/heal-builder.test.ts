@@ -2,7 +2,8 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { Bots } from "../src/api/bots.ts";
 import { Builder, resumeId } from "../src/api/builder.ts";
-import { BuilderHealer, builderHealPrompt, failHealPublish, recordHealPublish } from "../src/ops/heal-builder.ts";
+import { CamelRun } from "../src/app/camelrun.ts";
+import { BuilderHealer, builderHealPrompt, failHealPublish, healPublishAttempt, recordHealPublish } from "../src/ops/heal-builder.ts";
 import { Healer, pickCandidates, type HealPick, type HealerOptions } from "../src/ops/healer.ts";
 import { failureSignature, healSignature } from "../src/ops/heal-verdict.ts";
 import { healCandidates } from "../src/ops/heal.ts";
@@ -489,4 +490,140 @@ test("heal release conditionally updates only the expected live base", async () 
     await new Schedules(db).sync("b-heal", {}, sql);
   }), /heal base is no longer live/);
   assert.equal((await versions.released("b-heal"))?.version, 2);
+});
+
+test("v2 builder: healWhenIdle checks v2 busy state & pending inputs, prompts via v2, approves publish_bot without double-counting cost, and resolves native run id", async () => {
+  await db.query("update builder_agents set runtime = 'v2', v2_agent = 'v2-owner' where owner = 'owner'");
+  let activeRunId: string | null = null;
+  let lastRun: any = null;
+  let pendingInputs: any[] = [];
+  const startedRuns: Array<{ idempotencyKey: string; prompt: string }> = [];
+  const answeredInputs: Array<{ id: string; approved: boolean; actor: string }> = [];
+  const runsByKey = new Map<string, any>();
+  const runsById = new Map<string, any>();
+
+  const v2Fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    if (method === "GET" && url.pathname === "/v2/agents/v2-owner") {
+      return Response.json({ id: "v2-owner", repoId: "repo-1", branch: "main", activeRunId, lastRun });
+    }
+    if (method === "GET" && url.pathname === "/v2/agents/v2-owner/inputs") {
+      return Response.json({ runs: pendingInputs.length ? [{ id: lastRun?.id ?? "run-v2-1", agentId: "v2-owner", idempotencyKey: lastRun?.idempotencyKey ?? "other-req", startedAt: Date.now(), status: "input_required", text: "", output: null, batchedInto: null, inputs: pendingInputs, usage: { costUsd: 0.1 }, error: null }] : [] });
+    }
+    if (method === "POST" && url.pathname === "/v2/agents/v2-owner/runs") {
+      const body = JSON.parse(String(init?.body));
+      startedRuns.push({ idempotencyKey: body.idempotencyKey, prompt: body.prompt });
+      const run = {
+        id: "run-v2-1", agentId: "v2-owner", idempotencyKey: body.idempotencyKey,
+        startedAt: Date.now(), status: "running", text: "", output: null, batchedInto: null,
+        inputs: [], usage: { costUsd: 0 }, error: null,
+      };
+      lastRun = run;
+      activeRunId = run.id;
+      runsByKey.set(body.idempotencyKey, run);
+      runsById.set(run.id, run);
+      return Response.json(run);
+    }
+    if (method === "GET" && url.pathname.startsWith("/v2/agents/v2-owner/runs/")) {
+      const key = decodeURIComponent(url.pathname.slice("/v2/agents/v2-owner/runs/".length));
+      const run = url.searchParams.get("by") === "idempotency-key" ? runsByKey.get(key) : runsById.get(key);
+      if (!run) return Response.json({ error: { code: "run_not_found", message: "not found" } }, { status: 404 });
+      return Response.json(run);
+    }
+    if (method === "POST" && url.pathname.startsWith("/v2/agents/v2-owner/inputs/")) {
+      const inputId = decodeURIComponent(url.pathname.slice("/v2/agents/v2-owner/inputs/".length));
+      const body = JSON.parse(String(init?.body));
+      answeredInputs.push({ id: inputId, approved: body.approved, actor: body.actor });
+      const answered = pendingInputs.find(i => i.id === inputId);
+      pendingInputs = pendingInputs.filter(i => i.id !== inputId);
+      const updated = { ...answered, status: body.approved ? "answered" : "denied" };
+      lastRun = { ...lastRun, status: "running", inputs: [updated] };
+      runsByKey.set(lastRun.idempotencyKey, lastRun);
+      runsById.set(lastRun.id, lastRun);
+      return Response.json(lastRun);
+    }
+    throw new Error(`Unexpected v2 fetch: ${method} ${url.toString()}`);
+  }) as typeof fetch;
+
+  const f = setup();
+  Object.assign((f.builder as any).config, {
+    v2Tenant: { tenantId: "tenant-v2", apiKey: "v2-secret" },
+    camelRun: { url: "https://camelrun.invalid", apiKey: "v1-unused", fetch: v2Fetch },
+  });
+  f.builder.pendingInputs = Builder.prototype.pendingInputs;
+  f.builder.answerInput = Builder.prototype.answerInput;
+  const runtime = new CamelRun({
+    url: "https://camelrun.invalid",
+    apiKey: "v1-unused",
+    fetch: v2Fetch,
+    builderV2: agent => f.builder.v2ForAgent(agent),
+  });
+  const live = new BuilderHealer(db, f.builder, runtime);
+
+  // 1. Skips when v2 builder has an active run
+  activeRunId = "run-busy";
+  assert.equal(await live.start(pick), null);
+  assert.equal(startedRuns.length, 0);
+  activeRunId = null;
+
+  // 2. Skips when v2 builder has a pending input
+  pendingInputs = [{ id: "in-old", toolCallId: "tc-0", kind: "question", prompt: { question: "hi?" }, status: "pending", expiresAt: Date.now() + 60_000 }];
+  assert.equal(await live.start(pick), null);
+  assert.equal(startedRuns.length, 0);
+  pendingInputs = [];
+
+  // 3. Starts heal turn on idle v2 builder
+  const id = await live.start(pick);
+  assert.ok(id);
+  assert.equal(startedRuns.length, 1);
+  const requestId = startedRuns[0]!.idempotencyKey;
+
+  // 4. Unrelated approval on v2 (without detail.source) is declined; target publish_bot is accepted, keeping same request_id
+  pendingInputs = [
+    { id: "in-rollback", toolCallId: "tc-1", kind: "approval", prompt: { tool: "camel_bots__rollback_bot", args: { bot: "b-heal" } }, status: "pending", expiresAt: Date.now() + 60_000 },
+    { id: "in-publish", toolCallId: "tc-2", kind: "approval", prompt: { tool: "camel_bots__publish_bot", args: { bot: "b-heal" } }, status: "pending", expiresAt: Date.now() + 60_000 },
+  ];
+  lastRun = { ...lastRun, status: "input_required", inputs: pendingInputs, usage: { costUsd: 0.1 } };
+  runsByKey.set(requestId, lastRun);
+  runsById.set(lastRun.id, lastRun);
+
+  await live.reconcile();
+  assert.deepEqual(answeredInputs, [
+    { id: "in-rollback", approved: false, actor: "owner" },
+    { id: "in-publish", approved: true, actor: "owner" },
+  ]);
+  const afterApproval = (await db.query("select state, request_id, cost_usd, request_cost_usd from heal_attempts where id = $1", [id])).rows[0];
+  assert.equal(afterApproval.state, "prompted");
+  assert.equal(afterApproval.request_id, requestId, "v2 keeps the same idempotencyKey after answering input");
+  assert.equal(Number(afterApproval.cost_usd), 0.1);
+  assert.equal(Number(afterApproval.request_cost_usd), 0.1);
+
+  // 5. Resolving native v2 run.id -> idempotencyKey matches healPublishAttempt & recordHealPublish
+  const resolvedKey = await (f.builder as any).healRequestId(
+    { tenant: "tenant-v2", agent: "v2-owner", subject: "owner", user: "owner", requestId: "run-v2-1", context: { builder: "user" } },
+    { owner: "owner", agent: "builder-owner", v2: true },
+    "b-heal",
+  );
+  assert.equal(resolvedKey, requestId);
+  const matched = await healPublishAttempt(db, "builder-owner", resolvedKey, "b-heal");
+  assert.equal(matched?.id, id);
+  await db.query("insert into bot_versions (bot, version, script, manifest, parent_version) values ('b-heal', 2, '', '{}', 1)");
+  await recordHealPublish(db, "builder-owner", resolvedKey, "b-heal", 2);
+
+  // 6. Resumed v2 run completes with cumulative cost 0.30 -> cost_usd is 0.30 (not 0.40!) and traffic verifies fixed
+  lastRun = { ...lastRun, status: "completed", text: 'Fixed; say "undo" to roll back.', usage: { costUsd: 0.3 } };
+  runsByKey.set(requestId, lastRun);
+  runsById.set(lastRun.id, lastRun);
+  await live.reconcile();
+  const published = (await db.query("select state, fixed_version, cost_usd, finished_at from heal_attempts where id = $1", [id])).rows[0];
+  assert.equal(published.state, "published");
+  assert.equal(published.fixed_version, 2);
+  assert.equal(Number(published.cost_usd), 0.3);
+  assert.ok(published.finished_at);
+
+  await db.query("update heal_attempts set finished_at = now() - interval '2 hours' where id = $1", [id]);
+  await db.query("insert into bot_events (bot, version, kind, name, ok, wall_ms, node) values ('b-heal', 2, 'command', 'hello', true, 1, 'test')");
+  await live.reconcile();
+  assert.equal((await db.query("select state from heal_attempts where id = $1", [id])).rows[0].state, "fixed");
 });

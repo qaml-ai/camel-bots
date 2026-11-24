@@ -700,18 +700,21 @@ export function load(): MockState {
     state.announcement = { id: CREATOR_ANNOUNCEMENT, actions: [] }; save(state);
   }
   // Activity setup fixtures. "secret" is a secret saved earlier for one-screen installs; "other", Activities on with a
-  // redirect that isn't ours (https://127.0.0.1, as Discord's docs suggest) and no secret yet.
+  // redirect that isn't ours (https://127.0.0.1, as Discord's docs suggest) and no secret yet; "done-other", every step
+  // done with that other redirect still the only one.
   if (params.get("mock") === "activity") {
     const progress = params.get("mockActivity") ?? "todo";
     const botApp = state.bots.find(entry => entry.bot.id === "bot_juniper")!.bot.app!;
-    const complete = progress === "some" || progress === "done";
+    const doneOther = progress === "done-other";
+    const complete = progress === "some" || progress === "done" || doneOther;
     const clientSecret = complete || progress === "secret";
     state.apps.find(entry => entry.app.id === botApp.id)!.app.clientSecret = clientSecret;
     botApp.oneScreenInstall = clientSecret;
-    const redirected = complete || progress === "redirect";
+    const redirected = (complete && !doneOther) || progress === "redirect";
+    const other = progress === "other" || doneOther;
     botApp.activity = {
-      on: redirected || progress === "on" || progress === "other",
-      redirect: redirected ? "ours" : progress === "other" ? "other" : "none", clientSecret, seen: progress === "done",
+      on: redirected || progress === "on" || other,
+      redirect: redirected ? "ours" : other ? "other" : "none", clientSecret, seen: progress === "done" || doneOther,
     };
     save(state);
   }

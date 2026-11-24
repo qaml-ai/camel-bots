@@ -186,7 +186,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const db = pool();
   const publicUrl = "https://bots.example";
   node = await createNode({
-    node: "api-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "api-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -371,7 +371,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
-  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
+  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always", invite_editor: "always", remove_bot_secret: "always", turn_off_public_link: "always" } } }]);
   assert.equal(definition.applyOnUpdate, true);
   assert.equal(definition.fileTools, true);
   assert.match(definition.systemPrompt, /^# You are camel-builder/);
@@ -533,11 +533,10 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await preview()).actions[0].message.content, "count 3");
   assert.equal(await live(), "count 2");
   // A reset starts the preview database afresh, and leaves the live one alone; the old generation's storage is deleted.
-  const stores = async () => (await db.query("select bot from bot_owners where bot like $1 order by bot", [`${bot.id}%`])).rows.map(row => row.bot);
+  const stores = async () => (await db.query("select shard_id as bot from bot_shard_storage where shard_id like $1 order by shard_id", [`${bot.id}%`])).rows.map(row => row.bot);
   assert.deepEqual(await stores(), [bot.id, `${bot.id}--preview-1`]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
   assert.deepEqual(await stores(), [bot.id]);
-  assert.equal((await db.query("select count(*)::int as n from bot_log where bot = $1", [`${bot.id}--preview-1`])).rows[0].n, 0);
   assert.equal((await preview()).actions[0].message.content, "count 1");
   assert.equal(await live(), "count 3");
   // A bot that makes threads and reads history: publishing shows what it asks of Discord; a preview makes nothing in
@@ -1353,7 +1352,6 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([...camelRun.agents.values()].map(entry => [entry.id, entry.mounts.map(mount => mount.path)]), [[agent.id, ["/workspace"]]]);
   assert.equal(camelRun.volumes.size, 0);
   assert.deepEqual(await stores(), []);
-  assert.equal((await db.query("select count(*)::int as n from bot_log where bot like $1", [`${bot.id}%`])).rows[0].n, 0);
   assert.equal((await call(ana, "POST", "/auth/logout")).status, 204);
   assert.equal((await call(ana, "GET", "/api/me")).status, 401);
 });
@@ -1396,7 +1394,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
   if (options.databasePoolSize !== undefined) database.options.max = options.databasePoolSize;
   const publicUrl = "https://bots.example";
   node = await createNode({
-    node: "apps-node", database, dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "apps-node", database, objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },

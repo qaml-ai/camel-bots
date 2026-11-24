@@ -21,6 +21,15 @@ export {
   type WorkerdSqlStatement,
   type WorkerdSqlResponse,
   type WorkerdWipeResult,
+  type WorkerdMigrateResult,
+  type WorkerdShardSchema,
+  type WorkerdExportCursor,
+  type WorkerdExportChunk,
+  type WorkerdShardStats,
+  type WorkerdExportRequest,
+  type WorkerdExportResponse,
+  type WorkerdImportRequest,
+  type WorkerdImportResponse,
 } from "./workerd-exec.ts";
 export {
   LocalWorkerdExec,

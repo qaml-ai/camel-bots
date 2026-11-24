@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
   bundleBot,
+  DEFAULT_WORKERD_HTTP_TIMEOUT_MS,
   loadScript,
   runEvent,
   workerdBinary,
@@ -20,6 +21,7 @@ import {
   WorkerdExec,
   WorkerdHttpError,
 } from "../src/runtime/index.ts";
+import { WorkerdBotDatabase } from "../src/storage/workerd-store.ts";
 import type { BotEvent, BotHost, BotVersion, SqlRow, SqlValue } from "../src/types.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -120,7 +122,6 @@ const mainWorker :Workerd.Worker = (
   modules = [
     (name = "worker.js", esModule = embed "worker.js"),
     (name = "quickjs.wasm", wasm = embed "quickjs.wasm"),
-    (name = "resvg.wasm", wasm = embed "resvg.wasm"),
   ],
   compatibilityDate = "2026-04-01",
   durableObjectNamespaces = [
@@ -470,5 +471,370 @@ const mainWorker :Workerd.Worker = (
     const src = readFileSync(templatePath, "utf8");
     const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
     assert.ok(bundled.handlers.length > 0);
+  });
+
+  await t.test("BotShardDO transparently executes queries with >100 SQL bind variables (screener 900-param INSERT & missingColumnsSql)", async () => {
+    const shardId = "preview:e2e-param-overflow:1";
+    await client.wipeShard(shardId);
+
+    // 1. Direct shardSql: 60 rows x 15 cols = 900 bind params (repro of screener saveTapeMany)
+    const cols = Array.from({ length: 15 }, (_, i) => `c${i}`).join(", ");
+    const rowPlaceholders = "(" + Array.from({ length: 15 }, () => "?").join(", ") + ")";
+    const insertValues = Array.from({ length: 60 }, () => rowPlaceholders).join(", ");
+    const insertParams: unknown[] = [];
+    for (let r = 0; r < 60; r++) {
+      insertParams.push(
+        `TICK'${r}?`,
+        r % 2 === 0 ? -r * 1.25 : r * 2.5,
+        r === 0 ? null : r,
+        r === 1 ? { $bigint: "-9223372036854775808" } : r === 2 ? { $bigint: "9223372036854775807" } : r * 10,
+        r === 3 ? { $bytes: Buffer.from([0, 1, 2, 255]).toString("base64") } : "ok",
+        r === 4 ? "x".repeat(5000) : "small",
+        r === 5 ? "has\0nul" : "plain",
+        -0,
+        r + 8, r + 9, r + 10, r + 11, r + 12, r + 13, r + 14,
+      );
+    }
+
+    const res = await client.shardSql(shardId, [
+      { sql: `CREATE TABLE tape (${Array.from({ length: 15 }, (_, i) => `c${i}`).join(", ")})` },
+      { sql: `INSERT INTO tape (${cols}) VALUES ${insertValues}`, params: insertParams, kind: "exec" },
+      { sql: "SELECT COUNT(*) AS n FROM tape", kind: "query" },
+      { sql: "SELECT c0, c1, c2, c3, c4, length(c5) AS l5, c6 FROM tape WHERE c0 IN (?,?,?,?,?,?)", params: ["TICK'0?", "TICK'1?", "TICK'2?", "TICK'3?", "TICK'4?", "TICK'5?"], kind: "query" },
+    ]);
+    assert.equal((res.results![2] as { rows: Array<{ n: number }> }).rows[0]!.n, 60);
+    const sampleRows = (res.results![3] as { rows: Array<Record<string, unknown>> }).rows;
+    assert.equal(sampleRows.length, 6);
+    assert.equal(sampleRows[0]!.c0, "TICK'0?");
+    assert.equal(sampleRows[0]!.c2, null);
+    assert.equal(sampleRows[1]!.c1, 2.5);
+    assert.deepEqual(sampleRows[3]!.c4, { $bytes: Buffer.from([0, 1, 2, 255]).toString("base64") });
+    assert.equal(sampleRows[4]!.l5, 5000);
+    assert.equal(sampleRows[5]!.c6, "has\0nul");
+
+    // 2. Repro of missingColumnsSql with 120 (table, col) pairs = 240 bind params
+    const pairs: Array<[string, string]> = Array.from({ length: 120 }, (_, i) => [
+      "tape",
+      i < 15 ? `c${i}` : `missing_col_${i}`,
+    ]);
+    const valuesSql = pairs.map(() => "(?, ?)").join(", ");
+    const missingSql =
+      `with d(t, c) as (values ${valuesSql}) ` +
+      "select d.t, d.c from d join sqlite_schema m on m.type = 'table' and lower(m.name) = d.t " +
+      "where not exists (select 1 from pragma_table_xinfo(m.name) p where lower(p.name) = d.c)";
+    const schemaRes = await client.shardSql(
+      shardId,
+      [{ sql: missingSql, params: pairs.flat(), kind: "query" }],
+      true,
+    );
+    const missingRows = (schemaRes.results![0] as { rows: Array<{ t: string; c: string }> }).rows;
+    assert.equal(missingRows.length, 105);
+    const missingSet = new Set(missingRows.map((r) => r.c));
+    assert.equal(missingSet.has("missing_col_15"), true);
+    assert.equal(missingSet.has("missing_col_119"), true);
+    assert.equal(missingSet.has("c0"), false);
+
+    // 3. Negative literal adjacent to unary minus (`SELECT -?`) + comments + NativeSqlSession inside runEvent
+    const negRows = Array.from({ length: 105 }, () => "(?)").join(", ");
+    const negParams = [-5, ...Array.from({ length: 105 }, () => 1)];
+    const negRes = await client.shardSql(
+      shardId,
+      [{ sql: `WITH nums(v) AS (VALUES ${negRows}) SELECT -? + SUM(v) AS total /* ? in comment */ FROM nums`, params: [...negParams.slice(1), negParams[0]], kind: "query" }],
+      true,
+    );
+    assert.equal((negRes.results![0] as { rows: Array<{ total: number }> }).rows[0]!.total, 110);
+
+    const src = `
+      export const manifest = { commands: [{ name: "bulk", description: "Bulk SQL" }] };
+      export default {
+        async command(_event: any, ctx: any) {
+          await ctx.sql.exec("CREATE TABLE IF NOT EXISTS items (k TEXT PRIMARY KEY, v INTEGER)");
+          const ph = Array.from({ length: 120 }, () => "(?, ?)").join(", ");
+          const params: Array<string | number> = [];
+          for (let i = 0; i < 120; i++) params.push("k" + i, -i);
+          await ctx.sql.exec("INSERT OR REPLACE INTO items (k, v) VALUES " + ph, ...params);
+          const rows = await ctx.sql.query("SELECT COUNT(*) AS n, MIN(v) AS mn FROM items");
+          await ctx.reply({ content: JSON.stringify(rows[0]) });
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const { host, replies } = makeFakeHost();
+    const version: BotVersion = {
+      bot: "e2e-param-overflow",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+    const ev: BotEvent = {
+      kind: "command",
+      bot: "e2e-param-overflow",
+      guild: "g1",
+      channel: "c1",
+      user: { id: "u1", name: "ada" },
+      at: Date.now(),
+      name: "bulk",
+      options: {},
+      interaction: { id: "i-bulk", token: "secret" },
+    };
+    const out = await runEvent({
+      version,
+      event: ev,
+      host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true }),
+    });
+    assert.equal(out.ok, true, `bulk nativeSql failed: ${out.error}`);
+    assert.equal(out.sqlWrote, true, "nativeSql INSERT must report sqlWrote: true");
+    assert.deepEqual(JSON.parse((replies[0] as { content: string }).content), { n: 120, mn: -119 });
+
+    await client.wipeShard(shardId);
+  });
+
+  await t.test("nativeSql reports sqlWrote accurately for writes, reads, 0-row updates, and rolled-back transactions", async () => {
+    const shardId = `e2e-sql-wrote-${Date.now()}`;
+    const src = `
+      export const manifest = {
+        commands: [
+          { name: "write", description: "Write a row" },
+          { name: "read", description: "Read only" },
+          { name: "noop_update", description: "0-row update" },
+          { name: "rollback", description: "Rolled-back write" },
+        ],
+      };
+      export default {
+        async command(event: any, ctx: any) {
+          if (event.name === "write") {
+            await ctx.sql.exec("CREATE TABLE IF NOT EXISTS xp (u TEXT PRIMARY KEY, n INTEGER)");
+            await ctx.sql.exec("INSERT OR REPLACE INTO xp (u, n) VALUES (?, ?)", "u1", 10);
+          } else if (event.name === "read") {
+            await ctx.sql.query("SELECT * FROM xp");
+          } else if (event.name === "noop_update") {
+            await ctx.sql.exec("UPDATE xp SET n = 99 WHERE u = ?", "does-not-exist");
+          } else if (event.name === "rollback") {
+            try {
+              await ctx.sql.transaction(async () => {
+                await ctx.sql.exec("INSERT OR REPLACE INTO xp (u, n) VALUES (?, ?)", "u2", 20);
+                throw new Error("abort tx");
+              });
+            } catch {}
+          }
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const version: BotVersion = {
+      bot: "e2e-sql-wrote",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+    const call = async (name: string) => {
+      const { host } = makeFakeHost();
+      return runEvent({
+        version,
+        event: {
+          kind: "command",
+          bot: "e2e-sql-wrote",
+          guild: "g1",
+          channel: "c1",
+          user: { id: "u1", name: "ada" },
+          at: Date.now(),
+          name,
+          options: {},
+          interaction: { id: `i-${name}`, token: "secret" },
+        },
+        host,
+        pool: pool.scoped({ shard: shardId, nativeSql: true }),
+      });
+    };
+
+    const writeOut = await call("write");
+    assert.equal(writeOut.ok, true, writeOut.error);
+    assert.equal(writeOut.sqlWrote, true);
+
+    const readOut = await call("read");
+    assert.equal(readOut.ok, true, readOut.error);
+    assert.equal(readOut.sqlWrote, undefined);
+
+    const noopOut = await call("noop_update");
+    assert.equal(noopOut.ok, true, noopOut.error);
+    assert.equal(noopOut.sqlWrote, undefined);
+
+    const rbOut = await call("rollback");
+    assert.equal(rbOut.ok, true, rbOut.error);
+    assert.equal(rbOut.sqlWrote, undefined);
+
+    await client.wipeShard(shardId);
+  });
+
+  await t.test("readOnly shardSql bypasses write-turn queue and nativeSql atomically records delivery without extra HTTP commit", async () => {
+    assert.equal(DEFAULT_WORKERD_HTTP_TIMEOUT_MS, 45_000);
+    const shardId = `e2e-turn-delivery-${Date.now()}`;
+    await client.wipeShard(shardId);
+
+    // Seed committed row + an expired delivery (>30 days old)
+    await client.shardSql(shardId, [
+      { sql: "CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL)" },
+      { sql: "INSERT INTO items (id, body) VALUES (1, 'committed')" },
+      { sql: "CREATE TABLE _camel_deliveries (id TEXT PRIMARY KEY NOT NULL, at INTEGER NOT NULL)" },
+      { sql: "INSERT INTO _camel_deliveries (id, at) VALUES ('expired-del', ?)", params: [Date.now() - 31 * 24 * 3600_000], kind: "exec" },
+    ], false, { trusted: true });
+
+    const src = `
+      export const manifest = {
+        commands: [
+          { name: "slow", description: "Stage write then await host fetch" },
+          { name: "fail", description: "Stage write then throw" },
+          { name: "noop", description: "No SQL writes" },
+        ],
+      };
+      export default {
+        async command(event: any, ctx: any) {
+          if (event.name === "slow") {
+            await ctx.sql.exec("INSERT INTO items (id, body) VALUES (2, 'uncommitted-yet')");
+            await ctx.fetch("https://slow.invalid/wait");
+          } else if (event.name === "fail") {
+            await ctx.sql.exec("INSERT INTO items (id, body) VALUES (3, 'should-rollback')");
+            throw new Error("boom");
+          }
+          await ctx.reply("ok:" + event.name);
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const version: BotVersion = {
+      bot: "e2e-turn-delivery",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+
+    let releaseFetch!: () => void;
+    let fetchEntered!: () => void;
+    const fetchEnteredPromise = new Promise<void>((resolve) => { fetchEntered = resolve; });
+    const fetchGate = new Promise<void>((resolve) => { releaseFetch = resolve; });
+
+    const { host } = makeFakeHost();
+    host.fetch = async () => {
+      fetchEntered();
+      await fetchGate;
+      return { status: 200, headers: {}, body: "{}" };
+    };
+
+    // Start slow write event holding BotShardDO turnTail with atomic delivery param
+    const slowPromise = runEvent({
+      version,
+      event: {
+        kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
+        user: { id: "u1", name: "ada" }, at: Date.now(), name: "slow", options: {},
+        interaction: { id: "i-slow", token: "secret" },
+      },
+      host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true, delivery: "del-slow-1" }),
+    });
+
+    await fetchEnteredPromise;
+
+    // While slow event holds turnTail, a readOnly shardSql (like delivered()) must return immediately
+    // and observe ONLY committed state (id=1), never the uncommitted staged insert (id=2).
+    const readStarted = performance.now();
+    const roRes = await client.shardSql(
+      shardId,
+      [
+        { sql: "SELECT id, body FROM items ORDER BY id", kind: "query" },
+        { sql: "SELECT 1 AS ok FROM _camel_deliveries WHERE id = ?", params: ["del-slow-1"], kind: "query" },
+      ],
+      true,
+    );
+    const readElapsedMs = performance.now() - readStarted;
+    assert.ok(readElapsedMs < 500, `readOnly shardSql blocked behind write turn (${readElapsedMs.toFixed(0)}ms)`);
+    assert.deepEqual(roRes.results?.[0]?.rows, [{ id: 1, body: "committed" }]);
+    assert.deepEqual(roRes.results?.[1]?.rows, []);
+
+    // Release slow event -> commits item 2 + del-slow-1 atomically and prunes expired-del
+    releaseFetch();
+    const slowOut = await slowPromise;
+    assert.equal(slowOut.ok, true, slowOut.error);
+    assert.equal(slowOut.sqlWrote, true);
+    assert.equal(slowOut.deliveryRecorded, true);
+
+    const afterSlow = await client.shardSql(
+      shardId,
+      [
+        { sql: "SELECT id, body FROM items ORDER BY id", kind: "query" },
+        { sql: "SELECT id FROM _camel_deliveries ORDER BY id", kind: "query" },
+      ],
+      true,
+    );
+    assert.deepEqual(afterSlow.results?.[0]?.rows, [{ id: 1, body: "committed" }, { id: 2, body: "uncommitted-yet" }]);
+    assert.deepEqual(afterSlow.results?.[1]?.rows, [{ id: "del-slow-1" }], "atomic delivery recorded and expired pruned");
+
+    // A handler with zero SQL writes still atomically records its delivery and reports sqlWrote=undefined
+    const noopOut = await runEvent({
+      version,
+      event: {
+        kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
+        user: { id: "u1", name: "ada" }, at: Date.now(), name: "noop", options: {},
+        interaction: { id: "i-noop", token: "secret" },
+      },
+      host: makeFakeHost().host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true, delivery: "del-noop-1" }),
+    });
+    assert.equal(noopOut.ok, true, noopOut.error);
+    assert.equal(noopOut.sqlWrote, undefined);
+    assert.equal(noopOut.deliveryRecorded, true);
+
+    // Skipping delivery in commitEvent when deliveryRecorded is true makes 0 HTTP shardSql calls
+    let httpSqlCalls = 0;
+    const countingClient = new Proxy(client, {
+      get(target, prop, receiver) {
+        if (prop === "shardSql") {
+          return (...args: Parameters<WorkerdClient["shardSql"]>) => {
+            httpSqlCalls++;
+            return target.shardSql(...args);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const dbHandle = new WorkerdBotDatabase(shardId, countingClient);
+    await dbHandle.beginEvent("interactive");
+    assert.equal(await dbHandle.delivered("del-noop-1"), true);
+    httpSqlCalls = 0;
+    await dbHandle.commitEvent();
+    assert.equal(httpSqlCalls, 0, "commitEvent without fallback delivery makes 0 HTTP shardSql calls");
+    await dbHandle.close();
+
+    // Failed handler rolls back writes and does NOT record delivery natively
+    const failOut = await runEvent({
+      version,
+      event: {
+        kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
+        user: { id: "u1", name: "ada" }, at: Date.now(), name: "fail", options: {},
+        interaction: { id: "i-fail", token: "secret" },
+      },
+      host: makeFakeHost().host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true, delivery: "del-fail-1" }),
+    });
+    assert.equal(failOut.ok, false);
+    assert.equal(failOut.deliveryRecorded, undefined);
+    const afterFail = await client.shardSql(
+      shardId,
+      [
+        { sql: "SELECT id FROM items WHERE id = 3", kind: "query" },
+        { sql: "SELECT id FROM _camel_deliveries WHERE id = 'del-fail-1'", kind: "query" },
+      ],
+      true,
+    );
+    assert.deepEqual(afterFail.results?.[0]?.rows, []);
+    assert.deepEqual(afterFail.results?.[1]?.rows, []);
+
+    await client.wipeShard(shardId);
   });
 });

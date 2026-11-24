@@ -1,4 +1,4 @@
-import type { ActivityBot, ActivitySessionResponse } from "@shared/activity";
+import type { ActivityBot, ActivityNoBots, ActivitySessionResponse } from "@shared/activity";
 import { configureApi } from "@/api/runtime";
 import { activityApi, type ActivityApi, type ActivityPages } from "./api";
 import { connectDiscord, type DiscordLink } from "./discord";
@@ -12,6 +12,8 @@ export type ActivityState =
     user: ActivitySessionResponse["user"];
     guild: ActivitySessionResponse["guild"];
     empty: ActivitySessionResponse["empty"];
+    /** With `empty: "no_bots"`: whether they manage the server, and their own bots here with no page. Null from an older node. */
+    noBots: ActivityNoBots | null;
     /** Null with no `empty`: the person picks one. */
     bot: ActivityBot | null;
     /** The page to open first: a button's, or the picked bot's own. */
@@ -69,7 +71,7 @@ export class ActivitySession {
       const answer = await this.newSession(discord, run);
       await discord.authenticate(answer.accessToken);
       if (run !== this.run) return;
-      this.set({ step: "ready", user: answer.user, guild: answer.guild, empty: answer.empty, bot: answer.bot, page: answer.page });
+      this.set({ step: "ready", user: answer.user, guild: answer.guild, empty: answer.empty, noBots: answer.noBots ?? null, bot: answer.bot, page: answer.page });
     } catch (error) {
       if (run !== this.run) return;
       console.warn("The Activity couldn't start", error);

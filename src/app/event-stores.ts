@@ -1,24 +1,23 @@
 import type { BotHost, BotManifest, BotVersion } from "../types.ts";
-import type { BotStore } from "../storage/store.ts";
-import type { BotDatabase } from "../storage/bot-database.ts";
+import type { BotDatabaseLike, BotStoreLike } from "../storage/workerd-store.ts";
 
 export class MigrationError extends Error { version?: BotVersion; }
 
 /** Each database commits independently. The dispatcher holds the bot's turn until both finish. */
 export class EventStores {
-  private shared?: Promise<BotDatabase>;
-  private readonly store: BotStore;
+  private shared?: Promise<BotDatabaseLike>;
+  private readonly store: BotStoreLike;
   private readonly base: string;
   private readonly manifest: BotManifest;
   private readonly guild: string | null;
   private readonly readOnly: boolean;
-  constructor(store: BotStore, base: string, manifest: BotManifest, guild: string | null, readOnly: boolean) {
+  constructor(store: BotStoreLike, base: string, manifest: BotManifest, guild: string | null, readOnly: boolean) {
     this.store = store; this.base = base; this.manifest = manifest; this.guild = guild; this.readOnly = readOnly;
   }
 
   get id() { return this.manifest.storage === "server" && this.guild ? `${this.base}--g${this.guild}` : this.base; }
 
-  private async migrate(database: BotDatabase, shared: boolean) {
+  private async migrate(database: BotDatabaseLike, shared: boolean) {
     const migrations = shared && this.manifest.storage === "server" ? this.manifest.sharedMigrations : this.manifest.migrations;
     if (migrations === undefined && this.manifest.storage !== "server") return;
     try { await database.migrate(migrations ?? []); }
@@ -27,7 +26,7 @@ export class EventStores {
 
   open() { return this.store.open(this.id); }
 
-  async prepare(database: BotDatabase) {
+  async prepare(database: BotDatabaseLike) {
     await this.migrate(database, this.id === this.base);
     // A pending shared schema must fail before any handler side effect, even if this event never reads it.
     if (this.id !== this.base) {
@@ -35,7 +34,7 @@ export class EventStores {
     }
   }
 
-  sharedSql(database: BotDatabase): BotHost["sql"] {
+  sharedSql(database: BotDatabaseLike): BotHost["sql"] {
     if (this.id === this.base) return database.sql;
     const get = () => this.shared ??= (async () => {
       const shared = await this.store.open(this.base);

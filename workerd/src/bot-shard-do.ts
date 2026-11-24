@@ -5,32 +5,164 @@
 // - Native SQLite mode (`?nativeSql=1`): intercepts `sql_exec`, `sql_query`, `sql_begin`,
 //   `sql_commit`, `sql_rollback` directly against `this.ctx.storage.sql`, forwarding all other
 //   tools (`discord_*`, `ai`, `fetch`, `files_*`, etc.) over the WebSocket to the trusted host
-// - Maps imperative `sql_begin`/`sql_commit`/`sql_rollback` (including nested transactions /
-//   savepoints!) onto `workerd`'s native `this.ctx.storage.transaction(async () => ...)` via a
-//   lexically-contained command loop
-// - Enforces 100 MiB storage cap via `this.ctx.storage.sql.databaseSize`
-// - Enforces `readOnly` SQL statement guard (`?readOnly=1`)
-// - Handles `$bytes` (base64 <-> ArrayBuffer/Uint8Array) and `$bigint` parameter/row encoding
-// - HTTP management endpoints: GET /v1/shards/:id, POST /v1/shards/:id/sql, DELETE /v1/shards/:id
-// - Native DO `alarm()` hook for scheduled runs
+// - Event-scoped atomic staging + `storage.transactionSync()` dry-run validation & single atomic
+//   commit (avoids `workerd`'s `storage.transaction()` output-gate deadlock on WebSocket tool RPCs
+//   and 30-second `blockConcurrencyWhile` DO reset timeout while preserving 100% event-level
+//   rollback, nested `ctx.sql.transaction()` savepoints, and read-your-own-writes consistency)
+// - Per-shard JS async turn queue serializing write events and admin mutations cleanly
+// - Enforces 400 MiB storage cap via `this.ctx.storage.sql.databaseSize` (matching LocalDatabase)
+// - Full SQL guard parity with `native/sqlite-guard/guard.c` & `src/storage/sql-text.ts`
+// - Handles `$bytes` (base64 <-> ArrayBuffer/Uint8Array) and exact 64-bit `$bigint` encoding
+// - Trusted HTTP management endpoints:
+//   GET    /v1/shards/:id
+//   DELETE /v1/shards/:id
+//   POST   /v1/shards/:id/sql
+//   POST   /v1/shards/:id/migrate
+//   POST   /v1/shards/:id/export
+//   POST   /v1/shards/:id/import
 
 import { DurableObject } from "cloudflare:workers";
-import { attachExecWebSocket } from "./quickjs-engine.ts";
-import { encodePng } from "./png.ts";
-import { renderSvg } from "./svg.ts";
+import { attachExecWebSocket, type ExecuteResult } from "./quickjs-engine.ts";
 
 export interface BotShardEnv {
   BOT_SHARD_DO: DurableObjectNamespace<BotShardDO>;
   WORKERD_AUTH_TOKEN?: string;
 }
 
-export const DEFAULT_MAX_STORAGE_BYTES = 100 * 1024 * 1024; // 100 MiB
+export const DEFAULT_MAX_STORAGE_BYTES = 400 * 1024 * 1024; // 400 MiB (matches LocalDatabase.DEFAULT_LIMITS.maxBytes)
 const MAX_TRANSACTIONS = 16;
 const MAX_ROWS = 10_000;
 const MAX_RESULT_BYTES = 4 * 1024 * 1024;
 const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
 const OUT_OF_ORDER =
   "ctx.sql: a transaction ended out of order (two ran side by side, or one wasn't awaited), so this event's writes are undone: run transactions one after another, each awaited";
+
+const TEXT_ENCODER = new TextEncoder();
+
+// ============================================================================
+// Pure-JS incremental SHA-256 (FIPS 180-4) — O(1) memory & synchronous for transactionSync
+// ============================================================================
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+class Sha256 {
+  private readonly h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  private readonly buf = new Uint8Array(64);
+  private readonly w = new Uint32Array(64);
+  private bufLen = 0;
+  private totalBytes = 0;
+
+  update(data: Uint8Array | string): this {
+    const bytes = typeof data === "string" ? TEXT_ENCODER.encode(data) : data;
+    this.totalBytes += bytes.length;
+    let offset = 0;
+    if (this.bufLen > 0) {
+      const need = Math.min(64 - this.bufLen, bytes.length);
+      this.buf.set(bytes.subarray(0, need), this.bufLen);
+      this.bufLen += need;
+      offset += need;
+      if (this.bufLen === 64) {
+        this.compress(this.buf, 0);
+        this.bufLen = 0;
+      }
+    }
+    while (offset + 64 <= bytes.length) {
+      this.compress(bytes, offset);
+      offset += 64;
+    }
+    if (offset < bytes.length) {
+      this.buf.set(bytes.subarray(offset), 0);
+      this.bufLen = bytes.length - offset;
+    }
+    return this;
+  }
+
+  private compress(block: Uint8Array, off: number): void {
+    const w = this.w;
+    for (let i = 0; i < 16; i++) {
+      const j = off + i * 4;
+      w[i] = ((block[j]! << 24) | (block[j + 1]! << 16) | (block[j + 2]! << 8) | block[j + 3]!) >>> 0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = ((w[i - 15]! >>> 7) | (w[i - 15]! << 25)) ^ ((w[i - 15]! >>> 18) | (w[i - 15]! << 14)) ^ (w[i - 15]! >>> 3);
+      const s1 = ((w[i - 2]! >>> 17) | (w[i - 2]! << 15)) ^ ((w[i - 2]! >>> 19) | (w[i - 2]! << 13)) ^ (w[i - 2]! >>> 10);
+      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+    }
+    let a = this.h[0]!;
+    let b = this.h[1]!;
+    let c = this.h[2]!;
+    let d = this.h[3]!;
+    let e = this.h[4]!;
+    let f = this.h[5]!;
+    let g = this.h[6]!;
+    let hh = this.h[7]!;
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hh + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      hh = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    this.h[0] = (this.h[0]! + a) >>> 0;
+    this.h[1] = (this.h[1]! + b) >>> 0;
+    this.h[2] = (this.h[2]! + c) >>> 0;
+    this.h[3] = (this.h[3]! + d) >>> 0;
+    this.h[4] = (this.h[4]! + e) >>> 0;
+    this.h[5] = (this.h[5]! + f) >>> 0;
+    this.h[6] = (this.h[6]! + g) >>> 0;
+    this.h[7] = (this.h[7]! + hh) >>> 0;
+  }
+
+  digestHex(): string {
+    const bitLenHi = Math.floor(this.totalBytes / 0x20000000) >>> 0;
+    const bitLenLo = (this.totalBytes * 8) >>> 0;
+    this.buf[this.bufLen++] = 0x80;
+    if (this.bufLen > 56) {
+      this.buf.fill(0, this.bufLen, 64);
+      this.compress(this.buf, 0);
+      this.bufLen = 0;
+    }
+    this.buf.fill(0, this.bufLen, 56);
+    this.buf[56] = (bitLenHi >>> 24) & 0xff;
+    this.buf[57] = (bitLenHi >>> 16) & 0xff;
+    this.buf[58] = (bitLenHi >>> 8) & 0xff;
+    this.buf[59] = bitLenHi & 0xff;
+    this.buf[60] = (bitLenLo >>> 24) & 0xff;
+    this.buf[61] = (bitLenLo >>> 16) & 0xff;
+    this.buf[62] = (bitLenLo >>> 8) & 0xff;
+    this.buf[63] = bitLenLo & 0xff;
+    this.compress(this.buf, 0);
+    let hex = "";
+    for (let i = 0; i < 8; i++) {
+      hex += this.h[i]!.toString(16).padStart(8, "0");
+    }
+    return hex;
+  }
+}
+
+function sha256Hex(text: string): string {
+  return new Sha256().update(text).digestHex();
+}
 
 // ============================================================================
 // Base64 helpers (zero Node.js Buffer dependency)
@@ -104,10 +236,18 @@ export function base64ToBytes(str: string): Uint8Array {
 }
 
 // ============================================================================
-// SQL statement tokenizer & readOnly / safety guard (ported from src/storage/sql-text.ts)
+// SQL statement tokenizer, splitter & full guard (parity with guard.c + sql-text.ts)
 // ============================================================================
-function sqlWords(sql: string): string[] {
-  const out: string[] = [];
+interface SqlToken {
+  kind: "word" | "ident" | "string" | "punct";
+  raw: string;
+  upper: string;
+  start: number;
+  end: number;
+}
+
+function tokenizeSql(sql: string): SqlToken[] {
+  const out: SqlToken[] = [];
   let index = 0;
   while (index < sql.length) {
     const char = sql[index]!;
@@ -126,37 +266,125 @@ function sqlWords(sql: string): string[] {
       continue;
     }
     if (char === "'" || char === '"' || char === "`" || char === "[") {
+      const start = index;
       const close = char === "[" ? "]" : char;
       let end = index + 1;
+      let inner = "";
       for (;;) {
-        end = sql.indexOf(close, end);
-        if (end < 0) {
+        const next = sql.indexOf(close, end);
+        if (next < 0) {
+          inner += sql.slice(end);
           end = sql.length;
           break;
         }
-        if (close !== "]" && sql[end + 1] === close) {
-          end += 2;
+        inner += sql.slice(end, next);
+        if (close !== "]" && sql[next + 1] === close) {
+          inner += close;
+          end = next + 2;
           continue;
         }
-        end++;
+        end = next + 1;
         break;
       }
-      out.push(char === "'" ? "'" : '"');
+      if (char === "'") {
+        out.push({ kind: "string", raw: inner, upper: inner.toUpperCase(), start, end });
+      } else {
+        out.push({ kind: "ident", raw: inner, upper: inner.toUpperCase(), start, end });
+      }
       index = end;
       continue;
     }
-    if (char === "(" || char === ")" || char === ";" || char === ",") {
-      out.push(char);
-      index++;
+    if (/[A-Za-z0-9_$]/.test(char)) {
+      const start = index;
+      let end = index + 1;
+      while (end < sql.length && /[A-Za-z0-9_$]/.test(sql[end]!)) end++;
+      const raw = sql.slice(start, end);
+      out.push({ kind: "word", raw, upper: raw.toUpperCase(), start, end });
+      index = end;
       continue;
     }
-    let end = index + 1;
-    while (end < sql.length && /[A-Za-z0-9_$]/.test(char) && /[A-Za-z0-9_$]/.test(sql[end]!)) end++;
-    out.push(sql.slice(index, end).toUpperCase());
-    index = end;
+    out.push({ kind: "punct", raw: char, upper: char, start: index, end: index + 1 });
+    index++;
   }
   return out;
 }
+
+/**
+ * Splits a multi-statement SQL migration script into individual statements, preserving
+ * trigger bodies (`BEGIN ... END`) and `CASE ... END` expressions without splitting on inner `;`.
+ */
+export function splitSqlStatements(script: string): string[] {
+  const tokens = tokenizeSql(script);
+  const statements: string[] = [];
+  let startOffset = 0;
+  let depth = 0;
+  let hasContent = false;
+
+  for (const tok of tokens) {
+    if (tok.kind === "word" && (tok.upper === "BEGIN" || tok.upper === "CASE")) {
+      depth++;
+      hasContent = true;
+    } else if (tok.kind === "word" && tok.upper === "END") {
+      depth = Math.max(0, depth - 1);
+      hasContent = true;
+    } else if (tok.kind === "punct" && tok.raw === ";" && depth === 0) {
+      if (hasContent) {
+        const stmt = script.slice(startOffset, tok.start).trim();
+        if (stmt) statements.push(stmt);
+      }
+      startOffset = tok.end;
+      hasContent = false;
+    } else {
+      hasContent = true;
+    }
+  }
+  if (hasContent) {
+    const tail = script.slice(startOffset).trim();
+    if (tail) statements.push(tail);
+  }
+  return statements;
+}
+
+const HOST_TABLES = new Set([
+  "_camel_deliveries",
+  "_camel_page_calls",
+  "_camel_migrations",
+]);
+
+// Exact read-only PRAGMA allowlist from native/sqlite-guard/guard.c
+const PRAGMAS_WITH_ARGUMENT = new Set([
+  "table_info",
+  "table_xinfo",
+  "table_list",
+  "index_list",
+  "index_info",
+  "index_xinfo",
+  "foreign_key_list",
+  "foreign_key_check",
+  "integrity_check",
+  "quick_check",
+]);
+
+const PRAGMAS_WITHOUT_ARGUMENT = new Set([
+  "page_count",
+  "page_size",
+  "max_page_count",
+  "freelist_count",
+  "user_version",
+  "schema_version",
+  "data_version",
+  "collation_list",
+  "function_list",
+  "pragma_list",
+]);
+
+const FORBIDDEN_KEYWORDS = new Set([
+  "ATTACH",
+  "DETACH",
+  "VACUUM",
+  "ANALYZE",
+  "REINDEX",
+]);
 
 const WRITE_KEYWORDS = new Set([
   "INSERT",
@@ -185,52 +413,412 @@ const TX_CONTROL_KEYWORDS = new Set([
   "ROLLBACK",
   "SAVEPOINT",
   "RELEASE",
+  "END",
 ]);
 
-function checkSqlStatement(sql: string, readOnly: boolean): { isWrite: boolean } {
+function isNameToken(t: SqlToken | undefined): t is SqlToken {
+  return !!t && (t.kind === "word" || t.kind === "ident");
+}
+
+function readQualifiedName(
+  tokens: SqlToken[],
+  idx: number,
+): { schema: string | null; name: string; nextIdx: number } | null {
+  const first = tokens[idx];
+  if (!isNameToken(first)) return null;
+  if (tokens[idx + 1]?.kind === "punct" && tokens[idx + 1]?.raw === "." && isNameToken(tokens[idx + 2])) {
+    return { schema: first.raw, name: tokens[idx + 2]!.raw, nextIdx: idx + 3 };
+  }
+  return { schema: null, name: first.raw, nextIdx: idx + 1 };
+}
+
+function assertNotHostTable(name: string): void {
+  if (HOST_TABLES.has(name.toLowerCase())) {
+    throw new Error(`Not allowed: cannot modify host table ${name}`);
+  }
+}
+
+function assertNotTempSchema(schema: string | null): void {
+  if (schema && (schema.toLowerCase() === "temp" || schema.toLowerCase() === "temporary")) {
+    throw new Error("Not allowed: temporary objects are not permitted");
+  }
+}
+
+function checkPragmaTokens(tokens: SqlToken[], startIdx: number): void {
+  const q = readQualifiedName(tokens, startIdx + 1);
+  if (!q) {
+    throw new Error("Not allowed: invalid PRAGMA statement");
+  }
+  if (q.schema && q.schema.toLowerCase() !== "main") {
+    throw new Error(`Not allowed: PRAGMA on schema ${q.schema} is not permitted`);
+  }
+  const pragmaName = q.name.toLowerCase();
+  const rest = tokens.slice(q.nextIdx);
+  // Any `=` assignment is always forbidden (read-only PRAGMAs only).
+  if (rest.some((t) => t.kind === "punct" && t.raw === "=")) {
+    throw new Error(`Not allowed: PRAGMA ${q.name} cannot be assigned`);
+  }
+  const hasArg = rest.length > 0;
+  if (PRAGMAS_WITH_ARGUMENT.has(pragmaName)) {
+    return;
+  }
+  if (PRAGMAS_WITHOUT_ARGUMENT.has(pragmaName)) {
+    if (hasArg) {
+      throw new Error(`Not allowed: PRAGMA ${q.name} does not accept arguments`);
+    }
+    return;
+  }
+  throw new Error(`Not allowed: PRAGMA ${q.name} is not permitted`);
+}
+
+function checkUntrustedRestrictions(tokens: SqlToken[]): void {
+  // 1. Forbidden keywords (ATTACH, DETACH, VACUUM, ANALYZE, REINDEX) and load_extension(...)
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok.kind === "word" && FORBIDDEN_KEYWORDS.has(tok.upper)) {
+      throw new Error(`Not allowed: ${tok.upper} is not permitted`);
+    }
+    if (
+      isNameToken(tok) &&
+      tok.upper === "LOAD_EXTENSION" &&
+      tokens[i + 1]?.kind === "punct" &&
+      tokens[i + 1]?.raw === "("
+    ) {
+      throw new Error("Not allowed: load_extension is not permitted");
+    }
+  }
+
+  // Locate effective statement start (skipping EXPLAIN [QUERY PLAN]).
+  let headIdx = 0;
+  if (tokens[0]?.kind === "word" && tokens[0].upper === "EXPLAIN") {
+    headIdx =
+      tokens[1]?.kind === "word" &&
+      tokens[1].upper === "QUERY" &&
+      tokens[2]?.kind === "word" &&
+      tokens[2].upper === "PLAN"
+        ? 3
+        : 1;
+  }
+  const head = tokens[headIdx];
+
+  // 2. PRAGMA allowlist
+  if (head?.kind === "word" && head.upper === "PRAGMA") {
+    checkPragmaTokens(tokens, headIdx);
+    return;
+  }
+
+  // 3. CREATE restrictions: TEMP/TEMPORARY, VIRTUAL TABLE, CREATE TABLE ... AS SELECT
+  if (head?.kind === "word" && head.upper === "CREATE") {
+    const second = tokens[headIdx + 1];
+    if (second?.kind === "word" && (second.upper === "TEMP" || second.upper === "TEMPORARY")) {
+      throw new Error("Not allowed: temporary objects are not permitted");
+    }
+    if (second?.kind === "word" && second.upper === "VIRTUAL") {
+      throw new Error("Not allowed: CREATE VIRTUAL TABLE is not permitted");
+    }
+    const isCreateTable =
+      (second?.kind === "word" && second.upper === "TABLE") ||
+      (tokens[headIdx + 2]?.kind === "word" && tokens[headIdx + 2]!.upper === "TABLE");
+    if (isCreateTable) {
+      let paren = 0;
+      for (let i = headIdx; i < tokens.length; i++) {
+        const t = tokens[i]!;
+        if (t.kind === "punct" && t.raw === "(") paren++;
+        else if (t.kind === "punct" && t.raw === ")") paren--;
+        else if (t.kind === "word" && t.upper === "AS" && paren === 0) {
+          throw new Error(
+            "CREATE TABLE ... AS SELECT is not supported: create the table, then INSERT ... SELECT into it",
+          );
+        }
+      }
+    }
+  }
+
+  // 4. Host table write/DDL protection & temp schema qualifier check across entire token stream
+  //    (covers top-level DML/DDL, WITH ... DML, and trigger bodies!).
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok.kind !== "word") continue;
+
+    // INSERT [OR <conflict>] INTO [schema.]<table>
+    if (tok.upper === "INSERT") {
+      let j = i + 1;
+      if (tokens[j]?.kind === "word" && tokens[j]!.upper === "OR") j += 2;
+      if (tokens[j]?.kind === "word" && tokens[j]!.upper === "INTO") {
+        const q = readQualifiedName(tokens, j + 1);
+        if (q) {
+          assertNotTempSchema(q.schema);
+          assertNotHostTable(q.name);
+        }
+      }
+      continue;
+    }
+
+    // REPLACE INTO [schema.]<table>
+    if (tok.upper === "REPLACE" && tokens[i + 1]?.kind === "word" && tokens[i + 1]!.upper === "INTO") {
+      const q = readQualifiedName(tokens, i + 2);
+      if (q) {
+        assertNotTempSchema(q.schema);
+        assertNotHostTable(q.name);
+      }
+      continue;
+    }
+
+    // UPDATE [OR <conflict>] [schema.]<table> (skip `ON CONFLICT ... DO UPDATE SET` where UPDATE is followed by SET)
+    if (tok.upper === "UPDATE") {
+      let j = i + 1;
+      if (tokens[j]?.kind === "word" && tokens[j]!.upper === "OR") j += 2;
+      if (tokens[j]?.kind === "word" && tokens[j]!.upper === "SET") continue;
+      // Skip `BEFORE/AFTER/INSTEAD OF UPDATE OF/ON` in trigger headers (handled by CREATE TRIGGER below)
+      if (
+        tokens[j]?.kind === "word" &&
+        (tokens[j]!.upper === "ON" || tokens[j]!.upper === "OF")
+      ) {
+        continue;
+      }
+      const q = readQualifiedName(tokens, j);
+      if (q) {
+        assertNotTempSchema(q.schema);
+        assertNotHostTable(q.name);
+      }
+      continue;
+    }
+
+    // DELETE FROM [schema.]<table>
+    if (tok.upper === "DELETE" && tokens[i + 1]?.kind === "word" && tokens[i + 1]!.upper === "FROM") {
+      const q = readQualifiedName(tokens, i + 2);
+      if (q) {
+        assertNotTempSchema(q.schema);
+        assertNotHostTable(q.name);
+      }
+      continue;
+    }
+
+    // DROP TABLE|VIEW|INDEX|TRIGGER [IF EXISTS] [schema.]<name>
+    if (tok.upper === "DROP") {
+      let j = i + 1;
+      if (
+        tokens[j]?.kind === "word" &&
+        (tokens[j]!.upper === "TABLE" ||
+          tokens[j]!.upper === "VIEW" ||
+          tokens[j]!.upper === "INDEX" ||
+          tokens[j]!.upper === "TRIGGER")
+      ) {
+        j++;
+        if (
+          tokens[j]?.kind === "word" &&
+          tokens[j]!.upper === "IF" &&
+          tokens[j + 1]?.kind === "word" &&
+          tokens[j + 1]!.upper === "EXISTS"
+        ) {
+          j += 2;
+        }
+        const q = readQualifiedName(tokens, j);
+        if (q) {
+          assertNotTempSchema(q.schema);
+          assertNotHostTable(q.name);
+        }
+      }
+      continue;
+    }
+
+    // ALTER TABLE [schema.]<table> ... [RENAME TO <newname>]
+    if (tok.upper === "ALTER" && tokens[i + 1]?.kind === "word" && tokens[i + 1]!.upper === "TABLE") {
+      const q = readQualifiedName(tokens, i + 2);
+      if (q) {
+        assertNotTempSchema(q.schema);
+        assertNotHostTable(q.name);
+        // Also check RENAME TO <newname>
+        for (let k = q.nextIdx; k < tokens.length; k++) {
+          if (
+            tokens[k]?.kind === "word" &&
+            tokens[k]!.upper === "RENAME" &&
+            tokens[k + 1]?.kind === "word" &&
+            tokens[k + 1]!.upper === "TO"
+          ) {
+            const target = readQualifiedName(tokens, k + 2);
+            if (target) {
+              assertNotTempSchema(target.schema);
+              assertNotHostTable(target.name);
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    // CREATE [UNIQUE] TABLE|VIEW|INDEX|TRIGGER [IF NOT EXISTS] [schema.]<name> [ON <table>]
+    if (tok.upper === "CREATE") {
+      let j = i + 1;
+      if (tokens[j]?.kind === "word" && tokens[j]!.upper === "UNIQUE") j++;
+      const kindTok = tokens[j];
+      if (
+        kindTok?.kind === "word" &&
+        (kindTok.upper === "TABLE" ||
+          kindTok.upper === "VIEW" ||
+          kindTok.upper === "INDEX" ||
+          kindTok.upper === "TRIGGER")
+      ) {
+        j++;
+        if (
+          tokens[j]?.kind === "word" &&
+          tokens[j]!.upper === "IF" &&
+          tokens[j + 1]?.kind === "word" &&
+          tokens[j + 1]!.upper === "NOT" &&
+          tokens[j + 2]?.kind === "word" &&
+          tokens[j + 2]!.upper === "EXISTS"
+        ) {
+          j += 3;
+        }
+        const q = readQualifiedName(tokens, j);
+        if (q) {
+          assertNotTempSchema(q.schema);
+          assertNotHostTable(q.name);
+          if (kindTok.upper === "INDEX") {
+            if (tokens[q.nextIdx]?.kind === "word" && tokens[q.nextIdx]!.upper === "ON") {
+              const tbl = readQualifiedName(tokens, q.nextIdx + 1);
+              if (tbl) {
+                assertNotTempSchema(tbl.schema);
+                assertNotHostTable(tbl.name);
+              }
+            }
+          } else if (kindTok.upper === "TRIGGER") {
+            // Find `ON <table>` before `BEGIN`
+            for (let k = q.nextIdx; k < tokens.length; k++) {
+              if (tokens[k]?.kind === "word" && tokens[k]!.upper === "BEGIN") break;
+              if (tokens[k]?.kind === "word" && tokens[k]!.upper === "ON") {
+                const tbl = readQualifiedName(tokens, k + 1);
+                if (tbl) {
+                  assertNotTempSchema(tbl.schema);
+                  assertNotHostTable(tbl.name);
+                }
+                break;
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    // Foreign key REFERENCES <table> inside CREATE TABLE / ALTER TABLE
+    if (tok.upper === "REFERENCES") {
+      const q = readQualifiedName(tokens, i + 1);
+      if (q) {
+        assertNotHostTable(q.name);
+      }
+      continue;
+    }
+  }
+}
+
+export function checkSqlStatement(
+  sql: string,
+  readOnly: boolean,
+  opts: { trusted?: boolean; objectExists?: (type: string, name: string) => boolean } = {},
+): { isWrite: boolean; isQuery: boolean; readOnlyNoop?: boolean } {
   if (typeof sql !== "string") throw new Error("SQL must be a string");
-  const words = sqlWords(sql);
-  while (words.at(-1) === ";") words.pop();
-  if (words.length === 0) throw new Error("Empty SQL");
+  const tokens = tokenizeSql(sql);
+  while (tokens.at(-1)?.kind === "punct" && tokens.at(-1)?.raw === ";") tokens.pop();
+  if (tokens.length === 0) throw new Error("Empty SQL");
 
   // Refuse multiple statements in one call (allowing BEGIN...END inside triggers / CASE...END).
   let depth = 0;
-  for (const w of words) {
-    if (w === "BEGIN" || w === "CASE") depth++;
-    else if (w === "END") depth = Math.max(0, depth - 1);
-    else if (w === ";" && depth === 0) throw new Error("Run one statement per call");
+  for (const tok of tokens) {
+    if (tok.kind === "word" && (tok.upper === "BEGIN" || tok.upper === "CASE")) depth++;
+    else if (tok.kind === "word" && tok.upper === "END") depth = Math.max(0, depth - 1);
+    else if (tok.kind === "punct" && tok.raw === ";" && depth === 0) {
+      throw new Error("Run one statement per call");
+    }
   }
 
-  const first = words[0]!;
-  if (TX_CONTROL_KEYWORDS.has(first)) {
+  const first = tokens[0]!;
+  if (first.kind === "word" && TX_CONTROL_KEYWORDS.has(first.upper)) {
     throw new Error("Use ctx.sql.transaction() instead of raw SQL transaction statements");
   }
 
-  // Detect write statements even inside CTEs (`WITH ... INSERT/UPDATE/DELETE`) or EXPLAIN.
+  const trusted = opts.trusted === true;
+  if (!trusted) {
+    checkUntrustedRestrictions(tokens);
+  }
+
+  // Classify read vs write and query vs exec.
   let isWrite = false;
-  if (first === "SELECT" || first === "VALUES") {
+  let isQuery = false;
+  const firstUpper = first.kind === "word" ? first.upper : "";
+  const hasReturning = tokens.some((t) => t.kind === "word" && t.upper === "RETURNING");
+
+  if (firstUpper === "SELECT" || firstUpper === "VALUES") {
     isWrite = false;
-  } else if (first === "WITH") {
+    isQuery = true;
+  } else if (firstUpper === "PRAGMA") {
+    if (!trusted) {
+      // Already validated against read-only allowlist above.
+      isWrite = false;
+      isQuery = true;
+    } else {
+      const hasAssignment = tokens.some((t) => t.kind === "punct" && t.raw === "=");
+      isWrite = hasAssignment;
+      isQuery = !hasAssignment;
+    }
+  } else if (firstUpper === "WITH") {
     let paren = 0;
-    for (const w of words) {
-      if (w === "(") paren++;
-      else if (w === ")") paren = Math.max(0, paren - 1);
-      else if (paren === 0 && WRITE_KEYWORDS.has(w)) {
+    for (const tok of tokens) {
+      if (tok.kind === "punct" && tok.raw === "(") paren++;
+      else if (tok.kind === "punct" && tok.raw === ")") paren = Math.max(0, paren - 1);
+      else if (paren === 0 && tok.kind === "word" && WRITE_KEYWORDS.has(tok.upper)) {
         isWrite = true;
         break;
       }
     }
-  } else if (first === "EXPLAIN") {
-    const rest = words[1] === "QUERY" && words[2] === "PLAN" ? words.slice(3) : words.slice(1);
-    isWrite = rest.length === 0 || (rest[0] !== "SELECT" && rest[0] !== "VALUES");
+    isQuery = !isWrite || hasReturning;
+  } else if (firstUpper === "EXPLAIN") {
+    const restStart =
+      tokens[1]?.kind === "word" &&
+      tokens[1].upper === "QUERY" &&
+      tokens[2]?.kind === "word" &&
+      tokens[2].upper === "PLAN"
+        ? 3
+        : 1;
+    const restFirst = tokens[restStart]?.kind === "word" ? tokens[restStart]!.upper : "";
+    isWrite =
+      restStart >= tokens.length ||
+      (restFirst !== "SELECT" && restFirst !== "VALUES" && restFirst !== "PRAGMA");
+    isQuery = true;
   } else {
     isWrite = true;
+    isQuery = hasReturning;
   }
 
   if (readOnly && isWrite) {
+    // Match SQLite's `PRAGMA query_only = on`: `CREATE [UNIQUE] TABLE|INDEX|VIEW|TRIGGER IF NOT EXISTS <name>`
+    // is a no-op when the object already exists (so shared ensureTables() helpers work in page data handlers).
+    if (firstUpper === "CREATE" && opts.objectExists) {
+      let j = 1;
+      if (tokens[j]?.kind === "word" && tokens[j]!.upper === "UNIQUE") j++;
+      const kindTok = tokens[j];
+      if (
+        kindTok?.kind === "word" &&
+        (kindTok.upper === "TABLE" ||
+          kindTok.upper === "INDEX" ||
+          kindTok.upper === "VIEW" ||
+          kindTok.upper === "TRIGGER") &&
+        tokens[j + 1]?.kind === "word" &&
+        tokens[j + 1]!.upper === "IF" &&
+        tokens[j + 2]?.kind === "word" &&
+        tokens[j + 2]!.upper === "NOT" &&
+        tokens[j + 3]?.kind === "word" &&
+        tokens[j + 3]!.upper === "EXISTS"
+      ) {
+        const q = readQualifiedName(tokens, j + 4);
+        if (q && (!q.schema || q.schema.toLowerCase() === "main") && opts.objectExists(kindTok.upper.toLowerCase(), q.name)) {
+          return { isWrite: false, isQuery: false, readOnlyNoop: true };
+        }
+      }
+    }
     throw new Error(READ_ONLY_REFUSAL);
   }
-  return { isWrite };
+  return { isWrite, isQuery };
 }
 
 // ============================================================================
@@ -247,8 +835,6 @@ function decodeSqlParam(value: unknown): SqlParamValue {
     const tagged = value as Record<string, unknown>;
     if (typeof tagged.$bigint === "string" && /^-?\d{1,20}$/.test(tagged.$bigint)) {
       const bi = BigInt(tagged.$bigint);
-      // Use exact JS number when within safe integer range (workerd SqlStorageValue accepts number | string | null | ArrayBuffer);
-      // if outside safe integer range, pass string or bigint depending on runtime support (handled in execWithParams).
       if (bi >= BigInt(Number.MIN_SAFE_INTEGER) && bi <= BigInt(Number.MAX_SAFE_INTEGER)) {
         return Number(bi);
       }
@@ -289,38 +875,206 @@ function encodeSqlRow(row: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-// ============================================================================
-// Lexically-Contained Native Transaction Session over workerd storage.transaction()
-// ============================================================================
-const ROLLBACK_SENTINEL = Symbol("NativeSqlRollback");
+const MAX_WORKERD_SQL_PARAMS = 100;
+const MAX_KEPT_BOUND_PARAMS = 90;
+const LARGE_PARAM_INLINE_THRESHOLD = 4096;
 
-interface TxCommand {
-  kind: "exec" | "query" | "begin" | "commit" | "rollback";
-  sql?: string;
-  params?: unknown[];
-  resolve: (value: unknown) => void;
-  reject: (error: unknown) => void;
+function bytesToHex(bytes: Uint8Array): string {
+  const parts = new Array<string>(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    parts[i] = bytes[i]!.toString(16).padStart(2, "0");
+  }
+  return parts.join("");
 }
 
-interface TxFrame {
-  depth: number;
-  push: (cmd: TxCommand) => void;
+function sqlParamToLiteral(value: SqlParamValue): string {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "bigint") {
+    if (value === -9223372036854775808n) return "(-9223372036854775807-1)";
+    return value < 0n ? `(${value.toString()})` : value.toString();
+  }
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "NULL";
+    if (value === Infinity) return "9e999";
+    if (value === -Infinity) return "(-9e999)";
+    if (Object.is(value, -0)) return "0.0";
+    return value < 0 ? `(${String(value)})` : String(value);
+  }
+  if (typeof value === "string") {
+    if (!value.includes("\0")) {
+      return `'${value.replace(/'/g, "''")}'`;
+    }
+    return `CAST(X'${bytesToHex(TEXT_ENCODER.encode(value))}' AS TEXT)`;
+  }
+  if (value instanceof ArrayBuffer) {
+    return `X'${bytesToHex(new Uint8Array(value))}'`;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return `X'${bytesToHex(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))}'`;
+  }
+  return "NULL";
+}
+
+function shouldPreferBinding(value: SqlParamValue): boolean {
+  if (typeof value === "string") {
+    return value.length > LARGE_PARAM_INLINE_THRESHOLD || value.includes("\0");
+  }
+  if (value instanceof ArrayBuffer) {
+    return value.byteLength > LARGE_PARAM_INLINE_THRESHOLD;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return value.byteLength > LARGE_PARAM_INLINE_THRESHOLD;
+  }
+  return false;
+}
+
+/**
+ * Workerd DO SQLite enforces `SQLITE_MAX_VARIABLE_NUMBER = 100` (vs 32,766 in Node SQLite).
+ * For queries with <= 100 params, binds directly with zero overhead.
+ * For queries with > 100 params (e.g. bulk `INSERT ... VALUES (?,?,?,?,...), ...` or
+ * `missingColumnsSql`), safely rewrites syntactic `?` / `?NNN` placeholders (after
+ * `checkSqlStatement`) into exact SQLite scalar literals while keeping large blobs/strings
+ * and NUL-bearing strings bound (up to 90 bound slots).
+ */
+export function prepareSqlWithParamOverflow(
+  sql: string,
+  params: SqlParamValue[],
+): { sql: string; bindParams: SqlStorageValue[] } {
+  if (params.length <= MAX_WORKERD_SQL_PARAMS) {
+    return { sql, bindParams: bindableParams(params) };
+  }
+
+  const out: string[] = [];
+  const kept: SqlParamValue[] = [];
+  let i = 0;
+  let lastFlushed = 0;
+  let nextAutoIdx = 0;
+
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    if (ch === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i + 2);
+      i = end < 0 ? sql.length : end + 1;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      i = end < 0 ? sql.length : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      const close = ch === "[" ? "]" : ch;
+      let end = i + 1;
+      for (;;) {
+        const next = sql.indexOf(close, end);
+        if (next < 0) {
+          end = sql.length;
+          break;
+        }
+        if (close !== "]" && sql[next + 1] === close) {
+          end = next + 2;
+          continue;
+        }
+        end = next + 1;
+        break;
+      }
+      i = end;
+      continue;
+    }
+    if (ch === "?") {
+      const start = i;
+      let end = i + 1;
+      while (end < sql.length && sql[end]! >= "0" && sql[end]! <= "9") end++;
+      let paramIdx: number;
+      if (end > start + 1) {
+        const n = Number(sql.slice(start + 1, end));
+        if (!Number.isInteger(n) || n < 1) {
+          i = end;
+          continue;
+        }
+        paramIdx = n - 1;
+        nextAutoIdx = n;
+      } else {
+        paramIdx = nextAutoIdx++;
+      }
+
+      if (paramIdx >= params.length) {
+        throw new Error(`SQL parameter ?${paramIdx + 1} out of range (got ${params.length})`);
+      }
+
+      const value = params[paramIdx]!;
+      out.push(sql.slice(lastFlushed, start));
+
+      if (shouldPreferBinding(value) && kept.length < MAX_KEPT_BOUND_PARAMS) {
+        kept.push(value);
+        out.push("?");
+      } else {
+        const lit = sqlParamToLiteral(value);
+        const prevChar = start > 0 ? sql[start - 1]! : "";
+        const nextChar = end < sql.length ? sql[end]! : "";
+        const padLeft = /[A-Za-z0-9_$]/.test(prevChar) ? " " : "";
+        const padRight = /[A-Za-z0-9_$]/.test(nextChar) ? " " : "";
+        out.push(`${padLeft}${lit}${padRight}`);
+      }
+      lastFlushed = end;
+      i = end;
+      continue;
+    }
+    i++;
+  }
+
+  out.push(sql.slice(lastFlushed));
+  return { sql: out.join(""), bindParams: bindableParams(kept) };
+}
+
+function bindableParams(params: SqlParamValue[]): SqlStorageValue[] {
+  // workerd SqlStorageValue accepts string | number | null | ArrayBuffer (BigInt throws TypeError).
+  // For bigints outside safe integer range, pass exact decimal string so INTEGER-affinity columns
+  // store exact 64-bit SQLite integers.
+  return params.map((p) => (typeof p === "bigint" ? p.toString() : (p as SqlStorageValue)));
+}
+
+// ============================================================================
+// Event-Scoped Native SQL Session (Staged Ops + transactionSync Dry-Run & Atomic Commit)
+// ============================================================================
+// Empirical workerd finding (Stage 2.0):
+// `this.ctx.storage.transaction(async () => ...)` acquires both the DO input gate (hardcoded 30s
+// `blockConcurrencyWhile` timeout -> DO reset!) and output gate (buffering ALL outgoing WebSocket
+// frames until the closure returns -> 100% deadlock on any `ctx.ai`/`ctx.fetch`/`ctx.reply` tool
+// call inside the transaction!), while raw `BEGIN`/`SAVEPOINT` SQL is rejected by workerd.
+//
+// Staging write ops in memory and executing dry-runs inside `storage.transactionSync()` (rolling
+// back via `DRY_RUN_SENTINEL` in <0.1ms) gives:
+// - 100% event-scoped atomic commit/rollback across arbitrary async tool waits (5–120s+)
+// - 100% nested `ctx.sql.transaction()` savepoints (up to depth 16, O(1) rollback)
+// - 100% read-your-own-writes consistency for queries mid-event
+// - ZERO output-gate deadlocks, ZERO 30s DO resets, ZERO leaked writes on throw/timeout/disconnect!
+const DRY_RUN_SENTINEL = Symbol("NativeSqlDryRunRollback");
+const DELIVERIES_TABLE_SQL =
+  "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
+const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
+
+interface StagedOp {
+  sql: string;
+  params: SqlParamValue[];
 }
 
 export class NativeSqlSession {
   private readonly storage: DurableObjectStorage;
   private readonly readOnly: boolean;
+  private readonly trusted: boolean;
   private readonly maxStorageBytes: number;
-  private readonly txStack: TxFrame[] = [];
-  private serialChain: Promise<void> = Promise.resolve();
+  private readonly pendingOps: StagedOp[] = [];
+  private readonly savepoints: number[] = [];
   private brokenError: Error | null = null;
 
   constructor(
     storage: DurableObjectStorage,
-    opts: { readOnly?: boolean; maxStorageBytes?: number } = {},
+    opts: { readOnly?: boolean; trusted?: boolean; maxStorageBytes?: number } = {},
   ) {
     this.storage = storage;
     this.readOnly = opts.readOnly === true;
+    this.trusted = opts.trusted === true;
     this.maxStorageBytes = opts.maxStorageBytes ?? DEFAULT_MAX_STORAGE_BYTES;
   }
 
@@ -331,48 +1085,23 @@ export class NativeSqlSession {
     }
   }
 
-  private runStatementRaw(sql: string, rawParams: unknown[]): SqlStorageCursor<Record<string, SqlStorageValue>> {
-    const params = decodeSqlParams(rawParams);
-    // Workerd SqlStorageValue accepts string | number | null | ArrayBuffer.
-    // For bigints outside safe integer range, fall back cleanly if workerd rejects bigint bindings.
-    const hasBigInt = params.some((p) => typeof p === "bigint");
-    if (!hasBigInt) {
-      return this.storage.sql.exec(sql, ...(params as SqlStorageValue[]));
-    }
-    try {
-      return this.storage.sql.exec(sql, ...(params as unknown as SqlStorageValue[]));
-    } catch {
-      // Fallback: inline bigints via CAST(? AS INTEGER) or string representation if runtime doesn't accept JS BigInt
-      const coerced = params.map((p) => (typeof p === "bigint" ? p.toString() : p));
-      return this.storage.sql.exec(sql, ...(coerced as SqlStorageValue[]));
+  private execStatementInternal(
+    sql: string,
+    params: SqlParamValue[],
+  ): SqlStorageCursor<Record<string, SqlStorageValue>> {
+    const prepared = prepareSqlWithParamOverflow(sql, params);
+    return this.storage.sql.exec(prepared.sql, ...prepared.bindParams);
+  }
+
+  private replayPending(): void {
+    for (const op of this.pendingOps) {
+      this.execStatementInternal(op.sql, op.params).toArray();
     }
   }
 
-  private execRaw(sql: string, rawParams: unknown[]): { changes: number; lastInsertRowid: number | null } {
-    const { isWrite } = checkSqlStatement(sql, this.readOnly);
-    if (isWrite) this.checkStorageCap();
-    const cursor = this.runStatementRaw(sql, rawParams);
-    // Drain cursor so SQLite executes the statement completely.
-    cursor.toArray();
-    if (!isWrite) {
-      return { changes: 0, lastInsertRowid: null };
-    }
-    // Check storage cap again after write in case this single statement pushed DB past cap.
-    if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-      throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-    }
-    const meta = this.storage.sql
-      .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
-      .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
-    const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
-    const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
-    return { changes, lastInsertRowid };
-  }
-
-  private queryRaw(sql: string, rawParams: unknown[]): Record<string, unknown>[] {
-    const { isWrite } = checkSqlStatement(sql, this.readOnly);
-    if (isWrite) this.checkStorageCap();
-    const cursor = this.runStatementRaw(sql, rawParams);
+  private collectRows(
+    cursor: SqlStorageCursor<Record<string, SqlStorageValue>>,
+  ): Record<string, unknown>[] {
     const rows: Record<string, unknown>[] = [];
     let bytes = 0;
     for (const row of cursor) {
@@ -397,244 +1126,485 @@ export class NativeSqlSession {
     return rows;
   }
 
-  private serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const result = this.serialChain.then(fn, fn);
-    this.serialChain = result.then(
-      () => undefined,
-      () => undefined,
-    );
+  private runDry<T>(fn: () => T): T {
+    let result!: T;
+    let hasResult = false;
+    try {
+      this.storage.transactionSync(() => {
+        result = fn();
+        hasResult = true;
+        throw DRY_RUN_SENTINEL;
+      });
+    } catch (err) {
+      if (err !== DRY_RUN_SENTINEL) throw err;
+    }
+    if (!hasResult) throw new Error("SQL transaction dry-run did not complete");
     return result;
   }
 
-  private sendToTop(cmd: Omit<TxCommand, "resolve" | "reject">): Promise<unknown> {
-    const top = this.txStack[this.txStack.length - 1];
-    if (!top) return Promise.reject(new Error("No transaction is open"));
-    return new Promise((resolve, reject) => {
-      top.push({ ...cmd, resolve, reject });
+  private objectExists(type: string, name: string): boolean {
+    const rows = this.storage.sql
+      .exec("SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1", type, name)
+      .toArray();
+    return rows.length > 0;
+  }
+
+  async exec(
+    sql: string,
+    rawParams: unknown[] = [],
+  ): Promise<{ changes: number; lastInsertRowid: number | null }> {
+    if (this.brokenError) throw this.brokenError;
+    const { isWrite, readOnlyNoop } = checkSqlStatement(sql, this.readOnly, {
+      trusted: this.trusted,
+      objectExists: (type, name) => this.objectExists(type, name),
     });
+    if (readOnlyNoop) return { changes: 0, lastInsertRowid: null };
+    const params = decodeSqlParams(rawParams);
+
+    if (!isWrite) {
+      if (this.pendingOps.length === 0) {
+        this.execStatementInternal(sql, params).toArray();
+        return { changes: 0, lastInsertRowid: null };
+      }
+      this.runDry(() => {
+        this.replayPending();
+        this.execStatementInternal(sql, params).toArray();
+        return null;
+      });
+      return { changes: 0, lastInsertRowid: null };
+    }
+
+    const res = this.runDry(() => {
+      this.replayPending();
+      this.checkStorageCap();
+      const cursor = this.execStatementInternal(sql, params);
+      cursor.toArray();
+      if (this.storage.sql.databaseSize > this.maxStorageBytes) {
+        throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+      }
+      const meta = this.storage.sql
+        .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
+        .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+      const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
+      const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
+      return { changes, lastInsertRowid };
+    });
+
+    this.pendingOps.push({ sql, params });
+    return res;
+  }
+
+  async query(sql: string, rawParams: unknown[] = []): Promise<Record<string, unknown>[]> {
+    if (this.brokenError) throw this.brokenError;
+    const { isWrite, readOnlyNoop } = checkSqlStatement(sql, this.readOnly, {
+      trusted: this.trusted,
+      objectExists: (type, name) => this.objectExists(type, name),
+    });
+    if (readOnlyNoop) return [];
+    const params = decodeSqlParams(rawParams);
+
+    if (!isWrite && this.pendingOps.length === 0) {
+      return this.collectRows(this.execStatementInternal(sql, params));
+    }
+
+    const rows = this.runDry(() => {
+      this.replayPending();
+      if (isWrite) this.checkStorageCap();
+      const collected = this.collectRows(this.execStatementInternal(sql, params));
+      if (isWrite && this.storage.sql.databaseSize > this.maxStorageBytes) {
+        throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+      }
+      return collected;
+    });
+
+    if (isWrite) {
+      this.pendingOps.push({ sql, params });
+    }
+    return rows;
+  }
+
+  async begin(): Promise<number> {
+    if (this.brokenError) throw this.brokenError;
+    if (this.savepoints.length >= MAX_TRANSACTIONS) {
+      throw new Error(`Transactions nest ${MAX_TRANSACTIONS} deep at most`);
+    }
+    this.savepoints.push(this.pendingOps.length);
+    return this.savepoints.length;
+  }
+
+  async commit(depth?: number): Promise<null> {
+    if (this.brokenError) throw this.brokenError;
+    if (this.savepoints.length === 0 && depth === undefined) {
+      throw new Error("No transaction is open");
+    }
+    if (depth !== undefined && (depth < 1 || depth !== this.savepoints.length)) {
+      this.brokenError = new Error(OUT_OF_ORDER);
+      throw this.brokenError;
+    }
+    this.savepoints.pop();
+    return null;
+  }
+
+  async rollback(depth?: number): Promise<null> {
+    if (this.brokenError) throw this.brokenError;
+    if (this.savepoints.length === 0 && depth === undefined) {
+      throw new Error("No transaction is open");
+    }
+    const level = depth ?? this.savepoints.length;
+    if (level < 1 || level > this.savepoints.length) {
+      this.brokenError = new Error(OUT_OF_ORDER);
+      throw this.brokenError;
+    }
+    this.pendingOps.length = this.savepoints[level - 1]!;
+    this.savepoints.length = level - 1;
+    return null;
   }
 
   /**
-   * Opens one lexical `this.storage.transaction(async () => ...)` level at `depth`.
-   * Commands targeting this transaction (or nested child `begin` commands) execute lexically
-   * INSIDE the `storage.transaction` closure. Commit returns cleanly; rollback throws
-   * `ROLLBACK_SENTINEL` so `workerd` rolls back the SQLite savepoint/transaction atomically.
+   * Atomically commits all staged writes (and optional delivery key into `_camel_deliveries`) for this event
+   * in a single synchronous SQLite transaction.
+   * Any nested `ctx.sql.transaction()` left open by the handler is rolled back first (matching LocalDatabase).
+   * `wrote` is true iff at least one committed handler statement actually wrote rows/schema (`cursor.rowsWritten > 0`).
    */
-  private runTxLevel(depth: number, onEntered: () => void): Promise<void> {
-    let postTxResolve: (() => void) | null = null;
-    let entered = false;
+  commitEvent(options?: { delivery?: string }): { wrote: boolean; deliveryRecorded: boolean } {
+    if (this.brokenError) {
+      const err = this.brokenError;
+      this.abortAll();
+      throw err;
+    }
+    if (this.readOnly) {
+      this.abortAll();
+      return { wrote: false, deliveryRecorded: false };
+    }
+    if (this.savepoints.length > 0) {
+      this.pendingOps.length = this.savepoints[0]!;
+      this.savepoints.length = 0;
+    }
+    const delivery = options?.delivery;
+    if (this.pendingOps.length === 0 && !delivery) {
+      return { wrote: false, deliveryRecorded: false };
+    }
 
-    const txPromise = this.storage.transaction(async () => {
-      const queue: TxCommand[] = [];
-      let notify: (() => void) | null = null;
-      const push = (cmd: TxCommand) => {
-        queue.push(cmd);
-        if (notify) {
-          const fn = notify;
-          notify = null;
-          fn();
-        }
-      };
-
-      this.txStack.push({ depth, push });
-      entered = true;
-      onEntered();
-
-      try {
-        while (true) {
-          while (queue.length === 0) {
-            await new Promise<void>((r) => {
-              notify = r;
-            });
+    let wrote = false;
+    let deliveryRecorded = false;
+    try {
+      this.storage.transactionSync(() => {
+        if (this.pendingOps.length > 0) {
+          this.checkStorageCap();
+          for (const op of this.pendingOps) {
+            const cursor = this.execStatementInternal(op.sql, op.params);
+            cursor.toArray();
+            if (cursor.rowsWritten > 0) wrote = true;
           }
-          const cmd = queue.shift()!;
-          if (cmd.kind === "exec") {
-            try {
-              cmd.resolve(this.execRaw(cmd.sql!, cmd.params!));
-            } catch (err) {
-              cmd.reject(err);
-            }
-          } else if (cmd.kind === "query") {
-            try {
-              cmd.resolve(this.queryRaw(cmd.sql!, cmd.params!));
-            } catch (err) {
-              cmd.reject(err);
-            }
-          } else if (cmd.kind === "begin") {
-            const childDepth = depth + 1;
-            if (childDepth > MAX_TRANSACTIONS) {
-              cmd.reject(new Error(`Transactions nest ${MAX_TRANSACTIONS} deep at most`));
-              continue;
-            }
-            // Start nested `storage.transaction` lexically inside THIS parent transaction!
-            // Parent awaits child completion (while incoming commands route to txStack[top] = child).
-            try {
-              await this.runTxLevel(childDepth, () => {
-                cmd.resolve(childDepth);
-              });
-            } catch (err) {
-              if (err !== ROLLBACK_SENTINEL) {
-                throw err;
-              }
-              // Child rolled back its own savepoint cleanly; parent continues!
-            }
-          } else if (cmd.kind === "commit") {
-            this.txStack.pop();
-            postTxResolve = () => cmd.resolve(null);
-            return;
-          } else if (cmd.kind === "rollback") {
-            this.txStack.pop();
-            postTxResolve = () => cmd.resolve(null);
-            throw ROLLBACK_SENTINEL;
+          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
+            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
           }
         }
-      } finally {
-        if (this.txStack.length > 0 && this.txStack[this.txStack.length - 1]!.depth === depth) {
-          this.txStack.pop();
+        if (delivery) {
+          const now = Date.now();
+          this.storage.sql.exec(DELIVERIES_TABLE_SQL).toArray();
+          this.storage.sql
+            .exec("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", delivery, now)
+            .toArray();
+          this.storage.sql
+            .exec("delete from _camel_deliveries where at < ?", now - DELIVERIES_KEPT_MS)
+            .toArray();
+          deliveryRecorded = true;
         }
-      }
-    });
+      });
+    } finally {
+      this.pendingOps.length = 0;
+      this.savepoints.length = 0;
+    }
+    return { wrote, deliveryRecorded };
+  }
 
-    return txPromise.then(
-      () => {
-        postTxResolve?.();
-      },
-      (err) => {
-        if (err === ROLLBACK_SENTINEL) {
-          postTxResolve?.();
-          throw ROLLBACK_SENTINEL;
-        }
-        if (!entered) throw err;
-        postTxResolve?.();
-        throw err;
-      },
+  /** Discards all staged uncommitted writes and open savepoints. */
+  abortAll(): void {
+    this.pendingOps.length = 0;
+    this.savepoints.length = 0;
+  }
+}
+
+// ============================================================================
+// Logical Export / Import & Deterministic Checksums
+// ============================================================================
+interface ShardSchemaDump {
+  tables: Array<{ name: string; sql: string }>;
+  indexes: Array<{ name: string; tableName: string; sql: string }>;
+  triggers: Array<{ name: string; tableName: string; sql: string }>;
+  views: Array<{ name: string; sql: string }>;
+  sequences: Array<{ name: string; seq: number }>;
+}
+
+interface ExportCursor {
+  tableIndex: number;
+  afterRowid?: number;
+  offset?: number;
+}
+
+interface ExportChunk {
+  table: string;
+  columns: string[];
+  rows: unknown[][];
+}
+
+interface ShardStats {
+  tables: Record<string, { rowCount: number; sha256: string }>;
+  totalRows: number;
+  schemaSha256: string;
+  databaseSizeBytes: number;
+}
+
+interface TableMeta {
+  name: string;
+  columns: string[];
+  pkColumns: string[];
+  withoutRowid: boolean;
+  rowidExpr: string | null;
+}
+
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+function isInternalSchemaName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith("sqlite_") || lower.startsWith("_cf_");
+}
+
+function readShardSchema(sql: SqlStorage): ShardSchemaDump {
+  const tableRows = sql
+    .exec(
+      "SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND sql IS NOT NULL ORDER BY name ASC",
+    )
+    .toArray() as Array<{ name: string; sql: string }>;
+  const tables = tableRows
+    .filter((r) => !isInternalSchemaName(r.name))
+    .map((r) => ({ name: r.name, sql: r.sql }));
+
+  const indexRows = sql
+    .exec(
+      "SELECT name, tbl_name AS tableName, sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL ORDER BY name ASC",
+    )
+    .toArray() as Array<{ name: string; tableName: string; sql: string }>;
+  const indexes = indexRows
+    .filter((r) => !isInternalSchemaName(r.name) && !isInternalSchemaName(r.tableName))
+    .map((r) => ({ name: r.name, tableName: r.tableName, sql: r.sql }));
+
+  const triggerRows = sql
+    .exec(
+      "SELECT name, tbl_name AS tableName, sql FROM sqlite_schema WHERE type = 'trigger' AND sql IS NOT NULL ORDER BY name ASC",
+    )
+    .toArray() as Array<{ name: string; tableName: string; sql: string }>;
+  const triggers = triggerRows
+    .filter((r) => !isInternalSchemaName(r.name) && !isInternalSchemaName(r.tableName))
+    .map((r) => ({ name: r.name, tableName: r.tableName, sql: r.sql }));
+
+  const viewRows = sql
+    .exec(
+      "SELECT name, sql FROM sqlite_schema WHERE type = 'view' AND sql IS NOT NULL ORDER BY name ASC",
+    )
+    .toArray() as Array<{ name: string; sql: string }>;
+  const views = viewRows
+    .filter((r) => !isInternalSchemaName(r.name))
+    .map((r) => ({ name: r.name, sql: r.sql }));
+
+  const hasSeq =
+    sql
+      .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'sqlite_sequence'")
+      .toArray().length > 0;
+  let sequences: Array<{ name: string; seq: number }> = [];
+  if (hasSeq) {
+    const seqRows = sql
+      .exec("SELECT name, seq FROM sqlite_sequence ORDER BY name ASC")
+      .toArray() as Array<{ name: string; seq: number }>;
+    sequences = seqRows
+      .filter((r) => !isInternalSchemaName(r.name))
+      .map((r) => ({ name: r.name, seq: Number(r.seq) }));
+  }
+
+  return { tables, indexes, triggers, views, sequences };
+}
+
+function getTableMeta(sql: SqlStorage, tableName: string, wrMap: Map<string, boolean>): TableMeta {
+  const info = sql
+    .exec(`PRAGMA table_info(${quoteIdent(tableName)})`)
+    .toArray() as Array<{ cid: number; name: string; pk: number }>;
+  info.sort((a, b) => Number(a.cid) - Number(b.cid));
+  const columns = info.map((c) => c.name);
+  const pkColumns = info
+    .filter((c) => Number(c.pk) > 0)
+    .sort((a, b) => Number(a.pk) - Number(b.pk))
+    .map((c) => c.name);
+  const withoutRowid = wrMap.get(tableName) === true;
+  let rowidExpr: string | null = null;
+  if (!withoutRowid) {
+    const lowerCols = new Set(columns.map((c) => c.toLowerCase()));
+    if (!lowerCols.has("_rowid_")) rowidExpr = "_rowid_";
+    else if (!lowerCols.has("rowid")) rowidExpr = "rowid";
+    else if (!lowerCols.has("oid")) rowidExpr = "oid";
+  }
+  return { name: tableName, columns, pkColumns, withoutRowid, rowidExpr };
+}
+
+function readWithoutRowidMap(sql: SqlStorage): Map<string, boolean> {
+  const map = new Map<string, boolean>();
+  const list = sql.exec("PRAGMA table_list").toArray() as Array<{
+    schema?: string;
+    name?: string;
+    type?: string;
+    wr?: number;
+  }>;
+  for (const row of list) {
+    if (row.schema === "main" && row.type === "table" && typeof row.name === "string") {
+      map.set(row.name, Number(row.wr) === 1);
+    }
+  }
+  return map;
+}
+
+/**
+ * Builds a SELECT projection that preserves exact 64-bit SQLite integers (> Number.MAX_SAFE_INTEGER)
+ * via a single packed JSON array column (`__bi`) so wide tables (50–98 columns) never exceed
+ * workerd SQLite's 100-column result-set limit (`SQLITE_MAX_COLUMN`).
+ */
+function buildExactSelectProjection(columns: string[], includeRowidExpr?: string | null): string {
+  const parts: string[] = [];
+  if (includeRowidExpr) {
+    parts.push(`${includeRowidExpr} AS "__rid"`);
+  }
+  const bigExprs: string[] = [];
+  for (let i = 0; i < columns.length; i++) {
+    const q = quoteIdent(columns[i]!);
+    parts.push(`${q} AS "__c${i}"`);
+    bigExprs.push(
+      `CASE WHEN typeof(${q}) = 'integer' AND (${q} > 9007199254740991 OR ${q} < -9007199254740991) THEN CAST(${q} AS TEXT) ELSE NULL END`,
     );
   }
-
-  exec(sql: string, params: unknown[] = []): Promise<{ changes: number; lastInsertRowid: number | null }> {
-    return this.serialize(async () => {
-      if (this.brokenError) throw this.brokenError;
-      if (this.txStack.length === 0) {
-        return this.execRaw(sql, params);
-      }
-      return (await this.sendToTop({ kind: "exec", sql, params })) as {
-        changes: number;
-        lastInsertRowid: number | null;
-      };
-    });
+  if (bigExprs.length > 0) {
+    parts.push(`json_array(${bigExprs.join(", ")}) AS "__bi"`);
   }
+  return parts.join(", ");
+}
 
-  query(sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> {
-    return this.serialize(async () => {
-      if (this.brokenError) throw this.brokenError;
-      if (this.txStack.length === 0) {
-        return this.queryRaw(sql, params);
-      }
-      return (await this.sendToTop({ kind: "query", sql, params })) as Record<string, unknown>[];
-    });
+function decodeExactRow(raw: Record<string, SqlStorageValue>, colCount: number): unknown[] {
+  const out = new Array<unknown>(colCount);
+  const biRaw = raw["__bi"];
+  const bigArr =
+    typeof biRaw === "string" && biRaw.includes('"')
+      ? (JSON.parse(biRaw) as Array<string | null>)
+      : null;
+  for (let i = 0; i < colCount; i++) {
+    const bigText = bigArr ? bigArr[i] : null;
+    if (typeof bigText === "string") {
+      out[i] = { $bigint: bigText };
+    } else {
+      out[i] = encodeSqlValue(raw[`__c${i}`]);
+    }
   }
+  return out;
+}
 
-  begin(): Promise<number> {
-    return this.serialize(async () => {
-      if (this.brokenError) throw this.brokenError;
-      if (this.txStack.length >= MAX_TRANSACTIONS) {
-        throw new Error(`Transactions nest ${MAX_TRANSACTIONS} deep at most`);
-      }
-      if (this.txStack.length === 0) {
-        return await new Promise<number>((resolve, reject) => {
-          let settled = false;
-          this.runTxLevel(1, () => {
-            if (!settled) {
-              settled = true;
-              resolve(1);
-            }
-          }).catch((err) => {
-            if (err === ROLLBACK_SENTINEL) return;
-            if (!settled) {
-              settled = true;
-              reject(err);
-            }
-          });
-        });
-      }
-      return (await this.sendToTop({ kind: "begin" })) as number;
-    });
-  }
+function computeShardStats(sql: SqlStorage, preloadedSchema?: ShardSchemaDump): ShardStats {
+  const schema = preloadedSchema ?? readShardSchema(sql);
+  const wrMap = readWithoutRowidMap(sql);
+  const tablesStats: Record<string, { rowCount: number; sha256: string }> = {};
+  let totalRows = 0;
 
-  commit(depth?: number): Promise<null> {
-    return this.serialize(async () => {
-      if (this.brokenError) throw this.brokenError;
-      if (this.txStack.length === 0 && depth === undefined) {
-        throw new Error("No transaction is open");
-      }
-      if (depth !== undefined && (depth < 1 || depth !== this.txStack.length)) {
-        this.brokenError = new Error(OUT_OF_ORDER);
-        throw this.brokenError;
-      }
-      await this.sendToTop({ kind: "commit" });
-      return null;
-    });
-  }
+  const CHUNK_SIZE = 500;
+  for (const tbl of schema.tables) {
+    const meta = getTableMeta(sql, tbl.name, wrMap);
+    const hasher = new Sha256();
+    let rowCount = 0;
 
-  rollback(depth?: number): Promise<null> {
-    return this.serialize(async () => {
-      if (this.brokenError) throw this.brokenError;
-      if (this.txStack.length === 0 && depth === undefined) {
-        throw new Error("No transaction is open");
-      }
-      const level = depth ?? this.txStack.length;
-      if (level < 1 || level > this.txStack.length) {
-        this.brokenError = new Error(OUT_OF_ORDER);
-        throw this.brokenError;
-      }
-      while (this.txStack.length >= level) {
-        await this.sendToTop({ kind: "rollback" });
-      }
-      return null;
-    });
-  }
+    if (meta.columns.length > 0) {
+      const proj = buildExactSelectProjection(meta.columns, null);
+      const orderCols = (meta.pkColumns.length > 0 ? meta.pkColumns : meta.columns)
+        .map((c) => `${quoteIdent(c)} ASC`)
+        .join(", ");
+      const baseQuery = `SELECT ${proj} FROM ${quoteIdent(meta.name)} ORDER BY ${orderCols} LIMIT ? OFFSET ?`;
 
-  /** Roll back any transactions still open when an execution finishes, throws, or disconnects. */
-  async abortAll(): Promise<void> {
-    await this.serialize(async () => {
-      while (this.txStack.length > 0) {
-        try {
-          await this.sendToTop({ kind: "rollback" });
-        } catch {
-          break;
+      let offset = 0;
+      for (;;) {
+        const batch = sql.exec(baseQuery, CHUNK_SIZE, offset).toArray();
+        if (batch.length === 0) break;
+        for (const rawRow of batch) {
+          const encoded = decodeExactRow(rawRow, meta.columns.length);
+          hasher.update(JSON.stringify(encoded));
+          hasher.update("\n");
+          rowCount++;
         }
+        offset += batch.length;
+        if (batch.length < CHUNK_SIZE) break;
       }
-    });
+    }
+
+    tablesStats[tbl.name] = { rowCount, sha256: hasher.digestHex() };
+    totalRows += rowCount;
   }
+
+  const canonicalSchema = {
+    tables: schema.tables.map((t) => ({ name: t.name, sql: t.sql.trim() })),
+    indexes: schema.indexes.map((i) => ({ name: i.name, tableName: i.tableName, sql: i.sql.trim() })),
+    triggers: schema.triggers.map((t) => ({ name: t.name, tableName: t.tableName, sql: t.sql.trim() })),
+    views: schema.views.map((v) => ({ name: v.name, sql: v.sql.trim() })),
+    sequences: schema.sequences,
+  };
+
+  return {
+    tables: tablesStats,
+    totalRows,
+    schemaSha256: sha256Hex(JSON.stringify(canonicalSchema)),
+    databaseSizeBytes: sql.databaseSize,
+  };
+}
+
+function shouldRollbackFromResult(result: ExecuteResult): boolean {
+  if (!result.returned?.json || result.returned.index === undefined) return false;
+  const raw = result.output[result.returned.index];
+  if (typeof raw !== "string") return false;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed !== null && typeof parsed === "object" && (parsed as { ok?: unknown }).ok === false) {
+      return true;
+    }
+  } catch {
+    // Non-JSON or truncated return payload -> do not treat as ok:false
+  }
+  return false;
 }
 
 // ============================================================================
 // BotShardDO Durable Object Class
 // ============================================================================
 export class BotShardDO extends DurableObject<BotShardEnv> {
-  async alarm(): Promise<void> {
-    // Native DO alarm hook for scheduled runs.
-    // Records last alarm invocation in internal metadata table if present; ready for Phase 2/3 dispatch.
+  // Lightweight in-DO per-shard async turn lock (serializes write events and admin mutations
+  // WITHOUT holding workerd's blockConcurrencyWhile input/output gates).
+  private turnTail: Promise<void> = Promise.resolve();
+
+  private acquireTurn(): Promise<() => void> {
+    let release!: () => void;
+    const next = new Promise<void>((r) => {
+      release = r;
+    });
+    const prev = this.turnTail;
+    this.turnTail = prev.then(
+      () => next,
+      () => next,
+    );
+    return prev.then(
+      () => release,
+      () => release,
+    );
+  }
+
+  private async withTurn<T>(fn: () => Promise<T> | T): Promise<T> {
+    const release = await this.acquireTurn();
     try {
-      const hasTable =
-        this.ctx.storage.sql
-          .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_do_alarms'")
-          .toArray().length > 0;
-      if (!hasTable) return;
-      const now = Date.now();
-      this.ctx.storage.sql.exec(
-        "UPDATE _camel_do_alarms SET fired_at = ? WHERE fire_at <= ? AND fired_at IS NULL",
-        now,
-        now + 50,
-      );
-      const next = this.ctx.storage.sql
-        .exec("SELECT MIN(fire_at) AS next_at FROM _camel_do_alarms WHERE fired_at IS NULL")
-        .toArray()[0] as { next_at?: number | null } | undefined;
-      if (next?.next_at !== null && next?.next_at !== undefined) {
-        await this.ctx.storage.setAlarm(Number(next.next_at));
-      }
-    } catch {
-      // Never crash DO on alarm bookkeeping failure
+      return await fn();
+    } finally {
+      release();
     }
   }
 
@@ -647,7 +1617,6 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         return Response.json({ ok: false, error: "Expected WebSocket upgrade" }, { status: 426 });
       }
       const nativeSql = url.searchParams.get("nativeSql") === "1";
-      const nativeImages = url.searchParams.get("nativeImages") === "1";
       const readOnly = url.searchParams.get("readOnly") === "1";
       const maxStorageParam = Number(url.searchParams.get("maxStorageBytes") ?? "");
       const maxStorageBytes =
@@ -657,10 +1626,15 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const memParam = Number(url.searchParams.get("memoryLimitBytes") ?? "");
       const memoryLimitBytes =
         Number.isFinite(memParam) && memParam > 0 ? Math.floor(memParam) : undefined;
+      const deliveryParam = url.searchParams.get("delivery");
+      const delivery = nativeSql && !readOnly && deliveryParam ? deliveryParam : undefined;
 
       const sqlSession = nativeSql
         ? new NativeSqlSession(this.ctx.storage, { readOnly, maxStorageBytes })
         : null;
+
+      let releaseTurn: (() => void) | null = null;
+      const needsWriteTurn = Boolean(sqlSession && !readOnly);
 
       const pair = new WebSocketPair();
       const client = pair[0];
@@ -668,71 +1642,67 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
 
       attachExecWebSocket(server, {
         memoryLimitBytes,
-        interceptTool:
-          sqlSession || nativeImages
-            ? (name, rawArgs) => {
-                const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
-                  string,
-                  unknown
-                >;
-                if (sqlSession) {
-                  if (name === "sql_exec") {
-                    return sqlSession.exec(
-                      String(args.sql ?? ""),
-                      Array.isArray(args.params) ? args.params : [],
-                    );
-                  }
-                  if (name === "sql_query") {
-                    return sqlSession.query(
-                      String(args.sql ?? ""),
-                      Array.isArray(args.params) ? args.params : [],
-                    );
-                  }
-                  if (name === "sql_begin") {
-                    return sqlSession.begin();
-                  }
-                  if (name === "sql_commit") {
-                    const depth = typeof args.depth === "number" ? args.depth : undefined;
-                    return sqlSession.commit(depth);
-                  }
-                  if (name === "sql_rollback") {
-                    const depth = typeof args.depth === "number" ? args.depth : undefined;
-                    return sqlSession.rollback(depth);
-                  }
-                }
-                if (nativeImages) {
-                  if (name === "images_render_svg" && typeof args.svg === "string") {
-                    const opts = (args.options ?? {}) as {
-                      width?: number;
-                      height?: number;
-                      background?: string;
-                    };
-                    return renderSvg(args.svg, opts).then((res) => ({
-                      dataBase64: bytesToBase64(res.data),
-                      width: res.width,
-                      height: res.height,
-                      size: res.data.byteLength,
-                      contentType: "image/png",
-                    }));
-                  }
-                  if (name === "images_encode_png" && typeof args.rgbaBase64 === "string") {
-                    return encodePng(
-                      base64ToBytes(args.rgbaBase64),
-                      args.width,
-                      args.height,
-                    ).then((res) => ({
-                      dataBase64: bytesToBase64(res.data),
-                      width: res.width,
-                      height: res.height,
-                      size: res.data.byteLength,
-                      contentType: "image/png",
-                    }));
-                  }
-                }
-                return undefined;
+        onBeforeExecute: needsWriteTurn
+          ? async () => {
+              releaseTurn = await this.acquireTurn();
+            }
+          : undefined,
+        onAfterExecute: sqlSession
+          ? (outcome) => {
+              if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
+                sqlSession.abortAll();
+              } else {
+                const { wrote, deliveryRecorded } = sqlSession.commitEvent(delivery ? { delivery } : undefined);
+                if (wrote) outcome.result.sqlWrote = true;
+                if (deliveryRecorded) outcome.result.deliveryRecorded = true;
               }
-            : undefined,
-        onCleanup: sqlSession ? () => sqlSession.abortAll() : undefined,
+              if (outcome.ok) {
+                outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
+              }
+            }
+          : undefined,
+        interceptTool: sqlSession
+          ? (name, rawArgs) => {
+              const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
+                string,
+                unknown
+              >;
+              if (args.shared !== true) {
+                if (name === "sql_exec") {
+                  return sqlSession.exec(
+                    String(args.sql ?? ""),
+                    Array.isArray(args.params) ? args.params : [],
+                  );
+                }
+                if (name === "sql_query") {
+                  return sqlSession.query(
+                    String(args.sql ?? ""),
+                    Array.isArray(args.params) ? args.params : [],
+                  );
+                }
+                if (name === "sql_begin") {
+                  return sqlSession.begin();
+                }
+                if (name === "sql_commit") {
+                  const depth = typeof args.depth === "number" ? args.depth : undefined;
+                  return sqlSession.commit(depth);
+                }
+                if (name === "sql_rollback") {
+                  const depth = typeof args.depth === "number" ? args.depth : undefined;
+                  return sqlSession.rollback(depth);
+                }
+              }
+              return undefined;
+            }
+          : undefined,
+        onCleanup: () => {
+          sqlSession?.abortAll();
+          if (releaseTurn) {
+            const fn = releaseTurn;
+            releaseTurn = null;
+            fn();
+          }
+        },
       });
 
       return new Response(null, { status: 101, webSocket: client });
@@ -754,17 +1724,21 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     // 3. Shard wipe: DELETE /v1/shards/:shardId
     if (shardMatch && request.method === "DELETE") {
       const shardId = decodeURIComponent(shardMatch[1]!);
-      await this.ctx.storage.deleteAlarm();
-      await this.ctx.storage.deleteAll();
-      return Response.json({ ok: true, shardId, wiped: true });
+      return await this.withTurn(async () => {
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return Response.json({ ok: true, shardId, wiped: true });
+      });
     }
 
-    // 4. Direct SQL / migration execution: POST /v1/shards/:shardId/sql
+    // 4. Direct SQL execution: POST /v1/shards/:shardId/sql
     const sqlMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/sql$/);
     if (sqlMatch && request.method === "POST") {
       let body: {
         statements?: Array<string | { sql: string; params?: unknown[]; kind?: "exec" | "query" }>;
         readOnly?: boolean;
+        trusted?: boolean;
+        dryRun?: boolean;
         maxStorageBytes?: number;
       };
       try {
@@ -779,66 +1753,636 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         );
       }
       const readOnly = body.readOnly === true;
+      const trusted = body.trusted === true;
+      const dryRun = body.dryRun === true;
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
           ? Math.floor(body.maxStorageBytes)
           : DEFAULT_MAX_STORAGE_BYTES;
 
-      const session = new NativeSqlSession(this.ctx.storage, { readOnly, maxStorageBytes });
-      try {
-        const results = await this.ctx.storage.transaction(async () => {
-          const out: unknown[] = [];
-          for (const item of body.statements!) {
-            const sql = typeof item === "string" ? item : item.sql;
-            const params = typeof item === "string" ? [] : (item.params ?? []);
-            const words = sqlWords(sql);
-            const first = words[0] ?? "";
-            const isQuery =
-              typeof item !== "string" && item.kind
-                ? item.kind === "query"
-                : first === "SELECT" || first === "WITH" || first === "VALUES" || first === "EXPLAIN";
-            if (isQuery) {
-              out.push({ rows: await session.query(sql, params) });
-            } else {
-              out.push(await session.exec(sql, params));
+      const executeSql = () => {
+        try {
+          const runStatements = (): unknown[] => {
+            const out: unknown[] = [];
+            for (const item of body.statements!) {
+              const sql = typeof item === "string" ? item : item.sql;
+              const rawParams = typeof item === "string" ? [] : (item.params ?? []);
+              const checked = checkSqlStatement(sql, readOnly, {
+                trusted,
+                objectExists: (type, name) =>
+                  this.ctx.storage.sql
+                    .exec("SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1", type, name)
+                    .toArray().length > 0,
+              });
+              if (checked.readOnlyNoop) {
+                const isQuery = typeof item !== "string" && item.kind ? item.kind === "query" : false;
+                out.push(isQuery ? { rows: [] } : { changes: 0, lastInsertRowid: null });
+                continue;
+              }
+              const params = decodeSqlParams(rawParams);
+              if (checked.isWrite && this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
+                throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+              }
+              const isQuery =
+                typeof item !== "string" && item.kind ? item.kind === "query" : checked.isQuery;
+              const prepared = prepareSqlWithParamOverflow(sql, params);
+              const cursor = this.ctx.storage.sql.exec(prepared.sql, ...prepared.bindParams);
+              if (isQuery) {
+                const rows: Record<string, unknown>[] = [];
+                let bytes = 0;
+                for (const row of cursor) {
+                  if (rows.length >= MAX_ROWS) {
+                    throw new Error(`The query returned more than ${MAX_ROWS} rows`);
+                  }
+                  for (const value of Object.values(row)) {
+                    bytes +=
+                      typeof value === "string"
+                        ? value.length
+                        : value instanceof ArrayBuffer
+                          ? value.byteLength
+                          : ArrayBuffer.isView(value)
+                            ? value.byteLength
+                            : 8;
+                  }
+                  if (bytes > MAX_RESULT_BYTES) {
+                    throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
+                  }
+                  rows.push(encodeSqlRow(row as Record<string, unknown>));
+                }
+                if (checked.isWrite && this.ctx.storage.sql.databaseSize > maxStorageBytes) {
+                  throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                }
+                out.push({ rows });
+              } else {
+                cursor.toArray();
+                if (!checked.isWrite) {
+                  out.push({ changes: 0, lastInsertRowid: null });
+                } else {
+                  if (this.ctx.storage.sql.databaseSize > maxStorageBytes) {
+                    throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                  }
+                  const meta = this.ctx.storage.sql
+                    .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
+                    .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+                  const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
+                  const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
+                  out.push({ changes, lastInsertRowid });
+                }
+              }
             }
+            return out;
+          };
+          let results!: unknown[];
+          if (dryRun) {
+            try {
+              this.ctx.storage.transactionSync(() => {
+                results = runStatements();
+                throw DRY_RUN_SENTINEL;
+              });
+            } catch (err) {
+              if (err !== DRY_RUN_SENTINEL) throw err;
+            }
+          } else {
+            results = this.ctx.storage.transactionSync(runStatements);
           }
-          return out;
-        });
-        return Response.json({
-          ok: true,
-          results,
-          databaseSizeBytes: this.ctx.storage.sql.databaseSize,
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        const status =
-          message === READ_ONLY_REFUSAL
-            ? 403
-            : message.startsWith("The database is full")
-              ? 507
-              : 400;
-        return Response.json({ ok: false, error: message }, { status });
-      }
+          return Response.json({
+            ok: true,
+            results,
+            databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          const status =
+            message === READ_ONLY_REFUSAL
+              ? 403
+              : message.startsWith("The database is full")
+                ? 507
+                : 400;
+          return Response.json({ ok: false, error: message }, { status });
+        }
+      };
+
+      // Pure read-only queries read committed SQLite state directly without queuing behind a long-running
+      // `/v1/exec` write turn (NativeSqlSession only mutates SQLite inside synchronous `transactionSync()` on commit).
+      return readOnly && !dryRun ? executeSql() : await this.withTurn(executeSql);
     }
 
-    // 5. Alarm scheduling helper: POST /v1/shards/:shardId/alarm
-    const alarmMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/alarm$/);
-    if (alarmMatch && request.method === "POST") {
-      const body = (await request.json()) as { name?: string; fireAtMs?: number; data?: unknown };
-      const name = String(body.name ?? "default");
-      const fireAtMs = Number(body.fireAtMs ?? Date.now() + 500);
-      this.ctx.storage.sql.exec(
-        "CREATE TABLE IF NOT EXISTS _camel_do_alarms (name TEXT PRIMARY KEY, fire_at INTEGER NOT NULL, data TEXT NOT NULL, fired_at INTEGER)",
+    // 5. Append-only SHA-256 verified migrations: POST /v1/shards/:shardId/migrate
+    const migrateMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/migrate$/);
+    if (migrateMatch && request.method === "POST") {
+      const shardId = decodeURIComponent(migrateMatch[1]!);
+      let body: { sqls?: unknown; maxStorageBytes?: number };
+      try {
+        body = (await request.json()) as typeof body;
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+      }
+      if (!Array.isArray(body.sqls) || !body.sqls.every((s) => typeof s === "string")) {
+        return Response.json(
+          { ok: false, error: "Body must include a `sqls` array of SQL strings" },
+          { status: 400 },
+        );
+      }
+      const sqls = body.sqls as string[];
+      const maxStorageBytes =
+        typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
+          ? Math.floor(body.maxStorageBytes)
+          : DEFAULT_MAX_STORAGE_BYTES;
+
+      const hashes = sqls.map((s) => sha256Hex(s));
+
+      return await this.withTurn(() => {
+        try {
+          const summary = this.ctx.storage.transactionSync(() => {
+            const exists =
+              this.ctx.storage.sql
+                .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_migrations'")
+                .toArray().length > 0;
+            const existing = exists
+              ? (this.ctx.storage.sql
+                  .exec("SELECT id, checksum FROM _camel_migrations ORDER BY id ASC")
+                  .toArray() as Array<{ id: number; checksum: string }>)
+              : [];
+            if (existing.length > sqls.length) {
+              throw new Error("Migrations are append-only: an applied migration was removed");
+            }
+            for (let i = 0; i < existing.length; i++) {
+              if (Number(existing[i]!.id) !== i || existing[i]!.checksum !== hashes[i]) {
+                throw new Error(`Migration ${i + 1} changed after it was applied`);
+              }
+            }
+            if (existing.length === sqls.length) {
+              return { applied: 0, total: sqls.length };
+            }
+            this.ctx.storage.sql.exec(
+              "CREATE TABLE IF NOT EXISTS _camel_migrations (id INTEGER PRIMARY KEY, checksum TEXT NOT NULL)",
+            );
+            for (let i = existing.length; i < sqls.length; i++) {
+              const statements = splitSqlStatements(sqls[i]!);
+              for (const stmt of statements) {
+                const { isWrite } = checkSqlStatement(stmt, false, { trusted: false });
+                if (isWrite && this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
+                  throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                }
+                this.ctx.storage.sql.exec(stmt).toArray();
+                if (isWrite && this.ctx.storage.sql.databaseSize > maxStorageBytes) {
+                  throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                }
+              }
+              this.ctx.storage.sql.exec(
+                "INSERT INTO _camel_migrations (id, checksum) VALUES (?, ?)",
+                i,
+                hashes[i]!,
+              );
+            }
+            return { applied: sqls.length - existing.length, total: sqls.length };
+          });
+          return Response.json({
+            ok: true,
+            shardId,
+            applied: summary.applied,
+            total: summary.total,
+            databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          const status = message.startsWith("The database is full")
+            ? 507
+            : message.includes("append-only") || message.includes("changed after it was applied")
+              ? 409
+              : 400;
+          return Response.json({ ok: false, error: message }, { status });
+        }
+      });
+    }
+
+    // 6. Paginated logical export with deterministic SHA-256 checksums: POST /v1/shards/:shardId/export
+    const exportMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/export$/);
+    if (exportMatch && request.method === "POST") {
+      const shardId = decodeURIComponent(exportMatch[1]!);
+      let body: {
+        cursor?: ExportCursor | null;
+        maxRowsPerPage?: number;
+        maxBytesPerPage?: number;
+        includeSchema?: boolean;
+        includeChecksums?: boolean;
+        statsOnly?: boolean;
+      } = {};
+      try {
+        const text = await request.text();
+        if (text.trim()) body = JSON.parse(text) as typeof body;
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+      }
+
+      const maxRowsPerPage = Math.max(
+        1,
+        Math.min(5000, Math.floor(Number(body.maxRowsPerPage ?? 1000) || 1000)),
       );
-      this.ctx.storage.sql.exec(
-        "INSERT INTO _camel_do_alarms (name, fire_at, data, fired_at) VALUES (?, ?, ?, NULL) ON CONFLICT(name) DO UPDATE SET fire_at = excluded.fire_at, data = excluded.data, fired_at = NULL",
-        name,
-        fireAtMs,
-        JSON.stringify(body.data ?? null),
+      const maxBytesPerPage = Math.max(
+        64 * 1024,
+        Math.min(8 * 1024 * 1024, Math.floor(Number(body.maxBytesPerPage ?? 2 * 1024 * 1024) || 2 * 1024 * 1024)),
       );
-      await this.ctx.storage.setAlarm(fireAtMs);
-      return Response.json({ ok: true, name, fireAtMs });
+
+      return await this.withTurn(() => {
+        try {
+          const schema = readShardSchema(this.ctx.storage.sql);
+          if (body.statsOnly === true) {
+            const stats = computeShardStats(this.ctx.storage.sql, schema);
+            return Response.json({
+              ok: true,
+              shardId,
+              ...(body.includeSchema ? { schema } : {}),
+              chunks: [],
+              nextCursor: null,
+              done: true,
+              stats,
+            });
+          }
+
+          const wrMap = readWithoutRowidMap(this.ctx.storage.sql);
+          const startCursor = body.cursor ?? null;
+          let tableIndex = startCursor ? Math.max(0, Math.floor(startCursor.tableIndex)) : 0;
+          let afterRowid = startCursor?.afterRowid;
+          let offset = startCursor?.offset ?? 0;
+
+          const chunks: ExportChunk[] = [];
+          let totalRowsSent = 0;
+          let totalBytesSent = 0;
+          let nextCursor: ExportCursor | null = null;
+
+          while (tableIndex < schema.tables.length) {
+            const tbl = schema.tables[tableIndex]!;
+            const meta = getTableMeta(this.ctx.storage.sql, tbl.name, wrMap);
+            if (meta.columns.length === 0) {
+              tableIndex++;
+              afterRowid = undefined;
+              offset = 0;
+              continue;
+            }
+
+            const remainingRows = maxRowsPerPage - totalRowsSent;
+            if (remainingRows <= 0) {
+              nextCursor = {
+                tableIndex,
+                ...(afterRowid !== undefined ? { afterRowid } : {}),
+                ...(meta.rowidExpr === null ? { offset } : {}),
+              };
+              break;
+            }
+
+            const proj = buildExactSelectProjection(meta.columns, meta.rowidExpr);
+            // Fetch up to remainingRows + 1 so we know whether more rows remain in this table.
+            const fetchLimit = remainingRows + 1;
+            let rawRows: Record<string, SqlStorageValue>[];
+            if (meta.rowidExpr !== null) {
+              if (afterRowid !== undefined) {
+                rawRows = this.ctx.storage.sql
+                  .exec(
+                    `SELECT ${proj} FROM ${quoteIdent(meta.name)} WHERE ${meta.rowidExpr} > ? ORDER BY ${meta.rowidExpr} ASC LIMIT ?`,
+                    afterRowid,
+                    fetchLimit,
+                  )
+                  .toArray();
+              } else {
+                rawRows = this.ctx.storage.sql
+                  .exec(
+                    `SELECT ${proj} FROM ${quoteIdent(meta.name)} ORDER BY ${meta.rowidExpr} ASC LIMIT ?`,
+                    fetchLimit,
+                  )
+                  .toArray();
+              }
+            } else {
+              const orderCols = (meta.pkColumns.length > 0 ? meta.pkColumns : meta.columns)
+                .map((c) => `${quoteIdent(c)} ASC`)
+                .join(", ");
+              rawRows = this.ctx.storage.sql
+                .exec(
+                  `SELECT ${proj} FROM ${quoteIdent(meta.name)} ORDER BY ${orderCols} LIMIT ? OFFSET ?`,
+                  fetchLimit,
+                  offset,
+                )
+                .toArray();
+            }
+
+            const hasMoreInTable = rawRows.length > remainingRows;
+            const candidateCount = Math.min(rawRows.length, remainingRows);
+            const rowsOut: unknown[][] = [];
+            let stoppedEarlyByBytes = false;
+            let lastRowid: number | undefined = afterRowid;
+            let consumed = 0;
+
+            for (let r = 0; r < candidateCount; r++) {
+              const rawRow = rawRows[r]!;
+              const encoded = decodeExactRow(rawRow, meta.columns.length);
+              const rowBytes = JSON.stringify(encoded).length;
+              if (totalRowsSent > 0 && totalBytesSent + rowBytes > maxBytesPerPage) {
+                stoppedEarlyByBytes = true;
+                break;
+              }
+              rowsOut.push(encoded);
+              totalRowsSent++;
+              totalBytesSent += rowBytes;
+              consumed++;
+              if (meta.rowidExpr !== null) {
+                lastRowid = Number(rawRow.__rid);
+              }
+            }
+
+            if (rowsOut.length > 0) {
+              chunks.push({ table: meta.name, columns: meta.columns, rows: rowsOut });
+            }
+
+            if (stoppedEarlyByBytes || hasMoreInTable) {
+              if (meta.rowidExpr !== null) {
+                nextCursor = {
+                  tableIndex,
+                  ...(lastRowid !== undefined ? { afterRowid: lastRowid } : {}),
+                };
+              } else {
+                nextCursor = { tableIndex, offset: offset + consumed };
+              }
+              break;
+            }
+
+            // Finished this table cleanly; advance to next table.
+            tableIndex++;
+            afterRowid = undefined;
+            offset = 0;
+          }
+
+          const done = nextCursor === null;
+          const includeSchema = body.includeSchema ?? startCursor === null;
+          const includeChecksums = body.includeChecksums ?? done;
+
+          return Response.json({
+            ok: true,
+            shardId,
+            ...(includeSchema ? { schema } : {}),
+            chunks,
+            nextCursor,
+            done,
+            ...(includeChecksums ? { stats: computeShardStats(this.ctx.storage.sql, schema) } : {}),
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return Response.json({ ok: false, error: message }, { status: 400 });
+        }
+      });
+    }
+
+    // 7. Idempotent chunked import: POST /v1/shards/:shardId/import
+    const importMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/import$/);
+    if (importMatch && request.method === "POST") {
+      const shardId = decodeURIComponent(importMatch[1]!);
+      let body: {
+        mode?: "reset" | "append" | "finalize";
+        schema?: Partial<ShardSchemaDump>;
+        chunks?: ExportChunk[];
+        replace?: boolean;
+        maxStorageBytes?: number;
+      };
+      try {
+        body = (await request.json()) as typeof body;
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+      }
+
+      const mode = body.mode;
+      if (mode !== "reset" && mode !== "append" && mode !== "finalize") {
+        return Response.json(
+          { ok: false, error: 'mode must be "reset", "append", or "finalize"' },
+          { status: 400 },
+        );
+      }
+      const maxStorageBytes =
+        typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
+          ? Math.floor(body.maxStorageBytes)
+          : DEFAULT_MAX_STORAGE_BYTES;
+
+      return await this.withTurn(() => {
+        try {
+          if (mode === "reset") {
+            const tables = body.schema?.tables;
+            if (!Array.isArray(tables)) {
+              return Response.json(
+                { ok: false, error: 'mode "reset" requires schema.tables array' },
+                { status: 400 },
+              );
+            }
+            this.ctx.storage.sql.exec("PRAGMA foreign_keys = OFF");
+            try {
+              this.ctx.storage.transactionSync(() => {
+                // Drop existing views, triggers, indexes, tables (excluding sqlite_* and _cf_*)
+                const existing = this.ctx.storage.sql
+                  .exec(
+                    "SELECT type, name, sql FROM sqlite_schema WHERE type IN ('view', 'trigger', 'index', 'table')",
+                  )
+                  .toArray() as Array<{ type: string; name: string; sql: string | null }>;
+                for (const obj of existing) {
+                  if (obj.type === "view" && !isInternalSchemaName(obj.name)) {
+                    this.ctx.storage.sql.exec(`DROP VIEW IF EXISTS ${quoteIdent(obj.name)}`);
+                  }
+                }
+                for (const obj of existing) {
+                  if (obj.type === "trigger" && !isInternalSchemaName(obj.name)) {
+                    this.ctx.storage.sql.exec(`DROP TRIGGER IF EXISTS ${quoteIdent(obj.name)}`);
+                  }
+                }
+                for (const obj of existing) {
+                  if (obj.type === "index" && obj.sql !== null && !isInternalSchemaName(obj.name)) {
+                    this.ctx.storage.sql.exec(`DROP INDEX IF EXISTS ${quoteIdent(obj.name)}`);
+                  }
+                }
+                for (const obj of existing) {
+                  if (obj.type === "table" && !isInternalSchemaName(obj.name)) {
+                    this.ctx.storage.sql.exec(`DROP TABLE IF EXISTS ${quoteIdent(obj.name)}`);
+                  }
+                }
+                const hasSeq =
+                  this.ctx.storage.sql
+                    .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'sqlite_sequence'")
+                    .toArray().length > 0;
+                if (hasSeq) {
+                  this.ctx.storage.sql.exec(
+                    "DELETE FROM sqlite_sequence WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+                  );
+                }
+
+                // Create base tables (without indexes/triggers/views yet so bulk append runs cleanly)
+                for (const tbl of tables) {
+                  if (!tbl || typeof tbl.name !== "string" || typeof tbl.sql !== "string") {
+                    throw new Error("Each schema.tables entry must have string name and sql");
+                  }
+                  if (isInternalSchemaName(tbl.name)) continue;
+                  this.ctx.storage.sql.exec(tbl.sql).toArray();
+                }
+
+                if (this.ctx.storage.sql.databaseSize > maxStorageBytes) {
+                  throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                }
+              });
+            } finally {
+              this.ctx.storage.sql.exec("PRAGMA foreign_keys = ON");
+            }
+            return Response.json({
+              ok: true,
+              shardId,
+              mode: "reset",
+              tablesCreated: tables.filter((t) => !isInternalSchemaName(t.name)).length,
+              databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+            });
+          }
+
+          if (mode === "append") {
+            const chunks = body.chunks;
+            if (!Array.isArray(chunks)) {
+              return Response.json(
+                { ok: false, error: 'mode "append" requires a `chunks` array' },
+                { status: 400 },
+              );
+            }
+            const verb = body.replace === false ? "INSERT" : "INSERT OR REPLACE";
+            let rowsInserted = 0;
+
+            this.ctx.storage.sql.exec("PRAGMA foreign_keys = OFF");
+            try {
+              this.ctx.storage.transactionSync(() => {
+                if (this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
+                  throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                }
+                for (const chunk of chunks) {
+                  if (
+                    !chunk ||
+                    typeof chunk.table !== "string" ||
+                    !Array.isArray(chunk.columns) ||
+                    chunk.columns.length === 0 ||
+                    !Array.isArray(chunk.rows)
+                  ) {
+                    throw new Error("Invalid import chunk");
+                  }
+                  if (isInternalSchemaName(chunk.table)) {
+                    throw new Error(`Cannot import into internal table ${chunk.table}`);
+                  }
+                  const quotedTable = quoteIdent(chunk.table);
+                  const colList = chunk.columns.map(quoteIdent).join(", ");
+                  const defaultPlaceholders = chunk.columns.map(() => "?").join(", ");
+                  const defaultStmt = `${verb} INTO ${quotedTable} (${colList}) VALUES (${defaultPlaceholders})`;
+
+                  for (const row of chunk.rows) {
+                    if (!Array.isArray(row) || row.length !== chunk.columns.length) {
+                      throw new Error(`Row length mismatch for table ${chunk.table}`);
+                    }
+                    let hasUnsafeBigInt = false;
+                    const decoded: SqlParamValue[] = new Array(row.length);
+                    for (let i = 0; i < row.length; i++) {
+                      const val = decodeSqlParam(row[i]);
+                      if (typeof val === "bigint") hasUnsafeBigInt = true;
+                      decoded[i] = val;
+                    }
+                    if (!hasUnsafeBigInt) {
+                      this.ctx.storage.sql.exec(defaultStmt, ...(decoded as SqlStorageValue[])).toArray();
+                    } else {
+                      // Use CAST(? AS INTEGER) for 64-bit BigInts outside safe JS number range so
+                      // SQLite stores exact 64-bit INTEGER even in untyped / ANY columns!
+                      const placeholders = decoded
+                        .map((v) => (typeof v === "bigint" ? "CAST(? AS INTEGER)" : "?"))
+                        .join(", ");
+                      const stmt = `${verb} INTO ${quotedTable} (${colList}) VALUES (${placeholders})`;
+                      this.ctx.storage.sql.exec(stmt, ...bindableParams(decoded)).toArray();
+                    }
+                    rowsInserted++;
+                  }
+                }
+                if (this.ctx.storage.sql.databaseSize > maxStorageBytes) {
+                  throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                }
+              });
+            } finally {
+              this.ctx.storage.sql.exec("PRAGMA foreign_keys = ON");
+            }
+            return Response.json({
+              ok: true,
+              shardId,
+              mode: "append",
+              rowsInserted,
+              databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+            });
+          }
+
+          // mode === "finalize"
+          const stats = this.ctx.storage.transactionSync(() => {
+            const existingMap = new Map<string, string>();
+            const existingRows = this.ctx.storage.sql
+              .exec("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL")
+              .toArray() as Array<{ type: string; name: string; sql: string }>;
+            for (const r of existingRows) {
+              existingMap.set(`${r.type}:${r.name}`, r.sql.trim());
+            }
+
+            const applyIfMissing = (
+              type: "index" | "view" | "trigger",
+              items?: Array<{ name: string; sql: string }>,
+            ) => {
+              if (!Array.isArray(items)) return;
+              for (const item of items) {
+                if (!item || typeof item.name !== "string" || typeof item.sql !== "string") {
+                  throw new Error(`Invalid schema.${type} entry`);
+                }
+                if (isInternalSchemaName(item.name)) continue;
+                const key = `${type}:${item.name}`;
+                if (existingMap.has(key)) {
+                  if (existingMap.get(key) === item.sql.trim()) continue;
+                  this.ctx.storage.sql.exec(`DROP ${type.toUpperCase()} IF EXISTS ${quoteIdent(item.name)}`);
+                }
+                this.ctx.storage.sql.exec(item.sql).toArray();
+                existingMap.set(key, item.sql.trim());
+              }
+            };
+
+            applyIfMissing("index", body.schema?.indexes);
+            applyIfMissing("view", body.schema?.views);
+            applyIfMissing("trigger", body.schema?.triggers);
+
+            if (Array.isArray(body.schema?.sequences) && body.schema.sequences.length > 0) {
+              const hasSeq =
+                this.ctx.storage.sql
+                  .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'sqlite_sequence'")
+                  .toArray().length > 0;
+              if (hasSeq) {
+                this.ctx.storage.sql.exec(
+                  "DELETE FROM sqlite_sequence WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+                );
+                for (const s of body.schema.sequences) {
+                  if (isInternalSchemaName(s.name)) continue;
+                  this.ctx.storage.sql.exec(
+                    "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
+                    s.name,
+                    Number(s.seq),
+                  );
+                }
+              }
+            }
+
+            if (this.ctx.storage.sql.databaseSize > maxStorageBytes) {
+              throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+            }
+            return computeShardStats(this.ctx.storage.sql);
+          });
+
+          return Response.json({
+            ok: true,
+            shardId,
+            mode: "finalize",
+            databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+            stats,
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          const status = message.startsWith("The database is full") ? 507 : 400;
+          return Response.json({ ok: false, error: message }, { status });
+        }
+      });
     }
 
     return Response.json({ ok: false, error: "Not found" }, { status: 404 });

@@ -1492,13 +1492,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
   route("PUT", "/api/apps/:app/client-secret", async (request, params, context) => {
     const user = signedIn(context).user.id;
-    return app(await appChanged(user, await appsOn().setClientSecret(user, params.app, (await body(request, S.AppClientSecret)).secret), { clientSecret: "set" }));
+    const record = await appChanged(user, await appsOn().setClientSecret(user, params.app, (await body(request, S.AppClientSecret)).secret), { clientSecret: "set" });
+    if (record.bot) void config.builder?.activityReady(record.applicationId);
+    return app(record);
   });
   route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => {
     const user = signedIn(context).user.id;
     return app(await appChanged(user, await appsOn().setClientSecret(user, params.app, null), { clientSecret: "removed" }));
   });
-  route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await bots.refreshApp(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/refresh", async (_request, params, context) => {
+    const record = await bots.refreshApp(signedIn(context).user.id, params.app);
+    if (record.bot) void config.builder?.activityReady(record.applicationId);
+    return app(record);
+  });
   route("POST", "/api/apps/:app/message-content", async (_request, params, context) => {
     const user = signedIn(context).user.id;
     return app(await appChanged(user, await appsOn().enableMessageContent(user, params.app), { messageContent: "on" }));
@@ -1635,7 +1641,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return json(await pages.call(session, bot, { ...input, preview: false, as: undefined }));
   });
   const imageGuard = new PageGuard();
-  const activities = config.activity && pages ? new Activities({ ...config.activity, auth, pages, apps: config.apps, discord: config.discord, clock }) : null;
+  const activities = config.activity && pages ? new Activities({ ...config.activity, auth, pages, apps: config.apps, discord: config.discord, clock,
+    onSeen: app => { void config.builder?.activityReady(app); } }) : null;
   if (activities && pages) {
     pages.setActivityViewers((hash, user, bot) => activities.viewerFromHash(hash, user, bot));
     const pageSession = async (request: Request) => {
@@ -1855,6 +1862,36 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     return ok(S.Version, await bots.rollback(bot, versionOf(params), session.user.id));
   });
+  route("POST", "/api/bots/:id/draft/reset", async (request, params, context) => {
+    const { session, bot } = await worked(context, params);
+    if (config.builder && await config.builder.managerBusy(bot)) {
+      throw new ApiError(409, "manager_busy", "This bot's manager agent is working on a change. Reset the draft once it has answered.");
+    }
+    const { target } = await body(request, S.ResetDraft);
+    return ok(S.DraftReset, await bots.resetDraft(bot, { ...(target !== undefined ? { target } : {}), user: session.user.id }));
+  });
+  route("GET", "/api/bots/:id/diff", async (request, params, context) => {
+    const { bot } = await worked(context, params);
+    const query = new URL(request.url).searchParams;
+    const from = query.get("from") ?? undefined;
+    const to = query.get("to") ?? undefined;
+    const path = query.get("path") ?? undefined;
+    const statParam = query.get("statOnly");
+    const statOnly = statParam === null ? undefined : (statParam === "1" || statParam === "true");
+    const maxBytesParam = query.get("maxBytes");
+    let maxBytes: number | undefined;
+    if (maxBytesParam !== null) {
+      maxBytes = Number(maxBytesParam);
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw badRequest("maxBytes: a positive integer");
+    }
+    return ok(S.BotDiff, await bots.diffDraft(bot, {
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(path ? { path } : {}),
+      ...(statOnly !== undefined ? { statOnly } : {}),
+      ...(maxBytes !== undefined ? { maxBytes } : {}),
+    }));
+  });
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
     const { session, bot } = await worked(context, params);
@@ -1880,6 +1917,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().view(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().share(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().unshare(signedIn(context).user.id, params.id)));
+  route("GET", "/api/bots/:id/editor-invite-card", async (request, params, context) =>
+    ok(S.EditorInviteCard, await builder().editorInviteCard(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("card") ?? "")));
   route("POST", "/api/bots/:id/invites", async (request, params, context) =>
     ok(S.BotInvite, await sharing().invite(signedIn(context).user.id, params.id, await body(request, S.BotInviteInput)), 201));
   route("DELETE", "/api/bots/:id/invites/:invite", async (_request, params, context) => ok(S.BotSharing, await sharing().cancelInvite(signedIn(context).user.id, params.id, params.invite)));
@@ -1984,11 +2023,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/builder/files", async (request, _params, context) => ok(S.BuilderFile, await builder().uploadFile(signedIn(context).user.id, {
     name: decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file", contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
   }), 201));
-  // A per-bot Stop in the chat: one of camel-builder's workers (work_on_bot) stops its task; camel-builder goes on.
-  route("POST", "/api/builder/workers/:agent/stop", async (_request, params, context) => {
-    if (!await builder().workers.stop(signedIn(context).user.id, params.agent)) throw notFound("No such worker");
-    return new Response(null, { status: 204 });
-  });
   route("GET", "/api/builder/briefs/:brief", async (_request, params, context) => {
     const state = await builder().managers.state(signedIn(context).user.id, params.brief);
     if (!state) throw notFound("No such brief");
@@ -2280,7 +2314,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
   { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
-  { method: "PUT", path: "/api/bots/{id}/safety-limits", summary: "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't", body: S.SafetyLimitsInput, response: S.Bot },
+  { method: "PUT", path: "/api/bots/{id}/safety-limits", summary: "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Its signed-in owner and editors can change these limits. camel-builder can't", body: S.SafetyLimitsInput, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },
@@ -2350,6 +2384,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
   { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix; 409 manager_busy while a shared bot's manager agent works on a brief)", response: S.Version },
+  { method: "POST", path: "/api/bots/{id}/draft/reset", summary: "Non-destructively reset draft HEAD to the live version (default), pre-brief checkpoint, or a released version number without touching the live bot (409 manager_busy while its manager works on a brief)", body: S.ResetDraft, response: S.DraftReset },
+  { method: "GET", path: "/api/bots/{id}/diff", summary: "Diff the bot's CamelFS draft against the live release (or any two refs/versions/commits)", query: { from: 'Base ref, commit SHA, "live" (default), "pre_brief", or version number', to: "Target ref, commit SHA, or version number (default: refs/heads/main)", path: "Optional file path or prefix filter", statOnly: "1 for file stats without unified diff patches", maxBytes: "Optional max patch bytes" }, response: S.BotDiff },
   { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects). After a direct add, the signed-in owner's redirect includes &testSettings=<count> for a successful copy or &testSettings=failed for a refused copy.", query: { guildId: "Only this server, one the person picked (else Discord's dropdown, nothing preselected)", testSettings: "Comma-separated list of 1 to 20 distinct, currently offered keys. A server-side add copies their test values before binding. A changed selection skips the whole copy." }, response: S.InstallLink },
   { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
@@ -2369,6 +2405,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else", response: S.BotSharing },
   { method: "PUT", path: "/api/bots/{id}/sharing", summary: "Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator", response: S.BotSharing },
   { method: "DELETE", path: "/api/bots/{id}/sharing", summary: "Unshare the bot (its owner): its editors leave and pending invites are revoked, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator", response: S.BotSharing },
+  { method: "GET", path: "/api/bots/{id}/editor-invite-card", summary: "The editor invite made by this approval card, for its owner", query: { card: "The reference from the approved call" }, response: S.EditorInviteCard },
   { method: "POST", path: "/api/bots/{id}/invites", summary: "Invite one Discord username (its owner): a one-use link, returned only here. Replaces only that username's pending invite; the first join shares the bot. 403 owner_only for a collaborator", body: S.BotInviteInput, response: S.BotInvite, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/invites/{invite}", summary: "Cancel one pending invite (its owner): other invites and people who joined stay. 404 for no such pending invite. 403 owner_only for a collaborator", response: S.BotSharing },
   { method: "DELETE", path: "/api/bots/{id}/collaborators/{user}", summary: "Remove a collaborator (its owner), or leave the bot (a collaborator, as themselves). 403 owner_only for a collaborator removing someone else; 404 when they don't work on it", status: 204 },
@@ -2397,7 +2434,6 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     summary: "A file to attach to the user's next message to camel-builder (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded): saved in camel-builder's workspace, and named in the message by its path (the chat's send data `files: [{path, name}]`), which tells camel-builder of it (and, to a model that can't see pictures, what a picture shows)",
   },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
-  { method: "POST", path: "/api/builder/workers/{agentId}/stop", summary: "Stop one of camel-builder's workers (work_on_bot: the agent its call answered with): its task ends, and camel-builder hears so. The user's own only (404 otherwise)", status: 204 },
   { method: "GET", path: "/api/builder/briefs/{briefId}", summary: "The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit.", response: S.ManagerBriefState },
   { method: "POST", path: "/api/builder/briefs/{briefId}/stop", summary: "Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise.", status: 204 },
   { method: "GET", path: "/api/builder/secret-requests/{requestId}", summary: "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only", response: S.SecretRequest },

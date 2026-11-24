@@ -141,7 +141,7 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   };
   const { pool } = await testDatabase(), db = pool();
   const staticDir = tempDir(); writeFileSync(`${staticDir}/index.html`, "<html>public SPA</html>");
-  node = await createNode({ node: "public-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), pool: v8, port: 0, internalSecret: "s",
+  node = await createNode({ node: "public-test", database: pool(), objects: new MemoryObjectStore(), pool: v8, port: 0, internalSecret: "s",
     discord: { token: "test", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: fake.url, gateway: false },
     camelRun: { url: runtime.url, apiKey: runtime.apiKey, fetch: runtime.fetch },
     web: { publicUrl: origin, sessionSecret: secret, clientSecret: "test-secret", oauthBase: "https://discord.test", staticDir },

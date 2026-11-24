@@ -8,6 +8,12 @@ import { PhoneHeader } from "@/pages/settings/phone-header";
 import { UnsavedBarRoom } from "./page/unsaved-bar";
 import { UnsavedGuarded, useUnsavedGuard } from "./page/unsaved-guard";
 import { holdHead, liftToFit } from "./page/window";
+import type { BotPagePlace } from "@shared/bot-page-places";
+import { flashRow } from "./invite-link";
+import { useLinkedPlace, type PlaceOptions } from "./linked-place";
+
+/** Where the window opens, and the Settings row to light up on return. */
+export type WindowOpening = PlaceOptions & { linkedRow?: BotPagePlace };
 
 /**
  * A row of the Settings tab that opens a window (Configuration, Safety limits, Look in Discord, More profile options,
@@ -16,16 +22,22 @@ import { holdHead, liftToFit } from "./page/window";
  * most is ever on the tab itself (Name's). Without `onOpen` it opens nothing (Configuration with no settings yet) and
  * has no chevron. `summary` can hold a problem in red, or a Try again.
  */
-export function WindowRow({ title, summary, onOpen }: { title: string; summary?: ReactNode; onOpen?: () => void }) {
+export function WindowRow({ place, ready = true, title, summary, onOpen }: { place: BotPagePlace; ready?: boolean; title: string; summary?: ReactNode; onOpen?: (opening: WindowOpening) => void }) {
   const titleId = useId(), summaryId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  useLinkedPlace(place, { ready: ready && !!onOpen, open: options => {
+    button.current?.scrollIntoView({ block: "center" });
+    button.current?.focus({ preventScroll: true });
+    onOpen?.({ linkedRow: place, ...options });
+  } });
   const words = <span className="grid min-w-0 flex-1 gap-0.5 text-sm">
-    <b id={titleId} className="font-semibold text-dc-strong">{title}</b>
+    <b id={titleId} data-row-title={onOpen ? undefined : true} tabIndex={onOpen ? undefined : -1} className="font-semibold text-dc-strong outline-none">{title}</b>
     {summary ? <span id={summaryId} className="text-[13px] text-muted-foreground">{summary}</span> : null}
   </span>;
   // The card's corners are round: the first and last rows' hover follows them.
-  return <div className="group/row border-t first:border-t-0">
+  return <div id={place} className="group/row scroll-mt-20 border-t first:border-t-0">
     {onOpen
-      ? <button type="button" aria-haspopup="dialog" aria-labelledby={titleId} aria-describedby={summary ? summaryId : undefined} onClick={onOpen}
+      ? <button ref={button} data-row-title type="button" aria-haspopup="dialog" aria-labelledby={titleId} aria-describedby={summary ? summaryId : undefined} onClick={() => onOpen({})}
         className="flex w-full items-center gap-4 px-4 py-3.5 text-left group-first/row:rounded-t-[11px] group-last/row:rounded-b-[11px] hover:bg-(--dc-row-hover) focus-visible:rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-ring">
         {words}
         <ChevronRight aria-hidden="true" className="size-5 flex-none text-dc-subtle" />
@@ -47,7 +59,7 @@ export function WindowRow({ title, summary, onOpen }: { title: string; summary?:
  * until its first read is in it has its loaded cap's height (index.css, `.dash-window.is-loading.is-capped`), so it
  * opens where it will stay, as a window read already does, and a few pixels short are made up after (`liftToFit`).
  */
-export function SettingsWindow({ title, box: given, loading = false, onClose, children }: { title: string; box?: { current: HTMLDivElement | null }; loading?: boolean; onClose: () => void; children: ReactNode }) {
+export function SettingsWindow({ linkedRow, title, box: given, loading = false, onClose, children }: { linkedRow?: BotPagePlace; title: string; box?: { current: HTMLDivElement | null }; loading?: boolean; onClose: () => void; children: ReactNode }) {
   const { t } = useI18n();
   const guard = useUnsavedGuard();
   const close = () => guard.leave(onClose);
@@ -81,6 +93,7 @@ export function SettingsWindow({ title, box: given, loading = false, onClose, ch
         className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading is-capped")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
         onCloseAutoFocus={event => {
+          if (linkedRow) flashRow(linkedRow);
           if (!(opener instanceof HTMLElement) || !opener.isConnected) return;
           event.preventDefault();
           opener.focus();

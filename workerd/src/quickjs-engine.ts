@@ -84,6 +84,12 @@ export interface ExecuteResult {
   truncated: boolean;
   returned?: ReturnedMeta;
   cpuMs: number;
+  /** True when native SQL (`?nativeSql=1`) committed at least one row/schema write for this execution. */
+  sqlWrote?: boolean;
+  /** True when native SQL atomically recorded the event's `delivery` key inside `_camel_deliveries` on commit. */
+  deliveryRecorded?: boolean;
+  /** Post-event SQLite database size in bytes reported by `BotShardDO` when native SQL ran. */
+  databaseSizeBytes?: number;
 }
 
 export type WireMessage =
@@ -1904,6 +1910,10 @@ export function attachExecWebSocket(
       args: unknown,
       signal: AbortSignal,
     ) => Promise<unknown> | undefined;
+    onBeforeExecute?: () => Promise<void> | void;
+    onAfterExecute?: (
+      outcome: { ok: true; result: ExecuteResult } | { ok: false; error: unknown },
+    ) => Promise<void> | void;
     onCleanup?: () => Promise<void> | void;
     memoryLimitBytes?: number;
   } = {},
@@ -1917,6 +1927,13 @@ export function attachExecWebSocket(
   >();
   let started = false;
   let closed = false;
+  let cleanedUp = false;
+
+  const runCleanupOnce = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    await options.onCleanup?.();
+  };
 
   const sendJson = (msg: WireMessage) => {
     if (closed) return;
@@ -1935,6 +1952,9 @@ export function attachExecWebSocket(
       entry.reject(new Error("WebSocket closed"));
     }
     pendingHostCalls.clear();
+    if (!started) {
+      void runCleanupOnce();
+    }
   };
 
   ws.addEventListener("close", cleanup);
@@ -2012,33 +2032,57 @@ export function attachExecWebSocket(
         });
       };
 
-      void executeInQuickJS({
-        params: {
-          code: String(reqParams.code ?? ""),
-          tools: Array.isArray(reqParams.tools) ? reqParams.tools : [],
-          maxOutputCharacters: reqParams.maxOutputCharacters,
-          timeoutMs: reqParams.timeoutMs,
-          cpuMs: reqParams.cpuMs,
-          memoryLimitBytes: reqParams.memoryLimitBytes ?? options.memoryLimitBytes,
-        },
-        dispatchTool,
-        onOutputEvent: (text) => {
-          sendJson({ type: "event", event: { type: "output", text } });
-        },
-        signal: controller.signal,
-      })
+      void (async () => {
+        await options.onBeforeExecute?.();
+        if (closed || controller.signal.aborted) {
+          throw new Error("WebSocket closed");
+        }
+        return await executeInQuickJS({
+          params: {
+            code: String(reqParams.code ?? ""),
+            tools: Array.isArray(reqParams.tools) ? reqParams.tools : [],
+            maxOutputCharacters: reqParams.maxOutputCharacters,
+            timeoutMs: reqParams.timeoutMs,
+            cpuMs: reqParams.cpuMs,
+            memoryLimitBytes: reqParams.memoryLimitBytes ?? options.memoryLimitBytes,
+          },
+          dispatchTool,
+          onOutputEvent: (text) => {
+            sendJson({ type: "event", event: { type: "output", text } });
+          },
+          signal: controller.signal,
+        });
+      })()
         .then(
           async (result) => {
-            await options.onCleanup?.();
-            sendJson({ type: "response", id: execId, result });
+            if (closed) {
+              await options.onAfterExecute?.({ ok: false, error: new Error("WebSocket closed") });
+              return;
+            }
+            try {
+              await options.onAfterExecute?.({ ok: true, result });
+              sendJson({ type: "response", id: execId, result });
+            } catch (postErr) {
+              const message = postErr instanceof Error ? postErr.message : String(postErr);
+              sendJson({ type: "response", id: execId, error: message.slice(0, 4096) });
+            }
           },
           async (error) => {
-            await options.onCleanup?.();
+            try {
+              await options.onAfterExecute?.({ ok: false, error });
+            } catch {
+              // ignore cleanup errors on failure path
+            }
             const message = error instanceof Error ? error.message : String(error);
             sendJson({ type: "response", id: execId, error: message.slice(0, 4096) });
           },
         )
-        .finally(() => {
+        .finally(async () => {
+          try {
+            await runCleanupOnce();
+          } catch {
+            // ignore
+          }
           if (!closed) {
             closed = true;
             try {

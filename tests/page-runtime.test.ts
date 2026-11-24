@@ -11,7 +11,7 @@ import { READ_TOOLS, TOOL_NAMES, refusalWords } from "../src/runtime/run.ts";
 import type { CodeExecutor, Guest } from "../src/runtime/codemode.ts";
 import { Rpc, type WireMessage } from "../src/runtime/rpc.ts";
 import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
-import type { BotDatabase } from "../src/storage/index.ts";
+import type { WorkerdBotDatabase } from "../src/storage/index.ts";
 import type { BotEvent, BotHost, BotVersion, PageEvent } from "../src/types.ts";
 import { testCluster } from "./storage-helpers.ts";
 
@@ -120,7 +120,7 @@ const BOT = `
 async function setup(source = BOT) {
   const cluster = await testCluster();
   const node = await cluster.node("http://a");
-  const db: BotDatabase = await node.store.open("pages");
+  const db: WorkerdBotDatabase = await node.store.open("pages");
   // The notes table and a kv row, made by an ordinary event.
   await db.beginEvent();
   await db.exec("create table notes (id integer primary key, v text)");

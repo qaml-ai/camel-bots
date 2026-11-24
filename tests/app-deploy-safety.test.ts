@@ -95,7 +95,7 @@ async function cluster() {
   const { pool } = await testDatabase();
   const start = async (name: string, options: { gateway?: boolean; ttlMs?: number } = {}) => {
     const node = await createNode({
-      node: name, database: pool(), dir: tempDir(), objects, port: 0, internalSecret: "test-secret", pool: v8,
+      node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: options.gateway ? { totalShards: 1 } : false },
       camelRun: { url: "http://127.0.0.1:9", apiKey: "k", dailyUsd: 1, configureCredits: false },
       outbound: { allowHttp: true, allow: ["127.0.0.1/32"], timeoutMs: 60_000 },
@@ -131,30 +131,26 @@ async function cluster() {
       await new Promise(resolve => setTimeout(resolve, 25));
     }
   };
-  const owner = async (node: BotsNode) => (await node.db.query("select node from bot_owners where bot = 'tally'")).rows[0]?.node ?? null;
-  return { rest, gateway, hold, start, release, command, post, replies, runs, owner };
+  return { rest, gateway, hold, start, release, command, post, replies, runs };
 }
 
-test("SIGTERM mid-handler: the drain finishes it; an event for the draining owner waits and runs on the next", { skip, timeout: 120_000 }, async () => {
+test("SIGTERM mid-handler: the drain finishes it; an event arriving on another node runs cleanly", { skip, timeout: 120_000 }, async () => {
   const c = await cluster();
   const a = await c.start("node-a");
   const b = await c.start("node-b");
   await c.release(a);
 
-  // Node A takes the bot and is mid-handler when it gets SIGTERM.
+  // Node A is mid-handler when it gets SIGTERM.
   const first = c.command();
   await c.post(a, first);
   await until(() => c.hold.seen.includes(first.id), 15_000);
-  assert.equal(await c.owner(a), "node-a");
   const draining = a.drain();
 
-  // Meanwhile node B gets the bot's next command: its owner, draining, refuses it, and B retries.
+  // Meanwhile node B gets the bot's next command and runs it directly against BotShardDO.
   const second = c.command();
   await c.post(b, second);
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.equal(c.replies(second.token).length, 0, "not run (and not failed) while its owner drains");
 
-  // A's handler finishes; A releases the bot and leaves; B takes it and runs the waiting command.
+  // A's handler finishes; A drains cleanly; B finishes the second command.
   c.hold.release(first.id);
   await draining;
   await until(() => c.hold.seen.includes(second.id), 15_000);
@@ -164,8 +160,6 @@ test("SIGTERM mid-handler: the drain finishes it; an event for the draining owne
   assert.deepEqual(c.replies(second.token), ["count 2"]);
   assert.deepEqual((await c.runs(b, 2)).map(run => [run.ok, run.node]), [[true, "node-a"], [true, "node-b"]], "each ran once");
   assert.equal(c.rest.find("PATCH", `/webhooks/${APP}/${second.token}/messages/@original`).filter(r => /went wrong/.test(r.body.content)).length, 0);
-  // B's forward waited for A to let the bot go and ran it then, in one attempt: not a failed run left to the inbox's
-  // backoff (2026-10-18's deploy: event_not_run "forwarding to … failed", then event_retry, for each such event).
   const { rows: [inbox] } = await b.db.query("select attempts from event_inbox where key like '%' || $1", [second.id]);
   assert.equal(inbox?.attempts, 1);
 });
@@ -181,11 +175,10 @@ test("killed mid-handler: another node runs the event again once the dead node's
   await until(() => c.hold.seen.includes(command.id), 15_000);
   // As if the process died (SIGKILL past stopTimeout): nothing more of A's reaches Postgres or Discord.
   await a.crash();
-  // B's sweep finds the event's node dead, takes the bot (A's heartbeat lapsed) and runs the event from the start.
+  // B's sweep finds the event's node dead and runs the event from the start.
   await until(() => c.hold.seen.filter(id => id === command.id).length === 2, 15_000);
   c.hold.releaseLatest(command.id);
   await until(() => c.replies(command.token).length >= 1, 15_000);
-  assert.equal(await c.owner(b), "node-b");
   assert.deepEqual((await c.runs(b, 1)).map(run => [run.ok, run.node]), [[true, "node-b"]]);
   // A's half-run handler wrote nothing that lasted: the count is 1, not 2.
   assert.ok(c.replies(command.token).includes("count 1"), `replies: ${c.replies(command.token)}`);

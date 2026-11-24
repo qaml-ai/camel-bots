@@ -21,7 +21,12 @@ export class SqlRefused extends StorageError {
   constructor(message: string) { super("refused", message); }
 }
 
-/** A write under a claim that is no longer current: another node may own the bot now. */
+/** A write under a claim that is no longer current: another node may own the actor now. */
 export class LostClaim extends StorageError {
   constructor(bot: string) { super("lost_claim", `This node lost ownership of bot ${bot}`); }
+}
+
+/** A page call's deadline passed before its turn came (`beginEvent`'s `deadline`): it never began. */
+export class TurnExpired extends Error {
+  constructor() { super("The page call expired while waiting for the bot's turn: nothing of it ran"); }
 }

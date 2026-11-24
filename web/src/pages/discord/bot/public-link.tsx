@@ -19,6 +19,7 @@ import { whole } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { buildInChat } from "../chat/chat-store";
+import { useLinkedRow } from "./linked-place";
 import { LinkField } from "./invite-link";
 import { small } from "./problems";
 
@@ -70,9 +71,10 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
     },
   });
 
+  const found = link.data;
+  const rowId = useLinkedRow("public-link", owner && !!found?.available);
   // Couldn't read it (or a server from before links answered 404): the row as it was.
   if (link.isError) return <>{fallback}</>;
-  const found = link.data;
   if (!found) return null;
 
   const otherServers = (
@@ -106,7 +108,7 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
       void navigate({ to: "/" });
     };
     return (
-      <Block title={t("Anyone can add {name}", { name: bot.name })} line={
+      <Block id={rowId} title={t("Anyone can add {name}", { name: bot.name })} line={
         found.why === "not_live" ? t("Once {name} is live, you can get a link anyone can post.", { name: bot.name })
           : found.why === "name_reserved" ? t("Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.", { name: bot.name })
           : found.why === "team_blocked" ? t("The camelBots team turned off {name}'s link. Ask in the camelAI server if you think that's wrong.", { name: bot.name })
@@ -124,11 +126,11 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
 
   return (
     <>
-      <div className="grid gap-3 rounded-[8px] bg-dc-field/60 px-3 py-3">
+      <div id={rowId} className="grid scroll-mt-20 gap-3 rounded-[8px] bg-dc-field/60 px-3 py-3">
         {/* The switch on its title's line, as Discord's settings rows (the words under it may wrap). */}
         <div className="flex items-start gap-4">
           <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
-            <label htmlFor={switchId} className="font-semibold text-dc-strong">{t("Anyone can add {name}", { name: bot.name })}</label>
+            <label htmlFor={switchId} data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none">{t("Anyone can add {name}", { name: bot.name })}</label>
             <span className="text-[13px] text-muted-foreground">
               {found.on ? t("Anyone who manages a Discord server can add {name} with this link. Post it anywhere. Nobody can edit {name} with it.", { name: bot.name })
                 : t("Get a link you can post anywhere. People add {name} to their own servers.", { name: bot.name })}
@@ -180,11 +182,11 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
 }
 
 /** The section's box when it can't be on yet: what it is, and why not. */
-function Block({ title, line, children }: { title: string; line: string; children?: ReactNode }) {
+function Block({ id, title, line, children }: { id: string; title: string; line: string; children?: ReactNode }) {
   return (
-    <div className="grid gap-2 rounded-[8px] bg-dc-field/60 px-3 py-3">
+    <div id={id} className="grid scroll-mt-20 gap-2 rounded-[8px] bg-dc-field/60 px-3 py-3">
       <div className="grid gap-0.5 text-sm">
-        <b className="font-semibold text-dc-strong">{title}</b>
+        <b data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none">{title}</b>
         <span className="text-[13px] text-muted-foreground">{line}</span>
       </div>
       {children}

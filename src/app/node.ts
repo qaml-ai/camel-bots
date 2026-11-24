@@ -34,8 +34,8 @@ import { recordUnheard } from "../discord/reach.ts";
 import { placeUnplaced } from "../discord/guilds.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { DICTATION_LIMITS } from "../shared/dictation.ts";
-import { BUNDLE_LIMITS, LocalWorkerdExec, type CodeExecutor } from "../runtime/index.ts";
-import { BotStore, Ownership, SnapshotGc, S3ObjectStore, type ObjectStore } from "../storage/index.ts";
+import { BUNDLE_LIMITS, LocalWorkerdExec, workerdExec, type CodeExecutor, type WorkerdClient } from "../runtime/index.ts";
+import { Ownership, S3ObjectStore, WorkerdBotStore, type BotStoreLike, type ObjectStore } from "../storage/index.ts";
 import { S3Client } from "@aws-sdk/client-s3";
 import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
 import { PictureWorker } from "../runtime/pictures.ts";
@@ -45,7 +45,7 @@ import { AiCallStats, CamelRunAi } from "./ai.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
 import { BuilderDm } from "./builder-dm.ts";
-import { CamelRun, retryHandoffs } from "./camelrun.ts";
+import { CamelRun } from "./camelrun.ts";
 import { EndUserCredits } from "./credits.ts";
 import type { CreditSkus, PaidCredits } from "./credit-skus.ts";
 import { Rewards } from "./rewards.ts";
@@ -87,7 +87,7 @@ import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, withMadeWithSwitch, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
-import { BUILDER_V2_RUNTIME, type BuilderV2Config, type BuilderV2Tenant } from "./builder-v2.ts";
+import { BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "./builder-v2.ts";
 import type { PromptMode } from "../api/guides.ts";
 import { CAMEL_BOTS_SKILL_PREFIX, buildCamelBotSkills, syncCamelRunSkills } from "../api/skills.ts";
 import { Drafts } from "../api/drafts.ts";
@@ -135,13 +135,7 @@ import { limitHit } from "../ops/limit-hits.ts";
 const PREVIEW_UPLOAD = /^\/api\/(bots\/[^/?]+\/preview|builder)\/files(\?|$)/;
 
 export interface NodeConfig {
-  builderV2Canary?: readonly BuilderV2Config[];
   builderV2Tenant?: BuilderV2Tenant;
-  builderV2New?: boolean;
-  nativeBotAiText?: boolean;
-  nativeBotAgents?: boolean;
-  /** Keep end-user credits directly in camel-bots Postgres instead of calling camelRun /v1/end-user*. */
-  localCredits?: boolean;
   /** Multiplier in (0, 1] applied to end-user credit billing for Azure GPT text/agent runs (default: 1). */
   gptCostMultiplier?: number;
   /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
@@ -150,8 +144,6 @@ export interface NodeConfig {
   node: string;
   /** Postgres: a URL, or a pool (tests pass one on their own schema). */
   database: string | pg.Pool;
-  /** Where this node keeps its bots' SQLite files. */
-  dir: string;
   objects: ObjectStore;
   /** The HTTP server: Discord's interactions (POST /interactions) and internal requests (/internal/*). Port 0: any. */
   port: number;
@@ -260,7 +252,7 @@ export interface NodeConfig {
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
    * each (src/ops/read-tokens.ts).
    */
-  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; camelRunDefinitionsLimit?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
+  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
   /**
    * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
    * tag without one), `delayMs` (10 s) after the first node
@@ -378,6 +370,8 @@ export interface NodeConfig {
   inboxTickMs?: number;
   /** Bot code executor (`WorkerdExec` in production; defaults to `LocalWorkerdExec`). */
   pool?: CodeExecutor;
+  /** Optional `WorkerdClient` for `WorkerdBotStore` (defaults to the client of `pool`). */
+  workerdClient?: WorkerdClient;
 }
 
 export interface BotsNode {
@@ -386,6 +380,7 @@ export interface BotsNode {
   readonly node: string;
   readonly url: string;
   readonly db: pg.Pool;
+  readonly credits: EndUserCredits;
   readonly directory: BotDirectory;
   readonly dispatcher: Dispatcher;
   readonly versions: Versions;
@@ -447,12 +442,8 @@ export async function createNode(config: NodeConfig): Promise<BotsNode> {
 }
 
 async function bootNode(config: NodeConfig, started: Array<() => void>): Promise<BotsNode> {
-  if (config.nativeBotAiText && !config.builderV2Tenant) throw new Error("BOT_AI_V2_TEXT requires BUILDER_V2_TENANT");
-  if (config.nativeBotAgents && !config.builderV2Tenant) throw new Error("BOT_AGENTS_V2 requires BUILDER_V2_TENANT");
   const bootStarted = Date.now();
   const bootPhase = (phase: string) => console.log(JSON.stringify({ type: "boot_phase", node: config.node, phase, ms: Date.now() - bootStarted }));
-  // camelRun's 503 while an agent's ownership moves between its nodes is retried on every path (camelrun.ts).
-  config = { ...config, camelRun: { ...config.camelRun, fetch: retryHandoffs(config.camelRun.fetch ?? globalThis.fetch) } };
   const ownsPool = typeof config.database === "string";
   const db = typeof config.database === "string" ? createPool(config.database) : config.database;
   const migrated = await migrate(db);
@@ -463,10 +454,33 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   await ownership.start();
   started.push(() => ownership.stop());
   bootPhase("ownership_started");
-  // Every node runs it; the one holding its lease collects.
-  const snapshotGc = new SnapshotGc({ db, objects: config.objects, ownership });
-  snapshotGc.start();
-  const store = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
+  const basePool = config.pool ?? new LocalWorkerdExec();
+  const openGuests = new Set<import("../runtime/codemode.ts").Guest>();
+  const wrapExecutor = (exec: CodeExecutor): CodeExecutor & { scoped?: (options: import("../runtime/index.ts").WorkerdScopeOptions) => CodeExecutor; client?: () => Promise<WorkerdClient>; close?: () => void } => {
+    const base = exec as CodeExecutor & { scoped?: (options: import("../runtime/index.ts").WorkerdScopeOptions) => CodeExecutor; client?: () => Promise<WorkerdClient>; close?: () => void };
+    return {
+      open() {
+        const guest = base.open();
+        openGuests.add(guest);
+        const origEnd = guest.end.bind(guest);
+        const origListen = guest.listen.bind(guest);
+        guest.end = () => { openGuests.delete(guest); origEnd(); };
+        guest.listen = (onMessage, onClose) => origListen(onMessage, reason => { openGuests.delete(guest); onClose(reason); });
+        return guest;
+      },
+      ...(typeof base.scoped === "function" ? { scoped: (opts: import("../runtime/index.ts").WorkerdScopeOptions) => wrapExecutor(base.scoped!(opts)) } : {}),
+      ...(typeof base.client === "function" ? { client: () => base.client!() } : {}),
+      ...(typeof base.close === "function" ? { close: () => base.close!() } : {}),
+    };
+  };
+  const pool = wrapExecutor(basePool);
+  const poolWithClient = basePool as CodeExecutor & { client?: () => Promise<WorkerdClient> };
+  const workerdClientSource = config.workerdClient
+    ?? (typeof poolWithClient.client === "function"
+      ? () => poolWithClient.client!()
+      : () => workerdExec().client());
+  const workerdStore = new WorkerdBotStore({ db, client: workerdClientSource });
+  const store: BotStoreLike = workerdStore;
   const directory = config.directory ?? new PgBotDirectory(db, async (bot, guild) => { await voice?.leave(bot, guild); });
   // Bots hearing bots (src/discord/hear-bots.ts): the node's breaker, whose trips go in the bots' logs (event 0), which
   // camel-builder's logs tool reads, and in the node's.
@@ -556,7 +570,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const publicUrl = config.web?.publicUrl ?? PRODUCTION_URL;
   const webhooks = new Webhooks(db, publicUrl);
   const feeds = new Feeds(db);
-  const pool = config.pool ?? new LocalWorkerdExec();
   const dailyUsd = config.camelRun.dailyUsd ?? FREE_TIER.botDailyUsd;
   const camelRunConfig = {
     url: config.camelRun.url,
@@ -580,8 +593,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
   // End-user credits keep every daily budget (src/app/credits.ts), configured in the background (startCredits).
-  const credits: EndUserCredits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, decideDailyUsd: config.camelRun.decideDailyUsd ?? 0.25, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined, creatorCovered: user => creators.covered(user), team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.localCredits ? { local: true } : {}), ...(config.gptCostMultiplier !== undefined ? { gptCostMultiplier: config.gptCostMultiplier } : {}) });
-  if (credits.isLocal && config.builderV2Tenant) credits.useV2Runtime(BUILDER_V2_RUNTIME, config.builderV2Tenant.apiKey, config.camelRun.fetch);
+  const credits: EndUserCredits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, decideDailyUsd: config.camelRun.decideDailyUsd ?? 0.25, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined, creatorCovered: user => creators.covered(user), team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.gptCostMultiplier !== undefined ? { gptCostMultiplier: config.gptCostMultiplier } : {}) });
+  if (config.builderV2Tenant) credits.useV2Runtime(BUILDER_V2_RUNTIME, config.builderV2Tenant.apiKey, config.camelRun.fetch);
   const referrals = new Referrals({ db, credits, ownership, mode: config.referrals?.mode ?? "off",
     monthlyUsd: config.referrals?.monthlyUsd ?? DEFAULT_REFERRALS.monthlyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
     ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text, kind = "referral") => ownerNoticeDm(rest, user, text, undefined, undefined, kind) } } : {}) });
@@ -620,8 +633,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // The MCP OAuth server's steps by hour (src/api/oauth-counts.ts), written when the hour turns (the minute tick below).
   const oauthCounts = new OAuthCounts({ db, node: config.node });
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, credits,
-    ...(config.nativeBotAiText && config.builderV2Tenant ? { nativeTextApiKey: config.builderV2Tenant.apiKey } : {}),
-    ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
+    ...(config.builderV2Tenant ? { nativeTextApiKey: config.builderV2Tenant.apiKey, v2Tenant: config.builderV2Tenant } : {}),
     ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
@@ -657,7 +669,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio), credits,
     runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}),
     ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
-    ...(config.nativeBotAgents ? { v2Agents: true } : {}),
     previewTranscribe: (owner, bot, audio) => ai.transcribe({ bot, preview: { owner } }, audio),
     ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     onStarted: turn => void turns?.watch(turn).catch(error => console.error(JSON.stringify({ type: "turn_watch_failed", turn, error: (error as Error).message }))),
@@ -687,10 +698,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   } : undefined;
   const v2 = voiceOptions && createVoiceV2({
     ...voiceOptions,
-    camelRun: new CamelRun({
-      ...camelRunConfig,
-      ...(config.nativeBotAgents && config.builderV2Tenant ? { voiceV2: { apiKey: config.builderV2Tenant.apiKey } } : {}),
-    }),
+    camelRun: new CamelRun(camelRunConfig),
     objects: config.objects,
     outbound,
   });
@@ -763,7 +771,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Each event takes its place in its bot's line as it is submitted (src/app/bot-order.ts), so a bot's events queue in
   // the order they came.
   const inbox = new Inbox({
-    db, node: config.node, session: () => ownership.sessionId, dispatch: (event, place) => dispatcher.dispatch(event, 0, place), order: bot => dispatcher.order.take(bot),
+    db, node: config.node, session: () => ownership.sessionId, dispatch: (event, place) => dispatcher.dispatch(event, place), order: bot => dispatcher.order.take(bot),
     onGiveUp: event => dispatcher.giveUp(event), ...(config.inboxTickMs ? { tickMs: config.inboxTickMs } : {}),
   });
   const interactionInbox = (event: CommandEvent | InteractionEvent) => inbox.submit(`interaction:${event.interaction.id}`, [event]).then(() => {});
@@ -844,15 +852,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const internal = async (request: Request, path: string): Promise<Response> => {
     if (!sameSecret(request.headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)) return new Response("forbidden", { status: 403 });
     const body = await request.json() as any;
-    if (!accepting && (path === "/internal/events" || path === "/internal/preview")) return new Response("draining", { status: 503 });
-    if (path === "/internal/events") return json(await dispatcher.dispatch(body.event as BotEvent, Number(body.hops) || 0));
-    if (path === "/internal/preview") return json(await dispatcher.preview(body as PreviewRequest, Number(body.hops) || 0));
-    if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [], ...(typeof body.deadline === "number" ? { deadline: body.deadline } : {}) }, Number(body.hops) || 0));
-    if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
     if (path === "/internal/presence") return json(await presenceReader.handle(body));
     if (path === "/internal/voice-v2") return v2 ? json({ result: await v2.handle(voiceV2Rpc(body)) }) : new Response("not found", { status: 404 });
     if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });
-    if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
     if (path === "/internal/bind") {
       await saveBotProfile(admin, body.profile);
@@ -946,14 +948,14 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       firstUsers: hellos,
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
+    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     builder = new Builder({
+      sharedActivity: activityLaunch.sharedKnown,
       qualifyReferral: owner => referrals.qualify(owner),
       get templateUpdates() { return templateUpdates; },
-      db, bots, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
+      db, bots, publicLinks, creditLedger, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
-      ...(config.builderV2Canary ? { v2Canary: config.builderV2Canary } : {}),
       ...(config.builderV2Tenant ? { v2Tenant: config.builderV2Tenant } : {}),
-      ...(config.builderV2New ? { v2New: config.builderV2New } : {}),
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
       ...(config.camelRun.builderV2Model ? { v2Model: config.camelRun.builderV2Model } : {}),
       ...(config.camelRun.managerV2Model ? { v2ManagerModel: config.camelRun.managerV2Model } : {}),
@@ -977,7 +979,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     // Builder has wired Sharing's hooks: retiring empty shares removes collaborators, not their manager.
     // This runs in the background so a database or camelRun failure never holds up node startup.
-    void builder.reconcileManagerMounts().catch(error => console.error(JSON.stringify({ type: "manager_mount_reconcile_failed", error: (error as Error).message })));
     void builder.sharing.reconcile().catch(error => console.error(JSON.stringify({ type: "bot_unshare_reconcile_failed", error: (error as Error).message })));
     templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions, workers: builder.workers,
       enabled: () => config.templateUpdates?.enabled ?? autoUpdatesFromEnv(process.env) });
@@ -1014,7 +1015,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });
-    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     const links = publicLinks, sharing = builder.sharing, making = builder;
     bans = new Bans({
       db, node: config.node,
@@ -1081,9 +1081,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       const workers = builder.workers;
       healer = new Healer({
         db, mode: config.heal.mode, team, node: config.node, pool, ai,
-        builder: new BuilderHealer(db, builder, healCamelRun, config.node),
+        builder: new BuilderHealer(db, builder, builderCamelRun, config.node),
         sources: (bot, version) => drafts.version(bot, version),
-        scratch: (bot, attempt, files) => drafts.scratch(bot, attempt, files),
+        scratch: (bot, attempt, files, version) => drafts.scratch(bot, attempt, files, version !== undefined ? { version } : undefined),
         worker: (bot, scratch) => workers.ensureHeal(bot, scratch),
         prompt: async (agent, input) => { await healCamelRun.prompt(agent, { text: input.text, requestId: input.requestId, spendLimit: { usd: input.spendUsd }, bucket: HEAL_BUCKET, metadata: { heal: input.requestId } }, AbortSignal.timeout(30_000)); },
         request: (agent, requestId) => healCamelRun.requestOrNull(agent, requestId, AbortSignal.timeout(30_000)),
@@ -1150,7 +1150,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...config.promptCategories,
     })
     : undefined;
-  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {
@@ -1210,26 +1210,20 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (response.status >= 500 && accepting) void opsEvent(db, "http_5xx", null, { method: request.method, route: routeOf(new URL(request.url).pathname), status: response.status }, config.node);
     return response;
   };
-  // A forwarded preview includes the bundle: JSON can use six bytes per script byte (\u0000),
-  // plus the usual megabyte for its event, manifest and server copy. Check its secret before buffering
-  // more than a megabyte. The public preview takes only an event.
   const voiceForwardBytes = Math.ceil(AUDIO_LIMITS.uploadBytes / 3) * 4 + 65_536;
-  const previewForwardBytes = 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20);
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.
   const server: Server = createServer(nodeListener(handler, {
     maxBodyBytes: (url, headers) =>
-      url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)
-        ? previewForwardBytes
-        : url === "/internal/voice-v2" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)
-          ? voiceForwardBytes
-          : pictureBodyLimit(url, headers) ??
-            (PREVIEW_UPLOAD.test(url)
-              ? PREVIEW_FILE_LIMITS.bytes + 65_536
-              : url === "/api/dictation"
-                ? DICTATION_LIMITS.bytes
-                : url.startsWith("/hooks/")
-                  ? WEBHOOK_LIMITS.bodyBytes
-                  : 1 << 20),
+      url === "/internal/voice-v2" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)
+        ? voiceForwardBytes
+        : pictureBodyLimit(url, headers) ??
+          (PREVIEW_UPLOAD.test(url)
+            ? PREVIEW_FILE_LIMITS.bytes + 65_536
+            : url === "/api/dictation"
+              ? DICTATION_LIMITS.bytes
+              : url.startsWith("/hooks/")
+                ? WEBHOOK_LIMITS.bodyBytes
+                : 1 << 20),
     bodyTooLarge: (url, headers, method) => refuseLargePicture(handler, url, headers, method),
     closing: () => !accepting,
   }));
@@ -1504,8 +1498,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         return { guilds: app.approximate_guild_count, userInstalls: count(app.approximate_user_install_count), userAuthorizations: count(app.approximate_user_authorization_count), verified };
       },
       ...(config.ops?.camelRunCapUsd ? { capUsd: config.ops.camelRunCapUsd } : {}),
-      ...(config.builderV2Tenant ? {} : { definitions: async () => (await agents.runtime.definitions()).length }),
-      ...(config.ops?.camelRunDefinitionsLimit ? { definitionsLimit: config.ops.camelRunDefinitionsLimit } : {}),
     },
     servers: signal => refreshServers(db, { shared: rest, signal, ...(apps ? { apps } : {}) }),
     ...(healer ? { heal: (signal: AbortSignal) => healer!.round(signal) } : {}),
@@ -1582,11 +1574,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }, config.managerSweepMs ?? 30_000) : null;
   managerSweep?.unref();
   // Local end-user credits: expire due lots every 5 minutes and settle tracked v2 builder runs every 30 seconds.
-  const creditLotsTimer = credits.isLocal ? setInterval(() => {
+  const creditLotsTimer = setInterval(() => {
     void credits.expireDue().catch(error => console.error(JSON.stringify({ type: "local_credit_expire_failed", error: (error as Error).message })));
-  }, 5 * 60_000) : null;
-  creditLotsTimer?.unref();
-  const creditV2RunsTimer = credits.isLocal && config.builderV2Tenant ? setInterval(() => {
+  }, 5 * 60_000);
+  creditLotsTimer.unref();
+  const creditV2RunsTimer = config.builderV2Tenant ? setInterval(() => {
     void credits.sweepV2Runs(BUILDER_V2_RUNTIME, config.builderV2Tenant!.apiKey, config.camelRun.fetch)
       .catch(error => console.error(JSON.stringify({ type: "local_credit_v2_sweep_failed", error: (error as Error).message })));
   }, 30_000) : null;
@@ -1604,7 +1596,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     pictureCleanup?.stop();
     void pictureWorker?.close();
     creditsSetup?.stop();
-    snapshotGc.stop();
     watcher.stop();
     profiler?.stop();
     categories?.stop();
@@ -1640,7 +1631,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     asks?.stop();
   };
   return {
-    node: config.node, url, db, referrals, rewards, creators, directory, copies, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
+    node: config.node, url, db, credits, referrals, rewards, creators, directory, copies, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -1729,8 +1720,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       reports?.close();
       help?.close();
       await closeServer(0);
+      for (const guest of [...openGuests]) guest.end();
+      await store.close();
       await healer?.close();
-      if (!config.pool) pool.close?.();
+      if (!config.pool) basePool.close?.();
     },
   };
 }
@@ -1785,13 +1778,6 @@ export function startCredits(credits: EndUserCredits, publicUrl: string | undefi
         await opsEvent(db, "end_user_credits_unconfigured", null, { attempt, status, error: clipError(error) }, node);
         await wait(delay);
       }
-    }
-    if (stopped || !publicUrl || credits.isLocal) return;
-    try {
-      const agent = await credits.camelRun.agentId(triageKey(publicUrl), AbortSignal.timeout(15_000));
-      if (agent) await credits.camelRun.configure(agent, { bucket: TRIAGE_BUCKET }, AbortSignal.timeout(15_000));
-    } catch (error) {
-      console.error(JSON.stringify({ type: "triage_bucket_failed", error: (error as Error).message }));
     }
   })();
   return { stop() { stopped = true; clearTimeout(timer); wake?.(); }, done };

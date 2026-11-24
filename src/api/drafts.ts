@@ -1,12 +1,20 @@
 import { Project, type AgentRuntime, type ProjectFile, type VolumeHandle } from "@camelai/run";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { BUILDER_V2_RUNTIME } from "../app/builder-v2.ts";
 import { CamelRunError } from "../app/camelrun.ts";
 import type { Db } from "../db.ts";
 import { BUNDLE_LIMITS } from "../runtime/index.ts";
+import { pageIdOf } from "../shared/pages/compile.ts";
 import { ENTRY, filePath, sourceHash, TEMPLATE } from "./bots.ts";
 import { ApiError } from "./http.ts";
+
+/** Default branch ref in CamelFS repositories. */
+export const MAIN_REF = "refs/heads/main";
+/** Ref pointing to the currently live released commit SHA in CamelFS repositories. */
+export const LIVE_REF = "refs/camel/live";
+/** Immutable ref tag for released version `N` in CamelFS repositories. */
+export const versionRef = (version: number) => `refs/camel/v/${version}`;
 
 /** CamelRun v2 CamelFS repository configuration (uses the tenant API key against /v2/repos). */
 export interface CamelFsRepoConfig {
@@ -15,14 +23,106 @@ export interface CamelFsRepoConfig {
   fetch?: typeof globalThis.fetch;
 }
 
+export interface CamelFsRefInfo {
+  name: string;
+  commit: string;
+  tree: string;
+  updatedAt: number;
+}
+
 export interface CamelFsRepoRecord {
   repoId: string;
   name: string;
   lineage: string;
   defaultRef: string;
   commit: string;
+  tree?: string;
   createdAt?: number;
-  refs?: Array<{ name: string; commit: string; tree: string; updatedAt: number }>;
+  refs?: CamelFsRefInfo[];
+}
+
+export interface CamelFsUpdateRefRequest {
+  ref: string;
+  commit?: string;
+  expectedCommit?: string;
+  holder?: string;
+  delete?: boolean;
+}
+
+export interface CamelFsUpdateRefResponse {
+  ref: string;
+  commit?: string;
+  tree?: string;
+  deleted?: boolean;
+}
+
+export interface CamelFsLeaseRequest {
+  ref: string;
+  holder: string;
+  ttlMs?: number;
+  release?: boolean;
+}
+
+export interface CamelFsLeaseResponse {
+  ref: string;
+  holder: string;
+  epoch: number;
+  expiresAt: number;
+}
+
+export interface CamelFsDiffFile {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  oldHash?: string;
+  newHash?: string;
+  oldSize?: number;
+  newSize?: number;
+  additions?: number;
+  deletions?: number;
+  binary?: boolean;
+  patch?: string;
+  truncated?: boolean;
+}
+
+export interface CamelFsDiffOptions {
+  from: string;
+  to: string;
+  path?: string;
+  statOnly?: boolean;
+  maxBytes?: number;
+}
+
+export interface CamelFsDiffResponse {
+  from: string;
+  to: string;
+  fromTree?: string;
+  toTree?: string;
+  identical: boolean;
+  summary: { added: number; modified: number; deleted: number; totalFiles: number };
+  files: CamelFsDiffFile[];
+  truncated: boolean;
+}
+
+export interface CamelFsRestoreRequest {
+  ref?: string;
+  targetCommit: string;
+  message?: string;
+  author?: string;
+  expectedCommit?: string;
+}
+
+export interface CamelFsHistoryEntry {
+  commit: string;
+  tree?: string;
+  parents?: string[];
+  author?: string;
+  message?: string;
+  createdAt?: number;
+}
+
+export interface CamelFsHistoryResponse {
+  ref?: string;
+  commits: CamelFsHistoryEntry[];
 }
 
 export interface CamelFsReadAllFile {
@@ -132,10 +232,20 @@ export class CamelFsRepoClient {
     return this.request("GET", `/repos/${encodeURIComponent(repoId)}`, undefined, signal);
   }
 
-  async headCommit(repoId: string, signal?: AbortSignal): Promise<string> {
+  async headRef(repoId: string, signal?: AbortSignal): Promise<{ name: string; commit: string; tree?: string }> {
     const repo = await this.getRepo(repoId, signal);
-    const liveRef = repo.refs?.find(r => r.name === repo.defaultRef) ?? repo.refs?.[0];
-    return liveRef?.commit || repo.commit;
+    const liveRef = repo.refs?.find(r => r.name === repo.defaultRef)
+      ?? repo.refs?.find(r => r.name === MAIN_REF)
+      ?? repo.refs?.[0];
+    return {
+      name: liveRef?.name ?? repo.defaultRef ?? MAIN_REF,
+      commit: liveRef?.commit || repo.commit,
+      ...(liveRef?.tree || repo.tree ? { tree: liveRef?.tree || repo.tree } : {}),
+    };
+  }
+
+  async headCommit(repoId: string, signal?: AbortSignal): Promise<string> {
+    return (await this.headRef(repoId, signal)).commit;
   }
 
   deleteRepo(repoId: string, signal?: AbortSignal): Promise<{ deleted: true }> {
@@ -158,6 +268,10 @@ export class CamelFsRepoClient {
     return this.request("GET", `/repos/${encodeURIComponent(repoId)}/files?${query}`, undefined, signal);
   }
 
+  readRepoFile(repoId: string, path: string, opts?: { at?: string; offset?: number; limit?: number }, signal?: AbortSignal): Promise<CamelFsReadFileResponse> {
+    return this.readFile(repoId, path, opts, signal);
+  }
+
   ls(repoId: string, opts?: { at?: string; path?: string; recursive?: boolean; glob?: string }, signal?: AbortSignal): Promise<CamelFsLsResponse> {
     const query = new URLSearchParams();
     if (opts?.at) query.set("at", opts.at);
@@ -168,16 +282,56 @@ export class CamelFsRepoClient {
     return this.request("GET", `/repos/${encodeURIComponent(repoId)}/ls${qs ? `?${qs}` : ""}`, undefined, signal);
   }
 
+  lsRepo(repoId: string, opts?: { at?: string; path?: string; recursive?: boolean; glob?: string }, signal?: AbortSignal): Promise<CamelFsLsResponse> {
+    return this.ls(repoId, opts, signal);
+  }
+
   write(repoId: string, body: CamelFsWriteRequest, signal?: AbortSignal): Promise<CamelFsWriteResponse> {
     return this.request("POST", `/repos/${encodeURIComponent(repoId)}/write`, body, signal);
   }
 
-  restore(repoId: string, body: { ref?: string; targetCommit: string; message?: string }, signal?: AbortSignal): Promise<{ commit: string; tree: string }> {
+  updateRef(repoId: string, body: CamelFsUpdateRefRequest, signal?: AbortSignal): Promise<CamelFsUpdateRefResponse> {
+    return this.request("POST", `/repos/${encodeURIComponent(repoId)}/refs`, body, signal);
+  }
+
+  leaseRef(repoId: string, body: CamelFsLeaseRequest, signal?: AbortSignal): Promise<CamelFsLeaseResponse> {
+    return this.request("POST", `/repos/${encodeURIComponent(repoId)}/lease`, body, signal);
+  }
+
+  diff(repoId: string, opts: CamelFsDiffOptions, signal?: AbortSignal): Promise<CamelFsDiffResponse> {
+    const query = new URLSearchParams({ from: opts.from, to: opts.to });
+    if (opts.path) query.set("path", opts.path.replace(/^\/+/, ""));
+    if (opts.statOnly !== undefined) query.set("statOnly", opts.statOnly ? "1" : "0");
+    if (opts.maxBytes !== undefined) query.set("maxBytes", String(opts.maxBytes));
+    return this.request("GET", `/repos/${encodeURIComponent(repoId)}/diff?${query}`, undefined, signal);
+  }
+
+  diffRepo(repoId: string, opts: CamelFsDiffOptions, signal?: AbortSignal): Promise<CamelFsDiffResponse> {
+    return this.diff(repoId, opts, signal);
+  }
+
+  restore(repoId: string, body: CamelFsRestoreRequest, signal?: AbortSignal): Promise<{ commit: string; tree: string }> {
     return this.request("POST", `/repos/${encodeURIComponent(repoId)}/restore`, body, signal);
+  }
+
+  restoreRepo(repoId: string, body: CamelFsRestoreRequest, signal?: AbortSignal): Promise<{ commit: string; tree: string }> {
+    return this.restore(repoId, body, signal);
   }
 
   fork(repoId: string, body?: { name?: string; sourceRef?: string; atCommit?: string }, signal?: AbortSignal): Promise<CamelFsRepoRecord> {
     return this.request("POST", `/repos/${encodeURIComponent(repoId)}/fork`, body ?? {}, signal);
+  }
+
+  forkRepo(repoId: string, body?: { name?: string; sourceRef?: string; atCommit?: string }, signal?: AbortSignal): Promise<CamelFsRepoRecord> {
+    return this.fork(repoId, body, signal);
+  }
+
+  history(repoId: string, opts?: { ref?: string; limit?: number }, signal?: AbortSignal): Promise<CamelFsHistoryResponse> {
+    const query = new URLSearchParams();
+    if (opts?.ref) query.set("ref", opts.ref);
+    if (opts?.limit !== undefined) query.set("limit", String(opts.limit));
+    const qs = query.toString();
+    return this.request("GET", `/repos/${encodeURIComponent(repoId)}/history${qs ? `?${qs}` : ""}`, undefined, signal);
   }
 
   grep(repoId: string, body: { at?: string; pattern: string; pathPrefix?: string; maxMatches?: number }, signal?: AbortSignal): Promise<CamelFsGrepResponse> {
@@ -229,11 +383,11 @@ export async function mountedDraft(runtime: MountsApi, agentId: string): Promise
   return (await runtime.mounts(agentId)).find(mount => mount.path === DRAFT_MOUNT)?.volumeId ?? null;
 }
 
-async function listAll(volume: VolumeHandle): Promise<Array<{ path: string; size: number }>> {
+async function listAll(volume: VolumeHandle, prefix?: string): Promise<Array<{ path: string; size: number }>> {
   const listed: Array<{ path: string; size: number }> = [];
   let after: string | undefined;
   do {
-    const page = await volume.list(after ? { after } : {});
+    const page = await volume.list({ prefix, after });
     listed.push(...page.files);
     after = page.next;
   } while (after);
@@ -391,12 +545,215 @@ export class Drafts {
     return reach(() => this.v2!.headCommit(repoId, signal));
   }
 
+  /** Draft paths aren't in Postgres. List names only, without provisioning an empty draft. */
+  async dashboardFiles(repo: string | null, volume: string | null) {
+    const isPage = (path: string) => pageIdOf(path.replace(/^\/+/, "")) !== null;
+    if (this.v2 && repo) {
+      const listed = await reach(() => this.v2!.ls(repo, { glob: "ui/*.tsx" }, AbortSignal.timeout(5_000)));
+      return { hasPage: listed.entries.some(entry => entry.type === "file" && isPage(entry.path)), commit: listed.commit };
+    }
+    const files = volume && !this.v2 ? await reach(() => listAll(this.runtime.volume(volume), "/ui")) : [];
+    return { hasPage: files.some(file => isPage(file.path)), commit: null };
+  }
+
   /** Current HEAD commit SHA of the bot's CamelFS repo, or null if the bot has no repo yet. */
   async headCommit(bot: string, signal?: AbortSignal): Promise<string | null> {
     if (!this.v2) return null;
     const repoId = await this.repoIdOf(bot);
     if (!repoId) return null;
     return this.headCommitOfRepo(repoId, signal);
+  }
+
+  /** Fetch the bot's CamelFS repo metadata (including refs with commit + tree hashes), or null if no repo yet. */
+  async getRepo(bot: string, signal?: AbortSignal): Promise<CamelFsRepoRecord | null> {
+    if (!this.v2) return null;
+    const repoId = await this.repoIdOf(bot);
+    if (!repoId) return null;
+    return reach(() => this.v2!.getRepo(repoId, signal));
+  }
+
+  /**
+   * Best-effort Git ref tagging on release / rollback: sets `refs/camel/v/<version>` and (by default)
+   * `refs/camel/live` to `commit`. Non-fatal for legacy snapshot-only bots or older CamelFS endpoints.
+   */
+  async tagRelease(bot: string, version: number, commit: string | null | undefined, opts?: { updateLive?: boolean }): Promise<void> {
+    if (!this.v2 || !commit || commit.startsWith("snap_")) return;
+    const repoId = await this.repoIdOf(bot);
+    if (!repoId) return;
+    const tags = [versionRef(version), ...(opts?.updateLive === false ? [] : [LIVE_REF])];
+    for (const ref of tags) {
+      try {
+        await this.v2.updateRef(repoId, { ref, commit });
+      } catch (error) {
+        console.error(JSON.stringify({ type: "camelfs_tag_ref_failed", bot, repoId, ref, version, error: (error as Error).message.slice(0, 200) }));
+      }
+    }
+  }
+
+  /**
+   * Compare-and-swap fast-forward of `refs/heads/main` from `expectedCommit` to `commit`.
+   * Returns `true` when `main` was untouched (`== expectedCommit`) and advanced cleanly, or `false` on
+   * CAS conflict (user has draft edits on `main`, which are never clobbered) or missing repo.
+   */
+  async fastForwardMain(bot: string, commit: string | null | undefined, expectedCommit: string | null | undefined): Promise<boolean> {
+    if (!this.v2 || !commit || !expectedCommit || commit.startsWith("snap_") || expectedCommit.startsWith("snap_")) return false;
+    if (commit === expectedCommit) return true;
+    const repoId = await this.repoIdOf(bot);
+    if (!repoId) return false;
+    try {
+      await reach(() => this.v2!.updateRef(repoId, { ref: MAIN_REF, commit, expectedCommit }));
+      return true;
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status === 409) return false;
+      console.error(JSON.stringify({ type: "camelfs_fast_forward_failed", bot, repoId, error: (error as Error).message.slice(0, 200) }));
+      return false;
+    }
+  }
+
+  /**
+   * O(1) tree-hash + non-`.md` code-hash dirty check between `refs/heads/main` and `baselineCommit`:
+   *  1. Single `GET /v2/repos/:repoId`: if HEAD commit == baselineCommit OR HEAD tree == matching ref's tree
+   *     (e.g. `refs/camel/live` or `refs/camel/v/<N>`), immediately returns `false` with zero extra calls.
+   *  2. Otherwise compares non-`.md` bot code file SHA-256 hashes via zero-blob `ls`, so editing `NOTES.md`
+   *     or reverting a code edit never reports a false-positive dirty draft.
+   */
+  async repoCodeChanged(repoId: string, baselineCommit: string, signal?: AbortSignal): Promise<boolean> {
+    if (!this.v2) return false;
+    const repo = await reach(() => this.v2!.getRepo(repoId, signal));
+    const headRef = repo.refs?.find(r => r.name === repo.defaultRef)
+      ?? repo.refs?.find(r => r.name === MAIN_REF)
+      ?? repo.refs?.[0];
+    const headCommit = headRef?.commit || repo.commit;
+    const headTree = headRef?.tree || repo.tree;
+    if (headCommit === baselineCommit) return false;
+    const liveRef = repo.refs?.find(r => r.name === LIVE_REF && r.commit === baselineCommit)
+      ?? repo.refs?.find(r => r.commit === baselineCommit);
+    if (headTree && liveRef?.tree && headTree === liveRef.tree) return false;
+
+    const [headLs, baseLs] = await Promise.all([
+      reach(() => this.v2!.ls(repoId, { recursive: true }, signal)),
+      reach(() => this.v2!.ls(repoId, { at: baselineCommit, recursive: true }, signal)),
+    ]);
+    const codeHashes = (res: CamelFsLsResponse) => {
+      const out: Record<string, string> = Object.create(null);
+      for (const entry of res.entries) {
+        if (entry.type !== "file") continue;
+        const p = entry.path.replace(/^\/+/, "");
+        if (p.endsWith(".md")) continue;
+        try { filePath(p); out[p] = entry.hash; } catch {}
+      }
+      return out;
+    };
+    return !isDeepStrictEqual(codeHashes(headLs), codeHashes(baseLs));
+  }
+
+  /** Diff two refs/commits in the bot's CamelFS repository via `GET /v2/repos/:repoId/diff`. */
+  async diffRepo(repoId: string, opts: CamelFsDiffOptions, signal?: AbortSignal): Promise<CamelFsDiffResponse> {
+    if (!this.v2) throw new ApiError(503, "source_unavailable", "CamelFS repository backend is not configured.");
+    return reach(() => this.v2!.diff(repoId, opts, signal));
+  }
+
+  /** Zero-blob file listing (`path` + `size`) for the bot's current HEAD (or template if no repo yet). */
+  async listFiles(bot: string): Promise<Array<{ path: string; size: number }>> {
+    if (this.v2) {
+      const repoId = await this.repoIdOf(bot);
+      if (!repoId) return [{ path: ENTRY, size: Buffer.byteLength(TEMPLATE) }];
+      const ls = await reach(() => this.v2!.ls(repoId, { recursive: true }));
+      const entries: Array<{ path: string; size: number }> = [];
+      for (const entry of ls.entries) {
+        if (entry.type !== "file") continue;
+        const p = entry.path.replace(/^\/+/, "");
+        try { filePath(p); entries.push({ path: p, size: entry.size }); } catch {}
+      }
+      return entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    }
+    const files = (await this.saved(bot)).files;
+    return Object.keys(files).sort().map(path => ({ path, size: Buffer.byteLength(files[path]!) }));
+  }
+
+  /** Zero-blob file listing (`path` + `size`) for a released version; null if version or sources are missing. */
+  async versionFileEntries(bot: string, version: number): Promise<Array<{ path: string; size: number }> | null> {
+    const { rows: [row] } = await this.db.query<{ repo_id: string | null; commit_sha: string | null; draft_volume: string | null; snapshot: string | null }>(
+      "select b.repo_id, v.commit_sha, b.draft_volume, v.snapshot from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2", [bot, version]);
+    if (!row) return null;
+    if (this.v2) {
+      const ref = row.commit_sha && !row.commit_sha.startsWith("snap_")
+        ? row.commit_sha
+        : row.snapshot && !row.snapshot.startsWith("snap_")
+          ? row.snapshot
+          : null;
+      if (row.repo_id && ref) {
+        try {
+          const ls = await reach(() => this.v2!.ls(row.repo_id!, { at: ref, recursive: true }));
+          const entries: Array<{ path: string; size: number }> = [];
+          for (const entry of ls.entries) {
+            if (entry.type !== "file") continue;
+            const p = entry.path.replace(/^\/+/, "");
+            try { filePath(p); entries.push({ path: p, size: entry.size }); } catch {}
+          }
+          return entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+        } catch (error) {
+          const status = (error as { status?: number }).status;
+          if (status === 404 || status === 410 || (error instanceof Error && /not found in lineage/i.test(error.message))) {
+            return null;
+          }
+          throw error;
+        }
+      }
+      if (!row.draft_volume || !row.snapshot || typeof this.runtime?.volume !== "function") return null;
+    }
+    if (!row.draft_volume || !row.snapshot) return null;
+    try {
+      const files = await this.snapshotFiles(row.draft_volume, row.snapshot);
+      return Object.keys(files).sort().map(path => ({ path, size: Buffer.byteLength(files[path]!) }));
+    } catch (error) {
+      if ((error as { status?: number }).status === 410) return null;
+      throw error;
+    }
+  }
+
+  /** Single-file read for a released version (zero full-tree `readAll` on CamelFS; legacy snapshot fallback). */
+  async readVersionFile(bot: string, version: number, path: string): Promise<
+    { found: true; content: string } | { found: false; reason: "no_version" | "no_source" | "no_file" }
+  > {
+    const clean = filePath(path);
+    const { rows: [row] } = await this.db.query<{ repo_id: string | null; commit_sha: string | null; draft_volume: string | null; snapshot: string | null }>(
+      "select b.repo_id, v.commit_sha, b.draft_volume, v.snapshot from bot_versions v join app_bots b using (bot) where v.bot = $1 and v.version = $2", [bot, version]);
+    if (!row) return { found: false, reason: "no_version" };
+    if (this.v2) {
+      const ref = row.commit_sha && !row.commit_sha.startsWith("snap_")
+        ? row.commit_sha
+        : row.snapshot && !row.snapshot.startsWith("snap_")
+          ? row.snapshot
+          : null;
+      if (row.repo_id && ref) {
+        try {
+          const res = await reach(() => this.v2!.readFile(row.repo_id!, clean, { at: ref }));
+          if (res.binary || res.content === null) throw new Error(`${clean} is not UTF-8 text`);
+          return { found: true, content: res.content };
+        } catch (error) {
+          const status = (error as { status?: number }).status;
+          const msg = error instanceof Error ? error.message : "";
+          if (status === 410 || /not found in lineage|unknown commit|unknown ref/i.test(msg)) {
+            return { found: false, reason: "no_source" };
+          }
+          if (status === 404) return { found: false, reason: "no_file" };
+          throw error;
+        }
+      }
+      if (!row.draft_volume || !row.snapshot || typeof this.runtime?.volume !== "function") {
+        return { found: false, reason: "no_source" };
+      }
+    }
+    if (!row.draft_volume || !row.snapshot) return { found: false, reason: "no_source" };
+    try {
+      const files = await this.snapshotFiles(row.draft_volume, row.snapshot);
+      return clean in files ? { found: true, content: files[clean]! } : { found: false, reason: "no_file" };
+    } catch (error) {
+      if ((error as { status?: number }).status === 410) return { found: false, reason: "no_source" };
+      throw error;
+    }
   }
 
   /**
@@ -541,14 +898,16 @@ export class Drafts {
    * Pin/resolve the immutable commit SHA (or legacy snapshot ID) for a release.
    * In CamelFS mode, every commit SHA is already immutable:
    *  - Releasing HEAD directly returns that HEAD commit SHA (ensuring the repo exists if template-only).
-   *  - Releasing explicit modified sources (e.g. template updates / migration repair) commits them cleanly
-   *    against the base tree and restores HEAD if HEAD had diverged from the base.
+   *  - Releasing off-HEAD explicit sources (e.g. template updates / migration repair / source repair) writes
+   *    onto a dedicated temporary side ref (`refs/camel/tmp/release-<uuid>`), tags `refs/camel/v/<version>`,
+   *    cleans up the temp ref, and (unless `deferFastForward`) fast-forwards `refs/heads/main` ONLY via CAS
+   *    (`expectedCommit: previousLiveCommit`) so user draft edits on `main` are never touched or clobbered.
    */
   async pinRelease(
     bot: string,
     version: number,
     files: Record<string, string>,
-    savedSnapshot?: string | null | { baseSnapshot: string; removed?: readonly string[] },
+    savedSnapshot?: string | null | { baseSnapshot: string; removed?: readonly string[]; deferFastForward?: boolean },
     volume?: VolumeHandle,
   ): Promise<string> {
     if (this.v2) {
@@ -557,49 +916,64 @@ export class Drafts {
         // Already an immutable CamelFS commit SHA read from HEAD.
         return savedSnapshot;
       }
+      const baseOpt = typeof savedSnapshot === "object" && savedSnapshot !== null ? savedSnapshot : undefined;
+      const baseAt = baseOpt?.baseSnapshot && !baseOpt.baseSnapshot.startsWith("snap_") ? baseOpt.baseSnapshot : undefined;
+
+      if (baseAt) {
+        const sideRef = `refs/camel/tmp/release-${randomUUID()}`;
+        await reach(() => this.v2!.updateRef(repoId, { ref: sideRef, commit: baseAt }));
+        let releaseCommit: string;
+        try {
+          const baseLs = await reach(() => this.v2!.ls(repoId, { at: baseAt, recursive: true }));
+          const basePaths = new Set(baseLs.entries.filter(e => e.type === "file").map(e => e.path.replace(/^\/+/, "")));
+          const deletes = [...new Set((baseOpt?.removed ?? []).map(p => p.replace(/^\/+/, "")))].filter(p => basePaths.has(p));
+          const puts = Object.entries(files).map(([path, content]) => ({ path, content }));
+          const written = await reach(() => this.v2!.write(repoId, {
+            ref: sideRef,
+            expectedCommit: baseAt,
+            puts,
+            ...(deletes.length ? { deletes } : {}),
+            message: `Release v${version}`,
+          }));
+          releaseCommit = written.commit;
+          await this.v2.updateRef(repoId, { ref: versionRef(version), commit: releaseCommit }).catch(() => {});
+        } finally {
+          await this.v2.updateRef(repoId, { ref: sideRef, delete: true }).catch(() => {});
+        }
+        if (!baseOpt?.deferFastForward) {
+          await this.fastForwardMain(bot, releaseCommit, baseAt);
+        }
+        return releaseCommit;
+      }
+
       const head = await reach(() => this.v2!.readAll(repoId));
       const headFiles = draftOfRepo(head.files, head.commit).files;
-      const baseOpt = typeof savedSnapshot === "object" && savedSnapshot !== null ? savedSnapshot : undefined;
-      if (!baseOpt && isDeepStrictEqual(headFiles, files)) {
+      if (isDeepStrictEqual(headFiles, files)) {
         return head.commit;
       }
-      const baseAt = baseOpt?.baseSnapshot && !baseOpt.baseSnapshot.startsWith("snap_") ? baseOpt.baseSnapshot : undefined;
-      const base = baseAt && baseAt !== head.commit ? await reach(() => this.v2!.readAll(repoId, { at: baseAt })) : head;
-      const basePaths = new Set(base.files.map(f => f.path.replace(/^\/+/, "")));
-      const removed = new Set(baseOpt?.removed ?? []);
-      // Compute puts & deletes to transform the current HEAD tree into the exact target release tree.
-      const headPaths = new Set(head.files.map(f => f.path.replace(/^\/+/, "")));
-      const targetContents = new Map<string, { content?: string; base64?: string }>();
-      for (const f of base.files) {
-        const p = f.path.replace(/^\/+/, "");
-        if (removed.has(p)) continue;
-        if (f.binary && f.base64 !== null) targetContents.set(p, { base64: f.base64 });
-        else if (f.content !== null) targetContents.set(p, { content: f.content });
+      const sideRef = `refs/camel/tmp/release-${randomUUID()}`;
+      await reach(() => this.v2!.updateRef(repoId, { ref: sideRef, commit: head.commit }));
+      let releaseCommit: string;
+      try {
+        const headBotPaths = head.files.map(f => f.path.replace(/^\/+/, "")).filter(p => {
+          try { filePath(p); return true; } catch { return false; }
+        });
+        const deletes = headBotPaths.filter(p => !(p in files));
+        const puts = Object.entries(files).map(([path, content]) => ({ path, content }));
+        const written = await reach(() => this.v2!.write(repoId, {
+          ref: sideRef,
+          expectedCommit: head.commit,
+          puts,
+          ...(deletes.length ? { deletes } : {}),
+          message: `Release v${version}`,
+        }));
+        releaseCommit = written.commit;
+        await this.v2.updateRef(repoId, { ref: versionRef(version), commit: releaseCommit }).catch(() => {});
+      } finally {
+        await this.v2.updateRef(repoId, { ref: sideRef, delete: true }).catch(() => {});
       }
-      // If not based on an explicit baseSnapshot, remove any previous bot code files not in `files`.
-      if (!baseAt) {
-        for (const p of basePaths) {
-          try { filePath(p); if (!(p in files)) targetContents.delete(p); } catch {}
-        }
-      }
-      for (const [p, content] of Object.entries(files)) {
-        targetContents.set(p, { content });
-      }
-      const puts: Array<{ path: string; content?: string; base64?: string }> = [];
-      for (const [path, payload] of targetContents) {
-        puts.push({ path, ...payload });
-      }
-      const deletes = [...headPaths].filter(p => !targetContents.has(p));
-      const written = await reach(() => this.v2!.write(repoId, {
-        puts,
-        ...(deletes.length ? { deletes } : {}),
-        message: `Release v${version}`,
-      }));
-      // If releasing explicit sources against an older base while HEAD had diverged, keep HEAD untouched.
-      if (baseAt && baseAt !== head.commit) {
-        await reach(() => this.v2!.restore(repoId, { targetCommit: head.commit, message: `Keep draft HEAD after release v${version}` }));
-      }
-      return written.commit;
+      await this.fastForwardMain(bot, releaseCommit, head.commit);
+      return releaseCommit;
     }
 
     volume ??= await this.volume(bot);
@@ -630,7 +1004,7 @@ export class Drafts {
   async withReleaseSnapshot<T>(
     bot: string,
     files: Record<string, string>,
-    savedSnapshot: string | null | { baseSnapshot: string; removed?: readonly string[] } | undefined,
+    savedSnapshot: string | null | { baseSnapshot: string; removed?: readonly string[]; deferFastForward?: boolean } | undefined,
     work: (pin: (version: number) => Promise<string>) => Promise<T>,
   ): Promise<T> {
     if (this.v2) {
@@ -659,13 +1033,23 @@ export class Drafts {
   }
 
   /**
-   * Make the repo HEAD (or legacy draft) match a version's commit/snapshot (a rollback).
+   * Make the repo HEAD (or legacy draft) match a version's commit/snapshot (a rollback or draft reset).
    * Returns `{ seq, commit }`: on CamelFS `commit` is the new HEAD commit SHA (tree equal to targetCommit).
    */
-  async restoreRepo(bot: string, targetRef: string): Promise<{ seq: number; commit?: string }> {
+  async restoreRepo(
+    bot: string,
+    targetRef: string,
+    opts?: { ref?: string; expectedCommit?: string; message?: string; author?: string },
+  ): Promise<{ seq: number; commit?: string }> {
     if (this.v2) {
       const repoId = await this.ensureRepo(bot);
-      const restored = await reach(() => this.v2!.restore(repoId, { targetCommit: targetRef, message: "Rollback restore" }));
+      const restored = await reach(() => this.v2!.restore(repoId, {
+        targetCommit: targetRef,
+        message: opts?.message ?? "Rollback restore",
+        ...(opts?.ref ? { ref: opts.ref } : {}),
+        ...(opts?.expectedCommit ? { expectedCommit: opts.expectedCommit } : {}),
+        ...(opts?.author ? { author: opts.author } : {}),
+      }));
       return { seq: 0, commit: restored.commit };
     }
     const volume = await this.volume(bot);
@@ -699,21 +1083,69 @@ export class Drafts {
   }
 
   /**
-   * A scratch copy of `files` for a self-healing attempt (src/ops/healer.ts): a CamelFS repo (or legacy volume)
-   * of its own, never the bot's live repo.
+   * A scratch copy of `files` for a self-healing attempt (src/ops/healer.ts): zero-copy CamelFS fork of the
+   * bot's repo when available (writing only any file delta, or zero writes when matching), or a fresh repo/legacy
+   * volume otherwise — never the bot's live repo.
    */
-  async scratch(bot: string, attempt: string, files: Record<string, string>): Promise<{ id: string; files(): Promise<Record<string, string>>; remove(): Promise<void> }> {
+  async scratch(
+    bot: string,
+    attempt: string,
+    files: Record<string, string>,
+    opts?: { version?: number; atCommit?: string },
+  ): Promise<{ id: string; files(): Promise<Record<string, string>>; remove(): Promise<void> }> {
     if (this.v2) {
-      const created = await reach(() => this.v2!.createRepo(`heal-${this.keyOf(bot)}-${attempt}`));
-      const puts = Object.entries(files).map(([path, content]) => ({ path, content }));
-      if (puts.length) {
-        await reach(() => this.v2!.write(created.repoId, { puts, message: `Heal scratch ${attempt}` }));
+      const scratchName = `heal-${this.keyOf(bot)}-${attempt}`;
+      const { rows: [row] } = opts?.version !== undefined
+        ? await this.db.query<{ repo_id: string | null; commit_sha: string | null }>(
+            "select b.repo_id, v.commit_sha from app_bots b left join bot_versions v on v.bot = b.bot and v.version = $2 where b.bot = $1",
+            [bot, opts.version],
+          )
+        : await this.db.query<{ repo_id: string | null; commit_sha: string | null }>(
+            "select b.repo_id, v.commit_sha from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version where b.bot = $1",
+            [bot],
+          );
+      let scratchRepoId: string;
+      if (row?.repo_id) {
+        const atCommit = opts?.atCommit ?? (row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : undefined);
+        const forked = await reach(() => this.v2!.fork(row.repo_id!, {
+          name: scratchName,
+          ...(atCommit ? { atCommit } : {}),
+        }));
+        scratchRepoId = forked.repoId;
+        // Zero-upload fast path: only write a delta if `files` differs from the forked commit's tree.
+        const ls = await reach(() => this.v2!.ls(scratchRepoId, { recursive: true }));
+        const existingHashes = new Map<string, string>();
+        for (const entry of ls.entries) {
+          if (entry.type !== "file") continue;
+          const p = entry.path.replace(/^\/+/, "");
+          try { filePath(p); existingHashes.set(p, entry.hash); } catch {}
+        }
+        const puts: Array<{ path: string; content: string }> = [];
+        for (const [path, content] of Object.entries(files)) {
+          const hash = createHash("sha256").update(content).digest("hex");
+          if (existingHashes.get(path) !== hash) puts.push({ path, content });
+        }
+        const deletes = [...existingHashes.keys()].filter(path => !(path in files));
+        if (puts.length || deletes.length) {
+          await reach(() => this.v2!.write(scratchRepoId, {
+            ...(puts.length ? { puts } : {}),
+            ...(deletes.length ? { deletes } : {}),
+            message: `Heal scratch ${attempt}`,
+          }));
+        }
+      } else {
+        const created = await reach(() => this.v2!.createRepo(scratchName));
+        scratchRepoId = created.repoId;
+        const puts = Object.entries(files).map(([path, content]) => ({ path, content }));
+        if (puts.length) {
+          await reach(() => this.v2!.write(scratchRepoId, { puts, message: `Heal scratch ${attempt}` }));
+        }
       }
       return {
-        id: created.repoId,
-        files: async () => draftOfRepo((await reach(() => this.v2!.readAll(created.repoId))).files).files,
+        id: scratchRepoId,
+        files: async () => draftOfRepo((await reach(() => this.v2!.readAll(scratchRepoId))).files).files,
         remove: async () => {
-          await this.v2!.deleteRepo(created.repoId).catch((error: { status?: number }) => { if (error.status !== 404) throw error; });
+          await this.v2!.deleteRepo(scratchRepoId).catch((error: { status?: number }) => { if (error.status !== 404) throw error; });
         },
       };
     }
@@ -739,11 +1171,14 @@ export class Drafts {
     return { draft: draftOf(read.files), versions: Object.fromEntries(read.files.map(file => [file.path.replace(/^\//, ""), file.version])) };
   }
 
-  /** Read a single file from the bot's CamelFS repo (or null if missing). */
+  /** Read a single file from the bot's CamelFS repo (or template if no repo yet; null if missing). */
   async readFile(bot: string, path: string): Promise<{ content: string; commit: string; size: number } | null> {
     const clean = filePath(path);
     if (this.v2) {
-      const repoId = await this.ensureRepo(bot);
+      const repoId = await this.repoIdOf(bot);
+      if (!repoId) {
+        return clean === ENTRY ? { content: TEMPLATE, commit: "", size: Buffer.byteLength(TEMPLATE) } : null;
+      }
       try {
         const res = await reach(() => this.v2!.readFile(repoId, clean));
         if (res.binary || res.content === null) throw new Error(`${clean} is not UTF-8 text`);
@@ -753,8 +1188,8 @@ export class Drafts {
         throw error;
       }
     }
-    const draft = await this.read(bot);
-    const content = draft.files[clean];
+    const files = (await this.saved(bot)).files;
+    const content = files[clean];
     return content === undefined ? null : { content, commit: "", size: Buffer.byteLength(content) };
   }
 
@@ -865,9 +1300,9 @@ export class Drafts {
   }
 
   /**
-   * Whether HEAD has unreleased changes compared to the live release (or legacy unsaved volume changes).
-   * In the 2-state CamelFS model (HEAD + live), returns true iff the repo's HEAD commit differs from the live
-   * release's `commit_sha` (false if the bot has no repo yet).
+   * Whether HEAD has unreleased code changes compared to the live release (or legacy unsaved volume changes).
+   * In CamelFS mode, uses O(1) tree-hash equality first (`headRef.tree === liveRef.tree`) and falls back to
+   * comparing non-`.md` file hashes via `ls`, so editing `NOTES.md` or reverting an edit returns `false`.
    */
   async unsaved(bot: string): Promise<boolean> {
     if (this.v2) {
@@ -876,9 +1311,12 @@ export class Drafts {
         from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
         where b.bot = $1`, [bot]);
       if (!row?.repo_id) return false;
-      const head = await this.headCommitOfRepo(row.repo_id);
-      const baseline = row.commit_sha ?? row.saved_snapshot;
-      return baseline !== null ? head !== baseline : false;
+      const baseline = row.commit_sha && !row.commit_sha.startsWith("snap_")
+        ? row.commit_sha
+        : row.saved_snapshot && !row.saved_snapshot.startsWith("snap_")
+          ? row.saved_snapshot
+          : null;
+      return baseline !== null ? this.repoCodeChanged(row.repo_id, baseline) : false;
     }
     const { rows } = await this.db.query("select draft_volume, saved_seq from app_bots where bot = $1", [bot]);
     if (!rows[0]?.draft_volume) return false;

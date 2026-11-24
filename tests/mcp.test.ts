@@ -44,7 +44,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const { pool } = await testDatabase();
   const db = pool();
   node = await createNode({
-    node: "mcp-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "mcp-a", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test", mcpTurnWaitMs: 2500 },
@@ -309,7 +309,42 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   // A made-with one says which way, the charge its card shows, and where it's confirmed.
   const madeWith = call("message_builder", { bot: "dice-roller", message: "take the tag off" });
   await playTurn(/take the tag off$/, (agent, request) => camelRun.suspend(agent, request, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_made_with", arguments: { bot: bot.id, shown: false, credits: 100 } } }]));
-  assert.match((await madeWith).structuredContent.builder.asks[0].message, /^camel-builder asks to take “Made with camelAI” off @dice-roller, for 100 credits now and 100 every 30 days\. That is confirmed on the bot's page: \S+\/bots\/b[0-9a-f]{16}\.$/);
+  const cardDirections = `Confirm on the card in the camelBots web chat (${publicUrl}) or in your camelBot DMs.`;
+  assert.equal((await madeWith).structuredContent.builder.asks[0].message, `camel-builder asks to take “Made with camelAI” off @dice-roller, for 100 credits now and 100 every 30 days. ${cardDirections}`);
+
+  // The same requester owns one bot and edits another. Only their own cards are relayed.
+  const edited = "b0000000000000ca2";
+  await db.query("insert into users (id, name) values ('cards-owner', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ($1, 'cards-owner')", [edited]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'editor-test')", [edited]);
+  await db.query("insert into bot_shares (bot) values ($1)", [edited]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [edited, REVIEWER.user]);
+  const actions = ["invite_editor", "remove_bot_secret", "turn_off_public_link"];
+  const batch = call("message_builder", { message: "show the page actions" });
+  await playTurn(/^show the page actions$/, (agent, request) => camelRun.suspend(agent, request,
+    [bot.id, edited].flatMap(id => actions.flatMap(name => [name, `bot__${name}`].map(tool => ({
+      kind: "approval" as const, message: "Allow?", detail: { tool, arguments: { bot: id, ...(tool === "bot__turn_off_public_link" ? { leaveServers: true } : {}) } },
+    }))))));
+  const pending = (await batch).structuredContent.builder;
+  assert.equal(pending.status, "needs_you");
+  assert.equal(pending.asks.length, actions.length * 2);
+  const messages = pending.asks.map((ask: { message: string }) => ask.message);
+  assert.deepEqual(messages.sort(), [
+    "invite someone to edit @dice-roller.", "invite someone to edit @dice-roller.",
+    "remove a saved secret from @dice-roller.", "remove a saved secret from @dice-roller.",
+    "turn off the public link for @dice-roller.", "turn off the public link for @dice-roller. The bot will leave every server that added it with the link.",
+  ].map(action => `camel-builder asks to ${action} ${cardDirections}`).sort());
+  const approvals = camelRun.agent(agentKey)!.inputs.filter(input => input.requestId === pending.requestId);
+  assert.equal(approvals.length, actions.length * 4);
+  for (const input of approvals) {
+    if ((input.detail.arguments as { bot: string }).bot === bot.id) assert.equal(input.state, "pending");
+    else {
+      assert.equal(input.state, "declined");
+      assert.match((input.answer?.content as { reason: string }).reason, /^Only the bot's owner can .*\. Ask its owner\.$/);
+    }
+  }
+  await db.query("delete from app_bots where bot = $1", [edited]);
+  await db.query("delete from discord_bots where bot = $1", [edited]);
 
   // One about a bot the person doesn't have is declined, saying why, not relayed: the turn goes on.
   const notTheirs = call("message_builder", { message: "delete the old one" });

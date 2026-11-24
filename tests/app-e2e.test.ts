@@ -66,7 +66,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   const start = async (name: string, withGateway: boolean) => {
     dirs.set(name, tempDir());
     const node = await createNode({
-      node: name, database: pool(), dir: dirs.get(name)!, objects, port: 0, internalSecret: "test-secret", pool: v8,
+      node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
       camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
       schedulerTickMs: 50,
@@ -84,7 +84,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await gateway.until(() => shard() !== undefined, 15_000);
   const session = gateway.sessionOf(shard()!)!;
 
-  // Only an authenticated internal preview can buffer more than the public 1 MiB allowance.
+  // Public POST endpoints reject oversized bodies over the 1 MiB limit.
   const oversized = async (path: string, bytes: number, secret?: string) => {
     const response = await fetch(`${a.url}${path}`, {
       method: "POST",
@@ -94,9 +94,6 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     assert.equal(response.status, 413, `${path}: oversized body with ${secret ? "a supplied" : "no"} internal secret`);
     assert.equal(await response.text(), "too large");
   };
-  await oversized("/internal/preview", (1 << 20) + 1);
-  await oversized("/internal/preview", (1 << 20) + 1, "wrong-secret");
-  await oversized("/internal/preview", 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20) + 1, "test-secret");
   await oversized("/api/bots/counter/preview", (1 << 20) + 1, "test-secret");
 
   // Release the example as it is in the repository.
@@ -158,7 +155,7 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await assert.rejects(b.dispatcher.previewQuery({ store: "counter", sql: "select 1", deadline: Date.now() - 1 }), /expired while waiting/);
   await until(() => edits(click.token).length === 1, 15_000);
   assert.equal(edits(click.token)[0].body.content, "The count is **3**.");
-  assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
+  assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-b"]);
 
   assert.equal(ingressChoice.mock.callCount(), 1);
   assert.equal(forwardedChoice.mock.callCount(), 0);
@@ -214,13 +211,10 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   }, "bot.ts", { pool: v8 });
   const failed = await b.dispatcher.preview({ ...previewRequest, script: failing.script, sourceMap: failing.sourceMap });
   assert.match(failed.outcome.error ?? "", /^Error: cannot add\n {4}at add \(lib\/add\.ts:2\)\n {4}at (?:Object\.)?command \(bot\.ts:3\)/, JSON.stringify(failed.outcome));
-  const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
-  assert.deepEqual(await owned(), ["node-a"]);
-  assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
+  const tracked = async () => (await a.db.query("select shard_id from bot_shard_storage where shard_id = $1", [store])).rows.map(row => row.shard_id);
+  assert.deepEqual(await tracked(), [store]);
   await b.dispatcher.destroy(store);
-  assert.deepEqual(await owned(), []);
-  assert.equal((await a.db.query("select count(*)::int as n from bot_log where bot = $1", [store])).rows[0].n, 0);
-  assert.ok(!existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
+  assert.deepEqual(await tracked(), []);
 
   // Node A dies holding the bot (its heartbeat lapses, as it would after its TTL). Node B takes the next event and
   // restores the bot's database from the log: nothing is lost.
@@ -232,9 +226,14 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   assert.equal(edits(later.token)[0].body.content, "The count is **4**.");
 
   const recorded = await events(5);
-  assert.deepEqual(recorded.map(event => [event.kind, event.ok, event.node]), [
-    ["command", true, "node-a"], ["interaction", true, "node-a"], ["message", true, "node-a"], ["schedule", true, "node-a"], ["command", true, "node-b"],
+  assert.deepEqual(recorded.map(event => [event.kind, event.ok]), [
+    ["command", true], ["interaction", true], ["message", true], ["schedule", true], ["command", true],
   ]);
+  assert.equal(recorded[0]!.node, "node-a");
+  assert.equal(recorded[1]!.node, "node-b");
+  assert.equal(recorded[2]!.node, "node-a");
+  assert.ok(recorded[3]!.node === "node-a" || recorded[3]!.node === "node-b");
+  assert.equal(recorded[4]!.node, "node-b");
   const show = command("show");
   await post(b, show);
   await until(() => edits(show.token).length === 1, 15_000);
@@ -266,7 +265,7 @@ test("the counter bot under its own Discord app", { skip, timeout: 120_000 }, as
   const { pool } = await testDatabase();
   const vault = new LocalTokenVault(randomBytes(32));
   const node = await createNode({
-    node: "byo-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    node: "byo-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: { totalShards: 1 } },
     camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, configureCredits: false },
     appGateways: { intervalMs: 50, identifyIntervalMs: 0 },

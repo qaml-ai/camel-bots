@@ -37,10 +37,9 @@ after(async () => {
 async function node(publicUrl: string, triage?: NodeConfig["triage"]) {
   const { pool } = await testDatabase();
   const made = await createNode({
-    node: `triage-node-${nodes.length}`, database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: `triage-node-${nodes.length}`, database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
-    localCredits: true,
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     ops: { watch: false, token: OPS_TOKEN },
     ...(triage ? { triage } : {}),

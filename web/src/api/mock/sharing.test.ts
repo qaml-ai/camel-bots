@@ -15,6 +15,10 @@ it("keeps pending invites separate from sharing, replaces one username and cance
   const first = botInviteSchema.parse(await api.invite("bot_mochi", " @LEO_BUILDS "));
   const second = await api.invite("bot_mochi", "kai_plays");
   expect(first.invite.username).toBe("leo_builds");
+  const card = await api.editorInviteCard("bot_mochi", first.invite.id);
+  expect(card.username).toBe(first.invite.username);
+  expect(card.url === first.url).toBe(true);
+  await expect(api.editorInviteCard("bot_other", first.invite.id)).rejects.toMatchObject({ status: 404 });
   const before = botSharingSchema.parse(await api.sharing("bot_mochi"));
   expect(before.shared).toBe(false);
   expect(before.invites).toHaveLength(2);

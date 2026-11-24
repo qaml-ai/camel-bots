@@ -1,8 +1,7 @@
 import { posix } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
-import { keylessTable } from "../storage/local-db.ts";
-import { classify } from "../storage/sql-text.ts";
+import { classify, keylessTable } from "../storage/sql-text.ts";
 
 /**
  * `check`'s warnings about a draft's code (both prompt modes): the rules that kept being broken in real bots and

@@ -1,11 +1,12 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
-import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
+import { useBlocker, useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Coins, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { chatsInDms } from "@shared/no-server";
+import { BOT_PAGE_PLACES, botPagePlaceOf, type BotPageTab as Section } from "@shared/bot-page-places";
 import { api, ApiError, collaborates, type Bot } from "@/api";
 import { errorText, useBot, useCheck, useCreditsToday, useEvents, useMe, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
@@ -36,6 +37,8 @@ import { UnsavedTabs, useUnsavedTabs } from "./unsaved-tabs";
 import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
 import { showRow, showUseRow } from "./invite-link";
+import { finishedPlaceSearch, linkedPlaceOf } from "./search";
+import { LinkedPlaceProvider, useLinkedPlace } from "./linked-place";
 import { SECRETS_ROW_ID } from "./secrets";
 import { SettingsPanel } from "./settings";
 import { SharePanel } from "./share";
@@ -46,15 +49,18 @@ import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-const SECTIONS = ["activity", "versions", "dashboard", "channels", "share", "settings", "editors"] as const;
-type Section = (typeof SECTIONS)[number];
-/** The tab a link names. The Dashboard tab was called "page": links made then still open it. */
-const sectionOf = (tab: Section | "page"): Section => (tab === "page" ? "dashboard" : tab);
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    /** Replacing a row or window address with its tab must not move focus again. */
+    botPlaceHandled?: boolean;
+  }
+}
+
 /** The tab an address opens (`setup` opens the Dashboard's), or null when it names none (or none there is). */
-const tabOf = (search: { tab?: unknown; setup?: unknown }): Section | null =>
-  search.setup === "discord" ? "dashboard"
-  : search.tab === "page" || SECTIONS.includes(search.tab as Section) ? sectionOf(search.tab as Section | "page")
-  : null;
+const tabOf = (search: { open?: unknown; tab?: unknown; setup?: unknown }): Section | null => {
+  const place = botPagePlaceOf(search);
+  return place ? BOT_PAGE_PLACES[place].tab : null;
+};
 /** Discord's small grey count, as beside a list's name. */
 const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-xs leading-4 font-bold text-dc-strong tabular-nums";
 
@@ -64,8 +70,21 @@ const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-x
  * Activity, Versions, Dashboard, Channels, Share (its owner's), Settings and Editors.
  */
 export function DiscordBotPage({ botId }: { botId: string }) {
-  const { t: translateMessage } = useMessageTranslation();
   const bot = useBot(botId);
+  const search = useSearch({ from: "/bots/$botId" });
+  const handled = useLocation({ select: location => location.state.botPlaceHandled });
+  const navigate = useNavigate({ from: "/bots/$botId" });
+  const done = useCallback(() => {
+    if (!search.open) return;
+    void navigate({ search: finishedPlaceSearch, state: prev => ({ ...prev, botPlaceHandled: true }), replace: true, resetScroll: false });
+  }, [search.open, navigate]);
+  return <LinkedPlaceProvider key={botId} place={linkedPlaceOf(search, handled)} server={search.server} stop={search.stop} done={done} bot={bot.isPlaceholderData ? undefined : bot.data}>
+    <BotContent bot={bot} />
+  </LinkedPlaceProvider>;
+}
+
+function BotContent({ bot }: { bot: ReturnType<typeof useBot> }) {
+  const { t: translateMessage } = useMessageTranslation();
   const navigate = useNavigate();
   // Keep the open setup sheet during a transient background check. Access errors still close the page.
   if (bot.isError && (!bot.data || (bot.error instanceof ApiError && bot.error.status < 500))) {
@@ -105,7 +124,8 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   const navigate = useNavigate({ from: "/bots/$botId" });
   // Activity's list (without what it ignored): the uses card counts it only from a server that doesn't count them itself.
   const events = useEvents(bot.id, { hideIgnored: true }).data?.items ?? [];
-  const versions = useVersions(bot.id).data ?? [];
+  const versionList = useVersions(bot.id);
+  const versions = versionList.data ?? [];
   // Back from Discord's install screen: "Add to Discord" opens on what happened (in a channel; in a server, or with
   // what went wrong).
   const returned: Returned =
@@ -134,17 +154,17 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   }, [search.ask, bot.id, bot.name, navigate]);
   const [switching, setSwitching] = useState(false);
   const [setup, setSetup] = useState<Setup | null>(null);
-  const [section, setSection] = useState<Section>(search.tab ? sectionOf(search.tab) : "activity");
+  const named = tabOf(search);
+  const [section, setSection] = useState<Section>(named ?? "activity");
   // A link to another tab followed while this page is open (`?tab=editors`) switches to it too. With unsaved edits
   // that would take them with it (the browser's back to such an address too), it is held back with the page's other
   // ways out (below), so the address never names a tab other than the one shown.
   useEffect(() => {
-    const named = tabOf({ tab: search.tab, setup: search.setup });
     if (named) setSection(named);
-  }, [search.tab, search.setup]);
+  }, [named]);
   const setupLink = useCallback((hasPages: boolean) => {
     if (hasPages && bot.app && !collaborates(bot)) setSetup({});
-    void navigate({ search: prev => ({ ...prev, tab: "dashboard", setup: undefined }), replace: true });
+    void navigate({ search: prev => ({ ...prev, tab: "dashboard", setup: undefined }), state: prev => ({ ...prev, botPlaceHandled: true }), replace: true });
   }, [bot, navigate]);
   // A press on a tab that leaves the one the address names takes `tab` out of the address in the same step (no new
   // history entry). Left in, a link to that tab again (Channels' "Open Share") would lead to the address the
@@ -156,7 +176,9 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
     if (now) flushSync(() => setSection(next));
     else setSection(next);
     setSetup(null);
-    if (search.tab && sectionOf(search.tab) !== next) void navigate({ search: (prev) => ({ ...prev, tab: undefined }), replace: true });
+    if (search.open || (search.tab && named !== next)) {
+      void navigate({ search: prev => ({ ...prev, tab: undefined, open: undefined, server: undefined, stop: undefined }), replace: true });
+    }
   };
   const press = (next: Section) => unsaved.leave(() => openTab(next));
   // Leaving the page with them (the rail, the browser's back, a link elsewhere) is held back the same way: the bar
@@ -206,6 +228,13 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
     showUseRow();
   });
   const shown = sections.some(([id]) => id === section) ? section : "activity";
+
+  const selectedTab = useRef<HTMLButtonElement>(null);
+  // With fewer than two versions the tab stays hidden. Its link lands on the selected fallback once the count is known.
+  useLinkedPlace(section, {
+    ready: section === shown || (section === "versions" && !versionList.isPending),
+    open: () => selectedTab.current?.focus(),
+  });
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -288,7 +317,7 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
           {/* At their own size everywhere: on a phone the row scrolls sideways (TabsList). */}
           <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })}>
             {sections.map(([id, label]) => (
-              <TabsTrigger key={id} value={id} onFocus={unsaved.onTabFocus}>
+              <TabsTrigger key={id} value={id} ref={id === shown ? selectedTab : undefined} onFocus={unsaved.onTabFocus}>
                 {t(label)}
                 {id === "editors" && editors ? <span className={count}>{editors}</span> : null}
               </TabsTrigger>
@@ -345,9 +374,6 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
             <UnsavedTabs guard={unsaved.guard}>
               <SettingsPanel
                 bot={bot}
-                openConfig={search.open === "config"}
-                // Opened once: the address no longer asks for it, so a return to the tab doesn't open it again.
-                onConfigOpened={() => void navigate({ search: (prev) => ({ ...prev, open: undefined }), replace: true })}
                 onSwitchApp={() => setSwitching(true)}
                 secret={search.secret}
                 secretHosts={search.hosts}

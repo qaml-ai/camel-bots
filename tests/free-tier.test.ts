@@ -7,6 +7,7 @@ import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { creditsOfCostUsd } from "../src/shared/paywall.ts";
 import { dailyAllowanceSql } from "../src/app/creator-sql.ts";
 import { EndUserCredits, microUsd } from "../src/app/credits.ts";
+import { CamelRunError } from "../src/app/camelrun.ts";
 import { FreeTierAllowances, FREE_TIER_ROUND_MS, FREE_TIER_WRITES } from "../src/app/free-tier.ts";
 import { Auth } from "../src/api/auth.ts";
 import { Builder } from "../src/api/builder.ts";
@@ -27,13 +28,14 @@ await pgLite.exec(`
 `);
 await pgLite.exec(readFileSync(new URL("../migrations/202611102040_free_tier_and_referral_messages.sql", import.meta.url), "utf8"));
 await pgLite.exec(readFileSync(new URL("../migrations/202611111707_shared_bot_pool.sql", import.meta.url), "utf8"));
+await pgLite.exec(readFileSync(new URL("../migrations/202611211800_local_end_user_credits.sql", import.meta.url), "utf8"));
 const query = async (sql: string, params?: unknown[]) => {
   const result = await pgLite.query<Record<string, any>>(sql, params);
   return { ...result, rowCount: result.affectedRows || result.rows.length };
 };
 const db = { query, connect: async () => ({ query, release() {} }) } as unknown as pg.Pool;
 after(() => pgLite.close());
-beforeEach(async () => { await pgLite.exec("truncate users, creators, creator_videos, credit_resumed, bot_credit_out, credit_allowances cascade"); });
+beforeEach(async () => { await pgLite.exec("truncate users, creators, creator_videos, credit_resumed, bot_credit_out, credit_allowances, end_user_settings, end_users cascade"); });
 const made = new Date("2026-11-10T23:59:59Z");
 const second = new Date("2026-11-11T23:59:59.999Z");
 const third = new Date("2026-11-12T00:00:00Z");
@@ -50,13 +52,21 @@ function fixture() {
   const puts: any[] = [];
   const writes: { owner: string; allowances: Record<string, number | null>; sharedAllowances: Record<string, number | null> }[] = [];
   const credits = new EndUserCredits({ db, builderDailyUsd: FREE_TIER.builderDailyUsd, botDailyUsd: FREE_TIER.botDailyUsd,
-    triageDailyUsd: 10, camelRun: { url: "https://camelrun.test", apiKey: "fake", fetch: async (input, init) => {
-      const path = new URL(String(input)).pathname;
-      if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
-      if (init?.method === "PATCH") writes.push({ owner: decodeURIComponent(path.split("/").at(-1)!), ...JSON.parse(String(init.body)) });
-      if (error) throw error;
-      return Response.json(path === "/v1/end-user-settings" ? { enabled: true, updatedAt: 1 } : {}, { status, headers: status === 429 ? { "retry-after": "600" } : {} });
-    } } });
+    triageDailyUsd: 10, camelRun: { url: "https://camelrun.test", apiKey: "fake" } });
+  const origSet = credits.local.setSettings.bind(credits.local);
+  credits.local.setSettings = async (body, sql) => {
+    puts.push(body);
+    if (error) throw error;
+    if (status !== 200) throw new CamelRunError(status, "fake error", undefined, status === 429 ? 600_000 : undefined);
+    return origSet(body, sql);
+  };
+  const origUpdate = credits.local.update.bind(credits.local);
+  credits.local.update = async (owner, body, sql) => {
+    writes.push({ owner, allowances: (body.allowances ?? {}) as Record<string, number | null>, sharedAllowances: (body.sharedAllowances ?? {}) as Record<string, number | null> });
+    if (error) throw error;
+    if (status !== 200) throw new CamelRunError(status, "fake error", undefined, status === 429 ? 600_000 : undefined);
+    return origUpdate(owner, body, sql);
+  };
   const round = new FreeTierAllowances(credits, undefined, () => now);
   return { credits, round, writes, puts, time: (value: Date) => { now = value; }, status: (value: number) => { status = value; },
     error: (value: Error | undefined) => { error = value; } };
@@ -158,11 +168,11 @@ test("stop drains only the in-flight allowance write and starts no more writes",
   let began!: () => void, finish!: () => void;
   const started = new Promise<void>(resolve => { began = resolve; });
   const blocked = new Promise<void>(resolve => { finish = resolve; });
-  const original = f.credits.camelRun.endUserAllowances.bind(f.credits.camelRun);
+  const original = f.credits.local.update.bind(f.credits.local);
   let calls = 0;
-  f.credits.camelRun.endUserAllowances = async (...args) => {
+  f.credits.local.update = async (...args) => {
     calls++; began(); await blocked;
-    await original(...args);
+    return original(...args);
   };
   const running = f.round.run();
   try {
@@ -198,8 +208,8 @@ test("account creation is best effort and does not wait for camelRun", async () 
   let began!: () => void, finish!: () => void;
   const started = new Promise<void>(resolve => { began = resolve; });
   const blocked = new Promise<void>(resolve => { finish = resolve; });
-  const original = f.credits.camelRun.endUserAllowances.bind(f.credits.camelRun);
-  f.credits.camelRun.endUserAllowances = async (...args) => { began(); await blocked; await original(...args); };
+  const original = f.credits.local.update.bind(f.credits.local);
+  f.credits.local.update = async (...args) => { began(); await blocked; return original(...args); };
   assert.equal(f.credits.accountCreated("new"), undefined);
   await started; assert.equal(f.writes.length, 0);
   finish();
@@ -261,15 +271,21 @@ test("team accounts receive $1,000/day allowances on configure and round without
   const f = fixture();
   const teamId = "770463394590490624";
   const credits = new EndUserCredits({ ...f.credits.options, team: [teamId] });
+  const writes: { owner: string; allowances: Record<string, number | null>; sharedAllowances: Record<string, number | null> }[] = [];
+  const origUpdate = credits.local.update.bind(credits.local);
+  credits.local.update = async (owner, body, sql) => {
+    writes.push({ owner, allowances: (body.allowances ?? {}) as Record<string, number | null>, sharedAllowances: (body.sharedAllowances ?? {}) as Record<string, number | null> });
+    return origUpdate(owner, body, sql);
+  };
   const round = new FreeTierAllowances(credits, undefined, () => third);
   await person(teamId, new Date("2026-11-01Z"));
   await credits.configure();
-  assert.deepEqual(f.writes.at(-1), {
+  assert.deepEqual(writes.at(-1), {
     owner: teamId,
     allowances: { builder: microUsd(1_000), "bot:*": null, "decide:*": microUsd(1_000) },
     sharedAllowances: { "bot:*": microUsd(1_000) },
   });
-  const countAfterConfigure = f.writes.length;
+  const countAfterConfigure = writes.length;
   await round.round();
-  assert.equal(f.writes.length, countAfterConfigure, "team allowances stay converged across free-tier rounds");
+  assert.equal(writes.length, countAfterConfigure, "team allowances stay converged across free-tier rounds");
 });

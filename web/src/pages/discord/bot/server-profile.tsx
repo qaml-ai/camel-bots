@@ -27,7 +27,7 @@ import { MadeWithSwitch } from "./made-with-switch";
 import { publicLinkKey } from "./public-link";
 import { UnsavedBar } from "./page/unsaved-bar";
 import { useUnsavedLeave } from "./page/unsaved-guard";
-import { SettingsWindow, WindowRow } from "./settings-window";
+import { SettingsWindow, WindowRow, type WindowOpening } from "./settings-window";
 import { useUnsavedBlock } from "./unsaved-tabs";
 
 import {T, useI18n} from "@/i18n";
@@ -60,7 +60,7 @@ function useSaveProfile(botId: string) {
 export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?: () => void }) {
   const { t } = useI18n();
   const profile = useServerProfile(bot.id);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<WindowOpening | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   const saved = profile.data?.profile;
   // Where its look didn't go through (not updated, or its name not yet): said on the row, so it isn't missed.
@@ -73,10 +73,10 @@ export function ServerProfileRow({ bot, onSwitchApp }: { bot: Bot; onSwitchApp?:
     </>;
   return (
     <>
-      <WindowRow title={t("Look in Discord")} summary={summary} onOpen={() => setOpen(true)} />
+      <WindowRow place="look" ready={!!profile.data} title={t("Look in Discord")} summary={summary} onOpen={setOpen} />
       {open ? (
-        <SettingsWindow title={t("Look in Discord")} box={box} onClose={() => setOpen(false)}>
-          <LookWindow bot={bot} box={box} onSwitchApp={onSwitchApp ? () => { setOpen(false); onSwitchApp(); } : undefined} />
+        <SettingsWindow linkedRow={open.linkedRow} title={t("Look in Discord")} box={box} onClose={() => setOpen(null)}>
+          <LookWindow bot={bot} box={box} onSwitchApp={onSwitchApp ? () => { setOpen(null); onSwitchApp(); } : undefined} />
         </SettingsWindow>
       ) : null}
     </>

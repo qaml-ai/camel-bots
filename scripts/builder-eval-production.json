@@ -1,0 +1,27 @@
+{
+  "taskDefinition": "camel-bots:807",
+  "recordedAt": "2026-11-23",
+  "env": {
+    "BOT_MODEL": "azure/gpt-6-luna",
+    "BOT_MODEL_FALLBACK": "azure/gpt-6.1-terra",
+    "BUILDER_MODEL": "openrouter/meta/muse-ember",
+    "BUILDER_THINKING": "high",
+    "BUILDER_V2_MODEL": "azure/gpt-6-luna",
+    "CREDIT_SKUS": "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534",
+    "GPT_CREDIT_MULTIPLIER": "0.2",
+    "HEAL_MODE": "on",
+    "MANAGER_V2_MODEL": "azure/gpt-6.1-terra",
+    "REFERRALS": "on",
+    "TEMPLATE_STARTS": "ab",
+    "VOICE": "on"
+  },
+  "secrets": [
+    "CAMELRUN_WEBHOOK_SECRET",
+    "ERLC_API_KEY",
+    "ROBLOX_CLIENT_ID",
+    "ROBLOX_CLIENT_SECRET",
+    "TWITCH_CLIENT_ID",
+    "TWITCH_CLIENT_SECRET",
+    "TWITCH_EVENTSUB_SECRET"
+  ]
+}

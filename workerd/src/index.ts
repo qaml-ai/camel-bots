@@ -4,16 +4,17 @@
 // - GET  /health                   -> 200 { ok: true, runtime: "workerd-quickjs", version: "0.1.0" } (unauthenticated)
 // - GET  /ready                    -> 200 { ready: true } (unauthenticated)
 // - GET  /v1/exec                  -> WebSocket upgrade: stateless Worker isolate OR BotShardDO if ?shard=<id>
-// - GET  /v1/shards/:shardId       -> BotShardDO metadata (databaseSizeBytes, maxDatabaseSizeBytes, alarmAt)
-// - POST /v1/shards/:shardId/sql   -> BotShardDO direct SQL / migrations
-// - DELETE /v1/shards/:shardId     -> BotShardDO deleteAlarm() + deleteAll()
-// - POST /v1/render-svg            -> Sanitized @resvg/resvg-wasm SVG -> PNG rendering
+// - GET  /v1/shards/:shardId          -> BotShardDO metadata (databaseSizeBytes, maxDatabaseSizeBytes, alarmAt)
+// - POST /v1/shards/:shardId/sql      -> BotShardDO direct SQL
+// - POST /v1/shards/:shardId/migrate  -> BotShardDO append-only SHA-256 verified migrations
+// - POST /v1/shards/:shardId/export   -> BotShardDO paginated logical export + deterministic SHA-256 checksums
+// - POST /v1/shards/:shardId/import   -> BotShardDO idempotent chunked import (reset | append | finalize)
+// - DELETE /v1/shards/:shardId        -> BotShardDO deleteAlarm() + deleteAll()
 // - POST /v1/encode-png            -> Zero-dep CompressionStream("deflate") RGBA -> PNG encoding
 
 import { BotShardDO, base64ToBytes, bytesToBase64, type BotShardEnv } from "./bot-shard-do.ts";
 import { attachExecWebSocket } from "./quickjs-engine.ts";
 import { encodePng } from "./png.ts";
-import { renderSvg } from "./svg.ts";
 
 export { BotShardDO };
 
@@ -98,50 +99,15 @@ export default {
       return new Response(null, { status: 101, webSocket: client });
     }
 
-    // 2. Shard management: /v1/shards/:shardId[/sql|/alarm]
-    const shardMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)(?:\/(sql|alarm))?$/);
+    // 2. Shard management: /v1/shards/:shardId[/sql|/migrate|/export|/import]
+    const shardMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)(?:\/(sql|migrate|export|import))?$/);
     if (shardMatch) {
       const shardId = decodeURIComponent(shardMatch[1]!);
       const stub = env.BOT_SHARD_DO.getByName(shardId);
       return stub.fetch(request);
     }
 
-    // 3. Direct SVG -> PNG rendering endpoint: POST /v1/render-svg
-    if (url.pathname === "/v1/render-svg" && request.method === "POST") {
-      try {
-        const body = (await request.json()) as {
-          svg?: unknown;
-          options?: { width?: number; height?: number; background?: string; name?: string };
-        };
-        if (typeof body?.svg !== "string") {
-          return Response.json({ ok: false, error: "svg must be a string" }, { status: 400 });
-        }
-        const rendered = await renderSvg(body.svg, body.options ?? {});
-        if (request.headers.get("accept")?.includes("image/png")) {
-          return new Response(rendered.data, {
-            status: 200,
-            headers: {
-              "content-type": "image/png",
-              "x-image-width": String(rendered.width),
-              "x-image-height": String(rendered.height),
-            },
-          });
-        }
-        return Response.json({
-          ok: true,
-          contentType: "image/png",
-          width: rendered.width,
-          height: rendered.height,
-          size: rendered.data.byteLength,
-          dataBase64: bytesToBase64(rendered.data),
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return Response.json({ ok: false, error: message }, { status: 400 });
-      }
-    }
-
-    // 4. Direct RGBA -> PNG encoding endpoint: POST /v1/encode-png
+    // 3. Direct RGBA -> PNG encoding endpoint: POST /v1/encode-png
     if (url.pathname === "/v1/encode-png" && request.method === "POST") {
       try {
         let rgba: Uint8Array;

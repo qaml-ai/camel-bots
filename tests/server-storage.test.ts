@@ -2,7 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, Schedules } from "../src/app/index.ts";
 import { bundleBot, LocalWorkerdExec } from "../src/runtime/index.ts";
-import { MemoryObjectStore, type BotStore } from "../src/storage/index.ts";
+import { MemoryObjectStore, type WorkerdBotStore } from "../src/storage/index.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import type { StorageTurns } from "../src/app/storage-turns.ts";
 import type { MessageEvent, PageEvent } from "../src/types.ts";
@@ -44,7 +44,7 @@ test("server stores, shared fallback, previews, append-only migrations and legac
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "server-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
+  const node = await createNode({ node: "server-test", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
     pool: v8, discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   after(async () => { await node.crash(); v8.close(); await rest.stop(); });
@@ -140,7 +140,7 @@ test("a queued server event opens its database after idle eviction and keeps its
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "queued-server-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
+  const node = await createNode({ node: "queued-server-test", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
     pool: v8, discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
@@ -159,7 +159,7 @@ test("a queued server event opens its database after idle eviction and keeps its
     user: { id: "300000000000000001", name: "test" }, at: Date.now(), message: { id: snowflake(), content, mentionsBot: true } });
   const seeded = await node.dispatcher.dispatch(event("before"));
   assert.ok(seeded.ran && seeded.outcome.ok, JSON.stringify(seeded));
-  const storeHost = (node.dispatcher as unknown as { options: { store: BotStore } }).options.store;
+  const storeHost = (node.dispatcher as unknown as { options: { store: WorkerdBotStore } }).options.store;
   const previous = await storeHost.open(store);
   const open = storeHost.open.bind(storeHost);
   let serverOpens = 0;
@@ -177,12 +177,12 @@ test("a queued server event opens its database after idle eviction and keeps its
   try {
     await queued;
     const openedWhileWaiting = serverOpens;
-    await storeHost.evictIdle(Infinity);
+    await storeHost.release(store);
     releaseBusy();
     const result = await pending;
     assert.ok(result.ran && result.outcome.ok, JSON.stringify(result));
     assert.equal(openedWhileWaiting, 0, "the queued event has not opened its server store");
-    assert.equal(serverOpens, 1, "the granted turn opens the evicted server store once");
+    assert.equal(serverOpens, 1, "the granted turn opens the released server store once");
     assert.notEqual(await open(store), previous);
     assert.deepEqual((await node.dispatcher.previewQuery({ store, sql: "select value from items order by id" })).rows, [["before"], ["after"]]);
     assert.deepEqual((await node.dispatcher.previewQuery({ store: bot, sql: "select value from kv where key = 'latest'" })).rows, [['"after"']]);

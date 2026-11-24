@@ -7,7 +7,7 @@ import { IDS, type TemplateRig } from "./template-harness.ts";
 import { act, characterRig, noteRows, notes, ok, person, read, ready, readyDms, revisions, skip, type Storage } from "./templates-character-page-rig.ts";
 import { PAGE } from "../templates/lib/character/copy.ts";
 import { DAY, utcDay } from "../templates/lib/character/store.ts";
-import { DEFAULT_LIMITS } from "../src/storage/local-db.ts";
+import { DEFAULT_LIMITS } from "../src/storage/index.ts";
 
 const options = { skip, timeout: 600_000 }, PEOPLE = 5_000, NOTES = 25, CONVOS = 200;
 const memberId = (n: number) => `500000000000${String(n).padStart(6, "0")}`;

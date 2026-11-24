@@ -1,9 +1,10 @@
 import { translate as translateText } from "@/i18n";
 import type { ChatInput, ToolPart } from "@camelai/run/chat";
-import { typedApproval } from "@shared/card-answers";
+import { editorApprovalReason, typedApproval } from "@shared/card-answers";
 import type { Bot } from "@/api/types";
 import { approvalWords } from "./approval";
-import { cardKind } from "./chat-rows";
+import { activitySetupBot, cardKind } from "./chat-rows";
+import { toolName } from "./steps";
 
 /** A bot an approval names: by its id alone, as the approved tools take it (a name could move to another bot). */
 export const botById = <B extends { id: string }>(bots: readonly B[], ref: unknown): B | null => (typeof ref === "string" ? (bots.find((bot) => bot.id === ref) ?? null) : null);
@@ -27,11 +28,17 @@ export function cardPrompt(part: ToolPart, bots: readonly Bot[]): string | null 
     const bot = botById(bots, args.bot) ?? appBot(bots, args.app);
     // Never words about a bot the card can't name: it offers nothing to approve.
     if (typeof args.bot === "string" && !bot) return translateText("camel-builder is asking about a bot that isn't in your list.");
-    return asking(approvalWords(input?.detail.tool ?? part.name, args, bot).title);
+    const tool = input?.detail.tool ?? part.name;
+    if (bot?.sharing?.role === "collaborator" && editorApprovalReason(toolName(tool))) return null;
+    return asking(approvalWords(tool, args, bot).title);
   }
   if (kind === "token") {
     const bot = findBot(bots, part.args?.bot);
     return asking(bot ? translateText("Connect {value1}'s Discord app", { value1: String(bot.name) }) : "Connect your Discord app");
+  }
+  if (kind === "activity") {
+    const bot = botById(bots, activitySetupBot(input?.detail.url)) ?? findBot(bots, part.args?.bot);
+    return bot ? asking(translateText("Put {bot}'s dashboard inside Discord", { bot: bot.name })) : null;
   }
   if (kind === "hello" && input) return asking(helloParts(input.message).intro);
   if (kind === "pickServer" && input) return asking(pickServerText(input.kind === "form" ? helloParts(input.message).intro : input.message));

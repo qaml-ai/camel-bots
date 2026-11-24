@@ -56,10 +56,11 @@ output "vpc_id" {
 output "workerd" {
   description = "Self-hosted workerd fleet resources (workerd.tf)."
   value = {
-    ecr_repository_url    = aws_ecr_repository.workerd.repository_url
-    bucket                = aws_s3_bucket.workerd.id
-    internal_url          = local.workerd_url
-    service               = aws_ecs_service.workerd.name
-    auth_token_secret_arn = aws_secretsmanager_secret.workerd_auth_token.arn
+    ecr_repository_url     = aws_ecr_repository.workerd.repository_url
+    bucket                 = aws_s3_bucket.workerd.id
+    internal_url           = local.workerd_url
+    service                = aws_ecs_service.workerd.name
+    auth_token_secret_arn  = aws_secretsmanager_secret.workerd_auth_token.arn
+    cluster_key_secret_arn = aws_secretsmanager_secret.workerd_cluster_key.arn
   }
 }

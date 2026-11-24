@@ -45,7 +45,7 @@ const exchanges = () => discord.find("POST", "/oauth2/token");
 const { pool } = await testDatabase();
 const db = pool();
 const node = await createNode({
-  node: "roblox-link-signin", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "roblox-link-signin", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", signin, sessionSecret, oauthBase: "https://discord.test" },

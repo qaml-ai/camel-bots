@@ -56,7 +56,7 @@ discord.handler = async req => {
 const { pool } = await testDatabase();
 const db = pool();
 const nodeConfig: Parameters<typeof createNode>[0] = {
-  node: "shared-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "shared-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -801,8 +801,16 @@ test("a requester with no credit left hears so, as for a message, and no brief i
   const token = (await namedInvite(mochi, "cy")).token;
   assert.equal((await api("cy", "POST", `/api/bot-invites/${token}/join`)).status, 200);
   const cy = camelRun.endUser(USERS.cy.id);
+  const setLocalSpent = async (owner: string, micro: number) => {
+    const today = new Date().toISOString().slice(0, 10);
+    await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+      values ($1, $2, $3::date, 'builder', $4, 0, 0)
+      on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+      [node.credits.local.tenant, owner, today, micro]);
+  };
   const [spent, balance] = [cy.spent.builder, cy.balance];
   cy.spent.builder = 1e12; cy.balance = 0;
+  await setLocalSpent(USERS.cy.id, 1e12);
   try {
     const before = await db.query("select count(*)::int as n from manager_briefs where person = $1", [USERS.cy.id]);
     const refused = await call("work_on_bot", { bot: "mochi", task: "Add /dice-reroll." }, builders.cy, { run: runOf("cy", "add a reroll") });
@@ -811,6 +819,7 @@ test("a requester with no credit left hears so, as for a message, and no brief i
     assert.equal((await db.query("select count(*)::int as n from manager_briefs where person = $1", [USERS.cy.id])).rows[0].n, before.rows[0].n);
   } finally {
     cy.spent.builder = spent; cy.balance = balance;
+    await setLocalSpent(USERS.cy.id, 0);
   }
   // Credit that runs out after that check, before its brief's turn: camelRun refuses the prompt for Cy's credit, and
   // the brief fails with the words Cy hears for a message; the owner is never billed in Cy's place.
@@ -818,7 +827,11 @@ test("a requester with no credit left hears so, as for a message, and no brief i
   const ahead = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-median." }, builders.ana, { run: runOf("ana", "add a median") })).value.brief as string;
   const late = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-mode." }, builders.cy, { run: runOf("cy", "add a mode") })).value.brief as string;
   assert.equal((await briefOf(late)).state, "pending");
+  const prevEnabled = camelRun.credits.settings.enabled;
+  camelRun.credits.settings.enabled = true;
+  camelRun.credits.settings.allowances = { builder: 5_000_000 };
   cy.spent.builder = 1e12; cy.balance = 0;
+  await setLocalSpent(USERS.cy.id, 1e12);
   try {
     // Ana's brief may itself wait behind one an earlier step left running. End it only once camelRun has its prompt:
     // the brief is marked sent before its prompt is posted, and a prompt that came after its end would start it again.
@@ -830,7 +843,9 @@ test("a requester with no credit left hears so, as for a message, and no brief i
     assert.match((await briefOf(late)).error, /used up/);
     assert.equal(prompts().some(prompt => prompt.requestId === late), false);
   } finally {
+    camelRun.credits.settings.enabled = prevEnabled;
     cy.spent.builder = spent; cy.balance = balance;
+    await setLocalSpent(USERS.cy.id, 0);
   }
   // Only an end user camelRun doesn't know bills the owner instead (and says so in the logs).
   camelRun.unknownEndUsers.add(USERS.cy.id);
@@ -1013,7 +1028,7 @@ test("two starting nodes reconcile empty shares once, run Builder's hooks and pr
   const stop = camelRun.hold("POST", new RegExp(`/v1/agents/${brief.agentId}/abort$`));
   let started: BotsNode[] | undefined;
   const starting = Promise.all(["reconcile-a", "reconcile-b"].map(async name => {
-    const next = await createNode({ ...nodeConfig, node: name, database: pool(), dir: tempDir() });
+    const next = await createNode({ ...nodeConfig, node: name, database: pool()});
     t.after(() => next.crash());
     return next;
   })).then(nodes => { started = nodes; });
@@ -1051,6 +1066,48 @@ test("approval admission uses current collaborator access and asks names to retr
   const bot = (await call("create_bot", { name: "approval-target", description: "Immutable approval targets" }, builders.ana)).value.bot.id;
   const invite = await namedInvite(bot, "bo");
   await api("bo", "POST", `/api/bot-invites/${invite.token}/join`);
+  const read = await call("bot_page", { bot }, builders.bo);
+  assert.equal(read.value.page, `${publicUrl}/bots/${bot}`);
+  assert.equal(read.value.editors.you, "editor");
+  assert.equal(read.value.secrets, undefined);
+  for (const [name, args, why] of [
+    ["invite_editor", { username: "cy" }, "invite an editor"],
+    ["remove_bot_secret", { name: "SCORE_KEY" }, "remove its secrets"],
+    ["turn_off_public_link", { leaveServers: true }, "turn off its public link"],
+  ] as const) {
+    const refused = await call(name, { bot, ...args }, builders.bo, { approved: true });
+    assert.equal(refused.error, true);
+    assert.ok(refused.value.includes(`Only approval-target's owner can ${why}`));
+  }
+  const makeLink = () => call("invite_editor", { bot, username: "cy" }, builders.ana, { approved: true, key: "editor-link" });
+  const made = await makeLink();
+  assert.equal(made.error, false);
+  assert.ok(made.value.link === "shown on the card", "the tool result should contain the placeholder");
+  assert.ok(!JSON.stringify(made).includes("/join/"));
+  const cardPath = `/api/bots/${bot}/editor-invite-card?card=${encodeURIComponent(made.value.card)}`;
+  const card = await api("ana", "GET", cardPath);
+  assert.equal(card.status, 200);
+  assert.ok(card.body.url.startsWith(publicUrl + "/join/"));
+  assert.equal(card.body.username, "cy");
+  assert.equal((await api("bo", "GET", cardPath)).status, 404);
+  const retry = (await makeLink()).value;
+  assert.ok(retry.card === made.value.card && retry.link === made.value.link && !JSON.stringify(retry).includes("/join/"));
+  const secret = await api("ana", "PUT", `/api/bots/${bot}/secrets/SCORE_KEY`, { hosts: ["api.example"], value: randomBytes(16).toString("hex") });
+  assert.equal(secret.status, 200);
+  const removed = await call("remove_bot_secret", { bot, name: "SCORE_KEY" }, builders.ana, { approved: true });
+  assert.equal(removed.error, false);
+  assert.deepEqual(removed.value.remaining, []);
+  assert.deepEqual((await api("ana", "GET", `/api/bots/${bot}/secrets`)).body.secrets, []);
+  // A link is on only for a live bot that keeps each server's data (strangers' adds check the same); otherwise it's
+  // already off and turning it off is refused.
+  await db.query("insert into bot_versions (bot, version, script, source_hash, manifest) values ($1, 1, '', 'live', $2)", [bot, { storage: "server" }]);
+  await db.query("insert into bot_releases (bot, version) values ($1, 1)", [bot]);
+  await db.query("insert into bot_public_links (bot, code, made_by) values ($1, 'approval-target', $2)", [bot, USERS.ana.id]);
+  assert.equal((await call("bot_page", { bot }, builders.ana)).value.publicLink.on, true);
+  const off = await call("turn_off_public_link", { bot }, builders.ana, { approved: true });
+  assert.equal(off.error, false);
+  assert.equal(off.value.on, false);
+  assert.equal((await call("bot_page", { bot }, builders.ana)).value.publicLink.on, false);
   const declined: { action: string; content?: unknown }[] = [];
   const gate = { config: { db }, deleted: async () => [], answerInput: async (_agent: string, _id: string, answer: { action: string; content?: unknown }) => { declined.push(answer); } } as unknown as Builder;
   const input = (ref: string) => ({ id: "input", agent: builders.bo.agent, kind: "approval" as const, detail: { tool: "bot__publish_bot", arguments: { bot: ref } } });
@@ -1063,6 +1120,66 @@ test("approval admission uses current collaborator access and asks names to retr
   assert.match(JSON.stringify(declined.at(-1)), /the person has no bot/);
   assert.equal(await Builder.prototype.declineUnknownBot.call(gate, USERS.ana.id, input(bot)), false);
   await api("ana", "DELETE", `/api/bots/${bot}`);
+});
+
+test("editor invite cards return 404 when their invite is no longer usable", async t => {
+  const made = await call("create_bot", { name: "invite-cards", description: "Checks editor invite cards" }, builders.ana);
+  assert.equal(made.error, false);
+  const bot = made.value.bot.id;
+  const botPath = `/api/bots/${bot}`;
+  t.after(async () => { await api("ana", "DELETE", botPath); });
+
+  const makeCard = async (username: string) => {
+    const invite = await call("invite_editor", { bot, username }, builders.ana, { approved: true });
+    assert.equal(invite.error, false);
+    assert.equal(invite.value.inviteId, undefined);
+    const ref = invite.value.card;
+    const path = `${botPath}/editor-invite-card?card=${encodeURIComponent(ref)}`;
+    const card = await api("ana", "GET", path);
+    assert.equal(card.status, 200);
+    const { rows: [saved] } = await db.query<{ id: string }>("select result->>'inviteId' as id from builder_calls where key = $1", [ref]);
+    assert.ok(saved?.id);
+    return { path, ref, inviteId: saved.id, token: new URL(card.body.url).pathname.slice("/join/".length) };
+  };
+  const missing = async (path: string) => {
+    const card = await api("ana", "GET", path);
+    assert.equal(card.status, 404);
+    assert.equal(card.body.error.message, "No such editor invite card.");
+  };
+
+  await t.test("used by the editor", async () => {
+    const { path, token } = await makeCard("cy");
+    const joined = await api("cy", "POST", `/api/bot-invites/${token}/join`);
+    assert.equal(joined.status, 200);
+    assert.equal(joined.body.role, "collaborator");
+    await missing(path);
+  });
+  await t.test("cancelled by the owner", async () => {
+    const { path, inviteId } = await makeCard("dee");
+    assert.equal((await api("ana", "DELETE", `${botPath}/invites/${inviteId}`)).status, 200);
+    await missing(path);
+  });
+  await t.test("replaced by a newer invite for the same username", async () => {
+    const { path } = await makeCard("dee");
+    await makeCard("dee");
+    await missing(path);
+  });
+  await t.test("expired in the invite table", async () => {
+    const { path, inviteId } = await makeCard("dee");
+    await db.query("update bot_invites set expires_at = now() where id = $1", [inviteId]);
+    await missing(path);
+  });
+  await t.test("revoked when the bot is unshared", async () => {
+    assert.equal((await api("ana", "PUT", `${botPath}/sharing`)).body.shared, true);
+    const { path } = await makeCard("dee");
+    assert.equal((await api("ana", "DELETE", `${botPath}/sharing`)).status, 200);
+    await missing(path);
+  });
+  await t.test("saved before the result included an invite id", async () => {
+    const { path, ref } = await makeCard("dee");
+    await db.query("update builder_calls set result = result - 'inviteId' where key = $1", [ref]);
+    await missing(path);
+  });
 });
 
 test("a compaction failure and a placeholder each notify the requester while a brief queued behind two still runs", async () => {
@@ -1170,8 +1287,16 @@ test("a failed manager brief stays readable when no credit remains to deliver it
   const bot = (await call("create_bot", { name: "no-credit-status", description: "Failure visibility without another AI turn" }, builders.ana)).value.bot.id;
   const sent = (await call("work_on_bot", { bot, task: "Add a dice command" }, builders.ana)).value;
   const user = camelRun.endUser(USERS.ana.id)!;
+  const prevEnabled = camelRun.credits.settings.enabled;
+  camelRun.credits.settings.enabled = true;
+  camelRun.credits.settings.allowances = { builder: 5_000_000 };
   const spent = user.spent.builder, balance = user.balance;
   user.spent.builder = 1e12; user.balance = 0;
+  const today = new Date().toISOString().slice(0, 10);
+  await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+    values ($1, $2, $3::date, 'builder', 1000000000000, 0, 0)
+    on conflict (tenant, end_user, day, bucket) do update set allowance_spent = 1000000000000, paid_spent = 0, written_off = 0`,
+    [node.credits.local.tenant, USERS.ana.id, today]);
   try {
     camelRun.end(sent.agentId, sent.brief, { error: "Compaction failed: Summarization produced no text", usage: { costUsd: 0.02 } });
     await until(async () => (await briefOf(sent.brief)).state === "undelivered", "credit refusal recorded");
@@ -1180,7 +1305,12 @@ test("a failed manager brief stays readable when no credit remains to deliver it
     assert.equal(status.body.status, "failed");
     assert.equal(status.body.state, "undelivered");
     assert.match(status.body.error, /Compaction failed/);
-  } finally { user.spent.builder = spent; user.balance = balance; }
+  } finally {
+    camelRun.credits.settings.enabled = prevEnabled;
+    user.spent.builder = spent; user.balance = balance;
+    await db.query("delete from end_user_days where tenant = $1 and end_user = $2 and day = $3::date and bucket = 'builder'",
+      [node.credits.local.tenant, USERS.ana.id, today]);
+  }
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
 

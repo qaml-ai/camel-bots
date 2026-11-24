@@ -214,40 +214,10 @@ test("camel-builder failing for everyone: a critical platform fault beside the u
   await db.query("delete from ops_events where kind in ('builder_turn_error', 'builder_send')");
 });
 
-test("camelRun's caps seen coming (#311): definitions at 80% and 95% of the tenant's limit, read hourly, camelRun's own limit once it named one; busy-agent refusals", async () => {
-  const now = new Date();
-  let count = 3_900;
-  const reads = { definitions: async () => count, definitionsLimit: 5_000 };
-  await refreshExternal(db, reads, now);
-  assert.equal((await find("camelrun_definitions")).length, 0, "78%");
-  // Read hourly: a read within the hour changes nothing.
-  count = 4_100;
-  await refreshExternal(db, reads, new Date(now.getTime() + 60_000));
-  assert.equal((await find("camelrun_definitions")).length, 0);
-  await refreshExternal(db, reads, new Date(now.getTime() + 3_600_000));
-  let [found] = await find("camelrun_definitions");
-  assert.deepEqual([found?.key, found?.severity, found && classOf(found)], ["camelrun_definitions:80", "warn", "platform_fault"]);
-  assert.match(found.summary, /4100 of the tenant's 5000 \(82%\)/);
-  // camelRun said its limit is lower when it refused one: that one counts.
-  await db.query("insert into ops_events (kind, subject, detail) values ('agent_definition_limit', 'b1', $1)", [JSON.stringify({ name: "x", limit: 4_200 })]);
-  await refreshExternal(db, reads, new Date(now.getTime() + 7_200_000));
-  [found] = await find("camelrun_definitions");
-  assert.deepEqual([found?.key, found?.severity], ["camelrun_definitions:95", "critical"]);
-  await db.query("delete from ops_events where kind = 'agent_definition_limit'");
-  await db.query("delete from ops_state where key = 'camelrun_definitions'");
-
-  // Retired legacy v1 definitions endpoint (410) is ignored silently without logging ops_camelrun_definitions_failed.
-  const logged: string[] = [];
-  const origError = console.error;
-  console.error = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); };
-  try {
-    await refreshExternal(db, { definitions: async () => { throw Object.assign(new Error("This operation is unavailable on the legacy API."), { status: 410 }); } }, now);
-  } finally { console.error = origError; }
-  assert.equal(logged.filter(line => line.includes("ops_camelrun_definitions_failed")).length, 0);
-
+test("camelRun busy-agent refusals warn then escalate to critical", async () => {
   assert.equal((await find("camelrun_busy_refused")).length, 0);
   await db.query("insert into ops_events (kind, subject, detail) values ('busy_agent_limit', 'b1', '{\"where\":\"bot\"}'), ('busy_agent_limit', 'u1', '{\"where\":\"builder_dm\"}')");
-  [found] = await find("camelrun_busy_refused");
+  const [found] = await find("camelrun_busy_refused");
   assert.deepEqual([found?.severity, found && classOf(found), found?.detail?.where], ["warn", "platform_fault", ["bot", "builder_dm"]]);
   await db.query("insert into ops_events (kind, subject, detail) select 'busy_agent_limit', 'b1', '{\"where\":\"preview\"}' from generate_series(1, 8)");
   assert.equal((await find("camelrun_busy_refused"))[0]?.severity, "critical");

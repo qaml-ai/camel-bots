@@ -143,9 +143,9 @@ export async function bot(db: Db, id: string) {
       coalesce((select "on" from bot_public_links where bot = b.bot), false) as public_on,
       (select count(*)::int from bot_public_servers where bot = b.bot) as public_servers,
       (select count(*)::int from bot_public_reports where bot = b.bot) as public_reports,
-      o.node as served_by, a.name as app_name, a.status as app_status, a.status_detail as app_status_detail, a.gateway_state, a.gateway_detail, a.gateway_since
+      a.name as app_name, a.status as app_status, a.status_detail as app_status_detail, a.gateway_state, a.gateway_detail, a.gateway_since
     from discord_bots d left join app_bots b using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
-      left join bot_owners o using (bot) left join discord_apps a on a.application_id = d.app
+      left join discord_apps a on a.application_id = d.app
     where d.bot = $1`, [id]);
   if (!row) return null;
   const [bindings, events, counts, versions, appEvents] = await Promise.all([
@@ -166,7 +166,7 @@ export async function bot(db: Db, id: string) {
     id: row.bot as string, name: row.name as string, owner: row.owner ? { id: row.owner as string, name: row.owner_name as string, bannedAt: iso(row.owner_banned_at) } : null,
     paused: Boolean(row.paused), bannedAt: iso(row.banned_at), banReason: row.ban_reason as string | null, createdAt: iso(row.created_at), released: row.released as number | null, releasedAt: iso(row.released_at),
     public: { on: row.public_on as boolean, servers: row.public_servers as number, reports: row.public_reports as number },
-    servedBy: row.served_by as string | null, manifest: manifestSummary(row.manifest),
+    servedBy: null, manifest: manifestSummary(row.manifest),
     app: row.app ? {
       id: row.app as string, name: row.app_name as string, status: row.app_status as string, statusDetail: row.app_status_detail as string | null,
       gateway: row.gateway_state as string | null, gatewayDetail: row.gateway_detail as string | null, gatewaySince: iso(row.gateway_since),
@@ -415,7 +415,7 @@ export async function health(db: Db) {
   const [nodes, drains, deploys, gateway, sessions, findings] = await Promise.all([
     db.query(`
       select a.node, a.updated_at as registered_at, n.expires_at, n.expires_at > now() as live,
-        (select count(*)::int from bot_owners o where o.node = a.node and o.session = n.session) as bots,
+        0 as bots,
         (select json_build_object('sha', e.detail->>'sha', 'version', e.detail->>'version', 'gateway', e.detail->>'gateway', 'at', e.at)
           from ops_events e where e.kind = 'node_started' and e.node = a.node order by e.id desc limit 1) as started
       from app_nodes a left join nodes n using (node)

@@ -1,8 +1,29 @@
 // Pure zero-dependency host PNG encoder using workerd's native CompressionStream("deflate") + CRC32.
 // Encodes RGBA8 (width * height * 4 bytes) into a valid RFC 2083 PNG Uint8Array.
 
-import { checkDimension, IMAGE_RENDER_LIMITS } from "./svg-sanitize.ts";
-import type { RenderedPng } from "./svg.ts";
+const IMAGE_RENDER_LIMITS = {
+  maxDimension: 2048,
+  maxPixels: 4_194_304,
+  maxOutputBytes: 8 * 1024 * 1024,
+} as const;
+
+export interface RenderedPng {
+  data: Uint8Array;
+  width: number;
+  height: number;
+}
+
+function checkDimension(value: unknown, name: string): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > IMAGE_RENDER_LIMITS.maxDimension
+  ) {
+    throw new RangeError(`${name} must be an integer from 1 to ${IMAGE_RENDER_LIMITS.maxDimension}`);
+  }
+  return value;
+}
 
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 

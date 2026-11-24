@@ -90,7 +90,7 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
   const db = pool();
   const publicUrl = "https://bots.example";
   node = await createNode({
-    node: "idea-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "idea-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -298,7 +298,7 @@ test("/new?prompt= through sign-in to one new bot, /add, and the sign-in page's 
   assert.equal((await db.query("select referrer from referrals where friend=$1", [USERS.gus.id])).rows[0].referrer, USERS.ana.id);
   // The invite waits for Gus's first message to camel-builder: nothing is granted at sign-up.
   assert.equal((await db.query("select state from referrals where friend=$1", [USERS.gus.id])).rows[0].state, "pending");
-  assert.equal(camelRun.endUser(USERS.gus.id).balance, 0);
+  assert.equal((await node.credits.get(USERS.gus.id)).balance, 0);
 
   const heldStart = await started(`?referral=${code}&ref=custom-source`);
   const state = new URL(heldStart.start.headers.get("location")!).searchParams.get("state");

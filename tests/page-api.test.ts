@@ -51,7 +51,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "page-api", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+  const node = await createNode({ node: "page-api", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
@@ -302,7 +302,7 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "page-view-as", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+  const node = await createNode({ node: "page-view-as", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
@@ -490,7 +490,7 @@ test("HTTP pages: what a handler said stays with the bot's people, and who may l
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "page-said", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+  const node = await createNode({ node: "page-said", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
@@ -731,7 +731,7 @@ test("kit 3 picks and Message mentions cross the real page executor with injecte
   };
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
-  const node = await createNode({ node: "page-kit3", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+  const node = await createNode({ node: "page-kit3", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
   t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });

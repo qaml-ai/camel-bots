@@ -1,6 +1,6 @@
-// A bot's safety limits (src/shared/safety-limits.ts, migrations/137): its owner raises them for that bot alone through
+// A bot's safety limits (src/shared/safety-limits.ts, migrations/137): its owner or an editor can raise them for that bot alone through
 // the web API (PUT /api/bots/:id/safety-limits: Settings → Safety limits), within their ceilings, recorded with
-// who and when and every change kept; all at the defaults sets it back; nobody else can, and camel-builder's update_bot
+// who and when and every change kept; all at the defaults sets it back; other users cannot, and camel-builder's update_bot
 // has no field for them. The host's directory reads them (the moderation rate and breaker against them:
 // tests/moderation-breaker.test.ts). A real node on Postgres, Discord faked at its HTTP boundary.
 import { test, after } from "node:test";
@@ -25,7 +25,7 @@ const USERS = {
 };
 const publicUrl = "https://bots.example";
 
-test("safety limits: its owner raises them for that bot, within their ceilings, recorded with who and when; back to the defaults; nobody else", { skip, timeout: 120_000 }, async () => {
+test("safety limits: its owner or an editor can raise them for that bot, within their ceilings, recorded with who and when; back to the defaults; nobody else", { skip, timeout: 120_000 }, async () => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new LocalWorkerdExec();
@@ -49,7 +49,7 @@ test("safety limits: its owner raises them for that bot, within their ceilings, 
   const { pool } = await testDatabase();
   const db = pool();
   node = await createNode({
-    node: "safety-limits-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: "safety-limits-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -97,7 +97,7 @@ test("safety limits: its owner raises them for that bot, within their ceilings, 
   assert.equal((await api(null, "PUT", `/api/bots/${bot}/safety-limits`, SAFETY_DEFAULTS)).status, 401);
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/safety-limits`, SAFETY_DEFAULTS, {})).status, 403);
   assert.deepEqual(await directory.safetyLimits(bot), raised);
-  // camel-builder's update_bot sends S.UpdateBot, which has no safety limits: the owner's alone.
+  // camel-builder's update_bot sends S.UpdateBot, which has no safety limits: only its signed-in owner and editors can change them.
   assert.equal(Object.keys(S.UpdateBot.shape).some(key => /safety|limit|breaker|queue/i.test(key)), false);
 
   // On its own Discord app it goes to 1,000; moved back to the camel app, the row stays, and past 300 is refused again.
@@ -119,7 +119,12 @@ test("safety limits: its owner raises them for that bot, within their ceilings, 
   assert.equal(back.status, 200, JSON.stringify(back.body));
   assert.equal(back.body.safetyLimits, undefined);
   assert.equal(await directory.safetyLimits(bot), null);
+  await db.query("insert into bot_shares (bot) values ($1)", [bot]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot, USERS.bo.id]);
+  const editor = await api(bo, "PUT", `/api/bots/${bot}/safety-limits`, raised);
+  assert.equal(editor.status, 200);
+  assert.equal(editor.body.safetyLimits.setBy, USERS.bo.id);
   // Every change kept, with who.
   const { rows } = await db.query("select limits, set_by from bot_safety_limit_changes where bot = $1 order by id", [bot]);
-  assert.deepEqual(rows, [raised, most, noWait, null].map(limits => ({ limits, set_by: USERS.ana.id })));
+  assert.deepEqual(rows, [...[raised, most, noWait, null].map(limits => ({ limits, set_by: USERS.ana.id })), { limits: raised, set_by: USERS.bo.id }]);
 });

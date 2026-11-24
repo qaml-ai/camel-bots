@@ -113,6 +113,7 @@ export interface Api {
   /** Share it (true) or stop sharing it (false): its owner only. */
   setShared(id: string, shared: boolean): Promise<import("./types").BotSharing>;
   /** A one-use link for a Discord username, shown only now; replaces that username's pending invite. Owner only. */
+  editorInviteCard(id: string, card: string): Promise<{ username: string; url: string }>;
   invite(id: string, username: string): Promise<import("./types").BotInvite>;
   cancelInvite(id: string, inviteId: string): Promise<import("./types").BotSharing>;
   /** Remove someone from a shared bot (its owner), or leave it (a collaborator, as themselves). */
@@ -324,8 +325,6 @@ export interface Api {
   /** request_client_secret's request, and the secret pasted for it (the server answers camel-builder's call). */
   secretRequest(id: string): Promise<SecretRequest>;
   submitSecretRequest(id: string, secret: string): Promise<TokenRequestAnswer>;
-  /** Stops one of camel-builder's workers (work_on_bot's agent): its task ends; camel-builder hears so and goes on. */
-  stopWorker(agentId: string): Promise<void>;
   /** Stop only a manager brief sent by this user, preserving other people's queued work. */
   stopManagerBrief(briefId: string): Promise<void>;
   managerBrief(briefId: string): Promise<ManagerBriefState>;

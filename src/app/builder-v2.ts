@@ -54,32 +54,6 @@ export function builderV2TenantFromEnv(value: string | undefined): BuilderV2Tena
   return { tenantId: parsed.tenantId, apiKey: parsed.apiKey };
 }
 
-export function builderV2FromEnv(value: string | undefined): BuilderV2Config[] | undefined {
-  if (value === undefined) return undefined;
-  const invalid = () => new Error("Invalid BUILDER_V2_CANARY configuration");
-  let parsed: (Partial<BuilderV2Config> & { additional?: unknown }) | null;
-  try { parsed = JSON.parse(value); } catch { throw invalid(); }
-  if (!parsed || (parsed.additional !== undefined && !Array.isArray(parsed.additional))) throw invalid();
-  const owners = new Set<string>();
-  const tenants = new Set<string>();
-  const agents = new Set<string>();
-  // Older tasks read the first builder and ignore additional entries during rollout.
-  return [parsed, ...(parsed.additional ?? [])].map((entry: Partial<BuilderV2Config> | null) => {
-    if (!entry ||
-      typeof entry.owner !== "string" || !/^\d{17,20}$/.test(entry.owner) || owners.has(entry.owner) ||
-      typeof entry.tenantId !== "string" || !entry.tenantId || tenants.has(entry.tenantId) ||
-      typeof entry.agentId !== "string" || !entry.agentId || agents.has(entry.agentId) ||
-      typeof entry.apiKey !== "string" || !entry.apiKey) {
-      throw invalid();
-    }
-    const { owner, tenantId, agentId, apiKey } = entry;
-    owners.add(owner);
-    tenants.add(tenantId);
-    agents.add(agentId);
-    return { owner, tenantId, agentId, apiKey };
-  });
-}
-
 /** The identity has already passed signature, issuer, audience and expiry verification. */
 export function isBuilderV2Identity(config: BuilderV2Config | undefined, identity: RuntimeIdentity): boolean {
   return !!config && identity.tenant === config.tenantId && identity.agent === config.agentId &&
@@ -561,6 +535,16 @@ export class BuilderV2 {
     return record(run, this.remember(run));
   }
 
+  async busy(signal?: AbortSignal): Promise<boolean> {
+    try {
+      const state = await this.state(signal);
+      return Boolean(state.activeRunId) || state.lastRun?.status === "queued" || state.lastRun?.status === "running";
+    } catch (error) {
+      if (error instanceof CamelRunError && error.status === 404) return false;
+      throw error;
+    }
+  }
+
   async chatState(signal?: AbortSignal) {
     const active = await this.active(await this.state(signal), signal);
     return { requests: active ? [active] : [] };
@@ -593,7 +577,8 @@ export class BuilderV2 {
         if (this.credits?.isLocal && this.config.owner) {
           const usageCost = Number((event.data.usage as { costUsd?: unknown } | undefined)?.costUsd ?? Number.NaN);
           if (Number.isFinite(usageCost)) {
-            void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId).catch(() => {});
+            const startedAt = typeof event.data.startedAt === "number" ? event.data.startedAt : event.createdAt;
+            void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId, startedAt).catch(() => {});
           } else {
             void this.call<V2Run>(this.agentPath + "/runs/" + encodeURIComponent(event.runId), undefined, AbortSignal.timeout(10_000))
               .then(run => this.settleRun(run), () => {});
@@ -708,11 +693,12 @@ export class BuilderV2 {
         return { cursor: next, events: await this.projectEvents(page.events, signal) };
       }
       const body = await this.followEvents(next, polling);
-      let woke = false;
+      let fresh: V2Event[] | null = null;
       try {
         for await (const batch of readNativeEvents(body, polling)) {
-          if (!batch.events.some(event => event.seq > Number(next))) continue;
-          woke = true;
+          const unseen = batch.events.filter(event => event.seq > Number(next));
+          if (!unseen.length) continue;
+          fresh = unseen;
           clearTimeout(timer);
           break;
         }
@@ -721,10 +707,12 @@ export class BuilderV2 {
         if (!deadline.signal.aborted) throw error;
       }
       signal?.throwIfAborted();
-      // A wake can precede other deltas on the same page. At idle expiry, also read once
-      // in case events were persisted before their socket notification arrived.
+      if (fresh) {
+        const maxSeq = fresh.reduce((max, event) => Math.max(max, event.seq), Number(next));
+        return { cursor: String(maxSeq), events: await this.projectEvents(fresh, signal) };
+      }
+      // At idle expiry, read once in case events were persisted before their socket notification arrived.
       const final = await this.eventPage(next, signal);
-      if (woke && !final.events.length) throw eventStreamError("Builder v2 event could not be read after wakeup");
       return { cursor: String(final.nextAfter), events: await this.projectEvents(final.events, signal) };
     } catch (error) {
       signal?.throwIfAborted();

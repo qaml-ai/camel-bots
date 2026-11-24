@@ -30,8 +30,8 @@ import { transaction, type Sql } from "../db.ts";
 import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
-import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
-import { CamelRun, CamelRunError, type CamelRunConfig, type EndUserLot, type EndUserUsage } from "./camelrun.ts";
+import { endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
+import { CamelRun, type CamelRunConfig, type EndUserLot, type EndUserUsage } from "./camelrun.ts";
 import { LOCAL_CREDIT_TENANT, LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError } from "./local-end-user-credits.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
@@ -137,8 +137,6 @@ export interface CreditsOptions {
   paid?: boolean;
   /** Leave creator overrides alone outside the rollout after migrating their shared-pool shape once. */
   creatorCovered?: (owner: string) => boolean;
-  /** Keep end-user credits directly in camel-bots Postgres instead of calling camelRun /v1/end-user*. */
-  local?: boolean;
   /** Multiplier in (0, 1] applied to end-user credit billing for Azure GPT text/agent runs (default: 1). */
   gptCostMultiplier?: number;
   /** Team/admin Discord user IDs (OPS_MCP_USERS) that always receive generous daily allowances ($1,000/day). */
@@ -150,13 +148,6 @@ export type EntryInput = EndUserEntryInput & { description?: string };
 
 /** A ledger entry posted: the first time, or its key's first entry again (`replayed`). */
 export interface Posted { entry: EndUserLedgerEntry; replayed: boolean }
-
-/** Existing free credit to mark, in micro-USD: keep live lots and assume every bought pack credit is unspent. */
-export function freeCreditsToMark(balance: number, lots: readonly Pick<EndUserLot, "remaining" | "expiresAt">[], bought: number, now: number): number {
-  // camelRun also returns a synthetic lot (expiresAt null) for the never-expiring remainder; don't subtract it.
-  const expiring = lots.reduce((sum, lot) => sum + (lot.expiresAt !== null && lot.expiresAt > now ? lot.remaining : 0), 0);
-  return Math.max(0, balance - expiring - bought);
-}
 
 interface V2Runtime { baseUrl: string; apiKey: string; fetcher: typeof fetch }
 interface TrackedV2Run { run_id: string; agent_id: string; end_user: string; bucket: string }
@@ -170,7 +161,8 @@ export class EndUserCredits {
   readonly team: ReadonlySet<string>;
   readonly camelRun: CamelRun;
   readonly endUsers: EndUsers;
-  readonly local?: LocalEndUserCredits;
+  readonly local: LocalEndUserCredits;
+  readonly isLocal = true;
   readonly gptCostMultiplier: number;
   private v2Runtime?: V2Runtime;
   constructor(options: CreditsOptions) {
@@ -182,27 +174,19 @@ export class EndUserCredits {
     this.gptCostMultiplier = mult;
     this.team = new Set(options.team ?? []);
     this.camelRun = new CamelRun(options.camelRun);
-    if (options.local) {
-      const local = new LocalEndUserCredits(options.db, LOCAL_CREDIT_TENANT, this.team);
-      this.local = local;
-      this.endUsers = {
-        settings: () => local.settings() as any,
-        list: (opts: { limit?: number; after?: string; belowLowBalance?: boolean } = {}) => local.list(opts) as any,
-        get: (owner: string, opts: { buckets?: string[] } = {}) => local.get(owner, opts.buckets ?? []) as any,
-        ledger: (owner: string, opts: { limit?: number; before?: number; kind?: string[] } = {}) =>
-          local.ledger(owner, { limit: opts.limit, before: opts.before, ...(opts.kind ? { kinds: opts.kind as any } : {}) }) as any,
-        days: (owner: string, opts: { from?: string; to?: string; limit?: number } = {}) => local.days(owner, opts) as any,
-        grant: (owner: string, input: EntryInput) => local.post(owner, { kind: "grant", ...input }) as any,
-        adjust: (owner: string, input: EndUserEntryInput) => local.post(owner, { kind: "adjustment", ...input }) as any,
-        refund: (owner: string, input: EntryInput) => local.post(owner, { kind: "refund", ...input }) as any,
-      } as unknown as EndUsers;
-    } else {
-      this.endUsers = new Agents(options.camelRun).endUsers;
-    }
-  }
-
-  get isLocal(): boolean {
-    return this.local !== undefined;
+    const local = new LocalEndUserCredits(options.db, LOCAL_CREDIT_TENANT, this.team);
+    this.local = local;
+    this.endUsers = {
+      settings: () => local.settings() as any,
+      list: (opts: { limit?: number; after?: string; belowLowBalance?: boolean } = {}) => local.list(opts) as any,
+      get: (owner: string, opts: { buckets?: string[] } = {}) => local.get(owner, opts.buckets ?? []) as any,
+      ledger: (owner: string, opts: { limit?: number; before?: number; kind?: string[] } = {}) =>
+        local.ledger(owner, { limit: opts.limit, before: opts.before, ...(opts.kind ? { kinds: opts.kind as any } : {}) }) as any,
+      days: (owner: string, opts: { from?: string; to?: string; limit?: number } = {}) => local.days(owner, opts) as any,
+      grant: (owner: string, input: EntryInput) => local.post(owner, { kind: "grant", ...input }) as any,
+      adjust: (owner: string, input: EndUserEntryInput) => local.post(owner, { kind: "adjustment", ...input }) as any,
+      refund: (owner: string, input: EntryInput) => local.post(owner, { kind: "refund", ...input }) as any,
+    } as unknown as EndUsers;
   }
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
@@ -232,11 +216,10 @@ export class EndUserCredits {
    * off, its allowances still brought up to date, and says so (`paused`).
    */
   async configure(paid = this.options.paid === true): Promise<{ paused: boolean }> {
-    const settings = this.local ? await this.local.settings() : await this.endUsers.settings();
+    const settings = await this.local.settings();
     const paused = !settings.enabled && settings.updatedAt !== null;
     const body = { ...(paused ? {} : { enabled: true }), allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), ...(paid ? this.paidSettings() : {}) };
-    if (this.local) await this.local.setSettings(body);
-    else await this.camelRun.endUserSettings(body);
+    await this.local.setSettings(body);
     const teamIds = [...this.team];
     const { rows } = await this.options.db.query(
       "select id, (select pool_version from credit_allowances a where a.user_id=users.id) as pool_version, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or id = any($1::text[]) or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id",
@@ -285,8 +268,7 @@ export class EndUserCredits {
           ...(isTeam ? { "decide:*": microUsd(Math.max(decideDailyUsd, TEAM_DAILY_USD)) } : {}),
         };
         const sharedAllowances = { "bot:*": botUsd !== botDailyUsd ? microUsd(botUsd) : null };
-        if (this.local) await this.local.update(owner, { allowances, sharedAllowances }, sql);
-        else await this.camelRun.endUserAllowances(owner, allowances, sharedAllowances);
+        await this.local.update(owner, { allowances, sharedAllowances }, sql);
         if (row) {
           await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false, pool_version=1 where user_id=$1`,
             [owner, microUsd(builderUsd), microUsd(botUsd), now]);
@@ -311,9 +293,8 @@ export class EndUserCredits {
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */
-  today(owner: string, buckets: string[], signal?: AbortSignal): Promise<EndUser> {
-    if (this.local) return this.local.get(owner, buckets) as unknown as Promise<EndUser>;
-    return this.camelRun.endUser(owner, buckets, signal ?? AbortSignal.timeout(15_000));
+  today(owner: string, buckets: string[], _signal?: AbortSignal): Promise<EndUser> {
+    return this.local.get(owner, buckets) as unknown as Promise<EndUser>;
   }
 
   /** A page of a person's ledger, newest first. */
@@ -321,10 +302,9 @@ export class EndUserCredits {
     return this.endUsers.ledger(owner, options);
   }
 
-  /** A person as they stand: balance, what calls in flight hold of it, today's spend (the SDK's, which retries). */
+  /** A person as they stand: balance, today's spend, lots. */
   get(owner: string, buckets: string[] = []): Promise<EndUser> {
-    if (this.local) return this.local.get(owner, buckets) as unknown as Promise<EndUser>;
-    return this.endUsers.get(owner, { buckets });
+    return this.local.get(owner, buckets) as unknown as Promise<EndUser>;
   }
 
   /** A person's UTC days, newest first, a page at a time (`next` as `to`): what each bucket spent, free and paid, and what entries moved. */
@@ -334,13 +314,12 @@ export class EndUserCredits {
 
   /** A person's metered usage grouped by hour or day, bucket, call, and agent. */
   usage(owner: string, query: { from: number; to: number; step: "hour" | "day"; bucket?: string }): Promise<EndUserUsage> {
-    if (this.local) return this.local.usage(owner, query);
-    return this.camelRun.endUserUsage(owner, query);
+    return this.local.usage(owner, query);
   }
 
-  /** Check whether an end user has room left in `bucket` (local credits only; returns undefined when remote or allowed). */
+  /** Check whether an end user has room left in `bucket`. */
   async refusal(owner: string, bucket: string, now = Date.now()) {
-    return this.local ? this.local.refusal(owner, bucket, now) : undefined;
+    return this.local.refusal(owner, bucket, now);
   }
 
   useV2Runtime(baseUrl: string, apiKey: string, fetcher: typeof fetch = this.options.camelRun.fetch ?? fetch): void {
@@ -368,7 +347,6 @@ export class EndUserCredits {
    * bucket have already spent, since a builder turn can start a brief before the turn itself settles.
    */
   async remaining(owner: string, bucket: string, now = Date.now()): Promise<{ enabled: boolean; allowed: boolean; rawUsd: number; refusal?: import("./local-end-user-credits.ts").CreditRefusal }> {
-    if (!this.local) return { enabled: false, allowed: true, rawUsd: Number.POSITIVE_INFINITY };
     const runtime = this.v2Runtime;
     // Only camel-builder's runs are tracked (builder-v2 turns, manager briefs): bots' turns skip the lookup.
     if (!runtime || bucket !== BUILDER_BUCKET) return this.local.remaining(owner, bucket, now);
@@ -412,9 +390,9 @@ export class EndUserCredits {
     return { enabled: true, allowed: false, rawUsd: 0, refusal: { endUser: owner, bucket, reason: "balance", message: "This end user's credit is held by runs still in progress" } };
   }
 
-  /** Debit completed usage against local credits (no-op when remote). */
+  /** Debit completed usage against local credits. */
   async debit(owner: string, bucket: string, usd: number, key?: string, metadata: Record<string, unknown> = {}, now = Date.now()): Promise<void> {
-    if (!this.local || !(usd > 0)) return;
+    if (!(usd > 0)) return;
     const isGpt = metadata.call === "response" || metadata.call === "decision";
     const billedUsd = isGpt ? this.scaleGptCost(usd) : usd;
     const meta = isGpt && this.gptCostMultiplier < 1
@@ -425,7 +403,7 @@ export class EndUserCredits {
 
   /** Track a v2 run whose cost must be debited once terminal (survives browser disconnect / node restart). */
   async trackV2Run(runId: string, agentId: string, owner: string, bucket: string): Promise<void> {
-    if (!this.local || !runId || !owner) return;
+    if (!runId || !owner) return;
     await this.options.db.query(
       "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket) values ($1, $2, $3, $4) on conflict (run_id) do nothing",
       [runId, agentId, owner, bucket],
@@ -434,7 +412,7 @@ export class EndUserCredits {
 
   /** Debit a terminal v2 run idempotently by `v2run:<runId>` and clear it from `end_user_v2_runs`. */
   async settleV2Run(runId: string, owner: string, bucket: string, costUsd: number, agentId: string, startedAt?: number): Promise<void> {
-    if (!this.local || !runId || !owner) return;
+    if (!runId || !owner) return;
     const predatesCutoff = startedAt !== undefined && Number.isFinite(startedAt) && startedAt > 0 && startedAt < V2_RUN_BILLING_CUTOFF_MS;
     if (costUsd > 0 && !predatesCutoff) {
       await this.debit(owner, bucket, costUsd, `v2run:${runId}`, { call: "response", agent: agentId });
@@ -461,14 +439,13 @@ export class EndUserCredits {
     }
   }
 
-  /** Poll tracked v2 runs and settle any that have finished (no-op when remote). */
+  /** Poll tracked v2 runs and settle any that have finished. */
   async sweepV2Runs(
     v2BaseUrl: string,
     v2ApiKey: string,
     fetcher: typeof fetch = this.options.camelRun.fetch ?? fetch,
     limit = 30,
   ): Promise<number> {
-    if (!this.local) return 0;
     const { rows } = await this.options.db.query<TrackedV2Run & { created_at: Date }>(
       "select run_id, agent_id, end_user, bucket, created_at from end_user_v2_runs order by created_at asc limit $1",
       [limit],
@@ -494,9 +471,9 @@ export class EndUserCredits {
     return settled;
   }
 
-  /** Expire due lots in local credits (no-op when remote). */
+  /** Expire due lots in local credits. */
   async expireDue(limit = 100, now = Date.now()): Promise<number> {
-    return this.local ? this.local.expireDue(limit, now) : 0;
+    return this.local.expireDue(limit, now);
   }
 
   /**
@@ -505,9 +482,7 @@ export class EndUserCredits {
    * left of it then leaves the balance (an `expiry` entry).
    */
   async grant(owner: string, input: EntryInput & { expiresAt?: number }): Promise<Posted> {
-    const posted = this.local
-      ? await this.local.post(owner, { kind: "grant", ...input }) as unknown as Posted
-      : input.expiresAt === undefined ? await this.endUsers.grant(owner, input) : await this.camelRun.endUserEntry(owner, { kind: "grant", ...input });
+    const posted = await this.local.post(owner, { kind: "grant", ...input }) as unknown as Posted;
     await creditResumed(this.options.db, owner);
     return posted;
   }
@@ -519,30 +494,23 @@ export class EndUserCredits {
    */
   async spend(owner: string, input: EntryInput): Promise<Posted | { refundable: number }> {
     try {
-      if (this.local) return await this.local.post(owner, { kind: "spend", ...input }) as unknown as Posted;
-      return await this.camelRun.endUserEntry(owner, { kind: "spend", ...input });
+      return await this.local.post(owner, { kind: "spend", ...input }) as unknown as Posted;
     } catch (error) {
       if (error instanceof LocalCreditError && error.status === 409 && error.code === "INSUFFICIENT_BALANCE") {
         return { refundable: Math.max(0, error.available ?? error.refundable ?? 0) };
       }
-      if (!(error instanceof CamelRunError) || error.status !== 409 || error.code !== "INSUFFICIENT_BALANCE") throw error;
-      if (error.available !== undefined) return { refundable: Math.max(0, error.available) };
-      const user = await this.endUsers.get(owner);
-      return { refundable: Math.max(0, user.balance - user.held) };
+      throw error;
     }
   }
 
   /** Mark part of a person's credit that never expires as a lot that expires (a Plus month granted before lots): no balance moves; once per key. */
   markLot(owner: string, input: { key: string; amount: number; expiresAt: number }) {
-    if (this.local) return this.local.markLot(owner, input) as any;
-    return this.camelRun.markLot(owner, input);
+    return this.local.markLot(owner, input);
   }
 
   /** Move a balance by a signed amount, once per key. Checks no balance: a negative one can take it below zero. */
   async adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    const posted = this.local
-      ? await this.local.post(owner, { kind: "adjustment", ...input }) as unknown as Posted
-      : await this.endUsers.adjust(owner, input);
+    const posted = await this.local.post(owner, { kind: "adjustment", ...input }) as unknown as Posted;
     if (input.amount > 0) await creditResumed(this.options.db, owner);
     return posted;
   }
@@ -553,22 +521,12 @@ export class EndUserCredits {
    */
   async refund(owner: string, input: EntryInput & { lot?: string }): Promise<Posted | { refundable: number }> {
     try {
-      if (this.local) return await this.local.post(owner, { kind: "refund", ...input }) as unknown as Posted;
-      return input.lot === undefined ? await this.endUsers.refund(owner, input) : await this.camelRun.endUserEntry(owner, { kind: "refund", ...input });
+      return await this.local.post(owner, { kind: "refund", ...input }) as unknown as Posted;
     } catch (error) {
       if (error instanceof LocalCreditError && error.status === 409 && error.code === "INSUFFICIENT_BALANCE") {
         return { refundable: Math.max(0, error.available ?? error.refundable ?? 0) };
       }
-      if (error instanceof CamelRunError && error.status === 409 && error.code === "INSUFFICIENT_BALANCE") {
-        if (error.available !== undefined) return { refundable: Math.max(0, error.available) };
-        const user = await this.endUsers.get(owner);
-        return { refundable: Math.max(0, user.balance - user.held) };
-      }
-      if (!(error instanceof AgentError) || error.status !== 409 || error.code !== "INSUFFICIENT_BALANCE") throw error;
-      const given = (error as { refundable?: unknown }).refundable;
-      if (typeof given === "number") return { refundable: Math.max(0, given) };
-      const user = await this.endUsers.get(owner);
-      return { refundable: Math.max(0, user.balance - user.held) };
+      throw error;
     }
   }
 }

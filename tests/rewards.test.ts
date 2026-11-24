@@ -32,11 +32,12 @@ const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: 
 const DAY = 86_400_000, START = new Date("2026-11-10T12:00:00Z");
 let sequence = 0;
 const snowflake = (age = 100) => String((BigInt(START.getTime() - age * DAY) - 1420070400000n) << 22n | BigInt(++sequence));
-const balance = (user: string) => camelRun.endUser(user).balance / microOfCredits(1);
-const grants = (user: string) => camelRun.endUser(user).ledger.filter(entry => entry.kind === "grant");
+const balance = async (user: string) => (await credits.get(user)).balance / microOfCredits(1);
+const grants = async (user: string) => (await credits.ledger(user, { limit: 100 })).entries.filter(entry => entry.kind === "grant");
+const lots = async (user: string) => (await credits.local.get(user, [])).lots.filter(lot => lot.key !== null);
 const ledger = async () => (await db.query("select * from credit_rewards order by earned_at, key")).rows;
 beforeEach(async () => {
-  await db.query("truncate reward_codes, reward_touches, credit_rewards_cursor, credit_rewards, bot_events, app_guilds, discord_guilds, app_bots, bot_versions, users, ops_events cascade");
+  await db.query("truncate reward_codes, reward_touches, credit_rewards_cursor, credit_rewards, bot_events, app_guilds, discord_guilds, app_bots, bot_versions, users, ops_events, end_users, end_user_lots, end_user_ledger, end_user_days cascade");
   takeLimitHits();
 });
 // Signed up as long before START as the id says, not at the real clock: once that passed START, owners looked like they
@@ -79,7 +80,7 @@ test("first round starts at the newest event, earns nothing, then an installed s
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   assert.equal((await ledger()).length, 0);
   await f.use({ guild: server }); await f.service.round();
-  assert.equal(balance(f.user), 6);
+  assert.equal((await balance(f.user)), 6);
 });
 
 test("every reward kind grants a lot ending after the shared free-credit duration, leaving old credit alone", async () => {
@@ -93,11 +94,11 @@ test("every reward kind grants a lot ending after the shared free-credit duratio
   const rows = await ledger();
   assert.deepEqual([...new Set(rows.map(row => row.kind))].sort(), ["code", "friend_bot", "maker", "person", "server"]);
   for (const row of rows) {
-    const lot = camelRun.endUser(row.user_id).lots.find(lot => lot.key === `reward:${row.key}`)!;
+    const lot = (await lots(row.user_id)).find(lot => lot.key === `reward:${row.key}`)!;
     assert.equal(lot.amount, microOfCredits(row.credits));
     assert.equal(lot.expiresAt, START.getTime() + FREE_CREDIT_DAYS * DAY);
   }
-  assert.ok(!camelRun.endUser(f.user).lots.some(lot => lot.key === `reward:old:${f.user}`));
+  assert.ok(!(await lots(f.user)).some(lot => lot.key === `reward:old:${f.user}`));
 });
 
 test("reward copy says how long the credits last, right after it names them", () => {
@@ -116,12 +117,12 @@ test("only successful visible use by a known person other than the owner counts,
     { person: f.user }, { person: null }, { ok: false }, { acted: false }, { acted: false, worked: true },
     { acted: null }, { kind: "agent" }, { kind: "tool" }, { human: false }, { human: null }, { person: snowflake(6) },
   ]) await f.use(changes);
-  await f.service.round(); assert.equal(balance(f.user), 0);
+  await f.service.round(); assert.equal((await balance(f.user)), 0);
   // Seven days at the event, not at the later round. Commands count without acted.
   await f.use({ person: snowflake(7), at: new Date(START.getTime() - 1), kind: "command", acted: false });
-  f.time(new Date(START.getTime() + 120_000)); await f.service.round(); assert.equal(balance(f.user), 0);
+  f.time(new Date(START.getTime() + 120_000)); await f.service.round(); assert.equal((await balance(f.user)), 0);
   await f.use({ person: snowflake(7), at: START, kind: "command", acted: false });
-  await f.service.round(); assert.equal(balance(f.user), 1);
+  await f.service.round(); assert.equal((await balance(f.user)), 1);
 });
 
 test("only a known person choosing to use a bot counts: a command, a button or form, or a message addressed to it", () => {
@@ -144,13 +145,13 @@ test("one person counts once across bots and months, but separately for another 
   await f.use({ bot: second, person }); await f.use({ bot: otherBot, person });
   await f.service.round();
   f.time(new Date("2026-12-02T12:00:00Z")); await f.use({ person }); await f.service.round();
-  assert.equal(balance(f.user), 1); assert.equal(balance(other), 1);
+  assert.equal((await balance(f.user)), 1); assert.equal((await balance(other)), 1);
   const rows = await ledger(); assert.equal(rows.length, 2);
   assert.notEqual(rows[0].subject, rows[1].subject);
   for (const row of rows) {
     assert.equal(row.subject, rewardPerson(row.user_id, person)); assert.equal(row.subject.length, 32);
     assert.ok(!JSON.stringify(row).includes(person));
-    assert.equal(grants(row.user_id)[0].key, `reward:${row.key}`);
+    assert.equal((await grants(row.user_id))[0].key, `reward:${row.key}`);
   }
 });
 
@@ -171,13 +172,13 @@ test("50-person cap records no excess; a later use next month can earn, even if 
 test("a 9-member or unknown server waits for another use at 10, then pays an owner once across bots", async () => {
   const f = await fixture(), server = await guild(9), unknown = await guild(null), person = snowflake();
   await f.use({ guild: server, person }); await f.use({ guild: unknown, person }); await f.service.round();
-  assert.equal(balance(f.user), 1);
+  assert.equal((await balance(f.user)), 1);
   await db.query("update discord_guilds set member_count=10 where guild=$1", [server]);
-  await f.service.round(); assert.equal(balance(f.user), 1);
+  await f.service.round(); assert.equal((await balance(f.user)), 1);
   await f.use({ guild: server, person }); await f.use({ guild: server, person, bot: await bot(f.user) }); await f.service.round();
-  assert.equal(balance(f.user), 6);
+  assert.equal((await balance(f.user)), 6);
   const other = await owner(); await f.use({ guild: server, person, bot: await bot(other) }); await f.service.round();
-  assert.equal(balance(other), 6);
+  assert.equal((await balance(other)), 6);
 });
 
 test("member count uses the greatest count across the shared app and all own apps", async () => {
@@ -186,7 +187,7 @@ test("member count uses the greatest count across the shared app and all own app
   await db.query(`insert into discord_apps(application_id,owner,bot_user_id,public_key,name,token,status) values('app',$1,'app-user','public','Own','sealed','ready')`, [f.user]);
   await db.query("insert into app_guilds(app,guild,name,installed,member_count) values('app',$1,'Own guild',true,10)", [server]);
   await f.use({ guild: server }); await f.service.round();
-  assert.equal(balance(f.user), 6);
+  assert.equal((await balance(f.user)), 6);
   assert.equal((await f.service.summary(f.user)).servers.recent[0].name, "Own guild");
 });
 
@@ -194,32 +195,32 @@ test("5-server cap is per earning month and leaves the sixth available next mont
   const f = await fixture(), person = snowflake();
   const servers = [];
   for (let i = 0; i < 6; i++) { const server = await guild(); servers.push(server); await f.use({ guild: server, person }); }
-  await f.service.round(); assert.equal(balance(f.user), 26);
+  await f.service.round(); assert.equal((await balance(f.user)), 26);
   assert.equal((await ledger()).filter(row => row.kind === "server").length, 5);
   assert.ok(takeLimitHits().some(hit => hit.limit === "reward_servers"));
   f.time(new Date("2026-12-02T12:00:00Z")); await f.use({ guild: servers.at(-1), person }); await f.service.round();
-  assert.equal(balance(f.user), 31);
+  assert.equal((await balance(f.user)), 31);
 });
 
 test("a blocked owner earns nothing new; unpaid rows wait, and unblock resumes payment", async () => {
   const f = await fixture({ monthlyCredits: 0 }); await f.use(); await f.service.round();
   await db.query("update users set rewards_blocked_at=now() where id=$1", [f.user]);
   f.service.options.monthlyCredits = 100;
-  await f.use(); await f.service.round(); assert.equal((await ledger()).length, 1); assert.equal(balance(f.user), 0);
+  await f.use(); await f.service.round(); assert.equal((await ledger()).length, 1); assert.equal((await balance(f.user)), 0);
   await db.query("update users set rewards_blocked_at=null where id=$1", [f.user]);
-  await f.service.round(); assert.equal(balance(f.user), 1);
+  await f.service.round(); assert.equal((await balance(f.user)), 1);
 });
 
 test("budget reservations include every kind; the next month pays oldest first without smaller rewards jumping ahead", async () => {
   const f = await fixture({ monthlyCredits: 5 });
   await f.use({ guild: await guild() }); await f.service.round(); // 1 paid, 5 waits.
   f.time(new Date(START.getTime() + 120_000)); await f.use(); await f.service.round();
-  assert.equal(balance(f.user), 1); assert.equal((await ledger()).filter(row => row.month === null).length, 2);
+  assert.equal((await balance(f.user)), 1); assert.equal((await ledger()).filter(row => row.month === null).length, 2);
   assert.ok(takeLimitHits().some(hit => hit.limit === "rewards_budget"));
-  f.time(new Date("2026-12-02T12:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 6);
+  f.time(new Date("2026-12-02T12:00:00Z")); await f.service.round(); assert.equal((await balance(f.user)), 6);
   assert.equal((await ledger()).find(row => row.kind === "server")?.month.toISOString().slice(0, 10), "2026-12-01");
-  assert.equal(camelRun.endUser(f.user).lots.find(lot => lot.key.startsWith("reward:server:"))?.expiresAt, Date.parse("2026-12-02T12:00:00Z") + FREE_CREDIT_DAYS * DAY);
-  f.time(new Date("2027-01-02T12:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 7);
+  assert.equal((await lots(f.user)).find(lot => lot.key?.startsWith("reward:server:"))?.expiresAt, Date.parse("2026-12-02T12:00:00Z") + FREE_CREDIT_DAYS * DAY);
+  f.time(new Date("2027-01-02T12:00:00Z")); await f.service.round(); assert.equal((await balance(f.user)), 7);
 });
 
 test("failed grants retry the reserved key, including a grant whose response was lost, without paying twice", async () => {
@@ -229,14 +230,14 @@ test("failed grants retry the reserved key, including a grant whose response was
   local.grant = async (...args) => { const paid = await grant(...args); if (fail) { fail = false; throw new Error("response lost"); } return paid; };
   const f = await fixture({ credits: local }); await f.use(); await f.service.round();
   assert.equal((await ledger())[0].granted_at, null); assert.ok((await ledger())[0].month);
-  assert.equal(balance(f.user), 1);
-  await f.service.round(); assert.ok((await ledger())[0].granted_at); assert.equal(balance(f.user), 1); assert.equal(grants(f.user).length, 1);
+  assert.equal((await balance(f.user)), 1);
+  await f.service.round(); assert.ok((await ledger())[0].granted_at); assert.equal((await balance(f.user)), 1); assert.equal((await grants(f.user)).length, 1);
 });
 
 test("two rounds share the cursor, caps, budget and grant keys", async () => {
   const f = await fixture({ monthlyCredits: 1 }); await f.use(); await f.use();
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
-  assert.equal((await ledger()).length, 2); assert.equal(balance(f.user), 1); assert.equal(grants(f.user).length, 1);
+  assert.equal((await ledger()).length, 2); assert.equal((await balance(f.user)), 1); assert.equal((await grants(f.user)).length, 1);
 });
 
 test("notices send the first paid reward, then a weekly sum, claim before sending, and respect opt-out", async () => {
@@ -282,7 +283,7 @@ test("summary has paid totals, waiting credits, earning-month counts, publicatio
 test("off advances the cursor without earnings; team covers only team and pw_ owners", async () => {
   const f = await fixture({ mode: "off" }); await f.use(); await f.service.round(); assert.equal((await ledger()).length, 0);
   f.service.options.mode = "team"; await f.use(); await f.service.round(); assert.equal((await ledger()).length, 0);
-  f.service.options.team = [f.user]; await f.use(); await f.service.round(); assert.equal(balance(f.user), 1);
+  f.service.options.team = [f.user]; await f.use(); await f.service.round(); assert.equal((await balance(f.user)), 1);
   assert.equal(f.service.covered("pw_operator"), true); assert.equal(f.service.covered("other"), false);
 });
 
@@ -296,7 +297,7 @@ test("scan does not cross a recent lower id, and scans through ineligible rows i
   const f = await fixture();
   await f.use({ at: START }); await f.use({ at: new Date(START.getTime() - 120_000) });
   await f.service.round(); assert.equal((await ledger()).length, 0);
-  f.time(new Date(START.getTime() + 120_000)); await f.service.round(); assert.equal(balance(f.user), 2);
+  f.time(new Date(START.getTime() + 120_000)); await f.service.round(); assert.equal((await balance(f.user)), 2);
   const at = new Date(START.getTime() - 120_000);
   await db.query(`insert into bot_events(bot,version,kind,ok,wall_ms,node,at)
     select $1,1,'schedule',true,1,'test',$2 from generate_series(1,20000)`, [f.bot, at]);
@@ -305,7 +306,7 @@ test("scan does not cross a recent lower id, and scans through ineligible rows i
   const plan = await db.query(`explain (analyze, buffers, format json) ${REWARDS_SCAN_SQL}`, [cursor, 500]);
   const text = JSON.stringify(plan.rows);
   assert.match(text, /bot_events_pkey/); assert.doesNotMatch(text, /"Node Type":"Seq Scan","Parallel Aware":false,"Async Capable":false,"Relation Name":"bot_events"/);
-  await f.use(); await f.service.round(); assert.equal(balance(f.user), 3);
+  await f.use(); await f.service.round(); assert.equal((await balance(f.user)), 3);
 });
 
 test("ops report separates team, supports future kinds, counts reservations and waiting, and reports a user", async () => {
@@ -378,7 +379,7 @@ test("a touch then signup then publication pays the owner once, with a full hash
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   await bot(person); await f.service.round();
   const rows = await ofKind("maker");
-  assert.equal(rows.length, 1); assert.equal(balance(f.user), REWARDS.person.credits + REWARDS.maker.credits);
+  assert.equal(rows.length, 1); assert.equal((await balance(f.user)), REWARDS.person.credits + REWARDS.maker.credits);
   assert.equal(rows[0].key, `maker:${rewardTouch(person)}`); assert.equal(rows[0].name, null);
   assert.equal(rows[0].bot, f.bot); assert.equal(rows[0].credits, REWARDS.maker.credits);
   assert.deepEqual((await f.service.summary(f.user)).makers, { ...REWARDS.maker, thisMonth: 1, earnedCredits: REWARDS.maker.credits });
@@ -422,7 +423,7 @@ test("the newest pre-signup touch wins across owners; older events and post-sign
   f.time(new Date(START.getTime() + 300_000)); await f.use({ person }); await f.service.round();
   assert.equal((await touches())[0].owner, other);
   assert.equal((await ofKind("maker")).length, 1); assert.equal((await ofKind("maker"))[0].user_id, other);
-  assert.equal(balance(f.user), 1); assert.equal(balance(other), 11);
+  assert.equal((await balance(f.user)), 1); assert.equal((await balance(other)), 11);
 });
 
 test("touches expire after 30 days, including while off; stale scanned events cannot recreate them", async () => {
@@ -442,7 +443,7 @@ test("maker cap is 10 per owner by earning month, including unpaid; a later roun
     await db.query("insert into reward_touches(person,owner,bot,at) values($1,$2,$3,$4)", [rewardTouch(person), f.user, f.bot, START]);
   }
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
-  assert.equal((await ofKind("maker")).length, REWARDS.maker.cap); assert.equal(balance(f.user), 0);
+  assert.equal((await ofKind("maker")).length, REWARDS.maker.cap); assert.equal((await balance(f.user)), 0);
   assert.ok(takeLimitHits().some(hit => hit.limit === "reward_makers"));
   f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round();
   assert.equal((await ofKind("maker")).length, REWARDS.maker.cap + 1);
@@ -454,7 +455,7 @@ test("friend publication pays both sides once, includes old and capped referrals
   await referral(friend, f.user, "capped");
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   await bot(friend); await f.service.round();
-  assert.equal(balance(friend), REWARDS.friend_bot.credits); assert.equal(balance(f.user), REWARDS.friend_bot.credits);
+  assert.equal((await balance(friend)), REWARDS.friend_bot.credits); assert.equal((await balance(f.user)), REWARDS.friend_bot.credits);
   const rows = await ofKind("friend_bot"); assert.equal(rows.length, 2);
   assert.ok(rows.every(row => row.bot === firstBot));
   assert.equal(rows.find(row => row.user_id === friend)?.name, f.user);
@@ -464,11 +465,11 @@ test("friend publication pays both sides once, includes old and capped referrals
   assert.equal((await f.service.summary(friend)).friendBots.recent.length, 0);
   const referrals = new Referrals({ db, credits, mode: "on", team: [], monthlyUsd: 100 });
   await referrals.void(friend, "operator requested"); await f.service.round();
-  assert.equal(balance(friend), REWARDS.friend_bot.credits); assert.equal(balance(f.user), REWARDS.friend_bot.credits);
+  assert.equal((await balance(friend)), REWARDS.friend_bot.credits); assert.equal((await balance(f.user)), REWARDS.friend_bot.credits);
   const voided = await owner(); await bot(voided); await referral(voided, f.user, "void");
-  await f.service.round(); assert.equal(balance(voided), 0);
+  await f.service.round(); assert.equal((await balance(voided)), 0);
   const pending = await owner(); await bot(pending); await referral(pending, f.user, "pending");
-  await f.service.round(); assert.equal(balance(pending), 0);
+  await f.service.round(); assert.equal((await balance(pending)), 0);
   assert.equal((await ofKind("friend_bot")).length, 2);
 });
 
@@ -478,16 +479,16 @@ test("friend bonus coverage and blocking apply to each recipient, and both sides
   await db.query("update users set rewards_blocked_at=now() where id=$1", [f.user]);
   await f.service.round(); assert.equal((await ledger()).length, 0);
   await db.query("update users set rewards_blocked_at=null where id=$1", [f.user]);
-  await f.service.round(); assert.equal(balance(f.user), REWARDS.friend_bot.credits); assert.equal(balance(friend), 0);
+  await f.service.round(); assert.equal((await balance(f.user)), REWARDS.friend_bot.credits); assert.equal((await balance(friend)), 0);
   f.service.options.mode = "on"; await f.service.round();
-  assert.equal((await ofKind("friend_bot")).length, 2); assert.equal(balance(friend), 0);
-  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(friend), REWARDS.friend_bot.credits);
+  assert.equal((await ofKind("friend_bot")).length, 2); assert.equal((await balance(friend)), 0);
+  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal((await balance(friend)), REWARDS.friend_bot.credits);
 });
 
 test("codes normalize, pay before answering, mark notified without a bot, and refuse repeat or unknown codes", async () => {
   const f = await fixture(); await code();
   assert.deepEqual(await f.service.redeem(f.user, "  camel50 "), { credits: 50, waiting: false });
-  assert.equal(balance(f.user), 50);
+  assert.equal((await balance(f.user)), 50);
   const row = (await ledger())[0]; assert.equal(row.bot, null); assert.ok(row.notified_at);
   assert.equal(row.key, `code:CAMEL50:${f.user}`);
   assert.deepEqual((await f.service.summary(f.user)).codes, { earnedCredits: 50 });
@@ -515,7 +516,7 @@ test("two people racing for a code's final use get one grant and one code_used_u
   assert.equal(results.filter(row => row.status === "fulfilled").length, 1);
   const failure = results.find(row => row.status === "rejected") as PromiseRejectedResult;
   assert.equal(failure.reason.status, 409); assert.equal(failure.reason.code, "code_used_up");
-  assert.equal((await ofKind("code")).length, 1); assert.equal(balance(f.user) + balance(other), 50);
+  assert.equal((await ofKind("code")).length, 1); assert.equal((await balance(f.user)) + (await balance(other)), 50);
 });
 
 test("budget-full codes succeed waiting, consume a use, and cannot pass an older reward", async () => {
@@ -524,8 +525,8 @@ test("budget-full codes succeed waiting, consume a use, and cannot pass an older
   f.service.options.monthlyCredits = 50;
   assert.deepEqual(await f.service.redeem(f.user, "LAST"), { credits: 50, waiting: true });
   await refuses(f.service.redeem(await owner(), "LAST"), 409, "code_used_up");
-  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 6);
-  f.time(new Date("2027-01-01T00:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 56);
+  f.time(new Date("2026-12-01T00:00:00Z")); await f.service.round(); assert.equal((await balance(f.user)), 6);
+  f.time(new Date("2027-01-01T00:00:00Z")); await f.service.round(); assert.equal((await balance(f.user)), 56);
   assert.ok((await ofKind("code"))[0].notified_at);
 });
 
@@ -535,9 +536,9 @@ test("a code grant with a lost response succeeds waiting and the round retries i
   local.grant = async (...args) => { const result = await grant(...args); if (fail) { fail = false; throw new Error("lost response"); } return result; };
   const f = await fixture({ credits: local }); await code();
   assert.deepEqual(await f.service.redeem(f.user, "CAMEL50"), { credits: 50, waiting: true });
-  assert.equal(balance(f.user), 50);
+  assert.equal((await balance(f.user)), 50);
   await f.service.round(); await f.service.round();
-  assert.equal(balance(f.user), 50); assert.equal(grants(f.user).length, 1); assert.ok((await ledger())[0].notified_at);
+  assert.equal((await balance(f.user)), 50); assert.equal((await grants(f.user)).length, 1); assert.ok((await ledger())[0].notified_at);
 });
 
 function rewardsApi(service?: Rewards) {

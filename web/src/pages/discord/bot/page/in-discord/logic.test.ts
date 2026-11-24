@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { bestServer, classifySecret, firstStep, stepStatuses, watchMappingReturn, type OwnApp } from "./logic";
+import { bestServer, classifySecret, firstStep, setupReady, stepStatuses, watchMappingReturn, type OwnApp } from "./logic";
 
 const activity = (patch: Partial<NonNullable<OwnApp["activity"]>> = {}) => ({
   on: false, redirect: null, clientSecret: false, seen: false, ...patch,
@@ -40,6 +40,15 @@ describe("setup progress", () => {
       const status = stepStatuses(activity({ on: true, clientSecret: true, redirect }), true);
       expect(firstStep(status)).toBe(redirect === "ours" || redirect === "other" ? 4 : 3);
     }
+  });
+  it("is ready to open in Discord with Activities on and the secret with a redirect (or an open that proves one)", () => {
+    expect(setupReady(undefined)).toBe(false);
+    expect(setupReady(activity({ on: true, clientSecret: true, redirect: "ours" }))).toBe(true);
+    expect(setupReady(activity({ on: true, clientSecret: true, redirect: "other" }))).toBe(true);
+    expect(setupReady(activity({ on: true, clientSecret: true, redirect: "none" }))).toBe(false);
+    expect(setupReady(activity({ on: true, clientSecret: true, redirect: "none", seen: true }))).toBe(true);
+    expect(setupReady(activity({ on: false, clientSecret: true, redirect: "ours" }))).toBe(false);
+    expect(setupReady(activity({ on: true, redirect: "ours" }))).toBe(false);
   });
   it("an observed open checks the mapping, redirect evidence and launch independently of the local flag", () => {
     expect(stepStatuses(activity({ seen: true }), false)).toEqual(["checked", "todo", "todo", "checked"]);

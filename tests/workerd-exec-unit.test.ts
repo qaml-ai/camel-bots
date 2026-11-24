@@ -568,6 +568,21 @@ describe("WorkerdClient", () => {
           res.end(JSON.stringify({ ok: true, wiped: true }));
           return;
         }
+        if (req.url === "/v1/shards/bot%3A42/migrate" && req.method === "POST") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, shardId: "bot:42", applied: 1, total: 1, databaseSizeBytes: 12288 }));
+          return;
+        }
+        if (req.url === "/v1/shards/bot%3A42/export" && req.method === "POST") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, shardId: "bot:42", chunks: [], nextCursor: null, done: true }));
+          return;
+        }
+        if (req.url === "/v1/shards/bot%3A42/import" && req.method === "POST") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true, shardId: "bot:42", mode: "reset", tablesCreated: 1 }));
+          return;
+        }
       }
       res.writeHead(404);
       res.end("not found");
@@ -592,6 +607,18 @@ describe("WorkerdClient", () => {
         { results: [{ rows: [{ n: 1 }] }] },
       );
       assert.deepEqual(await client.wipeShard("preview:bot:42"), { ok: true, wiped: true });
+      assert.deepEqual(
+        await client.shardMigrate("bot:42", ["CREATE TABLE t (id INTEGER PRIMARY KEY)"]),
+        { ok: true, shardId: "bot:42", applied: 1, total: 1, databaseSizeBytes: 12288 },
+      );
+      assert.deepEqual(
+        await client.shardExport("bot:42", { maxRowsPerPage: 500 }),
+        { ok: true, shardId: "bot:42", chunks: [], nextCursor: null, done: true },
+      );
+      assert.deepEqual(
+        await client.shardImport("bot:42", { mode: "reset", schema: { tables: [{ name: "t", sql: "CREATE TABLE t (id INTEGER PRIMARY KEY)" }] } }),
+        { ok: true, shardId: "bot:42", mode: "reset", tablesCreated: 1 },
+      );
 
       // Verify auth headers & bodies.
       assert.equal(requests[0].auth, undefined);
@@ -603,6 +630,15 @@ describe("WorkerdClient", () => {
         readOnly: true,
       });
       assert.equal(requests[4].auth, "Bearer admin-secret");
+      assert.equal(requests[5].auth, "Bearer admin-secret");
+      assert.deepEqual(requests[5].body, { sqls: ["CREATE TABLE t (id INTEGER PRIMARY KEY)"] });
+      assert.equal(requests[6].auth, "Bearer admin-secret");
+      assert.deepEqual(requests[6].body, { maxRowsPerPage: 500 });
+      assert.equal(requests[7].auth, "Bearer admin-secret");
+      assert.deepEqual(requests[7].body, {
+        mode: "reset",
+        schema: { tables: [{ name: "t", sql: "CREATE TABLE t (id INTEGER PRIMARY KEY)" }] },
+      });
 
       // Unauthenticated /v1 call throws WorkerdHttpError(401).
       const unauth = new WorkerdClient({ url: baseUrl });

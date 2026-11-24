@@ -42,6 +42,15 @@ export function stepStatuses(activity: OwnApp["activity"], marked: boolean): Sta
   ];
 }
 
+/**
+ * The dashboard can open in Discord: steps 2 and 3 hold. The server answers camel-builder's setup card by the same rule
+ * (src/api/apps.ts); keep the two in step.
+ */
+export function setupReady(activity: OwnApp["activity"]) {
+  const status = stepStatuses(activity, false);
+  return status[1] === "checked" && status[2] === "checked";
+}
+
 export function firstStep(status: Status[]): Step {
   const next = status.indexOf("todo");
   return next < 0 ? 4 : (next + 1) as Step;

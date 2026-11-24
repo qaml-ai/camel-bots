@@ -131,7 +131,7 @@ export async function execute(options: ScriptRun & {
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
-}): Promise<{ result: Prelude; cpuMs?: number }> {
+}): Promise<{ result: Prelude; cpuMs?: number; sqlWrote?: true; deliveryRecorded?: true; databaseSizeBytes?: number }> {
   const { limits } = options;
   const code = sandboxCode(options);
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
@@ -157,7 +157,13 @@ export async function execute(options: ScriptRun & {
   let result: Prelude | undefined;
   try { result = returned === undefined ? undefined : JSON.parse(returned); } catch {}
   if (typeof result?.ok !== "boolean") throw new Error("The sandbox returned no result");
-  return { result, ...(run.cpuMs !== undefined ? { cpuMs: run.cpuMs } : {}) };
+  return {
+    result,
+    ...(run.cpuMs !== undefined ? { cpuMs: run.cpuMs } : {}),
+    ...(run.sqlWrote ? { sqlWrote: true as const } : {}),
+    ...(run.deliveryRecorded ? { deliveryRecorded: true as const } : {}),
+    ...(run.databaseSizeBytes !== undefined ? { databaseSizeBytes: run.databaseSizeBytes } : {}),
+  };
 }
 
 /**
@@ -214,14 +220,19 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     // Not guessed when it can't be read: the event fails (reason "host") rather than run told it is the owner's server.
     const othersServer = await host.othersServer?.() === true;
-    const { result, cpuMs } = await execute({
+    const { result, cpuMs, sqlWrote, deliveryRecorded, databaseSizeBytes } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
       commandPrefix, othersServer, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,
     });
-    const cpu = cpuMs !== undefined ? { cpuMs } : {};
+    const cpu = {
+      ...(cpuMs !== undefined ? { cpuMs } : {}),
+      ...(sqlWrote ? { sqlWrote: true as const } : {}),
+      ...(deliveryRecorded ? { deliveryRecorded: true as const } : {}),
+      ...(databaseSizeBytes !== undefined ? { databaseSizeBytes } : {}),
+    };
     if (result.ok && event.kind === "page") {
       if (!result.handled) return outcome({ ok: false, reason: "code", error: `This bot has no page ${event.op === "data" ? "data" : "method"} ${event.name}`, ...cpu });
       const value = result.result ?? null;
@@ -1118,7 +1129,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       if (name === "discord_set_server_commands") serverCommandCaller(event, "setServerCommands");
       if (name === "discord_set_server_forms") serverCommandCaller(event, "setServerForms");
       // A page's data handler reads: anything else is refused here, before the host sees it, whether the bot called it
-      // through ctx or the sandbox's `tools` directly. SQL writes are refused by SQLite too (query_only, local-db.ts).
+      // through ctx or the sandbox's `tools` directly. SQL writes are refused by BotShardDO too (readOnly).
       if (readOnly && !READ_TOOLS.has(name)) throw new Error(`${CTX_OF[name] ?? name}: ${READ_ONLY_REFUSAL}`);
       // The host's errors reach the bot as their message alone.
       const call = () => tools[name as keyof typeof tools](args) as Promise<unknown>;

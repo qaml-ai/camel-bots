@@ -4,16 +4,17 @@ import { Lock, Plus, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
-import { unboundSecret } from "@shared/secret-hosts";
+import { editorHostsWarning } from "@/lib/secrets";
 import { api, type Bot } from "@/api";
 import type { BotActivity, BotInvite, BotSecret, BotSharing } from "@/api/types";
-import { errorText, keys, useMe } from "@/api/queries";
+import { errorText, keys, useBotSecrets, useMe } from "@/api/queries";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ago } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { useLinkedDialog } from "./linked-place";
 import { HistoryRow } from "./history";
 import { Disclosure, LinkField } from "./invite-link";
 import { Face, ModalX } from "./people";
@@ -55,11 +56,12 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
   const me = useMe().data;
   const sharing = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true });
   const owner = sharing.data?.role === "owner";
-  const secrets = useQuery({ queryKey: keys.secrets(bot.id), queryFn: () => api.botSecrets(bot.id), enabled: owner });
+  const secrets = useBotSecrets(bot.id, owner);
   const [dialog, setDialog] = useState<Adding | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   // Add an editor is rendered in one place, so it survives the list's changes and the focus can always go back to it.
   const addButton = useRef<HTMLButtonElement>(null);
+  const dialogFocus = useLinkedDialog("add-editor", addButton, owner && !bot.banned, () => setDialog({}));
   const removed = useRef(false);
   const settle = (next?: BotSharing) => {
     if (next) client.setQueryData(sharingKey(bot.id), next);
@@ -207,7 +209,7 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
         )}
         {/* The tab's main action, in the same place whatever the list shows. Not for a banned bot: it gets no editor links. */}
         {owner && !bot.banned ? (
-          <div>
+          <div id="add-editor">
             <Button ref={addButton} variant="blurple" className={small} onClick={() => setDialog({})}>
               <Plus aria-hidden />
               {t("Add an editor")}
@@ -244,7 +246,7 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
             bot={bot}
             adding={dialog}
             onClose={() => setDialog(null)}
-            returnFocus={addButton}
+            focus={dialogFocus}
             secrets={secrets.data?.secrets ?? []}
             onMade={() => settle()}
             onSecrets={() => {
@@ -331,11 +333,11 @@ function PersonRow({ face, name, role, tag, note, muted = false, actions }: {
  * link makes another. Closing puts the focus back on Add an editor (what opened it may be a row that's gone). On a
  * phone it sits near the top, so its buttons stay above the keyboard.
  */
-function AddEditorDialog({ bot, adding, onClose, returnFocus, secrets, onMade, onSecrets }: {
+function AddEditorDialog({ bot, adding, onClose, focus, secrets, onMade, onSecrets }: {
   bot: Bot;
   adding: Adding | null;
   onClose: () => void;
-  returnFocus: RefObject<HTMLButtonElement | null>;
+  focus: ReturnType<typeof useLinkedDialog>;
   secrets: BotSecret[];
   onMade: () => void;
   onSecrets: () => void;
@@ -357,11 +359,8 @@ function AddEditorDialog({ bot, adding, onClose, returnFocus, secrets, onMade, o
         showCloseButton={false}
         className={cn(modalContent(false), "sm:max-w-[440px] max-sm:top-4 max-sm:translate-y-0")}
         style={visible ? { maxHeight: `calc(${visible}px - 2rem)` } : undefined}
-        onCloseAutoFocus={(event) => {
-          if (!returnFocus.current) return;
-          event.preventDefault();
-          returnFocus.current.focus();
-        }}
+        tabIndex={-1}
+        {...focus}
       >
         {/* Inside the content, so each opening starts afresh. */}
         <AddEditorSteps bot={bot} start={adding ?? {}} secrets={secrets} onMade={onMade} onDone={onClose} onSecrets={onSecrets} />
@@ -416,7 +415,7 @@ function AddEditorSteps({ bot, start, secrets, onMade, onDone, onSecrets }: { bo
     : username && neverAUsername(username) ? t("That doesn't look like a Discord username. It's the @name on their profile, with no spaces.")
     : invite.isError ? errorText(invite.error)
     : null;
-  const unbound = secrets.filter(unboundSecret).map((secret) => secret.name);
+  const hostsWarning = editorHostsWarning(secrets, locale);
   // "Secrets" in the sentence opens Settings' Secrets row (the dialog closes).
   const withLink = (sentence: string) => {
     const [before, after] = sentence.split("{link}");
@@ -480,9 +479,7 @@ function AddEditorSteps({ bot, start, secrets, onMade, onDone, onSecrets }: { bo
           <div className="grid gap-1">
             <p className="font-semibold text-dc-strong">{t("Only add someone you know.")}</p>
             {secrets.length ? <p>{t("They can't see {name}'s secrets, like API keys, but code they add can use them.", { name: bot.name })}</p> : null}
-            {unbound.length === 1 ? <p>{withLink(t("{secret} stops working once an editor joins. Set its hosts in {link} first.", { secret: unbound[0]! }))}</p>
-              : unbound.length ? <p>{withLink(t("{secrets} stop working once an editor joins. Set their hosts in {link} first.", { secrets: new Intl.ListFormat(locale, { type: "conjunction" }).format(unbound) }))}</p>
-              : null}
+            {hostsWarning ? <p>{withLink(hostsWarning)}</p> : null}
           </div>
         </div>
       </div>

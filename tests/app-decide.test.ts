@@ -36,7 +36,7 @@ test("the example moderation bot deletes a message the decision model scores hig
   const { pool } = await testDatabase();
   const v8 = new LocalWorkerdExec();
   const node = await createNode({
-    node: "node-a", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    node: "node-a", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1 },
   });

@@ -30,13 +30,14 @@ function setup() {
     outcome: { ok: true, wallMs: 1, logs: [] }, actions: [], costUsd: 0,
   }));
   const news = vi.fn((): string | null => null);
-  const chat = mockUserBuilder(state, { release, rollback, remove, look: vi.fn(async () => ({})), preview, news, team: () => null });
+  const invite = vi.fn();
+  const chat = mockUserBuilder(state, { invite, release, rollback, remove, look: vi.fn(async () => ({})), preview, news, team: () => null });
   const refs = state.bots.map((entry) => ({ id: entry.bot.id, name: entry.bot.name }));
   const last = () => chat.getSnapshot().messages.at(-1) as AssistantChatMessage;
   const tools = () => last().parts.filter((part): part is ToolPart => part.type === "tool");
   const allTools = () => chat.getSnapshot().messages.flatMap((message) => (message.role === "assistant" ? message.parts : [])).filter((part): part is ToolPart => part.type === "tool");
   const settle = () => vi.runAllTimersAsync();
-  return { state, release, rollback, remove, preview, news, chat, refs, last, tools, allTools, settle };
+  return { state, release, rollback, remove, preview, news, invite, chat, refs, last, tools, allTools, settle };
 }
 /** An answer waits on its (fake) trip to the server. */
 async function act<T>(promise: Promise<T>) {
@@ -58,10 +59,23 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(state.openBot).toBe(chatBot(messages, refs, null));
   });
 
+  it("returns the mock editor invite on the approved call for the screenshot card", async () => {
+    window.location.search = "?" + new URLSearchParams({ mockApproval: "invite_editor", mockArgs: JSON.stringify({ bot: "bot_mochi", username: "leo" }) });
+    const { chat, invite, settle, tools } = setup();
+    const url = "https://example.test/join/mock";
+    invite.mockResolvedValue({ url, invite: { id: "inv_leo", username: "leo" } });
+    await settle();
+    expect(invite).not.toHaveBeenCalled();
+    await act(chat.answer(chat.getSnapshot().inputs[0], true));
+    await settle();
+    expect(invite).toHaveBeenCalledWith("bot_mochi", "leo");
+    expect(tools().at(-1)?.result?.data).toMatchObject({ username: "leo", card: "inv_leo", link: "shown on the card" });
+  });
+
   it("says its agent and open bot as GET /api/builder does", () => {
     const state = seedState("seeded");
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: null, openBot: null, teamMessages: [], templateStart: null });
-    mockUserBuilder(state, { release: vi.fn(), rollback: vi.fn(), remove: vi.fn(), look: vi.fn(), preview: vi.fn(), news: vi.fn(() => null), team: () => null });
+    mockUserBuilder(state, { invite: vi.fn(), release: vi.fn(), rollback: vi.fn(), remove: vi.fn(), look: vi.fn(), preview: vi.fn(), news: vi.fn(() => null), team: () => null });
     expect(mockBuilderState(state)).toEqual({ endpoint: "/api/builder/chat", agentId: "agent_camel_builder", openBot: state.openBot, teamMessages: [], templateStart: null });
     // A bot that's gone isn't open.
     state.openBot = "bot_gone";

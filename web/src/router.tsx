@@ -26,6 +26,7 @@ import { api, type Me } from "@/api";
 import { keys, useBots, useMe } from "@/api/queries";
 import { tellBooted } from "@/lib/app-start";
 import { MAX_START_ADD_LENGTH } from "@shared/create-flow-steps";
+import { botSearch } from "./pages/discord/bot/search";
 
 // The bot page (its dashboard): it loads when first opened.
 const loadDiscordBotPage = () => import("@/pages/discord/bot/bot-page");
@@ -78,8 +79,9 @@ const root = createRootRouteWithContext<{ queryClient: QueryClient }>()({
         <Outlet />
       </DiscordLayout>
       <SettingsOver />
-      {/* A notice at the top (the create flow's "didn't save") sits under the headers, clear of their buttons. */}
-      <Toaster position="bottom-right" offset={{ top: 100 }} />
+      {/* A notice at the top (the create flow's "didn't save") sits under the headers, clear of their buttons. On a
+          phone it sits clear of the rail (72px) too, so it never covers its buttons. */}
+      <Toaster position="bottom-right" offset={{ top: 100 }} mobileOffset={{ left: 88 }} />
     </TooltipProvider>
   ),
   notFoundComponent: () => (
@@ -172,45 +174,7 @@ const create = createRoute({
   },
 });
 
-const botSearch = z.object({
-  setup: z.enum(["discord"]).optional().catch(undefined),
-  /** Back from installing the app in a server (`installed=1&guildId=…`): "Add to Discord" opens on it, to pick the channel. */
-  installed: z.string().optional(),
-  /** With `installed`: the server's system channel (Discord's token response), a channel to suggest. */
-  suggest: z.string().optional(),
-  /** Back from Discord's screen with the bot added to a channel (`added=1&guildId=…&channelId=…`): it says so. */
-  added: z.string().optional(),
-  guildId: z.string().optional(),
-  channelId: z.string().optional(),
-  /** Back from Discord's screen with the bot in every channel of that server (`added=1&guildId=…&allChannels=1`). */
-  allChannels: z.string().optional(),
-  installError: z.string().optional(),
-  /** Open Add to Discord's picker (a bot whose own app picks here, sent from the chat or a DM). */
-  pick: z.string().optional(),
-  /** `token`: its app's token card open, ready for a new token (the offline notices' link, src/ops/owner-notices.ts). */
-  fix: z.string().optional(),
-  /** A secret camel-builder asked for (request_bot_secret's card: `tab=settings&secret=NAME`): Secrets opens on it. */
-  secret: z.string().max(40).optional().catch(undefined),
-  hosts: z.string().optional().catch(undefined),
-  inBody: z.string().optional().catch(undefined),
-  /**
-   * The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. "page" is
-   * the Dashboard tab's old name, which links made then still use.
-   */
-  tab: z.enum(["activity", "versions", "dashboard", "page", "channels", "share", "settings", "editors"]).optional().catch(undefined),
-  /**
-   * Open the chat about it instead, with "@name <ask>" in the box for the person to finish (a hello's DM card: Ask
-   * camel-builder, src/api/first-users.ts).
-   */
-  ask: z.string().max(300).optional().catch(undefined),
-  /** With `tab=settings`, `config`: its Configuration window open (a refused copy of test settings' Open Settings). */
-  open: z.enum(["config"]).optional().catch(undefined),
-  /**
-   * Back from Discord's screen, which published it and copied the test settings its link carried (a bot that needs no
-   * channel, `added=1`): how many went live, or `failed`. Said once in a toast, then taken out of the address.
-   */
-  testSettings: z.string().max(10).optional().catch(undefined),
-});
+export { botSearch };
 export const botRoute = createRoute({
   getParentRoute: () => root,
   path: "/bots/$botId",

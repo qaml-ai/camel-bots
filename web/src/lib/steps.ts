@@ -125,6 +125,8 @@ export const STEPS: Record<string, Step> = {
   versions: same("Looking at its versions", "Looked at its versions"),
   read_version_file: same("Looking at an earlier version", "Looked at an earlier version"),
   label_version: same("Labelling a version", "Labelled a version"),
+  diff_draft: same("Comparing its changes", "Compared its changes"),
+  reset_draft: same("Resetting its draft", "Reset its draft", "Didn't reset its draft"),
   create_bot: (args) => {
     const name = typeof args.name === "string" && args.name.trim() ? args.name.trim().replace(/^@/, "") : translateText("a bot");
     return same(translateText("Making {value1}", { value1: String(name) }), translateText("Made {value1}", { value1: String(name) }), translateText("Couldn't make {value1}", { value1: String(name) }));
@@ -143,6 +145,7 @@ export const STEPS: Record<string, Step> = {
   list_apps: same("Looking at your Discord apps", "Looked at your Discord apps"),
   request_bot_token: asks("Asking for a bot token", "Asking for a bot token", "Asked for a bot token", "Didn't get a bot token"),
   list_installs: same("Checking which servers it's in", "Checked which servers it's in"),
+  bot_page: same("Looking at its page", "Looked at its page"),
   list_channels: (args) => (typeof args.guild === "string" ? same("Looking at the server's channels", "Looked at the server's channels") : same("Looking at your servers", "Looked at your servers")),
   add_channel: (args) => {
     const many = Array.isArray(args.channels) && args.channels.length > 1;
@@ -156,6 +159,7 @@ export const STEPS: Record<string, Step> = {
     return asks(translateText("Asking you to add {value1}", { value1: String(name) }), translateText("Asking you to add {value1}", { value1: String(name) }), translateText("Got {value1}", { value1: String(name) }), translateText("Didn't get {value1}", { value1: String(name) }));
   },
   request_client_secret: asks("Asking for a client secret", "Asking for a client secret", "Got the client secret", "Didn't get a client secret"),
+  request_activity_setup: asks("Waiting for you to put its dashboard inside Discord", "Putting its dashboard inside Discord", "Put its dashboard inside Discord", "Didn't put its dashboard inside Discord"),
   switch_app: same("Switching its Discord app", "Switched its Discord app"),
   enable_message_content: same("Turning on Message Content", "Turned on Message Content"),
   set_made_with: (args, part) => {
@@ -181,6 +185,9 @@ export const STEPS: Record<string, Step> = {
   undo_template_update: asks("Waiting for you to undo the update", "Undoing the update", "Undid the update", "Didn't undo the update"),
   uninstall: asks("Waiting for you to remove it", "Removing it from a channel", "Removed it from a channel", "Didn't remove it"),
   remove_app: asks("Waiting for you to remove the app", "Removing the Discord app", "Removed the Discord app", "Didn't remove the app"),
+  invite_editor: asks("Waiting for you to create the link", "Creating an editor link", "Created an editor link", "Didn't create the link"),
+  remove_bot_secret: asks("Waiting for you to remove the secret", "Removing the secret", "Removed the secret", "Didn't remove the secret"),
+  turn_off_public_link: asks("Waiting for you to turn off the link", "Turning off its link", "Turned off its link", "Didn't turn off the link"),
   delete_bot: asks("Waiting for you to delete", "Deleting the bot", "Deleted the bot", "Didn't delete"),
 };
 
@@ -249,7 +256,7 @@ export function workOutcome(parts: readonly ToolPart[], bot: string | null | und
 }
 
 /** Steps that only look around (open, list, read, search): left out when saying what a run of steps did. */
-const LOOKS = new Set(["open_bot", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "read_test_server", "versions", "read_version_file", "logs", "failures", "web_search", "web_fetch", "present_file"]);
+const LOOKS = new Set(["open_bot", "bot_page", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "read_test_server", "versions", "read_version_file", "logs", "failures", "web_search", "web_fetch", "present_file"]);
 
 /** How long it worked, in words: "12s", "2m 5s"; null under a second (or not known). */
 export function workTime(ms: number | null | undefined): string | null {

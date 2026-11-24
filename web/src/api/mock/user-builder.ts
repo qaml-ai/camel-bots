@@ -6,7 +6,8 @@ import { ABORTED, declinedAnswer, declinedCall, SUPERSEDED } from "@/lib/inputs"
 import { otherLooks } from "@/lib/look-shown";
 import { MAX_MESSAGE } from "@/lib/kickoff";
 import { findMentions } from "@/lib/mentions";
-import type { BuilderChat, BuilderSnapshot } from "../contract";
+import { setupReady, stepStatuses } from "@/pages/discord/bot/page/in-discord/logic";
+import type { Api, BuilderChat, BuilderSnapshot } from "../contract";
 import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch, ServerIdentity } from "../types";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
@@ -27,11 +28,13 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const speed = () => (fast() ? 0.15 : 1);
 const ALL = "All bots";
 const WHICH = "Which bot?";
+const MOCK_APPROVAL = "Please do that.";
 const AGENT = "agent_camel_builder";
 
 type Part = MockTurn["parts"][number];
 /** What the approved tools do, through the mock API. */
 export interface MockActions {
+  invite: Api["invite"];
   release: (id: string, version?: number) => Promise<{ version: number }>;
   rollback: (id: string, version: number) => Promise<{ version: number }>;
   remove: (id: string) => Promise<void>;
@@ -88,6 +91,27 @@ export function answerTokenRequest(id: string): boolean {
   return true;
 }
 
+/** The in-Discord setup cards waiting (request_activity_setup), by bot: each goes on once it can open there. */
+const activityWaits = new Map<string, () => void>();
+/**
+ * As the server does after the setup window's checks and saves (POST /api/apps/:app/refresh, PUT …/client-secret, the
+ * first open): once the bot's own app can open its dashboard in Discord, its waiting card is answered.
+ */
+export const answerActivitySetup = (bot: string) => activityWaits.get(bot)?.();
+
+/** What camel-builder is told of a bot's dashboard in Discord (the server's inDiscordBrief, in short). */
+function inDiscordBrief(entry: MockBot, origin: string) {
+  const app = entry.bot.app;
+  if (!app) return { opens: true, app: "camelBot", nothingToSetUp: true, how: "Members press the App Launcher by the message box, pick camelBot, then Launch." };
+  const activity = app.activity;
+  const steps = stepStatuses(activity, false);
+  return {
+    opens: setupReady(activity), app: app.name, done: `${steps.filter((step) => step === "checked").length} of 4`, activities: activity?.on ? "on" : "off",
+    clientSecret: !!activity?.clientSecret, redirect: activity?.redirect ?? "unknown", openedOnce: !!activity?.seen,
+    setupUrl: `${origin}/bots/${entry.bot.id}?tab=dashboard&setup=discord`,
+  };
+}
+
 /** The number of the version a release made, from its result's `version` ({version, …}). */
 const made = (result: Record<string, unknown>) => (result.version as { version: number }).version;
 /** A result as camel-builder's tools give it: JSON that starts with the bot. */
@@ -108,6 +132,10 @@ function seedChat(state: MockState): MockTurn[] {
       reply: turn.reply.replace(new RegExp(`^${entry.bot.name}\\b`), `@${entry.bot.name}`),
     })),
   );
+  // `?mockBuilderReply=<text>`: one more turn, camel-builder's own words (`{origin}` is this site's address), to try what its
+  // links look like.
+  const said = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("mockBuilderReply");
+  if (said) turns.push({ id: "mock-reply", user: "Where do I change that?", at: Date.now() - 1000, parts: [], reply: said.replaceAll("{origin}", window.location.origin) });
   return turns.sort((a, b) => a.at - b.at);
 }
 /** JSON text as the chat client parses it into `result.data`: an object, or undefined. */
@@ -257,6 +285,22 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
         set({ status: "input_required", inputs: [full] });
       });
 
+    // `?mockApproval=<tool>&mockArgs=<json>`: a card for that tool waiting on the person (answering accepts: the call "runs").
+    if (text === MOCK_APPROVAL) {
+      const params = new URLSearchParams(window.location.search);
+      const args = safe(params.get("mockArgs") ?? "") ?? {};
+      const target = byId(String(args.bot ?? "")) ?? byName(String(args.bot ?? "")) ?? bots()[0];
+      const tool = params.get("mockApproval");
+      const outcome = await approved(`bot__${tool}`, args, async () => {
+        const bot = { id: target.bot.id, name: target.bot.name };
+        if (tool === "invite_editor") {
+          const { invite, expiresAt } = await actions.invite(bot.id, String(args.username ?? ""));
+          return { bot, username: invite.username, card: invite.id, link: "shown on the card", expiresAt };
+        }
+        return { bot, done: true };
+      }, { done: () => "Done.", declined: "OK, nothing changed.", failed: "That didn't work" });
+      return outcome === null ? undefined : finish(record, outcome);
+    }
     // Which bot: the last one it mentions, else the one being viewed when it's the one open (or none is), else ask.
     const mention = findMentions(text, bots().map((entry) => entry.bot.name)).at(-1);
     let targets: MockBot[] = [];
@@ -311,6 +355,8 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
           ? await rollback(target, version)
           : /\bpublish\b/i.test(text)
             ? await publish(target, version)
+            : /\bset (it )?up\b[^.]*\b(in|inside) discord\b/i.test(text)
+              ? await activity(target)
             : /\btoken\b|\bown (discord )?app\b/i.test(text)
               ? await token(target)
               : /\bdraw\b/i.test(text)
@@ -561,6 +607,40 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       );
     }
 
+    /**
+     * "set up its dashboard inside Discord": request_activity_setup, as src/api/builder.ts answers it. On camelBot, or on
+     * an own app that already opens there, at once. Else its owner's card: a url input to the bot's Dashboard tab with
+     * the setup open, answered once the setup's checks find it ready (`answerActivitySetup`), or declined.
+     */
+    async function activity(target: MockBot) {
+      const { id: bot, name } = target.bot;
+      const origin = window.location.origin;
+      const part = { name: "bot__request_activity_setup", args: { bot } };
+      if (!target.bot.app) {
+        await step({ ...part, result: about(target, { done: true, onCamelsApp: true, nothingToSetUp: true, inDiscord: inDiscordBrief(target, origin) }) }, 300);
+        return `Nothing to set up: @${name} is on camelBot, so its dashboard already opens inside Discord. Members press the App Launcher and pick camelBot.`;
+      }
+      if (setupReady(target.bot.app.activity)) {
+        await step({ ...part, result: about(target, { done: true, already: true, inDiscord: inDiscordBrief(target, origin) }) }, 300);
+        return `@${name}'s dashboard already opens inside Discord, as ${target.bot.app.name}.`;
+      }
+      activityWaits.set(bot, () => {
+        if (waiting && setupReady(target.bot.app?.activity)) respond(waiting.input, { action: "accept" });
+      });
+      const settled = await ask(part, { kind: "url", message: `Put @${name}'s dashboard inside Discord`, detail: { url: `${origin}/bots/${bot}?tab=dashboard&setup=discord`, origin } });
+      activityWaits.delete(bot);
+      if (settled.closed !== undefined) {
+        record.parts.push({ ...part, result: settled.closed, error: true });
+        return null;
+      }
+      // Answered or not, the call reads where it stands again.
+      const ready = setupReady(target.bot.app?.activity);
+      record.parts.push({ ...part, result: about(target, { done: ready, ...(ready ? {} : { closed: true }), inDiscord: inDiscordBrief(target, origin) }) });
+      show();
+      if (!ready) return `OK, it can wait. The card above picks up where you stopped.`;
+      return target.bot.app?.activity?.seen ? `Done: @${name}'s dashboard opens inside Discord now.` : `Done: @${name}'s dashboard can open inside Discord now. Open it once there, in a small server, to finish.`;
+    }
+
     async function token(target: MockBot) {
       const request = `req${Math.random().toString(36).slice(2, 12)}`;
       state.tokenRequests!.push({ id: request, purpose: "connect", bot: { id: target.bot.id, name: target.bot.name }, app: null, state: "pending", expiresAt: Date.now() + 86_400_000 });
@@ -623,6 +703,11 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     settle({ answer });
   }
 
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mockApproval")) {
+    const at = Date.now();
+    snapshot = { ...snapshot, messages: [...snapshot.messages, userMessage("mock-approval", MOCK_APPROVAL, at, undefined, "sending")] };
+    queue = queue.then(() => turn("mock-approval", MOCK_APPROVAL, undefined, at));
+  }
   return {
     getSnapshot: () => snapshot,
     subscribe(listener) {

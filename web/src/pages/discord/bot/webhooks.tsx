@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { small } from "./problems";
-import { SettingsWindow, WindowRow } from "./settings-window";
+import { SettingsWindow, WindowRow, type WindowOpening } from "./settings-window";
 
 import { T, useI18n } from "@/i18n";
 
@@ -21,7 +21,7 @@ import { T, useI18n } from "@/i18n";
  */
 export function WebhooksRow({ bot }: { bot: Bot }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<WindowOpening | null>(null);
   const hooks = useQuery({ queryKey: ["webhooks", bot.id], queryFn: () => api.webhooks(bot.id) });
   const [body, setBody] = useState('{"test":true}');
   const [rotating, setRotating] = useState<string | null>(null);
@@ -46,8 +46,8 @@ export function WebhooksRow({ bot }: { bot: Bot }) {
   if (!hooks.data?.length) return null;
   return (
     <>
-      <WindowRow title={t("Webhooks")} summary={hooks.data.map((hook) => hook.name).join(", ")} onOpen={() => setOpen(true)} />
-      {open ? <SettingsWindow title={t("Webhooks")} onClose={() => setOpen(false)}>
+      <WindowRow place="webhooks" title={t("Webhooks")} summary={hooks.data.map((hook) => hook.name).join(", ")} onOpen={setOpen} />
+      {open ? <SettingsWindow linkedRow={open.linkedRow} title={t("Webhooks")} onClose={() => setOpen(null)}>
           <p className="text-sm text-muted-foreground">
              <T source={"Paste a URL into the service's webhook settings. Keep them private: anyone with one can send"} /> {bot.name}  <T source={"events."} /></p>
           {hooks.data.map((hook) => (

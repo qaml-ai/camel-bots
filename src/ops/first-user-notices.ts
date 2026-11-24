@@ -1,4 +1,3 @@
-import { Agents } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
@@ -6,8 +5,6 @@ import type { Mailer } from "../api/issue-reports.ts";
 import { camelBotsFrom } from "../api/mail.ts";
 import { COLORS, button, callout, heading, join, link, paragraph, userEmail, type Content } from "../api/user-email.ts";
 import { askUrl, commandText, type FirstUsers, type HelloBot, type HelloDraft } from "../api/first-users.ts";
-import { DATA_POLICY } from "../app/camelrun.ts";
-import { AI_RUN_RETENTION_S } from "../app/ai.ts";
 import { BUILDER_V2_RUNTIME, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BUILDER, ButtonStyle, ComponentType, MessageFlags, commandPath, escapeMarkdown, findCommand, openDm, type DiscordRest } from "../discord/index.ts";
 import { dmUnreachable, maskEmail, type Notice } from "./owner-notices.ts";
@@ -143,51 +140,41 @@ export function ideaOf(text: string | null | undefined): string | null {
  * tools, its words checked by `ideaOf`; null when it fails or doesn't fit.
  */
 export function camelRunIdeas(options: { url: string; apiKey: string; fetch?: typeof fetch; model?: string; v2?: BuilderV2Tenant | { url?: string; apiKey: string } }): (bot: IdeaBot) => Promise<string | null> {
-  const agents = new Agents({ url: options.url, apiKey: options.apiKey, ...(options.fetch ? { fetch: options.fetch } : {}) });
-  const { usd, seconds, outputTokens } = FIRST_USER_LIMITS.idea;
+  const { seconds } = FIRST_USER_LIMITS.idea;
+  const raw = options.v2
+    ? ("url" in options.v2 && options.v2.url ? options.v2.url.replace(/\/+$/, "") : BUILDER_V2_RUNTIME)
+    : options.url.replace(/\/+$/, "");
+  const base = raw.endsWith("/v2") ? raw : `${raw}/v2`;
+  const apiKey = options.v2?.apiKey ?? options.apiKey;
   return async bot => {
     try {
-      if (options.v2) {
-        const raw = "url" in options.v2 && options.v2.url ? options.v2.url.replace(/\/+$/, "") : BUILDER_V2_RUNTIME;
-        const base = raw.endsWith("/v2") ? raw : `${raw}/v2`;
-        const response = await (options.fetch ?? fetch)(`${base}/runs`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${options.v2.apiKey}`, "content-type": "application/json" },
-          body: JSON.stringify({
-            input: ideaInput(bot),
-            instructions: IDEA_INSTRUCTIONS,
-            model: options.model || "azure/gpt-6.1-terra",
-          }),
-          signal: AbortSignal.timeout((seconds + 20) * 1000),
-          redirect: "error",
-        });
-        const run = await response.json().catch(() => null) as {
-          text?: string;
-          usage?: { costUsd?: number } | null;
-          error?: { code?: string; message?: string } | string | null;
-        } | null;
-        if (!response.ok || !run) {
-          const errObj = run?.error && typeof run.error === "object" ? run.error : null;
-          const msg = typeof errObj?.message === "string" ? errObj.message
-            : typeof run?.error === "string" ? run.error
-            : `HTTP ${response.status}`;
-          throw new Error(msg);
-        }
-        const costUsd = Number(run.usage?.costUsd ?? 0);
-        const errCode = run.error && typeof run.error === "object" ? run.error.code : typeof run.error === "string" ? run.error : undefined;
-        const idea = run.error ? null : ideaOf(run.text);
-        console.log(JSON.stringify({ type: "first_user_idea", bot: bot.name, ok: !!idea, costUsd, ...(errCode ? { error: errCode } : {}) }));
-        return idea;
-      }
-      const run = await agents.run({
-        input: ideaInput(bot), instructions: IDEA_INSTRUCTIONS, ...(options.model ? { model: options.model } : {}),
-        codeMode: false, fileTools: false, maxOutputTokens: outputTokens, spendLimit: { usd }, runLimits: { maxSeconds: seconds },
-        retentionSeconds: AI_RUN_RETENTION_S, name: "camelBots first-user idea", ...DATA_POLICY, throwOnError: false,
+      const response = await (options.fetch ?? fetch)(`${base}/runs`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          input: ideaInput(bot),
+          instructions: IDEA_INSTRUCTIONS,
+          model: options.model || "azure/gpt-6.1-terra",
+        }),
         signal: AbortSignal.timeout((seconds + 20) * 1000),
+        redirect: "error",
       });
-      const costUsd = Number(run.usage?.costUsd ?? 0) + Number(run.usage?.subagentCostUsd ?? 0);
+      const run = await response.json().catch(() => null) as {
+        text?: string;
+        usage?: { costUsd?: number } | null;
+        error?: { code?: string; message?: string } | string | null;
+      } | null;
+      if (!response.ok || !run) {
+        const errObj = run?.error && typeof run.error === "object" ? run.error : null;
+        const msg = typeof errObj?.message === "string" ? errObj.message
+          : typeof run?.error === "string" ? run.error
+          : `HTTP ${response.status}`;
+        throw new Error(msg);
+      }
+      const costUsd = Number(run.usage?.costUsd ?? 0);
+      const errCode = run.error && typeof run.error === "object" ? run.error.code : typeof run.error === "string" ? run.error : undefined;
       const idea = run.error ? null : ideaOf(run.text);
-      console.log(JSON.stringify({ type: "first_user_idea", bot: bot.name, ok: !!idea, costUsd, ...(run.error ? { error: run.error.code } : {}) }));
+      console.log(JSON.stringify({ type: "first_user_idea", bot: bot.name, ok: !!idea, costUsd, ...(errCode ? { error: errCode } : {}) }));
       return idea;
     } catch (error) {
       console.error(JSON.stringify({ type: "first_user_idea_failed", bot: bot.name, error: (error as Error).message }));

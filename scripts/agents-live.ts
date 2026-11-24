@@ -41,7 +41,7 @@ const rest = await new FakeRest().start();
 rest.handler = request => (request.method === "GET" && /\/commands$/.test(request.path) ? { body: [] } : undefined);
 const pool = new LocalWorkerdExec();
 const node = await createNode({
-  node: "live", database: db, dir: mkdtempSync(join(tmpdir(), "agents-live-")), objects: new MemoryObjectStore(), port: Number(env.PORT ?? 8787),
+  node: "live", database: db, objects: new MemoryObjectStore(), port: Number(env.PORT ?? 8787),
   internalSecret: "live", pool,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
   camelRun: { url: camelRunUrl, apiKey, dailyUsd: FREE_TIER.botDailyUsd },

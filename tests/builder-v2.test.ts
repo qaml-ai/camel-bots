@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
-import { BuilderV2, builderV2FromEnv, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, sniffImageMime } from "../src/app/builder-v2.ts";
+import { BuilderV2, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, sniffImageMime } from "../src/app/builder-v2.ts";
 import { ACCOUNT_BANNED } from "../src/app/bans.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { nodeListener } from "../src/discord/http.ts";
@@ -19,6 +20,36 @@ const other = {
 };
 const publicUrl = "https://bots.example";
 const toolsUrl = publicUrl + "/builder/mcp/v2";
+
+test("an Activity setup input on a migrated builder is answered on its native v2 agent", async () => {
+  const { pool } = await testDatabase();
+  const db = pool(), bot = "0000000000000001", app = "700000000000000001";
+  await db.query("insert into users (id, name) values ($1, 'App owner'), ($2, 'Another person')", [config.owner, other.owner]);
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status, client_secret, entry_point_command, activity_seen_at)
+    values ($1, $2, $1, 'Tally', 'test', 'test', 'ready', 'set', 'launch', now())`, [app, config.owner]);
+  await db.query("insert into discord_bots (bot, name, app) values ($1, 'tally', $2)", [bot, app]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, 'legacy-agent', '', 'v2', $2)", [config.owner, config.agentId]);
+  const inputs = `/v2/agents/${config.agentId}/inputs`, page = `${publicUrl}/bots/${bot}?tab=dashboard&setup=discord`;
+  const run = { id: "run_setup", idempotencyKey: "setup", startedAt: Date.now(), inputs: [
+    { id: "in_setup", kind: "question", prompt: { elicitation: { mode: "url", url: page } }, status: "pending", expiresAt: Date.now() + 60_000 },
+  ] };
+  const paths: string[] = [];
+  const builder = new Builder({ db, bots: {} as never, auth: {} as never, credits: {} as never, publicUrl, v2Tenant: config,
+    camelRun: { url: "https://v1.example", apiKey: "test", fetch: async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path === inputs) return Response.json({ runs: [run] });
+      assert.equal(path, inputs + "/in_setup");
+      assert.deepEqual(JSON.parse(String(init?.body)), { approved: true, actor: config.owner, wait: false });
+      return Response.json(run);
+    } } });
+  assert.equal(await builder.activityReady(app), true);
+  assert.deepEqual(paths, [inputs, inputs + "/in_setup"]);
+  await db.query("update app_bots set owner = $2 where bot = $1", [bot, other.owner]);
+  assert.equal(await builder.activityReady(app), false);
+  assert.equal(paths.length, 2);
+});
 
 test("a manager answer follows the builder's placement and its native run cannot authorize a Discord app rename", async () => {
   const { pool } = await testDatabase();
@@ -90,13 +121,10 @@ test("a manager answer follows the builder's placement and its native run cannot
     values ('test-app', $1, 'test-app', 'mybot', 'test', 'test', 'ready')`, [config.owner]);
   await db.query("insert into discord_bots (bot, name, app) values ($1, 'mybot', 'test-app')", [bot]);
   await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
-  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'hold', $3)", [config.owner, legacy, config.agentId]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v1', $3)", [config.owner, legacy, config.agentId]);
   const brief = async (id: string) => db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, output)
     values ($1, $2, 'manager-test', $3, $4, $1, $1 || '_answer', 'task', 'prompt', 'ended', '{"status":"completed"}')`, [id, bot, config.owner, legacy]);
   await brief("mb_old");
-  assert.equal(await builder.managers.step("mb_old"), false);
-  assert.deepEqual(paths, []);
-  await db.query("update builder_agents set runtime = 'v1'");
   assert.equal(await builder.managers.step("mb_old"), true);
   await db.query("update manager_briefs set state = 'ended' where id = 'mb_old'"); // app ack lost before the route switched
   await db.query("update builder_agents set runtime = 'v2'");
@@ -148,14 +176,7 @@ test("a manager answer follows the builder's placement and its native run cannot
   assert.deepEqual(paths, [`POST ${nativePath}`, `POST ${nativePath}`]);
 });
 
-test("the deployment secret accepts the original entry and rejects conflicting cohort entries", () => {
-  assert.deepEqual(builderV2FromEnv(JSON.stringify(config)), [config]);
-  assert.deepEqual(builderV2FromEnv(JSON.stringify({ ...config, additional: [other] })), [config, other]);
-  for (const field of ["owner", "tenantId", "agentId"] as const) {
-    assert.throws(() => builderV2FromEnv(JSON.stringify({ ...config, additional: [{ ...other, [field]: config[field] }] })), /Invalid BUILDER_V2_CANARY/);
-  }
-  assert.throws(() => builderV2FromEnv(JSON.stringify({ ...config, additional: other })), /Invalid BUILDER_V2_CANARY/);
-  assert.throws(() => builderV2FromEnv("invalid"), /Invalid BUILDER_V2_CANARY/);
+test("the deployment secret parses BUILDER_V2_TENANT and rejects invalid entries", () => {
   assert.deepEqual(builderV2TenantFromEnv(JSON.stringify(config)), { tenantId: config.tenantId, apiKey: config.apiKey });
   assert.throws(() => builderV2TenantFromEnv('{"tenantId":"test","apiKey":" "}'), /Invalid BUILDER_V2_TENANT/);
 });
@@ -174,11 +195,11 @@ test("v2 builder admission is independent of the platform balance while account 
   };
   const builder = new Builder({ db, bots: {} as never, auth: {} as never, credits: {} as never, publicUrl,
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: transport },
-    v2Tenant: config, v2Canary: [other], limits: { messages: 1 },
+    v2Tenant: config, limits: { messages: 1 },
   });
-  await db.query("insert into users (id, name) values ($1, 'Shared owner'), ($2, 'Isolated owner')", [owner, other.owner]);
+  await db.query("insert into users (id, name) values ($1, 'Shared owner'), ($2, 'Other owner')", [owner, other.owner]);
   await db.query(`insert into builder_agents (owner, agent, setup, runtime, v2_agent) values
-    ($1, $2, '', 'v2', $3), ($4, $5, '', 'v2', null)`, [owner, alias, config.agentId, other.owner, other.agentId]);
+    ($1, $2, '', 'v2', $3), ($4, $5, '', 'v2', $5)`, [owner, alias, config.agentId, other.owner, other.agentId]);
   assert.equal(await builder.admit(owner, alias, "web", false), null);
   assert.equal(await builder.admit(owner, alias, "mcp", false), null);
   assert.equal(await builder.admit(owner, alias, "dm"), null);
@@ -190,14 +211,14 @@ test("v2 builder admission is independent of the platform balance while account 
   assert.deepEqual(billed, []);
 });
 
-test("the app routes two isolated builders and verifies their signed tools", async () => {
+test("the app routes v2 builders and verifies their signed tools", async () => {
   const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
   let route = "v1";
   let sessionOwner = config.owner;
   const builder = new Builder({
     db: { query: async (sql: string, params: string[]) => {
-      if (sql.includes("select runtime")) return { rows: [{ runtime: params[0] === config.owner ? route : "v2" }] };
-      if (sql.includes("select a.agent")) return { rows: [{ agent: "v1-ag", banned_at: null, runtime: params[0] === config.owner ? route : "v2" }] };
+      if (sql.includes("select runtime")) return { rows: [{ runtime: params[0] === config.owner ? route : "v2", agent: params[0] === config.owner ? config.agentId : other.agentId, v2_agent: params[0] === config.owner ? config.agentId : other.agentId }] };
+      if (sql.includes("select a.agent")) return { rows: [{ agent: params[0] === config.owner ? config.agentId : other.agentId, v2_agent: params[0] === config.owner ? config.agentId : other.agentId, banned_at: null, runtime: params[0] === config.owner ? route : "v2" }] };
       if (sql.includes("select banned_at")) return { rows: [{ banned_at: null }] };
       throw new Error("Unexpected query");
     } } as never,
@@ -206,7 +227,7 @@ test("the app routes two isolated builders and verifies their signed tools", asy
     credits: {} as never,
     publicUrl,
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: runtime.fetch },
-    v2Canary: [config, other],
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
   });
   const list = async (subject: string, agent = config.agentId, audience = toolsUrl, tenant = config.tenantId) => {
     const original = await runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
@@ -215,10 +236,7 @@ test("the app routes two isolated builders and verifies their signed tools", asy
     return builder.toolServerV2(new Request(toolsUrl, { method: "POST", headers: original.headers, body: await original.text() }));
   };
   await assert.rejects(() => list(config.owner), { status: 403 });
-  route = "hold";
-  await assert.rejects(() => builder.ensureAgent(config.owner), /Your builder is moving/);
   route = "v2";
-  assert.equal(await builder.ensureAgent(config.owner), config.agentId);
   const token = (owner: string) => builder.handleChat(new Request(publicUrl + "/api/builder/chat", {
     method: "POST",
     headers: { origin: publicUrl, "content-type": "application/json" },
@@ -242,13 +260,10 @@ test("the app routes two isolated builders and verifies their signed tools", asy
   for (const [subject, agent] of [[other.owner, config.agentId], [config.owner, other.agentId]]) {
     await assert.rejects(() => list(subject!, agent), { status: 403 });
   }
-  assert.equal(await builder.ensureAgent(other.owner), other.agentId);
-  assert.equal((await list(other.owner, other.agentId, toolsUrl, other.tenantId)).status, 200);
-  await assert.rejects(() => list(other.owner, other.agentId), { status: 403 });
+  assert.equal((await list(other.owner, other.agentId, toolsUrl, config.tenantId)).status, 200);
   assert.equal((await token(other.owner)).status, 401);
   sessionOwner = other.owner;
   assert.equal((await (await token(other.owner)).json()).agentId, other.agentId);
-  await assert.rejects(() => builder.ensureAgent("300000000000000003"), { status: 503, code: "builder_unavailable" });
 });
 
 test("a prepared builder switches new turns to v2 under the same agent ID on every app node", async () => {
@@ -286,37 +301,17 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   const first = app(), second = app();
   const client = new CamelRun({ url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2, builderV2: agent => second.v2ForAgent(agent) });
   await client.prompt(legacyAgent, { text: "First", requestId: "first" });
-  route.runtime = "hold";
-  await assert.rejects(() => first.ensureAgent(config.owner), { code: "builder_moving" });
-  await assert.rejects(() => second.assertCurrentRuntime(config.owner, legacyAgent), { code: "builder_moving", retryAfter: 2 });
-  const controller = new AbortController();
-  const cancelled = first.waitForAdmission(config.owner, controller.signal);
-  controller.abort();
-  await assert.rejects(cancelled, { name: "AbortError" });
-  first.admit = async () => null;
-  first.lead = async () => ({ text: null, team: [] });
-  const held = first.handleChat(new Request(publicUrl + "/api/builder/chat", {
-    method: "POST", headers: { origin: publicUrl, "content-type": "application/json" },
-    body: JSON.stringify({ action: "send", clientId: "waiting-web-id", text: "Wait for v2" }),
-  }), config.owner);
-  await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`]);
   route.runtime = "v2";
-  const sent = await held;
-  assert.equal(sent.status, 200, await sent.clone().text());
-  assert.equal((await sent.json()).requestId, "waiting-web-id");
   assert.equal(await first.ensureAgent(config.owner), legacyAgent);
   assert.equal((await second.session(config.owner)).agentId, legacyAgent);
   assert.equal((await client.prompt(legacyAgent, { text: "Second", requestId: "second" })).id, "second");
-  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`, `/v2/agents/${config.agentId}/runs`]);
+  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`]);
   const list = (agent: string) => runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
     subject: config.owner, agent, tenant: config.tenantId, context: { builder: "user" },
   }).then(request => second.toolServerV2(request));
   const result = await (await list(config.agentId)).json();
   assert.ok(result.result.tools.some(({ name }: { name: string }) => name === "create_bot"));
   await assert.rejects(() => list(legacyAgent), { status: 403 });
-  route.runtime = "hold";
-  await assert.rejects(() => list(config.agentId), { status: 403 });
 });
 
 test("two app nodes use one ready v2 placement for a new builder, including after a workspace setup failure", async () => {
@@ -333,17 +328,21 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
     switch (url.pathname) {
       case `/v2/definitions/${encodeURIComponent("camel-builder-bots-example")}`: {
         assert.equal(init?.method, "PUT");
-        return Response.json({ slug: "camel-builder-bots-example" });
-      }
-      case "/v2/agents/" + userAgentKey(publicUrl, config.owner): {
-        assert.equal(init?.method, "PUT");
-        setups++;
         const body = JSON.parse(String(init?.body));
         assert.equal(body.model, "azure/gpt-6.1-terra");
         assert.equal(body.spendLimitUsd, 0);
         assert.equal(body.thinkingLevel, undefined);
         assert.equal(body.thinking, undefined);
         assert.equal(body.reasoning, undefined);
+        return Response.json({ slug: "camel-builder-bots-example" });
+      }
+      case "/v2/agents/" + userAgentKey(publicUrl, config.owner): {
+        assert.equal(init?.method, "PUT");
+        setups++;
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.definition, "camel-builder-bots-example");
+        assert.equal(body.model, undefined);
+        assert.equal(body.instructions, undefined);
         assert.deepEqual(body.toolIdentity, { subject: config.owner, context: { builder: "user" } });
         assert.equal(body.prompt, undefined);
         return Response.json({ id: config.agentId });
@@ -364,7 +363,7 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
     db: pool(), bots: {} as never, auth: {} as never, credits: {} as never,
     publicUrl, model: "openrouter/meta/muse-ember", thinking: "high", v2Model: "azure/gpt-6.1-terra",
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
-    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey }, v2New: true,
+    v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
   });
   const first = app(), second = app();
   await assert.rejects(() => first.ensureAgent(config.owner), { status: 503 });
@@ -770,9 +769,25 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   let currentApp = app();
   const server = createServer(nodeListener(request => currentApp.handleChat(request, config.owner)));
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
+  // After each abort, fetch reconnects to drop the aborted request, and the new connection waits with a 4 s timer.
+  // Every connection must close before the test ends: undici clears that timer with the global clearTimeout, the next
+  // tests mock it, and a timer left running fires on a collected parser ("Cannot destructure property 'socket' of
+  // 'parser.deref(...)'").
+  const clientSockets: Promise<unknown>[] = [];
+  const onClientSocket = (message: unknown) => {
+    const { socket } = message as { socket: Socket };
+    clientSockets.push(new Promise(resolve => socket.once("close", resolve)));
+  };
+  subscribe("net.client.socket", onClientSocket);
+  t.after(async () => {
     server.closeAllConnections();
-    return new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    // A connection closing can open the next one (that reconnect), so wait until no new one appears.
+    for (let count = -1; count !== clientSockets.length;) {
+      count = clientSockets.length;
+      await Promise.all(clientSockets);
+    }
+    unsubscribe("net.client.socket", onClientSocket);
   });
   const chatUrl = "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/api/builder/chat";
   const attach = async (cursor?: string) => {
@@ -868,7 +883,7 @@ test("the app event proxy forwards a real idle heartbeat and resumes across two 
   assert.equal(stateCalls, 1);
 });
 
-test("a browser poll wake near the deadline preserves canonical batching", async t => {
+test("a browser poll wake near the deadline returns fresh events directly without a redundant eventPage round-trip", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const runId = "run_wake";
   const requestId = "same-request-on-wake";
@@ -876,9 +891,9 @@ test("a browser poll wake near the deadline preserves canonical batching", async
   let opened!: () => void;
   const subscribed = new Promise<void>(resolve => { opened = resolve; });
   let requested!: (signal: AbortSignal) => void;
-  const rereading = new Promise<AbortSignal>(resolve => { requested = resolve; });
-  let sendPage!: (response: Response) => void;
-  const finalPage = new Promise<Response>(resolve => { sendPage = resolve; });
+  const readingRun = new Promise<AbortSignal>(resolve => { requested = resolve; });
+  let sendRun!: (response: Response) => void;
+  const runLookup = new Promise<Response>(resolve => { sendRun = resolve; });
   const calls: string[] = [];
   const page = [
     nativeEvent(10, runId, "tool_call_start", { name: "bot__list_bots", callId: "tool" }),
@@ -888,16 +903,18 @@ test("a browser poll wake near the deadline preserves canonical batching", async
   const v2 = new BuilderV2(config, async (input, init) => {
     const url = new URL(String(input));
     calls.push(url.pathname.endsWith("/events") ? url.search : "run");
-    if (url.pathname.endsWith("/runs/" + runId)) return Response.json({ id: runId, idempotencyKey: requestId });
+    if (url.pathname.endsWith("/runs/" + runId)) {
+      requested(init!.signal!);
+      return runLookup;
+    }
     assert.equal(url.searchParams.get("after"), "9");
     if (url.searchParams.has("follow")) {
       assert.equal(new Headers(init?.headers).get("accept"), "text/event-stream");
       opened();
       return source.response;
     }
-    if (calls.length === 1) return Response.json({ events: [], nextAfter: 9 });
-    requested(init!.signal!);
-    return finalPage;
+    assert.equal(calls.length, 1, "should not make a redundant eventPage round-trip after wakeup");
+    return Response.json({ events: [], nextAfter: 9 });
   });
   const response = v2.chatFetch(eventsUrl + "?poll=1&wait=2", { headers: { "last-event-id": "9" } });
   await subscribed;
@@ -905,17 +922,17 @@ test("a browser poll wake near the deadline preserves canonical batching", async
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ["?after=9", "?after=9&follow=1"]);
   t.mock.timers.tick(1999);
-  source.write(packet(page[0]!));
-  const canonicalSignal = await rereading;
+  source.write(page.map(packet).join(""));
+  const runSignal = await readingRun;
   t.mock.timers.tick(2);
-  assert.equal(canonicalSignal.aborted, false);
+  assert.equal(runSignal.aborted, false);
   assert.equal(source.cancelled(), true);
-  sendPage(Response.json({ events: page, nextAfter: 12 }));
+  sendRun(Response.json({ id: runId, idempotencyKey: requestId }));
   const result = await response.then(value => value.json());
   assert.equal(result.cursor, "12");
   assert.deepEqual(result.events.map(({ data }: { data: { type: string; event?: { type: string } } }) => data.event?.type ?? data.type),
     ["tool_execution_start", "snapshot", "tool_execution_end", "message_update"]);
-  assert.deepEqual(calls, ["?after=9", "?after=9&follow=1", "?after=9", "run"]);
+  assert.deepEqual(calls, ["?after=9", "?after=9&follow=1", "run"]);
   assert.equal(source.cancelled(), true);
 });
 

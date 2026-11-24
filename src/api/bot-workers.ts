@@ -251,19 +251,6 @@ export class BotWorkers {
     return !!row && await this.busy(row.agent, row.starting ? row.started_at : undefined);
   }
 
-  async stop(owner: string, agent: string): Promise<boolean> {
-    const { rows: [row] } = await this.config.db.query("select bot from bot_workers where agent = $1 and owner = $2", [agent, owner]);
-    if (!row) return false;
-    if (this.v2ApiKey) {
-      await this.v2Call("POST", `/agents/${encodeURIComponent(agent)}/abort`, {}).catch((error: { status?: number }) => {
-        if (error.status !== 404) throw error;
-      });
-    } else if (this.config.call) {
-      await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/abort`, {}, 5_000, "stop the worker");
-    }
-    return true;
-  }
-
   async remove(bot: string) {
     const { rows: heal } = await this.config.db.query(`select distinct agent from heal_attempts where bot = $1 and mode = 'shadow' and agent is not null
       and agent not in (select agent from heal_attempts where mode = 'on' and agent is not null)`, [bot]);

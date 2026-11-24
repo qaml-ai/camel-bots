@@ -35,6 +35,7 @@ import { TEAM_SQL } from "../ops/queries.ts";
 import type { EndUser } from "@camelai/run";
 import type { EndUserCredits } from "./credits.ts";
 import { CamelRunError, lotsOf } from "./camelrun.ts";
+import { LocalCreditError } from "./local-end-user-credits.ts";
 import { CREDIT_MICRO_USD, CREDIT_PRODUCTS, PRODUCT_CREDITS, creditsOf, microOfCredits, signedCreditsOf, type CreditProduct, type CreditSkus, type PaidCredits, type Wallet } from "./credit-skus.ts";
 
 /** Discord's entitlement, the fields read here. Type 4 is an Application Test Mode purchase. */
@@ -699,7 +700,7 @@ export class Purchases implements PaidCredits {
     try {
       posted = await this.options.credits.spend(owner, { amount: microOfCredits(credits), key, reference, ...(description ? { description } : {}), metadata: { spend: true } });
     } catch (error) {
-      if (!(error instanceof CamelRunError) || error.status !== 409 || error.code !== "IDEMPOTENCY_CONFLICT") throw error;
+      if ((!(error instanceof CamelRunError) && !(error instanceof LocalCreditError)) || error.status !== 409 || error.code !== "IDEMPOTENCY_CONFLICT") throw error;
       // Posted as a refund before spends (recorded then in credit_spends, with these credits): taken already. Any other
       // conflict is the key used for another entry (other words), refused.
       const { rows: [before] } = await this.options.db.query("select credits from credit_spends where key = $1 and owner = $2 and posted_as = 'refund'", [key, owner]);

@@ -1,8 +1,10 @@
 import { translate as translateText } from "@/i18n";
-import type { Bot, BotProfile } from "@/api/types";
+import type { Bot, BotProfile, BotSecret } from "@/api/types";
 import { ALL_CHANNELS, allChannelsWarning, otherServers, otherServersText, ownBindings, placeText } from "./binding";
 import type { InputOutcome } from "./inputs";
+import { templatePageList } from "@shared/card-answers";
 import { pictureWords, toolName } from "./steps";
+import { editorHostsWarning } from "./secrets";
 import { MAX_APPS } from "./app-setup";
 
 export { pictureWords };
@@ -22,6 +24,8 @@ export interface ApprovalWords {
   detail: string;
   /** Only a tool with no words of its own (the plain "Allow …?"): the card shows what it would run with, as it is. */
   generic?: true;
+  /** The editor invite's recipient and any warning that links to this bot's Secrets settings. */
+  invite?: { who: string; hostsWarning?: string };
   /** The button that lets it run, and its colour. */
   confirm: string;
   tone: "green" | "blurple" | "danger";
@@ -37,15 +41,16 @@ export interface ApprovalWords {
   failed: string;
   /** Once it ran, anything else worth knowing ("Changes since the last save aren't in it."). */
   note?: string;
+  /** false: its red button has no bin, as the page's own button for the same thing (turning a link off deletes nothing). */
+  icon?: false;
   /** Pictures it would set, by the agent's path (set_bot_profile's picture and banner): the card shows them. */
   images?: Array<{ label: "Picture" | "Banner"; path: string }>;
 }
 
-/**
- * What the card knows besides the call (set_bot_profile; lib/look-shown.ts), as the Discord DM card does
- * (src/app/builder-dm.ts, lookContext). Each left out when it isn't known: the card then says everything.
- */
+/** What the card has read about the bot before the person approves the call. */
 export interface ApprovalContext {
+  secrets?: readonly Pick<BotSecret, "name" | "hosts">[];
+  locale?: string;
   /**
    * The servers that will still show another Camel bot's look: for a bot with a look already, those that show another
    * now (`otherLooks`); for its first look, those where another bot with a look counts as added first, an unknown
@@ -337,6 +342,88 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         declined: translateText("Kept {value1}", { value1: String(name) }),
         failed: translateText("Didn't delete"),
       };
+    case "update_templates": {
+      const list = templatePageList(args.pages, context.locale ?? "en");
+      return {
+        title: translateText("Update {name}'s ready-made parts?", { name }),
+        detail: [
+          translateText("It gets the fixes its templates got since, and goes live in its servers. Your own changes stay. If its checks fail, {name} stays as it is.", { name }),
+          ...(list ? [translateText("It also adds these dashboard pages: {list}.", { list })] : []),
+        ].join(" "),
+        confirm: translateText("Update it"), tone: "blurple", cancel: translateText("Not now"),
+        busy: translateText("Updating…"), done: translateText("You updated {name}", { name }),
+        declined: translateText("Not updated"), failed: translateText("Didn't update"),
+      };
+    }
+    case "undo_template_update":
+      return {
+        title: translateText("Undo {name}'s last template update?", { name }),
+        detail: translateText("{name} goes back to the code it had before, live in its servers as a new version.", { name }),
+        confirm: translateText("Undo it"), tone: "blurple", cancel: translateText("Keep it"),
+        busy: translateText("Undoing…"), done: translateText("You undid the update"),
+        declined: translateText("Kept the update"), failed: translateText("Didn't undo it"),
+      };
+    case "invite_editor": {
+      // A link for one Discord username, which works once, only for them (src/api/sharing.ts). The words are the Add an
+      // editor dialog's (pages/discord/bot/sharing.tsx): what an editor can do, and who to add. Only a real username
+      // shows; anything else the call holds is "them" (the server refuses it anyway).
+      const given = String(result?.username ?? args.username ?? "").trim().replace(/^@/, "").toLowerCase();
+      const who = /^(?!.*\.\.)[a-z0-9_.]{2,32}$/.test(given) ? `@${given}` : translateText("them");
+      return {
+        title: translateText("Let {who} edit {name}?", { who, name }),
+        detail: [
+          translateText("They can change anything in {name}, including its code, and publish it.", { name }),
+          ...(context.secrets?.length ? [translateText("They can't see {name}'s secrets, like API keys, but code they add can use them.", { name })] : []),
+          translateText("Only add someone you know."),
+          translateText("The link works once, only for {who}, for 7 days.", { who }),
+        ].join(" "),
+        invite: { who, hostsWarning: editorHostsWarning(context.secrets ?? [], context.locale ?? "en") },
+        confirm: translateText("Create link"),
+        tone: "blurple",
+        cancel: translateText("Not now"),
+        busy: translateText("Creating link…"),
+        done: translateText("You made a link for {who}", { who }),
+        declined: translateText("No link made"),
+        failed: translateText("Didn't make the link"),
+      };
+    }
+    case "remove_bot_secret": {
+      // A secret's name as the code reads it (ctx.secrets.NAME); anything else the call holds isn't shown.
+      const secret = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(args.name ?? "")) ? String(args.name) : translateText("this secret");
+      return {
+        title: translateText("Remove {secret} from {name}?", { secret, name }),
+        detail: translateText("What {name} uses it for stops working now. This can't be undone. To use it again, add it again.", { name }),
+        confirm: translateText("Remove it"),
+        tone: "danger",
+        cancel: translateText("Keep it"),
+        busy: "Removing…",
+        done: translateText("You removed {secret}", { secret }),
+        declined: translateText("Kept {secret}", { secret }),
+        failed: translateText("Didn't remove it"),
+      };
+    }
+    case "turn_off_public_link": {
+      // Share's "Anyone can add {name}" switch, off (src/api/public-links.ts). Turning it on stays on the Share tab,
+      // whose window says what strangers' servers get first.
+      // The words follow Share's own turn-off window's (pages/discord/bot/public-link.tsx), without its count: the card
+      // knows only the servers that still have a channel of the bot's, and the removal acts on every server the link
+      // added it to, so a count here could be wrong.
+      const leave = args.leaveServers === true;
+      return {
+        title: translateText("Turn off {name}'s link?", { name }),
+        detail: leave
+          ? translateText("The link stops working now, and {name} is removed from every server that added it with the link.", { name })
+          : translateText("The link stops working now. {name} stays in servers that already added it.", { name }),
+        confirm: leave ? translateText("Turn off and remove") : translateText("Turn off"),
+        tone: "danger",
+        icon: false,
+        cancel: translateText("Keep it on"),
+        busy: translateText("Turning it off…"),
+        done: translateText("You turned off {name}'s link", { name }),
+        declined: translateText("Left the link on"),
+        failed: translateText("Didn't turn it off"),
+      };
+    }
     default: {
       // Another tool that asks first: what it is, in words, and whom it's for.
       const what = toolName(tool).replace(/[_-]+/g, " ").trim();

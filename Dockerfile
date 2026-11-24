@@ -1,5 +1,5 @@
-# A camel-bots node (src/app/main.ts): Discord's interactions endpoint and gateway, the bots' SQLite databases, and the
-# web app (bot code runs on the private workerd fleet via WORKERD_URL). Build from the repository root: docker build -t camel-bots .
+# A camel-bots node (src/app/main.ts): Discord's interactions endpoint and gateway, and the web app (bot code and
+# per-bot SQLite storage run on the private workerd fleet via WORKERD_URL). Build from the repository root: docker build -t camel-bots .
 # Production is ARM64 (infra/terraform/ecs.tf); the deploy workflow builds linux/arm64.
 
 # Docker's official images. CI and Deploy pass BASE_REGISTRY=<our ECR>/ecr-public/docker/library, the pull-through
@@ -8,14 +8,11 @@
 ARG BASE_REGISTRY=mirror.gcr.io/library
 
 # agent-launcher (sandbox/launcher.c, vendored from qaml-ai/run): the entrypoint, which starts the node and the confined
-# picture-parsing workers (PictureWorker) it asks for. Static, so the final image needs no libseccomp. The SQLite guard
-# extension (native/sqlite-guard) is built here too, against Debian's SQLite headers.
+# picture-parsing workers (PictureWorker) it asks for. Static, so the final image needs no libseccomp.
 FROM ${BASE_REGISTRY}/node:22-bookworm-slim AS native
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libseccomp-dev libsqlite3-dev && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libseccomp-dev && rm -rf /var/lib/apt/lists/*
 COPY sandbox/launcher.c /src/launcher.c
 RUN gcc -O2 -Wall -Wextra -Werror -static -o /agent-launcher /src/launcher.c -lseccomp
-COPY native/sqlite-guard /src/sqlite-guard
-RUN sh /src/sqlite-guard/build.sh && test -f /src/sqlite-guard/build/guard.so
 
 # The web app (web/), built to dist/web; the node serves it at /. Plain files, so built on the build machine.
 FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/node:22-bookworm-slim AS web
@@ -53,7 +50,6 @@ COPY scripts ./scripts
 # The builder's instructions (src/api/builder.ts).
 COPY docs ./docs
 COPY --from=web /app/dist/web ./dist/web
-COPY --from=native /src/sqlite-guard/build/guard.so ./native/sqlite-guard/build/guard.so
 
 # CA bundle for verifying Postgres over TLS: DATABASE_URL names it with sslrootcert and sslmode=verify-full. The RDS
 # CAs sign the instance's own endpoint; the Amazon Trust Services roots sign RDS Proxy's (ACM) certificate, which the

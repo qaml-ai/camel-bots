@@ -161,6 +161,7 @@ export const realApi: Api = {
   createBot: async (input) => { await waitForLanguageSave(); return json(botSchema, "POST", "/api/bots", input); },
   sharing: id => json(botSharingSchema, "GET", `/api/bots/${enc(id)}/sharing`),
   setShared: (id, shared) => json(botSharingSchema, shared ? "PUT" : "DELETE", `/api/bots/${enc(id)}/sharing`),
+  editorInviteCard: (id, card) => json(z.object({ username: z.string(), url: z.string() }), "GET", `/api/bots/${enc(id)}/editor-invite-card?card=${enc(card)}`),
   invite: (id, username) => json(botInviteSchema, "POST", `/api/bots/${enc(id)}/invites`, { username }),
   cancelInvite: (id, inviteId) => json(botSharingSchema, "DELETE", `/api/bots/${enc(id)}/invites/${enc(inviteId)}`),
   async removeCollaborator(id, user) {
@@ -335,9 +336,6 @@ export const realApi: Api = {
   managerBrief: (briefId) => json(managerBriefStateSchema, "GET", `/api/builder/briefs/${enc(briefId)}`),
   async stopManagerBrief(briefId) {
     await request("POST", `/api/builder/briefs/${enc(briefId)}/stop`);
-  },
-  async stopWorker(agentId) {
-    await request("POST", `/api/builder/workers/${enc(agentId)}/stop`);
   },
   submitTokenRequest: (id, token) => json(tokenRequestAnswerSchema, "POST", `/api/builder/token-requests/${enc(id)}`, { token }),
 

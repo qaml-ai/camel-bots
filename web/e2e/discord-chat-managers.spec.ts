@@ -3,8 +3,8 @@ import type { MockWindow } from "./mock-discord";
 
 /** No AI notification arrives: the row reads its own brief, and Stop must never target the shared agent. */
 const instrument = (page: Page, failed = false) => page.addInitScript((failed: boolean) => {
-  const probe = window as unknown as MockWindow & { stoppedBriefs: string[]; workerStops: number };
-  probe.stoppedBriefs = []; probe.workerStops = 0;
+  const probe = window as unknown as MockWindow & { stoppedBriefs: string[] };
+  probe.stoppedBriefs = [];
   let api: MockWindow["api"];
   Object.defineProperty(window, "api", {
     configurable: true, get: () => api,
@@ -13,7 +13,6 @@ const instrument = (page: Page, failed = false) => page.addInitScript((failed: b
       api.managerBrief = async id => ({ id, status: probe.stoppedBriefs.includes(id) ? "stopped" : failed ? "failed" : "running",
         state: probe.stoppedBriefs.includes(id) ? "delivered" : failed ? "undelivered" : "sent", error: failed ? "Provider unavailable" : null, answer: null });
       api.stopManagerBrief = async id => { probe.stoppedBriefs.push(id); };
-      api.stopWorker = async () => { probe.workerStops++; };
       const builder = api.builder;
       api.builder = async () => {
         const chat = await builder();
@@ -38,9 +37,9 @@ test("Stop addresses only its brief and the status read settles it without an AI
   await expect(stops).toHaveCount(1);
   await expect(page.getByText(/manager is on it/)).toHaveCount(1);
   expect(await page.evaluate(() => {
-    const probe = window as unknown as MockWindow & { stoppedBriefs: string[]; workerStops: number };
-    return { stopped: probe.stoppedBriefs, workers: probe.workerStops };
-  })).toEqual({ stopped: ["mb_second"], workers: 0 });
+    const probe = window as unknown as MockWindow & { stoppedBriefs: string[] };
+    return { stopped: probe.stoppedBriefs };
+  })).toEqual({ stopped: ["mb_second"] });
 });
 
 test("an undelivered manager failure ends working and shows its error without another AI turn", async ({ page }) => {

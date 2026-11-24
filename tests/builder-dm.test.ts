@@ -8,7 +8,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, choiceForm, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { APPROVED_TOOLS, typedApproval } from "../src/shared/card-answers.ts";
+import { APPROVALS, BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
@@ -27,6 +28,7 @@ import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  page: { id: "300000000000000063", username: "page", global_name: "Page", avatar: null },
   delivery: { id: "300000000000000062", username: "delivery", global_name: "Delivery", avatar: null },
   mw: { id: "300000000000000061", username: "mw", global_name: "Mw", avatar: null },
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: "abc" },
@@ -80,7 +82,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
-  delivery: "700000000000000062",
+  page: "700000000000000063", delivery: "700000000000000062",
   mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
@@ -90,7 +92,7 @@ const DMS: Record<Who, string> = {
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
+const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -135,7 +137,7 @@ after(async () => {
 /** DMs go at once here (each test's turns are its own); `gather` holds them for the person's next one. */
 const start = async (name: string, withGateway: boolean, gather = { ms: 0 }) => {
   const node = await createNode({
-    node: name, database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+    node: name, database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: withGateway ? { totalShards: 1 } : false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { messages: 8, windowMs: 60_000, dailyUsd: 5 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -145,6 +147,20 @@ const start = async (name: string, withGateway: boolean, gather = { ms: 0 }) => 
   return node;
 };
 const node = await start("dm-a", true);
+await node.creditsConfigured;
+async function setBuilderDay(owner: string, micro: number, balance?: number) {
+  const day = new Date().toISOString().slice(0, 10);
+  const now = Date.now();
+  await db.query(`insert into end_users (tenant, id, balance, created_at, updated_at) values ($1, $2, $3, $5, $5)
+    on conflict (tenant, id) do update set balance = coalesce($4, end_users.balance), updated_at = $5`,
+    [node.credits.local.tenant, owner, balance ?? 0, balance ?? null, now]);
+  await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+    values ($1, $2, $3::date, 'builder', $4, 0, 0)
+    on conflict (tenant, end_user, day, bucket) do update set allowance_spent = $4, paid_spent = 0, written_off = 0`,
+    [node.credits.local.tenant, owner, day, micro]);
+  camelRun.endUser(owner).spent.builder = micro;
+  if (balance !== undefined) camelRun.endUser(owner).balance = balance;
+}
 // Up once it has handled READY: its heartbeats carry a sequence from then on. Before that, on a busy runner, an ack read
 // late (heartbeats are 50 ms apart here) has it identify again on a new session, 5 s on (identifies are spaced), and the
 // first session is dead.
@@ -528,8 +544,8 @@ test("a picture camel-builder draws in a DM is attached to its answer, before th
   const offCard = posts("gu").find(request => request.body.content?.startsWith("**Remove @pebble's picture and banner in Discord?**"))!;
   assert.deepEqual(offCard.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Remove it", `cb:a:${off.id}:y`], ["Keep it", `cb:a:${off.id}:n`]]);
 
-  // What the drawing cost, camelRun counts in the person's "builder" bucket with its model calls: the person's day.
-  camelRun.endUser(USERS.gu.id).spent.builder = (0.0062 + 0.0132) * 1e6;
+  // What the drawing cost, local credits count in the person's "builder" bucket with its model calls: the person's day.
+  await setBuilderDay(USERS.gu.id, Math.round((0.0062 + 0.0132) * 1e6));
   const gu = await signIn("gu");
   assert.equal((await call(gu, "GET", "/api/builder/budget")).body.spentUsd, 0.0194);
   dm("gu", "never mind");
@@ -798,7 +814,7 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   dm("ed", "add it to my server");
   const prompt = await prompted("ed", "add it to my server");
   const agent = agentOf("ed")!;
-  const [input, secret, token, uninstall, look, again, other] = camelRun.suspend(agent.id, prompt.requestId, [
+  const [input, secret, token, uninstall, look, again, other, activity] = camelRun.suspend(agent.id, prompt.requestId, [
     { kind: "url", message: "Add @dice to a server", detail: { url: `${publicUrl}/bots/b0000000000000001/add?request=r1` } },
     // A client secret and a bot token: their pages, never pasted into Discord.
     { kind: "url", message: "Add Tally's client secret", detail: { url: `${publicUrl}/client-secret/s1` } },
@@ -808,6 +824,7 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
     { kind: "approval", message: "Allow bot__set_bot_profile to run?", detail: { tool: "bot__set_bot_profile", arguments: { bot: "b0000000000000001", displayName: "Dice Goblin", banner: "none" } } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot: "b0000000000000001", version: 1 } } },
     { kind: "approval", message: "Allow?", detail: { tool: "bot__switch_app", arguments: { bot: "b0000000000000001", app: "1300000000000000077" } } },
+    { kind: "url", message: "Put @dice's dashboard inside Discord", detail: { url: `${publicUrl}/bots/b0000000000000001?tab=dashboard&setup=discord` } },
   ]);
   await carded(prompt.requestId, input.id);
   await carded(prompt.requestId, secret.id);
@@ -816,6 +833,9 @@ test("a page to open (a token's, an install's, a client secret's) is a link butt
   await carded(prompt.requestId, look.id);
   await carded(prompt.requestId, again.id);
   await carded(prompt.requestId, other.id);
+  await carded(prompt.requestId, activity.id);
+  const activityCard = posts("ed").find(request => request.body.content?.startsWith("**Put @dice's dashboard inside Discord**"))!;
+  assert.deepEqual(activityCard.body.components[0].components, [{ type: 2, label: "Set it up", style: 5, url: activity.detail.url }]);
   const card = posts("ed").find(request => request.body.content?.startsWith("**Add @dice to a server**"))!;
   assert.deepEqual(card.body.components[0].components[0], { type: 2, label: "Add to Discord", style: 5, url: `${publicUrl}/bots/b0000000000000001/add?request=r1` });
   assert.equal(card.body.components.length, 1);
@@ -969,11 +989,11 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   await eventually(async () => (await counted())[0]?.messages === 8);
   assert.deepEqual(await counted(), [{ source: "dm", messages: 8 }]);
 
-  // Today's spend used up (the person's "builder" bucket, camelRun's): refused before camelRun runs anything, from
+  // Today's spend used up (the person's "builder" bucket): refused before camelRun runs anything, from
   // either side.
   dm("di", "hello");
   await prompted("di", "hello");
-  camelRun.endUser(USERS.di.id).spent.builder = 5_000_000;
+  await setBuilderDay(USERS.di.id, 5_000_000);
   dm("di", "hello again");
   await until(() => posts("di").some(request => /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in (about an hour|\d+ hours)\.$/.test(request.body.content ?? "")), 5000);
   const di = await signIn("di");
@@ -981,7 +1001,11 @@ test("limits: too long a message, too many in the window, and the day's spend, t
   assert.equal(refused.status, 429);
   // camelRun's end-user credit refusing a message let through (402 END_USER_CREDIT; the day's read failed, so admit let
   // it through): the daily limit's words, not the service's.
-  camelRun.down("GET", /^\/v1\/end-users\//, 503);
+  const origToday = node.credits.today.bind(node.credits);
+  const prevEnabled = camelRun.credits.settings.enabled;
+  camelRun.credits.settings.enabled = true;
+  camelRun.credits.settings.allowances = { builder: 5_000_000 };
+  node.credits.today = async () => { throw new Error("credits unavailable"); };
   try {
     const sent = agentOf("di")!.prompts.length;
     const limited = () => posts("di").filter(request => /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\./.test(request.body.content ?? "")).length;
@@ -990,8 +1014,9 @@ test("limits: too long a message, too many in the window, and the day's spend, t
     await until(() => limited() > before, 5000);
     assert.equal(agentOf("di")!.prompts.length, sent);
   } finally {
-    camelRun.heal();
-    camelRun.endUser(USERS.di.id).spent.builder = 0;
+    camelRun.credits.settings.enabled = prevEnabled;
+    node.credits.today = origToday;
+    await setBuilderDay(USERS.di.id, 0);
   }
 });
 
@@ -1360,6 +1385,123 @@ test("a worker's status line says how it ended", () => {
   assert.equal(ended({ stopped: "spend_limit" }), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
   assert.equal(ended({ error: "boom" }, { status: "failed" }), "❌ **@dice**: couldn't finish");
   assert.equal(builderToolStatus("bot__work_on_bot", { bot: "dice" }), "🧑‍🔧 handing @dice to its worker");
+});
+
+test("every approved tool has a Discord DM card", () => {
+  for (const tool of APPROVED_TOOLS) assert.ok(Object.hasOwn(APPROVALS, tool), tool);
+});
+
+test("page approvals in DMs show only the owner's cards and decline an editor before posting", async t => {
+  const ownerBot = "b00000000000000e1", editedBot = "b00000000000000e2";
+  t.after(async () => {
+    await db.query("delete from app_bots where bot = any($1)", [[ownerBot, editedBot]]);
+    await db.query("delete from discord_bots where bot = any($1)", [[ownerBot, editedBot]]);
+  });
+  await owns("page", ownerBot);
+  await owns("ana", editedBot);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'card-mochi'), ($2, 'card-pebble')", [ownerBot, editedBot]);
+  await db.query("insert into bot_shares (bot) values ($1)", [editedBot]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [editedBot, USERS.page.id]);
+
+  const cases = [
+    ["invite_editor", { username: " @LE_O " }, "Let @le\\_o edit card-mochi?", "Create link", "Not now", 1],
+    ["remove_bot_secret", { name: "SCORE_KEY" }, "Remove SCORE\\_KEY from card-mochi?", "Remove it", "Keep it", 4],
+    ["turn_off_public_link", {}, "Turn off card-mochi's link?", "Turn off", "Keep it on", 4],
+    ["turn_off_public_link", { leaveServers: true }, "Turn off card-mochi's link?", "Turn off and remove", "Keep it on", 4],
+  ] as const;
+  dm("page", "show the page actions");
+  const { requestId } = await prompted("page", "show the page actions");
+  const agent = agentOf("page")!;
+  const requests = [ownerBot, editedBot].flatMap(bot => cases.flatMap(([name, args]) =>
+    [name, `bot__${name}`].map(tool => ({ kind: "approval" as const, message: "Allow?", detail: { tool, arguments: { bot, ...args } } }))));
+  const inputs = camelRun.suspend(agent.id, requestId, requests);
+  await eventually(async () => Object.keys((await turnOf(requestId))?.inputs ?? {}).length === cases.length * 2);
+  await until(() => inputs.slice(cases.length * 2).every(input => input.state === "declined"));
+  for (const [index, input] of inputs.entries()) {
+    const [name, args, title, yes, no, style] = cases[Math.floor(index / 2) % cases.length];
+    const card = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${input.id}:y`);
+    if (requests[index].detail.arguments.bot === editedBot) {
+      assert.equal(input.state, "declined");
+      assert.match((input.answer?.content as { reason: string }).reason, /^Only the bot's owner can/);
+      assert.equal(card, undefined);
+      continue;
+    }
+    assert.equal(input.state, "pending");
+    assert.ok(card);
+    assert.equal(card.body.content.split("\n")[0], `**${title}**`);
+    if (name === "invite_editor") assert.equal(card.body.content.split("\n")[1], "-# They can change anything in card-mochi, including its code, and publish it. Only add someone you know. The link works once, only for @le\\_o, for 7 days.");
+    if (name === "remove_bot_secret") assert.equal(card.body.content.split("\n")[1], "-# What card-mochi uses it for stops working now. This can't be undone. To use it again, add it again.");
+    if (name === "turn_off_public_link") assert.equal(card.body.content.split("\n")[1], "leaveServers" in args
+      ? "-# The link stops working now, and card-mochi is removed from every server that added it with the link."
+      : "-# The link stops working now. card-mochi stays in servers that already added it.");
+    assert.deepEqual(card.body.components[0].components.map((b: { label: string; style: number }) => [b.label, b.style]), [[yes, style], [no, 2]]);
+    assert.equal(typedApproval("yes", requests[index].detail.tool), false);
+    await interact("page", `cb:a:${input.id}:${index === 0 ? "y" : "n"}`);
+  }
+  const resumed = camelRun.resumeOf(requestId);
+  await eventually(async () => (await turnOf(requestId)).request === resumed);
+  const link = `${publicUrl}/join/test-editor-invite`;
+  const invite = inputs[0];
+  const ref = "test-invite-card-ref";
+  t.mock.method(Builder.prototype, "editorInviteCard", async (person: string, bot: string, card: string) => {
+    assert.deepEqual([person, bot, card], [USERS.page.id, ownerBot, ref]);
+    return { username: "le_o", url: link };
+  });
+  const posted = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${invite.id}:y`)!;
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolName: "invite_editor", toolCallId: invite.toolCallId,
+    result: { content: [{ type: "text", text: JSON.stringify({ username: "le_o", link: "shown on the card", card: ref }) }] }, isError: false });
+  await until(() => contentOf("page", posted).content.endsWith(`Send it to @le\\_o. It works once, only for them, for 7 days.\n<${link}>`));
+  camelRun.end(agent.id, resumed, { reply: `Open [Settings](${publicUrl}/bots/${ownerBot}?tab=settings).` });
+  await eventually(async () => (await turnOf(requestId)).state === "ended");
+  assert.ok([...posts("page"), ...edits("page")].some(post => post.body.content?.includes(`[Settings ↗](<${publicUrl}/bots/${ownerBot}?tab=settings>)`)));
+});
+
+test("DM template approval cards show the choice and whether the approved update went through", async () => {
+  const bot = "b00000000000000e3";
+  await owns("page", bot);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'card-template')", [bot]);
+  dm("page", "update the ready-made parts");
+  const { requestId } = await prompted("page", "update the ready-made parts");
+  const agent = agentOf("page")!;
+  const cases = [
+    ["update_templates", "Update card-template's ready-made parts?", "Update it", "Not now", "Updating…", "You updated card-template"],
+    ["update_templates", "Update card-template's ready-made parts?", "Update it", "Not now", "Updating…", "Didn't update"],
+    ["undo_template_update", "Undo card-template's last template update?", "Undo it", "Keep it", "Undoing…", "You undid the update"],
+    ["undo_template_update", "Undo card-template's last template update?", "Undo it", "Keep it", "", "Kept the update"],
+    ["update_templates", "Update card-template's ready-made parts?", "Update it", "Not now", "Updating…", "-# Closed"],
+    ["undo_template_update", "Undo card-template's last template update?", "Undo it", "Keep it", "Undoing…", "-# Closed"],
+  ] as const;
+  const inputs = camelRun.suspend(agent.id, requestId, cases.map(([tool], i) => ({
+    kind: "approval", message: "Allow?", detail: { tool: `bot__${tool}`, arguments: { bot, ...(i === 0 ? { pages: ["tickets", "moderation"] } : {}) } },
+  })));
+  for (const [i, input] of inputs.entries()) {
+    const [, title, yes, no, busy, declined] = cases[i];
+    await carded(requestId, input.id);
+    const post = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${input.id}:y`)!;
+    const buttons = post.body;
+    assert.equal(buttons.content.split("\n")[0], `**${title}**`);
+    assert.equal(buttons.content.split("\n")[1], cases[i][0] === "update_templates"
+      ? "-# It gets the fixes its templates got since, and goes live in its servers. Your own changes stay. If its checks fail, card-template stays as it is." +
+        (i === 0 ? " It also adds these dashboard pages: tickets and moderation." : "")
+      : "-# card-template goes back to the code it had before, live in its servers as a new version.");
+    assert.deepEqual(buttons.components[0].components.map((b: { label: string; style: number }) => [b.label, b.style]), [[yes, 1], [no, 2]]);
+    await interact("page", `cb:a:${input.id}:${busy ? "y" : "n"}`);
+    await until(() => contentOf("page", post).content === buttons.content + "\n" + (busy || declined));
+  }
+  const resumed = camelRun.resumeOf(requestId);
+  await eventually(async () => (await turnOf(requestId)).request === resumed);
+  for (const [i, input] of inputs.slice(0, 3).entries()) {
+    const [tool, title, , , , done] = cases[i];
+    camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolName: tool, toolCallId: input.toolCallId,
+      result: { content: [{ type: "text", text: JSON.stringify({ status: i === 1 ? "failed" : "applied" }) }] }, isError: false });
+    await until(() => edits("page").some(edit => edit.body.content?.startsWith(`**${title}**`) && edit.body.content.endsWith("\n" + done)));
+  }
+  camelRun.end(agent.id, resumed, { reply: "Done." });
+  await eventually(async () => (await turnOf(requestId)).state === "ended");
+  for (const [i, input] of inputs.entries()) {
+    const post = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${input.id}:y`)!;
+    assert.equal(contentOf("page", post).content, post.body.content + "\n" + cases[i][5]);
+  }
 });
 
 test("an approval about a bot the person doesn't have gets no card: it's declined, saying why, and camel-builder asks again", async () => {
@@ -1961,7 +2103,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     assert.ok(!posts("pc").some(post => /Something went wrong|own daily limit/.test(post.body.content ?? "")));
 
     // The day used up before camelRun runs anything: the same words and buttons; the web chat's refusal has its own code.
-    camelRun.endUser(USERS.pc.id).spent.builder = 5_000_000;
+    await setBuilderDay(USERS.pc.id, 5_000_000);
     dm("pc", "hello again");
     await until(() => told().length === 2, 5000);
     assert.deepEqual(told()[1]!.body.components, [buyRow(skus)]);
@@ -1984,7 +2126,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
     assert.equal("components" in plainPost!.body, false);
 
     // The tenant's monthly cap stops a turn: not the person's day, so the daily limit's words, and nothing to buy.
-    camelRun.endUser(USERS.pc.id).spent.builder = 0;
+    await setBuilderDay(USERS.pc.id, 0);
     const offered = posts("pc").filter(post => JSON.stringify(post.body.components ?? []).includes('"style":6')).length;
     const toldBefore = told().length;
     dm("pc", "one more thing");
@@ -1997,7 +2139,7 @@ test("paid credits on: camel-builder's day used up says so in the free AI's word
   } finally {
     delete options.paidCredits;
     delete options.builder.config.paidCredits;
-    camelRun.endUser(USERS.pc.id).spent.builder = 0;
+    await setBuilderDay(USERS.pc.id, 0);
     refusePremium = false;
   }
 });
@@ -2007,7 +2149,6 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
   const options = (node.builderDm as unknown as { options: { paidCredits?: PaidCredits; builder: { config: { paidCredits?: PaidCredits } } } }).options;
   options.paidCredits = options.builder.config.paidCredits = paidCredits;
   const words = /^About 4 messages of today's free AI left\. It comes back at midnight UTC \((in about an hour|in \d+ hours)\), or buy credits to keep going\.$/;
-  const person = camelRun.endUser(USERS.lo.id);
   const turn = async (text: string) => {
     dm("lo", text);
     const prompt = await prompted("lo", text);
@@ -2027,7 +2168,7 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
     assert.equal((await budget()).freeLow, undefined);
 
     // Under $0.20 left, with no credits: a DM's answer says so once, and the web's read today doesn't again.
-    person.spent.builder = 4_850_000;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 0);
     assert.ok(footnoted(await turn("and a counter")));
     assert.equal(await turn("and a timer"), "Done.");
     assert.equal((await budget()).freeLow, undefined);
@@ -2040,22 +2181,21 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
 
     // Exactly $0.20 left isn't under it.
     await nextDay();
-    person.spent.builder = 4_800_000;
+    await setBuilderDay(USERS.lo.id, 4_800_000, 0);
     assert.equal((await budget()).freeLow, undefined);
 
     // A person with paid credit never sees it.
-    person.spent.builder = 4_850_000;
-    person.balance = 100;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 100);
     assert.equal(await turn("and a quiz"), "Done.");
     assert.equal((await budget()).freeLow, undefined);
-    person.balance = 0;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 0);
 
     // Nothing left: the used-up words instead (the message is refused), and no warning.
-    person.spent.builder = 5_000_000;
+    await setBuilderDay(USERS.lo.id, 5_000_000, 0);
     assert.equal((await budget()).freeLow, undefined);
 
     // Paid credits off: there is nothing to buy.
-    person.spent.builder = 4_850_000;
+    await setBuilderDay(USERS.lo.id, 4_850_000, 0);
     delete options.paidCredits;
     delete options.builder.config.paidCredits;
     assert.equal((await budget()).freeLow, undefined);
@@ -2063,8 +2203,7 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
   } finally {
     delete options.paidCredits;
     delete options.builder.config.paidCredits;
-    person.spent.builder = 0;
-    person.balance = 0;
+    await setBuilderDay(USERS.lo.id, 0, 0);
   }
 });
 

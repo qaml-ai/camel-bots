@@ -111,6 +111,14 @@ override_resource {
 }
 
 override_resource {
+  target = aws_secretsmanager_secret.workerd_cluster_key
+  values = {
+    id  = "arn:aws:secretsmanager:us-west-2:904534089871:secret:camel-bots/WORKERD_CLUSTER_KEY-WkRd02"
+    arn = "arn:aws:secretsmanager:us-west-2:904534089871:secret:camel-bots/WORKERD_CLUSTER_KEY-WkRd02"
+  }
+}
+
+override_resource {
   target = aws_ecr_repository.workerd
   values = {
     arn            = "arn:aws:ecr:us-west-2:904534089871:repository/camel-bots-workerd"
@@ -252,24 +260,28 @@ run "default_dark_ship_safe" {
     error_message = "workerd container must set stopTimeout=60 and initProcessEnabled=true."
   }
   assert {
-    condition     = length(jsondecode(aws_ecs_task_definition.workerd.container_definitions)[0].secrets) == 1 && jsondecode(aws_ecs_task_definition.workerd.container_definitions)[0].secrets[0].name == "WORKERD_AUTH_TOKEN"
-    error_message = "workerd container must receive ONLY WORKERD_AUTH_TOKEN as a secret."
+    condition     = length(jsondecode(aws_ecs_task_definition.workerd.container_definitions)[0].secrets) == 2 && toset([for s in jsondecode(aws_ecs_task_definition.workerd.container_definitions)[0].secrets : s.name]) == toset(["WORKERD_AUTH_TOKEN", "WORKERD_CLUSTER_KEY"])
+    error_message = "workerd container must receive ONLY WORKERD_AUTH_TOKEN and WORKERD_CLUSTER_KEY as secrets."
+  }
+  assert {
+    condition     = one([for e in jsondecode(aws_ecs_task_definition.workerd.container_definitions)[0].environment : e.value if e.name == "AWS_REGION"]) == "us-west-2" && one([for e in jsondecode(aws_ecs_task_definition.workerd.container_definitions)[0].environment : e.value if e.name == "WORKERD_CLUSTER_BUCKET"]) == "s3://camel-bots-workerd-0123456789abcdef/prod" && one([for e in jsondecode(aws_ecs_task_definition.workerd.container_definitions)[0].environment : e.value if e.name == "WORKERD_MODE"]) == "single"
+    error_message = "workerd container must receive AWS_REGION, WORKERD_CLUSTER_BUCKET, and default WORKERD_MODE=single."
   }
 
   # Output structure.
   assert {
-    condition     = output.workerd.service == "camel-bots-workerd" && output.workerd.bucket == "camel-bots-workerd-0123456789abcdef" && output.workerd.ecr_repository_url == "904534089871.dkr.ecr.us-west-2.amazonaws.com/camel-bots-workerd" && output.workerd.internal_url == "http://${aws_lb.workerd.dns_name}:8787" && output.workerd.auth_token_secret_arn == aws_secretsmanager_secret.workerd_auth_token.arn
-    error_message = "workerd output must expose service, internal_url, bucket, ecr_repository_url, and auth_token_secret_arn."
+    condition     = output.workerd.service == "camel-bots-workerd" && output.workerd.bucket == "camel-bots-workerd-0123456789abcdef" && output.workerd.ecr_repository_url == "904534089871.dkr.ecr.us-west-2.amazonaws.com/camel-bots-workerd" && output.workerd.internal_url == "http://${aws_lb.workerd.dns_name}:8787" && output.workerd.auth_token_secret_arn == aws_secretsmanager_secret.workerd_auth_token.arn && output.workerd.cluster_key_secret_arn == aws_secretsmanager_secret.workerd_cluster_key.arn
+    error_message = "workerd output must expose service, internal_url, bucket, ecr_repository_url, auth_token_secret_arn, and cluster_key_secret_arn."
   }
 }
 
 run "strict_iam_and_network_isolation" {
   command = plan
 
-  # workerd task execution role may read ONLY WORKERD_AUTH_TOKEN.
+  # workerd task execution role may read ONLY WORKERD_AUTH_TOKEN and WORKERD_CLUSTER_KEY.
   assert {
-    condition     = length(jsondecode(aws_iam_role_policy.workerd_task_execution_secrets.policy).Statement) == 1 && jsondecode(aws_iam_role_policy.workerd_task_execution_secrets.policy).Statement[0].Action == "secretsmanager:GetSecretValue" && jsondecode(aws_iam_role_policy.workerd_task_execution_secrets.policy).Statement[0].Resource == [aws_secretsmanager_secret.workerd_auth_token.arn]
-    error_message = "workerd execution role must ONLY be allowed to read WORKERD_AUTH_TOKEN."
+    condition     = length(jsondecode(aws_iam_role_policy.workerd_task_execution_secrets.policy).Statement) == 1 && jsondecode(aws_iam_role_policy.workerd_task_execution_secrets.policy).Statement[0].Action == "secretsmanager:GetSecretValue" && jsondecode(aws_iam_role_policy.workerd_task_execution_secrets.policy).Statement[0].Resource == [aws_secretsmanager_secret.workerd_auth_token.arn, aws_secretsmanager_secret.workerd_cluster_key.arn]
+    error_message = "workerd execution role must ONLY be allowed to read WORKERD_AUTH_TOKEN and WORKERD_CLUSTER_KEY."
   }
 
   # workerd task role has ONLY dedicated S3 bucket + ECS Exec permissions (no snapshots, pictures, KMS, SES, Secrets Manager, RDS).
@@ -307,13 +319,10 @@ run "enabled_wires_app_env_and_secret" {
   command = plan
 
   variables {
-    workerd_count            = 2
-    workerd_enabled          = true
-    workerd_exec_load_script = true
-    workerd_exec_previews    = true
-    workerd_exec_bots        = "bot-a,bot-b"
-    workerd_max_concurrent   = 64
-    workerd_mode             = "cluster"
+    workerd_count          = 2
+    workerd_enabled        = true
+    workerd_max_concurrent = 64
+    workerd_mode           = "cluster"
   }
 
   assert {
@@ -329,8 +338,8 @@ run "enabled_wires_app_env_and_secret" {
     error_message = "workerd_count > 0 must register CPU TargetTrackingScaling policy targeting 50% with 60s/300s cooldowns."
   }
   assert {
-    condition     = local.app_environment["WORKERD_URL"] == "http://${aws_lb.workerd.dns_name}:8787" && local.app_environment["WORKERD_MAX_CONCURRENT"] == "64" && local.app_environment["WORKERD_EXEC_LOAD_SCRIPT"] == "on" && local.app_environment["WORKERD_EXEC_PREVIEWS"] == "on" && local.app_environment["WORKERD_EXEC_BOTS"] == "bot-a,bot-b"
-    error_message = "Enabling workerd must wire WORKERD_URL and all routing flags into app_environment."
+    condition     = local.app_environment["WORKERD_URL"] == "http://${aws_lb.workerd.dns_name}:8787" && local.app_environment["WORKERD_MAX_CONCURRENT"] == "64"
+    error_message = "Enabling workerd must wire WORKERD_URL and WORKERD_MAX_CONCURRENT into app_environment."
   }
   assert {
     condition     = local.task_secrets["WORKERD_AUTH_TOKEN"] == aws_secretsmanager_secret.workerd_auth_token.arn
@@ -350,17 +359,16 @@ run "enabled_wires_app_env_and_secret" {
   }
 }
 
-run "enabled_omits_empty_exec_bots" {
+run "enabled_uses_default_max_concurrent" {
   command = plan
 
   variables {
-    workerd_enabled   = true
-    workerd_exec_bots = "   "
+    workerd_enabled = true
   }
 
   assert {
-    condition     = !contains(keys(local.workerd_app_environment), "WORKERD_EXEC_BOTS") && local.workerd_app_environment["WORKERD_EXEC_LOAD_SCRIPT"] == "off" && local.workerd_app_environment["WORKERD_EXEC_PREVIEWS"] == "off" && local.workerd_app_environment["WORKERD_MAX_CONCURRENT"] == "128"
-    error_message = "Empty workerd_exec_bots must omit WORKERD_EXEC_BOTS while keeping safe off defaults."
+    condition     = local.workerd_app_environment["WORKERD_MAX_CONCURRENT"] == "128" && length(keys(local.workerd_app_environment)) == 2
+    error_message = "Enabling workerd must wire only WORKERD_URL and WORKERD_MAX_CONCURRENT (default 128)."
   }
 }
 

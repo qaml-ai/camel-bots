@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, History, Loader2 } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState } from "react";
 import { api, type Bot } from "@/api";
 import type { BotHistoryChange, HistoryPerson } from "@/api/types";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -14,6 +14,7 @@ import { byDay, historyEntries, personName, viaText, type HistoryEntry, type Par
 import { fullTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { AppTag, Pill } from "../create/discord-bits";
+import { useLinkedDialog } from "./linked-place";
 import { Face, ModalX } from "./people";
 
 /** Its own key, outside the bot's (["bots", id, …]), so the page's live refreshes don't page through it again. */
@@ -28,10 +29,11 @@ export function HistoryRow({ bot }: { bot: Bot }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const dialogFocus = useLinkedDialog("history", button, true, () => setOpen(true));
   return (
     <>
       <button
-        ref={button}
+        id="history" ref={button}
         type="button"
         onClick={() => setOpen(true)}
         className="flex min-h-14 w-full items-center gap-3 rounded-b-xl border-t px-4 py-2.5 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-white/[0.08]"
@@ -42,7 +44,7 @@ export function HistoryRow({ bot }: { bot: Bot }) {
         <span className="min-w-0 flex-1 text-base font-medium text-dc-strong">{t("Who changed what")}</span>
         <ChevronRight aria-hidden className="size-5 flex-none text-dc-subtle" />
       </button>
-      <HistoryDialog bot={bot} open={open} onClose={() => setOpen(false)} returnFocus={button} />
+      <HistoryDialog bot={bot} open={open} onClose={() => setOpen(false)} focus={dialogFocus} />
     </>
   );
 }
@@ -53,7 +55,7 @@ export function HistoryRow({ bot }: { bot: Bot }) {
  * 90 days). One height whatever it shows, so it doesn't jump as it loads. On a phone, a screen of its own with a back
  * arrow, as Discord mobile opens a row with a chevron.
  */
-export function HistoryDialog({ bot, open, onClose, returnFocus }: { bot: Bot; open: boolean; onClose: () => void; returnFocus: RefObject<HTMLButtonElement | null> }) {
+export function HistoryDialog({ bot, open, onClose, focus }: { bot: Bot; open: boolean; onClose: () => void; focus: ReturnType<typeof useLinkedDialog> }) {
   const { t } = useI18n();
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -66,12 +68,8 @@ export function HistoryDialog({ bot, open, onClose, returnFocus }: { bot: Bot; o
           // On a phone, a screen of its own: in from the right, back out to the right, as Discord mobile's.
           "max-sm:duration-300 max-sm:ease-out max-sm:data-[state=open]:zoom-in-100 max-sm:data-[state=open]:fade-in-100 max-sm:data-[state=open]:slide-in-from-right max-sm:data-[state=closed]:zoom-out-100 max-sm:data-[state=closed]:fade-out-100 max-sm:data-[state=closed]:slide-out-to-right",
         )}
-        // Back on the row that opened it (the tab's list may have re-rendered meanwhile).
-        onCloseAutoFocus={(event) => {
-          if (!returnFocus.current) return;
-          event.preventDefault();
-          returnFocus.current.focus();
-        }}
+        tabIndex={-1}
+        {...focus}
       >
         {/* A phone's: Discord mobile's 56px bar, back on the left. */}
         <div className="flex h-14 flex-none items-center gap-1 border-b px-1.5 sm:hidden">

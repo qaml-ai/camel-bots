@@ -145,7 +145,7 @@ for (const [width, height] of [[1440, 800], [1366, 660]]) {
 
     // A redirect that isn't ours (https://127.0.0.1) is enough for the Activity: the secret box shows at once too.
     await page.goto("/bots/bot_juniper?mock=activity&mockActivity=other&setup=discord&fast");
-    await expect(dialog.getByText("Juniper has a different redirect.", { exact: false })).toBeVisible();
+    await expect(dialog.getByText("Juniper already has a different redirect.", { exact: false })).toBeVisible();
     await expect(box).toBeInViewport({ ratio: 1 });
     await capture(page, "step-3-other", `${width}x${height}`);
   });

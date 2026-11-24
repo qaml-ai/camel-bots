@@ -45,7 +45,7 @@ const SCRIPTS: Record<string, Script> = {
   "never mind the reminder": { calls: [{ name: "schedule_cancel", args: { name: "later" } }] },
   "never mind, again": { calls: [{ name: "schedule_cancel", args: { name: "later" } }] },
   "answer and count": { calls: [{ name: "reply", args: { message: "Level up" } }, sql(COUNT)] },
-  // Last: before Node 22.16, node:sqlite has no isTransaction, and a failed event's rollback (local-db.ts) is skipped.
+  // Last: verifies that a failed event rolls back its SQL writes cleanly.
   "answer, count, then break": { calls: [{ name: "reply", args: { message: "One moment" } }, sql(COUNT)], fail: true },
 };
 
@@ -73,7 +73,7 @@ rest.handler = req => {
 const camelRun = await fakeCamelRun();
 const { pool } = await testDatabase();
 const node: BotsNode = await createNode({
-  node: "acted-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: sandbox,
+  node: "acted-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: sandbox,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey },
   outbound: { allowHttp: true, allow: ["127.0.0.1/32"] },

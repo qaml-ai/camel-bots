@@ -2,7 +2,8 @@ import { expect, type Page, test } from "@playwright/test";
 
 /**
  * The Discord Activity's shell (src/activity) into SHOTS_DIR, dark: a member's page, a manager's with Settings, the
- * picker, a DM, no bots, and the error. Each at Discord's focused view on a computer (1280×720), its
+ * picker, a DM, no bots (a member, a server's manager, a bot's owner with one bot and with two), and the error. Each
+ * at Discord's focused view on a computer (1280×720), its
  * picture-in-picture (400×225) and a phone (390×844, with Discord's safe areas). Run with
  * `SHOTS=1 npx playwright test --project=screenshots e2e/activity-screenshots.spec.ts`.
  */
@@ -78,8 +79,20 @@ for (const size of SIZES) {
     await shot("04-dm");
 
     await open(page, "mockActivity=none");
-    await expect(page.getByRole("heading", { name: "Nothing to open here" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No bot pages yet" })).toBeVisible();
     await shot("05-no-bots");
+
+    await open(page, "mockActivity=none-manager");
+    await expect(page.getByRole("heading", { name: "Make a bot for this server" })).toBeVisible();
+    await shot("05b-no-bots-manager");
+
+    await open(page, "mockActivity=none-owner");
+    await expect(page.getByRole("heading", { name: "Shift Tracker has no page yet" })).toBeVisible();
+    await shot("05c-no-bots-owner");
+
+    await open(page, "mockActivity=none-owners");
+    await expect(page.getByRole("heading", { name: "Your bots here have no page yet" })).toBeVisible();
+    await shot("05d-no-bots-owners");
 
     await open(page, "mockActivity=error");
     await expect(page.getByRole("heading", { name: "Couldn't open this" })).toBeVisible();

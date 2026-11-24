@@ -207,6 +207,9 @@ export interface AppRecord {
   commandsProblem: CommandsProblem | null;
   /** The name of its Discord Activity entry point command (Discord's, kept by every sync), as last seen; null: none. */
   entryPoint: string | null;
+  redirect: "ours" | "other" | "none" | null;
+  activitySeen: boolean;
+  smallActivityGuild: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -527,10 +530,18 @@ export function checkPresence(status: unknown, type: unknown, url: string | null
   }
 }
 
+/** The smallest installed server the owner can try at step 4. */
+export const SMALL_ACTIVITY_GUILD = `case when a.entry_point_command is not null and a.activity_seen_at is null then
+  (select g.guild from app_guilds g join discord_bots own_bot on own_bot.app = g.app
+  where g.app = a.application_id and g.installed and g.member_count < 25
+    and not exists (select 1 from bot_public_servers p where p.bot = own_bot.bot and p.guild = g.guild)
+  order by g.member_count, g.guild limit 1) end`;
+
 const COLUMNS = `a.application_id, a.owner, a.bot_user_id, a.name, a.avatar, a.banner, a.description, a.public_key, a.flags, a.token_generation,
   a.status, a.status_detail, a.activity, a.presence_status, a.activity_type, a.activity_url, a.created_at, a.updated_at, (select b.bot from discord_bots b where b.app = a.application_id) as bot,
   (select (b.manifest->>'presence')::boolean from discord_bots b where b.app = a.application_id) as reads_presence,
-  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem, a.entry_point_command`;
+  a.client_secret is not null as has_client_secret, a.gateway_state, a.gateway_detail, a.gateway_since, a.commands_problem_kind, a.commands_problem, a.entry_point_command,
+  a.oauth_redirect, a.activity_seen_at is not null as activity_seen, ${SMALL_ACTIVITY_GUILD} as small_activity_guild`;
 
 function record(row: Record<string, any>): AppRecord {
   return {
@@ -542,6 +553,7 @@ function record(row: Record<string, any>): AppRecord {
     gateway: row.gateway_state ? { state: row.gateway_state, detail: row.gateway_detail ?? null, since: row.gateway_since } : null,
     commandsProblem: row.commands_problem_kind ? { kind: row.commands_problem_kind, detail: row.commands_problem ?? "" } : null,
     entryPoint: row.entry_point_command ?? null,
+    redirect: row.oauth_redirect ?? null, activitySeen: row.activity_seen, smallActivityGuild: row.small_activity_guild,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }

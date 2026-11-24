@@ -68,7 +68,7 @@ export const PAGE_CALL_ID = /^[A-Za-z0-9_-]{8,80}$/;
 export const PAGE_ACCESS: readonly PageAccess[] = ["owner", "guildAdmin", "member"];
 export const PAGE_RIGHTS: readonly PageRights[] = ["owner", "manager", "member"];
 export const DEFAULT_INPUT: JsonSchema = Object.freeze({ type: "object", properties: {}, additionalProperties: false }) as JsonSchema;
-/** What a data handler is told when it tries anything but reading (run.ts, local-db.ts). */
+/** What a data handler is told when it tries anything but reading (run.ts, workerd-store.ts). */
 export const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
 
 /** Whether `rights` may call something declared `access`. */

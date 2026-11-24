@@ -4,7 +4,7 @@
  */
 
 import { setTimeout as pause } from "node:timers/promises";
-import type { EndUser, EndUserLedgerEntry } from "@camelai/run";
+import type { EndUser } from "@camelai/run";
 import { BUILDER_V2_RUNTIME, V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, type BuilderV2, type BuilderV2Tenant, type V2AgentUpsert, type V2Run } from "./builder-v2.ts";
 export { V2_COMPACT_THRESHOLD_TOKENS, type V2AgentUpsert };
 import { encodeSkillSlug, type CamelRunSkillInput, type CamelRunSkillSummary } from "../api/skills.ts";
@@ -25,7 +25,6 @@ export interface CamelRunConfig {
   apiKey: string;
   fetch?: typeof globalThis.fetch;
   builderV2?: (agent: string) => Promise<BuilderV2 | undefined>;
-  voiceV2?: { url?: string; apiKey: string };
   /** CamelRun v2 tenant credentials (routes all operator calls to BUILDER_V2_RUNTIME with v2.apiKey). */
   v2?: BuilderV2Tenant | { url?: string; apiKey: string };
 }
@@ -97,32 +96,6 @@ export interface EventFrame { id: string; data: Record<string, any> }
 
 export const AGENT_FILE_PATH = /^\/(workspace|bot)(\/(?!\.\.?(\/|$))[^/\0]+)+$/;
 export const agentFilePath = (path: unknown): string | null => typeof path === "string" && path.length <= 1024 && AGENT_FILE_PATH.test(path) ? path : null;
-
-export const HANDOFF_RETRY = Object.freeze({ attempts: 4, baseMs: 250, maxWaitMs: 2_000 });
-
-export function retryHandoffs(base: typeof globalThis.fetch, options: { attempts?: number; baseMs?: number; maxWaitMs?: number } = {}): typeof globalThis.fetch {
-  const { attempts, baseMs, maxWaitMs } = { ...HANDOFF_RETRY, ...options };
-  return async (input, init) => {
-    const replayable = !(input instanceof Request && input.body) && !(init?.body instanceof ReadableStream);
-    for (let attempt = 1; ; attempt++) {
-      const response = await base(input, init);
-      if (response.status !== 503 || attempt >= attempts || !replayable) return response;
-      const text = await response.clone().text().catch(() => "");
-      if (!/served by another node/i.test(text)) return response;
-      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-      const after = retryAfter(response.headers.get("retry-after"));
-      const wait = Math.min(maxWaitMs, after ?? baseMs * 2 ** (attempt - 1) * (0.5 + Math.random()));
-      console.error(JSON.stringify({ type: "camelrun_handoff_retry", attempt, waitMs: Math.round(wait) }));
-      await response.body?.cancel().catch(() => {});
-      await new Promise<void>((resolve, reject) => {
-        if (signal?.aborted) return reject(signal.reason);
-        const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, wait);
-        const stop = () => { clearTimeout(timer); reject(signal!.reason); };
-        signal?.addEventListener("abort", stop, { once: true });
-      });
-    }
-  };
-}
 
 function projectV2Message(row: {
   seq: number; role: string; createdAt: number;
@@ -272,35 +245,6 @@ export class CamelRun {
     if (limit !== undefined) {
       await this.setSpendLimit(agentId, limit === null ? 0 : Number(limit.usd ?? 0), signal);
     }
-  }
-
-  /** End-user credit endpoints: retired on v2 (replaced by LocalEndUserCredits in Postgres); kept only when v2 is unset for legacy tests. */
-  async endUser(id: string, buckets: string[], signal?: AbortSignal): Promise<EndUser> {
-    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
-    const query = buckets.length ? `?buckets=${buckets.map(encodeURIComponent).join(",")}` : "";
-    return (await this.call<EndUser>("GET", `/v1/end-users/${encodeURIComponent(id)}${query}`, signal ? { signal } : {}))!;
-  }
-  async endUserSettings(body: Record<string, unknown>): Promise<void> {
-    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
-    await this.call("PUT", "/v1/end-user-settings", { body, signal: AbortSignal.timeout(15_000) });
-  }
-  async endUserAllowances(id: string, allowances: Record<string, number | null>, sharedAllowances: Record<string, number | null> = {}): Promise<void> {
-    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
-    await this.call("PATCH", `/v1/end-users/${encodeURIComponent(id)}`, { body: { allowances, sharedAllowances }, signal: AbortSignal.timeout(15_000) });
-  }
-  async endUserEntry(id: string, body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown>; expiresAt?: number | Date; lot?: string }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
-    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
-    const expiresAt = body.expiresAt instanceof Date ? body.expiresAt.getTime() : body.expiresAt;
-    return (await this.call<{ entry: EndUserLedgerEntry; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/entries`, { body: { ...body, ...(expiresAt === undefined ? {} : { expiresAt }) } }))!;
-  }
-  async markLot(id: string, body: { key: string; amount: number; expiresAt: number }): Promise<{ lot: EndUserLot; replayed: boolean }> {
-    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
-    return (await this.call<{ lot: EndUserLot; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/lots`, { body }))!;
-  }
-  async endUserUsage(id: string, query: { from: number; to: number; step: "hour" | "day"; bucket?: string }): Promise<EndUserUsage> {
-    if (this.useV2) throw new CamelRunError(410, "CamelRun v1 end-user credit endpoints are retired; enable LOCAL_END_USER_CREDITS.", "end_user_credits_retired");
-    const params = new URLSearchParams({ from: String(query.from), to: String(query.to), step: query.step, ...(query.bucket ? { bucket: query.bucket } : {}) });
-    return (await this.call<EndUserUsage>("GET", `/v1/end-users/${encodeURIComponent(id)}/usage?${params}`))!;
   }
 
   /** A request's record, waiting up to `wait` seconds for a running one to settle. */
@@ -584,7 +528,6 @@ export class CamelRun {
   }
 
   private voiceV2Base() {
-    if (this.config.voiceV2) return { url: (this.config.voiceV2.url ?? BUILDER_V2_RUNTIME).replace(/\/+$/, ""), apiKey: this.config.voiceV2.apiKey };
     return { url: `${this.v2Origin}/v2`, apiKey: this.v2ApiKey };
   }
 

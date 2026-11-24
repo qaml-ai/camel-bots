@@ -28,7 +28,7 @@ test("CamelRun routes native v2 agt_ voice calls to /v2/voice/calls and verifies
   const client = new CamelRun({
     url: "https://legacy.test",
     apiKey: "v1-key",
-    voiceV2: { url: "https://v2.test/v2", apiKey: "v2-key" },
+    v2: { tenantId: "t_v2", apiKey: "v2-key" },
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       seen.push({
@@ -56,10 +56,10 @@ test("CamelRun routes native v2 agt_ voice calls to /v2/voice/calls and verifies
   await client.endVoiceCall(created.id, "requested");
 
   assert.deepEqual(seen.map(s => `${s.method} ${s.url} (${s.auth})`), [
-    "POST https://v2.test/v2/voice/calls (Bearer v2-key)",
-    "PATCH https://v2.test/v2/voice/calls/vc_1234567890abcdef12345678 (Bearer v2-key)",
-    "POST https://v2.test/v2/voice/calls/vc_1234567890abcdef12345678/transcript (Bearer v2-key)",
-    "POST https://v2.test/v2/voice/calls/vc_1234567890abcdef12345678/end (Bearer v2-key)",
+    "POST https://run.camelai.com/v2/voice/calls (Bearer v2-key)",
+    "PATCH https://run.camelai.com/v2/voice/calls/vc_1234567890abcdef12345678 (Bearer v2-key)",
+    "POST https://run.camelai.com/v2/voice/calls/vc_1234567890abcdef12345678/transcript (Bearer v2-key)",
+    "POST https://run.camelai.com/v2/voice/calls/vc_1234567890abcdef12345678/end (Bearer v2-key)",
   ]);
 
   const secret = "whsec_test_v2_secret";

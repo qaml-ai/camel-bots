@@ -49,7 +49,7 @@ function runRetry() {
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
-  node: "reports-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s",
+  node: "reports-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s",
   pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
@@ -169,21 +169,23 @@ test("feedback: someone else's bot is left out; a turn without tool calls, or a 
   assert.ok(email.text.includes("(couldn't be read)") && email.text.includes("camel-bots: unknown"));
 });
 
-test("a bot token in a report, or in a tool's error it attaches, is removed before it is stored or emailed", async () => {
+test("reports remove bot tokens and editor invites before storage and email", async () => {
   const token = `${Buffer.from("1558342476270538905").toString("base64").replace(/=+$/, "")}.GAbcde.${"k".repeat(38)}`;
+  const invite = "aB_9-".repeat(8) + "end";
   camelRun.agent(asAna.agent)!.history = [
     { role: "user", content: "it won't connect", timestamp: 1 },
-    { role: "toolResult", toolName: "switch_app", isError: true, content: [{ type: "text", text: `refused ${token}` }], timestamp: 2 },
+    { role: "toolResult", toolName: "switch_app", isError: true, content: [{ type: "text", text: `refused ${token} /api/bot-invites/${invite}/join` }], timestamp: 2 },
   ];
   const sentBefore = sent.length;
-  const reported = await tool("report_issue", { kind: "bug", summary: `Token ${token} fails`, details: `They pasted Bot ${token} in the chat.` });
+  const reported = await tool("report_issue", { kind: "bug", summary: `Token ${token} fails at /join/${invite}`, details: `They pasted Bot ${token} and ${publicUrl}/api/bot-invites/${invite} in the chat.` });
   assert.equal(reported.error, false, reported.value);
   const stored = await row(reported.value.reportId);
-  assert.equal(stored.summary, "Token [token removed] fails");
-  assert.equal(stored.details, "They pasted Bot [token removed] in the chat.");
-  assert.equal(stored.context.recentTools[0].error, "refused [token removed]");
+  assert.equal(stored.summary, "Token [token removed] fails at /join/[invite removed]");
+  assert.equal(stored.details, `They pasted Bot [token removed] and ${publicUrl}/api/bot-invites/[invite removed] in the chat.`);
+  assert.equal(stored.context.recentTools[0].error, "refused [token removed] /api/bot-invites/[invite removed]/join");
   await node.reports!.settled();
   assert.ok(!JSON.stringify(sent.slice(sentBefore)).includes(token));
+  assert.ok(!JSON.stringify(sent.slice(sentBefore)).includes(invite));
   // Out of the hour's count, which a later test counts on.
   await db.query("delete from issue_reports where id = $1", [reported.value.reportId]);
 });

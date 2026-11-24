@@ -1,14 +1,16 @@
 import type { ChatInput, ToolPart } from "@camelai/run/chat";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
 // This isolated view test uses English; the provider and language handoff run in localization-mobile.spec.ts.
 vi.mock("@/i18n", async (original) => {
   const actual = await original<typeof import("@/i18n")>();
   return { ...actual, useI18n: () => ({ locale: "en", t: actual.formatMessage }), T: ({ source }: { source: string }) => source };
 });
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Bot, BuilderChat } from "@/api";
+import { keys } from "@/api/queries";
 import { CARDS } from "@/pages/discord/chat/cards";
 import { EXPIRED, SUPERSEDED, declinedAnswer } from "./inputs";
 import { cardPrompt, choiceOptions, helloParts, pickServerChoice, pickServerText, typedApprovalOf } from "./cards";
@@ -128,4 +130,94 @@ it("typed made-with approvals accept only the direction on the card", () => {
     expect(typedApprovalOf(shown ? "put it back" : "take it off", part, bots, 5_000)?.id).toBe("in");
     expect(typedApprovalOf(shown ? "take it off" : "put it back", part, bots, 5_000)).toBeNull();
   }
+});
+
+describe("camel-builder's card for putting a dashboard inside Discord", () => {
+  type Activity = NonNullable<NonNullable<Bot["app"]>["activity"]>;
+  const todo: Activity = { on: false, clientSecret: false, redirect: "none", seen: false };
+  const juniper = (activity: Activity = todo, patch: Partial<Bot> = {}) => ({
+    id: "bot_juniper", name: "juniper", avatarEmoji: "🌿", status: "live", releasedVersion: 1, draftChanged: false,
+    bindings: [{ guildId: "900000000000000001", guildName: "Cozy Corner", channelId: "910000000000000003", channelName: "memes" }],
+    app: { id: "1300000000000000099", name: "Juniper", avatarUrl: null, status: "ready", activity }, ...patch,
+  }) as unknown as Bot;
+  const url = "https://bots.example/bots/bot_juniper?tab=dashboard&setup=discord";
+  const waiting: ToolPart = {
+    type: "tool", id: "a", name: "bot__request_activity_setup", args: { bot: "bot_juniper" }, state: "input_required",
+    input: { id: "in", agent: "a", requestId: "r", toolCallId: "t", kind: "url", message: "Put @juniper's dashboard inside Discord", detail: { url }, responders: {}, state: "pending", createdAt: 0, expiresAt: 0, answering: false } as ChatInput,
+  };
+  const settled = (data: Record<string, unknown>): ToolPart => ({ ...waiting, input: undefined, state: "done", result: { data, text: JSON.stringify(data), content: [] } });
+  /** The card's words as read (the bot as its bold @name), and its buttons' and links' labels. */
+  const render = (part: ToolPart, bot: Bot, me = { sharedActivity: true }) => {
+    const client = new QueryClient();
+    client.setQueryData(keys.bot(bot.id), bot);
+    client.setQueryData(keys.me, me);
+    client.setQueryData(keys.pages(bot.id, "900000000000000001", false), [{ id: "index", title: "Leaderboard", access: "member" }]);
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(CARDS.activity, { part, chat: {} as BuilderChat, bots: [bot], onMention: () => {} })));
+    const text = html.replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'");
+    const controls = [...html.matchAll(/<(button|a)\b[^>]*>(.*?)<\/\1>/g)].map(match => match[2]!.replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'"));
+    return { html, text, controls };
+  };
+
+  it("asks the owner while it waits: the title, one line, Set it up or Continue, and Not now", () => {
+    const first = render(waiting, juniper());
+    expect(first.text).toContain("Put @juniper's dashboard inside Discord");
+    expect(first.text).toContain("4 steps in Discord's Developer Portal, its site for bot makers. About 5 minutes. @juniper stays online.");
+    // The bot is named in bold, as an approval names it: nothing to press.
+    expect(first.html).toContain('<strong class="font-semibold text-dc-strong">@juniper</strong>');
+    expect(first.controls).toEqual(["Set it up", "Not now"]);
+    // Activities on already: where it stands, in the Dashboard card's own words.
+    const later = render(waiting, juniper({ ...todo, on: true }));
+    expect(later.text).toContain("1 of 4 done. Next, add camelBots' link.");
+    expect(later.controls).toEqual(["Continue", "Not now"]);
+  });
+
+  it("follows the bot as it is now once the call is over", () => {
+    // Closed before it was ready: a line with a dashed ring (not finished, not failed), and the way back in.
+    const closed = render(settled({ done: false, closed: true }), juniper());
+    expect(closed.controls).toEqual(["Set it up"]);
+    expect(closed.text).toBe("Not set up yet. Set it up");
+    expect(closed.html).toContain("border-dashed");
+    expect(closed.html).not.toContain("lucide-x");
+    const some = render(settled({ done: false, closed: true }), juniper({ on: true, clientSecret: true, redirect: "ours", seen: false }));
+    expect(some.text).toContain("2 of 4 done. Continue setup");
+    // The tool said done, but the bot says what's left (step 4 here, after the server answered at step 3).
+    expect(render(settled({ done: true }), juniper({ on: true, clientSecret: true, redirect: "ours", seen: false })).controls).toEqual(["Continue setup"]);
+    // All 4: a line with a tick, and a link to try it in its first own channel.
+    const done = render(settled({ done: true, already: true }), juniper({ on: true, clientSecret: true, redirect: "other", seen: true }));
+    expect(done.text).toBe("@juniper's dashboard opens inside Discord. Try it in Discord");
+    expect(done.controls).toEqual(["Try it in Discord"]);
+    expect(done.html).toContain('href="https://discord.com/channels/900000000000000001/910000000000000003"');
+    expect(done.html).toContain("lucide-check");
+    expect(render(settled({ done: true }), juniper({ on: true, clientSecret: true, redirect: "ours", seen: true }, { bindings: [] })).html).toContain('href="https://discord.com/app"');
+  });
+
+  it("on camelBot says there is nothing to set up, with a link to try it, only while camelBot can open it", () => {
+    const mochi = juniper(todo, { id: "bot_mochi", name: "mochi", app: null });
+    const part = { ...settled({ done: true, onCamelsApp: true, nothingToSetUp: true }), args: { bot: "bot_mochi" } };
+    const shown = render(part, mochi);
+    // The same tick line as a finished setup, with what to press under it.
+    expect(shown.text).toBe("@mochi's dashboard opens inside Discord. Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch. Try it in Discord");
+    expect(shown.controls).toEqual(["Try it in Discord"]);
+    expect(shown.html).toContain("lucide-check");
+    expect(shown.html).toContain('href="https://discord.com/channels/900000000000000001/910000000000000003"');
+    expect(render(part, mochi, { sharedActivity: false }).html).toBe("");
+  });
+
+  it("shows nothing while the call is still being worked out", () => {
+    for (const state of ["running", "input_streaming"] as const) {
+      expect(render({ ...waiting, input: undefined, state }, juniper()).html).toBe("");
+      expect(render({ ...waiting, input: undefined, state, args: { bot: "bot_mochi" } }, juniper(todo, { id: "bot_mochi", name: "mochi", app: null })).html).toBe("");
+    }
+  });
+
+  it("tells an editor who can set it up, and shows nothing without a bot or a page", () => {
+    const editor = juniper(todo, { sharing: { role: "collaborator", owner: "u1", ownerName: "Rowan" } } as Partial<Bot>);
+    expect(render(waiting, editor).text).toBe("Only Rowan, its owner, can set this up.");
+    expect(render(waiting, juniper(todo, { sharing: { role: "collaborator", owner: "u1", ownerName: null } } as Partial<Bot>)).text).toBe("Only the bot's owner can set this up.");
+    expect(render(settled({ done: false, onlyOwner: "Rowan" }), juniper()).text).toBe("Only Rowan, its owner, can set this up.");
+    expect(render(settled({ done: false, needsPage: true }), juniper()).html).toBe("");
+    expect(render({ ...waiting, input: { ...waiting.input!, detail: { url: "https://bots.example/bots/bot_other?setup=discord" } }, args: {} }, juniper()).html).toBe("");
+    const failed = render({ ...waiting, input: undefined, state: "error", result: { text: "Discord is unavailable.", content: [] } }, juniper());
+    expect(failed.text).toBe("Discord is unavailable.");
+  });
 });

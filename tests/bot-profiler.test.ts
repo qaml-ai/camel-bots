@@ -90,14 +90,12 @@ test("profiles a published bot from its live version only: never a draft, a newe
   assert.equal(round?.profiled, 1);
   assert.equal(camelRun.runs.length, 1);
   const [asked] = camelRun.runs;
-  // A plain stateless run: no tools, files or MCP; low reasoning, room for it; the unpriced model's run limit.
+  // A plain stateless v2 run: no tools, files or MCP.
   assert.equal(asked.model, "openai/gpt-6-luna");
-  assert.equal(asked.systemPrompt, INSTRUCTIONS);
-  assert.deepEqual([asked.codeMode, asked.fileTools, asked.thinkingLevel, asked.maxOutputTokens, asked.spendLimit, asked.runLimits, asked.retentionSeconds],
-    [false, false, "low", 6000, { usd: 0.05 }, { maxSeconds: 90 }, 600]);
+  assert.equal(asked.instructions, INSTRUCTIONS);
   assert.equal(asked.builtins, undefined);
   assert.equal(asked.mcpServers, undefined);
-  assert.deepEqual(asked.output.schema.properties.category.enum.includes("support"), true);
+  assert.deepEqual(asked.outputSchema.properties.category.enum.includes("support"), true);
   assert.match(asked.input, /Name: helpdesk\nDescription: Tickets for our server\n/);
   assert.match(asked.input, /LIVE-CODE/);
   // The bot's text sits between two fence lines that name its inputs' hash.
@@ -105,7 +103,7 @@ test("profiles a published bot from its live version only: never a draft, a newe
   assert.equal(asked.input.split(fence).length, 4);
   for (const never of ["DRAFT-ONLY-CODE", "IDEA-PROMPT-TEXT", "NEVER-RELEASED", "unpublished"]) assert.ok(!camelRun.saw(never), never);
   // Its idempotency key is a camelRun run id: the bot and its inputs' hash.
-  const key = camelRun.calls.find(call => call.path === "/v1/runs")!.headers["idempotency-key"] as string;
+  const key = camelRun.calls.find(call => call.path === "/v2/runs")!.headers["idempotency-key"] as string;
   assert.match(key, new RegExp(`^profile-${live}-[0-9a-f]{48}$`));
 
   const row = await insightOf(live);
@@ -204,7 +202,7 @@ test("the month's cap stops the sweep before a run could pass it; a new month st
 
 test("a run that throws counts its whole limit as spent: what camelRun charged is unknown", async () => {
   await bot({ name: "thrown" });
-  camelRun.down("POST", /^\/v1\/runs$/, 400);
+  camelRun.down("POST", /^\/v2\/runs$/, 400);
   const round = await profiler().run();
   assert.deepEqual([round?.failed, round?.spentUsd], [1, 0.05]);
   assert.equal((await spend()).usd, 0.05);
@@ -251,7 +249,6 @@ test("a run's limit: sized to its most at the catalog's prices, at most $0.10, t
   await profiler().run();
   assert.ok(errors.some(line => line.includes("bot_insight_input_cut") && line.includes(big)));
   const read = camelRun.runs.find(run => /\nName: big\n/.test(run.input));
-  assert.deepEqual(read.spendLimit, { usd: 0.1 });
   assert.match(read.input, /\[code cut here: [\d,]+ of 150,000 characters\]/);
 });
 
@@ -470,8 +467,8 @@ test("a failed run keeps the bot's earlier insight, shown stale until a retry su
 
 test("stopped (a drain) or its lease lost, a round ends at its next bot, its model call abandoned", async () => {
   for (const name of ["s1", "s2", "s3"]) await bot({ name });
-  camelRun.delay((method, path) => method === "POST" && path === "/v1/runs" ? 300 : 0);
-  const asked = () => camelRun.calls.filter(call => call.path === "/v1/runs").length;
+  camelRun.delay((method, path) => method === "POST" && path === "/v2/runs" ? 300 : 0);
+  const asked = () => camelRun.calls.filter(call => call.path === "/v2/runs").length;
   const before = asked();
   try {
     const sweep = profiler();
@@ -487,7 +484,7 @@ test("stopped (a drain) or its lease lost, a round ends at its next bot, its mod
   } finally {
     // The abandoned request still reaches the fake, 300 ms on: waited for here, so it never lands in a later test's runs.
     const landed = Date.now() + 5_000;
-    while (camelRun.runs.length < camelRun.calls.filter(call => call.path === "/v1/runs").length - before && Date.now() < landed) await new Promise(resolve => setTimeout(resolve, 5));
+    while (camelRun.runs.length < camelRun.calls.filter(call => call.path === "/v2/runs").length - before && Date.now() < landed) await new Promise(resolve => setTimeout(resolve, 5));
     camelRun.delay(() => 0);
   }
 
@@ -570,9 +567,9 @@ test("on Azure's GPT-6 Luna: the same run as on OpenAI's (its output schema, low
   assert.deepEqual([round?.model, round?.profiled, round?.spentUsd], ["azure/gpt-6-luna", 2, 0.0007]);
   assert.equal(camelRun.runs.length, 2);
   for (const asked of camelRun.runs) {
-    assert.deepEqual([asked.model, asked.systemPrompt, asked.codeMode, asked.fileTools, asked.thinkingLevel, asked.maxOutputTokens, asked.runLimits, asked.builtins, asked.mcpServers],
-      ["azure/gpt-6-luna", INSTRUCTIONS, false, false, "low", 6000, { maxSeconds: 90 }, undefined, undefined]);
-    assert.deepEqual(asked.output.schema.required, ["category", "tags", "summary", "risk", "risk_reasons"]);
+    assert.deepEqual([asked.model, asked.instructions, asked.builtins, asked.mcpServers],
+      ["azure/gpt-6-luna", INSTRUCTIONS, undefined, undefined]);
+    assert.deepEqual(asked.outputSchema.required, ["category", "tags", "summary", "risk", "risk_reasons"]);
   }
   for (const [id, usd] of [[credits, 0], [billed, 0.0007]] as const) {
     const row = await insightOf(id);

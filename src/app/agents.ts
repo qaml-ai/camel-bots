@@ -116,10 +116,8 @@ export interface AgentsOptions {
   previewDailyUsd?: number;
   /** The model of every bot's agents (BOT_MODEL), whatever their manifests name; camelRun's default without it. */
   model?: string;
-  /** The shared v2 tenant, used for any `agt_...` bot agent and (when `v2Agents` is on) new agent provisioning. */
+  /** The shared v2 tenant: when set, all bot/preview/voice agents run directly on CamelRun v2. */
   v2Tenant?: BuilderV2Tenant;
-  /** Provision new bot/preview/voice agents directly on CamelRun v2 instead of v1 definitions/agents. */
-  v2Agents?: boolean;
   /** Local Postgres end-user credits (when enabled, checked before starting turns). */
   credits?: EndUserCredits;
 }
@@ -309,7 +307,7 @@ export class BotAgents {
   private v2AgentSetup(
     bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest,
     subject: string, context: Record<string, unknown>, extraInstructions?: string,
-  ): Record<string, unknown> {
+  ): { setup: Record<string, unknown>; needsRepo: boolean } {
     const builtins = new Set(config.builtins ?? []);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
     if (config.model) modelIgnored(bot, `agent:${name}`);
@@ -322,18 +320,31 @@ export class BotAgents {
     const baseInstructions = `${preamble(botName, builtins.has("images"))}\n\n${config.instructions}`;
     const instructions = extraInstructions ? `${baseInstructions}\n\n${extraInstructions}` : baseInstructions;
     return {
-      instructions,
-      model: this.model || "azure/gpt-6.1-terra",
-      spendLimitUsd: 0,
-      builtins: v2Builtins,
-      mcpServers: tools.length && this.options.publicUrl && this.options.v2Tenant ? [{
-        name: "bot",
-        url: new URL(toolsPath(bot), this.options.publicUrl).toString(),
-        auth: { type: "runtime" as const },
-        audience: toolsAudience(this.options.v2Tenant.tenantId, bot, this.options.publicUrl),
-      }] : [],
-      toolIdentity: { subject, context },
+      needsRepo: builtins.has("files"),
+      setup: {
+        instructions,
+        model: this.model || "azure/gpt-6.1-terra",
+        spendLimitUsd: 0,
+        builtins: v2Builtins,
+        mcpServers: tools.length && this.options.publicUrl && this.options.v2Tenant ? [{
+          name: "bot",
+          url: new URL(toolsPath(bot), this.options.publicUrl).toString(),
+          auth: { type: "runtime" as const },
+          audience: toolsAudience(this.options.v2Tenant.tenantId, bot, this.options.publicUrl),
+          allowTools: tools.map(tool => tool.name),
+        }] : [],
+        toolIdentity: { subject, context },
+      },
     };
+  }
+
+  private async upsertV2Agent(key: string, prepared: { setup: Record<string, unknown>; needsRepo: boolean }): Promise<{ id: string; agentToken?: string }> {
+    const tenant = this.options.v2Tenant!;
+    if (prepared.needsRepo) {
+      return BuilderV2.provisionWithToken(tenant, key, prepared.setup, this.options.camelRun.fetch);
+    }
+    const { id, agentToken } = await BuilderV2.upsertAgent(tenant, key, prepared.setup, this.options.camelRun.fetch);
+    return { id, ...(typeof agentToken === "string" && agentToken ? { agentToken } : {}) };
   }
 
   /**
@@ -341,7 +352,7 @@ export class BotAgents {
    * know, and its message fails the release before anything changes). Returns what `apply` then applies.
    */
   async prepare(bot: string, botName: string, manifest: BotManifest): Promise<Array<{ name: string; id: string; revision: number }>> {
-    if (this.options.v2Agents && this.options.v2Tenant) {
+    if (this.options.v2Tenant) {
       return Object.keys(manifest.agents ?? {}).map(name => ({ name, id: "v2", revision: 1 }));
     }
     const prepared = [];
@@ -394,8 +405,8 @@ export class BotAgents {
             const { rows: live } = await this.options.db.query<{ key: string; agent_id: string }>(
               "select key, agent_id from bot_agents where bot = $1 and name = $2 and agent_id like 'agt_%'", [bot, name]);
             for (const row of live) {
-              const setup = this.v2AgentSetup(bot, botName, name, config, version!.manifest, botSubject(bot, owner), { bot, agent: name, key: row.key });
-              await BuilderV2.provision(this.options.v2Tenant, this.agentKey(bot, name, row.key), setup, this.options.camelRun.fetch).catch(error => {
+              const prepared = this.v2AgentSetup(bot, botName, name, config, version!.manifest, botSubject(bot, owner), { bot, agent: name, key: row.key });
+              await this.upsertV2Agent(this.agentKey(bot, name, row.key), prepared).catch(error => {
                 console.error(JSON.stringify({ type: "agent_v2_apply_failed", bot, name, agent: row.agent_id, error: (error as Error).message }));
               });
             }
@@ -447,7 +458,7 @@ export class BotAgents {
 
   /** A definition gone from camelRun: already gone (or retired on v2) is fine. */
   private async deleteDefinition(id: string) {
-    if (id === "v2" || this.options.v2Agents) return;
+    if (id === "v2" || this.options.v2Tenant) return;
     await this.runtime.deleteDefinition(id).catch(error => {
       const status = (error as { status?: number }).status;
       if (status !== 404 && status !== 410) throw error;
@@ -520,7 +531,7 @@ export class BotAgents {
     const { db } = this.options;
     const names = Object.keys(manifest.agents ?? {});
     if (!names.length) return;
-    const v2 = Boolean(this.options.v2Agents && this.options.v2Tenant);
+    const v2 = Boolean(this.options.v2Tenant);
     const { rowCount } = await db.query(`
       select 1 from bot_agent_definitions where bot = $1 and name = any($2) and model is distinct from $3
         and not (model_failed is not distinct from $3 and model_failed_at > now() - $4 * interval '1 millisecond')
@@ -688,9 +699,9 @@ export class BotAgents {
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     let sessionId: string;
     let agentToken: string | undefined;
-    if (this.options.v2Agents && this.options.v2Tenant) {
-      const setup = this.v2AgentSetup(bot, botName, voice.name, voice.config, voice.manifest, botSubject(bot, owner), { bot, agent: voice.name, key }, VOICE_NOTE);
-      const provisioned = await BuilderV2.provisionWithToken(this.options.v2Tenant, this.agentKey(bot, voice.name, `voice-inline:${guild}`), setup, this.options.camelRun.fetch);
+    if (this.options.v2Tenant) {
+      const prepared = this.v2AgentSetup(bot, botName, voice.name, voice.config, voice.manifest, botSubject(bot, owner), { bot, agent: voice.name, key }, VOICE_NOTE);
+      const provisioned = await this.upsertV2Agent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), prepared);
       sessionId = provisioned.id;
       agentToken = provisioned.agentToken;
     } else {
@@ -737,13 +748,13 @@ export class BotAgents {
       limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
       throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
     }
-    if (this.options.v2Agents && this.options.v2Tenant) {
+    if (this.options.v2Tenant) {
       const config = manifest.agents![name];
       const profile = await db.query("select name from discord_bots where bot = $1", [bot]);
       const botName = profile.rows[0]?.name ?? bot;
       const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
-      const setup = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key });
-      const agentId = await BuilderV2.provision(this.options.v2Tenant, this.agentKey(bot, name, key), setup, this.options.camelRun.fetch);
+      const prepared = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key });
+      const { id: agentId } = await this.upsertV2Agent(this.agentKey(bot, name, key), prepared);
       await db.query(`
         insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
         on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, name, key, agentId]);
@@ -943,9 +954,9 @@ export class BotAgents {
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     let sessionId: string;
     let agentToken: string | undefined;
-    if (this.options.v2Agents && this.options.v2Tenant) {
-      const setup = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key, preview: generation, code });
-      const provisioned = await BuilderV2.provisionWithToken(this.options.v2Tenant, this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), setup, this.options.camelRun.fetch).catch(async error => {
+    if (this.options.v2Tenant) {
+      const prepared = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key, preview: generation, code });
+      const provisioned = await this.upsertV2Agent(this.agentKey(bot, name, `preview-inline:${generation}:${code}:${key}`), prepared).catch(async error => {
         const status = (error as { status?: number }).status ?? 0;
         throw status >= 400 && status < 500 && status !== 429 ? await this.refused(error, bot, name, code) : error;
       });

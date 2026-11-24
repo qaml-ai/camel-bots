@@ -60,7 +60,7 @@ const mailer = {
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
-  node: "help-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "help-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -201,6 +201,24 @@ test("with an email: stored once as HR-XXXX (201, then 200 for the same requestI
   // The bug reports' own emails never take a help request.
   await node.reports!.settled();
   assert.ok(!sent.some(message => /^\[camel-bots (help|bug|feedback)\]/.test(message.subject) && message.text.includes(id)));
+});
+
+test("help removes editor invites from the description, page and emails, and recognizes a retry", async () => {
+  const invite = "aB_9-".repeat(8) + "end";
+  const body = request({ description: `Can't open /join/${invite}`, page: `${publicUrl}/api/bot-invites/${invite}` });
+  const sent = await ask("ana", body);
+  assert.equal(sent.status, 201);
+  const stored = await row(sent.body.id);
+  assert.equal(stored.summary, "Can't open /join/[invite removed]");
+  assert.equal(stored.details, stored.summary);
+  assert.equal(stored.context.page, `${publicUrl}/api/bot-invites/[invite removed]`);
+  const retry = await ask("ana", body);
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.id, sent.body.id);
+  await help.settled();
+  const mails = mailsFor(sent.body.id);
+  assert.equal(mails.length, 2);
+  assert.ok(!JSON.stringify(mails).includes(invite));
 });
 
 test("no email: the team's email only, marked [NO EMAIL], with how to reach them; replyEmail is null", async () => {

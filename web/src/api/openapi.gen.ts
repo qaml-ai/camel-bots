@@ -909,7 +909,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Only its owner, signed in: camel-builder can't */
+        /** Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Its signed-in owner and editors can change these limits. camel-builder can't */
         put: operations["putApiBotsBy_idSafetylimits"];
         post?: never;
         delete?: never;
@@ -1794,6 +1794,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/draft/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Non-destructively reset draft HEAD to the live version (default), pre-brief checkpoint, or a released version number without touching the live bot (409 manager_busy while its manager works on a brief) */
+        post: operations["postApiBotsBy_idDraftReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Diff the bot's CamelFS draft against the live release (or any two refs/versions/commits) */
+        get: operations["getApiBotsBy_idDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/install": {
         parameters: {
             query?: never;
@@ -2032,6 +2066,23 @@ export interface paths {
         post?: never;
         /** Unshare the bot (its owner): its editors leave and pending invites are revoked, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator */
         delete: operations["deleteApiBotsBy_idSharing"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/editor-invite-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The editor invite made by this approval card, for its owner */
+        get: operations["getApiBotsBy_idEditorinvitecard"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2405,23 +2456,6 @@ export interface paths {
         put?: never;
         /** A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint */
         post: operations["postApiBuilderSession"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/builder/workers/{agentId}/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Stop one of camel-builder's workers (work_on_bot: the agent its call answered with): its task ends, and camel-builder hears so. The user's own only (404 otherwise) */
-        post: operations["postApiBuilderWorkersBy_agentIdStop"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3109,6 +3143,10 @@ export interface components {
             username: string;
             /** @description How long it works: 1 to 30 days, 7 by default */
             days?: number;
+        };
+        EditorInviteCard: {
+            username: string;
+            url: string;
         };
         BotInvite: {
             /** @description The invite link: shown only now */
@@ -4271,6 +4309,48 @@ export interface components {
             /** @description Bot-wide test settings available to copy when publishing the first version with settings */
             testSettings: components["schemas"]["TestSetting"][];
         };
+        ResetDraft: {
+            /** @description What to reset draft HEAD to: "live" (default), "pre_brief" (HEAD before the last manager brief), or a released version number */
+            target?: ("live" | "pre_brief") | number;
+        };
+        DraftReset: {
+            bot: string;
+            target: ("live" | "pre_brief") | number;
+            targetCommit: string;
+            commit: string;
+            version?: number;
+            briefId?: string;
+            migrationWarning?: string;
+        };
+        BotDiffFile: {
+            path: string;
+            /** @enum {string} */
+            status: "added" | "modified" | "deleted";
+            oldHash?: string;
+            newHash?: string;
+            oldSize?: number;
+            newSize?: number;
+            additions?: number;
+            deletions?: number;
+            binary?: boolean;
+            patch?: string;
+            truncated?: boolean;
+        };
+        BotDiff: {
+            from: string;
+            to: string;
+            fromTree?: string;
+            toTree?: string;
+            identical: boolean;
+            summary: {
+                added: number;
+                modified: number;
+                deleted: number;
+                totalFiles: number;
+            };
+            files: components["schemas"]["BotDiffFile"][];
+            truncated: boolean;
+        };
         /** @description Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot */
         BotReach: {
             /** @description Channels it's added to where its own app's role lacks what it needs, as Discord says now */
@@ -5284,6 +5364,10 @@ export interface components {
             /** @enum {string} */
             rights: "owner" | "manager" | "member";
         };
+        ActivityNoBots: {
+            manages: boolean;
+            mine: components["schemas"]["ActivityBot"][];
+        };
         ActivitySession: {
             session: string;
             expiresAt: string;
@@ -5303,6 +5387,7 @@ export interface components {
             page: string | null;
             /** @enum {string|null} */
             empty: "dm" | "no_bots" | null;
+            noBots?: components["schemas"]["ActivityNoBots"] | null;
         };
         ActivityBots: {
             bots: components["schemas"]["ActivityBot"][];
@@ -9521,6 +9606,83 @@ export interface operations {
             };
         };
     };
+    postApiBotsBy_idDraftReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetDraft"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftReset"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idDiff: {
+        parameters: {
+            query?: {
+                /** @description Base ref, commit SHA, "live" (default), "pre_brief", or version number */
+                from?: string;
+                /** @description Target ref, commit SHA, or version number (default: refs/heads/main) */
+                to?: string;
+                /** @description Optional file path or prefix filter */
+                path?: string;
+                /** @description 1 for file stats without unified diff patches */
+                statOnly?: string;
+                /** @description Optional max patch bytes */
+                maxBytes?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotDiff"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiBotsBy_idInstall: {
         parameters: {
             query?: {
@@ -10117,6 +10279,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BotSharing"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idEditorinvitecard: {
+        parameters: {
+            query?: {
+                /** @description The reference from the approved call */
+                card?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditorInviteCard"];
                 };
             };
             /** @description An error */
@@ -10818,35 +11014,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BuilderSession"];
                 };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    postApiBuilderWorkersBy_agentIdStop: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agentId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Done */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description An error */
             default: {

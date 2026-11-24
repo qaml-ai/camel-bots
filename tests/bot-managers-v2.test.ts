@@ -48,10 +48,12 @@ test("toolServerV2 exposes all non-file orchestration tools (including work_on_b
   // All key orchestration, elicitation, app, profile, and approval tools must be present.
   for (const expected of [
     "work_on_bot", "list_bots", "open_bot", "create_bot", "update_bot", "publish_bot", "rollback_bot", "delete_bot",
+    "reset_draft", "diff_draft",
     "request_bot_token", "request_client_secret", "request_bot_secret", "request_install",
     "add_channel", "add_all_channels", "uninstall", "list_apps", "switch_app", "remove_app",
     "update_app_profile", "set_app_pictures", "enable_message_content", "enable_server_members",
     "set_bot_profile", "draw_picture", "save_file", "set_made_with",
+    "bot_page", "invite_editor", "remove_bot_secret", "turn_off_public_link",
     "template_updates", "update_templates", "undo_template_update",
     "pick_test_server", "post_hello", "search_voices", "report_issue",
     "check", "save", "preview", "preview_ui", "preview_data", "preview_transcript", "read_test_server", "logs", "failures",
@@ -82,7 +84,6 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     botDailyUsd: 0.45,
     decideDailyUsd: 0.25,
     triageDailyUsd: 10,
-    local: true,
   });
   await credits.configure();
 
@@ -161,6 +162,13 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
         inputs: [],
         usage: { costUsd: 0 },
         error: null,
+      });
+    }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}`) {
+      const head = runStatus === "completed" ? "sha_after_brief_1" : "sha_before_brief_1";
+      return Response.json({
+        repoId, name: "helper", lineage: "lin_1", defaultRef: "refs/heads/main", commit: head,
+        refs: [{ name: "refs/heads/main", commit: head, tree: `tree_${head}`, updatedAt: Date.now() }],
       });
     }
     if (method === "GET" && url.pathname === `/v2/repos/${repoId}/read-all`) {
@@ -242,6 +250,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.equal(mgrToolNames.has("save"), true);
   assert.equal(mgrToolNames.has("preview"), true);
   assert.equal(mgrToolNames.has("publish_bot"), false);
+  for (const tool of ["bot_page", "invite_editor", "remove_bot_secret", "turn_off_public_link"]) assert.equal(mgrToolNames.has(tool), false, tool);
   assert.equal(mgrToolNames.has("read_draft_file"), false);
 
   // Verify manager can call `check` using its native run ID (`req: run_mgr_101`).
@@ -267,11 +276,14 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   const remAfter = await credits.remaining(OWNER, BUILDER_BUCKET);
   assert.ok(Math.abs(remAfter.rawUsd - 1.38) < 1e-6, `Expected 1.38 remaining, got ${remAfter.rawUsd}`);
 
-  // Objective recorded on bot_managers.
+  // Objective recorded on bot_managers, and base_commit/end_commit recorded on manager_briefs.
   const { rows: [objRow] } = await db.query("select objective from bot_managers where bot = $1", [botId]);
   assert.equal(objRow.objective, "Keep /ping working");
+  const { rows: [commitRow] } = await db.query("select base_commit, end_commit from manager_briefs where id = $1", [sent.brief.id]);
+  assert.equal(commitRow.base_commit, "sha_before_brief_1");
+  assert.equal(commitRow.end_commit, "sha_after_brief_1");
 
-  // Exhaust credits -> next brief is refused immediately without calling /v2/agents/.../runs!
+  // Exhaust credits -> next brief reuses cached ensured manager (no extra PUT /v2/agents) and is refused immediately!
   await credits.debit(OWNER, BUILDER_BUCKET, 1.38, "exhaust-test");
   const refusedBrief = await builder.managers.send({
     bot: { id: botId, name: "helper" },
@@ -283,6 +295,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     words: null,
     callKey: "call_2",
   });
+  assert.equal(agentsUpserted.length, 1); // repeat send reused ensured manager cache!
   assert.equal(runsStarted.length, 1); // no second run started!
   const state = await builder.managers.state(OWNER, refusedBrief.brief.id);
   assert.equal(state?.status, "failed");
@@ -319,11 +332,12 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
     publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra", thinking: "high",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
-    v2Tenant: V2_TENANT, v2New: true,
+    v2Tenant: V2_TENANT,
   });
   await deploy1.ensureAgent(OWNER);
   assert.equal(defCalls.length, 1);
   assert.equal(defCalls[0]!.slug, definitionKey(PUBLIC_URL));
+  assert.equal(defCalls[0]!.body.model, "azure/gpt-6.1-terra");
   assert.match(defCalls[0]!.body.instructions, /work_on_bot/);
   assert.match(defCalls[0]!.body.instructions, /Credits are bought in Discord/);
   assert.equal(defCalls[0]!.body.thinking, undefined);
@@ -331,13 +345,14 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   assert.equal(defCalls[0]!.body.reasoning, undefined);
   assert.equal(agentCalls.length, 1);
   assert.equal(agentCalls[0]!.body.definition, definitionKey(PUBLIC_URL));
-  assert.equal(agentCalls[0]!.body.model, "azure/gpt-6.1-terra");
+  assert.equal(agentCalls[0]!.body.model, undefined);
 
   // Migrated v2 builder with empty setup ('') also syncs automatically on next ensureAgent!
   await db.query("update builder_agents set setup = '' where owner = $1", [OWNER]);
   await deploy1.ensureAgent(OWNER);
   assert.equal(agentCalls.length, 2);
-  assert.equal(agentCalls[1]!.body.model, "azure/gpt-6.1-terra");
+  assert.equal(agentCalls[1]!.body.definition, definitionKey(PUBLIC_URL));
+  assert.equal(agentCalls[1]!.body.model, undefined);
 
   // Deploy 2: model changed -> existing v2 agent is synced automatically on next ensureAgent!
   const deploy2 = new Builder({
@@ -345,13 +360,14 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
     publicUrl: PUBLIC_URL, v2Model: "openai/gpt-5",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
-    v2Tenant: V2_TENANT, v2New: true,
+    v2Tenant: V2_TENANT,
   });
   await deploy2.ensureAgent(OWNER);
   assert.equal(defCalls.length, 2);
   assert.equal(defCalls[1]!.body.model, "openai/gpt-5");
   assert.equal(agentCalls.length, 3);
-  assert.equal(agentCalls[2]!.body.model, "openai/gpt-5");
+  assert.equal(agentCalls[2]!.body.definition, definitionKey(PUBLIC_URL));
+  assert.equal(agentCalls[2]!.body.model, undefined);
 });
 
 test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page metadata, and v2ManagerModel splits builder vs manager models", async () => {
@@ -431,6 +447,12 @@ test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page
         startedAt: Date.now(), status: "running", text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
       });
     }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}`) {
+      return Response.json({
+        repoId, name: "dashbot", lineage: "lin_split", defaultRef: "refs/heads/main", commit: "sha_check_1",
+        refs: [{ name: "refs/heads/main", commit: "sha_check_1", tree: "tree_check_1", updatedAt: Date.now() }],
+      });
+    }
     if (method === "GET" && url.pathname === `/v2/repos/${repoId}/read-all`) {
       return Response.json({
         commit: "sha_check_1",
@@ -461,7 +483,6 @@ test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page
     v2ManagerModel: "azure/gpt-6.1-terra",
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
-    v2New: true,
   });
 
   // Verify builder uses v2Model (luna) while manager & worker use v2ManagerModel (terra).

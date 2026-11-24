@@ -38,7 +38,7 @@ discord.handler = async req => {
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
-  node: "workers-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  node: "workers-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
@@ -191,14 +191,6 @@ test("a self-healing attempt's worker: the team's, on a scratch copy, with the t
   await scratch.remove();
   // The person's camel-builder has the failures tool too.
   assert.deepEqual((await tool("failures", { bot: "dice" })).value.groups, []);
-});
-
-test("the chat's per-bot Stop stops that worker only, for its own person", async () => {
-  assert.equal((await api(bo, "POST", `/api/builder/workers/${diceWorker}/stop`)).status, 404);
-  assert.equal(camelRun.agent(diceWorker)!.aborts ?? 0, 0);
-  assert.equal((await api(ana, "POST", `/api/builder/workers/${diceWorker}/stop`)).status, 204);
-  assert.equal(camelRun.agent(diceWorker)!.aborts, 1);
-  assert.equal((await api(ana, "POST", "/api/builder/workers/client_nope/stop")).status, 404);
 });
 
 test("deleting a bot deletes its worker but preserves its owner's builder", async () => {
