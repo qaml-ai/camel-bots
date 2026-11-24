@@ -272,7 +272,7 @@ function EditorInviteResult({ card, bot, botId }: { card: unknown; bot: Bot | nu
     <div className="basis-full">
       <div className="grid max-w-[440px] gap-1.5">
         <LinkField url={data.url} label={t("The link for {who}", { who })} copyText={t("Copy")} icon={<Lock aria-hidden className="size-4 flex-none text-dc-subtle" />} />
-        <p className="text-[13px] text-muted-foreground">{t("Send it to {who}. It works once, only for them, for 7 days.", { who })}</p>
+        <p className="text-[13px] text-muted-foreground">{t("Send it to {who}.", { who })}</p>
       </div>
     </div>
   );

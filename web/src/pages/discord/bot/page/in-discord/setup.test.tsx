@@ -47,6 +47,11 @@ it("an owner reviewing a completed step sees its actual redirect and stored secr
   expect(replace).toContain("Discord has the redirect.");
   expect(replace).toContain('type="password"');
 });
+it("a setup that's already done ends on Done, not Finish later", () => {
+  const footer = (html: string) => html.match(/<button class="btn (\w+)">(Done|Finish later)<\/button>/)?.slice(1);
+  expect(footer(render(4, activity))).toEqual(["blurple", "Done"]);
+  expect(footer(render(4, { ...activity, seen: false }))).toEqual(["grey", "Finish later"]);
+});
 it("only claims all servers are large when their counts establish that", () => {
   const guild = { id: "123", name: "Test server" };
   for (const guilds of [[], [guild], [guild, { ...guild, id: "456", memberCount: 340 }]]) {
