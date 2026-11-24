@@ -18,6 +18,7 @@ import { botVoice, callVoice, DEFAULT_VOICE, type VoiceCharacter } from "../shar
 import { limitHit } from "../ops/limit-hits.ts";
 import type { VoiceV2 } from "./voice-v2/index.ts";
 import { localRecording } from "./voice-v2/service.ts";
+import type { AnalyticsSink } from "../analytics/index.ts";
 
 /** A voice call refused for its end user's credit: the owner's bots pool used, and no credits behind it. */
 const LISTEN_CREDIT_USED = "This bot's owner has used today's AI budget for their bots and has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
@@ -52,6 +53,7 @@ export interface VoiceOptions {
   realtimeAgent?(bot: string, guild: Snowflake): Promise<VoiceAgent>;
   previewAgent?(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<VoiceAgent>;
   credits?: EndUserCredits;
+  analytics?: AnalyticsSink;
 }
 
 type CallOptions = VoiceJoinOptions & { voiceFallback?: boolean; voiceName?: string; voiceProvider?: string; rejoined?: boolean };
@@ -529,7 +531,13 @@ export class VoiceCalls {
   }
 
   async #botLog(bot: string, level: "info" | "warn", message: string): Promise<void> {
-    await this.#options.db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, $2, $3, now())", [bot, level, message])
+    await this.#options.db.query<{ id: string | number; at: Date }>("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, $2, $3, now()) returning id, at", [bot, level, message])
+      .then(result => {
+        const row = result?.rows?.[0];
+        if (this.#options.analytics && row) {
+          this.#options.analytics.recordBotLog({ id: row.id, bot, event_id: 0, level, message, at: row.at ?? new Date() });
+        }
+      })
       .catch(error => console.error(JSON.stringify({ type: "voice_log_failed", bot, error: (error as Error).message })));
   }
 

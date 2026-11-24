@@ -73,6 +73,7 @@ locals {
     var.builder_canary_secret_arn != "" ? { BUILDER_V2_CANARY = var.builder_canary_secret_arn } : {},
     var.builder_v2_tenant_secret_arn != "" ? { BUILDER_V2_TENANT = var.builder_v2_tenant_secret_arn } : {},
     local.workerd_app_secrets,
+    local.clickhouse_app_secrets,
   )
 }
 

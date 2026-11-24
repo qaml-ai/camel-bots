@@ -97,7 +97,8 @@ import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
 import { publicTextPreview } from "./public-text-preview.ts";
-import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, routeOf } from "../ops/events.ts";
+import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
+import { AnalyticsSink, ClickHouseClient, ensureClickHouseSchema, safeClickHouseUrl, type ClickHouseConfig } from "../analytics/index.ts";
 import { opsHandler } from "../ops/api.ts";
 import { Bans } from "./bans.ts";
 import { MigrationRepair } from "./migration-repair.ts";
@@ -374,6 +375,10 @@ export interface NodeConfig {
   pool?: CodeExecutor;
   /** Optional `WorkerdClient` for `WorkerdBotStore` (defaults to the client of `pool`). */
   workerdClient?: WorkerdClient;
+  /** Optional ClickHouse configuration for Phase 1A analytics dual-writes (enabled when CLICKHOUSE_URL is set). */
+  clickhouse?: ClickHouseConfig;
+  /** Optional pre-constructed AnalyticsSink (tests). */
+  analytics?: AnalyticsSink;
 }
 
 export interface BotsNode {
@@ -418,6 +423,8 @@ export interface BotsNode {
   readonly referrals: Referrals;
   readonly rewards: Rewards;
   readonly creators: Creators;
+  /** Optional ClickHouse analytics dual-write sink (enabled when CLICKHOUSE_URL is configured). */
+  readonly analytics?: AnalyticsSink;
   /** Release a stored version (or roll back to one): point the bot at it, sync its schedules, then its manifest and commands. */
   release(bot: string, version: number): Promise<void>;
   /** Stop taking work, finish what runs, snapshot and release every bot, and leave the cluster. */
@@ -450,6 +457,26 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const db = typeof config.database === "string" ? createPool(config.database) : config.database;
   const migrated = await migrate(db);
   bootPhase("migrated");
+  // Optional ClickHouse dual-write sink (no-op when CLICKHOUSE_URL is unset). Schema init runs non-blockingly so a
+  // ClickHouse outage can never delay or fail node startup.
+  let analytics: AnalyticsSink | undefined = config.analytics;
+  const ownsAnalytics = !config.analytics && !!config.clickhouse;
+  if (!analytics && config.clickhouse) {
+    const ch = new ClickHouseClient(config.clickhouse);
+    analytics = new AnalyticsSink({ client: ch });
+    console.log(JSON.stringify({ type: "clickhouse_configured", url: safeClickHouseUrl(ch.url), database: ch.database }));
+    void ensureClickHouseSchema(ch).catch(error => {
+      console.error(JSON.stringify({ type: "clickhouse_schema_init_failed", error: error instanceof Error ? error.message : String(error) }));
+    });
+  }
+  if (analytics) {
+    const sink = analytics;
+    registerOpsAnalyticsSink(db, sink);
+    started.push(() => {
+      registerOpsAnalyticsSink(db, null);
+      if (ownsAnalytics) sink.stop();
+    });
+  }
   // The one-off alarm repair says what it put back, on the node that ran it. Its log failing stops nothing.
   await reportAlarmRepair(db, migrated).catch(error => console.error(JSON.stringify({ type: "alarm_repair_report_failed", error: (error as Error).message })));
   const ownership = new Ownership(db, { node: config.node, ttlMs: config.ownershipTtlMs });
@@ -492,7 +519,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       tripped: note => {
         console.log(JSON.stringify({ type: "bot_chat_breaker", scope: note.scope, channel: note.channel, author: note.author, bots: note.bots, until: new Date(note.until).toISOString() }));
         for (const bot of note.bots) limitHit(`bot_chat_${note.scope}`, bot, null);
-        void db.query("insert into bot_logs (bot, event_id, level, message, at) select bot, 0, 'warn', $2, now() from unnest($1::text[]) as bot", [note.bots, note.message])
+        void db.query<{ id: string | number; bot: string; at: Date }>("insert into bot_logs (bot, event_id, level, message, at) select bot, 0, 'warn', $2, now() from unnest($1::text[]) as bot returning id, bot, at", [note.bots, note.message])
+          .then(result => {
+            if (analytics && result?.rows?.length) {
+              analytics.recordBotLogs(result.rows.map(row => ({ id: row.id, bot: row.bot, event_id: 0, level: "warn", message: note.message, at: row.at ?? new Date() })));
+            }
+          })
           .catch(error => console.error(JSON.stringify({ type: "bot_chat_breaker_log_failed", error: (error as Error).message })));
       },
     }),
@@ -697,6 +729,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     },
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
     previewAgent: (bot, manifest, preview) => agents.previewVoiceAgent(bot, manifest, preview),
+    ...(analytics ? { analytics } : {}),
   } : undefined;
   const v2 = voiceOptions && createVoiceV2({
     ...voiceOptions,
@@ -746,6 +779,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const dispatcher = new Dispatcher({
     copies, testServers, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
+    ...(analytics ? { analytics } : {}),
     ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
     ai,
@@ -1640,7 +1674,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     asks?.stop();
   };
   return {
-    node: config.node, url, db, credits, referrals, rewards, creators, directory, copies, dispatcher, versions, scheduler, release, ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
+    node: config.node, url, db, credits, referrals, rewards, creators, directory, copies, dispatcher, versions, scheduler, release, ...(analytics ? { analytics } : {}), ...(creditsSetup ? { creditsConfigured: creditsSetup.done } : {}), ...(paidCredits ? { paidCredits } : {}), ...(purchases ? { purchases } : {}), ...(serverProfiles ? { serverProfiles } : {}), agents, turns, watcher, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(reports ? { reports } : {}), ...(help ? { help } : {}), ...(builderDm ? { builderDm } : {}), ...(asks ? { asks } : {}), dms, dmChat,
     async drain() {
       clearTimeout(smokeTimer);
       const started = Date.now();
@@ -1711,10 +1745,18 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await dms.settled();
       await testServers.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
+      if (analytics) {
+        registerOpsAnalyticsSink(db, null);
+        await analytics.drain();
+      }
       if (!config.pool) pool.close?.();
       if (ownsPool) await db.end();
     },
     async crash() {
+      if (analytics) {
+        registerOpsAnalyticsSink(db, null);
+        analytics.stop();
+      }
       await v2?.close();
       clearTimeout(smokeTimer);
       stopTaking();

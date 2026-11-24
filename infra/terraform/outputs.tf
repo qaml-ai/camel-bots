@@ -64,3 +64,16 @@ output "workerd" {
     cluster_key_secret_arn = aws_secretsmanager_secret.workerd_cluster_key.arn
   }
 }
+
+output "clickhouse" {
+  description = "Self-hosted ClickHouse analytics service resources (clickhouse.tf)."
+  value = {
+    service             = aws_ecs_service.clickhouse.name
+    internal_url        = local.clickhouse_url
+    database            = var.clickhouse_database
+    user                = var.clickhouse_user
+    efs_file_system_id  = aws_efs_file_system.clickhouse.id
+    backups_bucket      = aws_s3_bucket.clickhouse_backups.id
+    password_secret_arn = aws_secretsmanager_secret.clickhouse_password.arn
+  }
+}

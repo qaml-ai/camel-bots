@@ -27,7 +27,7 @@ export type Call = {
   session: string; created_at: Date; speak: boolean; options: CallOptions; recording: string | null;
 };
 export type Webhook = { id: string; type: string; created?: number; data: Record<string, any> };
-export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" | "directory" | "restOf" | "released" | "accept" | "fetch" | "joinTimeoutMs" | "publicUrl" | "credits">
+export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" | "directory" | "restOf" | "released" | "accept" | "fetch" | "joinTimeoutMs" | "publicUrl" | "credits" | "analytics">
   & { camelRun: CamelRun; objects: ObjectStore; outbound: Pick<Outbound, "fetchBytes"> };
 export type Rpc = { session: string; app: string; guild: string; command: Exclude<Command, { op: "recordStart" | "offer" | "answer" | "connect_signed_url" | "connect" | "update" | "people" }> | { op: "leave"; reason: string; ended?: boolean } | { op: "startRecording"; given: unknown } };
 const CALL_TIMEOUT = 15_000;
@@ -256,12 +256,25 @@ export class VoiceService {
           if (!held) return;
           held.firstAudioMs.push(turn.ms);
           if (!call.session) return;
+          const speechEndAt = new Date(turn.speechEndAt);
+          const askedAt = new Date(turn.askedAt);
+          const firstAudioAt = new Date(turn.firstAudioAt);
+          const session = call.session;
           void this.db.query(
             `insert into voice_turns (id, bot, session, speech_end_at, asked_at, first_audio_at)
              values ($1, $2, $3, $4, $5, $6)
              on conflict (id) do nothing`,
-            [turn.id, bot, call.session, new Date(turn.speechEndAt), new Date(turn.askedAt), new Date(turn.firstAudioAt)],
-          ).catch(error => log("voice_turn_write_failed", { bot, session: call.session, error: (error as Error).message }));
+            [turn.id, bot, session, speechEndAt, askedAt, firstAudioAt],
+          ).then(() => {
+            this.deps.analytics?.recordVoiceTurn({
+              id: turn.id,
+              bot,
+              session,
+              speech_end_at: speechEndAt,
+              asked_at: askedAt,
+              first_audio_at: firstAudioAt,
+            });
+          }).catch(error => log("voice_turn_write_failed", { bot, session, error: (error as Error).message }));
         },
         transcript: utterance => {
           if (!held || held.ending) return;

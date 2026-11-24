@@ -30,7 +30,7 @@ locals {
     gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = var.gateway_shards, count = var.gateway_count, cpu = var.gateway_task_cpu, memory = var.gateway_task_memory }
   }
 
-  app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, local.workerd_app_environment, {
+  app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, local.workerd_app_environment, local.clickhouse_app_environment, {
     PUBLIC_URL = "https://${var.hostname}"
     # The builder's tools accept agents' identity tokens for these too (an agent on an older definition revision).
     PUBLIC_ALIASES       = join(",", [for alias in var.aliases : "https://${alias}"])

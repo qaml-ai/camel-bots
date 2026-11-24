@@ -1,7 +1,17 @@
 import type { Db } from "../db.ts";
+import type { AnalyticsSink } from "../analytics/index.ts";
 import { redactTokens } from "../discord/apps.ts";
 import { DISCORD_INVALID_WINDOW_MIN, setDiscordPeers, takeDiscordResponses } from "../discord/invalid-requests.ts";
 import { takeLimitHits } from "./limit-hits.ts";
+
+/** Per-database optional ClickHouse dual-write sink registered by createNode(). */
+const analyticsSinks = new WeakMap<object, AnalyticsSink>();
+
+/** Register (or clear with null) the ClickHouse dual-write sink for opsEvent() calls on this Db pool. */
+export function registerOpsAnalyticsSink(db: Db, sink: AnalyticsSink | null): void {
+  if (sink) analyticsSinks.set(db, sink);
+  else analyticsSinks.delete(db);
+}
 
 /**
  * Operational events (ops_events, migrations/035_ops.sql): what the operator API and the watcher read that was only a
@@ -202,8 +212,21 @@ export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, det
   try {
     const cleanSubject = subject === null ? null : subject.replaceAll("\0", "");
     const cleanDetail = detail && safeOpsJsonb(detail);
-    return db.query("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4)", [kind, cleanSubject, cleanDetail, node])
-      .then(() => undefined, failed);
+    return db.query<{ id?: string | number; at?: Date }>("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4) returning id, at", [kind, cleanSubject, cleanDetail, node])
+      .then(result => {
+        const sink = analyticsSinks.get(db);
+        if (sink) {
+          const row = result?.rows?.[0];
+          sink.recordOpsEvent({
+            id: row?.id ?? 0,
+            kind,
+            subject: cleanSubject,
+            detail: cleanDetail ?? "",
+            node,
+            at: row?.at ?? new Date(),
+          });
+        }
+      }, failed);
   } catch (error) {
     failed(error);
     return Promise.resolve();

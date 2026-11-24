@@ -32,7 +32,9 @@ test("guild deferral returns queued and parked scopes from one database statemen
   let queries = 0;
   const db = { query: async (_sql: string, args: unknown[]) => {
     queries++;
-    assert.deepEqual(args, [null, ["queued", "parked", "legacy"]]);
+    assert.deepEqual(args.slice(0, 2), [null, ["queued", "parked", "legacy"]]);
+    assert.equal(typeof args[2], "number");
+    assert.ok((args[2] as number) > 0);
     return { rows: [{ guild_id: "queued", creates_deferred: false }, { guild_id: "parked", creates_deferred: true }] };
   } } as unknown as Db;
   const store = new ServerCommands(db);
