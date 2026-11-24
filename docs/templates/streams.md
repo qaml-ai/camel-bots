@@ -658,8 +658,8 @@ questions: {
 - **`core.post`** for every alert (purposes `live`, `member-live`, `video`); edits are `ctx.discord.edit`, deletes
   `ctx.discord.delete`.
 - **Sweep** (hourly): the live safety net (8.3). **Daily**, first: up to 10 `ctx.discord.getServer` reads of servers
-  with active channels (10, "The bot removed from a server"), within 300 calls and the event's first 10 seconds.
-  Then one `ctx.feeds.read` per followed YouTube feed (failures and the fallback, 8.4), `ctx.feeds.list()` against
+  with active channels (10, "The bot removed from a server"), within 300 calls and the event's first 10 seconds;
+  then the live safety net, leaving 450 calls and 8 seconds for the rest. Then one `ctx.feeds.read` per followed YouTube feed (failures and the fallback, 8.4), `ctx.feeds.list()` against
   the rows, watching what rows lack and unwatching every URL of ours no row wants any more (never `FEATURED`'s): a
   removal or feed switch whose unwatch failed, or an add that rolled back after its watch, would otherwise hold one
   of camel's 20 feeds a bot for ever; and one `ctx.twitch.following()`: rows whose login is `not_found` become

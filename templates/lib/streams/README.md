@@ -123,7 +123,8 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   when camel says a server is the owner's on a streams command or button, the page's Add or its settings); the
   note is taken back at those same moments when camel says the server is someone else's now (handed over, or an
   editor removed from the bot) and the bot's app can read the server (after a move, camel says so before the new app
-  is added), and the page's Add answers in words so that stays. Every other server's rows are counted, and in an
+  is added; any other failed read stops the command, button or page save, which saves nothing), and the page's Add
+  answers in words so that stays. Every other server's rows are counted, and in an
   others' server always its own, so a stranger's server from before this release counts at once, and a server not seen
   since the update counts as others' until it is (it fails closed). A FEATURED channel (the manifest's own) isn't
   counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts feed, watched from
