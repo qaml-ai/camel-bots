@@ -855,6 +855,158 @@ function encodeSqlRow(row: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+const MAX_WORKERD_SQL_PARAMS = 100;
+const MAX_KEPT_BOUND_PARAMS = 90;
+const LARGE_PARAM_INLINE_THRESHOLD = 4096;
+
+function bytesToHex(bytes: Uint8Array): string {
+  const parts = new Array<string>(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    parts[i] = bytes[i]!.toString(16).padStart(2, "0");
+  }
+  return parts.join("");
+}
+
+function sqlParamToLiteral(value: SqlParamValue): string {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "bigint") {
+    if (value === -9223372036854775808n) return "(-9223372036854775807-1)";
+    return value < 0n ? `(${value.toString()})` : value.toString();
+  }
+  if (typeof value === "number") {
+    if (Number.isNaN(value)) return "NULL";
+    if (value === Infinity) return "9e999";
+    if (value === -Infinity) return "(-9e999)";
+    if (Object.is(value, -0)) return "0.0";
+    return value < 0 ? `(${String(value)})` : String(value);
+  }
+  if (typeof value === "string") {
+    if (!value.includes("\0")) {
+      return `'${value.replace(/'/g, "''")}'`;
+    }
+    return `CAST(X'${bytesToHex(TEXT_ENCODER.encode(value))}' AS TEXT)`;
+  }
+  if (value instanceof ArrayBuffer) {
+    return `X'${bytesToHex(new Uint8Array(value))}'`;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return `X'${bytesToHex(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))}'`;
+  }
+  return "NULL";
+}
+
+function shouldPreferBinding(value: SqlParamValue): boolean {
+  if (typeof value === "string") {
+    return value.length > LARGE_PARAM_INLINE_THRESHOLD || value.includes("\0");
+  }
+  if (value instanceof ArrayBuffer) {
+    return value.byteLength > LARGE_PARAM_INLINE_THRESHOLD;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return value.byteLength > LARGE_PARAM_INLINE_THRESHOLD;
+  }
+  return false;
+}
+
+/**
+ * Workerd DO SQLite enforces `SQLITE_MAX_VARIABLE_NUMBER = 100` (vs 32,766 in Node SQLite).
+ * For queries with <= 100 params, binds directly with zero overhead.
+ * For queries with > 100 params (e.g. bulk `INSERT ... VALUES (?,?,?,?,...), ...` or
+ * `missingColumnsSql`), safely rewrites syntactic `?` / `?NNN` placeholders (after
+ * `checkSqlStatement`) into exact SQLite scalar literals while keeping large blobs/strings
+ * and NUL-bearing strings bound (up to 90 bound slots).
+ */
+export function prepareSqlWithParamOverflow(
+  sql: string,
+  params: SqlParamValue[],
+): { sql: string; bindParams: SqlStorageValue[] } {
+  if (params.length <= MAX_WORKERD_SQL_PARAMS) {
+    return { sql, bindParams: bindableParams(params) };
+  }
+
+  const out: string[] = [];
+  const kept: SqlParamValue[] = [];
+  let i = 0;
+  let lastFlushed = 0;
+  let nextAutoIdx = 0;
+
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    if (ch === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i + 2);
+      i = end < 0 ? sql.length : end + 1;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      i = end < 0 ? sql.length : end + 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`" || ch === "[") {
+      const close = ch === "[" ? "]" : ch;
+      let end = i + 1;
+      for (;;) {
+        const next = sql.indexOf(close, end);
+        if (next < 0) {
+          end = sql.length;
+          break;
+        }
+        if (close !== "]" && sql[next + 1] === close) {
+          end = next + 2;
+          continue;
+        }
+        end = next + 1;
+        break;
+      }
+      i = end;
+      continue;
+    }
+    if (ch === "?") {
+      const start = i;
+      let end = i + 1;
+      while (end < sql.length && sql[end]! >= "0" && sql[end]! <= "9") end++;
+      let paramIdx: number;
+      if (end > start + 1) {
+        const n = Number(sql.slice(start + 1, end));
+        if (!Number.isInteger(n) || n < 1) {
+          i = end;
+          continue;
+        }
+        paramIdx = n - 1;
+        nextAutoIdx = n;
+      } else {
+        paramIdx = nextAutoIdx++;
+      }
+
+      if (paramIdx >= params.length) {
+        throw new Error(`SQL parameter ?${paramIdx + 1} out of range (got ${params.length})`);
+      }
+
+      const value = params[paramIdx]!;
+      out.push(sql.slice(lastFlushed, start));
+
+      if (shouldPreferBinding(value) && kept.length < MAX_KEPT_BOUND_PARAMS) {
+        kept.push(value);
+        out.push("?");
+      } else {
+        const lit = sqlParamToLiteral(value);
+        const prevChar = start > 0 ? sql[start - 1]! : "";
+        const nextChar = end < sql.length ? sql[end]! : "";
+        const padLeft = /[A-Za-z0-9_$]/.test(prevChar) ? " " : "";
+        const padRight = /[A-Za-z0-9_$]/.test(nextChar) ? " " : "";
+        out.push(`${padLeft}${lit}${padRight}`);
+      }
+      lastFlushed = end;
+      i = end;
+      continue;
+    }
+    i++;
+  }
+
+  out.push(sql.slice(lastFlushed));
+  return { sql: out.join(""), bindParams: bindableParams(kept) };
+}
+
 function bindableParams(params: SqlParamValue[]): SqlStorageValue[] {
   // workerd SqlStorageValue accepts string | number | null | ArrayBuffer (BigInt throws TypeError).
   // For bigints outside safe integer range, pass exact decimal string so INTEGER-affinity columns
@@ -914,7 +1066,8 @@ export class NativeSqlSession {
     sql: string,
     params: SqlParamValue[],
   ): SqlStorageCursor<Record<string, SqlStorageValue>> {
-    return this.storage.sql.exec(sql, ...bindableParams(params));
+    const prepared = prepareSqlWithParamOverflow(sql, params);
+    return this.storage.sql.exec(prepared.sql, ...prepared.bindParams);
   }
 
   private replayPending(): void {
@@ -1609,7 +1762,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               }
               const isQuery =
                 typeof item !== "string" && item.kind ? item.kind === "query" : checked.isQuery;
-              const cursor = this.ctx.storage.sql.exec(sql, ...bindableParams(params));
+              const prepared = prepareSqlWithParamOverflow(sql, params);
+              const cursor = this.ctx.storage.sql.exec(prepared.sql, ...prepared.bindParams);
               if (isQuery) {
                 const rows: Record<string, unknown>[] = [];
                 let bytes = 0;

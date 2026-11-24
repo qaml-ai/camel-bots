@@ -471,4 +471,122 @@ const mainWorker :Workerd.Worker = (
     const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
     assert.ok(bundled.handlers.length > 0);
   });
+
+  await t.test("BotShardDO transparently executes queries with >100 SQL bind variables (screener 900-param INSERT & missingColumnsSql)", async () => {
+    const shardId = "preview:e2e-param-overflow:1";
+    await client.wipeShard(shardId);
+
+    // 1. Direct shardSql: 60 rows x 15 cols = 900 bind params (repro of screener saveTapeMany)
+    const cols = Array.from({ length: 15 }, (_, i) => `c${i}`).join(", ");
+    const rowPlaceholders = "(" + Array.from({ length: 15 }, () => "?").join(", ") + ")";
+    const insertValues = Array.from({ length: 60 }, () => rowPlaceholders).join(", ");
+    const insertParams: unknown[] = [];
+    for (let r = 0; r < 60; r++) {
+      insertParams.push(
+        `TICK'${r}?`,
+        r % 2 === 0 ? -r * 1.25 : r * 2.5,
+        r === 0 ? null : r,
+        r === 1 ? { $bigint: "-9223372036854775808" } : r === 2 ? { $bigint: "9223372036854775807" } : r * 10,
+        r === 3 ? { $bytes: Buffer.from([0, 1, 2, 255]).toString("base64") } : "ok",
+        r === 4 ? "x".repeat(5000) : "small",
+        r === 5 ? "has\0nul" : "plain",
+        -0,
+        r + 8, r + 9, r + 10, r + 11, r + 12, r + 13, r + 14,
+      );
+    }
+
+    const res = await client.shardSql(shardId, [
+      `CREATE TABLE tape (${Array.from({ length: 15 }, (_, i) => `c${i}`).join(", ")})`,
+      { sql: `INSERT INTO tape (${cols}) VALUES ${insertValues}`, params: insertParams, kind: "exec" },
+      { sql: "SELECT COUNT(*) AS n FROM tape", kind: "query" },
+      { sql: "SELECT c0, c1, c2, c3, c4, length(c5) AS l5, c6 FROM tape WHERE c0 IN (?,?,?,?,?,?)", params: ["TICK'0?", "TICK'1?", "TICK'2?", "TICK'3?", "TICK'4?", "TICK'5?"], kind: "query" },
+    ]);
+    assert.equal((res.results[2] as { rows: Array<{ n: number }> }).rows[0]!.n, 60);
+    const sampleRows = (res.results[3] as { rows: Array<Record<string, unknown>> }).rows;
+    assert.equal(sampleRows.length, 6);
+    assert.equal(sampleRows[0]!.c0, "TICK'0?");
+    assert.equal(sampleRows[0]!.c2, null);
+    assert.equal(sampleRows[1]!.c1, 2.5);
+    assert.deepEqual(sampleRows[3]!.c4, { $bytes: Buffer.from([0, 1, 2, 255]).toString("base64") });
+    assert.equal(sampleRows[4]!.l5, 5000);
+    assert.equal(sampleRows[5]!.c6, "has\0nul");
+
+    // 2. Repro of missingColumnsSql with 120 (table, col) pairs = 240 bind params
+    const pairs: Array<[string, string]> = Array.from({ length: 120 }, (_, i) => [
+      "tape",
+      i < 15 ? `c${i}` : `missing_col_${i}`,
+    ]);
+    const valuesSql = pairs.map(() => "(?, ?)").join(", ");
+    const missingSql =
+      `with d(t, c) as (values ${valuesSql}) ` +
+      "select d.t, d.c from d join sqlite_schema m on m.type = 'table' and lower(m.name) = d.t " +
+      "where not exists (select 1 from pragma_table_xinfo(m.name) p where lower(p.name) = d.c)";
+    const schemaRes = await client.shardSql(
+      shardId,
+      [{ sql: missingSql, params: pairs.flat(), kind: "query" }],
+      { readOnly: true },
+    );
+    const missingRows = (schemaRes.results[0] as { rows: Array<{ t: string; c: string }> }).rows;
+    assert.equal(missingRows.length, 105);
+    const missingSet = new Set(missingRows.map((r) => r.c));
+    assert.equal(missingSet.has("missing_col_15"), true);
+    assert.equal(missingSet.has("missing_col_119"), true);
+    assert.equal(missingSet.has("c0"), false);
+
+    // 3. Negative literal adjacent to unary minus (`SELECT -?`) + comments + NativeSqlSession inside runEvent
+    const negRows = Array.from({ length: 105 }, () => "(?)").join(", ");
+    const negParams = [-5, ...Array.from({ length: 105 }, () => 1)];
+    const negRes = await client.shardSql(
+      shardId,
+      [{ sql: `WITH nums(v) AS (VALUES ${negRows}) SELECT -? + SUM(v) AS total /* ? in comment */ FROM nums`, params: [...negParams.slice(1), negParams[0]], kind: "query" }],
+      { readOnly: true },
+    );
+    assert.equal((negRes.results[0] as { rows: Array<{ total: number }> }).rows[0]!.total, 110);
+
+    const src = `
+      export const manifest = { commands: [{ name: "bulk", description: "Bulk SQL" }] };
+      export default {
+        async command(_event: any, ctx: any) {
+          await ctx.sql.exec("CREATE TABLE IF NOT EXISTS items (k TEXT PRIMARY KEY, v INTEGER)");
+          const ph = Array.from({ length: 120 }, () => "(?, ?)").join(", ");
+          const params: Array<string | number> = [];
+          for (let i = 0; i < 120; i++) params.push("k" + i, -i);
+          await ctx.sql.exec("INSERT OR REPLACE INTO items (k, v) VALUES " + ph, ...params);
+          const rows = await ctx.sql.query("SELECT COUNT(*) AS n, MIN(v) AS mn FROM items");
+          await ctx.reply({ content: JSON.stringify(rows[0]) });
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const { host, replies } = makeFakeHost();
+    const version: BotVersion = {
+      bot: "e2e-param-overflow",
+      version: 1,
+      script: bundled.script,
+      sourceMap: bundled.sourceMap,
+      manifest: bundled.manifest,
+      createdAt: Date.now(),
+    };
+    const ev: BotEvent = {
+      kind: "command",
+      bot: "e2e-param-overflow",
+      guild: "g1",
+      channel: "c1",
+      user: { id: "u1", name: "ada" },
+      at: Date.now(),
+      name: "bulk",
+      options: {},
+      interaction: { id: "i-bulk", token: "secret" },
+    };
+    const out = await runEvent({
+      version,
+      event: ev,
+      host,
+      pool: pool.scoped({ shard: shardId, nativeSql: true }),
+    });
+    assert.equal(out.ok, true, `bulk nativeSql failed: ${out.error}`);
+    assert.deepEqual(JSON.parse((replies[0] as { content: string }).content), { n: 120, mn: -119 });
+
+    await client.wipeShard(shardId);
+  });
 });
