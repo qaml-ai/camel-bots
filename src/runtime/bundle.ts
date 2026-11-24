@@ -180,8 +180,8 @@ function toolSpecs(described: unknown): { tools: BotToolSpec[] } | { problems: s
   return problems.length ? { problems } : { tools };
 }
 
-/** A script's load (loadScript): its top level alone, no event, with a second of CPU. */
-const loadRun = (script: string): ScriptRun => ({ script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 } });
+/** A script's load (loadScript): its top level alone, no event, with two seconds of CPU (for large multi-module bundles). */
+const loadRun = (script: string): ScriptRun => ({ script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 2_000, wallMs: 10_000 } });
 
 /**
  * How long the code v8-exec gets to load this script is, in characters (the prelude and the script, as loadScript sends

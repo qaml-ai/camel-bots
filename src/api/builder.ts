@@ -1090,12 +1090,26 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [deleted, news, apps, unpublished, noServer, sdk] = await Promise.all([this.deletedNews(owner), this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner)]);
+    const [deleted, renamed, webReleases, news, apps, unpublished, noServer, sdk] = await Promise.all([
+      this.deletedNews(owner), this.renamedNews(owner), this.webReleaseNews(owner),
+      this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner),
+    ]);
     const template = await new TemplateStarts(this.config.db).lead(owner, text, viewing).catch(error => {
       console.error(JSON.stringify({ type: "template_start_lead_failed", owner, error: (error as Error).message }));
       return null;
     });
-    const blocks = [...(template ? [template] : []), ...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
+    const blocks = [
+      ...(template ? [template] : []),
+      ...team.map(teamMessageBlock),
+      ...(sdk ? [sdk] : []),
+      ...(deleted ? [deleted] : []),
+      ...(renamed ? [renamed] : []),
+      ...(webReleases ? [webReleases] : []),
+      ...(apps ? [apps] : []),
+      ...(news ? [news] : []),
+      ...(unpublished ? [unpublished] : []),
+      ...(noServer ? [noServer] : []),
+    ];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
   }
@@ -1152,6 +1166,96 @@ export class Builder {
       ].join("\n");
     } catch (error) {
       console.error(JSON.stringify({ type: "deleted_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
+   * Recent `via = 'web'` bot renames that camel-builder hasn't been told of yet, delivered once per owner via
+   * `builder_app_news` (`renamed:<change_id>`). Prevents mid-queue/web renames from confusing camel-builder.
+   */
+  async renamedNews(owner: string): Promise<string | null> {
+    try {
+      const { rows } = await this.config.db.query<{
+        id: string; bot: string; at: Date; old_name: string; new_name: string;
+      }>(`
+        select c.id::text as id, c.bot, c.at, c.detail->'name'->>'from' as old_name, c.detail->'name'->>'to' as new_name
+        from bot_changes c
+          join app_bots b on b.bot = c.bot
+        where ${workedBy("b", "$1")}
+          and c.kind = 'renamed'
+          and c.via = 'web'
+          and c.at > now() - interval '24 hours'
+          and c.detail->'name'->>'from' is not null
+          and c.detail->'name'->>'to' is not null
+          and not exists (select 1 from builder_app_news n where n.owner = $1 and n.key = 'renamed:' || c.id::text)
+        order by c.at asc, c.id asc
+        limit $2`, [owner, DELETED_NEWS]);
+      if (!rows.length) return null;
+      const keys = rows.map(row => `renamed:${row.id}`);
+      const { rows: claimed } = await this.config.db.query<{ key: string }>(
+        "insert into builder_app_news (owner, key) select $1, unnest($2::text[]) on conflict do nothing returning key",
+        [owner, keys],
+      );
+      const claimedSet = new Set(claimed.map(row => row.key));
+      const fresh = rows.filter(row => claimedSet.has(`renamed:${row.id}`));
+      if (!fresh.length) return null;
+      return [
+        "<renamed-bots>",
+        "These bots were renamed on the website since your last message (same immutable bot id):",
+        ...fresh.map(row => `- @${row.old_name} -> @${row.new_name} (${row.bot}) at ${row.at.toISOString().slice(0, 16).replace("T", " ")} UTC`),
+        "Use the new name or immutable bot id; don't treat the old name as missing or vanished.",
+        "</renamed-bots>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "renamed_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
+   * Recent `via = 'web'` releases that camel-builder hasn't been told of yet, delivered once per owner via
+   * `builder_app_news` (`web_release:<change_id>`), so camel-builder knows when the owner clicked Publish on the web.
+   */
+  async webReleaseNews(owner: string): Promise<string | null> {
+    try {
+      const { rows } = await this.config.db.query<{
+        id: string; bot: string; bot_name: string; version: string; person_name: string | null; at: Date;
+      }>(`
+        select c.id::text as id, c.bot, d.name as bot_name, c.detail->>'version' as version, u.name as person_name, c.at
+        from bot_changes c
+          join app_bots b on b.bot = c.bot
+          join discord_bots d on d.bot = c.bot
+          left join users u on u.id = c.person
+        where ${workedBy("b", "$1")}
+          and c.kind = 'released'
+          and c.via = 'web'
+          and c.at > now() - interval '24 hours'
+          and c.detail->>'version' is not null
+          and not exists (select 1 from builder_app_news n where n.owner = $1 and n.key = 'web_release:' || c.id::text)
+        order by c.at asc, c.id asc
+        limit $2`, [owner, DELETED_NEWS]);
+      if (!rows.length) return null;
+      const keys = rows.map(row => `web_release:${row.id}`);
+      const { rows: claimed } = await this.config.db.query<{ key: string }>(
+        "insert into builder_app_news (owner, key) select $1, unnest($2::text[]) on conflict do nothing returning key",
+        [owner, keys],
+      );
+      const claimedSet = new Set(claimed.map(row => row.key));
+      const fresh = rows.filter(row => claimedSet.has(`web_release:${row.id}`));
+      if (!fresh.length) return null;
+      return [
+        "<web-releases>",
+        "These versions were published on the website since your last message (by a person clicking Publish on the web, not by a manager agent):",
+        ...fresh.map(row => {
+          const who = row.person_name ? ` by ${row.person_name}` : "";
+          return `- @${row.bot_name} (${row.bot}): version ${row.version} published via web${who} at ${row.at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+        }),
+        "Keep this in mind if asked why a version is live — manager agents cannot publish.",
+        "</web-releases>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "web_release_news_failed", owner, error: (error as Error).message }));
       return null;
     }
   }
@@ -2979,6 +3083,17 @@ export class Builder {
 
   /** The bot `ref` names, for `actor`: one the person may work on, and a worker's or manager agent's own only. */
   private async actorBot(actor: { owner: string; bot?: string }, ref: string): Promise<{ id: string; name: string }> {
+    if (actor.bot !== undefined) {
+      const own = await this.botFor(actor.owner, actor.bot);
+      const wanted = ref.trim().replace(/^@/, "").toLowerCase();
+      if (!wanted || wanted === own.id.toLowerCase() || wanted === own.name.toLowerCase()) return own;
+      // If `actor.bot` was renamed mid-queue, accept its previous name from `bot_changes` and resolve to `own`.
+      const { rowCount } = await this.config.db.query(
+        "select 1 from bot_changes where bot = $1 and kind = 'renamed' and lower(detail->'name'->>'from') = $2 limit 1",
+        [actor.bot, wanted],
+      );
+      if (rowCount) return own;
+    }
     const found = await this.botFor(actor.owner, ref);
     if (actor.bot !== undefined && found.id !== actor.bot) throw new Error(`You work on your own bot only, not ${found.name}`);
     return found;

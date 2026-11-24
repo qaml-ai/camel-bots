@@ -12180,6 +12180,17 @@
               "name"
             ]
           },
+          "via": {
+            "description": "How it was released (web, camel-builder, mcp, discord); absent when unknown",
+            "type": "string",
+            "enum": [
+              "web",
+              "camel-builder",
+              "manager",
+              "mcp",
+              "discord"
+            ]
+          },
           "hasSources": {
             "type": "boolean",
             "description": "Whether its source was recorded: its files can be read, downloaded and rolled back to"

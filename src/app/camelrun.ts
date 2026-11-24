@@ -74,7 +74,7 @@ export interface RunResult {
   stopped?: string;
   reason?: string;
   limit?: "end_user" | "run" | "agent" | "tenant" | "credit";
-  usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number } | null;
+  usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number; inputTokens?: number; outputTokens?: number } | null;
   output?: unknown;
 }
 

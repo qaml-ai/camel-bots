@@ -5,6 +5,10 @@ import { errorText, type WireMessage } from "./rpc.ts";
 export const DEFAULT_WORKERD_MAX_CONCURRENT = 128;
 export const DEFAULT_WORKERD_CONNECT_TIMEOUT_MS = 10_000;
 export const DEFAULT_WORKERD_HTTP_TIMEOUT_MS = 45_000;
+export const DEFAULT_WORKERD_WS_CONNECT_ATTEMPTS = 4;
+export const DEFAULT_WORKERD_WS_RETRY_BASE_MS = 250;
+export const DEFAULT_WORKERD_HTTP_MAX_ATTEMPTS = 5;
+export const DEFAULT_WORKERD_HTTP_RETRY_BASE_MS = 200;
 
 /** Per-execution routing hints sent as query parameters on `/v1/exec`. */
 export interface WorkerdScopeOptions {
@@ -24,6 +28,10 @@ export interface WorkerdExecOptions extends WorkerdScopeOptions {
   max?: number;
   /** WebSocket upgrade handshake timeout in milliseconds (default: 10_000). */
   connectTimeoutMs?: number;
+  /** Maximum WebSocket connect attempts on transient 502/503/504 or pre-open socket errors (default: 4). */
+  maxConnectAttempts?: number;
+  /** Base exponential backoff delay in ms between WebSocket connect retries (default: 250). */
+  connectRetryBaseMs?: number;
 }
 
 /** Parsed environment configuration for the self-hosted `workerd` runtime. */
@@ -37,6 +45,8 @@ export interface WorkerdClientOptions {
   url: string;
   authToken?: string;
   timeoutMs?: number;
+  maxAttempts?: number;
+  retryBaseMs?: number;
   fetch?: typeof globalThis.fetch;
 }
 
@@ -237,6 +247,8 @@ export class WorkerdExec implements CodeExecutor {
   readonly url: string;
   readonly max: number;
   readonly connectTimeoutMs: number;
+  readonly maxConnectAttempts: number;
+  readonly connectRetryBaseMs: number;
   running = 0;
 
   private readonly authToken: string | undefined;
@@ -252,11 +264,19 @@ export class WorkerdExec implements CodeExecutor {
     this.authToken = options.authToken?.trim() || undefined;
     this.max = options.max ?? DEFAULT_WORKERD_MAX_CONCURRENT;
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_WORKERD_CONNECT_TIMEOUT_MS;
+    this.maxConnectAttempts = options.maxConnectAttempts ?? DEFAULT_WORKERD_WS_CONNECT_ATTEMPTS;
+    this.connectRetryBaseMs = options.connectRetryBaseMs ?? DEFAULT_WORKERD_WS_RETRY_BASE_MS;
     if (!Number.isInteger(this.max) || this.max < 1) {
       throw new Error("Invalid workerd concurrency limit");
     }
     if (!Number.isInteger(this.connectTimeoutMs) || this.connectTimeoutMs < 1) {
       throw new Error("Invalid workerd connect timeout");
+    }
+    if (!Number.isInteger(this.maxConnectAttempts) || this.maxConnectAttempts < 1) {
+      throw new Error("Invalid workerd maxConnectAttempts");
+    }
+    if (!Number.isFinite(this.connectRetryBaseMs) || this.connectRetryBaseMs < 0) {
+      throw new Error("Invalid workerd connectRetryBaseMs");
     }
     this.defaultScope = {
       ...(options.shard !== undefined ? { shard: options.shard } : {}),
@@ -307,7 +327,10 @@ export class WorkerdExec implements CodeExecutor {
     let closed = false;
     let started = false;
     let released = false;
+    let everOpened = false;
+    let connectAttempt = 0;
     let terminateTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let startPerf: number | undefined;
     let connectMs: number | null = null;
     let executeRequestId: string | undefined;
@@ -320,9 +343,37 @@ export class WorkerdExec implements CodeExecutor {
       }
     };
 
+    const clearRetryTimer = () => {
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+    };
+
+    const isRetryableUpgradeStatus = (status: number | undefined): boolean =>
+      status === 502 || status === 503 || status === 504;
+
+    const isRetryableConnectError = (error: Error): boolean => {
+      const code = (error as { code?: unknown }).code;
+      if (
+        code === "ECONNRESET" ||
+        code === "ECONNREFUSED" ||
+        code === "EPIPE" ||
+        code === "ETIMEDOUT" ||
+        code === "EHOSTUNREACH" ||
+        code === "ENETUNREACH"
+      ) {
+        return true;
+      }
+      return /socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|Opening handshake has timed out|Unexpected server response: 50[234]/i.test(
+        error.message || "",
+      );
+    };
+
     const notifyClose = (reason: string, isError = false) => {
       if (closed) return;
       closed = true;
+      clearRetryTimer();
       if (isError && !logged) {
         logged = true;
         const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
@@ -361,6 +412,7 @@ export class WorkerdExec implements CodeExecutor {
     const release = () => {
       if (released || !started) return;
       released = true;
+      clearRetryTimer();
       this.running--;
       this.active.delete(abortActive);
       while (!this.poolClosed && this.running < this.max && this.waiting.length > 0) {
@@ -372,22 +424,22 @@ export class WorkerdExec implements CodeExecutor {
     const abortActive = (reason: string) => {
       if (ended) return;
       ended = true;
+      clearRetryTimer();
       outbound.length = 0;
       const ws = socket;
+      socket = undefined;
       release();
       if (ws) shutdownSocket(ws);
       notifyClose(reason);
     };
 
-    const start = () => {
-      started = true;
-      startPerf = performance.now();
-      this.running++;
-      this.active.add(abortActive);
+    const wsUrl = execWebSocketUrl(this.url, scope);
+    const headers: Record<string, string> = {};
+    if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
 
-      const wsUrl = execWebSocketUrl(this.url, scope);
-      const headers: Record<string, string> = {};
-      if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
+    const connectSocket = () => {
+      if (ended || closed || this.poolClosed) return;
+      connectAttempt++;
 
       let ws: WebSocket;
       try {
@@ -398,7 +450,30 @@ export class WorkerdExec implements CodeExecutor {
         return;
       }
 
+      let retryingThisSocket = false;
+      const schedulePreOpenRetry = (): boolean => {
+        if (everOpened || ended || closed || this.poolClosed || connectAttempt >= this.maxConnectAttempts) {
+          return false;
+        }
+        retryingThisSocket = true;
+        if (socket === ws) socket = undefined;
+        try { ws.terminate(); } catch {}
+        const delayMs = Math.min(2_000, Math.round(this.connectRetryBaseMs * 2 ** (connectAttempt - 1)));
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          connectSocket();
+        }, delayMs);
+        retryTimer.unref?.();
+        return true;
+      };
+
       ws.on("open", () => {
+        if (retryingThisSocket) {
+          shutdownSocket(ws);
+          return;
+        }
+        everOpened = true;
         if (startPerf !== undefined) {
           connectMs = Math.round(performance.now() - startPerf);
         }
@@ -420,7 +495,7 @@ export class WorkerdExec implements CodeExecutor {
       });
 
       ws.on("message", (data: RawData) => {
-        if (ended || closed) return;
+        if (retryingThisSocket || ended || closed) return;
         let parsed: unknown;
         try {
           parsed = JSON.parse(rawDataToString(data));
@@ -453,6 +528,10 @@ export class WorkerdExec implements CodeExecutor {
       ws.on("unexpected-response", (_req, res) => {
         res.resume();
         clearTerminateTimer();
+        if (retryingThisSocket) return;
+        if (isRetryableUpgradeStatus(res.statusCode) && schedulePreOpenRetry()) {
+          return;
+        }
         release();
         if (!ended) {
           notifyClose(`Workerd sandbox rejected WebSocket upgrade (HTTP ${res.statusCode ?? "unknown"})`, true);
@@ -462,6 +541,10 @@ export class WorkerdExec implements CodeExecutor {
 
       ws.on("error", (error: Error) => {
         clearTerminateTimer();
+        if (retryingThisSocket) return;
+        if (!everOpened && isRetryableConnectError(error) && schedulePreOpenRetry()) {
+          return;
+        }
         release();
         if (!ended) {
           notifyClose(`Workerd sandbox connection error (${error.message || "unknown"})`, true);
@@ -470,6 +553,7 @@ export class WorkerdExec implements CodeExecutor {
 
       ws.on("close", (code: number, reasonBuf: Buffer) => {
         clearTerminateTimer();
+        if (retryingThisSocket) return;
         release();
         if (!ended) {
           const reasonText = reasonBuf.length ? reasonBuf.toString("utf8") : "";
@@ -478,6 +562,14 @@ export class WorkerdExec implements CodeExecutor {
             : `Workerd sandbox connection closed (${code})`, true);
         }
       });
+    };
+
+    const start = () => {
+      started = true;
+      startPerf = performance.now();
+      this.running++;
+      this.active.add(abortActive);
+      connectSocket();
     };
 
     const guest: Guest = {
@@ -561,6 +653,8 @@ export class WorkerdExec implements CodeExecutor {
 export class WorkerdClient {
   readonly url: string;
   readonly timeoutMs: number;
+  readonly maxAttempts: number;
+  readonly retryBaseMs: number;
   private readonly authToken: string | undefined;
   private readonly fetchImpl: typeof globalThis.fetch;
 
@@ -569,8 +663,16 @@ export class WorkerdClient {
     this.url = options.url;
     this.authToken = options.authToken?.trim() || undefined;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_WORKERD_HTTP_TIMEOUT_MS;
+    this.maxAttempts = options.maxAttempts ?? DEFAULT_WORKERD_HTTP_MAX_ATTEMPTS;
+    this.retryBaseMs = options.retryBaseMs ?? DEFAULT_WORKERD_HTTP_RETRY_BASE_MS;
     if (!Number.isInteger(this.timeoutMs) || this.timeoutMs < 1) {
       throw new Error("Invalid workerd HTTP timeout");
+    }
+    if (!Number.isInteger(this.maxAttempts) || this.maxAttempts < 1) {
+      throw new Error("Invalid workerd HTTP maxAttempts");
+    }
+    if (!Number.isFinite(this.retryBaseMs) || this.retryBaseMs < 0) {
+      throw new Error("Invalid workerd HTTP retryBaseMs");
     }
     this.fetchImpl = options.fetch ?? globalThis.fetch;
   }
@@ -591,7 +693,26 @@ export class WorkerdClient {
       body = JSON.stringify(options.body);
     }
     const timeout = options.timeoutMs ?? this.timeoutMs;
-    const maxAttempts = 3;
+    const maxAttempts = this.maxAttempts;
+    const waitBackoff = async (attempt: number) => {
+      const delayMs = Math.min(1_500, Math.round(this.retryBaseMs * 2 ** (attempt - 1)));
+      if (delayMs <= 0) return;
+      await new Promise<void>((resolve, reject) => {
+        if (options.signal?.aborted) {
+          reject(options.signal.reason ?? new Error("Aborted"));
+          return;
+        }
+        const timer = setTimeout(() => {
+          options.signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, delayMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(options.signal?.reason ?? new Error("Aborted"));
+        };
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    };
     for (let attempt = 1; ; attempt++) {
       const timeoutSignal = AbortSignal.timeout(timeout);
       const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
@@ -605,7 +726,7 @@ export class WorkerdClient {
         if (!response.ok) {
           const text = await response.text().catch(() => "");
           if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt < maxAttempts) {
-            await new Promise((r) => setTimeout(r, attempt * 350));
+            await waitBackoff(attempt);
             continue;
           }
           throw new WorkerdHttpError(response.status, text);
@@ -618,7 +739,7 @@ export class WorkerdClient {
         if ((err as { name?: string })?.name === "TimeoutError" || (err as { name?: string })?.name === "AbortError") {
           throw err;
         }
-        await new Promise((r) => setTimeout(r, attempt * 350));
+        await waitBackoff(attempt);
       }
     }
   }

@@ -12,6 +12,8 @@ export const MANAGER_BLOCK = "bot-manager";
 /** What a manager agent answered (its output, docs/bot-manager.md), or how its run ended without one. */
 export interface ManagerAnswer {
   bot: string;
+  botId?: string;
+  renamedFrom?: string;
   agentId: string;
   briefId?: string;
   status: "completed" | "failed" | "stopped";
@@ -25,11 +27,25 @@ export interface ManagerAnswer {
 }
 
 /** The block for an answer. */
-export function managerAnswerBlock(bot: string, agentId: string, answer: Record<string, unknown>, briefId?: string): string {
-  const json = JSON.stringify({ ...answer, bot, agentId, ...(briefId ? { briefId } : {}) }).replace(/</g, "\\u003c");
+export function managerAnswerBlock(
+  bot: string,
+  agentId: string,
+  answer: Record<string, unknown>,
+  briefId?: string,
+  meta?: { botId?: string; renamedFrom?: string },
+): string {
+  const json = JSON.stringify({
+    ...answer,
+    bot,
+    ...(meta?.botId ? { botId: meta.botId } : {}),
+    ...(meta?.renamedFrom ? { renamedFrom: meta.renamedFrom } : {}),
+    agentId,
+    ...(briefId ? { briefId } : {}),
+  }).replace(/</g, "\\u003c");
+  const renameNote = meta?.renamedFrom ? ` (renamed from @${meta.renamedFrom} while this brief was running)` : "";
   return [
     `<${MANAGER_BLOCK}>`,
-    `@${bot}'s manager agent answered the brief you sent it (work_on_bot). This is not the person: summarize its result and ask its questions. If failed, stopped or incomplete, explain that clearly; never call unfinished work built or ready. Otherwise say what it did and how to try it.`,
+    `@${bot}'s manager agent${renameNote} answered the brief you sent it (work_on_bot). This is not the person: summarize its result and ask its questions. If failed, stopped or incomplete, explain that clearly; never call unfinished work built or ready. Otherwise say what it did and how to try it.`,
     json,
     `</${MANAGER_BLOCK}>`,
   ].join("\n");

@@ -193,6 +193,133 @@ describe("WorkerdExec", () => {
     }
   });
 
+  it("retries transient 502/503 WebSocket upgrade rejections before opening without leaking slots", async () => {
+    let upgradeAttempts = 0;
+    const server = createServer((_req, res) => { res.writeHead(404); res.end(); });
+    const wss = new WebSocketServer({ noServer: true });
+    server.on("upgrade", (req, socket, head) => {
+      upgradeAttempts++;
+      if (upgradeAttempts === 1) {
+        socket.write("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      if (upgradeAttempts === 2) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, ws => {
+        ws.on("message", raw => {
+          const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+          if (msg.type === "request" && msg.method === "execute") {
+            ws.send(JSON.stringify({
+              type: "response",
+              id: msg.id,
+              result: { output: ["recovered"], truncated: false, cpuMs: 1 },
+            }));
+          }
+        });
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    const pool = new WorkerdExec({
+      url: `http://127.0.0.1:${port}`,
+      max: 1,
+      maxConnectAttempts: 4,
+      connectRetryBaseMs: 15,
+    });
+    try {
+      const result = await executeCode({
+        code: "return 'recovered';",
+        bridge: { names: [], call: async () => null },
+        pool,
+        timeoutMs: 5_000,
+      });
+      assert.equal(upgradeAttempts, 3);
+      assert.deepEqual(result.output, ["recovered"]);
+      assert.equal(pool.running, 0);
+      assert.equal(pool.queued, 0);
+    } finally {
+      pool.close();
+      for (const client of wss.clients) client.terminate();
+      await new Promise<void>(resolve => wss.close(() => resolve()));
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it("retries pre-open socket hang ups and cancels pending retry cleanly on end()", async () => {
+    let attempts = 0;
+    const server = createServer((_req, res) => { res.writeHead(404); res.end(); });
+    const wss = new WebSocketServer({ noServer: true });
+    server.on("upgrade", (req, socket, head) => {
+      attempts++;
+      if (attempts === 1) {
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, ws => {
+        ws.on("message", raw => {
+          const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+          if (msg.type === "request" && msg.method === "execute") {
+            ws.send(JSON.stringify({
+              type: "response",
+              id: msg.id,
+              result: { output: ["after-reset"], truncated: false },
+            }));
+          }
+        });
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    const pool = new WorkerdExec({
+      url: `http://127.0.0.1:${port}`,
+      max: 1,
+      maxConnectAttempts: 3,
+      connectRetryBaseMs: 15,
+    });
+    try {
+      const result = await executeCode({
+        code: "1",
+        bridge: { names: [], call: async () => null },
+        pool,
+        timeoutMs: 5_000,
+      });
+      assert.equal(attempts, 2);
+      assert.deepEqual(result.output, ["after-reset"]);
+      assert.equal(pool.running, 0);
+    } finally {
+      pool.close();
+      for (const client of wss.clients) client.terminate();
+      await new Promise<void>(resolve => wss.close(() => resolve()));
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+
+    // Cancelling a guest during retry backoff must release the slot immediately without leaking.
+    const always503 = await startMockWsServer(() => {}, { rejectUpgradeStatus: 503 });
+    const slowRetryPool = new WorkerdExec({
+      url: always503.url,
+      max: 1,
+      maxConnectAttempts: 4,
+      connectRetryBaseMs: 5_000,
+    });
+    try {
+      const g = slowRetryPool.open();
+      assert.equal(slowRetryPool.running, 1);
+      await new Promise(r => setTimeout(r, 40));
+      g.end();
+      assert.equal(slowRetryPool.running, 0);
+      assert.equal(slowRetryPool.queued, 0);
+    } finally {
+      slowRetryPool.close();
+      await always503.close();
+    }
+  });
+
   it("enforces max concurrency, preserves dispatched=false while queued, and cancels WS on end()", async () => {
     const activeSockets: WebSocket[] = [];
     let firstSocketClosed!: () => void;
@@ -649,5 +776,46 @@ describe("WorkerdClient", () => {
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+  });
+
+  it("retries up to 5 attempts on transient 502/503 responses and respects AbortSignal during backoff", async () => {
+    let calls = 0;
+    const client = new WorkerdClient({
+      url: "http://127.0.0.1:8787",
+      maxAttempts: 5,
+      retryBaseMs: 5,
+      fetch: async () => {
+        calls++;
+        if (calls <= 3) {
+          return new Response(JSON.stringify({ ok: false, error: "draining" }), { status: calls === 1 ? 502 : 503 });
+        }
+        return new Response(JSON.stringify({ ok: true, results: [{ rows: [{ n: 7 }] }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+    const res = await client.shardSql("bot:42", [{ sql: "SELECT 7 AS n" }], true);
+    assert.equal(calls, 4);
+    assert.deepEqual(res.results?.[0]?.rows, [{ n: 7 }]);
+
+    // Aborting during retry backoff rejects promptly without waiting for remaining attempts.
+    const ac = new AbortController();
+    let abortCalls = 0;
+    const abortClient = new WorkerdClient({
+      url: "http://127.0.0.1:8787",
+      maxAttempts: 5,
+      retryBaseMs: 5_000,
+      fetch: async () => {
+        abortCalls++;
+        setTimeout(() => ac.abort(new Error("caller-aborted")), 20);
+        return new Response("503", { status: 503 });
+      },
+    });
+    await assert.rejects(
+      abortClient.shardInfo("bot:42", { signal: ac.signal }),
+      /caller-aborted/,
+    );
+    assert.equal(abortCalls, 1);
   });
 });

@@ -268,14 +268,25 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
 
   // Titled form choices relay server names, and replies map those names back to the form's values.
   const serverSchema = pickServerForm([{ guild: "100000000000000001", name: "Cozy Corner" }, { guild: "100000000000000002", name: "Dice Goblins" }]);
-  for (const [reply, value] of [["  cOzY cOrNeR  ", "100000000000000001"], ["Another server", "another"], ["Lots of servers", "many"]]) {
-    const picking = call("message_builder", { message: `pick the server ${value}` });
-    await playTurn(new RegExp(`^pick the server ${value}$`), (agent, request) => camelRun.suspend(agent, request, [{ kind: "form", message: pickServerMessage(), detail: { requestedSchema: serverSchema } }]));
+  const serverChoices: Array<[Record<string, unknown>, string]> = [
+    [{ message: "  cOzY cOrNeR  " }, "100000000000000001"],
+    // Passing args.bot must NOT prepend @bot before matching choiceForm (ChatGPT MCP pick_test_server bug).
+    [{ bot: "dice-roller", message: "Cozy Corner" }, "100000000000000001"],
+    // Leading @bot mention inside message, option value, and 1-based numeric index all match cleanly.
+    [{ bot: "dice-roller", message: "@dice-roller Dice Goblins" }, "100000000000000002"],
+    [{ bot: "dice-roller", message: "100000000000000002" }, "100000000000000002"],
+    [{ bot: "dice-roller", message: "2" }, "100000000000000002"],
+    [{ message: "Another server" }, "another"],
+    [{ message: "Lots of servers" }, "many"],
+  ];
+  for (const [idx, [args, value]] of serverChoices.entries()) {
+    const picking = call("message_builder", { message: `pick the server #${idx} ${value}` });
+    await playTurn(new RegExp(`^pick the server #${idx} ${value}$`), (agent, request) => camelRun.suspend(agent, request, [{ kind: "form", message: pickServerMessage(), detail: { requestedSchema: serverSchema } }]));
     const pick = (await picking).structuredContent.builder;
     assert.equal(pick.status, "needs_you");
     assert.deepEqual(pick.asks, [{ kind: "question", message: pickServerMessage(), questions: [{ question: "Which server is this bot for?", options: ["Cozy Corner", "Dice Goblins", "Another server", "Lots of servers"], ownWords: false }], next: "Ask the person, then send their answer with message_builder." }]);
     const input = camelRun.agent(agentKey)!.inputs.at(-1)!;
-    const choosing = call("message_builder", { message: reply });
+    const choosing = call("message_builder", args);
     const resumed = camelRun.resumeOf(pick.requestId);
     for (let at = Date.now(); !camelRun.agent(agentKey)!.requests.has(resumed) && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
     if (value === "another") {

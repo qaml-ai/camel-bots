@@ -1232,7 +1232,7 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
     throw new Error(`Unexpected fetch ${url}`);
   };
 
-  // 1. Long-poll events() handles flat, nested, and malformed input_required without crashing.
+  // 1. Long-poll events() handles flat, nested, and promptless input_required without crashing.
   const pollClient = new BuilderV2(config, makeFetch("poll"));
   const page = await pollClient.events("0", 0);
   assert.equal(page.cursor, "3");
@@ -1244,6 +1244,12 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
   assert.equal(inputs[1].id, "in_nested_2");
   assert.equal(inputs[1].kind, "approval");
   assert.equal(inputs[1].message, "Publish now?");
+  // Promptless input_required (seq 3) still emits snapshot + response frames so BuilderDm immediately fetches /inputs.
+  const seq3Frames = page.events.slice(-2);
+  assert.deepEqual(seq3Frames, [
+    { id: "", data: { type: "snapshot" } },
+    { id: "3", data: { type: "response", id: "req_flat_1" } },
+  ]);
 
   // 2. SSE chatEvents() projects both flat and nested input_required, skips malformed, and closes cleanly on upstream disconnect.
   const sseClient = new BuilderV2(config, makeFetch("sse-events"));

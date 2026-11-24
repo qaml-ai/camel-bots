@@ -13,7 +13,7 @@ COPY scripts/build.mjs ./scripts/build.mjs
 RUN npm run typecheck && npm run build
 
 FROM ${BASE_REGISTRY}/debian:bookworm-slim AS runtime
-ARG WORKERD_VERSION=1.20261123.1
+ARG WORKERD_VERSION=1.20261124.2
 ARG TARGETARCH
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -482,7 +482,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const released = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
   assert.deepEqual(released.body, {
     version: 1, label: null, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] },
-    releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
+    releasedBy: { id: USERS.ana.id, name: "Ana" }, via: "web", hasSources: true, rolledBackFrom: null,
   });
   await remove("NOTES.md");
   // Its handlers are kept with it: routing reads the released version's.

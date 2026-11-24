@@ -946,10 +946,14 @@ const mainWorker :Workerd.Worker = (
       "PRAGMA table_info = 'user_notes'",
       // Forbidden keywords / DDL / functions
       "ATTACH DATABASE ':memory:' AS extra",
+      "EXPLAIN ATTACH DATABASE ':memory:' AS extra",
+      "EXPLAIN QUERY PLAN ATTACH DATABASE ':memory:' AS extra",
       "DETACH DATABASE main",
       "VACUUM",
       "ANALYZE",
       "REINDEX",
+      "CREATE TRIGGER tr_bad_attach AFTER INSERT ON user_notes BEGIN ATTACH DATABASE ':memory:' AS x; END",
+      "CREATE TRIGGER tr_bad_vacuum AFTER INSERT ON user_notes BEGIN INSERT INTO user_notes (body) VALUES ('x'); VACUUM; END",
       "CREATE TEMP TABLE tmp_bad (id INTEGER PRIMARY KEY)",
       "CREATE TEMPORARY VIEW tmp_v AS SELECT 1",
       "CREATE VIRTUAL TABLE v_bad USING fts5(body)",
@@ -971,8 +975,49 @@ const mainWorker :Workerd.Worker = (
         `Expected guard refusal for ${badSql}, got: ${JSON.stringify(r.json)}`,
       );
     }
+
+    // Column/identifier names matching statement-leading forbidden keywords (e.g. `attach`, `analyze`, `vacuum`)
+    // MUST be permitted in DDL, DML, read-only CTEs, and trigger bodies.
+    const kwColCreate = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${guardShard}/sql`,
+      {
+        statements: [
+          "CREATE TABLE kw_cols (id INTEGER PRIMARY KEY, attach TEXT NOT NULL, analyze TEXT, vacuum INT, detach TEXT, reindex TEXT)",
+          "CREATE TABLE kw_log (id INTEGER PRIMARY KEY, attach TEXT NOT NULL)",
+          "CREATE TRIGGER tr_kw_ok AFTER INSERT ON kw_cols BEGIN INSERT INTO kw_log (attach) VALUES (NEW.attach); END",
+          {
+            sql: "INSERT INTO kw_cols (attach, analyze, vacuum, detach, reindex) VALUES (?, ?, ?, ?, ?)",
+            params: ["a", "b", 1, "d", "r"],
+          },
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(kwColCreate.status, 200, `Column names matching forbidden commands must succeed: ${JSON.stringify(kwColCreate)}`);
+
+    const kwColRead = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${guardShard}/sql`,
+      {
+        readOnly: true,
+        statements: [
+          "SELECT attach, analyze, vacuum, detach, reindex FROM kw_cols",
+          "WITH c AS (SELECT attach FROM kw_cols) SELECT attach FROM c",
+          "SELECT attach FROM kw_log",
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(kwColRead.status, 200, `Reading keyword-named columns must succeed: ${JSON.stringify(kwColRead)}`);
+    assert.deepEqual(kwColRead.json.results[0].rows, [{ attach: "a", analyze: "b", vacuum: 1, detach: "d", reindex: "r" }]);
+    assert.deepEqual(kwColRead.json.results[1].rows, [{ attach: "a" }]);
+    assert.deepEqual(kwColRead.json.results[2].rows, [{ attach: "a" }]);
+
     console.log(
-      `  PASS: SQL guard (${workerdAllowedPragmas.length + guardAllowedExtraPragmas.length} PRAGMAs + 4 host SELECTs allowed, ${refusedStatements.length} attacks refused)`,
+      `  PASS: SQL guard (${workerdAllowedPragmas.length + guardAllowedExtraPragmas.length} PRAGMAs + 4 host SELECTs + keyword-named columns allowed, ${refusedStatements.length} attacks refused)`,
     );
 
     // ------------------------------------------------------------------------
@@ -1783,14 +1828,63 @@ const mainWorker :Workerd.Worker = (
     }
     assert.ok(sawRotatedCreds, "workerd must reload aws_credentials_file on atomic rename!");
 
-    await sleep(500);
+    // Transient S3 socket drop (simulating stale keep-alive SendRequest error on DO commit):
+    // workerd >= 1.20261124.2 must transparently retry the failed S3 PUT and commit cleanly!
+    const droppedBefore = s3.droppedSockets;
+    s3.dropNext((method, p) => method === "PUT" && p.includes("/log/"), 1);
+    const s3DropRes = await httpJson(
+      baseA,
+      "POST",
+      `/v1/shards/${shard}/sql`,
+      {
+        statements: [
+          { sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [25, "alice"] },
+          { sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] },
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(s3DropRes.status, 200, `Commit must recover from transient S3 socket drop: ${JSON.stringify(s3DropRes)}`);
+    assert.equal(s3DropRes.json.results[1].rows[0].coins, 125);
+    assert.ok(
+      s3.droppedSockets > droppedBefore,
+      "Mock S3 must have injected at least one dropped PUT /log/ socket",
+    );
 
-    // Graceful SIGTERM handover from Node A -> Node B takes over with ZERO data loss!
+    await sleep(300);
+
+    // Graceful SIGTERM handover from Node A -> Node B under live concurrent HTTP + WS traffic:
+    // Requests routed through Node B while Node A is draining must NEVER produce empty HTTP responses (502);
+    // Worker fetchShardWithRetry must retry cleanly through handoff (or return structured 503 if still draining).
     const exitPromise = new Promise((r) => procA.once("exit", (code, sig) => r({ code, sig })));
+    const drainReads = Promise.all(
+      Array.from({ length: 6 }, async (_, idx) => {
+        await sleep(idx * 40);
+        const r = await httpJson(
+          baseB,
+          "POST",
+          `/v1/shards/${shard}/sql`,
+          {
+            readOnly: true,
+            statements: [{ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] }],
+          },
+          authHeaders,
+        );
+        assert.ok(
+          r.status === 200 || r.status === 503,
+          `Drain-time HTTP read must return 200 or structured 503 (never 502/empty): got ${r.status} ${JSON.stringify(r)}`,
+        );
+        if (r.status === 200) {
+          assert.equal(r.json.results[0].rows[0].coins, 125);
+        }
+        return r.status;
+      }),
+    );
     procA.kill("SIGTERM");
-    const exitA = await exitPromise;
+    const [exitA, drainStatuses] = await Promise.all([exitPromise, drainReads]);
     procA = null;
     assert.equal(exitA.code, 0, `Node A graceful exit expected 0, got ${JSON.stringify(exitA)}`);
+    assert.ok(drainStatuses.some((s) => s === 200), `Expected successful reads during/after drain: ${JSON.stringify(drainStatuses)}`);
 
     // Verify failover via WebSocket /v1/exec on Node B!
     const wsAfterFailover = await runExecWs(`/v1/exec?shard=${shard}&nativeSql=1`, {
@@ -1798,7 +1892,7 @@ const mainWorker :Workerd.Worker = (
       headers: authHeaders,
       tools: ["sql_exec", "sql_query"],
       code: `
-        await tools.sql_exec({ sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [50, "alice"] });
+        await tools.sql_exec({ sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [25, "alice"] });
         const rows = await tools.sql_query({ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] });
         return rows[0].coins;
       `,
@@ -1807,10 +1901,10 @@ const mainWorker :Workerd.Worker = (
     assert.equal(
       JSON.parse(wsAfterFailover.result.output[wsAfterFailover.result.returned.index]),
       150,
-      "Node B must preserve 100 coins and increment to 150 after Node A SIGTERM handover!",
+      "Node B must preserve 125 coins and increment to 150 after Node A SIGTERM handover!",
     );
     console.log(
-      `  PASS: 2-node embedded-mainWorker S3 cluster (auth, creds rotation, cross-node WS /v1/exec, SIGTERM failover 50->100->150, ${s3.listKeys().length} S3 objects)`,
+      `  PASS: 2-node embedded-mainWorker S3 cluster (auth, creds rotation, S3 socket-drop retry, concurrent drain reads=${drainStatuses.join("/")}, SIGTERM failover 50->100->125->150, ${s3.listKeys().length} S3 objects)`,
     );
   } finally {
     await Promise.all([killProc(procA), killProc(procB)]);

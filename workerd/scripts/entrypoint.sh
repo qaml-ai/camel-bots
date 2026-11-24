@@ -83,6 +83,11 @@ if [ "${MODE}" = "cluster" ]; then
   fi
 
   STOP_TIMEOUT_MS="${WORKERD_STOP_TIMEOUT_MS:-45000}"
+  SHUTDOWN_DELAY_MS="${WORKERD_SHUTDOWN_DELAY_MS:-0}"
+  if ! [[ "${SHUTDOWN_DELAY_MS}" =~ ^[0-9]+$ ]]; then
+    echo "[workerd-entrypoint] ERROR: WORKERD_SHUTDOWN_DELAY_MS must be a non-negative integer, got '${SHUTDOWN_DELAY_MS}'" >&2
+    exit 1
+  fi
   AWS_REGION_VAL="${AWS_REGION:-us-west-2}"
 
   BUCKET_OPTIONS=("aws_region=${AWS_REGION_VAL}")
@@ -152,12 +157,18 @@ if [ "${MODE}" = "cluster" ]; then
 "
   done
 
+  SHUTDOWN_DELAY_CAPNP=""
+  if [ "${SHUTDOWN_DELAY_MS}" -gt 0 ]; then
+    SHUTDOWN_DELAY_CAPNP="  shutdownDelayMs = ${SHUTDOWN_DELAY_MS},
+"
+  fi
+
   {
     cat <<EOF
 using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
-  cluster = (
+${SHUTDOWN_DELAY_CAPNP}  cluster = (
     bucket = "${ESCAPED_BUCKET}",
     bucketOptions = [
 ${BUCKET_OPTIONS_CAPNP}    ],
@@ -178,7 +189,7 @@ EOF
     emit_main_worker
   } > "${CFG_FILE}"
 
-  echo "[workerd-entrypoint] Starting workerd in CLUSTER mode on ${BIND_HOST}:${PORT} (bind ${CLUSTER_BIND}, advertise ${CLUSTER_ADVERTISE}, bucket ${CLUSTER_BUCKET}, stopTimeoutMs ${STOP_TIMEOUT_MS})"
+  echo "[workerd-entrypoint] Starting workerd in CLUSTER mode on ${BIND_HOST}:${PORT} (bind ${CLUSTER_BIND}, advertise ${CLUSTER_ADVERTISE}, bucket ${CLUSTER_BUCKET}, stopTimeoutMs ${STOP_TIMEOUT_MS}, shutdownDelayMs ${SHUTDOWN_DELAY_MS})"
 
   if [ "${USE_ECS_CREDS_LOOP}" -eq 1 ]; then
     "${WORKERD_BIN}" serve --experimental --verbose "${CFG_FILE}" config &

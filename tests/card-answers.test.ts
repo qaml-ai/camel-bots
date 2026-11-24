@@ -12,6 +12,15 @@ test("a clear yes approves the waiting card; a question, a no, or another action
   // Its own action's words, versions and the bot__ prefix.
   assert.ok(typedApproval("publish v5", "bot__publish_bot"));
   assert.ok(typedApproval("roll back", "rollback_bot"));
+  // Multilingual publish_bot approvals (PT/ES/DE/FR/IT/PL/TR/NL/RU) + negations.
+  for (const text of [
+    "publica", "publicar", "sim publica", "publicar agora", "pode publicar", "lançar", "lanzar", "subir",
+    "sí publicar por favor", "veröffentlichen", "veroeffentlichen", "ja veröffentlichen", "publier", "oui publier",
+  ]) assert.ok(typedApproval(text, "bot__publish_bot", ["protect-bot"]), text);
+  for (const text of ["não publica", "nao publicar", "no publicar", "nicht veröffentlichen", "ne pas publier", "publicar?"]) {
+    assert.ok(!typedApproval(text, "bot__publish_bot", ["protect-bot"]), text);
+  }
+  assert.ok(!typedApproval("publicar", "delete_bot", ["protect-bot"]));
   // set_made_with: its card's direction only, and the line's name alone is no yes to a charge.
   for (const text of ["yes", "take it off", "take Made with camelAI off @protect-bot", "remove the tag", "yes take the watermark off"]) assert.ok(typedApproval(text, "bot__set_made_with", ["protect-bot"], { shown: false }), text);
   for (const text of ["put it back", "yes show it", "restore the line"]) assert.ok(typedApproval(text, "set_made_with", [], { shown: true }), text);

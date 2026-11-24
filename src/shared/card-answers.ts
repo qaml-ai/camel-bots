@@ -45,13 +45,27 @@ export const editorApprovalReason = (tool: string) => Object.hasOwn(ownerActions
 const YES = new Set([
   "y", "yes", "yeah", "yea", "yep", "yup", "ya", "yah", "yess", "yesss", "ok", "okay", "okey", "k", "kk", "sure", "confirm", "confirmed",
   "approve", "approved", "agreed", "absolutely", "definitely", "proceed", "go", "👍", "✅", "si", "sí", "oui", "ja", "tak", "sim", "da", "evet",
+  "claro", "confirmo", "confirmar", "beleza", "blz", "fechou", "dale", "bestätigen", "bestaetigen", "confirmer",
 ]);
-const FILLER = new Set(["please", "pls", "plz", "now", "it", "that", "this", "the", "just", "then", "and", "do", "for", "ahead", "one", "bot", "lets", "let", "s", "go", "on", "i", "want", "to", "my"]);
-const NO = new Set(["no", "nope", "nah", "not", "dont", "don't", "never", "wait", "stop", "cancel", "keep", "but", "instead", "hold", "later", "first", "before", "after", "nie", "nein", "non"]);
+const FILLER = new Set([
+  "please", "pls", "plz", "now", "it", "that", "this", "the", "just", "then", "and", "do", "for", "ahead", "one", "bot", "lets", "let", "s", "go", "on", "i", "want", "to", "my",
+  "por", "favor", "agora", "ahora", "já", "ele", "lo", "la", "el", "o", "a", "es", "bitte", "jetzt", "svp", "maintenant", "pode", "vai",
+]);
+const NO = new Set([
+  "no", "nope", "nah", "not", "dont", "don't", "never", "wait", "stop", "cancel", "keep", "but", "instead", "hold", "later", "first", "before", "after", "nie", "nein", "non",
+  "não", "nao", "nicht", "pas", "jamais", "nunca", "espera", "espere", "warte", "attends", "cancelar", "abbrechen", "annuler", "parar", "pare",
+]);
 
 /** The words naming each approved tool's action (its card's verb, and how people say it). */
 const VERBS: Record<string, readonly string[]> = {
-  publish_bot: ["publish", "release", "ship", "live", "deploy"],
+  publish_bot: [
+    "publish", "release", "ship", "live", "deploy",
+    "publica", "publicar", "publicarlo", "publícalo", "publicalo", "publicá", "lançar", "lancar", "lança", "lanca", "lanzar", "lanza", "lanzalo", "subir", "sube", "sobe",
+    "veröffentlichen", "veroeffentlichen", "veröffentliche", "veroeffentliche",
+    "publier", "publie", "publiez",
+    "pubblica", "pubblicare",
+    "opublikuj", "yayınla", "yayinla", "publiceren", "опубликовать", "опубликуй",
+  ],
   rollback_bot: ["roll", "back", "rollback", "revert"],
   delete_bot: ["delete", "remove", "destroy"],
   uninstall: ["remove", "uninstall"],
