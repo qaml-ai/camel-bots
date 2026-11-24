@@ -496,13 +496,13 @@ const mainWorker :Workerd.Worker = (
     }
 
     const res = await client.shardSql(shardId, [
-      `CREATE TABLE tape (${Array.from({ length: 15 }, (_, i) => `c${i}`).join(", ")})`,
+      { sql: `CREATE TABLE tape (${Array.from({ length: 15 }, (_, i) => `c${i}`).join(", ")})` },
       { sql: `INSERT INTO tape (${cols}) VALUES ${insertValues}`, params: insertParams, kind: "exec" },
       { sql: "SELECT COUNT(*) AS n FROM tape", kind: "query" },
       { sql: "SELECT c0, c1, c2, c3, c4, length(c5) AS l5, c6 FROM tape WHERE c0 IN (?,?,?,?,?,?)", params: ["TICK'0?", "TICK'1?", "TICK'2?", "TICK'3?", "TICK'4?", "TICK'5?"], kind: "query" },
     ]);
-    assert.equal((res.results[2] as { rows: Array<{ n: number }> }).rows[0]!.n, 60);
-    const sampleRows = (res.results[3] as { rows: Array<Record<string, unknown>> }).rows;
+    assert.equal((res.results![2] as { rows: Array<{ n: number }> }).rows[0]!.n, 60);
+    const sampleRows = (res.results![3] as { rows: Array<Record<string, unknown>> }).rows;
     assert.equal(sampleRows.length, 6);
     assert.equal(sampleRows[0]!.c0, "TICK'0?");
     assert.equal(sampleRows[0]!.c2, null);
@@ -524,9 +524,9 @@ const mainWorker :Workerd.Worker = (
     const schemaRes = await client.shardSql(
       shardId,
       [{ sql: missingSql, params: pairs.flat(), kind: "query" }],
-      { readOnly: true },
+      true,
     );
-    const missingRows = (schemaRes.results[0] as { rows: Array<{ t: string; c: string }> }).rows;
+    const missingRows = (schemaRes.results![0] as { rows: Array<{ t: string; c: string }> }).rows;
     assert.equal(missingRows.length, 105);
     const missingSet = new Set(missingRows.map((r) => r.c));
     assert.equal(missingSet.has("missing_col_15"), true);
@@ -539,9 +539,9 @@ const mainWorker :Workerd.Worker = (
     const negRes = await client.shardSql(
       shardId,
       [{ sql: `WITH nums(v) AS (VALUES ${negRows}) SELECT -? + SUM(v) AS total /* ? in comment */ FROM nums`, params: [...negParams.slice(1), negParams[0]], kind: "query" }],
-      { readOnly: true },
+      true,
     );
-    assert.equal((negRes.results[0] as { rows: Array<{ total: number }> }).rows[0]!.total, 110);
+    assert.equal((negRes.results![0] as { rows: Array<{ total: number }> }).rows[0]!.total, 110);
 
     const src = `
       export const manifest = { commands: [{ name: "bulk", description: "Bulk SQL" }] };
