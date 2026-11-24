@@ -10,6 +10,7 @@ import {
   WorkerdExec,
   WorkerdHttpError,
   execWebSocketUrl,
+  parseWorkerdStorageMode,
   safeWorkerdUrl,
   workerdSettings,
 } from "../src/runtime/workerd-exec.ts";
@@ -435,23 +436,34 @@ describe("workerdSettings", () => {
     assert.equal(empty.url, undefined);
     assert.equal(empty.authToken, undefined);
     assert.equal(empty.max, 128);
+    assert.equal(empty.storageMode, "legacy");
 
     const noUrl = workerdSettings({ WORKERD_AUTH_TOKEN: "secret" });
     assert.equal(noUrl.url, undefined);
     assert.equal(noUrl.authToken, undefined);
     assert.equal(noUrl.max, 128);
+    assert.equal(noUrl.storageMode, "legacy");
   });
 
-  it("parses WORKERD_URL, WORKERD_AUTH_TOKEN, and WORKERD_MAX_CONCURRENT", () => {
+  it("parses WORKERD_URL, WORKERD_AUTH_TOKEN, WORKERD_MAX_CONCURRENT, and WORKERD_STORAGE_MODE", () => {
     const configured = workerdSettings({
       WORKERD_URL: "http://workerd.internal:8787",
       WORKERD_AUTH_TOKEN: "tok-123",
       WORKERD_MAX_CONCURRENT: "64",
+      WORKERD_STORAGE_MODE: "dual_lazy",
     });
 
     assert.equal(configured.url, "http://workerd.internal:8787");
     assert.equal(configured.authToken, "tok-123");
     assert.equal(configured.max, 64);
+    assert.equal(configured.storageMode, "dual_lazy");
+
+    assert.equal(parseWorkerdStorageMode(undefined), "legacy");
+    assert.equal(parseWorkerdStorageMode(""), "legacy");
+    assert.equal(parseWorkerdStorageMode("preview_only"), "preview_only");
+    assert.equal(parseWorkerdStorageMode("dual_lazy"), "dual_lazy");
+    assert.equal(parseWorkerdStorageMode("workerd"), "workerd");
+    assert.throws(() => parseWorkerdStorageMode("invalid"), /WORKERD_STORAGE_MODE/);
   });
 
   it("validates malformed settings and redacts credentials in safeWorkerdUrl", () => {

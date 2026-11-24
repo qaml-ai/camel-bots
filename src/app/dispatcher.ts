@@ -13,11 +13,11 @@ import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, pageRetryAfterMs, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
-import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
+import { TurnExpired, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor, type WorkerdScopeOptions } from "../runtime/index.ts";
 import { refusalWords } from "../runtime/run.ts";
-import { NotOwner, type BotStore } from "../storage/index.ts";
+import { NotOwner, type BotDatabaseLike, type BotStoreLike } from "../storage/index.ts";
 import { storeGroup } from "../storage/store.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
@@ -166,7 +166,7 @@ export interface DispatcherOptions {
   copies?: ServerCopies;
   node: string;
   db: pg.Pool;
-  store: BotStore;
+  store: BotStoreLike;
   versions: Versions;
   schedules: Schedules;
   webhooks?: Webhooks;
@@ -348,7 +348,7 @@ const pageRead = (event: BotEvent) => event.kind === "page" && event.op === "dat
  * never runs it twice. Else "started" is committed in an event of its own, which survives whatever the method's event
  * does, and the method's event begins.
  */
-export async function pageClaim(database: BotDatabase, version: Pick<BotVersion, "manifest">, event: PageEvent): Promise<{ outcome: EventOutcome } | { claimed: PageCallRecord }> {
+export async function pageClaim(database: BotDatabaseLike, version: Pick<BotVersion, "manifest">, event: PageEvent): Promise<{ outcome: EventOutcome } | { claimed: PageCallRecord }> {
   const answer = (fields: Omit<EventOutcome, "wallMs" | "logs">): { outcome: EventOutcome } => ({ outcome: { ...fields, wallMs: 0, logs: [] } });
   // An undeclared or forbidden call, or one with args its input doesn't take, leaves nothing behind, and nobody gets a
   // stored result without the access its method asks.
@@ -409,7 +409,7 @@ const keptFailure = (outcome: EventOutcome) => {
 };
 
 /** Record a failure in its own turn; the caller must not hold an open event. */
-async function recordPageFailure(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome): Promise<void> {
+async function recordPageFailure(database: BotDatabaseLike, claimed: PageCallRecord, outcome: EventOutcome): Promise<void> {
   try {
     await database.beginEvent("barrier", { page: true });
     await database.commitEvent({ page: { ...claimed, state: "failed", result: keptFailure(outcome) } });
@@ -421,7 +421,7 @@ async function recordPageFailure(database: BotDatabase, claimed: PageCallRecord,
  * its error recorded by itself. A commit whose answer was lost records nothing more: its call stays "started" (or is
  * "ok" when it landed), so a retry gets outcome_unknown or the result, never "failed" for writes that were kept.
  */
-export async function pageFinish(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome, worked: boolean): Promise<{ outcome: EventOutcome; worked: boolean }> {
+export async function pageFinish(database: BotDatabaseLike, claimed: PageCallRecord, outcome: EventOutcome, worked: boolean): Promise<{ outcome: EventOutcome; worked: boolean }> {
   if (outcome.ok) {
     try {
       // A retry gets the result back only when it is small (PAGE_LIMITS.keptResultBytes); a bigger one, its hash.
@@ -656,7 +656,11 @@ export class Dispatcher {
   async destroy(id: string, hops = 0): Promise<void> {
     // A preview generation can live on a different node. Route each one before deleting the live bot's stores.
     const { rows } = await this.options.db.query<{ bot: string }>(
-      "select bot from bot_owners where starts_with(bot, $1 || '--preview-') and bot !~ '--g[0-9]+$'", [id]);
+      `select bot from bot_owners where starts_with(bot, $1 || '--preview-') and bot !~ '--g[0-9]+$'
+       union
+       select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--preview-') and shard_id !~ '--g[0-9]+$'`,
+      [id],
+    );
     for (const row of rows) await this.destroy(row.bot);
     return this.onOwner(id, hops, () => this.destroyHere(id), "/internal/destroy", { id }, async () => undefined);
   }
@@ -685,15 +689,29 @@ export class Dispatcher {
 
   /** The servers that have a database of the bot's (per-server storage), by id. */
   async serverDatabases(bot: string): Promise<string[]> {
-    const { rows } = await this.options.db.query<{ bot: string }>("select bot from bot_owners where starts_with(bot, $1 || '--g') order by bot", [bot]);
+    const { rows } = await this.options.db.query<{ bot: string }>(
+      `select bot from (
+         select bot from bot_owners where starts_with(bot, $1 || '--g')
+         union
+         select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--g')
+       ) shards order by bot`,
+      [bot],
+    );
     return rows.map(row => row.bot.slice(bot.length + 3)).filter(isSnowflake);
   }
 
   /** A consistent copy of one server's database of the bot's, read on its owner; null when that server has none (opening it would make one). */
   async exportServerDatabase(bot: string, guild: string): Promise<ArrayBuffer | null> {
     if (!isSnowflake(guild)) return null;
-    const { rowCount } = await this.options.db.query("select 1 from bot_owners where bot = $1", [`${bot}--g${guild}`]);
-    return rowCount ? this.exportDatabase(`${bot}--g${guild}`) : null;
+    const target = `${bot}--g${guild}`;
+    const { rowCount } = await this.options.db.query(
+      `select 1 from bot_owners where bot = $1
+       union all
+       select 1 from bot_shard_storage where shard_id = $1
+       limit 1`,
+      [target],
+    );
+    return rowCount ? this.exportDatabase(target) : null;
   }
 
   /** A consistent copy of a bot's live database (its shared one, with per-server storage), read on its owner. */
@@ -947,7 +965,21 @@ export class Dispatcher {
     }
   }
 
-  private async runVersion(event: BotEvent, place: Place | undefined, metadata: VersionMetadata, base: BotDatabase, queue?: StorageTurns): Promise<Dispatched> {
+  /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true` for workerd-backed shards. */
+  private executionPool(database: BotDatabaseLike, readOnly: boolean): CodeExecutor | undefined {
+    const pool = this.options.pool;
+    if (!pool || !database.isWorkerd) return pool;
+    const scopedPool = pool as CodeExecutor & { scoped?: (options: WorkerdScopeOptions) => CodeExecutor };
+    if (typeof scopedPool.scoped !== "function") return pool;
+    database.markNativeSql?.();
+    return scopedPool.scoped({
+      shard: database.bot,
+      nativeSql: true,
+      ...(readOnly ? { readOnly: true } : {}),
+    });
+  }
+
+  private async runVersion(event: BotEvent, place: Place | undefined, metadata: VersionMetadata, base: BotDatabaseLike, queue?: StorageTurns): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
     let database = base;
     const backlog = queue ?? base;
@@ -1148,7 +1180,7 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      const pool = this.options.pool;
+      const pool = this.executionPool(database, pageRead(event));
       outcome = await runEvent({ version, event, host, clock, ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
@@ -1679,7 +1711,7 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      const pool = this.options.pool;
+      const pool = this.executionPool(database, pageRead(event));
       outcome = await runEvent({ version, event, host, ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();

@@ -2792,7 +2792,14 @@ export class Bots {
 
   /** The servers with a database under a preview generation's store (per-server storage), by id. */
   private async previewServers(root: string): Promise<string[]> {
-    const { rows } = await this.deps.db.query<{ bot: string }>("select bot from bot_owners where starts_with(bot, $1 || '--g') order by bot", [root]);
+    const { rows } = await this.deps.db.query<{ bot: string }>(
+      `select bot from (
+         select bot from bot_owners where starts_with(bot, $1 || '--g')
+         union
+         select shard_id as bot from bot_shard_storage where starts_with(shard_id, $1 || '--g')
+       ) shards order by bot`,
+      [root],
+    );
     return rows.map(row => row.bot.slice(root.length + 3)).filter(isSnowflake);
   }
 

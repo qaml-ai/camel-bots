@@ -34,8 +34,8 @@ import { recordUnheard } from "../discord/reach.ts";
 import { placeUnplaced } from "../discord/guilds.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { DICTATION_LIMITS } from "../shared/dictation.ts";
-import { BUNDLE_LIMITS, LocalWorkerdExec, type CodeExecutor } from "../runtime/index.ts";
-import { BotStore, Ownership, SnapshotGc, S3ObjectStore, type ObjectStore } from "../storage/index.ts";
+import { BUNDLE_LIMITS, LocalWorkerdExec, type CodeExecutor, type WorkerdClient, type WorkerdStorageMode } from "../runtime/index.ts";
+import { BotStore, Ownership, SnapshotGc, S3ObjectStore, WorkerdBotStore, type BotStoreLike, type ObjectStore } from "../storage/index.ts";
 import { S3Client } from "@aws-sdk/client-s3";
 import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
 import { PictureWorker } from "../runtime/pictures.ts";
@@ -378,6 +378,12 @@ export interface NodeConfig {
   inboxTickMs?: number;
   /** Bot code executor (`WorkerdExec` in production; defaults to `LocalWorkerdExec`). */
   pool?: CodeExecutor;
+  /** Optional `workerd` `BotShardDO` storage rollout configuration (`WORKERD_STORAGE_MODE`). */
+  workerdStorage?: {
+    mode: WorkerdStorageMode;
+    client: WorkerdClient;
+    fallbackToLegacyOnMigrationError?: boolean;
+  };
 }
 
 export interface BotsNode {
@@ -466,7 +472,20 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Every node runs it; the one holding its lease collects.
   const snapshotGc = new SnapshotGc({ db, objects: config.objects, ownership });
   snapshotGc.start();
-  const store = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
+  const legacyStore = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
+  const workerdStore = config.workerdStorage && config.workerdStorage.mode !== "legacy"
+    ? new WorkerdBotStore({
+      legacy: legacyStore,
+      db,
+      ownership,
+      client: config.workerdStorage.client,
+      mode: config.workerdStorage.mode,
+      ...(config.workerdStorage.fallbackToLegacyOnMigrationError !== undefined
+        ? { fallbackToLegacyOnMigrationError: config.workerdStorage.fallbackToLegacyOnMigrationError }
+        : {}),
+    })
+    : undefined;
+  const store: BotStoreLike = workerdStore ?? legacyStore;
   const directory = config.directory ?? new PgBotDirectory(db, async (bot, guild) => { await voice?.leave(bot, guild); });
   // Bots hearing bots (src/discord/hear-bots.ts): the node's breaker, whose trips go in the bots' logs (event 0), which
   // camel-builder's logs tool reads, and in the node's.
@@ -1151,7 +1170,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...config.promptCategories,
     })
     : undefined;
-  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), ...(workerdStore ? { storage: workerdStore } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {

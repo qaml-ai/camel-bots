@@ -1463,7 +1463,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                   string,
                   unknown
                 >;
-                if (sqlSession) {
+                if (sqlSession && args.shared !== true) {
                   if (name === "sql_exec") {
                     return sqlSession.exec(
                       String(args.sql ?? ""),
@@ -1563,6 +1563,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         statements?: Array<string | { sql: string; params?: unknown[]; kind?: "exec" | "query" }>;
         readOnly?: boolean;
         trusted?: boolean;
+        dryRun?: boolean;
         maxStorageBytes?: number;
       };
       try {
@@ -1578,6 +1579,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       }
       const readOnly = body.readOnly === true;
       const trusted = body.trusted === true;
+      const dryRun = body.dryRun === true;
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
           ? Math.floor(body.maxStorageBytes)
@@ -1585,7 +1587,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
 
       return await this.withTurn(() => {
         try {
-          const results = this.ctx.storage.transactionSync(() => {
+          const runStatements = (): unknown[] => {
             const out: unknown[] = [];
             for (const item of body.statements!) {
               const sql = typeof item === "string" ? item : item.sql;
@@ -1642,7 +1644,20 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               }
             }
             return out;
-          });
+          };
+          let results!: unknown[];
+          if (dryRun) {
+            try {
+              this.ctx.storage.transactionSync(() => {
+                results = runStatements();
+                throw DRY_RUN_SENTINEL;
+              });
+            } catch (err) {
+              if (err !== DRY_RUN_SENTINEL) throw err;
+            }
+          } else {
+            results = this.ctx.storage.transactionSync(runStatements);
+          }
           return Response.json({
             ok: true,
             results,

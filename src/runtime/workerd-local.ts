@@ -8,6 +8,7 @@ import type { CodeExecutor, Guest } from "./codemode.ts";
 import { errorText, type WireMessage } from "./rpc.ts";
 import {
   DEFAULT_WORKERD_CONNECT_TIMEOUT_MS,
+  WorkerdClient,
   WorkerdExec,
   type WorkerdScopeOptions,
   workerdSettings,
@@ -179,6 +180,14 @@ export class LocalWorkerdExec implements CodeExecutor {
     return {
       open: () => this.openWithScope(scope),
     };
+  }
+
+  /** Ensure workerd is running and return a `WorkerdClient` pointing at it. */
+  async client(): Promise<WorkerdClient> {
+    const exec = await this.ensureStarted();
+    const settings = workerdSettings(this.env);
+    const authToken = this.env.WORKERD_URL?.trim() ? settings.authToken : undefined;
+    return new WorkerdClient({ url: exec.url, ...(authToken ? { authToken } : {}) });
   }
 
   open(): Guest {

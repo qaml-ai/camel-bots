@@ -23,7 +23,7 @@ import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update
 import { healMode } from "../ops/heal-verdict.ts";
 import { productionOpsAccess } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
-import { WorkerdExec, safeWorkerdUrl, workerdSettings } from "../runtime/index.ts";
+import { WorkerdClient, WorkerdExec, safeWorkerdUrl, workerdSettings } from "../runtime/index.ts";
 import { createNode } from "./node.ts";
 import { DEFAULT_GPT_COST_MULTIPLIER, parseGptCostMultiplier } from "./credits.ts";
 import { parseCreditSkus } from "./credit-skus.ts";
@@ -188,10 +188,15 @@ const workerdPool = new WorkerdExec({
   ...(workerdConfig.authToken ? { authToken: workerdConfig.authToken } : {}),
   max: workerdConfig.max,
 });
+const workerdClient = new WorkerdClient({
+  url: workerdConfig.url!,
+  ...(workerdConfig.authToken ? { authToken: workerdConfig.authToken } : {}),
+});
 console.log(JSON.stringify({
   type: "workerd_exec_configured",
   url: safeWorkerdUrl(workerdConfig.url!),
   max: workerdConfig.max,
+  storageMode: workerdConfig.storageMode,
 }));
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
@@ -282,6 +287,9 @@ const node = await createNode({
   heal,
   ...(creditSkus ? { paid: { skus: creditSkus } } : {}),
   pool: workerdPool,
+  ...(workerdConfig.storageMode !== "legacy"
+    ? { workerdStorage: { mode: workerdConfig.storageMode, client: workerdClient } }
+    : {}),
 });
 console.log(JSON.stringify({ type: "listening", node: node.node, url: node.url, uptimeMs: Math.round(process.uptime() * 1000) }));
 
