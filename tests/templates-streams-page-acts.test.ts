@@ -53,7 +53,9 @@ function effects({ rig, twitch, feeds }: Bot, runs: Run[]) {
   for (const run of runs) for (const post of sends(run)) names.set(post.id, `<message ${names.size + 1}>`);
   if (runs.some(run => run.calls.some(call => call.method === "createRole"))) names.set(String(streamsSettings(rig).pingRole), "<made role>");
   return steady({ rows: rows(rig), settings: streamsSettings(rig), problems: problems(rig),
-    kv: rig.queryIn(null, "select key, value from kv order by key"), follows: twitch.follows, unfollows: twitch.unfollows,
+    // The owner's-server note is bookkeeping, not what the act saved: every card button notes the server
+    // (index.ts interaction), while the page notes it on Add and its settings, and a refused page call undoes its note.
+    kv: rig.queryIn(null, "select key, value from kv where key not like 'streams:own:%' order by key"), follows: twitch.follows, unfollows: twitch.unfollows,
     watches: feeds.watches, unwatches: feeds.unwatches, watching: [...feeds.watching].sort(),
     discord: runs.flatMap(run => run.calls.filter(call => ["send", "createRole"].includes(call.method)).map(call => [call.method, ...call.args])),
   }, names);
