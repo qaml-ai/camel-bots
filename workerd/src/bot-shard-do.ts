@@ -433,7 +433,8 @@ function readQualifiedName(
 }
 
 function assertNotHostTable(name: string): void {
-  if (HOST_TABLES.has(name.toLowerCase())) {
+  const lower = name.toLowerCase();
+  if (HOST_TABLES.has(lower) || lower.startsWith("_camel_")) {
     throw new Error(`Not allowed: cannot modify host table ${name}`);
   }
 }

@@ -1,5 +1,5 @@
 name: Deploy
-# Every main commit that passes CI is built (web app, SQLite guard, agent-launcher: Dockerfile), pushed to ECR
+# Every main commit that passes CI is built (web app, agent-launcher: Dockerfile), pushed to ECR
 # and rolled out to the ECS services (infra/terraform/ecs.tf); run it by hand to redeploy. The job runs in the
 # `production` environment, which only main may use and whose AWS_DEPLOY_ROLE_ARN variable names the role it assumes
 # (infra/terraform/github-deploy.tf); add required reviewers there to gate deploys.
@@ -20,7 +20,8 @@ permissions:
 jobs:
   deploy:
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     environment: production
     env:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -62,11 +63,7 @@ jobs:
       - if: steps.image.outputs.build == 'true'
         id: ecr
         uses: aws-actions/amazon-ecr-login@v2
-      # Production is ARM64 (Graviton). The web app builds natively; the native stage and
-      # npm ci run under emulation, with the layer cache.
-      - if: steps.image.outputs.build == 'true'
-        uses: docker/setup-qemu-action@v3
-        with: { platforms: arm64, image: "mirror.gcr.io/tonistiigi/binfmt:latest" }
+      # Production is ARM64 (Graviton); built natively on ubuntu-24.04-arm sharing ci.yml's layer cache.
       - if: steps.image.outputs.build == 'true'
         uses: docker/setup-buildx-action@v3
         with: { driver-opts: "image=mirror.gcr.io/moby/buildkit:buildx-stable-1" }
@@ -81,8 +78,8 @@ jobs:
           build-args: BASE_REGISTRY=${{ steps.ecr.outputs.registry }}/ecr-public/docker/library
           push: true
           tags: ${{ steps.ecr.outputs.registry }}/camel-bots:${{ steps.image.outputs.tag }}
-          cache-from: type=gha,scope=image-arm64
-          cache-to: type=gha,scope=image-arm64,mode=max
+          cache-from: type=gha,scope=image-arm64-native
+          cache-to: type=gha,scope=image-arm64-native,mode=max
       # A circuit-breaker rollback exits 1. Keep this step fatal so Deploy cannot report success.
       - name: Deploy ECS services and verify rollout
         if: steps.image.outputs.skip != 'true'
