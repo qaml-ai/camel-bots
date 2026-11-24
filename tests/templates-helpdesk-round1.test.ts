@@ -88,8 +88,8 @@ const submit = (rig: TemplateRig, customId: string, options: { modal: string; fi
     ...(options.messageId ? { message: { id: options.messageId } } : {}),
   });
 const deleted = (rig: TemplateRig, ...messages: string[]) => raw(rig, { kind: "messageDeleted", channel: HELP, user: null, messages });
-const corrected = (rig: TemplateRig, row: QuestionRow, content: string, channel: string = HELP) => raw(rig, {
-  kind: "messageEdited", channel, user: bo, message: { id: row.message_id, content, editedAt: Date.now() },
+const corrected = (rig: TemplateRig, row: QuestionRow, content: string, channel: string = HELP, editedAt = Date.now()) => raw(rig, {
+  kind: "messageEdited", channel, user: bo, message: { id: row.message_id, content, editedAt },
 });
 
 const helpBot = { id: "810000000000000001", name: "Help desk", bot: true };
@@ -106,7 +106,7 @@ async function note(rig: TemplateRig, title: string, body: string, also = "") {
 }
 const notes = (rig: TemplateRig) => rig.query<{ id: number; title: string; body: string; also: string; uses: number; helpful: number; unhelpful: number; source: string; source_file: string }>(
   "select id, title, body, also, uses, helpful, unhelpful, source, source_file from helpdesk_notes where guild_id = ? order by id", IDS.guildA);
-type QuestionRow = { id: number; user_id: string; text: string; status: string; mode: string; message_id: string; answer_id: string; card_id: string; people_at: number; rating: number; handed_at: number; quiet: number };
+type QuestionRow = { id: number; user_id: string; text: string; status: string; mode: string; message_id: string; answer_id: string; card_id: string; people_at: number; rating: number; handed_at: number; asked_at: number; quiet: number };
 const questions = (rig: TemplateRig) => rig.query<QuestionRow>("select *, json_extract(cards, '$[#-1][0]') as card_id from helpdesk_questions where guild_id = ? order by id", IDS.guildA);
 const lastQuestion = (rig: TemplateRig) => questions(rig).at(-1)!;
 const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.command("faq unanswered")));
@@ -405,6 +405,16 @@ test("the retention notice covers cards whose questions were erased before versi
   const doc = readFileSync(new URL("../docs/templates/ai-helpdesk.md", import.meta.url), "utf8");
   const kept = doc.split("**What is kept, and for how long**")[1]!.replace(/\s+/g, " ");
   assert.match(kept, /cards of questions erased before version 32 keep their old words until staff delete them/i);
+});
+
+test("both help desk guides list the rating timer and explain edits during deferred replies", () => {
+  for (const path of ["../templates/lib/helpdesk/README.md", "../docs/templates/ai-helpdesk.md"]) {
+    const paragraphs = readFileSync(new URL(path, import.meta.url), "utf8").split("\n\n").map(p => p.replace(/\s+/g, " "));
+    const timers = paragraphs.find(p => p.includes("`drain`"));
+    assert.match(timers ?? "", /`rating`/, path);
+    const notice = paragraphs.find(p => p.includes(COPY.changedWhileAnswering));
+    assert.match(notice ?? "", /correction's reply (is waiting|waits) on Discord/, path);
+  }
 });
 
 for (const storage of ["server", "bot"] as const) {
@@ -847,7 +857,7 @@ for (const storage of ["server", "bot"] as const) {
     });
   }
 
-  test(`a busy correction delivers its greeting or quoted note without repeating the verdict (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
+  test(`a redelivered edit preserves a deferred greeting or quoted note (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
     const rig = await start({ storage }); t.after(() => rig.close());
     await note(rig, "Gate", "Meet at the north gate.");
     for (const quote of [false, true]) {
@@ -855,7 +865,8 @@ for (const storage of ["server", "bot"] as const) {
       decide(rig, CHECKED);
       ok(await rig.message("Which gat?", { user: bo, mentionsBot: true }));
       const row = lastQuestion(rig);
-      ok(await correctedToBot(rig, row, quote ? "Which gate?" : "Hello!"));
+      const words = quote ? "Which gate?" : "Hello!";
+      ok(await correctedToBot(rig, row, words));
       settings(rig, { helpChannels: [HELP], dailyAnswers: 0 });
       const checks = decide(rig, quote ? CHECKED : { asks: 0 });
       rig.refusals.set("edit", "You are being rate limited.");
@@ -864,6 +875,17 @@ for (const storage of ["server", "bot"] as const) {
       assert.equal(lastQuestion(rig).status, quote ? "quoted" : "removed");
       assert.deepEqual((await nextTimer(rig, "show")).actions, []);
       rig.refusals.clear();
+      const before = lastQuestion(rig);
+      const timer = () => rig.query("select * from core_timers where kind = 'show' and key = ?", String(row.id));
+      const waiting = timer();
+      assert.equal(waiting.length, 1);
+      const content = `<@${helpBot.id}> ${words}`;
+      for (const [at, body] of [[before.asked_at, content], [before.asked_at, "Other words"], [before.asked_at - 1, "Older words"]] as const) {
+        const again = await corrected(rig, row, body, HELP, at); ok(again);
+        assert.deepEqual(again.actions, []);
+        assert.deepEqual(lastQuestion(rig), before);
+        assert.deepEqual(timer(), waiting);
+      }
       const shown = await nextTimer(rig, "show");
       const [reply] = edits(shown);
       assert.equal(reply?.messageId, row.answer_id);
@@ -873,7 +895,7 @@ for (const storage of ["server", "bot"] as const) {
     }
   });
 
-  test(`a second edit replaces a deferred corrected reply with the changed-message notice (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
+  test(`a second edit replaces a deferred greeting or quoted note and keeps it off the unanswered lists (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
     const rig = await start({ storage }); t.after(() => rig.close());
     await note(rig, "Gate", "Meet at the north gate.");
     for (const quote of [true, false]) {
@@ -889,13 +911,37 @@ for (const storage of ["server", "bot"] as const) {
       assert.equal(lastQuestion(rig).status, quote ? "quoted" : "removed");
       assert.deepEqual(rig.query("select key from core_timers where kind = 'show'"), [{ key: String(row.id) }]);
       if (!quote) rig.refusals.clear();
-      const edited = await corrected(rig, row, `<@${helpBot.id}> Which gate is it?`); ok(edited);
+      const edited = await corrected(rig, row, `<@${helpBot.id}> Which gate is it?`, HELP, lastQuestion(rig).asked_at + 1); ok(edited);
       rig.refusals.clear();
       const retried = await nextTimer(rig, "show");
       assert.deepEqual([...edits(edited), ...edits(retried)].map(e => [e.messageId, text(e)]), [[row.answer_id, COPY.changedWhileAnswering]]);
-      assert.deepEqual([lastQuestion(rig).text, lastQuestion(rig).status, checks.length], ["", "unknown", 1]);
+      assert.deepEqual([lastQuestion(rig).text, lastQuestion(rig).status, checks.length], ["", quote ? "quoted" : "removed", 1]);
+      assert.ok((await unansweredText(rig)).includes(COPY.unansweredEmpty));
+      assert.deepEqual(await pageQuestions(rig, "unanswered"), []);
       assert.deepEqual(rig.query("select kind from core_timers where kind in ('show', 'reask')"), []);
     }
+  });
+
+  test(`a second edit while a corrected written answer waits on Discord leaves an unanswered question (${storage} storage)`, { skip, timeout: 60_000 }, async t => {
+    const rig = await start({ storage }); t.after(() => rig.close());
+    settings(rig, { helpChannels: [HELP] });
+    await note(rig, "Gate", "Meet at the north gate.");
+    decide(rig, CHECKED);
+    ok(await rig.message("Which gat?", { user: bo, mentionsBot: true }));
+    const row = lastQuestion(rig);
+    ok(await correctedToBot(rig, row, "Which gate?"));
+    const turn = (await nextTimer(rig, "reask")).agentSends[0]!;
+    rig.refusals.set("edit", "You are being rate limited.");
+    ok(await rig.agent({ key: turn.key, text: "Meet at the north gate.\nNotes: 1" }));
+    assert.equal(lastQuestion(rig).status, "answering");
+    assert.equal(rig.query("select key from core_timers where kind = 'show'").length, 1);
+    rig.refusals.clear();
+    const edited = await corrected(rig, row, `<@${helpBot.id}> Which gate is it?`, HELP, lastQuestion(rig).asked_at + 1); ok(edited);
+    assert.deepEqual(edits(edited).map(e => [e.messageId, text(e)]), [[row.answer_id, COPY.changedWhileAnswering]]);
+    assert.deepEqual(rig.query("select kind from core_timers where kind in ('show', 'reask')"), []);
+    assert.deepEqual([lastQuestion(rig).text, lastQuestion(rig).status], ["", "unknown"]);
+    assert.ok((await unansweredText(rig)).includes(COPY.editedMessage));
+    assert.deepEqual((await pageQuestions(rig, "unanswered")).map(q => [q.id, q.where_line]), [[row.id, COPY.editedMessage]]);
   });
 
   test(`a correction addressed to a member is erased before the notes check (${storage} storage)`, { skip, timeout: 60_000 }, async t => {

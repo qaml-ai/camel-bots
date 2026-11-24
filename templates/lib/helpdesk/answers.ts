@@ -154,9 +154,10 @@ export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string,
   if (row.prompt === "deleted" && !row.answer) return;
   const deleted = Boolean(removal) || row.prompt === "deleted";
   if (removal === "empty edit" && row.changed_reply) return;
-  const pending = aiPending(row) || (row.edits > 0 && (await ctx.sql.exec(CANCEL_DEFERRED_REPLY, guild, String(row.id))).changes > 0);
+  const turnPending = aiPending(row);
+  const replyPending = turnPending || (row.edits > 0 && (await ctx.sql.exec(CANCEL_DEFERRED_REPLY, guild, String(row.id))).changes > 0);
   // The changed-message notice can be removed later without making it a rating target.
-  let reply = deleted || pending ? row.answer_id || row.changed_reply : "";
+  let reply = deleted || replyPending ? row.answer_id || row.changed_reply : "";
   if (deleted && !reply && row.prompt === "edited") {
     // Deletion also removes a notice that Discord was still too busy to show.
     const [notice] = await ctx.sql.query<{ message: string }>(`select json_extract(data, '$.message') as message
@@ -169,16 +170,16 @@ export async function eraseQuestion(ctx: Ctx, core: HelpdeskCore, guild: string,
     }
   }
   const change: QuestionChange = { text: "", norm: "", answer: "", prompt: deleted ? "deleted" : "edited",
-    reply_to: "", changed_reply: deleted || pending ? "" : row.changed_reply, card_state: erasedCardState(row),
-    ...(deleted || pending ? { answer_id: "" } : {}), ...(pending ? { status: "unknown" } : {}) };
+    reply_to: "", changed_reply: deleted || replyPending ? "" : row.changed_reply, card_state: erasedCardState(row),
+    ...(deleted || replyPending ? { answer_id: "" } : {}), ...(turnPending ? { status: "unknown" } : {}) };
   await updateQuestion(ctx, guild, row.id, change);
   await forgetQuestion(ctx, core, guild, row);
-  if (aiPending(row)) await cancelTurnTimers(ctx, guild, row);
+  if (turnPending) await cancelTurnTimers(ctx, guild, row);
   const erased = { ...row, ...change };
   await redrawErasedCards(ctx, core, guild, erased);
   if (deleted) await dropFinishedDeletion(ctx, guild, erased, (await core.settings(guild)).helpChannels);
   if (reply && !replyGone) {
-    await eraseReply(ctx, core, guild, { ...row, answer_id: reply }, pending && !deleted);
+    await eraseReply(ctx, core, guild, { ...row, answer_id: reply }, replyPending && !deleted);
   }
 }
 

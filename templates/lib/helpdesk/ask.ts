@@ -131,13 +131,19 @@ async function correctionAddress(ctx: Ctx, guild: string, row: Question, content
 export async function reaskEdited(event: MessageEditedEvent, ctx: Ctx, core: HelpdeskCore, row: Question, content: string): Promise<boolean> {
   const guild = event.guild!;
   const at = event.message.editedAt;
+  // asked_at keeps the accepted edit's timestamp even after its words are erased.
+  if (row.edits && at <= row.asked_at) return true;
   const words = content.trim();
-  const previousWording = row.quiet ? words : asked(content, row.reply_to === "");
-  // Discord can redeliver an edit. Only a newer wording spends another correction.
-  if (row.edits && !erasedLine(row) && (at < row.asked_at || (at === row.asked_at && previousWording === row.text))) return true;
   if (!words || !aiPending(row) || askedPrivately(row) || row.edits >= LIMITS.reasks || row.user_id !== event.user.id
     || row.handed_at || row.claimed_by || row.staff_answer || cardsOf(row).length || (await questionChecks(ctx, guild))[row.id]) return false;
-  let replyTo = turnState(row.prompt).replyTo ?? null;
+  const turn = turnState(row.prompt);
+  if (row.edits && turn.key) {
+    // A written answer stays "answering" until Discord accepts it. A later edit replaces that answer with the notice.
+    const [answer] = await ctx.sql.query(`select 1 from core_timers where module = 'helpdesk' and guild = ?
+      and kind = 'show' and key = ? and json_type(data, '$.answer') = 'text'`, guild, turnTimerKey(row.id, turn.key));
+    if (answer) return false;
+  }
+  let replyTo = turn.replyTo ?? null;
   if (!replyTo && row.reply_to !== "") {
     const original = await messageById(ctx, row.channel_id, row.message_id);
     if (original?.author.id === row.user_id) replyTo = original.replyTo ?? null;

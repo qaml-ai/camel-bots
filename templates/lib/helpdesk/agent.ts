@@ -394,7 +394,11 @@ export async function showLooking(ctx: Ctx, core: HelpdeskCore, guild: string, r
   }
 }
 
-/** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `show` (an answer's last step Discord was too busy for), `forget` (a conversation idle 30 minutes), `drain` (the line). */
+/**
+ * Agent timers include `late` (a turn that never ended), `recheck` (an answer waiting to be judged),
+ * `show` (a reply waiting on Discord), `rating` (redraw an earlier answer rated by a correction),
+ * `forget` (a conversation idle for 30 minutes) and `drain` (the waiting line).
+ */
 export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (timer.kind === "forget") {
     let { key } = timer;

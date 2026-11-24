@@ -241,8 +241,9 @@ reply thanking the bot or rating an answer acts on the answer it replies to, eve
 That helped, thanks, Ask the staff and a staff reply update the original question. A queued question reads its source
 again when it gets a turn. If the source is edited or deleted before delivery, the bot discards the result. It
 tries the intact follow-up once more in a fresh conversation, using its own words and the same placeholder.
-If the person corrects a public question while it is queued, being written or waiting for Discord to show it,
-the bot checks the current help channels, mention settings and quiet-channel rules before running the notes check.
+A person can correct a public question while it is queued or being written. Their first correction can also
+replace the original written answer while Discord is busy posting it. The bot checks the current help channels,
+mention settings and quiet-channel rules before running the notes check.
 For a thread it reads the parent from the pending question's turn state. Older questions with no recorded parent
 use the thread's own channel id and the current mention settings. The bot checks who the correction addresses.
 It recognizes replies to recorded help desk answers. The placeholder's author identifies a mention of the bot's
@@ -256,6 +257,8 @@ are cleared and the placeholder shows the verdict’s reply or is deleted when t
 the bot sends a fresh message in that channel. Each correction uses the usual limits. It can
 do this twice, while the question has no handoff to staff, staff card, claim, follow-up mark or staff answer.
 After that, or if the correction fails on its final try, the placeholder says “You changed your message, so ask again and I'll look.”
+A newer edit while a correction's reply waits on Discord also gets that notice. Only a question that still
+needed an answer appears in Couldn't answer or `/faq unanswered`. A repeated or older edit leaves the waiting reply alone.
 Later edits keep that line, even while Discord is busy posting it. Deleting the question removes the placeholder or the line.
 If Discord is busy updating a corrected reply, the notes check still counts once. Only the update is retried.
 
@@ -535,7 +538,8 @@ The shared kv key `helpdesk:ai-off` holds the UTC day the bot's AI allowance ran
 marks in `helpdesk:checks:<guild>` and trusted importers in `helpdesk:sync:<guild>:<channel>`.
 
 **Timers.** Each question that may have allocated a conversation key gets its own `forget` timer. The `late` timer allows 2 minutes
-for a written answer. The `drain` timer serves the waiting line in the current database. Each server gets a weekly
+for a written answer. If a correction rates an earlier answer while Discord is busy, the `rating` timer retries
+the edit to show its current rating. The `drain` timer serves the waiting line in the current database. Each server gets a weekly
 summary, and the daily sweep clears old questions.
 
 **What is kept, and for how long**
