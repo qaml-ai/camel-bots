@@ -169,6 +169,23 @@ const leastCpu = async (baseline: () => { data(): Promise<unknown> }, work: () =
   for (let i = 0; i < times; i++) for (const which of i % 2 ? [1, 0] as const : [0, 1] as const) await run(which);
   return { baselineMs: least[0]!, workMs: least[1]! };
 };
+/**
+ * How much name work a shape may add over its baseline: half the baseline's CPU, or 100 ms on a fast machine. Both are
+ * the same machine's CPU, so a slower runner moves them together (on 2-core CI runners, 2026-11-24, the most a shape
+ * added was 78.65 ms on a 383 ms baseline), while a name pass that grows with the shape still shows.
+ */
+const nameWorkCap = (baselineMs: number) => Math.max(100, baselineMs / 2);
+/** `values` behind a Proxy that counts reads of its entries: work done on what was sent, the same on any machine. */
+const countedReads = <T>(values: T[]) => {
+  const counter = { reads: 0 };
+  const proxy = new Proxy(values, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) counter.reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  return { proxy, counter };
+};
 
 // Keep author refusals explicit: a high-cardinality page must never silently compile with fewer name fields.
 test("compiler refuses the review's large name shapes with a code, part and remedy", t => {
@@ -354,7 +371,7 @@ test("security 3–8: whole 30-fetch routes spend under 100 ms CPU on names", as
       const { baselineMs: plainMs, workMs: namedMs } = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)), () => routeHarness(pages, names, () => JSON.parse(json)));
       const added = Math.max(0, namedMs - plainMs);
       t.diagnostic(`${label}: 30 fetches ${namedMs.toFixed(2)} ms CPU, baseline ${plainMs.toFixed(2)}, names ${added.toFixed(2)}`);
-      assert.ok(added < 100, `${label}: name work added ${added.toFixed(2)} ms CPU`);
+      assert.ok(added < nameWorkCap(plainMs), `${label}: name work added ${added.toFixed(2)} ms CPU on a ${plainMs.toFixed(2)} ms baseline`);
     }
   }
 });
@@ -372,7 +389,7 @@ test("30 fetches with deep, dense user positions stay within 100 ms CPU for name
   assert.ok(answers.every(answer => answer.ok));
   const { baselineMs: plainMs, workMs: namedMs } = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)), () => routeHarness(pages, names, () => JSON.parse(json)));
   t.diagnostic(`dense 16-part positions: ${namedMs.toFixed(2)} ms CPU, baseline ${plainMs.toFixed(2)}, names ${(namedMs - plainMs).toFixed(2)}`);
-  assert.ok(namedMs - plainMs < 100);
+  assert.ok(namedMs - plainMs < nameWorkCap(plainMs), `names added ${(namedMs - plainMs).toFixed(2)} ms CPU on a ${plainMs.toFixed(2)} ms baseline`);
 });
 
 const repeatedLists = () => compile([range(64).map(() => `<List of={bot.data("rows")${".a".repeat(15)}}>{(row) => <Text format="user">{row}</Text>}</List>`).join("")]);
@@ -669,8 +686,10 @@ test("B2 method attack: 4,250 declared cells never multiply 16,000 submitted row
   for (const type of ["text", "color"]) {
     const pages = compile(range(10).map(p => range(85).map(f => '<Form action={bot.method("save")}><FieldList name="q" label="Q">'
       + range(5).map(c => `<Field name="k${p * 425 + f * 5 + c}" label="L" type="${type}" />`).join("") + '</FieldList></Form>').join("")));
-    const args = { q: Array(16_000).fill(0) };
+    const { proxy: rows, counter } = countedReads(Array(16_000).fill(0));
+    const args = { q: rows };
     assert.ok(JSON.stringify(args).length < 32_768);
+    counter.reads = 0;
     const start = performance.now();
     const fields = offeredFields(pages, pages, "save");
     assert.equal(offeredFields(pages, pages, "save"), fields, "offerings are cached");
@@ -679,8 +698,12 @@ test("B2 method attack: 4,250 declared cells never multiply 16,000 submitted row
     const warmStart = performance.now();
     for (let i = 0; i < 100; i++) assert.equal(pageBoundedArgs(offeredFields(pages, pages, "save"), args)?.field, "q");
     const warm = (performance.now() - warmStart) / 100;
-    t.diagnostic(`B2 ${type} cells: cold ${cold.toFixed(2)} ms; cached refusal ${warm.toFixed(3)} ms`);
-    assert.ok(cold < 250 && warm < 5, `method work took cold ${cold} ms, cached ${warm} ms`);
+    t.diagnostic(`B2 ${type} cells: cold ${cold.toFixed(2)} ms; cached refusal ${warm.toFixed(3)} ms; ${counter.reads} row reads in 101 refusals`);
+    // Counted, not timed: checking 4,250 declared cells against each of 16,000 rows would read the rows 68 million
+    // times a call; the refusal reads each row once at most (today none: the list's length refuses it first).
+    assert.ok(counter.reads <= 101 * 16_000, `the refusals read the rows ${counter.reads} times`);
+    // Only a backstop for runaway work, far from any runner's speed (cold took 36 ms on a sprite, 95 on 2-core CI).
+    assert.ok(cold < 2_000 && warm < 20, `method work took cold ${cold} ms, cached ${warm} ms`);
     // A legal sparse call visits its one sent cell, even though 4,250 are declared.
     const sparse = { q: [{ k0: type === "color" ? "657930" : "hello" }] };
     assert.equal(pageBoundedArgs(fields, sparse), null);
@@ -712,19 +735,25 @@ test("B2 controller attack: 3,000 dependents reject a 16,300-entry select before
   const call = (args: Record<string, unknown>) => routes.call(session, "bot", { guild: G, preview: false, version: 1, id: `cost-call-${++n}`, method: "save", args });
   const zeros = (length: number) => Array(length).fill(0);
   // The review's body, cold (the version's pages pruned and its fields declared on this call). Then, warm, one that also
-  // sends 1,400 dependents: a visibility pass on that reads 8,000 entries 24 ways for each (360 ms on a laptop, 560 ms
-  // on a pool sprite), so a refusal within 50 ms means the bound ran before it.
-  const attacks: Array<[string, Record<string, unknown>, number]> = [
-    ["16,300 zeros, cold", { mode: zeros(16_300) }, 250],
-    ["8,000 zeros and 1,400 dependents, warm", { ...Object.fromEntries(names.slice(0, 1_400).map(name => [name, 0])), mode: zeros(8_000) }, 50],
+  // sends 1,400 dependents: a visibility pass on that reads the 8,000 entries for each of them (11.2 million reads). The
+  // select's entries are counted, not timed: the route reads each once (its size check), and the bound refuses the
+  // array without reading it, so at most one read an entry means the bound ran before any visibility pass.
+  const attacks: Array<[string, (mode: number[]) => Record<string, unknown>, number]> = [
+    ["16,300 zeros, cold", mode => ({ mode }), 16_300],
+    ["8,000 zeros and 1,400 dependents, warm", mode => ({ ...Object.fromEntries(names.slice(0, 1_400).map(name => [name, 0])), mode }), 8_000],
   ];
-  for (const [what, args, most] of attacks) {
+  for (const [what, make, length] of attacks) {
+    const { proxy, counter } = countedReads(zeros(length));
+    const args = make(proxy);
     assert.ok(Buffer.byteLength(JSON.stringify(args)) <= PAGE_ARGS_BYTES, `${what}: under the size cap, so the cap is not what refuses it`);
+    counter.reads = 0;
     const start = performance.now();
     await assert.rejects(call(args), (error: any) => error.status === 400 && error.code === "field_invalid" && error.field === "mode" && error.message === "Pick from the list.");
     const ms = performance.now() - start;
-    t.diagnostic(`B2 controller attack, ${what}: refused in ${ms.toFixed(2)} ms`);
-    assert.ok(ms < most, `${what}: controller work took ${ms.toFixed(2)} ms`);
+    t.diagnostic(`B2 controller attack, ${what}: refused in ${ms.toFixed(2)} ms, ${counter.reads} reads of the select's ${length} entries`);
+    assert.ok(counter.reads <= length, `${what}: the select's entries were read ${counter.reads} times`);
+    // Only a backstop for runaway work (cold took 24 ms on a sprite, 302 on a 2-core CI runner).
+    assert.ok(ms < 2_000, `${what}: controller work took ${ms.toFixed(2)} ms`);
   }
   assert.equal(events.length, 0, "the bot never ran");
   // A bounded value still goes through visibility: a choice the dependents don't show hides them, one they do keeps them.
