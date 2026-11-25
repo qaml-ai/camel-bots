@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, compactCheckResult, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BotManagers, MANAGER_V2_MAX_STEPS, managerDefinitionKey, managerKey } from "../src/api/bot-managers.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_ON_IDLE, MANAGER_V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
 import { BUILDER_BUCKET, EndUserCredits } from "../src/app/credits.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -214,6 +214,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.equal(definitionsUpserted[0]!.body.mcpServers[0].url, managerToolsUrl);
   assert.equal(definitionsUpserted[0]!.body.model, "azure/gpt-6.1-terra");
   assert.equal(definitionsUpserted[0]!.body.compactThresholdTokens, MANAGER_V2_COMPACT_THRESHOLD_TOKENS);
+  assert.deepEqual(definitionsUpserted[0]!.body.compactOnIdle, MANAGER_V2_COMPACT_ON_IDLE);
   assert.equal(definitionsUpserted[0]!.body.thinking, undefined);
   assert.equal(definitionsUpserted[0]!.body.thinkingLevel, undefined);
   assert.equal(definitionsUpserted[0]!.body.reasoning, undefined);

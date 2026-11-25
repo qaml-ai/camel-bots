@@ -6,7 +6,7 @@ import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifes
 import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
-import { BuilderV2, type BuilderV2Tenant } from "./builder-v2.ts";
+import { BuilderV2, V2_COMPACT_ON_IDLE, type BuilderV2Tenant, type V2AgentUpsert } from "./builder-v2.ts";
 import { BUILDER_BUCKET, botBucket, botCreditNow, botSubject, creditError, creditRefused, noteCreditRefusal, type EndUserCredits } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
@@ -238,7 +238,7 @@ export class BotAgents {
   private v2AgentSetup(
     bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest,
     subject: string, context: Record<string, unknown>, extraInstructions?: string,
-  ): { setup: Record<string, unknown>; needsRepo: boolean } {
+  ): { setup: V2AgentUpsert; needsRepo: boolean } {
     const builtins = new Set(config.builtins ?? []);
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
     if (config.model) modelIgnored(bot, `agent:${name}`);
@@ -256,6 +256,7 @@ export class BotAgents {
         instructions,
         model: this.model || "azure/gpt-6.1-terra",
         spendLimitUsd: 0,
+        compactOnIdle: V2_COMPACT_ON_IDLE,
         builtins: v2Builtins,
         mcpServers: tools.length && this.options.publicUrl ? [{
           name: "bot",
@@ -269,7 +270,7 @@ export class BotAgents {
     };
   }
 
-  private async upsertV2Agent(key: string, prepared: { setup: Record<string, unknown>; needsRepo: boolean }): Promise<{ id: string; agentToken?: string }> {
+  private async upsertV2Agent(key: string, prepared: { setup: V2AgentUpsert; needsRepo: boolean }): Promise<{ id: string; agentToken?: string }> {
     if (prepared.needsRepo) {
       return BuilderV2.provisionWithToken(this.v2Tenant, key, prepared.setup, this.options.camelRun.fetch);
     }

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, V2_COMPACT_THRESHOLD_TOKENS, v2RuntimeUrl, type BuilderV2Tenant } from "../app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, V2_COMPACT_ON_IDLE, V2_COMPACT_THRESHOLD_TOKENS, v2RuntimeUrl, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { CamelRunError, DATA_POLICY } from "../app/camelrun.ts";
 import { guideDoc, leanWorkerInstructions, leanWorkerV2Core, withoutTemplates, type PromptMode } from "./guides.ts";
 import { CODE_SKILL_SLUGS } from "./skills.ts";
@@ -134,6 +134,7 @@ export class BotWorkers {
       ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
+      compactOnIdle: V2_COMPACT_ON_IDLE,
       builtins: ["files", "web_search", "web_fetch"],
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
     });
@@ -148,6 +149,7 @@ export class BotWorkers {
       definition,
       repoId: scratch.id,
       compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
+      compactOnIdle: V2_COMPACT_ON_IDLE,
       ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       toolIdentity: { subject: HEAL_SUBJECT, context: { builder: "worker", bot, heal: true } },
     });

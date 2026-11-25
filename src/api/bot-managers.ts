@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { BUILDER_BUCKET, type EndUserCredits } from "../app/credits.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, v2RuntimeUrl, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, MANAGER_V2_COMPACT_ON_IDLE, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, v2RuntimeUrl, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
 import { CamelRunError, DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
@@ -285,6 +285,7 @@ export class BotManagers {
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
       compactThresholdTokens: MANAGER_V2_COMPACT_THRESHOLD_TOKENS,
+      compactOnIdle: MANAGER_V2_COMPACT_ON_IDLE,
       builtins: ["files", "human", "web_search", "web_fetch"],
       ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],

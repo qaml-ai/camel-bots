@@ -18,7 +18,7 @@ import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
 import { CamelRun } from "../app/camelrun.ts";
 import { BuilderReadUnavailable, readBuilder } from "../app/builder-read.ts";
-import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH, V2_COMPACT_THRESHOLD_TOKENS, isBuilderV2Identity, sniffImageMime, v2RuntimeUrl, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
+import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH, V2_COMPACT_ON_IDLE, V2_COMPACT_THRESHOLD_TOKENS, isBuilderV2Identity, sniffImageMime, v2RuntimeUrl, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { activityCanOpen, activityChecklist, activityDone, activityNext, activitySetupUrl, appHealth, appView, inDiscordBrief } from "./apps.ts";
 import { EDITOR_INVITE_MESSAGE, editorInviteReplay, inviteEditor, removeBotSecret, turnOffPublicLink } from "./bot-page-actions.ts";
@@ -794,6 +794,7 @@ export class Builder {
       // MONEY: v2 builders have no agent cap; LocalEndUserCredits enforces per-run spendLimitUsd.
       spendLimitUsd: 0,
       compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
+      compactOnIdle: V2_COMPACT_ON_IDLE,
       ...(model ? { model } : {}),
       builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
       ...(useSkills ? { skills: [...BUILDER_SKILL_SLUGS] } : {}),
