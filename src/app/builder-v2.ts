@@ -11,7 +11,7 @@ export const V2_COMPACT_THRESHOLD_TOKENS = 36_000;
 /** Higher compaction threshold for v2 bot manager agents (avoids compaction thrashing & re-reading files/skills on 1M-context models). */
 export const MANAGER_V2_COMPACT_THRESHOLD_TOKENS = 120_000;
 
-/** Idle-resume compaction policy for CamelRun v2 definitions and agents (`PUT /v2/definitions/:slug`, `PUT /v2/agents/:key`). */
+/** Warm-cache prefix-preserving idle compaction policy for CamelRun v2 definitions and agents (`PUT /v2/definitions/:slug`, `PUT /v2/agents/:key`). */
 export interface V2CompactOnIdle {
   enabled: boolean;
   idleSeconds: number;
@@ -20,24 +20,26 @@ export interface V2CompactOnIdle {
 }
 
 /**
- * Default idle compaction policy for builders, workers/healers, runtime Discord bot agents, and triage agents.
- * Triggers after 10 minutes idle (past the 5m prompt cache TTL) so cold uncached resumes compact stale history before running.
+ * Default warm-cache prefix-preserving idle compaction policy for builders, workers/healers, runtime Discord bot agents, and triage agents.
+ * Fires at 4 minutes idle (before the 5-minute prompt cache expires) so compaction hits the warm prompt cache,
+ * and only triggers when active context is >= 24k tokens where compacting actually pays off.
  */
 export const V2_COMPACT_ON_IDLE: V2CompactOnIdle = Object.freeze({
   enabled: true,
-  idleSeconds: 600,
-  minTokens: 12_000,
+  idleSeconds: 240,
+  minTokens: 24_000,
   keepRecentTokens: 4_000,
 });
 
 /**
- * Idle compaction policy for Manager v2 agents (`azure/gpt-6.1-terra`).
- * Triggers after 10 minutes idle while keeping slightly more recent context for multi-bot coordination.
+ * Warm-cache prefix-preserving idle compaction policy for Manager v2 agents (`azure/gpt-6.1-terra`).
+ * Fires at 4 minutes idle (before the 5-minute prompt cache expires) so compaction hits the warm prompt cache,
+ * and only triggers when active context is >= 32k tokens while keeping slightly more recent context for multi-bot coordination.
  */
 export const MANAGER_V2_COMPACT_ON_IDLE: V2CompactOnIdle = Object.freeze({
   enabled: true,
-  idleSeconds: 600,
-  minTokens: 20_000,
+  idleSeconds: 240,
+  minTokens: 32_000,
   keepRecentTokens: 6_000,
 });
 
@@ -51,7 +53,7 @@ export interface V2AgentUpsert {
   spendLimitUsd?: number;
   /** Optional per-agent compaction threshold in input tokens (CamelRun v2). */
   compactThresholdTokens?: number;
-  /** Optional idle-resume compaction policy (CamelRun v2). */
+  /** Optional warm-cache prefix-preserving idle compaction policy (CamelRun v2). */
   compactOnIdle?: V2CompactOnIdle;
   builtins?: string[];
   mcpServers?: Array<Record<string, unknown>>;
