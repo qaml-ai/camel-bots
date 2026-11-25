@@ -214,7 +214,7 @@ test("ClickHouseClient sends auth headers, gzips large inserts, parses JSONEachR
   );
 });
 
-test("ensureClickHouseSchema issues idempotent DDL for database, base tables, and all 4 rollup materialized views", async t => {
+test("ensureClickHouseSchema issues idempotent DDL for database, base tables, and all 6 rollup materialized views", async t => {
   const fake = await startFakeClickHouse();
   t.after(() => fake.close());
 
@@ -238,6 +238,10 @@ test("ensureClickHouseSchema issues idempotent DDL for database, base tables, an
     "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ops_event_kind_hours TO ops_event_kind_hours",
     "CREATE TABLE IF NOT EXISTS ops_event_kind_days",
     "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ops_event_kind_days TO ops_event_kind_days",
+    "CREATE TABLE IF NOT EXISTS ops_event_people",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ops_event_people TO ops_event_people",
+    "CREATE TABLE IF NOT EXISTS bot_last_event",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS mv_bot_last_event TO bot_last_event",
   ];
   for (const snippet of expectedSnippets) {
     assert.ok(ddlBodies.some(sql => sql.includes(snippet)), `missing DDL statement: ${snippet}`);
@@ -246,6 +250,59 @@ test("ensureClickHouseSchema issues idempotent DDL for database, base tables, an
   for (const col of ["wall_ms Int32", "cpu_ms Nullable(Int32)", "acted Nullable(UInt8)", "worked Nullable(UInt8)", "user_chose Nullable(UInt8)", "PARTITION BY toYYYYMM(at)", "ORDER BY (bot, at, kind, id)", "TTL toDateTime(at) + INTERVAL 180 DAY"]) {
     assert.ok(botEventsDdl.includes(col), `bot_events DDL missing ${col}`);
   }
+  assert.ok(!ddlBodies.some(sql => sql.startsWith("INSERT INTO")), "empty bot_events must not run MV seed inserts");
+});
+
+test("ensureClickHouseSchema seeds empty ops_event_people and bot_last_event once when bot_events has rows", async t => {
+  let seededLast = false;
+  let seededPeople = false;
+  const seedInserts: string[] = [];
+
+  const fake = await startFakeClickHouse(async (req, res) => {
+    const sql = req.body.trim();
+    if (sql.startsWith("SELECT count() AS n FROM bot_last_event")) {
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.end(`${JSON.stringify({ n: seededLast ? "5" : "0" })}\n`);
+      return true;
+    }
+    if (sql.startsWith("SELECT count() AS n FROM ops_event_people")) {
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.end(`${JSON.stringify({ n: seededPeople ? "12" : "0" })}\n`);
+      return true;
+    }
+    if (sql.startsWith("SELECT 1 AS has_rows FROM bot_events")) {
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.end(`${JSON.stringify({ has_rows: 1 })}\n`);
+      return true;
+    }
+    if (sql.startsWith("INSERT INTO bot_last_event")) {
+      seededLast = true;
+      seedInserts.push("bot_last_event");
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("");
+      return true;
+    }
+    if (sql.startsWith("INSERT INTO ops_event_people")) {
+      seededPeople = true;
+      seedInserts.push("ops_event_people");
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("");
+      return true;
+    }
+    return false;
+  });
+  t.after(() => fake.close());
+
+  const client = new ClickHouseClient({ url: fake.url, database: "camel_bots" });
+  await ensureClickHouseSchema(client);
+  assert.deepEqual(seedInserts, ["bot_last_event", "ops_event_people"]);
+
+  // Second call sees non-zero counts and runs zero seed inserts or bot_events probes.
+  const countBefore = fake.requests.length;
+  await ensureClickHouseSchema(client);
+  assert.deepEqual(seedInserts, ["bot_last_event", "ops_event_people"], "second call must not re-seed");
+  const secondRunBodies = fake.requests.slice(countBefore).map(r => r.body);
+  assert.ok(!secondRunBodies.some(sql => sql.includes("SELECT 1 AS has_rows FROM bot_events")), "second call must skip bot_events probes");
 });
 
 test("AnalyticsSink batches by size & interval, caps queue with drop-oldest, isolates 500/timeouts, and drains cleanly", async t => {

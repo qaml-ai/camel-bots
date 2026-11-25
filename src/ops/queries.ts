@@ -2,6 +2,7 @@ import { STORAGE_TOTALS_SQL } from "./storage-totals.ts";
 import { eventHourWindow, eventWindow } from "./event-sql.ts";
 import type { Db } from "../db.ts";
 import {
+  readClickHouseBotUsage24h,
   readClickHouseDailyEventStats,
   readClickHouseErrorHandlers,
   readClickHouseEventKindDays,
@@ -99,12 +100,13 @@ export const SIGNUP_SOURCE_SQL = (u: string) => `coalesce(nullif(${u}.signup_ref
  * counted apart too), failed and heard ones.
  */
 export async function users(db: Db, limit = 100) {
-  const { rows } = await db.query(`
-    with events as (
-      select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
-        count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard
-      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.at > now() - interval '24 hours' group by e.bot
-    ),
+  const mapRow = (row: Record<string, any>) => ({
+    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, lastSeenAt: iso(row.last_seen_at),
+    bannedAt: iso(row.banned_at), builderMessages: row.builder_messages as number, bots: row.bots as number, live: row.live as number, drafts: (row.bots - row.live) as number,
+    used24h: row.used_24h as number, quiet24h: row.quiet_24h as number, failed24h: row.failed_24h as number, heard24h: row.heard_24h as number,
+    apps: row.apps as Array<{ id: string; name: string; status: string; gateway: string | null }>,
+  });
+  const selectBody = `
     -- Every message to camel-builder, for good (builder_daily; ops_events' builder_send is kept 14 days).
     sends as (select owner, sum(messages)::int as n from builder_daily group by owner)
     select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, u.last_seen_at, u.banned_at,
@@ -119,13 +121,45 @@ export async function users(db: Db, limit = 100) {
         from discord_apps a where a.owner = u.id) as apps
     from users u left join sends s on s.owner = u.id
     order by coalesce(u.last_seen_at, u.created_at) desc
-    limit $1`, [limit]);
-  return rows.map(row => ({
-    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, lastSeenAt: iso(row.last_seen_at),
-    bannedAt: iso(row.banned_at), builderMessages: row.builder_messages as number, bots: row.bots as number, live: row.live as number, drafts: (row.bots - row.live) as number,
-    used24h: row.used_24h as number, quiet24h: row.quiet_24h as number, failed24h: row.failed_24h as number, heard24h: row.heard_24h as number,
-    apps: row.apps as Array<{ id: string; name: string; status: string; gateway: string | null }>,
-  }));
+    limit $1`;
+
+  return withClickHouseFallback(
+    db,
+    "ops_users",
+    async ch => {
+      const usageByBot = await readClickHouseBotUsage24h(ch);
+      const bots: string[] = [];
+      const usedCounts: number[] = [];
+      const quietCounts: number[] = [];
+      const failedCounts: number[] = [];
+      const heardCounts: number[] = [];
+      for (const [bot, stats] of usageByBot) {
+        if (!stats.n && !stats.quiet && !stats.failed && !stats.heard) continue;
+        bots.push(bot);
+        usedCounts.push(stats.n);
+        quietCounts.push(stats.quiet);
+        failedCounts.push(stats.failed);
+        heardCounts.push(stats.heard);
+      }
+      const { rows } = await db.query(`
+        with events as (
+          select bot, n, quiet, failed, heard
+          from unnest($2::text[], $3::int[], $4::int[], $5::int[], $6::int[]) as t(bot, n, quiet, failed, heard)
+        ),
+        ${selectBody}`, [limit, bots, usedCounts, quietCounts, failedCounts, heardCounts]);
+      return rows.map(mapRow);
+    },
+    async () => {
+      const { rows } = await db.query(`
+        with events as (
+          select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
+            count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard
+          from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.at > now() - interval '24 hours' group by e.bot
+        ),
+        ${selectBody}`, [limit]);
+      return rows.map(mapRow);
+    },
+  );
 }
 
 /** A manifest as names and settings only: no agent instructions, no schemas. */

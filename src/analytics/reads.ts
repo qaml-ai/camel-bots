@@ -365,8 +365,8 @@ export interface ClickHouseDailyEventStats {
 }
 
 /**
- * Read daily non-team event aggregates (`ops_event_days`) and exact distinct people reached (`bot_events`,
- * no `FINAL` since `uniqExact(user_id)` is invariant to duplicate rows) for `Q.daily()`.
+ * Read daily non-team event aggregates (`ops_event_days`) and exact distinct people reached (`ops_event_people`,
+ * no `FINAL` since `uniqExact(user_id)` is invariant to duplicate/unmerged rows) for `Q.daily()`.
  */
 export async function readClickHouseDailyEventStats(
   ch: ClickHouseClient,
@@ -378,7 +378,6 @@ export async function readClickHouseDailyEventStats(
   const fromDay = new Date(todayUtc.getTime() - daysBack * 86_400_000).toISOString().slice(0, 10);
   const toDay = todayUtc.toISOString().slice(0, 10);
   const peopleStartDay = new Date(todayUtc.getTime() - Math.min(daysBack, options.memberRetentionDays) * 86_400_000).toISOString().slice(0, 10);
-  const tomorrowStart = new Date(todayUtc.getTime() + 86_400_000).toISOString().slice(0, 10);
   const hasTeam = options.teamBots.length > 0;
   const teamParam = hasTeam ? { teamBots: formatClickHouseStringArray(options.teamBots) } : {};
 
@@ -398,18 +397,16 @@ export async function readClickHouseDailyEventStats(
     ),
     ch.query<{ day_str: string; people_reached: string | number }>(
       `SELECT
-         toString(toDate(at, 'UTC')) AS day_str,
+         toString(day) AS day_str,
          uniqExact(user_id) AS people_reached
-       FROM bot_events
-       WHERE at >= toDateTime64({peopleStart:String}, 3, 'UTC')
-         AND at < toDateTime64({tomorrowStart:String}, 3, 'UTC')
-         AND isNotNull(user_id)
-         AND ${CLICKHOUSE_USAGE_EXPR} = 'used'
+       FROM ops_event_people
+       WHERE day >= toDate({peopleStartDay:String})
+         AND day <= toDate({toDay:String})
          ${hasTeam ? "AND bot NOT IN {teamBots:Array(String)}" : ""}
-       GROUP BY day_str`,
+       GROUP BY day`,
       {
-        peopleStart: `${peopleStartDay} 00:00:00.000`,
-        tomorrowStart: `${tomorrowStart} 00:00:00.000`,
+        peopleStartDay,
+        toDay,
         ...teamParam,
       },
     ),
@@ -471,8 +468,9 @@ export interface ClickHouseRolling7dResult {
 
 /**
  * Read rolling 7-day per-bot usage counts (from `ops_event_days` + `ops_event_hours` + first partial hour of
- * `bot_events` deduplicated via `uniqExact(id)`), distinct people reached (`bot_events` with `SELECT DISTINCT`),
- * and latest event timestamp (`bot_events`) — zero `FINAL` merges — for `Q.dashboardUsers()` and `Q.dashboardBots()`.
+ * `bot_events` deduplicated via `uniqExact(id)`), distinct people reached (`ops_event_people`),
+ * and latest event timestamp (`bot_last_event`) — zero `FINAL` merges, zero full `bot_events` scans —
+ * for `Q.dashboardUsers()` and `Q.dashboardBots()`.
  */
 export async function readClickHouseRolling7d(
   ch: ClickHouseClient,
@@ -508,16 +506,16 @@ export async function readClickHouseRolling7d(
       { startDay, since: sinceStr },
     ),
     ch.query<{ bot: string; uid: string }>(
-      `SELECT DISTINCT bot, assumeNotNull(user_id) AS uid
-       FROM bot_events
-       WHERE at > toDateTime64({since:String}, 3, 'UTC')
-         AND isNotNull(user_id)
-         AND ${CLICKHOUSE_USAGE_EXPR} = 'used'`,
-      { since: sinceStr },
+      `SELECT bot, user_id AS uid
+       FROM ops_event_people
+       WHERE day >= toDate({startDay:String})
+       GROUP BY bot, user_id
+       HAVING max(last_at) > toDateTime64({since:String}, 3, 'UTC')`,
+      { startDay, since: sinceStr },
     ),
     ch.query<{ bot: string; last_at: string }>(
-      `SELECT bot, argMax(at, id) AS last_at
-       FROM bot_events
+      `SELECT bot, max(last_at) AS last_at
+       FROM bot_last_event
        GROUP BY bot`,
     ),
   ]);
@@ -552,6 +550,67 @@ export async function readClickHouseRolling7d(
   }
 
   return { counts, peopleByBot, lastEventByBot };
+}
+
+export interface ClickHouseBotUsage24h {
+  n: number;
+  quiet: number;
+  failed: number;
+  heard: number;
+}
+
+/**
+ * Read rolling 24-hour per-bot usage counts from `ops_event_hours` (SummingMergeTree) plus the first partial
+ * hour of `bot_events` deduplicated via `uniqExact(id)` — zero `FINAL` merges — for `Q.users()`.
+ *
+ * Parity with Postgres `USAGE_SQL`: `n` counts both `'used'` and `'quiet'`.
+ */
+export async function readClickHouseBotUsage24h(
+  ch: ClickHouseClient,
+  options: { now?: Date } = {},
+): Promise<Map<string, ClickHouseBotUsage24h>> {
+  const now = options.now ?? new Date();
+  const since = new Date(now.getTime() - 24 * 3600_000);
+  const sinceStr = formatClickHouseTimestamp(since);
+  const startDay = since.toISOString().slice(0, 10);
+
+  const rows = await ch.query<{ bot: string; usage: string; n: string | number }>(
+    `SELECT bot, usage, sum(n) AS n
+     FROM (
+       SELECT bot, usage, sum(n) AS n
+       FROM ops_event_hours
+       WHERE day >= toDate({startDay:String})
+         AND hour > toStartOfHour(toDateTime64({since:String}, 3, 'UTC'))
+         AND usage IN ('used', 'quiet', 'failed', 'heard')
+       GROUP BY bot, usage
+       UNION ALL
+       SELECT bot, ${CLICKHOUSE_USAGE_EXPR} AS usage, toUInt64(uniqExact(id)) AS n
+       FROM bot_events
+       WHERE at > toDateTime64({since:String}, 3, 'UTC')
+         AND at < toStartOfHour(toDateTime64({since:String}, 3, 'UTC')) + toIntervalHour(1)
+       GROUP BY bot, usage
+     )
+     WHERE usage IN ('used', 'quiet', 'failed', 'heard')
+     GROUP BY bot, usage`,
+    { startDay, since: sinceStr },
+  );
+
+  const out = new Map<string, ClickHouseBotUsage24h>();
+  for (const row of rows) {
+    const count = Number(row.n);
+    if (!count) continue;
+    if (row.usage !== "used" && row.usage !== "quiet" && row.usage !== "failed" && row.usage !== "heard") continue;
+    let cur = out.get(row.bot);
+    if (!cur) {
+      cur = { n: 0, quiet: 0, failed: 0, heard: 0 };
+      out.set(row.bot, cur);
+    }
+    if (row.usage === "used") cur.n += count;
+    else if (row.usage === "quiet") { cur.n += count; cur.quiet += count; }
+    else if (row.usage === "failed") cur.failed += count;
+    else if (row.usage === "heard") cur.heard += count;
+  }
+  return out;
 }
 
 export interface ClickHouseSilentBotCandidate {

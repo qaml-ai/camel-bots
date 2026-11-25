@@ -176,9 +176,47 @@ export function clickhouseSchemaStatements(database = "camel_bots"): {
         ${CLICKHOUSE_USAGE_EXPR} AS usage,
         toUInt64(1) AS n
       FROM bot_events`,
+
+      // Distinct active end users per (day, bot, user_id) for Q.daily() and Q.dashboardUsers()/dashboardBots() without scanning bot_events.
+      `CREATE TABLE IF NOT EXISTS ops_event_people (
+        day Date,
+        bot String,
+        user_id String,
+        last_at DateTime64(3, 'UTC')
+      )
+      ENGINE = ReplacingMergeTree(last_at)
+      PARTITION BY toYYYYMM(day)
+      ORDER BY (day, bot, user_id)
+      TTL day + INTERVAL 45 DAY`,
+
+      `CREATE MATERIALIZED VIEW IF NOT EXISTS mv_ops_event_people TO ops_event_people AS
+      SELECT
+        toDate(at, 'UTC') AS day,
+        bot,
+        assumeNotNull(bot_events.user_id) AS user_id,
+        at AS last_at
+      FROM bot_events
+      WHERE isNotNull(bot_events.user_id) AND ${CLICKHOUSE_USAGE_EXPR} = 'used'`,
+
+      // Latest event timestamp per bot for Q.dashboardUsers()/dashboardBots() without full bot_events scans.
+      `CREATE TABLE IF NOT EXISTS bot_last_event (
+        bot String,
+        last_at SimpleAggregateFunction(max, DateTime64(3, 'UTC'))
+      )
+      ENGINE = AggregatingMergeTree()
+      ORDER BY (bot)`,
+
+      `CREATE MATERIALIZED VIEW IF NOT EXISTS mv_bot_last_event TO bot_last_event AS
+      SELECT
+        bot,
+        max(at) AS last_at
+      FROM bot_events
+      GROUP BY bot`,
     ],
   };
 }
+
+const MV_SEED_TIMEOUT_MS = 120_000;
 
 /** Idempotently ensure the ClickHouse database, base analytics tables, and rollup materialized views exist. */
 export async function ensureClickHouseSchema(ch: ClickHouseClient): Promise<void> {
@@ -186,5 +224,46 @@ export async function ensureClickHouseSchema(ch: ClickHouseClient): Promise<void
   await ch.exec(createDatabase, undefined, { database: null });
   for (const statement of tablesAndViews) {
     await ch.exec(statement);
+  }
+
+  // One-time idempotent seed for newly-added materialized views when bot_events already has rows.
+  // Safe under concurrent startup across multiple tasks because both engines merge duplicates via max(last_at).
+  const lastEventCount = await ch.query<{ n: string | number }>("SELECT count() AS n FROM bot_last_event");
+  if (Number(lastEventCount[0]?.n ?? 0) === 0) {
+    const hasEvents = await ch.query<{ has_rows: string | number }>("SELECT 1 AS has_rows FROM bot_events LIMIT 1");
+    if (hasEvents.length > 0) {
+      await ch.exec(
+        `INSERT INTO bot_last_event
+         SELECT bot, max(at) AS last_at
+         FROM bot_events
+         GROUP BY bot`,
+        undefined,
+        { timeoutMs: MV_SEED_TIMEOUT_MS },
+      );
+    }
+  }
+
+  const peopleCount = await ch.query<{ n: string | number }>("SELECT count() AS n FROM ops_event_people");
+  if (Number(peopleCount[0]?.n ?? 0) === 0) {
+    const hasRecentEvents = await ch.query<{ has_rows: string | number }>(
+      "SELECT 1 AS has_rows FROM bot_events WHERE at >= now() - INTERVAL 45 DAY LIMIT 1",
+    );
+    if (hasRecentEvents.length > 0) {
+      await ch.exec(
+        `INSERT INTO ops_event_people
+         SELECT
+           toDate(at, 'UTC') AS day,
+           bot,
+           assumeNotNull(bot_events.user_id) AS user_id,
+           max(at) AS last_at
+         FROM bot_events
+         WHERE at >= now() - INTERVAL 45 DAY
+           AND isNotNull(bot_events.user_id)
+           AND ${CLICKHOUSE_USAGE_EXPR} = 'used'
+         GROUP BY day, bot, user_id`,
+        undefined,
+        { timeoutMs: MV_SEED_TIMEOUT_MS },
+      );
+    }
   }
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import { test } from "node:test";
@@ -6,14 +7,17 @@ import { gunzipSync } from "node:zlib";
 import {
   ClickHouseClient,
   clickhouseReadsEnabledFromEnv,
+  clickhouseSchemaStatements,
   ensureClickHouseSchema,
   formatClickHouseStringArray,
   parseClickHouseTimestamp,
   pgBotEventsRetentionDaysFromEnv,
+  readClickHouseBotUsage24h,
   readClickHouseEventDays,
   readClickHouseEventHours,
   readClickHouseEventKindDays,
   readClickHouseEventKindHours,
+  readClickHouseRolling7d,
   registerClickHouseReader,
   serializeBotEvent,
 } from "../src/analytics/index.ts";
@@ -225,9 +229,22 @@ test("ClickHouse rollup readers query all 4 SummingMergeTree tables and rollUpEv
       ].join("\n") + "\n");
       return;
     }
-    if (sql.includes("uniqExact(user_id)")) {
+    if (sql.includes("FROM ops_event_people") && sql.includes("uniqExact(user_id)")) {
+      seenTables.add("ops_event_people");
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.end(`${JSON.stringify({ day_str: today, people_reached: "4" })}\n`);
+      return;
+    }
+    if (sql.includes("FROM ops_event_people") && sql.includes("HAVING max(last_at)")) {
+      seenTables.add("ops_event_people_rolling");
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.end(`${JSON.stringify({ bot: "b_ext", uid: "u_reached_1" })}\n`);
+      return;
+    }
+    if (sql.includes("FROM bot_last_event")) {
+      seenTables.add("bot_last_event");
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.end(`${JSON.stringify({ bot: "b_ext", last_at: `${today} 11:22:33.000` })}\n`);
       return;
     }
     res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -267,7 +284,7 @@ test("ClickHouse rollup readers query all 4 SummingMergeTree tables and rollUpEv
     { hour: `${today}T00:00:00.000Z`, kind: "message", ok: 4, failed: 0, used: 0, quiet: 4, ai: 0, heard: 0, untracked: 0, team: false },
   ]);
 
-  // Q.daily() merges PG metadata with ClickHouse ops_event_days + people_reached.
+  // Q.daily() merges PG metadata with ClickHouse ops_event_days + ops_event_people.
   const dailyRows = await Q.daily(db, ["u_team"], 1);
   assert.equal(dailyRows.length, 1);
   assert.equal(dailyRows[0]!.events, 18); // 15 used + 3 quiet
@@ -276,7 +293,12 @@ test("ClickHouse rollup readers query all 4 SummingMergeTree tables and rollUpEv
   assert.equal(dailyRows[0]!.bots_active, 1);
   assert.equal(dailyRows[0]!.people_reached, 4);
 
-  for (const table of ["ops_event_hours", "ops_event_days", "ops_event_kind_hours", "ops_event_kind_days"]) {
+  // readClickHouseRolling7d() reads ops_event_people and bot_last_event without scanning bot_events for people/last_at.
+  const rolling = await readClickHouseRolling7d(client);
+  assert.deepEqual([...(rolling.peopleByBot.get("b_ext") ?? [])], ["u_reached_1"]);
+  assert.equal(rolling.lastEventByBot.get("b_ext")?.toISOString(), `${today}T11:22:33.000Z`);
+
+  for (const table of ["ops_event_hours", "ops_event_days", "ops_event_kind_hours", "ops_event_kind_days", "ops_event_people", "ops_event_people_rolling", "bot_last_event"]) {
     assert.ok(seenTables.has(table), `expected query against ${table}`);
   }
 
@@ -306,6 +328,100 @@ test("ClickHouse rollup readers query all 4 SummingMergeTree tables and rollUpEv
   assert.equal(pgHourly.length, 1);
   assert.equal(pgHourly[0]!.used, 1);
   assert.ok(fallbackLogs.some(line => line.includes("clickhouse_read_fallback") && line.includes("ops_events_daily")));
+});
+
+test("Q.users() offloads 24h bot_events counts to ClickHouse without scanning PG bot_events, and falls back to PG on HTTP 500", async t => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name, last_seen_at) values ('u_ch_1', 'Alice', now()), ('u_ch_2', 'Bob', now() - interval '1 hour') on conflict do nothing");
+  await db.query("insert into app_bots (bot, owner) values ('b_u_1', 'u_ch_1'), ('b_u_2', 'u_ch_1'), ('b_u_3', 'u_ch_2') on conflict do nothing");
+  // Seed a distinguishable PG-only event so fallback output differs from ClickHouse output.
+  await db.query(`
+    insert into bot_events (bot, version, kind, ok, wall_ms, node, at, acted, worked)
+    values ('b_u_1', 1, 'command', true, 5, 'n1', now() - interval '5 minutes', true, false)
+  `);
+
+  let failCh = false;
+  const mock = await startMockClickHouse((req, res) => {
+    if (failCh) {
+      res.writeHead(500, { "content-type": "text/plain" });
+      res.end("simulated clickhouse 500");
+      return;
+    }
+    assert.ok(!req.body.includes("FINAL"), `Q.users() ClickHouse query must not use FINAL: ${req.body}`);
+    assert.ok(req.body.includes("FROM ops_event_hours"), "Q.users() ClickHouse query must use ops_event_hours");
+    assert.ok(req.body.includes("uniqExact(id)"), "Q.users() ClickHouse partial-hour query must use uniqExact(id)");
+    res.writeHead(200, { "content-type": "application/x-ndjson" });
+    res.end([
+      JSON.stringify({ bot: "b_u_1", usage: "used", n: "10" }),
+      JSON.stringify({ bot: "b_u_1", usage: "quiet", n: "4" }),
+      JSON.stringify({ bot: "b_u_2", usage: "failed", n: "3" }),
+      JSON.stringify({ bot: "b_u_2", usage: "heard", n: "7" }),
+      JSON.stringify({ bot: "b_u_3", usage: "ai", n: "99" }),
+    ].join("\n") + "\n");
+  });
+  t.after(() => mock.close());
+
+  const pgSqlLog: string[] = [];
+  const spyDb = new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "query") {
+        return (sql: string, params?: unknown[]) => {
+          pgSqlLog.push(sql);
+          return target.query(sql as never, params as never);
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  const fallbackLogs: string[] = [];
+  const client = new ClickHouseClient({ url: mock.url, timeoutMs: 2_000 });
+  registerClickHouseReader(spyDb as unknown as Db, {
+    client,
+    readsEnabled: true,
+    logger: { error: line => fallbackLogs.push(line) },
+  });
+  t.after(() => registerClickHouseReader(spyDb as unknown as Db, null));
+
+  // 1. Happy path: reads 24h counts from ClickHouse and passes unnest() into Postgres with zero PG bot_events scan.
+  const chUsers = await Q.users(spyDb as unknown as Db, 10);
+  const alice = chUsers.find(u => u.id === "u_ch_1")!;
+  const bob = chUsers.find(u => u.id === "u_ch_2")!;
+  assert.equal(alice.used24h, 14); // 10 used + 4 quiet
+  assert.equal(alice.quiet24h, 4);
+  assert.equal(alice.failed24h, 3);
+  assert.equal(alice.heard24h, 7);
+  assert.equal(bob.used24h, 0); // 'ai' is not counted in Q.users()
+  assert.equal(bob.quiet24h, 0);
+  assert.equal(bob.failed24h, 0);
+  assert.equal(bob.heard24h, 0);
+  assert.equal(fallbackLogs.length, 0);
+  assert.ok(pgSqlLog.length === 1 && !pgSqlLog[0]!.includes("from bot_events"), "ClickHouse path must never scan PG bot_events");
+
+  // 2. Fallback path: ClickHouse 500 logs clickhouse_read_fallback (query: ops_users) and serves PG result.
+  failCh = true;
+  const pgUsers = await Q.users(spyDb as unknown as Db, 10);
+  const pgAlice = pgUsers.find(u => u.id === "u_ch_1")!;
+  assert.equal(pgAlice.used24h, 1);
+  assert.equal(pgAlice.quiet24h, 0);
+  assert.equal(pgAlice.failed24h, 0);
+  assert.equal(pgAlice.heard24h, 0);
+  assert.equal(fallbackLogs.length, 1);
+  const logEntry = JSON.parse(fallbackLogs[0]!);
+  assert.equal(logEntry.type, "clickhouse_read_fallback");
+  assert.equal(logEntry.query, "ops_users");
+});
+
+test("Static guard: zero FINAL clauses exist in any SQL query in src/analytics/reads.ts", () => {
+  const source = readFileSync(new URL("../src/analytics/reads.ts", import.meta.url), "utf8");
+  const hits: string[] = [];
+  source.split("\n").forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+    if (/\bFINAL\b/.test(line)) hits.push(`src/analytics/reads.ts:${idx + 1}: ${trimmed}`);
+  });
+  assert.deepEqual(hits, [], `FINAL must never be used in src/analytics/reads.ts: ${hits.join("; ")}`);
 });
 
 test("silentBots() reads 7-day activity from ClickHouse and falls back to PG on ClickHouse error", async t => {
@@ -582,6 +698,9 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
   // Peer bot activity in the same guild/channel 2 minutes ago -> serverActive = true!
   seeds.push({ bot: "b_live_peer", kind: "message", ok: true, acted: true, worked: false, channel: "ch_live", at: new Date(now.getTime() - 120_000) });
 
+  // Insert in chronological order (matching real-time PG BIGSERIAL insertion) so PG's `order by id desc limit 1` matches `max(at)`.
+  seeds.sort((a, b) => a.at.getTime() - b.at.getTime());
+
   const chRows: Array<Record<string, unknown>> = [];
   for (const s of seeds) {
     const { rows: [inserted] } = await db.query<{ id: string }>(
@@ -612,16 +731,18 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
     }));
   }
   await ch.insert("bot_events", chRows);
-  // Insert one duplicate failed row into ClickHouse to verify ReplacingMergeTree FINAL deduplication on errors().
-  await ch.insert("bot_events", [chRows[0]!]);
+  // Insert one duplicate failed row into ClickHouse to verify non-FINAL uniqExact(id) deduplication on errors().
+  const dupFailedRow = chRows.find(r => r.bot === "b_live_1" && r.ok === 0)!;
+  await ch.insert("bot_events", [dupFailedRow]);
 
-  // 1. Compare PG vs ClickHouse for Q.errors(), Q.eventsHourly("day" & "hour"), Q.daily(), Q.dashboardUsers(), Q.dashboardBots(), silentBots().
+  // 1. Compare PG vs ClickHouse for Q.errors(), Q.eventsHourly("day" & "hour"), Q.daily(), Q.dashboardUsers(), Q.dashboardBots(), Q.users(), silentBots().
   const pgErrors = await Q.errors(db, 3600);
   const pgDaily = await Q.daily(db, ["u_live_team"], 7);
   const pgEventsDay = await Q.eventsHourly(db, ["u_live_team"], "day", 7);
   const pgEventsHour = await Q.eventsHourly(db, ["u_live_team"], "hour", 24);
   const pgDashUsers = await Q.dashboardUsers(db, ["u_live_team"]);
   const pgDashBots = await Q.dashboardBots(db, ["u_live_team"]);
+  const pgUsers = await Q.users(db, 100);
   const pgSilent = await silentBots(db);
 
   const liveFallbackLogs: string[] = [];
@@ -639,6 +760,7 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
   const chEventsHour = await Q.eventsHourly(db, ["u_live_team"], "hour", 24);
   const chDashUsers = await Q.dashboardUsers(db, ["u_live_team"]);
   const chDashBots = await Q.dashboardBots(db, ["u_live_team"]);
+  const chUsers = await Q.users(db, 100);
   const chSilent = await silentBots(db);
 
   assert.deepEqual(liveFallbackLogs, [], "zero ClickHouse queries may fall back to Postgres on live ClickHouse 24.8");
@@ -647,7 +769,7 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
   assert.equal(chSilent.length, 1);
   assert.equal(chSilent[0]!.key, "silent_bot:b_live_silent");
   assert.equal(chSilent[0]!.detail?.serverActive, true);
-  // Note: the 1 duplicated error row was inserted into MVs twice (SummingMergeTree) while FINAL dedupes raw bot_events.
+  // Note: the 1 duplicated error row was inserted into MVs twice (SummingMergeTree) while uniqExact(id) dedupes raw bot_events.
   // Verify exact counts on non-duplicated usage buckets and people_reached.
   assert.equal(chDaily.length, pgDaily.length);
   for (let i = 0; i < chDaily.length; i++) {
@@ -662,6 +784,14 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
   assert.equal(chEventsDay.length, pgEventsDay.length);
   assert.equal(chEventsHour.length, pgEventsHour.length);
   assert.equal(chDashUsers.length, pgDashUsers.length);
+  for (const u of chDashUsers) {
+    const ref = pgDashUsers.find(r => r.id === u.id)!;
+    assert.equal(u.events_7d, ref.events_7d, `dashboardUsers.${u.id}.events_7d`);
+    assert.equal(u.quiet_7d, ref.quiet_7d, `dashboardUsers.${u.id}.quiet_7d`);
+    assert.equal(u.heard_7d, ref.heard_7d, `dashboardUsers.${u.id}.heard_7d`);
+    assert.equal(u.people_reached_7d, ref.people_reached_7d, `dashboardUsers.${u.id}.people_reached_7d`);
+    assert.equal(u.last_bot_event, ref.last_bot_event, `dashboardUsers.${u.id}.last_bot_event`);
+  }
   assert.equal(chDashBots.length, pgDashBots.length);
   for (const b of chDashBots) {
     const ref = pgDashBots.find(r => r.id === b.id)!;
@@ -669,6 +799,15 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
     assert.equal(b.people_reached_7d, ref.people_reached_7d, `${b.id}.people_reached_7d`);
     assert.equal(b.people_reached_others_7d, ref.people_reached_others_7d, `${b.id}.people_reached_others_7d`);
     assert.equal(b.last_event, ref.last_event, `${b.id}.last_event`);
+  }
+  assert.equal(chUsers.length, pgUsers.length);
+  for (const u of chUsers) {
+    const ref = pgUsers.find(r => r.id === u.id)!;
+    assert.equal(u.used24h, ref.used24h, `users.${u.id}.used24h`);
+    assert.equal(u.quiet24h, ref.quiet24h, `users.${u.id}.quiet24h`);
+    assert.equal(u.heard24h, ref.heard24h, `users.${u.id}.heard24h`);
+    // u_live_1 has 1 intentionally duplicated failed row in ClickHouse SummingMergeTree; u_live_team has exact failed24h parity.
+    if (u.id === "u_live_team") assert.equal(u.failed24h, ref.failed24h, `users.${u.id}.failed24h`);
   }
 
   // 2. Verify duplicate rows across ALL non-FINAL queries (silentBots, partial-hour kind-hours & rolling7d, daily people_reached, errors).
@@ -746,10 +885,63 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
   assert.ok(dupKindEntry, "expected partial-hour entry for b_partial_dup");
   assert.equal(dupKindEntry!.n, 1, "partial-hour uniqExact(id) must deduplicate duplicate bot_events rows");
 
-  const { readClickHouseRolling7d } = await import("../src/analytics/index.ts");
   const rollingPartial = await readClickHouseRolling7d(ch, { now: partialHourNow });
   assert.equal(rollingPartial.counts.get("b_partial_7d_dup")?.events, 1, "rolling7d partial-hour uniqExact(id) must deduplicate duplicate bot_events rows");
   assert.deepEqual([...(rollingPartial.peopleByBot.get("b_partial_7d_dup") ?? [])], ["u_partial_2"]);
+  assert.equal(rollingPartial.lastEventByBot.get("b_partial_7d_dup")?.toISOString(), partial7dAt.toISOString());
+
+  // Also verify partial-hour 24h boundary & deduplication for readClickHouseBotUsage24h (Q.users()).
+  const partial24hInside = new Date(partialHourNow.getTime() - 24 * 3600_000 + 10 * 60_000); // inside (since, startOfHour(since)+1h)
+  const partial24hOutside = new Date(partialHourNow.getTime() - 24 * 3600_000 - 10 * 60_000); // before since
+  const partial24hInsideRow = serializeBotEvent({
+    id: 9_900_003,
+    bot: "b_partial_24h_dup",
+    version: 1,
+    kind: "message",
+    name: null,
+    guild: null,
+    channel: null,
+    user_id: "u_partial_3",
+    user_name: null,
+    ok: true,
+    reason: null,
+    wall_ms: 5,
+    cpu_ms: null,
+    error: null,
+    node: "n1",
+    acted: false,
+    worked: true,
+    user_chose: null,
+    at: partial24hInside,
+  });
+  const partial24hOutsideRow = serializeBotEvent({
+    id: 9_900_004,
+    bot: "b_partial_24h_dup",
+    version: 1,
+    kind: "command",
+    name: null,
+    guild: null,
+    channel: null,
+    user_id: "u_partial_4",
+    user_name: null,
+    ok: true,
+    reason: null,
+    wall_ms: 5,
+    cpu_ms: null,
+    error: null,
+    node: "n1",
+    acted: true,
+    worked: false,
+    user_chose: null,
+    at: partial24hOutside,
+  });
+  await ch.insert("bot_events", [partial24hInsideRow, partial24hInsideRow, partial24hOutsideRow]);
+  const usage24hPartial = await readClickHouseBotUsage24h(ch, { now: partialHourNow });
+  assert.deepEqual(
+    usage24hPartial.get("b_partial_24h_dup"),
+    { n: 1, quiet: 1, failed: 0, heard: 0 },
+    "24h partial-hour uniqExact(id) must include only rows after since and deduplicate duplicates",
+  );
   assert.deepEqual(liveFallbackLogs, [], "still zero ClickHouse fallbacks");
 
   // 3. Verify all 4 rollup table direct readers succeed against real ClickHouse 24.8.
@@ -764,4 +956,85 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
   assert.equal(pruned.deleted, 1, "must prune exactly the 1 old row (20 days ago)");
   const afterPrune = Number((await db.query("select count(*) as n from bot_events")).rows[0].n);
   assert.equal(afterPrune, beforePrune - 1);
+});
+
+test("Live ClickHouse 24.8: ensureClickHouseSchema seeds pre-existing bot_events into ops_event_people & bot_last_event idempotently", { skip: !LIVE_CH_URL }, async t => {
+  const ch = new ClickHouseClient({
+    url: LIVE_CH_URL!,
+    database: `camel_bots_mv_seed_${Date.now()}`,
+    user: process.env.TEST_CLICKHOUSE_USER ?? "default",
+    password: process.env.TEST_CLICKHOUSE_PASSWORD ?? "",
+    timeoutMs: 15_000,
+  });
+  const ddl = clickhouseSchemaStatements(ch.database);
+  await ch.exec(ddl.createDatabase, undefined, { database: null });
+  t.after(async () => {
+    await ch.exec(`DROP DATABASE IF EXISTS ${ch.database}`, undefined, { database: null }).catch(() => {});
+  });
+
+  // Simulate an existing production ClickHouse where bot_events ALREADY has rows before ops_event_people & bot_last_event exist.
+  await ch.exec(ddl.tablesAndViews[0]!); // bot_events ONLY
+
+  const now = new Date();
+  const recentAt1 = new Date(now.getTime() - 3600_000);
+  const recentAt2 = new Date(now.getTime() - 60_000);
+  const oldAt = new Date(now.getTime() - 60 * 86_400_000); // > 45 days ago
+  const makeRow = (id: number, bot: string, kind: string, ok: boolean, acted: boolean | null, worked: boolean | null, userId: string | null, at: Date) =>
+    serializeBotEvent({
+      id,
+      bot,
+      version: 1,
+      kind,
+      name: null,
+      guild: null,
+      channel: null,
+      user_id: userId,
+      user_name: null,
+      ok,
+      reason: null,
+      wall_ms: 5,
+      cpu_ms: null,
+      error: null,
+      node: "n1",
+      acted,
+      worked,
+      user_chose: null,
+      at,
+    });
+
+  await ch.insert("bot_events", [
+    makeRow(1, "b_seed_recent", "command", true, true, false, "u_1", recentAt1),
+    makeRow(2, "b_seed_recent", "command", true, true, false, "u_1", recentAt2), // newer timestamp for same (day, bot, user)
+    makeRow(2, "b_seed_recent", "command", true, true, false, "u_1", recentAt2), // duplicate row
+    makeRow(3, "b_seed_recent", "message", true, false, true, "u_quiet", recentAt2), // quiet -> NOT in ops_event_people
+    makeRow(4, "b_seed_recent", "command", false, true, false, "u_fail", recentAt2), // failed -> NOT in ops_event_people
+    makeRow(5, "b_seed_recent", "command", true, true, false, null, recentAt2), // null user_id -> NOT in ops_event_people
+    makeRow(6, "b_seed_old", "command", true, true, false, "u_old", oldAt), // > 45d -> in bot_last_event, NOT in ops_event_people
+  ]);
+
+  // First call creates the MVs and seeds both from pre-existing bot_events.
+  await ensureClickHouseSchema(ch);
+
+  const rolling = await readClickHouseRolling7d(ch, { now });
+  assert.deepEqual([...(rolling.peopleByBot.get("b_seed_recent") ?? [])], ["u_1"]);
+  assert.equal(rolling.peopleByBot.has("b_seed_old"), false, "events older than 45d must not be seeded into ops_event_people");
+  assert.equal(rolling.lastEventByBot.get("b_seed_recent")?.toISOString(), recentAt2.toISOString());
+  assert.equal(rolling.lastEventByBot.get("b_seed_old")?.toISOString(), oldAt.toISOString(), "bot_last_event must include all bots even >45d old");
+
+  // Verify live MV updates continue working after seed.
+  const newerAt = new Date(now.getTime() - 10_000);
+  await ch.insert("bot_events", [
+    makeRow(7, "b_seed_recent", "command", true, true, false, "u_2", newerAt),
+  ]);
+  const rollingAfterInsert = await readClickHouseRolling7d(ch, { now });
+  assert.deepEqual([...(rollingAfterInsert.peopleByBot.get("b_seed_recent") ?? [])].sort(), ["u_1", "u_2"]);
+  assert.equal(rollingAfterInsert.lastEventByBot.get("b_seed_recent")?.toISOString(), newerAt.toISOString());
+
+  // Second call to ensureClickHouseSchema is a fast idempotent no-op.
+  const start = Date.now();
+  await ensureClickHouseSchema(ch);
+  const elapsedMs = Date.now() - start;
+  assert.ok(elapsedMs < 5_000, `second ensureClickHouseSchema should be fast no-op, took ${elapsedMs}ms`);
+  const peopleCountAfter = await ch.query<{ n: string }>("SELECT toString(count()) AS n FROM ops_event_people");
+  assert.equal(Number(peopleCountAfter[0]!.n), 2, "second ensureClickHouseSchema must not insert duplicate seed rows");
 });
