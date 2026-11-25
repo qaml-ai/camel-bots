@@ -319,13 +319,29 @@ test("silentBots() reads 7-day activity from ClickHouse and falls back to PG on 
 
   const lastAt = new Date(Date.now() - 10 * 3600_000);
   let failCh = false;
+  let emptyProbe = false;
   const mock = await startMockClickHouse((req, res) => {
     if (failCh) {
       res.writeHead(500, { "content-type": "text/plain" });
       res.end("clickhouse restart");
       return;
     }
+    assert.ok(!req.body.includes("FINAL"), `silent_bots query must not use FINAL: ${req.body}`);
+    if (req.body.includes("HAVING last_at < now64(3) - toIntervalHour")) {
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      if (emptyProbe) {
+        res.end("");
+      } else {
+        res.end(`${JSON.stringify({
+          bot: "b_silent",
+          last_at: lastAt.toISOString().replace("T", " ").replace("Z", ""),
+        })}\n`);
+      }
+      return;
+    }
     if (req.body.includes("quantileExactInclusive(0.5)(day_lull_s)")) {
+      assert.equal(emptyProbe, false, "Step 2 must not run when Step 1 returns 0 candidates");
+      assert.equal(req.searchParams.param_bots, "['b_silent']", "Step 2 must narrow to candidate bots only");
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.end(`${JSON.stringify({
         bot: "b_silent",
@@ -365,6 +381,13 @@ test("silentBots() reads 7-day activity from ClickHouse and falls back to PG on 
   assert.equal(findings[0]!.detail?.ownerActive, true);
   assert.equal(findings[0]!.detail?.eventsWeekBefore, 140);
   assert.equal(fallbackLogs.length, 0);
+
+  // Early return: when Step 1 probe finds 0 candidates, Step 2 is skipped completely.
+  emptyProbe = true;
+  const reqCountBefore = mock.requests.length;
+  assert.deepEqual(await silentBots(db), []);
+  assert.equal(mock.requests.length - reqCountBefore, 1, "only Step 1 probe query runs when 0 candidates match");
+  emptyProbe = false;
 
   // On ClickHouse 500, logs clickhouse_read_fallback and falls back cleanly to Postgres (0 findings since PG has no events).
   failCh = true;
@@ -646,7 +669,13 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
     assert.equal(b.last_event, ref.last_event, `${b.id}.last_event`);
   }
 
-  // 2. Verify all 4 rollup table direct readers succeed against real ClickHouse 24.8.
+  // 2. Verify duplicate rows on silent bot are cleanly deduplicated by Step 2 DISTINCT (bot, id, at) without FINAL!
+  const silentRow = chRows.find(r => r.bot === "b_live_silent")!;
+  await ch.insert("bot_events", [silentRow]);
+  const chSilentWithDup = await silentBots(db);
+  assert.deepEqual(chSilentWithDup, pgSilent, "silentBots() parity with duplicate bot_events row");
+
+  // 3. Verify all 4 rollup table direct readers succeed against real ClickHouse 24.8.
   const hoursDirect = await readClickHouseEventHours(ch, { since: new Date(now.getTime() - 24 * 3600_000) });
   const daysDirect = await readClickHouseEventDays(ch, { fromDay: new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10) });
   assert.ok(hoursDirect.length > 0);

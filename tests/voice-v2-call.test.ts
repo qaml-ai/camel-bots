@@ -57,7 +57,6 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   const v2 = createVoiceV2({ ...opts, camelRun: new CamelRun(run.config), objects, outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
   const voice = new VoiceCalls({ ...opts, v2 });
   t.after(() => v2.close());
-  await db.query("update app_bots set voice_v2 = true where bot = $1", [bot]);
 
   const webhook = async (id: string, type: string, fields: object) => {
     const timestamp = String(Math.floor(Date.now() / 1000));

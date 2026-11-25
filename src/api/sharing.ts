@@ -52,14 +52,6 @@ export async function botAccess(db: Db | Sql, person: string, bot: string): Prom
   return row.collaborator ? { bot, owner: row.owner, role: "collaborator", shared: true } : null;
 }
 
-/** Whether `person` works on any shared bot (owns one, or collaborates on one). */
-export async function worksOnShared(db: Db | Sql, person: string): Promise<boolean> {
-  const { rowCount } = await db.query(`
-    select 1 from bot_shares s join app_bots b using (bot) where b.owner = $1
-    union all select 1 from bot_collaborators where person = $1 limit 1`, [person]);
-  return !!rowCount;
-}
-
 /** A refusal of what only the owner may do: 403 owner_only, saying who can. */
 export const ownerOnly = (what: string) => new ApiError(403, "owner_only", `Only the bot's owner can ${what}`);
 

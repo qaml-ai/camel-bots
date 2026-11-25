@@ -67,6 +67,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   TWITCH_CLIENT_SECRET: secret("Enables Twitch app access tokens."),
   TWITCH_EVENTSUB_SECRET: secret("Enables signed Twitch EventSub messages."),
   VOICE: product("Enables listening in voice channels."),
+  VOICE_ELEVENLABS: product("Enables ElevenLabs voice provider for voice calls (off by default, routing to OpenAI Realtime)."),
 
   PAGES_ENABLED: processSetting(true, "Copy the page feature switch before loading the app."),
   PAGES_IMAGE_HOST: processSetting(true, "Copy the allowed page image host before loading the app."),

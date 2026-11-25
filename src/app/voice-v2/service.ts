@@ -7,7 +7,7 @@ import { DiscordApiError, GatewayOp, HostError, isSnowflake, person, type RawMem
 import { lockPublicBot } from "../../discord/public-consent.ts";
 import type { BotEvent, Snowflake, VoiceRecording } from "../../types.ts";
 import type { ObjectStore } from "../../storage/object-store.ts";
-import { callVoice } from "../../shared/voices.ts";
+import { callVoice, DEFAULT_VOICE } from "../../shared/voices.ts";
 import { botCredit, creditError, creditRefused, noteCreditRefusal, type EndUserCredits } from "../credits.ts";
 import { limitHit } from "../../ops/limit-hits.ts";
 import { INTERNAL_SECRET_HEADER } from "../dispatcher.ts";
@@ -28,7 +28,7 @@ export type Call = {
 };
 export type Webhook = { id: string; type: string; created?: number; data: Record<string, any> };
 export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" | "directory" | "restOf" | "released" | "accept" | "fetch" | "joinTimeoutMs" | "publicUrl" | "credits" | "analytics">
-  & { camelRun: CamelRun; objects: ObjectStore; outbound: Pick<Outbound, "fetchBytes"> };
+  & { camelRun: CamelRun; objects: ObjectStore; outbound: Pick<Outbound, "fetchBytes">; elevenlabsEnabled?: boolean };
 export type Rpc = { session: string; app: string; guild: string; command: Exclude<Command, { op: "recordStart" | "offer" | "answer" | "connect_signed_url" | "connect" | "update" | "people" }> | { op: "leave"; reason: string; ended?: boolean } | { op: "startRecording"; given: unknown } };
 const CALL_TIMEOUT = 15_000;
 /** Leave a voice channel cleanly once no non-bot member has been in it for this long. */
@@ -175,9 +175,16 @@ export class VoiceService {
     if (!agent) throw new HostError("Voice v2 needs an agent for this bot");
     const options = request.options ?? {};
     const voice = options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(this.db, bot);
-    const provider = (typeof voice === "object" ? voice.provider : undefined) ?? "openai";
-    if (provider !== "openai" && provider !== "elevenlabs") throw new HostError("Voice v2 currently supports OpenAI and ElevenLabs voices");
-    const selectedVoice = provider === "elevenlabs" && typeof voice === "object" ? voice.id : callVoice(typeof voice === "string" ? voice : voice.id);
+    const requestedProvider = (typeof voice === "object" ? voice.provider : undefined) ?? "openai";
+    if (requestedProvider !== "openai" && requestedProvider !== "elevenlabs") throw new HostError("Voice v2 currently supports OpenAI and ElevenLabs voices");
+    const elevenlabsEnabled = this.deps.elevenlabsEnabled === true;
+    const provider: "openai" | "elevenlabs" = requestedProvider === "elevenlabs" && !elevenlabsEnabled ? "openai" : requestedProvider;
+    const selectedVoice = provider === "elevenlabs" && typeof voice === "object"
+      ? voice.id
+      : callVoice(typeof voice === "string" ? voice : (voice.id || DEFAULT_VOICE));
+    if (requestedProvider === "elevenlabs" && provider === "openai") {
+      log("voice_v2_provider_fallback", { bot, from: "elevenlabs", to: "openai", voice: selectedVoice });
+    }
     let spendLimitUsd: number | undefined;
     if (this.deps.credits && request.subject && request.bucket) {
       const rem = await this.deps.credits.remaining(request.subject, request.bucket);

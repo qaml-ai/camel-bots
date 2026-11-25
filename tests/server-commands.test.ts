@@ -49,7 +49,12 @@ test("a bulk server lock waits behind interactive command work", async () => {
   const gate = new Promise<void>(resolve => { release = resolve; });
   const occupied = Array.from({ length: 3 }, () => commandWork(() => gate));
   const order: string[] = [];
-  const db = { connect: async () => ({ query: async () => ({ rows: [] }), release: () => {} }) } as unknown as Db;
+  const db = {
+    query: async (sql: string, args: unknown[]) => {
+      if (sql.includes("insert into server_command_locks")) return { rows: [{ owner: args[1] }] };
+      return { rows: [] };
+    },
+  } as unknown as Db;
   const bulk = withServerCommandLock(db, "app", GUILD, async () => { order.push("bulk"); }, "bulk");
   const interactive = commandWork(async () => { order.push("interactive"); });
   release();
@@ -253,24 +258,35 @@ test("cache scopes both keys, expires at ten seconds, and cannot refill after an
   assert.equal((await cache.get(BOT, GUILD, read)).commands.length, 1, "a failed read does not poison the cache");
 });
 
-test("advisory lock pins one connection, releases after failures, and destroys an uncertain session", async () => {
-  const calls: unknown[] = [];
-  let failAcquire = false, failUnlock = false;
-  const client = { query: async (sql: string, args: unknown[]) => {
-    calls.push([sql, args]);
-    if ((failAcquire && sql.includes("pg_advisory_lock(")) || (failUnlock && sql.includes("unlock"))) throw new Error("connection lost");
-    return { rows: [] };
-  }, release: (destroy: boolean) => calls.push(["release", destroy]) };
-  const db = { connect: async () => client } as unknown as Db;
-  await assert.rejects(withServerCommandLock(db, "app", GUILD, async sql => { assert.equal(sql, client); throw new Error("write failed"); }), /write failed/);
-  assert.equal(calls.length, 3); assert.deepEqual(calls[2], ["release", false]);
-  assert.deepEqual((calls[0] as unknown[])[1], (calls[1] as unknown[])[1]);
-  failUnlock = true; calls.length = 0;
+test("DB-row lease lock avoids session pinning, releases after failures, and propagates acquire errors", async () => {
+  const calls: Array<[string, unknown[]]> = [];
+  let failAcquire = false, failRelease = false;
+  const db = {
+    connect: () => { throw new Error("must not check out a pinned PoolClient"); },
+    query: async (sql: string, args: unknown[]) => {
+      calls.push([sql, args]);
+      assert.ok(!sql.includes("pg_advisory_lock"), "must never use session-level pg_advisory_lock");
+      if (failAcquire && sql.includes("insert into server_command_locks")) throw new Error("connection lost");
+      if (failRelease && sql.includes("delete from server_command_locks")) throw new Error("connection lost");
+      if (sql.includes("insert into server_command_locks")) return { rows: [{ owner: args[1] }] };
+      return { rows: [] };
+    },
+  } as unknown as Db;
+
+  await assert.rejects(withServerCommandLock(db, "app", GUILD, async sql => { assert.equal(sql, db); throw new Error("write failed"); }), /write failed/);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0]![0], /insert into server_command_locks/i);
+  assert.match(calls[1]![0], /delete from server_command_locks/i);
+  assert.equal(calls[0]![1][0], calls[1]![1][0], "same lock_key");
+  assert.equal(calls[0]![1][1], calls[1]![1][1], "same lease owner");
+
+  failRelease = true; calls.length = 0;
   await withServerCommandLock(db, "app", GUILD, async () => {});
-  assert.deepEqual(calls.at(-1), ["release", true]);
-  failUnlock = false; failAcquire = true; calls.length = 0;
+  assert.equal(calls.length, 2);
+
+  failRelease = false; failAcquire = true; calls.length = 0;
   await assert.rejects(withServerCommandLock(db, "app", GUILD, async () => assert.fail("must not enter")), /connection lost/);
-  assert.deepEqual(calls.at(-1), ["release", true]);
+  assert.equal(calls.length, 1);
 });
 
 test("page text strips Discord's invisible characters before checks and refuses C0/C1 controls with words", () => {

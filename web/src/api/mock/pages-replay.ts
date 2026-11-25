@@ -219,9 +219,3 @@ export function replayCall(set: string | null | undefined, method: string, args:
   const best = exact ?? presses.reduce<Recorded["done"][number] | undefined>((most, press) => (!most || alike(press) > alike(most) ? press : most), undefined);
   return { done: best?.done ?? "Done." };
 }
-
-/** For tests: times move again from the next answer, and every miss is said again. */
-export function resetReplay() {
-  shifts.clear();
-  warned.clear();
-}

@@ -91,7 +91,6 @@ function scrubJson(value: unknown, depth: number): Json {
  * - not_fixable: ours, Discord's, or a setting: permissions, the AI budget, the provider's filter, the runtime (host).
  */
 export type FixClass = "validation" | "ai_timeout" | "placement" | "state" | "not_fixable";
-export const FIX_CLASSES: readonly FixClass[] = ["validation", "ai_timeout", "placement", "state", "not_fixable"];
 
 export interface FailureClass { class: FixClass; kind: string }
 

@@ -208,4 +208,9 @@ test("production validations keep their messages and order", () => {
   assert.throws(() => productOptionsFromEnv({ CREATORS: "bad", REFERRALS: "bad" }), { message: 'CREATORS must be "off", "team" or "on"' });
   assert.throws(() => productOptionsFromEnv({ REFERRALS: "bad" }), { message: 'REFERRALS must be "off", "team" or "on"' });
   assert.throws(() => productOptionsFromEnv({ GPT_CREDIT_MULTIPLIER: "0" }), /GPT_CREDIT_MULTIPLIER/);
+  assert.throws(() => productOptionsFromEnv({ VOICE_ELEVENLABS: "maybe" }), /VOICE_ELEVENLABS/);
+  assert.equal(productOptionsFromEnv({ VOICE: "on", CAMELRUN_WEBHOOK_SECRET: "whsec_x" }).voice?.elevenlabsEnabled, undefined);
+  assert.equal(productOptionsFromEnv({ VOICE: "on", CAMELRUN_WEBHOOK_SECRET: "whsec_x", VOICE_ELEVENLABS: "on" }).voice?.elevenlabsEnabled, true);
+  assert.equal(productOptionsFromEnv({ VOICE: "on", CAMELRUN_WEBHOOK_SECRET: "whsec_x", VOICE_ELEVENLABS: "true" }).voice?.elevenlabsEnabled, true);
+  assert.equal(productOptionsFromEnv({ VOICE: "on", CAMELRUN_WEBHOOK_SECRET: "whsec_x", VOICE_ELEVENLABS: "off" }).voice?.elevenlabsEnabled, undefined);
 });

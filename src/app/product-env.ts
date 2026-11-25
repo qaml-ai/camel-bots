@@ -24,6 +24,13 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
   if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
   const webhookSecret = env.CAMELRUN_WEBHOOK_SECRET;
   if (env.VOICE === "on" && !webhookSecret) throw new Error(`Set CAMELRUN_WEBHOOK_SECRET (see the README's "Run locally")`);
+  // VOICE_ELEVENLABS: opt-in to ElevenLabs voice provider (`on` or `true`). Off by default so ElevenLabs bots route to
+  // OpenAI Realtime (Azure credits).
+  const voiceElevenlabsRaw = env.VOICE_ELEVENLABS?.trim().toLowerCase();
+  if (voiceElevenlabsRaw && !["on", "true", "off", "false"].includes(voiceElevenlabsRaw)) {
+    throw new Error(`VOICE_ELEVENLABS is "on", "true", "off", "false" or unset, not ${JSON.stringify(env.VOICE_ELEVENLABS)}`);
+  }
+  const voiceElevenlabsEnabled = voiceElevenlabsRaw === "on" || voiceElevenlabsRaw === "true";
   // SHARED_PRESENCE: `on` once Discord granted the camel app its Presence intent (docs/operations/data-handling.md):
   // shared-app bots with `presence` read and hear members' presences. Off unless `on`: asking for an intent Discord
   // hasn't granted closes the gateway (4014), so it stays off until then.
@@ -85,7 +92,7 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
     // camel's Roblox OAuth app for the link page (src/api/roblox-link.ts): both or neither. Without it the page links by
     // a code in the person's Roblox profile only (docs/operations/roblox.md).
     ...(env.ROBLOX_CLIENT_ID && env.ROBLOX_CLIENT_SECRET ? { roblox: { oauth: { clientId: env.ROBLOX_CLIENT_ID, clientSecret: env.ROBLOX_CLIENT_SECRET } } } : {}),
-    ...(env.VOICE === "on" && webhookSecret ? { voice: { webhookSecret } } : {}),
+    ...(env.VOICE === "on" && webhookSecret ? { voice: { webhookSecret, ...(voiceElevenlabsEnabled ? { elevenlabsEnabled: true } : {}) } } : {}),
     publicLinks,
     templateStarts: startsMode,
     referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },

@@ -464,7 +464,7 @@ export class Drafts {
   }
 
   /** Draft paths aren't in Postgres. List names only, without provisioning an empty draft. */
-  async dashboardFiles(repo: string | null, _volume?: string | null) {
+  async dashboardFiles(repo: string | null) {
     const isPage = (path: string) => pageIdOf(path.replace(/^\/+/, "")) !== null;
     if (repo) {
       const listed = await reach(() => this.v2.ls(repo, { glob: "ui/*.tsx" }, AbortSignal.timeout(5_000)));

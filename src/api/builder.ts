@@ -384,12 +384,6 @@ export const PRODUCTION_URL = "https://bots.camelai.com";
 /** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
 const INPUT_EXPIRES_SECONDS = 86_400;
 /**
- * The most context one of camel-builder's model requests carries (camelRun's runLimits.contextTokens): older turns are
- * summarized below it. Each request reads the whole context from the cache, so a builder chat that ran for days would
- * otherwise pay for all of it on every step, up to the model's million-token window.
- */
-export const BUILDER_CONTEXT_TOKENS = 250_000;
-/**
  * The longest one of camel-builder's runs may take (camelRun's runLimits.maxSeconds): past it, the run ends before its
  * next model request (stopped turn_limit), and the chat, a DM or the ChatGPT app says so, with how to go on ("continue").
  * Turns of 5 to 14 minutes left people waiting with nothing to show; a big build goes on in the next turn, or in a

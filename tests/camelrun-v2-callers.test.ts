@@ -159,7 +159,7 @@ test("bots.changes handles legacy v1 snap_* snapshots cleanly without hitting re
   await migrate(db);
   await db.query("insert into users (id, name) values ('400000000000000001', 'Owner')");
   await db.query("insert into discord_bots (bot, name) values ('b_legacy_snap', 'legacybot')");
-  await db.query("insert into app_bots (bot, owner, repo_id, draft_volume, saved_snapshot) values ('b_legacy_snap', '400000000000000001', 'repo_v2_1', 'vol_old_1', 'snap_old_1')");
+  await db.query("insert into app_bots (bot, owner, repo_id, saved_snapshot) values ('b_legacy_snap', '400000000000000001', 'repo_v2_1', 'snap_old_1')");
   await db.query(
     "insert into bot_versions (bot, version, script, manifest, snapshot, commit_sha, label) values ('b_legacy_snap', 1, '/* old */', $1, 'snap_old_1', null, 'v1-legacy')",
     [JSON.stringify({ commands: [{ name: "oldcmd", description: "Old" }] })],

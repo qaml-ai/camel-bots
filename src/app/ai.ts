@@ -291,9 +291,6 @@ export function modelIgnored(bot: string, place: string) {
   console.log(JSON.stringify({ type: "ai_model_ignored", bot, place }));
 }
 
-/** How long camelRun keeps a ctx.ai run once it ends: its minimum. */
-export const AI_RUN_RETENTION_S = 60;
-
 /**
  * `ctx.ai`: a stateless camelRun run (`agents.run`: no agent, nothing carried over, no js_exec), billed to the node's
  * key, naming its end user and bucket: camelRun's end-user credits hold the bot's day, and refuse or stop it at the line.

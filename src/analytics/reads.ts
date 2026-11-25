@@ -560,8 +560,12 @@ export interface ClickHouseSilentBotCandidate {
 }
 
 /**
- * Query ClickHouse `bot_events FINAL` for steady bots that have gone silent over the 7-day activity window
+ * Query ClickHouse `bot_events` for steady bots that have gone silent over the 7-day activity window
  * (Phase 1 of `silentBots` in `src/ops/watcher.ts`).
+ *
+ * Uses a two-step query without `FINAL` to avoid full-table ReplacingMergeTree merges across 2,000+ active bots:
+ *   1. Fast candidate probe (`max(at)` is invariant to duplicate rows) over the 9-day window.
+ *   2. Narrow 7-day window ONLY for the small candidate list from Step 1, deduplicated via `DISTINCT (bot, id, at)`.
  */
 export async function readClickHouseSilentBotCandidates(
   ch: ClickHouseClient,
@@ -571,28 +575,61 @@ export async function readClickHouseSilentBotCandidates(
   if (!eligible.length) return [];
   const withMsg = eligible.filter(e => !e.no_msg).map(e => e.bot);
   const noMsg = eligible.filter(e => e.no_msg).map(e => e.bot);
+  const perDay = Math.max(1, Math.trunc(thresholds.perDay));
+  const quietHours = Math.max(1, Math.trunc(thresholds.quietHours));
 
   const runGroup = async (bots: string[], excludeMessages: boolean): Promise<ClickHouseSilentBotCandidate[]> => {
     if (!bots.length) return [];
     const kindClause = excludeMessages ? "AND kind != 'message'" : "";
     const joinedKindClause = excludeMessages ? "AND e.kind != 'message'" : "";
+
+    // Step 1: fast candidate probe (no FINAL — max(at) is 100% invariant to duplicate rows).
+    const probeRows = await ch.query<{ bot: string; last_at: string }>(
+      `SELECT bot, max(at) AS last_at
+       FROM bot_events
+       WHERE bot IN {bots:Array(String)}
+         AND at > now64(3) - toIntervalDay(9)
+         ${kindClause}
+       GROUP BY bot
+       HAVING last_at < now64(3) - toIntervalHour({quietHours:UInt32})`,
+      {
+        bots: formatClickHouseStringArray(bots),
+        quietHours,
+      },
+    );
+    if (!probeRows.length) return [];
+
+    const candidates = probeRows
+      .map(row => {
+        const lastAt = parseClickHouseTimestamp(row.last_at);
+        return lastAt ? { bot: row.bot, lastAt } : null;
+      })
+      .filter((row): row is { bot: string; lastAt: Date } => row !== null);
+    if (!candidates.length) return [];
+
+    const minLastAtMs = Math.min(...candidates.map(c => c.lastAt.getTime()));
+    const maxLastAtMs = Math.max(...candidates.map(c => c.lastAt.getTime()));
+    const minAt = formatClickHouseTimestamp(new Date(minLastAtMs - 7 * 86_400_000));
+    const maxAt = formatClickHouseTimestamp(new Date(maxLastAtMs));
+
+    // Step 2: narrow 7-day window ONLY for the small candidate list from Step 1 (deduped via DISTINCT bot, id, at).
     const rows = await ch.query<{ bot: string; last_at: string; n: string | number; lull_s: string | number }>(
       `WITH
          candidates AS (
-           SELECT bot, max(at) AS last_at
-           FROM bot_events FINAL
-           WHERE bot IN {bots:Array(String)}
-             AND at > now64(3) - toIntervalDay(9)
-             ${kindClause}
-           GROUP BY bot
-           HAVING last_at < now64(3) - toIntervalHour({quietHours:UInt32})
+           SELECT
+             tupleElement(pair, 1) AS bot,
+             toDateTime64(tupleElement(pair, 2), 3, 'UTC') AS last_at
+           FROM (
+             SELECT arrayJoin(arrayZip({bots:Array(String)}, {lastAts:Array(String)})) AS pair
+           )
          ),
          week_raw AS (
-           SELECT e.bot AS bot, c.last_at AS last_at, e.at AS at
-           FROM bot_events AS e FINAL
+           SELECT DISTINCT e.bot AS bot, c.last_at AS last_at, e.id AS id, e.at AS at
+           FROM bot_events AS e
            INNER JOIN candidates AS c ON e.bot = c.bot
            WHERE e.bot IN {bots:Array(String)}
-             AND e.at > now64(3) - toIntervalDay(16)
+             AND e.at > toDateTime64({minAt:String}, 3, 'UTC')
+             AND e.at <= toDateTime64({maxAt:String}, 3, 'UTC')
              AND e.at > c.last_at - toIntervalDay(7)
              AND e.at <= c.last_at
              ${joinedKindClause}
@@ -603,7 +640,7 @@ export async function readClickHouseSilentBotCandidates(
              last_at,
              toInt32(floor((toUnixTimestamp64Milli(last_at) - toUnixTimestamp64Milli(at)) / 86400000.0)) AS day,
              (toUnixTimestamp64Milli(at) - toUnixTimestamp64Milli(
-               lagInFrame(at, 1, at) OVER (PARTITION BY bot ORDER BY at ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+               lagInFrame(at, 1, at) OVER (PARTITION BY bot ORDER BY at, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
              )) / 1000.0 AS gap_s
            FROM week_raw
          ),
@@ -632,9 +669,12 @@ export async function readClickHouseSilentBotCandidates(
        WHERE (toUnixTimestamp64Milli(now64(3)) - toUnixTimestamp64Milli(last_at)) / 1000.0
          >= greatest(toFloat64({quietHours:UInt32}) * 3600.0, toFloat64({activeGapFactor:Float64}) * lull_s)`,
       {
-        bots: formatClickHouseStringArray(bots),
-        perDay: Math.max(1, Math.trunc(thresholds.perDay)),
-        quietHours: Math.max(1, Math.trunc(thresholds.quietHours)),
+        bots: formatClickHouseStringArray(candidates.map(c => c.bot)),
+        lastAts: formatClickHouseStringArray(candidates.map(c => formatClickHouseTimestamp(c.lastAt))),
+        minAt,
+        maxAt,
+        perDay,
+        quietHours,
         activeGapFactor: thresholds.activeGapFactor,
       },
     );
@@ -658,8 +698,8 @@ export interface ClickHouseChannelActivity {
 }
 
 /**
- * Query ClickHouse `bot_events FINAL` for recent peer-bot activity in specific channels
- * (Phase 2 of `silentBots` in `src/ops/watcher.ts`).
+ * Query ClickHouse `bot_events` for recent peer-bot activity in specific channels
+ * (Phase 2 of `silentBots` in `src/ops/watcher.ts`). No `FINAL` needed because `max(at)` is duplicate-invariant.
  */
 export async function readClickHouseOtherChannelActivity(
   ch: ClickHouseClient,
@@ -672,7 +712,7 @@ export async function readClickHouseOtherChannelActivity(
        bot,
        assumeNotNull(channel) AS channel_id,
        max(at) AS max_at
-     FROM bot_events FINAL
+     FROM bot_events
      WHERE at > toDateTime64({minSince:String}, 3, 'UTC')
        AND isNotNull(channel)
        AND assumeNotNull(channel) IN {channels:Array(String)}

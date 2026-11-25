@@ -317,7 +317,7 @@ export interface NodeConfig {
    * camelRun's `voice.*` webhooks at /webhooks/camelrun, signed with `webhookSecret` (CAMELRUN_WEBHOOK_SECRET). Off
    * without it: ctx.voice says listening isn't available, and the webhook route is a 404.
    */
-  voice?: { webhookSecret: string; joinTimeoutMs?: number };
+  voice?: { webhookSecret: string; joinTimeoutMs?: number; elevenlabsEnabled?: boolean };
   /**
    * Twitch for bots (src/app/twitch.ts; TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, TWITCH_EVENTSUB_SECRET): ctx.twitch,
    * and the manifest's `twitch` through EventSub webhooks at /webhooks/twitch (needs `web`, for its public URL). Off
@@ -756,6 +756,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     camelRun: new CamelRun(camelRunConfig),
     objects: config.objects,
     outbound,
+    ...(config.voice?.elevenlabsEnabled ? { elevenlabsEnabled: true } : {}),
   });
   const voice = voiceOptions && new VoiceCalls({ ...voiceOptions, v2 });
   // Members' presences (src/discord/presences.ts): kept by the gateway node holding the connection (the shared app's

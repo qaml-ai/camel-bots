@@ -1,4 +1,5 @@
 /** Commands and ready-made forms a manager sets from a page, scoped to that call's server. */
+import { randomUUID } from "node:crypto";
 import { commandWork, INVISIBLE, type CommandWorkLane } from "./command-work.ts";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -173,27 +174,86 @@ export async function forgetServerCommands(sql: Sql, app: string | null, guild: 
     and bot_id in (select bot from discord_bots where app is not distinct from $2::text)`, [guild, app]);
 }
 
+const SERVER_COMMAND_LOCK_TTL_S = 60;
+const SERVER_COMMAND_LOCK_RENEW_MS = 20_000;
+const SERVER_COMMAND_LOCK_TIMEOUT_MS = 120_000;
+
+export interface ServerCommandLockOptions {
+  ttlSeconds?: number;
+  renewMs?: number;
+  timeoutMs?: number;
+  pollMinMs?: number;
+  pollMaxMs?: number;
+}
+
 /**
  * The worker holds this across guild-command Discord writes. Lifecycle calls only enqueue. The app and server, not the bot, are the
- * key on the shared app too. Read desired state inside work. This pins a session, never a transaction across retries.
+ * key on the shared app too. Read desired state inside work. Uses a short-lived DB-row lease (never session-level
+ * pg_advisory_lock) so RDS Proxy connections are never pinned across Discord HTTP calls.
  */
-export async function withServerCommandLock<T>(db: Db, app: string, guild: string, work: (sql: Sql) => Promise<T>, lane: CommandWorkLane = "interactive"): Promise<T> {
+export async function withServerCommandLock<T>(
+  db: Db,
+  app: string,
+  guild: string,
+  work: (sql: Db | Sql) => Promise<T>,
+  lane: CommandWorkLane = "interactive",
+  options: ServerCommandLockOptions = {},
+): Promise<T> {
   return commandWork(async () => {
-    const sql = await db.connect();
     const key = JSON.stringify(["server_commands", app, guild]);
-    let locked = false;
-    let discard = false;
-    try {
-      await sql.query("select pg_advisory_lock(hashtextextended($1, 0))", [key]);
-      locked = true;
-      return await work(sql);
-    } finally {
-      // A failed acquire may have reached Postgres; discard that connection too, so no lock can return to the pool.
-      if (locked) {
-        try { await sql.query("select pg_advisory_unlock(hashtextextended($1, 0))", [key]); }
-        catch { discard = true; }
+    const owner = randomUUID();
+    const ttlSeconds = Math.max(1, options.ttlSeconds ?? SERVER_COMMAND_LOCK_TTL_S);
+    const renewMs = Math.max(50, options.renewMs ?? SERVER_COMMAND_LOCK_RENEW_MS);
+    const timeoutMs = Math.max(50, options.timeoutMs ?? SERVER_COMMAND_LOCK_TIMEOUT_MS);
+    const pollMinMs = Math.max(10, options.pollMinMs ?? 50);
+    const pollMaxMs = Math.max(pollMinMs, options.pollMaxMs ?? 200);
+    const deadline = Date.now() + timeoutMs;
+
+    let delay = pollMinMs;
+    let acquired = false;
+    while (!acquired) {
+      const { rows } = await db.query<{ owner: string }>(
+        `insert into server_command_locks (lock_key, owner, expires_at)
+         values ($1, $2, now() + make_interval(secs => $3))
+         on conflict (lock_key) do update
+           set owner = excluded.owner,
+               expires_at = excluded.expires_at
+           where server_command_locks.expires_at <= now()
+         returning owner`,
+        [key, owner, ttlSeconds],
+      );
+      if (rows.length > 0 && rows[0]!.owner === owner) {
+        acquired = true;
+        break;
       }
-      sql.release(discard || !locked);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`Timed out waiting for server command lock (${app}:${guild})`);
+      await new Promise(resolve => setTimeout(resolve, Math.min(delay, remaining)));
+      delay = Math.min(pollMaxMs, Math.round(delay * 1.5));
+    }
+
+    let released = false;
+    const renewTimer = setInterval(() => {
+      if (released) return;
+      void db.query(
+        `update server_command_locks
+         set expires_at = now() + make_interval(secs => $3)
+         where lock_key = $1 and owner = $2`,
+        [key, owner, ttlSeconds],
+      ).catch(() => {});
+    }, renewMs);
+    renewTimer.unref?.();
+
+    try {
+      return await work(db);
+    } finally {
+      released = true;
+      clearInterval(renewTimer);
+      try {
+        await db.query("delete from server_command_locks where lock_key = $1 and owner = $2", [key, owner]);
+      } catch {
+        // Lease expires automatically at TTL if release query fails on a transient DB hiccup.
+      }
     }
   }, lane);
 }
