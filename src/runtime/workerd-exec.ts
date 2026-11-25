@@ -568,11 +568,30 @@ export class WorkerdExec implements CodeExecutor {
         ) {
           logged = true;
           const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
+          const res = (parsed as { result?: unknown }).result;
+          const resObj = res && typeof res === "object" ? (res as Record<string, unknown>) : undefined;
+          const sqlStatsRaw = resObj?.sqlStats;
+          const sqlStats = sqlStatsRaw && typeof sqlStatsRaw === "object"
+            ? (sqlStatsRaw as Record<string, unknown>)
+            : undefined;
+          const cpuMs = typeof resObj?.cpuMs === "number" ? resObj.cpuMs : undefined;
+          const dbBytes = typeof resObj?.databaseSizeBytes === "number" ? resObj.databaseSizeBytes : undefined;
           console.log(JSON.stringify({
             type: "workerd_exec_done",
             ms,
             connectMs,
             shard: scope.shard ?? null,
+            ...(cpuMs !== undefined ? { cpuMs } : {}),
+            ...(dbBytes !== undefined ? { dbBytes } : {}),
+            ...(sqlStats
+              ? {
+                  sqlStmts: typeof sqlStats.stmts === "number" ? sqlStats.stmts : 0,
+                  sqlRowsRead: typeof sqlStats.rowsRead === "number" ? sqlStats.rowsRead : 0,
+                  sqlRowsWritten: typeof sqlStats.rowsWritten === "number" ? sqlStats.rowsWritten : 0,
+                  sqlDryRowsWritten: typeof sqlStats.dryRowsWritten === "number" ? sqlStats.dryRowsWritten : 0,
+                  sqlDeliveryRowsWritten: typeof sqlStats.deliveryRowsWritten === "number" ? sqlStats.deliveryRowsWritten : 0,
+                }
+              : {}),
           }));
         }
         deliver(parsed);

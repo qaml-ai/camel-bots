@@ -1116,6 +1116,11 @@ export class NativeSqlSession {
   private readonly pendingOps: StagedOp[] = [];
   private readonly savepoints: number[] = [];
   private brokenError: Error | null = null;
+  private stmts = 0;
+  private rowsRead = 0;
+  private rowsWritten = 0;
+  private dryRowsWritten = 0;
+  private deliveryRowsWritten = 0;
 
   constructor(
     storage: DurableObjectStorage,
@@ -1125,6 +1130,36 @@ export class NativeSqlSession {
     this.readOnly = opts.readOnly === true;
     this.trusted = opts.trusted === true;
     this.maxStorageBytes = opts.maxStorageBytes ?? DEFAULT_MAX_STORAGE_BYTES;
+  }
+
+  stats(): {
+    stmts: number;
+    rowsRead: number;
+    rowsWritten: number;
+    dryRowsWritten: number;
+    deliveryRowsWritten: number;
+  } {
+    return {
+      stmts: this.stmts,
+      rowsRead: this.rowsRead,
+      rowsWritten: this.rowsWritten,
+      dryRowsWritten: this.dryRowsWritten,
+      deliveryRowsWritten: this.deliveryRowsWritten,
+    };
+  }
+
+  private recordCursor(
+    cursor: SqlStorageCursor<Record<string, SqlStorageValue>>,
+    writeBucket: "committed" | "dry" | "delivery",
+  ): void {
+    const read = cursor.rowsRead;
+    const written = cursor.rowsWritten;
+    if (Number.isFinite(read) && read > 0) this.rowsRead += read;
+    if (Number.isFinite(written) && written > 0) {
+      if (writeBucket === "committed") this.rowsWritten += written;
+      else if (writeBucket === "dry") this.dryRowsWritten += written;
+      else this.deliveryRowsWritten += written;
+    }
   }
 
   private checkStorageCap(): void {
@@ -1144,7 +1179,12 @@ export class NativeSqlSession {
 
   private replayPending(): void {
     for (const op of this.pendingOps) {
-      this.execStatementInternal(op.sql, op.params).toArray();
+      const cursor = this.execStatementInternal(op.sql, op.params);
+      try {
+        cursor.toArray();
+      } finally {
+        this.recordCursor(cursor, "dry");
+      }
     }
   }
 
@@ -1192,10 +1232,16 @@ export class NativeSqlSession {
   }
 
   private objectExists(type: string, name: string): boolean {
-    const rows = this.storage.sql
-      .exec("SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1", type, name)
-      .toArray();
-    return rows.length > 0;
+    const cursor = this.storage.sql.exec(
+      "SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1",
+      type,
+      name,
+    );
+    try {
+      return cursor.toArray().length > 0;
+    } finally {
+      this.recordCursor(cursor, "dry");
+    }
   }
 
   async exec(
@@ -1209,15 +1255,26 @@ export class NativeSqlSession {
     });
     if (readOnlyNoop) return { changes: 0, lastInsertRowid: null };
     const params = decodeSqlParams(rawParams);
+    this.stmts++;
 
     if (!isWrite) {
       if (this.pendingOps.length === 0) {
-        this.execStatementInternal(sql, params).toArray();
+        const cursor = this.execStatementInternal(sql, params);
+        try {
+          cursor.toArray();
+        } finally {
+          this.recordCursor(cursor, "dry");
+        }
         return { changes: 0, lastInsertRowid: null };
       }
       this.runDry(() => {
         this.replayPending();
-        this.execStatementInternal(sql, params).toArray();
+        const cursor = this.execStatementInternal(sql, params);
+        try {
+          cursor.toArray();
+        } finally {
+          this.recordCursor(cursor, "dry");
+        }
         return null;
       });
       return { changes: 0, lastInsertRowid: null };
@@ -1227,13 +1284,23 @@ export class NativeSqlSession {
       this.replayPending();
       this.checkStorageCap();
       const cursor = this.execStatementInternal(sql, params);
-      cursor.toArray();
+      try {
+        cursor.toArray();
+      } finally {
+        this.recordCursor(cursor, "dry");
+      }
       if (this.storage.sql.databaseSize > this.maxStorageBytes) {
         throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
       }
-      const meta = this.storage.sql
-        .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
-        .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+      const metaCursor = this.storage.sql.exec(
+        "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
+      );
+      let meta: { changes?: number; lastInsertRowid?: number } | undefined;
+      try {
+        meta = metaCursor.toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+      } finally {
+        this.recordCursor(metaCursor, "dry");
+      }
       const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
       const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
       return { changes, lastInsertRowid };
@@ -1251,15 +1318,27 @@ export class NativeSqlSession {
     });
     if (readOnlyNoop) return [];
     const params = decodeSqlParams(rawParams);
+    this.stmts++;
 
     if (!isWrite && this.pendingOps.length === 0) {
-      return this.collectRows(this.execStatementInternal(sql, params));
+      const cursor = this.execStatementInternal(sql, params);
+      try {
+        return this.collectRows(cursor);
+      } finally {
+        this.recordCursor(cursor, "dry");
+      }
     }
 
     const rows = this.runDry(() => {
       this.replayPending();
       if (isWrite) this.checkStorageCap();
-      const collected = this.collectRows(this.execStatementInternal(sql, params));
+      const cursor = this.execStatementInternal(sql, params);
+      let collected: Record<string, unknown>[];
+      try {
+        collected = this.collectRows(cursor);
+      } finally {
+        this.recordCursor(cursor, "dry");
+      }
       if (isWrite && this.storage.sql.databaseSize > this.maxStorageBytes) {
         throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
       }
@@ -1297,16 +1376,28 @@ export class NativeSqlSession {
           continue;
         }
         const params = decodeSqlParams(item.params ?? []);
+        this.stmts++;
         if (isWrite) this.checkStorageCap();
         const cursor = this.execStatementInternal(item.sql, params);
-        const rows = this.collectRows(cursor);
+        let rows: Record<string, unknown>[];
+        try {
+          rows = this.collectRows(cursor);
+        } finally {
+          this.recordCursor(cursor, "dry");
+        }
         if (isWrite) {
           if (this.storage.sql.databaseSize > this.maxStorageBytes) {
             throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
           }
-          const meta = this.storage.sql
-            .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
-            .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+          const metaCursor = this.storage.sql.exec(
+            "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
+          );
+          let meta: { changes?: number; lastInsertRowid?: number } | undefined;
+          try {
+            meta = metaCursor.toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+          } finally {
+            this.recordCursor(metaCursor, "dry");
+          }
           const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
           const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
           newWrites.push({ sql: item.sql, params });
@@ -1398,7 +1489,11 @@ export class NativeSqlSession {
           this.checkStorageCap();
           for (const op of this.pendingOps) {
             const cursor = this.execStatementInternal(op.sql, op.params);
-            cursor.toArray();
+            try {
+              cursor.toArray();
+            } finally {
+              this.recordCursor(cursor, "committed");
+            }
             if (cursor.rowsWritten > 0) wrote = true;
           }
           if (this.storage.sql.databaseSize > this.maxStorageBytes) {
@@ -1407,13 +1502,31 @@ export class NativeSqlSession {
         }
         if (delivery) {
           const now = Date.now();
-          this.storage.sql.exec(DELIVERIES_TABLE_SQL).toArray();
-          this.storage.sql
-            .exec("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", delivery, now)
-            .toArray();
-          this.storage.sql
-            .exec("delete from _camel_deliveries where at < ?", now - DELIVERIES_KEPT_MS)
-            .toArray();
+          const cCreate = this.storage.sql.exec(DELIVERIES_TABLE_SQL);
+          try {
+            cCreate.toArray();
+          } finally {
+            this.recordCursor(cCreate, "delivery");
+          }
+          const cInsert = this.storage.sql.exec(
+            "insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing",
+            delivery,
+            now,
+          );
+          try {
+            cInsert.toArray();
+          } finally {
+            this.recordCursor(cInsert, "delivery");
+          }
+          const cDelete = this.storage.sql.exec(
+            "delete from _camel_deliveries where at < ?",
+            now - DELIVERIES_KEPT_MS,
+          );
+          try {
+            cDelete.toArray();
+          } finally {
+            this.recordCursor(cDelete, "delivery");
+          }
           deliveryRecorded = true;
         }
       });
@@ -1763,6 +1876,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               }
               if (outcome.ok) {
                 outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
+                outcome.result.sqlStats = sqlSession.stats();
               }
             }
           : undefined,
