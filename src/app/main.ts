@@ -15,7 +15,7 @@ import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
 import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update.ts";
 import { productionOpsAccess } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
-import { WorkerdClient, WorkerdExec, safeWorkerdUrl, workerdSettings } from "../runtime/index.ts";
+import { RoutedWorkerdExec, WorkerdClient, WorkerdExec, createRoutedWorkerdClient, parseWorkerdShardRoutes, safeWorkerdUrl, workerdSettings } from "../runtime/index.ts";
 import { createNode } from "./node.ts";
 import { releaseSha } from "./release.ts";
 import { builderV2TenantFromEnv } from "./builder-v2.ts";
@@ -120,28 +120,75 @@ if (twitchOff) console.log(JSON.stringify({ type: "twitch_off", reason: twitchOf
 // Bring-your-own Discord apps, when there is a vault for their tokens and the web API.
 const vault = env.PUBLIC_URL ? vaultFromEnv(env) : undefined;
 if (product.paid) console.log(JSON.stringify({ type: "paid_credits_on", skus: product.paid.skus.sku }));
-// Self-hosted workerd runtime for untrusted bot execution (required in production).
+// Self-hosted workerd runtime for untrusted bot execution (required in production), with optional
+// canary / cutover routing to Cloudflare Durable Objects (`CF_WORKERD_URL` + `CF_WORKERD_SHARDS`).
 const workerdUrl = required("WORKERD_URL");
 const workerdConfig = workerdSettings({ ...env, WORKERD_URL: workerdUrl });
-const workerdPool = new WorkerdExec({
+const primaryWorkerdPool = new WorkerdExec({
   url: workerdConfig.url!,
   ...(workerdConfig.authToken ? { authToken: workerdConfig.authToken } : {}),
   max: workerdConfig.max,
 });
-const workerdClient = new WorkerdClient({
+const primaryWorkerdClient = new WorkerdClient({
   url: workerdConfig.url!,
   ...(workerdConfig.authToken ? { authToken: workerdConfig.authToken } : {}),
 });
+const cfWorkerdUrl = env.CF_WORKERD_URL?.trim() || undefined;
+const cfWorkerdRoutes = parseWorkerdShardRoutes(env.CF_WORKERD_SHARDS);
+let workerdPool: WorkerdExec | RoutedWorkerdExec = primaryWorkerdPool;
+let workerdClient: WorkerdClient = primaryWorkerdClient;
+if (cfWorkerdUrl && cfWorkerdRoutes.size > 0) {
+  const cfToken = env.CF_WORKERD_AUTH_TOKEN?.trim() || workerdConfig.authToken;
+  const cfPool = new WorkerdExec({
+    url: cfWorkerdUrl,
+    ...(cfToken ? { authToken: cfToken } : {}),
+    max: workerdConfig.max,
+  });
+  const cfClient = new WorkerdClient({
+    url: cfWorkerdUrl,
+    ...(cfToken ? { authToken: cfToken } : {}),
+  });
+  workerdPool = new RoutedWorkerdExec(primaryWorkerdPool, cfPool, cfWorkerdRoutes);
+  workerdClient = createRoutedWorkerdClient(primaryWorkerdClient, cfClient, cfWorkerdRoutes);
+  console.log(JSON.stringify({
+    type: "cf_workerd_routing_configured",
+    url: safeWorkerdUrl(cfWorkerdUrl),
+    shards: [...cfWorkerdRoutes],
+  }));
+}
 console.log(JSON.stringify({
   type: "workerd_exec_configured",
   url: safeWorkerdUrl(workerdConfig.url!),
   max: workerdConfig.max,
 }));
+
+function objectStoreFromEnv() {
+  const r2Endpoint = env.OBJECT_STORE_ENDPOINT?.trim();
+  const bucket = env.OBJECT_STORE_BUCKET?.trim() || env.S3_BUCKET?.trim();
+  if (r2Endpoint && bucket) {
+    const client = new S3Client({
+      region: env.OBJECT_STORE_REGION?.trim() || "auto",
+      endpoint: r2Endpoint,
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: required("OBJECT_STORE_ACCESS_KEY_ID"),
+        secretAccessKey: required("OBJECT_STORE_SECRET_ACCESS_KEY"),
+      },
+    });
+    console.log(JSON.stringify({ type: "object_store_configured", provider: "r2", bucket, endpoint: r2Endpoint }));
+    return new S3ObjectStore(client, { bucket, prefix: env.OBJECT_STORE_PREFIX ?? env.S3_PREFIX ?? "snapshots/" });
+  }
+  if (env.S3_BUCKET) {
+    return new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" });
+  }
+  return new FsObjectStore(join(dir, "objects"));
+}
+
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
   ...(ecsAz ? { az: ecsAz } : {}),
   database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
-  objects: env.S3_BUCKET ? new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" }) : new FsObjectStore(join(dir, "objects")),
+  objects: objectStoreFromEnv(),
   port,
   host: env.HOST ?? "0.0.0.0",
   ...(internalUrl ? { internalUrl } : {}),

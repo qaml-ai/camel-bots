@@ -155,7 +155,7 @@ async function main() {
     const pool = new pg.Pool({ connectionString: dbUrl, max: 2 });
     try {
       const { rows } = await pool.query<{ bot: string }>(
-        `SELECT bot FROM bot_snapshots ORDER BY updated_at DESC NULLS LAST, bytes DESC ${opts.limit > 0 ? `LIMIT ${opts.limit}` : ""}`,
+        `SELECT bot FROM bot_snapshots ORDER BY created_at DESC NULLS LAST, bytes DESC ${opts.limit > 0 ? `LIMIT ${opts.limit}` : ""}`,
       );
       shardIds = rows.map(r => r.bot);
     } finally {

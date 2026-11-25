@@ -901,6 +901,99 @@ export class WorkerdClient {
   }
 }
 
+/** Parse a comma-separated shard/bot routing list (`*` matches all shards). */
+export function parseWorkerdShardRoutes(raw: string | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!raw) return out;
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed) out.add(trimmed);
+  }
+  return out;
+}
+
+/** Return true if `shardId` (or its base bot ID) is selected by `routes`. */
+export function matchesWorkerdShardRoute(shardId: string | undefined, routes: ReadonlySet<string>): boolean {
+  if (routes.size === 0) return false;
+  if (routes.has("*")) return true;
+  if (!shardId) return false;
+  if (routes.has(shardId)) return true;
+  let botId = shardId;
+  if (botId.startsWith("preview:")) {
+    botId = botId.slice("preview:".length).split(":")[0] ?? botId;
+  }
+  const dashIdx = botId.indexOf("--");
+  if (dashIdx > 0) botId = botId.slice(0, dashIdx);
+  return routes.has(botId);
+}
+
+/**
+ * `WorkerdClient` proxy that routes per-shard calls matching `routes` to `secondary` (e.g. Cloudflare DOs)
+ * while leaving all other shards on `primary` (e.g. self-hosted AWS workerd).
+ */
+export function createRoutedWorkerdClient(
+  primary: WorkerdClient,
+  secondary: WorkerdClient,
+  routes: ReadonlySet<string>,
+): WorkerdClient {
+  const SHARD_METHODS = new Set(["shardInfo", "shardSql", "wipeShard", "shardMigrate", "shardExport", "shardImport"]);
+  return new Proxy(primary, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && SHARD_METHODS.has(prop)) {
+        return (shardId: string, ...rest: unknown[]) => {
+          const chosen = matchesWorkerdShardRoute(shardId, routes) ? secondary : target;
+          return (chosen as unknown as Record<string, (...args: unknown[]) => unknown>)[prop]!(shardId, ...rest);
+        };
+      }
+      const val = Reflect.get(target, prop, receiver);
+      return typeof val === "function" ? val.bind(target) : val;
+    },
+  });
+}
+
+/**
+ * `CodeExecutor` wrapper that routes canary (or `*` all) shards to a secondary `WorkerdExec` (e.g. Cloudflare DOs)
+ * while keeping remaining shards on `primary`.
+ */
+export class RoutedWorkerdExec implements CodeExecutor {
+  readonly primary: WorkerdExec;
+  readonly secondary: WorkerdExec;
+  readonly routes: ReadonlySet<string>;
+
+  constructor(primary: WorkerdExec, secondary: WorkerdExec, routes: ReadonlySet<string>) {
+    this.primary = primary;
+    this.secondary = secondary;
+    this.routes = routes;
+  }
+
+  get running(): number {
+    return this.primary.running + this.secondary.running;
+  }
+
+  get queued(): number {
+    return this.primary.queued + this.secondary.queued;
+  }
+
+  open(): Guest {
+    return this.routes.has("*") ? this.secondary.open() : this.primary.open();
+  }
+
+  scoped(options: WorkerdScopeOptions): CodeExecutor {
+    const target = matchesWorkerdShardRoute(options.shard, this.routes) ? this.secondary : this.primary;
+    return target.scoped(options);
+  }
+
+  async client(): Promise<WorkerdClient> {
+    const [p, s] = await Promise.all([this.primary.client(), this.secondary.client()]);
+    return createRoutedWorkerdClient(p, s, this.routes);
+  }
+
+  close(): void {
+    this.primary.close();
+    this.secondary.close();
+  }
+}
+
 /**
  * Parse `workerd` settings from environment variables
  * (`WORKERD_URL`, `WORKERD_AUTH_TOKEN`, `WORKERD_MAX_CONCURRENT`).
