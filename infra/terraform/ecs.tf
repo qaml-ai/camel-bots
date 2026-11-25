@@ -51,6 +51,18 @@ locals {
     var.database_use_proxy ? { DATABASE_HOST = aws_db_proxy.main.endpoint } : {},
     # Stop writing bot_versions inline blobs (script, source_map, pages) to Postgres once all nodes read blob_key from S3.
     var.bot_versions_s3_only ? { BOT_VERSIONS_S3_ONLY = "true" } : {},
+    # Switch S3ObjectStore from AWS S3 to Cloudflare R2 (camel-bots-blobs).
+    var.r2_object_store_enabled ? {
+      OBJECT_STORE_ENDPOINT = var.r2_object_store_endpoint
+      OBJECT_STORE_BUCKET   = var.r2_object_store_bucket
+      OBJECT_STORE_REGION   = "auto"
+      OBJECT_STORE_PREFIX   = local.snapshot_prefix
+    } : {},
+    # Switch OLAP reads from ClickHouse to Cloudflare Workers Analytics Engine.
+    var.cf_analytics_reads_enabled ? {
+      CF_ANALYTICS_READS      = "true"
+      CF_ANALYTICS_ACCOUNT_ID = var.cf_analytics_account_id
+    } : {},
   )
 }
 

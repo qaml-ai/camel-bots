@@ -71,6 +71,8 @@ locals {
     # Twitch for bots: the three together; without them a node runs with Twitch off.
     var.inject_twitch ? { for name in local.twitch_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
     var.builder_v2_tenant_secret_arn != "" ? { BUILDER_V2_TENANT = var.builder_v2_tenant_secret_arn } : {},
+    var.r2_object_store_enabled ? { for name, secret in data.aws_secretsmanager_secret.r2_object_store : name => secret.arn } : {},
+    var.cf_analytics_reads_enabled ? { CF_ANALYTICS_API_TOKEN = data.aws_secretsmanager_secret.cf_analytics_api_token[0].arn } : {},
     local.workerd_app_secrets,
     local.clickhouse_app_secrets,
   )
@@ -193,4 +195,46 @@ variable "bot_journey_enabled" {
   description = "Enable bot journey tracking and inject its sales and export signing secrets. Set both values first, deploy the sales resolver, then apply and roll both services."
   type        = bool
   default     = false
+}
+
+# Cloudflare R2 object store credentials (set camel-bots/OBJECT_STORE_ACCESS_KEY_ID and OBJECT_STORE_SECRET_ACCESS_KEY before enabling).
+data "aws_secretsmanager_secret" "r2_object_store" {
+  for_each = var.r2_object_store_enabled ? toset(["OBJECT_STORE_ACCESS_KEY_ID", "OBJECT_STORE_SECRET_ACCESS_KEY"]) : toset([])
+  name     = "${var.secret_prefix}/${each.key}"
+}
+
+variable "r2_object_store_enabled" {
+  description = "Switch S3ObjectStore (bot-versions, preview-files, web-assets) from AWS S3 to Cloudflare R2."
+  type        = bool
+  default     = false
+}
+
+variable "r2_object_store_endpoint" {
+  description = "Cloudflare R2 S3-compatible endpoint URL."
+  type        = string
+  default     = ""
+}
+
+variable "r2_object_store_bucket" {
+  description = "Cloudflare R2 bucket name."
+  type        = string
+  default     = "camel-bots-blobs"
+}
+
+# Cloudflare Workers Analytics Engine SQL read API token (set camel-bots/CF_ANALYTICS_API_TOKEN before enabling).
+data "aws_secretsmanager_secret" "cf_analytics_api_token" {
+  count = var.cf_analytics_reads_enabled ? 1 : 0
+  name  = "${var.secret_prefix}/CF_ANALYTICS_API_TOKEN"
+}
+
+variable "cf_analytics_reads_enabled" {
+  description = "Switch ops/watcher/dashboard OLAP reads from ClickHouse to Cloudflare Workers Analytics Engine."
+  type        = bool
+  default     = false
+}
+
+variable "cf_analytics_account_id" {
+  description = "Cloudflare account ID for Workers Analytics Engine SQL API."
+  type        = string
+  default     = ""
 }

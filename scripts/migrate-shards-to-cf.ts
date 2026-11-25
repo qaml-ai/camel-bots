@@ -35,11 +35,10 @@ function parseArgs(argv: string[]): CliOpts {
   return { shards, limit, concurrency, dryRun, excludeHostTables };
 }
 
-function statsMatch(a: WorkerdShardStats, b: WorkerdShardStats): boolean {
+function statsMatch(a: WorkerdShardStats, b: WorkerdShardStats, ignoreDeliveries = true): boolean {
   if (a.schemaSha256 !== b.schemaSha256) return false;
-  if (a.totalRows !== b.totalRows) return false;
-  const aKeys = Object.keys(a.tables).sort();
-  const bKeys = Object.keys(b.tables).sort();
+  const aKeys = Object.keys(a.tables).filter(k => !(ignoreDeliveries && k === "_camel_deliveries")).sort();
+  const bKeys = Object.keys(b.tables).filter(k => !(ignoreDeliveries && k === "_camel_deliveries")).sort();
   if (aKeys.length !== bKeys.length) return false;
   for (let i = 0; i < aKeys.length; i++) {
     const k = aKeys[i]!;
@@ -48,6 +47,31 @@ function statsMatch(a: WorkerdShardStats, b: WorkerdShardStats): boolean {
     if (a.tables[k]!.sha256 !== b.tables[k]!.sha256) return false;
   }
   return true;
+}
+
+const DELIVERIES_KEEP_MS = 24 * 3600_000;
+
+function filterChunksForMigration(
+  chunks: import("../src/runtime/workerd-exec.ts").WorkerdExportChunk[],
+  minDeliveryAtMs: number,
+): import("../src/runtime/workerd-exec.ts").WorkerdExportChunk[] {
+  const out: import("../src/runtime/workerd-exec.ts").WorkerdExportChunk[] = [];
+  for (const chunk of chunks) {
+    if (chunk.table !== "_camel_deliveries") {
+      out.push(chunk);
+      continue;
+    }
+    const atIdx = chunk.columns.indexOf("at");
+    if (atIdx < 0) continue;
+    const recent = chunk.rows.filter(row => {
+      const val = Number(row[atIdx]);
+      return Number.isFinite(val) && val >= minDeliveryAtMs;
+    });
+    if (recent.length > 0) {
+      out.push({ ...chunk, rows: recent });
+    }
+  }
+  return out;
 }
 
 async function migrateOneShard(
@@ -75,7 +99,9 @@ async function migrateOneShard(
   let cursor: import("../src/runtime/workerd-exec.ts").WorkerdExportCursor | null | undefined = null;
   let schema: WorkerdShardSchema | undefined;
   let pages = 0;
+  let importedRows = 0;
   let finalSrcStats: WorkerdShardStats | undefined;
+  const minDeliveryAtMs = Date.now() - DELIVERIES_KEEP_MS;
 
   while (true) {
     const page = await src.shardExport(shardId, {
@@ -93,10 +119,12 @@ async function migrateOneShard(
         schema: { tables: schema.tables },
       });
     }
-    if (page.chunks.length > 0) {
+    const filteredChunks = filterChunksForMigration(page.chunks, minDeliveryAtMs);
+    if (filteredChunks.length > 0) {
+      for (const c of filteredChunks) importedRows += c.rows.length;
       await dst.shardImport(shardId, {
         mode: "append",
-        chunks: page.chunks,
+        chunks: filteredChunks,
       });
     }
     pages++;
@@ -120,7 +148,7 @@ async function migrateOneShard(
   });
 
   const dstStats = finalized.stats;
-  if (finalSrcStats && dstStats && !statsMatch(finalSrcStats, dstStats)) {
+  if (finalSrcStats && dstStats && !statsMatch(finalSrcStats, dstStats, true)) {
     throw new Error(
       `SHA-256 checksum mismatch after migrating ${shardId}: src=${finalSrcStats.totalRows} rows (${finalSrcStats.schemaSha256.slice(0, 12)}), dst=${dstStats.totalRows} rows (${dstStats.schemaSha256.slice(0, 12)})`,
     );
@@ -128,7 +156,7 @@ async function migrateOneShard(
 
   return {
     status: "migrated",
-    rows: finalSrcStats?.totalRows ?? srcStats.totalRows,
+    rows: importedRows,
     pages,
     ms: Math.round(performance.now() - t0),
   };
