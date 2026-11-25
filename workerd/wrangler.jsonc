@@ -12,5 +12,17 @@
       "tag": "v1",
       "new_sqlite_classes": ["BotShardDO"]
     }
-  ]
+  ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "BOT_EVENTS_AE",
+      "dataset": "camel_bots_events"
+    }
+  ],
+  "vars": {
+    "WORKERD_DIRECT_WRITES": "1",
+    "WORKERD_DAILY_MAX_ROWS_WRITTEN": "50000",
+    "WORKERD_DAILY_MAX_ROWS_READ": "25000000",
+    "WORKERD_EVENT_MAX_ROWS_READ": "500000"
+  }
 }

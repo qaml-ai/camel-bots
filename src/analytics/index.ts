@@ -33,6 +33,34 @@ export {
   type VoiceTurnRowInput,
 } from "./sink.ts";
 export {
+  CfAnalyticsClient,
+  CfAnalyticsError,
+  assertCfDatasetName,
+  cfAnalyticsConfigFromEnv,
+  cfAnalyticsReadsEnabledFromEnv,
+  cfSqlDateTime,
+  cfSqlInList,
+  cfSqlString,
+  type CfAnalyticsConfig,
+} from "./cf-ae.ts";
+export {
+  readCfBotFailures,
+  readCfBotUsage24h,
+  readCfBotsFailingWide,
+  readCfDailyEventStats,
+  readCfDigestEventCounts24h,
+  readCfErrorHandlers,
+  readCfEventDays,
+  readCfEventHours,
+  readCfEventKindDays,
+  readCfEventKindHours,
+  readCfMissingPermissions,
+  readCfOtherChannelActivity,
+  readCfRolling7d,
+  readCfSilentBotCandidates,
+  readCfWallCpuEvents,
+} from "./cf-ae-reads.ts";
+export {
   CLICKHOUSE_ERROR_KIND_EXPR,
   getClickHouseClient,
   getClickHouseContext,
@@ -56,6 +84,7 @@ export {
   readClickHouseWallCpuEvents,
   registerClickHouseReader,
   withClickHouseFallback,
+  type AnalyticsReadClient,
   type ClickHouseBotFailureRow,
   type ClickHouseBotFailingWideRow,
   type ClickHouseBotRolling7d,

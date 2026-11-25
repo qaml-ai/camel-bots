@@ -1,4 +1,5 @@
 import { formatClickHouseTimestamp, type ClickHouseClient } from "./clickhouse.ts";
+import type { CfAnalyticsClient } from "./cf-ae.ts";
 
 export type AnalyticsTable = "bot_events" | "ops_events" | "bot_logs" | "voice_turns";
 
@@ -52,7 +53,9 @@ export interface VoiceTurnRowInput {
 }
 
 export interface AnalyticsSinkOptions {
-  client: ClickHouseClient;
+  client?: ClickHouseClient;
+  /** Optional Cloudflare Workers Analytics Engine client (dual-write with ClickHouse or standalone). */
+  cfClient?: CfAnalyticsClient;
   /** Flush interval in milliseconds (default: 1000). */
   flushIntervalMs?: number;
   /** Flush a table immediately when its buffer reaches this many rows (default: 500). */
@@ -159,7 +162,8 @@ export function serializeVoiceTurn(row: VoiceTurnRowInput): Record<string, unkno
  * - Clean `drain()` flushes pending batches on node shutdown with a bounded timeout.
  */
 export class AnalyticsSink {
-  private readonly client: ClickHouseClient;
+  private readonly client: ClickHouseClient | undefined;
+  private readonly cfClient: CfAnalyticsClient | undefined;
   private readonly flushIntervalMs: number;
   private readonly batchSize: number;
   private readonly maxQueuePerTable: number;
@@ -171,6 +175,10 @@ export class AnalyticsSink {
     bot_logs: [],
     voice_turns: [],
   };
+  private readonly cfQueue: BotEventRowInput[] = [];
+  private cfInflight: Promise<void> | null = null;
+  private cfLastDropLogAt = 0;
+  private cfPendingDropLogCount = 0;
   private readonly inflight: Record<AnalyticsTable, Promise<void> | null> = {
     bot_events: null,
     ops_events: null,
@@ -198,6 +206,7 @@ export class AnalyticsSink {
 
   constructor(options: AnalyticsSinkOptions) {
     this.client = options.client;
+    this.cfClient = options.cfClient;
     this.flushIntervalMs = Math.max(10, options.flushIntervalMs ?? 1_000);
     this.batchSize = Math.max(1, options.batchSize ?? 500);
     this.maxQueuePerTable = Math.max(1, options.maxQueuePerTable ?? 20_000);
@@ -223,7 +232,7 @@ export class AnalyticsSink {
   }
 
   enqueue(table: AnalyticsTable, row: Record<string, unknown>): void {
-    if (this.closed) return;
+    if (this.closed || !this.client) return;
     try {
       const queue = this.queues[table];
       if (queue.length >= this.maxQueuePerTable) {
@@ -258,15 +267,52 @@ export class AnalyticsSink {
     }
   }
 
-  recordBotEvent(row: BotEventRowInput): void {
+  private enqueueCfBotEvent(row: BotEventRowInput): void {
+    if (this.closed || !this.cfClient?.canWrite) return;
     try {
-      this.enqueue("bot_events", serializeBotEvent(row));
+      if (this.cfQueue.length >= this.maxQueuePerTable) {
+        const overflow = this.cfQueue.length - this.maxQueuePerTable + 1;
+        this.cfQueue.splice(0, overflow);
+        this.cfPendingDropLogCount += overflow;
+        const now = Date.now();
+        if (now - this.cfLastDropLogAt >= 10_000) {
+          const dropped = this.cfPendingDropLogCount;
+          this.cfPendingDropLogCount = 0;
+          this.cfLastDropLogAt = now;
+          this.logger.error(JSON.stringify({
+            type: "cf_analytics_queue_dropped",
+            dropped,
+            maxQueuePerTable: this.maxQueuePerTable,
+          }));
+        }
+      }
+      this.cfQueue.push(row);
+      if (!this.client) this.enqueuedCount++;
+      if (this.cfQueue.length >= Math.min(this.batchSize, 200)) {
+        void this.flushCf();
+      }
     } catch (error) {
       this.logger.error(JSON.stringify({
-        type: "clickhouse_enqueue_failed",
-        table: "bot_events",
+        type: "cf_analytics_enqueue_failed",
         error: error instanceof Error ? error.message : String(error),
       }));
+    }
+  }
+
+  recordBotEvent(row: BotEventRowInput): void {
+    if (this.client) {
+      try {
+        this.enqueue("bot_events", serializeBotEvent(row));
+      } catch (error) {
+        this.logger.error(JSON.stringify({
+          type: "clickhouse_enqueue_failed",
+          table: "bot_events",
+          error: error instanceof Error ? error.message : String(error),
+        }));
+      }
+    }
+    if (this.cfClient?.canWrite) {
+      this.enqueueCfBotEvent(row);
     }
   }
 
@@ -311,14 +357,16 @@ export class AnalyticsSink {
   }
 
   flushTable(table: AnalyticsTable): Promise<void> {
+    if (!this.client) return Promise.resolve();
     if (this.inflight[table]) return this.inflight[table]!;
     if (!this.queues[table].length) return Promise.resolve();
 
+    const chClient = this.client;
     const work = (async () => {
       while (this.queues[table].length > 0) {
         const batch = this.queues[table].splice(0, this.batchSize);
         try {
-          await this.client.insert(table, batch);
+          await chClient.insert(table, batch);
           this.flushedCount += batch.length;
         } catch (error) {
           this.failedCount += batch.length;
@@ -340,8 +388,41 @@ export class AnalyticsSink {
     return work;
   }
 
+  flushCf(): Promise<void> {
+    const cfClient = this.cfClient;
+    if (!cfClient?.canWrite) return Promise.resolve();
+    if (this.cfInflight) return this.cfInflight;
+    if (!this.cfQueue.length) return Promise.resolve();
+
+    const work = (async () => {
+      while (this.cfQueue.length > 0) {
+        const batch = this.cfQueue.splice(0, Math.min(this.batchSize, 200));
+        try {
+          await cfClient.ingestBotEvents(batch);
+          if (!this.client) this.flushedCount += batch.length;
+        } catch (error) {
+          if (!this.client) this.failedCount += batch.length;
+          this.logger.error(JSON.stringify({
+            type: "cf_analytics_flush_failed",
+            rows: batch.length,
+            error: error instanceof Error ? error.message : String(error),
+          }));
+          break;
+        }
+      }
+    })().finally(() => {
+      this.cfInflight = null;
+    });
+
+    this.cfInflight = work;
+    return work;
+  }
+
   async flushAll(): Promise<void> {
-    await Promise.all(TABLES.map(table => this.flushTable(table)));
+    await Promise.all([
+      ...TABLES.map(table => this.flushTable(table)),
+      this.flushCf(),
+    ]);
   }
 
   /** Stop accepting new writes and flush all currently queued rows (bounded by `drainTimeoutMs`, never throws). */
@@ -350,10 +431,16 @@ export class AnalyticsSink {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        Promise.all(TABLES.map(async table => {
-          if (this.inflight[table]) await this.inflight[table];
-          if (this.queues[table].length) await this.flushTable(table);
-        })),
+        Promise.all([
+          ...TABLES.map(async table => {
+            if (this.inflight[table]) await this.inflight[table];
+            if (this.queues[table].length) await this.flushTable(table);
+          }),
+          (async () => {
+            if (this.cfInflight) await this.cfInflight;
+            if (this.cfQueue.length) await this.flushCf();
+          })(),
+        ]),
         new Promise<void>(resolve => {
           timer = setTimeout(resolve, this.drainTimeoutMs);
           timer.unref?.();

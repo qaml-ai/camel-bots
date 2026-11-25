@@ -98,7 +98,7 @@ import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
 import { publicTextPreview } from "./public-text-preview.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
-import { AnalyticsSink, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type ClickHouseConfig } from "../analytics/index.ts";
+import { AnalyticsSink, CfAnalyticsClient, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type CfAnalyticsConfig, type ClickHouseConfig } from "../analytics/index.ts";
 import { opsHandler } from "../ops/api.ts";
 import { Bans } from "./bans.ts";
 import { MigrationRepair } from "./migration-repair.ts";
@@ -377,6 +377,10 @@ export interface NodeConfig {
   clickhouse?: ClickHouseConfig;
   /** Optional Phase 1B flag enabling ClickHouse OLAP read cutover (CLICKHOUSE_READS=true; default false). */
   clickhouseReads?: boolean;
+  /** Optional Cloudflare Workers Analytics Engine config (dual-write with ClickHouse or standalone replacement). */
+  cfAnalytics?: CfAnalyticsConfig;
+  /** Optional flag enabling Cloudflare Workers Analytics Engine OLAP read cutover (CF_ANALYTICS_READS=true). */
+  cfAnalyticsReads?: boolean;
   /** Optional Phase 1B bounded Postgres bot_events retention window in days (PG_BOT_EVENTS_RETENTION_DAYS >= 7; default unset). */
   pgBotEventsRetentionDays?: number;
   /** Optional pre-constructed AnalyticsSink (tests). */
@@ -461,14 +465,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   bootPhase("migrated");
   registerVersionBlobStore(db, config.objects);
   started.push(() => registerVersionBlobStore(db, null));
-  // Optional ClickHouse dual-write sink (no-op when CLICKHOUSE_URL is unset). Schema init runs non-blockingly so a
-  // ClickHouse outage can never delay or fail node startup.
+  // Optional ClickHouse & Cloudflare Workers Analytics Engine dual-write/standalone sink.
   let chClient: ClickHouseClient | undefined;
+  let cfClient: CfAnalyticsClient | undefined;
   let analytics: AnalyticsSink | undefined = config.analytics;
-  const ownsAnalytics = !config.analytics && !!config.clickhouse;
-  if (!analytics && config.clickhouse) {
+  if (config.clickhouse) {
     chClient = new ClickHouseClient(config.clickhouse);
-    analytics = new AnalyticsSink({ client: chClient });
     console.log(JSON.stringify({
       type: "clickhouse_configured",
       url: safeClickHouseUrl(chClient.url),
@@ -480,10 +482,30 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       console.error(JSON.stringify({ type: "clickhouse_schema_init_failed", error: error instanceof Error ? error.message : String(error) }));
     });
   }
-  if (chClient) {
+  if (config.cfAnalytics) {
+    cfClient = new CfAnalyticsClient(config.cfAnalytics);
+    console.log(JSON.stringify({
+      type: "cf_analytics_configured",
+      ingestUrl: cfClient.ingestUrl ?? null,
+      dataset: cfClient.dataset,
+      canWrite: cfClient.canWrite,
+      canRead: cfClient.canRead,
+      readsEnabled: config.cfAnalyticsReads === true,
+    }));
+  }
+  const ownsAnalytics = !config.analytics && Boolean(chClient || cfClient?.canWrite);
+  if (!analytics && (chClient || cfClient?.canWrite)) {
+    analytics = new AnalyticsSink({
+      ...(chClient ? { client: chClient } : {}),
+      ...(cfClient?.canWrite ? { cfClient } : {}),
+    });
+  }
+  if (chClient || cfClient) {
     registerClickHouseReader(db, {
-      client: chClient,
+      ...(chClient ? { client: chClient } : {}),
       readsEnabled: config.clickhouseReads === true,
+      ...(cfClient ? { cfClient } : {}),
+      cfReadsEnabled: config.cfAnalyticsReads === true,
       ...(config.pgBotEventsRetentionDays !== undefined ? { pgBotEventsRetentionDays: config.pgBotEventsRetentionDays } : {}),
     });
     started.push(() => registerClickHouseReader(db, null));

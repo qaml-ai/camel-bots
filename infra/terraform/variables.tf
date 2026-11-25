@@ -193,8 +193,9 @@ variable "app_env" {
     HEAL_MODE          = "on"
     TEMPLATE_STARTS    = "ab"
     REFERRALS          = "on"
-    SMOKE_BOT          = "b38b998981b759286"
-    CREDIT_SKUS        = "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534"
+    SMOKE_BOT               = "b38b998981b759286"
+    CREDIT_SKUS             = "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534"
+    CF_ANALYTICS_INGEST_URL = "https://camel-bots-workerd.miguel-85b.workers.dev/v1/analytics/ingest"
   }
 }
 

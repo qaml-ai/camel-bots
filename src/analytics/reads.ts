@@ -5,7 +5,27 @@ import {
   parseClickHouseTimestamp,
   type ClickHouseClient,
 } from "./clickhouse.ts";
+import { CfAnalyticsClient } from "./cf-ae.ts";
+import {
+  readCfBotFailures,
+  readCfBotUsage24h,
+  readCfBotsFailingWide,
+  readCfDailyEventStats,
+  readCfDigestEventCounts24h,
+  readCfErrorHandlers,
+  readCfEventDays,
+  readCfEventHours,
+  readCfEventKindDays,
+  readCfEventKindHours,
+  readCfMissingPermissions,
+  readCfOtherChannelActivity,
+  readCfRolling7d,
+  readCfSilentBotCandidates,
+  readCfWallCpuEvents,
+} from "./cf-ae-reads.ts";
 import { CLICKHOUSE_USAGE_EXPR } from "./schema.ts";
+
+export type AnalyticsReadClient = ClickHouseClient | CfAnalyticsClient;
 
 /**
  * ClickHouse error-kind grouping expression matching Postgres `ERROR_KIND_SQL` (`src/ops/queries.ts`) 1-for-1:
@@ -26,16 +46,18 @@ export const CLICKHOUSE_ERROR_KIND_EXPR = `substringUTF8(
 )`;
 
 export interface ClickHouseReadContext {
-  client: ClickHouseClient;
+  client?: ClickHouseClient;
   readsEnabled: boolean;
+  cfClient?: CfAnalyticsClient;
+  cfReadsEnabled?: boolean;
   pgBotEventsRetentionDays?: number;
   logger?: { error(line: string): void };
 }
 
-/** Per-database ClickHouse client & Phase 1B read/retention configuration registered by createNode(). */
+/** Per-database analytics client & read/retention configuration registered by createNode(). */
 const readContexts = new WeakMap<object, ClickHouseReadContext>();
 
-/** Register (or clear with null) ClickHouse read/retention configuration for a Postgres Db pool. */
+/** Register (or clear with null) analytics read/retention configuration for a Postgres Db pool. */
 export function registerClickHouseReader(db: Db, context: ClickHouseReadContext | null): void {
   if (context) readContexts.set(db, context);
   else readContexts.delete(db);
@@ -51,15 +73,16 @@ export function getClickHouseClient(db: Db): ClickHouseClient | undefined {
   return readContexts.get(db)?.client;
 }
 
-/** Return true when ClickHouse OLAP reads (`CLICKHOUSE_READS=true`) are enabled on this Db pool. */
+/** Return true when external OLAP reads (Cloudflare WAE or ClickHouse) are enabled on this Db pool. */
 export function isClickHouseReadsEnabled(db: Db): boolean {
   const ctx = readContexts.get(db);
-  return Boolean(ctx?.client && ctx.readsEnabled);
+  return Boolean((ctx?.cfClient?.canRead && ctx.cfReadsEnabled) || (ctx?.client && ctx.readsEnabled));
 }
 
-/** Return the registered ClickHouse client only when OLAP reads are enabled on this Db pool. */
-export function getClickHouseReadClient(db: Db): ClickHouseClient | undefined {
+/** Return the registered analytics read client when OLAP reads are enabled on this Db pool. */
+export function getClickHouseReadClient(db: Db): AnalyticsReadClient | undefined {
   const ctx = readContexts.get(db);
+  if (ctx?.cfClient?.canRead && ctx.cfReadsEnabled) return ctx.cfClient;
   return ctx?.readsEnabled ? ctx.client : undefined;
 }
 
@@ -69,16 +92,39 @@ export function getPgBotEventsRetentionDays(db: Db): number | undefined {
 }
 
 /**
- * Run a ClickHouse OLAP read when `CLICKHOUSE_READS=true`, transparently falling back to Postgres on any
- * ClickHouse error or timeout (logging `{ type: "clickhouse_read_fallback", query, error }`).
+ * Run an OLAP read against Cloudflare Workers Analytics Engine (when `CF_ANALYTICS_READS=true`) or
+ * ClickHouse (when `CLICKHOUSE_READS=true`), transparently falling back on error/timeout.
  */
 export async function withClickHouseFallback<T>(
   db: Db,
   query: string,
-  runClickHouse: (ch: ClickHouseClient) => Promise<T>,
+  runClickHouse: (ch: AnalyticsReadClient) => Promise<T>,
   runPostgres: () => Promise<T>,
 ): Promise<T> {
   const ctx = readContexts.get(db);
+  if (ctx?.cfClient?.canRead && ctx.cfReadsEnabled) {
+    try {
+      return await runClickHouse(ctx.cfClient);
+    } catch (error) {
+      (ctx.logger ?? console).error(JSON.stringify({
+        type: "cf_analytics_read_fallback",
+        query,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+      if (ctx.client && ctx.readsEnabled) {
+        try {
+          return await runClickHouse(ctx.client);
+        } catch (chError) {
+          (ctx.logger ?? console).error(JSON.stringify({
+            type: "clickhouse_read_fallback",
+            query,
+            error: chError instanceof Error ? chError.message : String(chError),
+          }));
+        }
+      }
+      return runPostgres();
+    }
+  }
   if (!ctx?.client || !ctx.readsEnabled) return runPostgres();
   try {
     return await runClickHouse(ctx.client);
@@ -109,10 +155,11 @@ export interface ClickHouseErrorHandlerRow {
  * and enrich bot names via a lightweight Postgres lookup on `discord_bots`.
  */
 export async function readClickHouseErrorHandlers(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   db: Db,
   options: { seconds: number; bots?: string[]; text: (value: unknown, chars: number) => string },
 ): Promise<ClickHouseErrorHandlerRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfErrorHandlers(ch, db, options);
   if (options.bots && options.bots.length === 0) return [];
   const hasBots = Boolean(options.bots && options.bots.length > 0);
   const rows = await ch.query<{
@@ -173,9 +220,10 @@ export interface ClickHouseEventHourRow {
 
 /** Read hourly usage rollups from ClickHouse `ops_event_hours` (SummingMergeTree). */
 export async function readClickHouseEventHours(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { since: Date; until?: Date; bots?: string[] },
 ): Promise<ClickHouseEventHourRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfEventHours(ch, options);
   if (options.bots && options.bots.length === 0) return [];
   const hasBots = Boolean(options.bots && options.bots.length > 0);
   const sinceIso = formatClickHouseTimestamp(options.since).slice(0, 19);
@@ -220,9 +268,10 @@ export interface ClickHouseEventDayRow {
 
 /** Read daily usage rollups from ClickHouse `ops_event_days` (SummingMergeTree). */
 export async function readClickHouseEventDays(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { fromDay: string; toDay?: string; bots?: string[] },
 ): Promise<ClickHouseEventDayRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfEventDays(ch, options);
   if (options.bots && options.bots.length === 0) return [];
   const hasBots = Boolean(options.bots && options.bots.length > 0);
   const rows = await ch.query<{ day_str: string; bot: string; usage: string; n: string | number }>(
@@ -265,9 +314,10 @@ export interface ClickHouseEventKindHourRow {
  * start-cutoff semantics (`Q.eventsHourly(..., "hour", ...)`).
  */
 export async function readClickHouseEventKindHours(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { hours: number; now?: Date },
 ): Promise<ClickHouseEventKindHourRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfEventKindHours(ch, options);
   const now = options.now ?? new Date();
   const since = new Date(now.getTime() - Math.max(1, Math.trunc(options.hours)) * 3600_000);
   const sinceStr = formatClickHouseTimestamp(since);
@@ -324,9 +374,10 @@ export interface ClickHouseEventKindDayRow {
 
 /** Read daily usage-by-kind rollups from ClickHouse `ops_event_kind_days` (SummingMergeTree). */
 export async function readClickHouseEventKindDays(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { days: number; now?: Date },
 ): Promise<ClickHouseEventKindDayRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfEventKindDays(ch, options);
   const now = options.now ?? new Date();
   const daysBack = Math.max(0, Math.trunc(options.days) - 1);
   const fromDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysBack));
@@ -369,9 +420,10 @@ export interface ClickHouseDailyEventStats {
  * no `FINAL` since `uniqExact(user_id)` is invariant to duplicate/unmerged rows) for `Q.daily()`.
  */
 export async function readClickHouseDailyEventStats(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { days: number; memberRetentionDays: number; teamBots: string[]; now?: Date },
 ): Promise<Map<string, ClickHouseDailyEventStats>> {
+  if (ch instanceof CfAnalyticsClient) return readCfDailyEventStats(ch, options);
   const now = options.now ?? new Date();
   const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const daysBack = Math.max(0, Math.trunc(options.days) - 1);
@@ -473,9 +525,10 @@ export interface ClickHouseRolling7dResult {
  * for `Q.dashboardUsers()` and `Q.dashboardBots()`.
  */
 export async function readClickHouseRolling7d(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { now?: Date } = {},
 ): Promise<ClickHouseRolling7dResult> {
+  if (ch instanceof CfAnalyticsClient) return readCfRolling7d(ch, options);
   const now = options.now ?? new Date();
   const since = new Date(now.getTime() - 7 * 86_400_000);
   const sinceStr = formatClickHouseTimestamp(since);
@@ -566,9 +619,10 @@ export interface ClickHouseBotUsage24h {
  * Parity with Postgres `USAGE_SQL`: `n` counts both `'used'` and `'quiet'`.
  */
 export async function readClickHouseBotUsage24h(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { now?: Date } = {},
 ): Promise<Map<string, ClickHouseBotUsage24h>> {
+  if (ch instanceof CfAnalyticsClient) return readCfBotUsage24h(ch, options);
   const now = options.now ?? new Date();
   const since = new Date(now.getTime() - 24 * 3600_000);
   const sinceStr = formatClickHouseTimestamp(since);
@@ -629,10 +683,11 @@ export interface ClickHouseSilentBotCandidate {
  *   2. Narrow 7-day window ONLY for the small candidate list from Step 1, deduplicated via `DISTINCT (bot, id, at)`.
  */
 export async function readClickHouseSilentBotCandidates(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   eligible: ReadonlyArray<{ bot: string; no_msg: boolean }>,
   thresholds: { perDay: number; quietHours: number; activeGapFactor: number },
 ): Promise<ClickHouseSilentBotCandidate[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfSilentBotCandidates(ch, eligible, thresholds);
   if (!eligible.length) return [];
   const withMsg = eligible.filter(e => !e.no_msg).map(e => e.bot);
   const noMsg = eligible.filter(e => e.no_msg).map(e => e.bot);
@@ -763,10 +818,11 @@ export interface ClickHouseChannelActivity {
  * (Phase 2 of `silentBots` in `src/ops/watcher.ts`). No `FINAL` needed because `max(at)` is duplicate-invariant.
  */
 export async function readClickHouseOtherChannelActivity(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   channels: readonly string[],
   minSince: Date,
 ): Promise<ClickHouseChannelActivity[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfOtherChannelActivity(ch, channels, minSince);
   if (!channels.length) return [];
   const rows = await ch.query<{ bot: string; channel_id: string; max_at: string }>(
     `SELECT
@@ -806,9 +862,10 @@ export interface ClickHouseBotFailureRow {
  * without `FINAL` (duplicate-invariant via `uniqExact(id)` / `uniqExactIf` / `argMaxIf` over non-null tuple).
  */
 export async function readClickHouseBotFailures(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { windowMin: number; failures: number; rate: number; now?: Date },
 ): Promise<ClickHouseBotFailureRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfBotFailures(ch, options);
   const windowMin = Math.max(1, Math.trunc(options.windowMin));
   const failures = Math.max(1, Math.trunc(options.failures));
   const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
@@ -868,7 +925,7 @@ export interface ClickHouseBotFailingWideRow {
  *      pruning via primary key `ORDER BY (bot, at, kind, id)` instead of scanning 22h of all bots.
  */
 export async function readClickHouseBotsFailingWide(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: {
     windowMin: number;
     baselineFromMin: number;
@@ -878,6 +935,7 @@ export async function readClickHouseBotsFailingWide(
     now?: Date;
   },
 ): Promise<ClickHouseBotFailingWideRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfBotsFailingWide(ch, options);
   const windowMin = Math.max(1, Math.trunc(options.windowMin));
   const baselineFromMin = Math.max(1, Math.trunc(options.baselineFromMin));
   const baselineToMin = Math.max(0, Math.trunc(options.baselineToMin));
@@ -983,9 +1041,10 @@ export interface ClickHouseMissingPermissionsRow {
  * `missingPermissions(db)` without `FINAL` (duplicate-invariant via `uniqExact(id)` and `groupUniqArrayIf`).
  */
 export async function readClickHouseMissingPermissions(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { windowMin: number; failures: number; now?: Date },
 ): Promise<ClickHouseMissingPermissionsRow[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfMissingPermissions(ch, options);
   const windowMin = Math.max(1, Math.trunc(options.windowMin));
   const failures = Math.max(1, Math.trunc(options.failures));
   const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
@@ -1038,9 +1097,10 @@ export interface ClickHouseDigestEventCounts24h {
  * Parity with Postgres `USAGE_SQL`: `used` counts both `'used'` and `'quiet'`; `events` counts all events.
  */
 export async function readClickHouseDigestEventCounts24h(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { now?: Date } = {},
 ): Promise<ClickHouseDigestEventCounts24h> {
+  if (ch instanceof CfAnalyticsClient) return readCfDigestEventCounts24h(ch, options);
   const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
   const rows = await ch.query<{ usage: string; n: string | number }>(
     `SELECT
@@ -1082,9 +1142,10 @@ export interface ClickHouseWallCpuEvent {
  * without `FINAL` (duplicate-invariant via `GROUP BY bot, reason, id`).
  */
 export async function readClickHouseWallCpuEvents(
-  ch: ClickHouseClient,
+  ch: AnalyticsReadClient,
   options: { windowMin: number; now?: Date },
 ): Promise<ClickHouseWallCpuEvent[]> {
+  if (ch instanceof CfAnalyticsClient) return readCfWallCpuEvents(ch, options);
   const windowMin = Math.max(1, Math.trunc(options.windowMin));
   const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
   const rows = await ch.query<{ bot: string; reason_key: string; event_at: string }>(

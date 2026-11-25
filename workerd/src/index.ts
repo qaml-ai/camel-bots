@@ -189,6 +189,49 @@ async function authorizeRequest(request: Request, env: Env): Promise<Response | 
   return null;
 }
 
+export interface BotEventAnalyticsInput {
+  id?: number | string;
+  bot: string;
+  version?: number | null;
+  kind: string;
+  name?: string | null;
+  guild?: string | null;
+  channel?: string | null;
+  user_id?: string | null;
+  ok: boolean | number;
+  reason?: string | null;
+  wall_ms?: number;
+  cpu_ms?: number | null;
+  error?: string | null;
+  node?: string | null;
+  acted?: boolean | number | null;
+  worked?: boolean | number | null;
+  at?: string | number | null;
+}
+
+/** Exact match for Postgres USAGE_SQL / ClickHouse CLICKHOUSE_USAGE_EXPR. */
+export function classifyBotEventUsage(ev: BotEventAnalyticsInput): string {
+  const ok = ev.ok === true || ev.ok === 1;
+  if (!ok) return "failed";
+  if (ev.kind === "agent" || ev.kind === "tool") return "ai";
+  const acted = ev.acted === null || ev.acted === undefined ? null : ev.acted === true || ev.acted === 1;
+  const worked = ev.worked === null || ev.worked === undefined ? null : ev.worked === true || ev.worked === 1;
+  if (ev.kind === "command" || ev.kind === "interaction" || acted === true) return "used";
+  if (acted === false && worked === true) return "quiet";
+  if (acted === null) return "untracked";
+  return "heard";
+}
+
+/** Exact match for Postgres ERROR_KIND_SQL / ClickHouse CLICKHOUSE_ERROR_KIND_EXPR. */
+export function classifyBotEventErrorKind(error: string | null | undefined): string {
+  if (!error) return "";
+  const firstLine = error.split("\n")[0] ?? "";
+  return firstLine
+    .replace(/[0-9a-fA-F]{8,}/g, "X")
+    .replace(/[0-9]+/g, "N")
+    .slice(0, 100);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -209,6 +252,81 @@ export default {
     if (url.pathname.startsWith("/v1/")) {
       const authError = await authorizeRequest(request, env);
       if (authError) return authError;
+    }
+
+    if (url.pathname === "/v1/info" && request.method === "GET") {
+      return Response.json({
+        ok: true,
+        runtime: "workerd-quickjs",
+        analyticsEngine: Boolean(env.BOT_EVENTS_AE),
+        directWrites: env.WORKERD_DIRECT_WRITES === "1",
+        dailyMaxRowsWritten: Number(env.WORKERD_DAILY_MAX_ROWS_WRITTEN ?? 0) || 0,
+        dailyMaxRowsRead: Number(env.WORKERD_DAILY_MAX_ROWS_READ ?? 0) || 0,
+        eventMaxRowsRead: Number(env.WORKERD_EVENT_MAX_ROWS_READ ?? 0) || 0,
+      });
+    }
+
+    // 0. Workers Analytics Engine batch ingest: POST /v1/analytics/ingest
+    if (url.pathname === "/v1/analytics/ingest" && request.method === "POST") {
+      if (!env.BOT_EVENTS_AE) {
+        return Response.json({ ok: false, error: "BOT_EVENTS_AE binding not configured" }, { status: 503 });
+      }
+      let body: { events?: unknown };
+      try {
+        body = (await request.json()) as { events?: unknown };
+      } catch {
+        return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
+      }
+      if (!Array.isArray(body?.events)) {
+        return Response.json({ ok: false, error: "Expected { events: [...] }" }, { status: 400 });
+      }
+      // Cloudflare WAE enforces max 250 writeDataPoint() calls per Worker invocation.
+      if (body.events.length > 250) {
+        return Response.json({ ok: false, error: "At most 250 events per ingest batch" }, { status: 400 });
+      }
+      let accepted = 0;
+      for (const raw of body.events) {
+        if (!raw || typeof raw !== "object") continue;
+        const ev = raw as BotEventAnalyticsInput;
+        if (typeof ev.bot !== "string" || !ev.bot || typeof ev.kind !== "string") continue;
+        const okNum = ev.ok === true || ev.ok === 1 ? 1 : 0;
+        const actedNum = ev.acted === null || ev.acted === undefined ? -1 : ev.acted ? 1 : 0;
+        const workedNum = ev.worked === null || ev.worked === undefined ? -1 : ev.worked ? 1 : 0;
+        const atMs =
+          typeof ev.at === "number"
+            ? ev.at
+            : typeof ev.at === "string"
+              ? Date.parse(ev.at) || Date.now()
+              : Date.now();
+        env.BOT_EVENTS_AE.writeDataPoint({
+          indexes: [ev.bot.slice(0, 96)],
+          blobs: [
+            ev.bot,                                              // blob1: bot
+            ev.kind,                                             // blob2: kind
+            classifyBotEventUsage(ev),                           // blob3: usage
+            ev.reason ?? "",                                     // blob4: reason
+            ev.user_id ?? "",                                    // blob5: user_id
+            ev.channel ?? "",                                    // blob6: channel
+            ev.guild ?? "",                                      // blob7: guild
+            okNum === 0 ? classifyBotEventErrorKind(ev.error) : "", // blob8: error_kind
+            ev.error ? ev.error.slice(0, 300) : "",              // blob9: error (clipped)
+            ev.node ?? "",                                       // blob10: node
+            ev.name ? ev.name.slice(0, 100) : "",                // blob11: name
+            ev.id !== undefined && ev.id !== null ? String(ev.id) : "", // blob12: event_id
+          ],
+          doubles: [
+            okNum,                                               // double1: ok
+            Number.isFinite(ev.wall_ms) ? Number(ev.wall_ms) : 0, // double2: wall_ms
+            ev.cpu_ms !== null && ev.cpu_ms !== undefined && Number.isFinite(ev.cpu_ms) ? Number(ev.cpu_ms) : -1, // double3: cpu_ms
+            actedNum,                                            // double4: acted
+            workedNum,                                           // double5: worked
+            typeof ev.version === "number" && Number.isFinite(ev.version) ? ev.version : 0, // double6: version
+            atMs,                                                // double7: at_ms
+          ],
+        });
+        accepted++;
+      }
+      return Response.json({ ok: true, accepted });
     }
 
     // 1. WebSocket execution: GET /v1/exec
