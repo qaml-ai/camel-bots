@@ -58,7 +58,7 @@ jobs:
           - { name: e2e, kind: e2e, timeout: 8 }
     env:
       TEST_SHARD: ${{ matrix.shard }}/16
-      TEST_CONCURRENCY: '3'
+      TEST_CONCURRENCY: '2'
       TEST_DATABASE_PER_FILE: 'true'
     steps:
       - uses: actions/checkout@v4
