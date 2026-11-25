@@ -792,11 +792,14 @@ const mainWorker :Workerd.Worker = (
       [
         { sql: "SELECT id, body FROM items ORDER BY id", kind: "query" },
         { sql: "SELECT id FROM _camel_deliveries ORDER BY id", kind: "query" },
+        { sql: "EXPLAIN QUERY PLAN SELECT rowid FROM _camel_deliveries WHERE at < ? LIMIT 5000", params: [0], kind: "query" },
       ],
       true,
     );
     assert.deepEqual(afterSlow.results?.[0]?.rows, [{ id: 1, body: "committed" }, { id: 2, body: "uncommitted-yet" }]);
     assert.deepEqual(afterSlow.results?.[1]?.rows, [{ id: "del-slow-1" }], "atomic delivery recorded and expired pruned");
+    const planText = JSON.stringify(afterSlow.results?.[2]?.rows ?? []);
+    assert.match(planText, /_camel_deliveries_at/, `delivery prune must use _camel_deliveries_at index, got: ${planText}`);
 
     // A handler with zero SQL writes still atomically records its delivery and reports sqlWrote=undefined
     const noopOut = await runEvent({

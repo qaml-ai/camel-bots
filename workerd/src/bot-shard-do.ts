@@ -1101,7 +1101,13 @@ function bindableParams(params: SqlParamValue[]): SqlStorageValue[] {
 const DRY_RUN_SENTINEL = Symbol("NativeSqlDryRunRollback");
 const DELIVERIES_TABLE_SQL =
   "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
-const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
+const DELIVERIES_INDEX_SQL =
+  "create index if not exists _camel_deliveries_at on _camel_deliveries (at)";
+// Event inbox retries expire after 14 minutes and agent turns stop retrying after 24 hours;
+// 7 days keeps 7x safety margin while avoiding 30-day multi-million-row bloat on high-frequency bots.
+const DELIVERIES_KEPT_MS = 7 * 24 * 3600_000;
+const DELIVERIES_PRUNE_SQL =
+  "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 5000)";
 
 interface StagedOp {
   sql: string;
@@ -1462,7 +1468,11 @@ export class NativeSqlSession {
    * Any nested `ctx.sql.transaction()` left open by the handler is rolled back first (matching LocalDatabase).
    * `wrote` is true iff at least one committed handler statement actually wrote rows/schema (`cursor.rowsWritten > 0`).
    */
-  commitEvent(options?: { delivery?: string }): { wrote: boolean; deliveryRecorded: boolean } {
+  commitEvent(options?: {
+    delivery?: string;
+    deliveriesReady?: boolean;
+    onDeliveriesReady?: () => void;
+  }): { wrote: boolean; deliveryRecorded: boolean } {
     if (this.brokenError) {
       const err = this.brokenError;
       this.abortAll();
@@ -1483,6 +1493,7 @@ export class NativeSqlSession {
 
     let wrote = false;
     let deliveryRecorded = false;
+    let initializedDeliveries = false;
     try {
       this.storage.transactionSync(() => {
         if (this.pendingOps.length > 0) {
@@ -1502,11 +1513,20 @@ export class NativeSqlSession {
         }
         if (delivery) {
           const now = Date.now();
-          const cCreate = this.storage.sql.exec(DELIVERIES_TABLE_SQL);
-          try {
-            cCreate.toArray();
-          } finally {
-            this.recordCursor(cCreate, "delivery");
+          if (!options?.deliveriesReady) {
+            const cCreate = this.storage.sql.exec(DELIVERIES_TABLE_SQL);
+            try {
+              cCreate.toArray();
+            } finally {
+              this.recordCursor(cCreate, "delivery");
+            }
+            const cIdx = this.storage.sql.exec(DELIVERIES_INDEX_SQL);
+            try {
+              cIdx.toArray();
+            } finally {
+              this.recordCursor(cIdx, "delivery");
+            }
+            initializedDeliveries = true;
           }
           const cInsert = this.storage.sql.exec(
             "insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing",
@@ -1518,10 +1538,7 @@ export class NativeSqlSession {
           } finally {
             this.recordCursor(cInsert, "delivery");
           }
-          const cDelete = this.storage.sql.exec(
-            "delete from _camel_deliveries where at < ?",
-            now - DELIVERIES_KEPT_MS,
-          );
+          const cDelete = this.storage.sql.exec(DELIVERIES_PRUNE_SQL, now - DELIVERIES_KEPT_MS);
           try {
             cDelete.toArray();
           } finally {
@@ -1530,6 +1547,9 @@ export class NativeSqlSession {
           deliveryRecorded = true;
         }
       });
+      if (initializedDeliveries) {
+        options?.onDeliveriesReady?.();
+      }
     } finally {
       this.pendingOps.length = 0;
       this.savepoints.length = 0;
@@ -1800,6 +1820,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
   // Lightweight in-DO per-shard async turn lock (serializes write events and admin mutations
   // WITHOUT holding workerd's blockConcurrencyWhile input/output gates).
   private turnTail: Promise<void> = Promise.resolve();
+  // Cached per DO lifetime: avoids re-running CREATE TABLE/INDEX IF NOT EXISTS on every delivery commit.
+  private deliveriesReady = false;
 
   private acquireTurn(): Promise<() => void> {
     let release!: () => void;
@@ -1870,7 +1892,17 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
                 sqlSession.abortAll();
               } else {
-                const { wrote, deliveryRecorded } = sqlSession.commitEvent(delivery ? { delivery } : undefined);
+                const { wrote, deliveryRecorded } = sqlSession.commitEvent(
+                  delivery
+                    ? {
+                        delivery,
+                        deliveriesReady: this.deliveriesReady,
+                        onDeliveriesReady: () => {
+                          this.deliveriesReady = true;
+                        },
+                      }
+                    : undefined,
+                );
                 if (wrote) outcome.result.sqlWrote = true;
                 if (deliveryRecorded) outcome.result.deliveryRecorded = true;
               }
@@ -1956,6 +1988,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     if (shardMatch && request.method === "DELETE") {
       const shardId = decodeURIComponent(shardMatch[1]!);
       return await this.withTurn(async () => {
+        this.deliveriesReady = false;
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
         return Response.json({ ok: true, shardId, wiped: true });
@@ -2409,6 +2442,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       return await this.withTurn(() => {
         try {
           if (mode === "reset") {
+            this.deliveriesReady = false;
             const tables = body.schema?.tables;
             if (!Array.isArray(tables)) {
               return Response.json(

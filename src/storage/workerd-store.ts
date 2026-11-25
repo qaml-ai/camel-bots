@@ -61,10 +61,14 @@ export function isPreviewShard(id: string): boolean {
 
 const MAX_TRANSACTIONS = 16;
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
-const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
+const DELIVERIES_INDEX = "create index if not exists _camel_deliveries_at on _camel_deliveries (at)";
+const DELIVERIES_KEPT_MS = 7 * 24 * 3600_000;
+const DELIVERIES_PRUNE = "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 5000)";
 const PAGE_CALLS_TABLE =
   "create table if not exists _camel_page_calls (id text primary key not null, args text not null, state text not null, result text, at integer not null)";
+const PAGE_CALLS_INDEX = "create index if not exists _camel_page_calls_at on _camel_page_calls (at)";
 const PAGE_CALLS_KEPT_MS = 24 * 3600_000;
+const PAGE_CALLS_PRUNE = "delete from _camel_page_calls where rowid in (select rowid from _camel_page_calls where at < ? limit 5000)";
 const OUT_OF_ORDER =
   "ctx.sql: a transaction ended out of order (two ran side by side, or one wasn't awaited), so this event's writes are undone: run transactions one after another, each awaited";
 const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
@@ -308,6 +312,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       if (options.delivery !== undefined) {
         if (!this.hasDeliveriesTable) {
           hostOps.push({ sql: DELIVERIES_TABLE });
+          hostOps.push({ sql: DELIVERIES_INDEX });
         }
         hostOps.push({
           sql: "insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing",
@@ -315,7 +320,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
           kind: "exec",
         });
         hostOps.push({
-          sql: "delete from _camel_deliveries where at < ?",
+          sql: DELIVERIES_PRUNE,
           params: [Date.now() - DELIVERIES_KEPT_MS],
           kind: "exec",
         });
@@ -323,6 +328,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       if (options.page !== undefined) {
         if (!this.hasPageCallsTable) {
           hostOps.push({ sql: PAGE_CALLS_TABLE });
+          hostOps.push({ sql: PAGE_CALLS_INDEX });
         }
         hostOps.push({
           sql: `insert into _camel_page_calls (id, args, state, result, at) values (?, ?, ?, ?, ?)
@@ -331,7 +337,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
           kind: "exec",
         });
         hostOps.push({
-          sql: "delete from _camel_page_calls where at < ?",
+          sql: PAGE_CALLS_PRUNE,
           params: [Date.now() - PAGE_CALLS_KEPT_MS],
           kind: "exec",
         });
