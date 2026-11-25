@@ -49,6 +49,8 @@ locals {
     } : { BOT_JOURNEY_ENABLED = "false" },
     # Postgres through RDS Proxy (rds-proxy.tf): the host the node connects to instead of DATABASE_URL's.
     var.database_use_proxy ? { DATABASE_HOST = aws_db_proxy.main.endpoint } : {},
+    # Stop writing bot_versions inline blobs (script, source_map, pages) to Postgres once all nodes read blob_key from S3.
+    var.bot_versions_s3_only ? { BOT_VERSIONS_S3_ONLY = "true" } : {},
   )
 }
 

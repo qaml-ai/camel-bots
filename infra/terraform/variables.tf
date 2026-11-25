@@ -77,6 +77,12 @@ variable "database_use_proxy" {
   default     = false
 }
 
+variable "bot_versions_s3_only" {
+  description = "When true, new bot_versions rows store script/source_map/pages only in S3 (blob_key) and leave the inline Postgres columns NULL. Enable only after all running tasks understand blob_key."
+  type        = bool
+  default     = false
+}
+
 # --- Snapshots bucket (s3.tf) ---
 
 variable "noncurrent_version_days" {
