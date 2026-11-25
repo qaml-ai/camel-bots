@@ -18,6 +18,7 @@ import { raisedText, safetyLimitsChanged, safetyLimitsFrom } from "../shared/saf
 import { listChanges, type BotChangeRow } from "../api/bot-changes.ts";
 import { DASHBOARDS_ANNOUNCEMENT } from "../shared/announcements.ts";
 import { isSnowflake } from "../discord/api.ts";
+import { getVersionBlobStore, loadVersionBlob } from "../app/version-blobs.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -1497,18 +1498,42 @@ export async function voice(db: Db, seconds: number) {
     from voice_turns where asked_at > now() - make_interval(secs => $1)`, [seconds]);
   // Released versions that listen, and the voice APIs their code and manifest use (realtime voice removed say,
   // converse, voiceReplies, speechEvents and followUpSeconds on 2026-10-19).
-  const { rows: uses } = await db.query(`
+  const { rows: uses } = await db.query<{
+    bot: string;
+    name: string | null;
+    speak: boolean;
+    speech: boolean;
+    blob_key: string | null;
+    script: string | null;
+    removed_keys: string[];
+  }>(`
     select r.bot, d.name, (v.manifest->>'speak') = 'true' as speak, 'speech' = any(coalesce(v.handlers, '{}')) as speech,
-      v.script ~ 'voice\\.say\\(' as say, v.script ~ 'voice\\.converse\\(' as converse, v.script ~ 'voice\\.stop\\(' as stop,
+      v.blob_key, v.script,
       array_remove(array[case when v.manifest ? 'voiceReplies' then 'voiceReplies' end, case when v.manifest ? 'speechEvents' then 'speechEvents' end,
         case when v.manifest ? 'followUpSeconds' then 'followUpSeconds' end], null) as removed_keys
     from bot_releases r join bot_versions v using (bot, version) left join discord_bots d on d.bot = r.bot
     where (v.manifest->>'listen') = 'true' order by r.released_at desc`);
+  const objects = getVersionBlobStore(db);
+  const listening = await Promise.all(uses.map(async row => {
+    const script = row.script != null || row.blob_key
+      ? (await loadVersionBlob(objects, row)).script
+      : "";
+    return {
+      bot: row.bot,
+      name: row.name,
+      speak: row.speak,
+      speech: row.speech,
+      say: /voice\.say\(/.test(script),
+      converse: /voice\.converse\(/.test(script),
+      stop: /voice\.stop\(/.test(script),
+      removedKeys: row.removed_keys,
+    };
+  }));
   const sum = (key: "live" | "calls" | "failed" | "minutes" | "speech_minutes" | "speech_events") => Math.round(rows.reduce((total, row) => total + row[key], 0) * 10) / 10;
   return {
     total: { bots: rows.length, live: sum("live"), calls: sum("calls"), failed: sum("failed"), minutes: sum("minutes"), speech_minutes: sum("speech_minutes"), speech_events: sum("speech_events"), answers: all.answers, latency_p50_ms: ms(all.p50), latency_p95_ms: ms(all.p95) },
     bots: rows,
-    listening: uses.map(row => ({ bot: row.bot as string, name: row.name as string | null, speak: row.speak as boolean, speech: row.speech as boolean, say: row.say as boolean, converse: row.converse as boolean, stop: row.stop as boolean, removedKeys: row.removed_keys as string[] })),
+    listening,
   };
 }
 

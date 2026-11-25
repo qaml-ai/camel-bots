@@ -27,6 +27,7 @@ import { copyPermissions, previewCopySelection, type ServerCopy, type ServerCopi
 import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
+import { deleteBotVersionBlobs, getVersionBlobStore, loadVersionBlob, loadVersionPages } from "../app/version-blobs.ts";
 import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from "../app/bot-secrets.ts";
 import { activityChecklist, appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
@@ -822,7 +823,7 @@ export class Bots {
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
         (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
           and ${LAST_USED_SQL("e")}) as uses_24h,
-        v.manifest as released_manifest, v.pages as released_pages, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
+        v.manifest as released_manifest, v.pages as released_pages, v.blob_key as released_blob_key, (v.script is not null) as released_inline, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
         b.repo_id, v.commit_sha, ${dashboard ? `${SMALL_ACTIVITY_GUILD} as small_guild,` : ""}
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
@@ -851,6 +852,12 @@ export class Bots {
     const { rows: schedulePauses } = await this.deps.db.query(`select p.bot, p.guild, p.name, p.reason, p.failures, p.paused_at
       from bot_schedule_pauses p where p.bot = any($1) and p.resumed_at is null
       ${ownServers ? `and not ${otherServerSql("p.bot", "p.guild")}` : ""} order by p.paused_at, p.name`, [ids]);
+    const blobStore = this.deps.versions?.objects ?? getVersionBlobStore(this.deps.db);
+    await Promise.all(rows.map(async row => {
+      if (row.version !== null && !row.released_inline && row.released_blob_key && (dashboard || (row.app_id && row.released_manifest?.storage !== "server"))) {
+        row.released_pages = await loadVersionPages(blobStore, { blob_key: row.released_blob_key, inline: row.released_inline, pages: row.released_pages });
+      }
+    }));
     const dashboards = new Map<string, { live: PageTree[]; ui?: BotManifest["ui"]; draft: boolean | null; smallGuild: string | null }>();
     if (dashboard) {
       await Promise.all(rows.map(async row => {
@@ -1529,6 +1536,7 @@ export class Bots {
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
+    await deleteBotVersionBlobs(this.deps.versions?.objects ?? getVersionBlobStore(this.deps.db), bot);
   }
 
   /**
@@ -3617,13 +3625,16 @@ export class Bots {
    * how people use it in a call (null: it doesn't listen).
    */
   async nextSteps(bot: string): Promise<{ needsChannel: boolean; voice: VoiceUse | null }> {
-    const { rows: [row] } = await this.deps.db.query<{ manifest: StepsManifest | null; script: string; handlers: string[] | null }>(
-      "select manifest, script, handlers from bot_versions where bot = $1 order by version desc limit 1", [bot]);
+    const { rows: [row] } = await this.deps.db.query<{ manifest: StepsManifest | null; script: string | null; blob_key: string | null; handlers: string[] | null }>(
+      "select manifest, script, blob_key, handlers from bot_versions where bot = $1 order by version desc limit 1", [bot]);
     const profile = await this.deps.admin.directory.bot(bot);
     if (!row || !profile) return { needsChannel: true, voice: null };
+    const script = row.script != null || row.blob_key
+      ? (await loadVersionBlob(this.deps.versions?.objects ?? getVersionBlobStore(this.deps.db), row)).script
+      : "";
     return {
       needsChannel: needsChannel(row.manifest, row.handlers),
-      voice: voiceUse({ name: profile.name, sharedApp: !profile.app }, row.manifest, row.script ?? "", row.handlers),
+      voice: voiceUse({ name: profile.name, sharedApp: !profile.app }, row.manifest, script, row.handlers),
     };
   }
 

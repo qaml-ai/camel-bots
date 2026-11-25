@@ -426,8 +426,10 @@ async function asked<T = any>(env: SetupEnv, person: Person, method: string, pat
 
 /** The released version's pages (bot_versions.pages): what the Activity shows. */
 async function livePages(env: SetupEnv, bot: string): Promise<Array<{ id: string; access?: string; activity?: boolean }>> {
-  const { rows: [row] } = await env.db.query("select v.pages from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1", [bot]);
-  return (row?.pages ?? []) as any[];
+  const { rows: [row] } = await env.db.query("select v.pages, v.blob_key, (v.script is not null) as inline from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1", [bot]);
+  if (!row) return [];
+  const { getVersionBlobStore, loadVersionPages } = await import("../src/app/version-blobs.ts");
+  return ((await loadVersionPages(getVersionBlobStore(env.db), row)) ?? []) as any[];
 }
 
 /** A bot of the person's, saved with `files`, and released when `release` (a live page). On `app` when given. */

@@ -10,6 +10,7 @@ import { managesGuild, type ListedGuild } from "./signup-context.ts";
 import { botAccess } from "./sharing.ts";
 import { recordChange } from "./bot-changes.ts";
 import { hasPageAt, releasedPageAvailability } from "./pages.ts";
+import { getVersionBlobStore, loadVersionPages } from "../app/version-blobs.ts";
 import { strangerOwnerSql } from "../discord/stranger-guilds.ts";
 
 /**
@@ -314,25 +315,27 @@ export class GuildAccess {
     const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
     const visible = managing ? installed : owned;
     if (!managing && !visible.length) throw new ApiError(403, "not_a_manager", "You can't open this in that server.");
-    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null; ui: import("../shared/bot-ui.ts").BotUi | null; stranger: boolean; per_server: boolean; collaborator: boolean }>(`
-      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages, v.manifest->'ui' as ui,
+    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null; blob_key: string | null; inline: boolean; ui: import("../shared/bot-ui.ts").BotUi | null; stranger: boolean; per_server: boolean; collaborator: boolean }>(`
+      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages, v.blob_key, (v.script is not null) as inline, v.manifest->'ui' as ui,
         ${strangerSql("o.bot", "$2")}, coalesce(v.manifest->>'storage' = 'server', false) as per_server,
         exists(select 1 from bot_collaborators c where c.bot = o.bot and c.person = $3) as collaborator
       from app_bots o join discord_bots d on d.bot = o.bot
       left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
       where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot), guild, session.user.id]);
+    const objects = getVersionBlobStore(this.db);
     return {
       guild: { id: guild, name: installed[0]?.guildName ?? managing?.name ?? guild },
-      bots: rows.map(row => {
+      bots: await Promise.all(rows.map(async row => {
         const owner = owned.some(entry => entry.bot === row.bot);
         // Closed (a stranger's server, one database): only the generated Settings page, which needs server fields.
         const closed = !owner && !row.collaborator && !others.has(row.bot) && row.stranger && !row.per_server;
+        const pages = !closed && !others.get(row.bot) ? await loadVersionPages(objects, row) : row.pages;
         return {
           id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
           rights: owner ? "owner" as const : "manager" as const,
-          hasPage: closed ? hasServerFields(row.config) : !others.get(row.bot) && hasPageAt(row.pages, row.ui, row.config, owner ? "owner" : "guildAdmin"),
+          hasPage: closed ? hasServerFields(row.config) : !others.get(row.bot) && hasPageAt(pages, row.ui, row.config, owner ? "owner" : "guildAdmin"),
         };
-      }),
+      })),
     };
   }
 

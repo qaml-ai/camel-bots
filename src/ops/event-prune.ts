@@ -9,7 +9,7 @@ import {
 
 export const MIN_PG_BOT_EVENTS_RETENTION_DAYS = 7;
 export const DEFAULT_PRUNE_BATCH_SIZE = 5_000;
-export const DEFAULT_PRUNE_MAX_ROWS_PER_TICK = 20_000;
+export const DEFAULT_PRUNE_MAX_ROWS_PER_TICK = 50_000;
 export const DEFAULT_CLICKHOUSE_MAX_LAG_MINUTES = 10;
 
 export interface PrunePgBotEventsOptions {
@@ -19,7 +19,7 @@ export interface PrunePgBotEventsOptions {
   clickhouse?: ClickHouseClient;
   /** Maximum rows deleted per `DELETE` statement (capped at 5,000; default 5,000). */
   batchSize?: number;
-  /** Maximum total rows deleted in one watcher tick (default 20,000). */
+  /** Maximum total rows deleted in one watcher tick (default 50,000). */
   maxRowsPerTick?: number;
   /** Maximum acceptable ClickHouse ingestion lag in minutes (default 10). */
   maxLagMinutes?: number;
@@ -57,7 +57,7 @@ export interface PrunePgBotEventsResult {
  * 2. ClickHouse MUST be configured (`CLICKHOUSE_URL` / `options.clickhouse`), reachable (`ch.ping()`), non-empty,
  *    fresh (`max(at) >= now - maxLagMinutes`), and already holding historical rows older than the cutoff so we
  *    never prune Postgres if ClickHouse is down, un-backfilled, or fell behind.
- * 3. Deletes in small `ctid`-bounded batches (<= 5,000 rows/query, <= 20,000 rows/5-minute watcher tick) for zero
+ * 3. Deletes in small `ctid`-bounded batches (<= 5,000 rows/query, <= 50,000 rows/5-minute watcher tick) for zero
  *    long locks and zero RDS IOPS spikes.
  */
 export async function prunePgBotEvents(

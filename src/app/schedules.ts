@@ -394,8 +394,16 @@ export class Schedules {
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
   async nextDueMs(): Promise<number | null> {
-    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules s where not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null)");
-    return rows[0].ms;
+    const { rows } = await this.db.query<{ ms: number }>(`
+      select greatest(0, extract(epoch from s.next_at - now()) * 1000)::float8 as ms
+      from bot_schedules s
+      where not exists (
+        select 1 from bot_schedule_pauses p
+        where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null
+      )
+      order by s.next_at asc
+      limit 1`);
+    return rows[0]?.ms ?? null;
   }
 }
 

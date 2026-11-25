@@ -71,6 +71,7 @@ import { createVoiceV2, voiceV2Rpc } from "./voice-v2/index.ts";
 import { PresenceReader } from "./presence.ts";
 import { registerGateway } from "./gateway-nodes.ts";
 import { Versions } from "./versions.ts";
+import { registerVersionBlobStore } from "./version-blobs.ts";
 import { Webhooks, WEBHOOK_LIMITS } from "./webhooks.ts";
 import { TemplateStarts, type TemplateStartsMode } from "../api/template-starts.ts";
 import { GuildAccess } from "../api/guild-access.ts";
@@ -458,6 +459,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const db = typeof config.database === "string" ? createPool(config.database) : config.database;
   const migrated = await migrate(db);
   bootPhase("migrated");
+  registerVersionBlobStore(db, config.objects);
+  started.push(() => registerVersionBlobStore(db, null));
   // Optional ClickHouse dual-write sink (no-op when CLICKHOUSE_URL is unset). Schema init runs non-blockingly so a
   // ClickHouse outage can never delay or fail node startup.
   let chClient: ClickHouseClient | undefined;
@@ -615,7 +618,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const personas = directory instanceof PgBotDirectory && config.apps && config.web
     ? new Personas({ db, rest, applicationId: config.discord.applicationId, vault: config.apps.vault, publicUrl: config.web.publicUrl, threads })
     : undefined;
-  const versions = new Versions(db);
+  const versions = new Versions(db, { objects: config.objects, s3Only: process.env.BOT_VERSIONS_S3_ONLY === "true" });
   const schedules = new Schedules(db);
   const publicUrl = config.web?.publicUrl ?? PRODUCTION_URL;
   const webhooks = new Webhooks(db, publicUrl);
@@ -1138,7 +1141,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       const healCamelRun = new CamelRun(camelRunConfig);
       const workers = builder.workers;
       healer = new Healer({
-        db, mode: config.heal.mode, team, node: config.node, pool, ai,
+        db, objects: config.objects, mode: config.heal.mode, team, node: config.node, pool, ai,
         builder: new BuilderHealer(db, builder, builderCamelRun, config.node),
         sources: (bot, version) => drafts.version(bot, version),
         scratch: (bot, attempt, files, version) => drafts.scratch(bot, attempt, files, version !== undefined ? { version } : undefined),
@@ -1571,7 +1574,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Never on publish: a model call must not slow or fail one. Its own lease, so it never holds up the watcher's rounds.
   // The bots' model too (BOT_MODEL): the profiler uses it when it is GPT-6 Luna (src/ops/profiler.ts `wantedModels`).
   const profiler = config.profiler
-    ? new BotProfiler({ db, ownership, ...camelRunConfig, ...(config.camelRun.botModel ? { botModel: config.camelRun.botModel } : {}), ...config.profiler })
+    ? new BotProfiler({ db, ownership, objects: config.objects, ...camelRunConfig, ...(config.camelRun.botModel ? { botModel: config.camelRun.botModel } : {}), ...config.profiler })
     : undefined;
   profiler?.start();
   // The category graph of what people ask for: its own lease, and its own month's cap.
@@ -1767,6 +1770,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await dms.settled();
       await testServers.settled();
       await opsEvent(db, "drain", null, { ms: Date.now() - started }, config.node);
+      registerVersionBlobStore(db, null);
       registerClickHouseReader(db, null);
       if (analytics) {
         registerOpsAnalyticsSink(db, null);
@@ -1776,6 +1780,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       if (ownsPool) await db.end();
     },
     async crash() {
+      registerVersionBlobStore(db, null);
       registerClickHouseReader(db, null);
       if (analytics) {
         registerOpsAnalyticsSink(db, null);
