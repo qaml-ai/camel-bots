@@ -35,6 +35,18 @@ const CALL_TIMEOUT = 15_000;
 const EMPTY_CALL_MS = 60_000;
 type VoiceTurn = { id: string; speechEndAt: number; askedAt: number; firstAudioAt: number; ms: number };
 
+/**
+ * Resolve the terminal voice-session end reason without letting a generic `"error"` (such as the WebRTC
+ * `oai-events` channel closing ~100ms before camelRun's `budget`/`max_duration` webhook arrives) clobber
+ * a concrete non-error terminal reason (`budget`, `max_duration`, `requested`, `idle`, `empty`, `kicked`).
+ */
+export function resolveVoiceEndReason(localReason: string, remoteReason?: string | null): string {
+  const remote = typeof remoteReason === "string" && remoteReason.trim() ? remoteReason.trim() : undefined;
+  if (remote && remote !== "error") return remote;
+  if (localReason !== "error") return localReason;
+  return remote ?? localReason;
+}
+
 /** The one line a call leaves behind for the canary: ids and numbers only, camelRun's money figures passed through. */
 export function callEndedLine(call: Pick<Call, "session" | "bot" | "guild" | "options">, provider: "openai" | "elevenlabs", data: Record<string, any>, firstAudioMs: number[]) {
   const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -117,7 +129,7 @@ class CallWorker {
 type Held = {
   call: Call; link: Link; worker: CallWorker; ready: ReturnType<typeof deferred<void>>;
   credentials: Partial<VoiceCredentials>; people: string; guildState: Promise<void>; updates: Promise<void>;
-  sent: boolean; active: boolean; endedReason?: string; transcripts: Promise<void>; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string; recordingNoticeAt?: number;
+  sent: boolean; active: boolean; endedReason?: string; remoteReason?: string; transcripts: Promise<void>; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string; recordingNoticeAt?: number;
   firstAudioMs: number[]; emptyTimer?: ReturnType<typeof setTimeout>;
 };
 type State = { guild_id?: string; channel_id?: string | null; user_id?: string; session_id?: string; member?: RawMember & { user?: RawUser } };
@@ -514,9 +526,10 @@ export class VoiceService {
     const [endedCall, closed] = await Promise.allSettled([endCall, closeWorker]);
     if (endedCall.status === "rejected") throw endedCall.reason;
     held.endedSession = submitted;
-    const settledReason = submitted && endedCall.value && typeof endedCall.value === "object" && endedCall.value.reason
+    const endCallReason = submitted && endedCall.value && typeof endedCall.value === "object" && endedCall.value.reason
       ? String(endedCall.value.reason)
-      : reason;
+      : undefined;
+    const settledReason = resolveVoiceEndReason(resolveVoiceEndReason(reason, endCallReason), held.remoteReason);
     if (submitted && endedCall.value && typeof endedCall.value === "object") {
       const info = endedCall.value;
       const costUsd = typeof info.costUsd === "number" && Number.isFinite(info.costUsd) ? info.costUsd : 0;
@@ -625,7 +638,10 @@ export class VoiceService {
         `insert into voice_sessions_ended (session, bot, guild, reason, started_at, ended_at, utterances, speech_seconds, cost_usd)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9::numeric)
          on conflict (session) do update set
-           reason = excluded.reason,
+           reason = case
+             when voice_sessions_ended.reason <> 'error' and excluded.reason = 'error' then voice_sessions_ended.reason
+             else excluded.reason
+           end,
            started_at = coalesce(voice_sessions_ended.started_at, excluded.started_at),
            ended_at = greatest(voice_sessions_ended.ended_at, excluded.ended_at),
            utterances = greatest(voice_sessions_ended.utterances, excluded.utterances),
@@ -686,9 +702,9 @@ export class VoiceService {
       body: JSON.stringify(request, (_key, value) => value instanceof Uint8Array ? { voiceBytes: Buffer.from(value).toString("base64") } : value?.type === "Buffer" && Array.isArray(value.data) ? { voiceBytes: Buffer.from(value.data).toString("base64") } : value),
       signal: AbortSignal.timeout(30_000),
     });
-    const result = await response.json() as { result: T; error?: string };
+    const result = await response.json().catch(() => ({})) as { result?: T; error?: string };
     if (!response.ok) throw new HostError(result.error ?? `Voice node answered ${response.status}`);
-    return result.result;
+    return result.result as T;
   }
 
   async handle(request: Rpc) {
@@ -700,6 +716,9 @@ export class VoiceService {
       throw new HostError("The node is no longer holding this voice call");
     }
     if (request.command.op === "leave") {
+      if (request.command.ended && request.command.reason && request.command.reason !== "error") {
+        held.remoteReason = request.command.reason;
+      }
       if (request.command.reason === "max_duration" && typeof held.call.options.voice === "object" && held.call.options.voice.provider === "elevenlabs") {
         return this.maxDuration(held, request.command.ended);
       }

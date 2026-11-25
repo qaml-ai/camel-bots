@@ -110,7 +110,8 @@ test("Q.errors() reads handler aggregates from ClickHouse, enriches bot names fr
       res.end("simulated clickhouse 500");
       return;
     }
-    if (req.body.includes("FROM bot_events FINAL") && req.body.includes("argMax(error, id)")) {
+    assert.ok(!req.body.includes("FINAL"), `Q.errors() ClickHouse query must not use FINAL: ${req.body}`);
+    if (req.body.includes("FROM bot_events") && req.body.includes("uniqExact(id)") && req.body.includes("argMax(error, id)")) {
       res.writeHead(200, { "content-type": "application/x-ndjson" });
       res.end(`${JSON.stringify({
         bot: "b_err_1",
@@ -188,6 +189,7 @@ test("ClickHouse rollup readers query all 4 SummingMergeTree tables and rollUpEv
       return;
     }
     const sql = req.body;
+    assert.ok(!sql.includes("FINAL"), `ClickHouse rollup/daily query must not use FINAL: ${sql}`);
     if (sql.includes("FROM ops_event_hours")) {
       seenTables.add("ops_event_hours");
       res.writeHead(200, { "content-type": "application/x-ndjson" });
@@ -669,11 +671,86 @@ test("Live ClickHouse 24.8 SQL verification & PG parity (errors, rollups, daily,
     assert.equal(b.last_event, ref.last_event, `${b.id}.last_event`);
   }
 
-  // 2. Verify duplicate rows on silent bot are cleanly deduplicated by Step 2 DISTINCT (bot, id, at) without FINAL!
+  // 2. Verify duplicate rows across ALL non-FINAL queries (silentBots, partial-hour kind-hours & rolling7d, daily people_reached, errors).
   const silentRow = chRows.find(r => r.bot === "b_live_silent")!;
   await ch.insert("bot_events", [silentRow]);
   const chSilentWithDup = await silentBots(db);
   assert.deepEqual(chSilentWithDup, pgSilent, "silentBots() parity with duplicate bot_events row");
+
+  // Duplicate a `used` row with user_id -> people_reached (daily & rolling 7d) must stay exact without FINAL.
+  const usedUserRow = chRows.find(r => r.bot === "b_live_1" && r.user_id === "u_end_1")!;
+  await ch.insert("bot_events", [usedUserRow]);
+  const chDailyWithDup = await Q.daily(db, ["u_live_team"], 7);
+  for (let i = 0; i < chDailyWithDup.length; i++) {
+    assert.equal(chDailyWithDup[i]!.people_reached, pgDaily[i]!.people_reached, `daily[${i}].people_reached with duplicate`);
+  }
+  const chDashBotsWithDup = await Q.dashboardBots(db, ["u_live_team"]);
+  for (const b of chDashBotsWithDup) {
+    const ref = pgDashBots.find(r => r.id === b.id)!;
+    assert.equal(b.people_reached_7d, ref.people_reached_7d, `${b.id}.people_reached_7d with duplicate`);
+    assert.equal(b.people_reached_others_7d, ref.people_reached_others_7d, `${b.id}.people_reached_others_7d with duplicate`);
+    assert.equal(b.last_event, ref.last_event, `${b.id}.last_event with duplicate`);
+  }
+
+  // Partial-hour deduplication: insert a row inside the first partial hour of a 1-hour window (readClickHouseEventKindHours)
+  // AND inside the first partial hour of a 7-day rolling window (readClickHouseRolling7d), duplicate both in bot_events,
+  // and verify uniqExact(id) produces exact deduplicated counts (1, not 2) with zero FINAL!
+  const partialHourNow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours(), 30, 0));
+  const partialKindAt = new Date(partialHourNow.getTime() - 45 * 60_000); // inside [since, startOfHour(since)+1h) for hours=1
+  const partial7dAt = new Date(partialHourNow.getTime() - 7 * 86_400_000 + 10 * 60_000); // inside [now-7d, startOfHour(now-7d)+1h)
+  const partialKindRow = serializeBotEvent({
+    id: 9_900_001,
+    bot: "b_partial_dup",
+    version: 1,
+    kind: "command",
+    name: null,
+    guild: null,
+    channel: null,
+    user_id: "u_partial_1",
+    user_name: null,
+    ok: true,
+    reason: null,
+    wall_ms: 5,
+    cpu_ms: null,
+    error: null,
+    node: "n1",
+    acted: true,
+    worked: false,
+    user_chose: null,
+    at: partialKindAt,
+  });
+  const partial7dRow = serializeBotEvent({
+    id: 9_900_002,
+    bot: "b_partial_7d_dup",
+    version: 1,
+    kind: "command",
+    name: null,
+    guild: null,
+    channel: null,
+    user_id: "u_partial_2",
+    user_name: null,
+    ok: true,
+    reason: null,
+    wall_ms: 5,
+    cpu_ms: null,
+    error: null,
+    node: "n1",
+    acted: true,
+    worked: false,
+    user_chose: null,
+    at: partial7dAt,
+  });
+  await ch.insert("bot_events", [partialKindRow, partialKindRow, partial7dRow, partial7dRow]);
+  const kindPartial = await readClickHouseEventKindHours(ch, { hours: 1, now: partialHourNow });
+  const dupKindEntry = kindPartial.find(r => r.bot === "b_partial_dup");
+  assert.ok(dupKindEntry, "expected partial-hour entry for b_partial_dup");
+  assert.equal(dupKindEntry!.n, 1, "partial-hour uniqExact(id) must deduplicate duplicate bot_events rows");
+
+  const { readClickHouseRolling7d } = await import("../src/analytics/index.ts");
+  const rollingPartial = await readClickHouseRolling7d(ch, { now: partialHourNow });
+  assert.equal(rollingPartial.counts.get("b_partial_7d_dup")?.events, 1, "rolling7d partial-hour uniqExact(id) must deduplicate duplicate bot_events rows");
+  assert.deepEqual([...(rollingPartial.peopleByBot.get("b_partial_7d_dup") ?? [])], ["u_partial_2"]);
+  assert.deepEqual(liveFallbackLogs, [], "still zero ClickHouse fallbacks");
 
   // 3. Verify all 4 rollup table direct readers succeed against real ClickHouse 24.8.
   const hoursDirect = await readClickHouseEventHours(ch, { since: new Date(now.getTime() - 24 * 3600_000) });

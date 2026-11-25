@@ -910,7 +910,14 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (!sameSecret(request.headers.get(INTERNAL_SECRET_HEADER), config.internalSecret)) return new Response("forbidden", { status: 403 });
     const body = await request.json() as any;
     if (path === "/internal/presence") return json(await presenceReader.handle(body));
-    if (path === "/internal/voice-v2") return v2 ? json({ result: await v2.handle(voiceV2Rpc(body)) }) : new Response("not found", { status: 404 });
+    if (path === "/internal/voice-v2") {
+      if (!v2) return new Response("not found", { status: 404 });
+      try { return json({ result: await v2.handle(voiceV2Rpc(body)) }); }
+      catch (error) {
+        if (error instanceof HostError) return json({ error: error.message }, 409);
+        throw error;
+      }
+    }
     if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });
     // Local administration until the builder exists (scripts/release.ts).
     if (path === "/internal/bind") {

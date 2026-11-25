@@ -104,7 +104,8 @@ export interface ClickHouseErrorHandlerRow {
 }
 
 /**
- * Read handler error aggregates from ClickHouse `bot_events FINAL` (replacing the heaviest scan in `Q.errors()`)
+ * Read handler error aggregates from ClickHouse `bot_events` (replacing the heaviest scan in `Q.errors()`)
+ * without `FINAL` (exact deduplication via `uniqExact(id)`, `max(at)`, `argMax(error, id)`),
  * and enrich bot names via a lightweight Postgres lookup on `discord_bots`.
  */
 export async function readClickHouseErrorHandlers(
@@ -128,10 +129,10 @@ export async function readClickHouseErrorHandlers(
        kind,
        ifNull(reason, 'error') AS reason_key,
        ${CLICKHOUSE_ERROR_KIND_EXPR} AS error_kind,
-       toUInt64(count()) AS n,
+       toUInt64(uniqExact(id)) AS n,
        max(at) AS last_at,
        argMax(error, id) AS example
-     FROM bot_events FINAL
+     FROM bot_events
      WHERE ok = 0
        AND at > now64(3) - toIntervalSecond({seconds:UInt32})
        ${hasBots ? "AND bot IN {bots:Array(String)}" : ""}
@@ -260,7 +261,8 @@ export interface ClickHouseEventKindHourRow {
 
 /**
  * Read hourly usage-by-kind rollups from ClickHouse `ops_event_kind_hours` (SummingMergeTree) plus the first
- * partial hour from `bot_events FINAL` to preserve exact start-cutoff semantics (`Q.eventsHourly(..., "hour", ...)`).
+ * partial hour from `bot_events` (no `FINAL`; exact deduplication via `uniqExact(id)`) to preserve exact
+ * start-cutoff semantics (`Q.eventsHourly(..., "hour", ...)`).
  */
 export async function readClickHouseEventKindHours(
   ch: ClickHouseClient,
@@ -293,8 +295,8 @@ export async function readClickHouseEventKindHours(
          bot,
          kind,
          ${CLICKHOUSE_USAGE_EXPR} AS usage,
-         toUInt64(count()) AS n
-       FROM bot_events FINAL
+         toUInt64(uniqExact(id)) AS n
+       FROM bot_events
        WHERE at >= toDateTime64({since:String}, 3, 'UTC')
          AND at < toStartOfHour(toDateTime64({since:String}, 3, 'UTC')) + toIntervalHour(1)
        GROUP BY hour, bot, kind, usage
@@ -363,8 +365,8 @@ export interface ClickHouseDailyEventStats {
 }
 
 /**
- * Read daily non-team event aggregates (`ops_event_days`) and exact distinct people reached (`bot_events FINAL`)
- * for `Q.daily()`.
+ * Read daily non-team event aggregates (`ops_event_days`) and exact distinct people reached (`bot_events`,
+ * no `FINAL` since `uniqExact(user_id)` is invariant to duplicate rows) for `Q.daily()`.
  */
 export async function readClickHouseDailyEventStats(
   ch: ClickHouseClient,
@@ -398,7 +400,7 @@ export async function readClickHouseDailyEventStats(
       `SELECT
          toString(toDate(at, 'UTC')) AS day_str,
          uniqExact(user_id) AS people_reached
-       FROM bot_events FINAL
+       FROM bot_events
        WHERE at >= toDateTime64({peopleStart:String}, 3, 'UTC')
          AND at < toDateTime64({tomorrowStart:String}, 3, 'UTC')
          AND isNotNull(user_id)
@@ -469,8 +471,8 @@ export interface ClickHouseRolling7dResult {
 
 /**
  * Read rolling 7-day per-bot usage counts (from `ops_event_days` + `ops_event_hours` + first partial hour of
- * `bot_events FINAL`), distinct people reached (`bot_events FINAL`), and latest event timestamp (`bot_events`)
- * for `Q.dashboardUsers()` and `Q.dashboardBots()`.
+ * `bot_events` deduplicated via `uniqExact(id)`), distinct people reached (`bot_events` with `SELECT DISTINCT`),
+ * and latest event timestamp (`bot_events`) — zero `FINAL` merges — for `Q.dashboardUsers()` and `Q.dashboardBots()`.
  */
 export async function readClickHouseRolling7d(
   ch: ClickHouseClient,
@@ -496,8 +498,8 @@ export async function readClickHouseRolling7d(
            AND hour > toStartOfHour(toDateTime64({since:String}, 3, 'UTC'))
          GROUP BY bot, usage
          UNION ALL
-         SELECT bot, ${CLICKHOUSE_USAGE_EXPR} AS usage, toUInt64(count()) AS n
-         FROM bot_events FINAL
+         SELECT bot, ${CLICKHOUSE_USAGE_EXPR} AS usage, toUInt64(uniqExact(id)) AS n
+         FROM bot_events
          WHERE at > toDateTime64({since:String}, 3, 'UTC')
            AND at < toStartOfHour(toDateTime64({since:String}, 3, 'UTC')) + toIntervalHour(1)
          GROUP BY bot, usage
@@ -507,7 +509,7 @@ export async function readClickHouseRolling7d(
     ),
     ch.query<{ bot: string; uid: string }>(
       `SELECT DISTINCT bot, assumeNotNull(user_id) AS uid
-       FROM bot_events FINAL
+       FROM bot_events
        WHERE at > toDateTime64({since:String}, 3, 'UTC')
          AND isNotNull(user_id)
          AND ${CLICKHOUSE_USAGE_EXPR} = 'used'`,

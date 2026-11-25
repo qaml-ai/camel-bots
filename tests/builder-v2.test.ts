@@ -1312,3 +1312,51 @@ test("Builder state() does not 503 and POST chat self-heals a v2 row whose v2_ag
   const { rows: [repaired] } = await db.query("select runtime, agent, v2_agent from builder_agents where owner = $1", [config.owner]);
   assert.deepEqual(repaired, { runtime: "v2", agent: "legacy-null-v2", v2_agent: healedId });
 });
+
+test("BuilderV2.upload() lazily provisions a workspace repo when GET /agents/:id returns repoId: null", async () => {
+  const seen: string[] = [];
+  let writeRef: string | undefined;
+  let putReturnsRepo = true;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    seen.push(`${method} ${url.pathname}`);
+    if (method === "GET" && url.pathname === `/v2/agents/${config.agentId}`) {
+      return Response.json({ id: config.agentId, repoId: null, branch: "", activeRunId: null, lastRun: null });
+    }
+    if (method === "PUT" && url.pathname === `/v2/agents/${config.agentId}/repo`) {
+      return Response.json(putReturnsRepo ? { repoId: "repo_lazy_1" } : {});
+    }
+    if (method === "POST" && url.pathname === "/v2/repos/repo_lazy_1/write") {
+      writeRef = (JSON.parse(String(init?.body)) as { ref: string }).ref;
+      return Response.json({ commit: "sha_lazy_commit_1" });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  };
+
+  const client = new BuilderV2(config, fakeFetch);
+  const uploaded = await client.upload("uploads/discord", "photo.txt", new TextEncoder().encode("hello"), "text/plain");
+  assert.equal(uploaded.commit, "sha_lazy_commit_1");
+  assert.match(uploaded.path, /^\/workspace\/uploads\/discord\/[a-f0-9]{8}-photo\.txt$/);
+  assert.equal(writeRef, "refs/heads/main");
+  assert.deepEqual(seen, [
+    `GET /v2/agents/${config.agentId}`,
+    `PUT /v2/agents/${config.agentId}/repo`,
+    "POST /v2/repos/repo_lazy_1/write",
+  ]);
+
+  // Second upload reuses the cached repo without re-fetching agent state or re-provisioning.
+  seen.length = 0;
+  const second = await client.upload("uploads/discord", "second.txt", new TextEncoder().encode("world"), "text/plain");
+  assert.equal(second.commit, "sha_lazy_commit_1");
+  assert.deepEqual(seen, ["POST /v2/repos/repo_lazy_1/write"]);
+
+  // If PUT /agents/:id/repo still returns no repoId, throws 503 workspace_missing.
+  putReturnsRepo = false;
+  const broken = new BuilderV2(config, fakeFetch);
+  await assert.rejects(
+    broken.upload("uploads/discord", "fail.txt", new TextEncoder().encode("x"), "text/plain"),
+    (err: unknown) => (err as { status?: number; code?: string }).status === 503
+      && (err as { code?: string }).code === "workspace_missing",
+  );
+});

@@ -320,6 +320,103 @@ describe("WorkerdExec", () => {
     }
   });
 
+  it("retries post-open 1006 close before any guest RPC/output, but NEVER retries after a host tool RPC", async () => {
+    // 1. Abrupt 1006 close before any guest message (e.g. workerd DO reset / WAL capture-lost abort) retries cleanly.
+    let preRpcAttempts = 0;
+    const preRpcMock = await startMockWsServer(ws => {
+      preRpcAttempts++;
+      const attempt = preRpcAttempts;
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          if (attempt === 1) {
+            // Simulate abrupt 1006 drop with zero guest responses/RPCs sent.
+            ws.terminate();
+            return;
+          }
+          ws.send(JSON.stringify({
+            type: "response",
+            id: msg.id,
+            result: { output: ["retried-after-1006"], truncated: false, cpuMs: 2 },
+          }));
+        }
+      });
+    });
+
+    const retryPool = new WorkerdExec({
+      url: preRpcMock.url,
+      max: 1,
+      connectRetryBaseMs: 15,
+      maxAbruptCloseRetries: 2,
+    });
+    try {
+      const res = await executeCode({
+        code: "return 'ok';",
+        bridge: { names: [], call: async () => null },
+        pool: retryPool.scoped({ shard: "bot:wal-reset" }),
+        timeoutMs: 5_000,
+      });
+      assert.equal(preRpcAttempts, 2);
+      assert.deepEqual(res.output, ["retried-after-1006"]);
+      assert.equal(retryPool.running, 0);
+      assert.equal(retryPool.queued, 0);
+    } finally {
+      retryPool.close();
+      await preRpcMock.close();
+    }
+
+    // 2. Abrupt 1006 close AFTER a host tool RPC must NOT retry (prevents duplicate side effects like Discord sends).
+    let postRpcAttempts = 0;
+    let toolCalls = 0;
+    const postRpcMock = await startMockWsServer(ws => {
+      postRpcAttempts++;
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          ws.send(JSON.stringify({
+            type: "request",
+            id: "tool-side-effect",
+            method: "tool",
+            params: { name: "send", args: { text: "once" } },
+          }));
+        } else if (msg.type === "response" && msg.id === "tool-side-effect") {
+          // Drop abruptly after side-effecting tool succeeded.
+          ws.terminate();
+        }
+      });
+    });
+
+    const noDupPool = new WorkerdExec({
+      url: postRpcMock.url,
+      max: 1,
+      connectRetryBaseMs: 15,
+      maxAbruptCloseRetries: 2,
+    });
+    try {
+      await assert.rejects(
+        executeCode({
+          code: "await tools.send({ text: 'once' });",
+          bridge: {
+            names: ["send"],
+            async call() {
+              toolCalls++;
+              return { id: "m1" };
+            },
+          },
+          pool: noDupPool.scoped({ shard: "bot:side-effect" }),
+          timeoutMs: 5_000,
+        }),
+        /Workerd sandbox connection closed \(1006\)/,
+      );
+      assert.equal(postRpcAttempts, 1, "must not retry after a host tool RPC ran");
+      assert.equal(toolCalls, 1, "side-effecting host tool must run at most once");
+      assert.equal(noDupPool.running, 0);
+    } finally {
+      noDupPool.close();
+      await postRpcMock.close();
+    }
+  });
+
   it("enforces max concurrency, preserves dispatched=false while queued, and cancels WS on end()", async () => {
     const activeSockets: WebSocket[] = [];
     let firstSocketClosed!: () => void;

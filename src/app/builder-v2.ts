@@ -372,6 +372,7 @@ export class BuilderV2 {
   private readonly credits?: EndUserCredits;
   private readonly agentPath: string;
   private readonly runKeys = new Map<string, string>();
+  private repo?: { repoId: string; branch: string };
 
   constructor(config: BuilderV2Config, fetcher: typeof fetch = fetch, credits?: EndUserCredits) {
     this.config = config;
@@ -887,9 +888,31 @@ export class BuilderV2 {
     return { data: Buffer.concat(chunks, size), contentType: response.headers.get("content-type") };
   }
 
-  private async write(puts: Array<{ path: string; base64: string }>, signal?: AbortSignal) {
-    const { repoId, branch } = await this.state(signal);
+  private async ensureRepo(signal?: AbortSignal): Promise<{ repoId: string; branch: string }> {
+    if (this.repo) return this.repo;
+    const state = await this.state(signal);
+    let repoId = state.repoId;
+    let branch = state.branch || "refs/heads/main";
+    if (!repoId) {
+      const provisioned = await builderRequest<{ repoId?: string | null; branch?: string | null }>(
+        this.fetcher,
+        this.config.apiKey,
+        "PUT",
+        `${this.agentPath}/repo`,
+        undefined,
+        signal,
+        this.baseUrl,
+      );
+      repoId = provisioned.repoId ?? null;
+      if (provisioned.branch) branch = provisioned.branch;
+    }
     if (!repoId) throw new CamelRunError(503, "Builder v2 has no workspace configured", "workspace_missing");
+    this.repo = { repoId, branch };
+    return this.repo;
+  }
+
+  private async write(puts: Array<{ path: string; base64: string }>, signal?: AbortSignal) {
+    const { repoId, branch } = await this.ensureRepo(signal);
     const result = await this.call<{ commit: string }>("/repos/" + encodeURIComponent(repoId) + "/write", {
       ref: branch, puts, message: "Builder attachment",
     }, signal);
