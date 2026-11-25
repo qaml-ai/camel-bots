@@ -68,10 +68,14 @@ export class S3ObjectStore implements ObjectStore {
   private readonly client: S3Client;
   private readonly bucket: string;
   private readonly prefix: string;
-  constructor(client: S3Client, options: { bucket: string; prefix?: string }) {
+  private readonly endpointHost?: string;
+  private readonly forcePathStyle: boolean;
+  constructor(client: S3Client, options: { bucket: string; prefix?: string; endpoint?: string; forcePathStyle?: boolean }) {
     this.client = client;
     this.bucket = options.bucket;
     this.prefix = options.prefix ?? "";
+    this.endpointHost = options.endpoint ? new URL(options.endpoint).host : undefined;
+    this.forcePathStyle = Boolean(options.forcePathStyle);
   }
 
   async put(key: string, body: Uint8Array) {
@@ -94,17 +98,19 @@ export class S3ObjectStore implements ObjectStore {
 
   /** The private bucket's HTTPS host. Picture links never use the application's origin. */
   async host(): Promise<string> {
+    if (this.endpointHost) return this.endpointHost;
     const region = await this.client.config.region();
     return `${this.bucket}.s3.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
   }
 
   /**
    * Use the S3 client's SigV4 presigner and credential provider; no request or object bytes leave this process.
-   * PreviewFiles' HMAC links are verified by our app; S3 needs SigV4 to serve pictures on the bucket's own host.
+   * PreviewFiles' HMAC links are verified by our app; S3/R2 needs SigV4 to serve pictures on the bucket's own host.
    */
   async signedGet(key: string, contentType: string, expiresIn = 600): Promise<string> {
     const hostname = await this.host();
-    const path = "/" + (this.prefix + key).split("/").map(encodeURIComponent).join("/");
+    const encodedKey = (this.prefix + key).split("/").map(encodeURIComponent).join("/");
+    const path = this.forcePathStyle ? `/${encodeURIComponent(this.bucket)}/${encodedKey}` : `/${encodedKey}`;
     // S3Client's default signer is SignatureV4MultiRegion, which also implements RequestPresigner.
     const signer = await this.client.config.signer() as unknown as RequestPresigner;
     const signed = await signer.presign({ protocol: "https:", hostname, method: "GET", path,

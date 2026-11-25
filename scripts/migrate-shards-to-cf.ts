@@ -13,6 +13,7 @@ import { WorkerdClient, type WorkerdShardSchema, type WorkerdShardStats } from "
 interface CliOpts {
   shards: string[];
   limit: number;
+  offset: number;
   concurrency: number;
   dryRun: boolean;
   excludeHostTables: boolean;
@@ -21,6 +22,7 @@ interface CliOpts {
 function parseArgs(argv: string[]): CliOpts {
   const shards: string[] = [];
   let limit = 0;
+  let offset = 0;
   let concurrency = 8;
   let dryRun = false;
   let excludeHostTables = false;
@@ -28,11 +30,12 @@ function parseArgs(argv: string[]): CliOpts {
     const arg = argv[i]!;
     if (arg === "--shard" && argv[i + 1]) shards.push(argv[++i]!);
     else if (arg === "--limit" && argv[i + 1]) limit = Math.max(0, Number(argv[++i]!));
+    else if (arg === "--offset" && argv[i + 1]) offset = Math.max(0, Number(argv[++i]!));
     else if (arg === "--concurrency" && argv[i + 1]) concurrency = Math.max(1, Math.min(32, Number(argv[++i]!)));
     else if (arg === "--dry-run") dryRun = true;
     else if (arg === "--exclude-host-tables") excludeHostTables = true;
   }
-  return { shards, limit, concurrency, dryRun, excludeHostTables };
+  return { shards, limit, offset, concurrency, dryRun, excludeHostTables };
 }
 
 function statsMatch(a: WorkerdShardStats, b: WorkerdShardStats, ignoreDeliveries = true): boolean {
@@ -107,9 +110,9 @@ async function migrateOneShard(
     const page = await src.shardExport(shardId, {
       ...(cursor ? { cursor } : {}),
       includeSchema: pages === 0,
-      includeChecksums: true,
-      maxRowsPerPage: 2_000,
-      maxBytesPerPage: 1_500_000,
+      // Omit includeChecksums so bot-shard-do only computes SHA-256 checksums ONCE on the final page!
+      maxRowsPerPage: 1_000,
+      maxBytesPerPage: 1_000_000,
     });
     if (pages === 0) {
       schema = page.schema;
@@ -183,7 +186,7 @@ async function main() {
     const pool = new pg.Pool({ connectionString: dbUrl, max: 2 });
     try {
       const { rows } = await pool.query<{ bot: string }>(
-        `SELECT bot FROM bot_snapshots ORDER BY created_at DESC NULLS LAST, bytes DESC ${opts.limit > 0 ? `LIMIT ${opts.limit}` : ""}`,
+        `SELECT bot FROM bot_snapshots ORDER BY created_at DESC NULLS LAST, bytes DESC ${opts.limit > 0 ? `LIMIT ${opts.limit}` : ""} ${opts.offset > 0 ? `OFFSET ${opts.offset}` : ""}`,
       );
       shardIds = rows.map(r => r.bot);
     } finally {

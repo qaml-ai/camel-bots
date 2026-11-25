@@ -723,9 +723,25 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const pictureBucket = process.env.PAGES_PICTURE_BUCKET;
   let pagePictures: PagePictures | undefined;
   if (pictureBucket) {
-    const client = new S3Client({});
+    const pictureEndpoint = process.env.PAGES_PICTURE_ENDPOINT?.trim();
+    const picturePrefix = process.env.PAGES_PICTURE_PREFIX ?? "";
+    const client = pictureEndpoint
+      ? new S3Client({
+          region: process.env.PAGES_PICTURE_REGION?.trim() || process.env.OBJECT_STORE_REGION?.trim() || "auto",
+          endpoint: pictureEndpoint,
+          forcePathStyle: true,
+          credentials: {
+            accessKeyId: process.env.PAGES_PICTURE_ACCESS_KEY_ID?.trim() || process.env.OBJECT_STORE_ACCESS_KEY_ID?.trim() || "",
+            secretAccessKey: process.env.PAGES_PICTURE_SECRET_ACCESS_KEY?.trim() || process.env.OBJECT_STORE_SECRET_ACCESS_KEY?.trim() || "",
+          },
+        })
+      : new S3Client({});
     started.push(() => client.destroy());
-    const objects = new S3ObjectStore(client, { bucket: pictureBucket });
+    const objects = new S3ObjectStore(client, {
+      bucket: pictureBucket,
+      prefix: picturePrefix,
+      ...(pictureEndpoint ? { endpoint: pictureEndpoint, forcePathStyle: true } : {}),
+    });
     pictureWorker = new PictureWorker();
     const worker = pictureWorker;
     started.push(() => { void worker.close(); });

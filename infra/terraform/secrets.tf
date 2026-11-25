@@ -73,6 +73,7 @@ locals {
     var.builder_v2_tenant_secret_arn != "" ? { BUILDER_V2_TENANT = var.builder_v2_tenant_secret_arn } : {},
     var.r2_object_store_enabled ? { for name, secret in data.aws_secretsmanager_secret.r2_object_store : name => secret.arn } : {},
     var.cf_analytics_reads_enabled ? { CF_ANALYTICS_API_TOKEN = data.aws_secretsmanager_secret.cf_analytics_api_token[0].arn } : {},
+    var.token_encryption_key_enabled ? { TOKEN_ENCRYPTION_KEY = data.aws_secretsmanager_secret.token_encryption_key[0].arn } : {},
     local.workerd_app_secrets,
     local.clickhouse_app_secrets,
   )
@@ -237,4 +238,40 @@ variable "cf_analytics_account_id" {
   description = "Cloudflare account ID for Workers Analytics Engine SQL API."
   type        = string
   default     = ""
+}
+
+variable "r2_pictures_enabled" {
+  description = "Switch PagePictures storage from AWS S3 to Cloudflare R2 (camel-bots-pictures)."
+  type        = bool
+  default     = false
+}
+
+variable "r2_pictures_bucket" {
+  description = "Cloudflare R2 bucket name for PagePictures."
+  type        = string
+  default     = "camel-bots-pictures"
+}
+
+variable "cf_workerd_shards" {
+  description = "Optional override for CF_WORKERD_SHARDS (e.g. comma list for canary, or '*' for 100% Cloudflare DO cutover)."
+  type        = string
+  default     = ""
+}
+
+# Local AES-256-GCM vault key for zero-AWS token/secret encryption (set camel-bots/TOKEN_ENCRYPTION_KEY before enabling).
+data "aws_secretsmanager_secret" "token_encryption_key" {
+  count = var.token_encryption_key_enabled ? 1 : 0
+  name  = "${var.secret_prefix}/TOKEN_ENCRYPTION_KEY"
+}
+
+variable "token_encryption_key_enabled" {
+  description = "Inject TOKEN_ENCRYPTION_KEY (32-byte AES-256-GCM key). With kms_vault_enabled=true, enables CompositeTokenVault for zero-downtime migration off KMS."
+  type        = bool
+  default     = false
+}
+
+variable "kms_vault_enabled" {
+  description = "Set TOKEN_KMS_KEY_ID on ECS tasks. Disable after scripts/reencrypt-vault-kms-to-aes.ts finishes migrating all kms: rows."
+  type        = bool
+  default     = true
 }

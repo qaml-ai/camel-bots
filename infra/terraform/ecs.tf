@@ -36,13 +36,20 @@ locals {
     PUBLIC_ALIASES       = join(",", [for alias in var.aliases : "https://${alias}"])
     S3_BUCKET            = aws_s3_bucket.snapshots.id
     S3_PREFIX            = local.snapshot_prefix
-    PAGES_PICTURE_BUCKET = aws_s3_bucket.pictures.id
+    PAGES_PICTURE_BUCKET = var.r2_pictures_enabled ? var.r2_pictures_bucket : aws_s3_bucket.pictures.id
     AWS_REGION           = var.region
-    # Seals bring-your-own Discord apps' bot tokens (kms.tf).
-    TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
     # (src/app/main.ts), and peers reach it there on app_port (the task security group admits itself).
     },
+    # Seals bring-your-own Discord apps' bot tokens & bot secrets (kms.tf); disable once migrated to TOKEN_ENCRYPTION_KEY.
+    var.kms_vault_enabled ? { TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn } : {},
+    # Switch PagePictures bucket from AWS S3 to Cloudflare R2 (reuses R2 credentials from r2_object_store_enabled).
+    var.r2_pictures_enabled ? {
+      PAGES_PICTURE_ENDPOINT = var.r2_object_store_endpoint
+      PAGES_PICTURE_REGION   = "auto"
+    } : {},
+    # Override CF_WORKERD_SHARDS without editing variables.tf (e.g. "*" for 100% Cloudflare DO cutover).
+    var.cf_workerd_shards != "" ? { CF_WORKERD_SHARDS = var.cf_workerd_shards } : {},
     var.bot_journey_enabled ? {
       BOT_JOURNEY_ENABLED   = "true"
       BOT_JOURNEY_SALES_URL = "https://camelai.com"

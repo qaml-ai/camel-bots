@@ -49,6 +49,37 @@ export function sesMailer(client = new SESv2Client({}), { configurationSet }: { 
   };
 }
 
+/** Sends via Resend's HTTP API (`POST https://api.resend.com/emails`), zero AWS dependency. */
+export function resendMailer(apiKey: string, fetchFn: typeof globalThis.fetch = globalThis.fetch): Mailer {
+  return {
+    async send(mail, signal) {
+      const response = await fetchFn("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          from: mail.from,
+          to: mail.to,
+          ...(mail.cc?.length ? { cc: mail.cc } : {}),
+          ...(mail.replyTo?.length ? { reply_to: mail.replyTo } : {}),
+          subject: mail.subject,
+          text: mail.text,
+          ...(mail.html ? { html: mail.html } : {}),
+          ...(mail.headers ? { headers: mail.headers } : {}),
+          ...(mail.tags ? { tags: Object.entries(mail.tags).map(([name, value]) => ({ name, value })) } : {}),
+        }),
+        signal,
+      });
+      if (!response.ok) {
+        const body = await response.text().catch(() => "");
+        throw new Error(`Resend HTTP ${response.status}: ${body.slice(0, 200)}`);
+      }
+    },
+  };
+}
+
 /** Sends nothing: logs who it would go to and its subject (never the body), for local runs and dev (MAIL=log). */
 export function logMailer(): Mailer {
   return {
@@ -60,12 +91,18 @@ export function logMailer(): Mailer {
 
 /**
  * The node's mailer and sender from its environment (src/app/main.ts; README, "Run locally"). MAIL=log: logged, from
- * ISSUE_REPORT_FROM or camel-bots@mail.camelai.com. Otherwise SES from ISSUE_REPORT_FROM, in SES_CONFIGURATION_SET when
- * that is set. Neither: no email (what would be sent is stored only).
+ * ISSUE_REPORT_FROM or camel-bots@mail.camelai.com. Otherwise Resend when RESEND_API_KEY is set, else SES from
+ * ISSUE_REPORT_FROM in SES_CONFIGURATION_SET when that is set. Neither: no email (what would be sent is stored only).
  */
-export function mailFromEnv(env: Record<string, string | undefined>, client?: SESv2Client): { from: string; mailer: Mailer } | undefined {
+export function mailFromEnv(
+  env: Record<string, string | undefined>,
+  client?: SESv2Client,
+  fetchFn?: typeof globalThis.fetch,
+): { from: string; mailer: Mailer } | undefined {
   if (env.MAIL === "log") return { from: env.ISSUE_REPORT_FROM || "camel-bots@mail.camelai.com", mailer: logMailer() };
   if (!env.ISSUE_REPORT_FROM) return undefined;
+  const resendKey = env.RESEND_API_KEY?.trim();
+  if (resendKey) return { from: env.ISSUE_REPORT_FROM, mailer: resendMailer(resendKey, fetchFn) };
   const configurationSet = env.SES_CONFIGURATION_SET?.trim();
   return { from: env.ISSUE_REPORT_FROM, mailer: sesMailer(client, configurationSet ? { configurationSet } : {}) };
 }
