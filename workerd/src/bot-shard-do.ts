@@ -1117,7 +1117,7 @@ const DELIVERIES_INDEX_SQL =
 // 7 days keeps 7x safety margin while avoiding 30-day multi-million-row bloat on high-frequency bots.
 const DELIVERIES_KEPT_MS = 7 * 24 * 3600_000;
 const DELIVERIES_PRUNE_SQL =
-  "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 5000)";
+  "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 250)";
 
 const QUOTA_TABLE_SQL =
   "create table if not exists _camel_quota (day text primary key not null, rows_written integer not null, rows_read integer not null)";

@@ -63,12 +63,12 @@ const MAX_TRANSACTIONS = 16;
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
 const DELIVERIES_INDEX = "create index if not exists _camel_deliveries_at on _camel_deliveries (at)";
 const DELIVERIES_KEPT_MS = 7 * 24 * 3600_000;
-const DELIVERIES_PRUNE = "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 5000)";
+const DELIVERIES_PRUNE = "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 250)";
 const PAGE_CALLS_TABLE =
   "create table if not exists _camel_page_calls (id text primary key not null, args text not null, state text not null, result text, at integer not null)";
 const PAGE_CALLS_INDEX = "create index if not exists _camel_page_calls_at on _camel_page_calls (at)";
 const PAGE_CALLS_KEPT_MS = 24 * 3600_000;
-const PAGE_CALLS_PRUNE = "delete from _camel_page_calls where rowid in (select rowid from _camel_page_calls where at < ? limit 5000)";
+const PAGE_CALLS_PRUNE = "delete from _camel_page_calls where rowid in (select rowid from _camel_page_calls where at < ? limit 250)";
 const OUT_OF_ORDER =
   "ctx.sql: a transaction ended out of order (two ran side by side, or one wasn't awaited), so this event's writes are undone: run transactions one after another, each awaited";
 const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
