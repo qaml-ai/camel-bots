@@ -26,8 +26,13 @@ import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safe
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 import { DEFAULT_LIMITS } from "../storage/index.ts";
 import {
+  readClickHouseBotFailures,
+  readClickHouseBotsFailingWide,
+  readClickHouseDigestEventCounts24h,
+  readClickHouseMissingPermissions,
   readClickHouseOtherChannelActivity,
   readClickHouseSilentBotCandidates,
+  readClickHouseWallCpuEvents,
   withClickHouseFallback,
 } from "../analytics/index.ts";
 import { prunePgBotEvents } from "./event-prune.ts";
@@ -557,15 +562,47 @@ async function agentTurns(db: Db): Promise<Finding[]> {
   }];
 }
 
-async function botFailures(db: Db): Promise<Finding[]> {
+export async function botFailures(db: Db): Promise<Finding[]> {
   const { windowMin, failures, rate } = THRESHOLDS.botFailures;
-  const { rows } = await db.query(`
-    select e.bot, d.name, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
-      count(*) filter (where not e.ok and e.reason = 'host')::int as host,
-      (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
-    from bot_events e left join discord_bots d using (bot)
-    where e.at > now() - make_interval(mins => $1) group by 1, 2
-    having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3`, [windowMin, failures, rate]);
+  const rows = await withClickHouseFallback(
+    db,
+    "bot_failures",
+    async ch => {
+      const chRows = await readClickHouseBotFailures(ch, { windowMin, failures, rate });
+      if (!chRows.length) return [];
+      const botIds = [...new Set(chRows.map(row => row.bot))];
+      const { rows: nameRows } = await db.query<{ bot: string; name: string }>(
+        "select bot, name from discord_bots where bot = any($1)",
+        [botIds],
+      );
+      const names = new Map(nameRows.map(row => [row.bot, row.name]));
+      return chRows.map(row => ({
+        bot: row.bot,
+        name: names.get(row.bot) ?? null,
+        n: row.n,
+        failed: row.failed,
+        host: row.host,
+        example: row.example,
+      }));
+    },
+    async () => {
+      const { rows } = await db.query<{
+        bot: string;
+        name: string | null;
+        n: number;
+        failed: number;
+        host: number;
+        example: string | null;
+      }>(`
+        select e.bot, d.name, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
+          count(*) filter (where not e.ok and e.reason = 'host')::int as host,
+          (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
+        from bot_events e left join discord_bots d using (bot)
+        where e.at > now() - make_interval(mins => $1) group by 1, 2
+        having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3`, [windowMin, failures, rate]);
+      return rows;
+    },
+  );
   return rows.map(row => {
     // Mostly the runtime's own failures (reason host), not the handler's: ours.
     const host = row.host * 2 > row.failed;
@@ -591,28 +628,74 @@ async function botFailures(db: Db): Promise<Finding[]> {
  */
 const OWN_REFUSALS = /camel ended the bot's last call in that voice channel because/;
 
-async function botsFailingWide(db: Db): Promise<Finding[]> {
+export async function botsFailingWide(db: Db): Promise<Finding[]> {
   const { windowMin, baselineFromMin, baselineToMin, bots, owners, rate, botFailures } = THRESHOLDS.platformWide;
-  const { rows } = await db.query(`
-    with before as (
-      select bot from bot_events
-      where at > now() - make_interval(mins => $4) and at <= now() - make_interval(mins => $5)
-      group by bot
-      having count(*) filter (where not ok) >= $2 and count(*) filter (where not ok)::float / count(*) > $3
-    ), recent as (
-      select bot, ok, reason, error, count(*)::int as n, max(id) as last_id from bot_events e
-      where at > now() - make_interval(mins => $1) and not exists (select 1 from before where before.bot = e.bot)
-      group by bot, ok, reason, error
-    )
-    select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, sum(e.n)::int as n,
-      sum(e.n) filter (where not e.ok)::int as failed,
-      coalesce(sum(e.n) filter (where not e.ok and e.reason <> 'code'), 0)::int as noncode,
-      (array_agg(coalesce(e.error, e.reason) order by e.last_id desc) filter (where not e.ok))[1] as example,
-      jsonb_agg(jsonb_build_object('error', e.error, 'n', e.n) order by e.last_id desc) filter (where not e.ok) as errors
-    from recent e left join discord_bots d using (bot) left join app_bots b using (bot)
-    group by 1, 2, 3
-    having sum(e.n) filter (where not e.ok) >= $2 and (sum(e.n) filter (where not e.ok))::float / sum(e.n) > $3
-    order by failed desc`, [windowMin, botFailures, rate, baselineFromMin, baselineToMin]);
+  const rows = await withClickHouseFallback(
+    db,
+    "bots_failing_wide",
+    async ch => {
+      const chRows = await readClickHouseBotsFailingWide(ch, {
+        windowMin,
+        baselineFromMin,
+        baselineToMin,
+        botFailures,
+        rate,
+      });
+      if (!chRows.length) return [];
+      const botIds = [...new Set(chRows.map(row => row.bot))];
+      const { rows: metaRows } = await db.query<{ bot: string; name: string | null; owner: string }>(`
+        select x.bot, d.name, coalesce(b.owner, 'bot:' || x.bot) as owner
+        from unnest($1::text[]) as x(bot)
+        left join discord_bots d on d.bot = x.bot
+        left join app_bots b on b.bot = x.bot`, [botIds]);
+      const meta = new Map(metaRows.map(row => [row.bot, row]));
+      return chRows.map(row => {
+        const info = meta.get(row.bot);
+        return {
+          bot: row.bot,
+          name: info?.name ?? null,
+          owner: info?.owner ?? `bot:${row.bot}`,
+          n: row.n,
+          failed: row.failed,
+          noncode: row.noncode,
+          example: row.example,
+          errors: row.errors,
+        };
+      });
+    },
+    async () => {
+      const { rows } = await db.query<{
+        bot: string;
+        name: string | null;
+        owner: string;
+        n: number;
+        failed: number;
+        noncode: number;
+        example: string | null;
+        errors: Array<{ error: string | null; n: number }>;
+      }>(`
+        with before as (
+          select bot from bot_events
+          where at > now() - make_interval(mins => $4) and at <= now() - make_interval(mins => $5)
+          group by bot
+          having count(*) filter (where not ok) >= $2 and count(*) filter (where not ok)::float / count(*) > $3
+        ), recent as (
+          select bot, ok, reason, error, count(*)::int as n, max(id) as last_id from bot_events e
+          where at > now() - make_interval(mins => $1) and not exists (select 1 from before where before.bot = e.bot)
+          group by bot, ok, reason, error
+        )
+        select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, sum(e.n)::int as n,
+          sum(e.n) filter (where not e.ok)::int as failed,
+          coalesce(sum(e.n) filter (where not e.ok and e.reason <> 'code'), 0)::int as noncode,
+          (array_agg(coalesce(e.error, e.reason) order by e.last_id desc) filter (where not e.ok))[1] as example,
+          jsonb_agg(jsonb_build_object('error', e.error, 'n', e.n) order by e.last_id desc) filter (where not e.ok) as errors
+        from recent e left join discord_bots d using (bot) left join app_bots b using (bot)
+        group by 1, 2, 3
+        having sum(e.n) filter (where not e.ok) >= $2 and (sum(e.n) filter (where not e.ok))::float / sum(e.n) > $3
+        order by failed desc`, [windowMin, botFailures, rate, baselineFromMin, baselineToMin]);
+      return rows;
+    },
+  );
   const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     const counts = new Map<string, number>();
@@ -807,12 +890,46 @@ async function raisedSafetyLimits(db: Db): Promise<Finding[]> {
  * channel, and a channel it can't view sends it no messages either, while slash commands work. An own-app bot's page
  * names the channel and what to allow (src/discord/reach.ts).
  */
-async function missingPermissions(db: Db): Promise<Finding[]> {
+export async function missingPermissions(db: Db): Promise<Finding[]> {
   const { windowMin, failures } = THRESHOLDS.missingPermissions;
-  const { rows } = await db.query(`
-    select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels, array_agg(distinct e.channel) filter (where e.channel is not null) as channel_ids from bot_events e join discord_bots d using (bot)
-    where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%'
-    group by 1, 2 having count(*) >= $2`, [windowMin, failures]);
+  const rows = await withClickHouseFallback(
+    db,
+    "missing_permissions",
+    async ch => {
+      const chRows = await readClickHouseMissingPermissions(ch, { windowMin, failures });
+      if (!chRows.length) return [];
+      const botIds = [...new Set(chRows.map(row => row.bot))];
+      const { rows: nameRows } = await db.query<{ bot: string; name: string }>(
+        "select bot, name from discord_bots where bot = any($1)",
+        [botIds],
+      );
+      const names = new Map(nameRows.map(row => [row.bot, row.name]));
+      // Match PG `join discord_bots` inner-join semantics: exclude bots missing from discord_bots.
+      return chRows.flatMap(row => {
+        if (!names.has(row.bot)) return [];
+        return [{
+          bot: row.bot,
+          name: names.get(row.bot)!,
+          n: row.n,
+          channels: row.channels,
+          channel_ids: row.channel_ids,
+        }];
+      });
+    },
+    async () => {
+      const { rows } = await db.query<{
+        bot: string;
+        name: string;
+        n: number;
+        channels: number;
+        channel_ids: string[] | null;
+      }>(`
+        select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels, array_agg(distinct e.channel) filter (where e.channel is not null) as channel_ids from bot_events e join discord_bots d using (bot)
+        where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%'
+        group by 1, 2 having count(*) >= $2`, [windowMin, failures]);
+      return rows;
+    },
+  );
   return rows.map(row => ({
     key: `missing_permissions:${row.bot}`, check: "missing_permissions", severity: "warn" as const,
     summary: `@${row.name}: ${row.n} sends refused for Missing Permissions in ${row.channels} channel${row.channels === 1 ? "" : "s"} (in ${windowMin} min)`,
@@ -1470,6 +1587,21 @@ const CREDIT_TURN_SQL = `detail->>'error' ~ '^(This end user|This agent has reac
  */
 export async function payingPersonLimited(db: Db): Promise<Finding[]> {
   const { windowMin } = THRESHOLDS.payingLimited;
+  const wallCpu = await withClickHouseFallback(
+    db,
+    "paying_person_limited",
+    ch => readClickHouseWallCpuEvents(ch, { windowMin }),
+    async () => null,
+  );
+  const botEventsBranch = wallCpu !== null
+    ? `union all select b.owner, e.reason, e.at
+       from unnest($2::text[], $3::text[], $4::timestamptz[]) as e(bot, reason, at) join app_bots b using (bot), day
+       where e.at > day.recent`
+    : `union all select b.owner, e.reason, e.at from bot_events e join app_bots b using (bot), day
+       where e.at > day.recent and not e.ok and e.reason in ('wall', 'cpu')`;
+  const params = wallCpu !== null
+    ? [windowMin, wallCpu.map(e => e.bot), wallCpu.map(e => e.reason), wallCpu.map(e => e.at)]
+    : [windowMin];
   const { rows } = await db.query(`
     with day as (select date_trunc('day', now() at time zone 'utc') at time zone 'utc' as start, now() - make_interval(mins => $1) as recent),
     paying as (${PAYING_SQL}),
@@ -1482,12 +1614,11 @@ export async function payingPersonLimited(db: Db): Promise<Finding[]> {
       where e.kind = 'voice_session_refused' and e.at >= day.start
       union all select b.owner, 'moderation_breaker', m.tripped_at from moderation_breakers m join app_bots b using (bot), day
       where m.tripped_at >= day.start
-      union all select b.owner, e.reason, e.at from bot_events e join app_bots b using (bot), day
-      where e.at > day.recent and not e.ok and e.reason in ('wall', 'cpu')
+      ${botEventsBranch}
     )
     select h.owner, u.name, h.signal, count(*)::int as hits, max(h.at) as last_at, p.since
     from hits h join paying p using (owner) left join users u on u.id = h.owner, day
-    where h.at >= p.since group by 1, 2, 3, p.since, day.recent having max(h.at) > day.recent order by 1, 3`, [windowMin]);
+    where h.at >= p.since group by 1, 2, 3, p.since, day.recent having max(h.at) > day.recent order by 1, 3`, params);
   const today = new Date().toISOString().slice(0, 10);
   return rows.map(row => ({
     key: `paying_person_limited:${row.owner}:${row.signal}:${today}`, check: "paying_person_limited", severity: "critical", once: true, hits: row.hits as number,
@@ -1799,7 +1930,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
   const now = options.now ?? new Date();
   const since = options.since ?? new Date(now.getTime() - 86_400_000);
   const day = 86400;
-  const [signups, errors, limitsLine, totals, found, reportRows, turnErrors] = await Promise.all([
+  const [signups, errors, limitsLine, metaTotals, eventTotals, found, reportRows, turnErrors] = await Promise.all([
     Q.signups(db, day), Q.errors(db, day),
     // A line of the digest: never why there is none.
     limitsYesterday(db, now).catch(error => {
@@ -1810,15 +1941,27 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
       select (select count(*)::int from users) as users,
         (select count(*)::int from users where last_seen_at > now() - interval '24 hours') as active,
         (select count(*)::int from bot_releases) as live_bots,
-        (select count(*)::int from bot_events where at > now() - interval '24 hours') as events,
-        (select count(*)::int from bot_events where at > now() - interval '24 hours' and not ok) as failed,
-        -- Use and chatter apart (Q.USAGE_SQL): the failure rate stays over every event.
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} in ('used', 'quiet')) as used,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'quiet') as quiet,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'ai') as ai,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'heard') as heard,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'untracked') as untracked,
         (select count(*)::int from ops_events where kind = 'builder_send' and at > now() - interval '24 hours') as builder_sends`),
+    withClickHouseFallback(
+      db,
+      "watcher_digest_events_24h",
+      ch => readClickHouseDigestEventCounts24h(ch),
+      async () => {
+        const { rows: [row] } = await db.query<{
+          events: number; failed: number; used: number; quiet: number; ai: number; heard: number; untracked: number;
+        }>(`
+          select count(*)::int as events,
+            count(*) filter (where not e.ok)::int as failed,
+            -- Use and chatter apart (Q.USAGE_SQL): the failure rate stays over every event.
+            count(*) filter (where ${Q.USAGE_SQL("e")} in ('used', 'quiet'))::int as used,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'quiet')::int as quiet,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'ai')::int as ai,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'heard')::int as heard,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'untracked')::int as untracked
+          from bot_events e where e.at > now() - interval '24 hours'`);
+        return row;
+      },
+    ),
     db.query(`
       select "check", class, summary, detail, opened_at, resolved_at, hits from ops_findings
       where state <> 'waiting_on_owner' and (opened_at > $1 or resolved_at is null or resolved_at > $1) order by opened_at desc limit 2000`, [since]),
@@ -1832,7 +1975,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
   ]);
   const turnCounts = { failed: 0, blocked: 0 };
   for (const row of turnErrors.rows) turnCounts[turnRefused({ refusal: row.refusal === true, error: row.error }) ? "blocked" : "failed"] += row.n;
-  const t = totals.rows[0];
+  const t = { ...metaTotals.rows[0], ...eventTotals };
   const [spend, servers, reached] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number; verified?: boolean | null }>(db, "guild_count"), Q.reachableUsers(db)]);
   const { funnel } = signups;
 

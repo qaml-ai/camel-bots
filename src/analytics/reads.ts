@@ -733,3 +733,322 @@ export async function readClickHouseOtherChannelActivity(
     })
     .filter((row): row is ClickHouseChannelActivity => row !== null);
 }
+
+export interface ClickHouseBotFailureRow {
+  bot: string;
+  n: number;
+  failed: number;
+  host: number;
+  example: string | null;
+}
+
+/**
+ * Read per-bot handler failure aggregates from ClickHouse `bot_events` for watcher `botFailures(db)`
+ * without `FINAL` (duplicate-invariant via `uniqExact(id)` / `uniqExactIf` / `argMaxIf` over non-null tuple).
+ */
+export async function readClickHouseBotFailures(
+  ch: ClickHouseClient,
+  options: { windowMin: number; failures: number; rate: number; now?: Date },
+): Promise<ClickHouseBotFailureRow[]> {
+  const windowMin = Math.max(1, Math.trunc(options.windowMin));
+  const failures = Math.max(1, Math.trunc(options.failures));
+  const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
+  const rows = await ch.query<{
+    bot: string;
+    n: string | number;
+    failed: string | number;
+    host: string | number;
+    example: string | null;
+  }>(
+    `SELECT
+       bot,
+       toUInt64(uniqExact(id)) AS n,
+       toUInt64(uniqExactIf(id, ok = 0)) AS failed,
+       toUInt64(uniqExactIf(id, ok = 0 AND isNotNull(reason) AND assumeNotNull(reason) = 'host')) AS host,
+       tupleElement(
+         argMaxIf((coalesce(error, CAST(reason AS Nullable(String))), id), id, ok = 0),
+         1
+       ) AS example
+     FROM bot_events
+     WHERE at > ${nowExpr} - toIntervalMinute({windowMin:UInt32})
+     GROUP BY bot
+     HAVING failed >= {failures:UInt32}
+       AND toFloat64(failed) / toFloat64(n) > {rate:Float64}`,
+    {
+      windowMin,
+      failures,
+      rate: options.rate,
+      ...(options.now ? { now: formatClickHouseTimestamp(options.now) } : {}),
+    },
+  );
+  return rows.map(row => ({
+    bot: row.bot,
+    n: Number(row.n),
+    failed: Number(row.failed),
+    host: Number(row.host),
+    example: row.example ?? null,
+  }));
+}
+
+export interface ClickHouseBotFailingWideRow {
+  bot: string;
+  n: number;
+  failed: number;
+  noncode: number;
+  example: string | null;
+  errors: Array<{ error: string | null; n: number }>;
+}
+
+/**
+ * Read platform-wide failing bot aggregates from ClickHouse `bot_events` for watcher `botsFailingWide(db)`
+ * without `FINAL`.
+ *
+ * Uses a two-step query:
+ *   1. Recent `windowMin` window, deduplicated per `(bot, ok, reason, error)` via `uniqExact(id)` and `max(id)`.
+ *   2. Baseline `(now - baselineFromMin, now - baselineToMin]` window ONLY for the small candidate list from Step 1,
+ *      pruning via primary key `ORDER BY (bot, at, kind, id)` instead of scanning 22h of all bots.
+ */
+export async function readClickHouseBotsFailingWide(
+  ch: ClickHouseClient,
+  options: {
+    windowMin: number;
+    baselineFromMin: number;
+    baselineToMin: number;
+    botFailures: number;
+    rate: number;
+    now?: Date;
+  },
+): Promise<ClickHouseBotFailingWideRow[]> {
+  const windowMin = Math.max(1, Math.trunc(options.windowMin));
+  const baselineFromMin = Math.max(1, Math.trunc(options.baselineFromMin));
+  const baselineToMin = Math.max(0, Math.trunc(options.baselineToMin));
+  const botFailures = Math.max(1, Math.trunc(options.botFailures));
+  const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
+  const nowParam = options.now ? { now: formatClickHouseTimestamp(options.now) } : {};
+
+  // Step 1: recent window only (typically 15m -> 0 to a handful of failing bots).
+  const recentRows = await ch.query<{
+    bot: string;
+    n: string | number;
+    failed: string | number;
+    noncode: string | number;
+    fail_groups: Array<[string | number, string | null, string | null, string | number]>;
+  }>(
+    `SELECT
+       bot,
+       sum(grp_n) AS n,
+       sumIf(grp_n, ok = 0) AS failed,
+       sumIf(grp_n, ok = 0 AND isNotNull(reason) AND assumeNotNull(reason) != 'code') AS noncode,
+       arrayReverseSort(
+         x -> tupleElement(x, 1),
+         groupArrayIf((last_id, error, CAST(reason AS Nullable(String)), grp_n), ok = 0)
+       ) AS fail_groups
+     FROM (
+       SELECT
+         bot,
+         ok,
+         reason,
+         error,
+         toUInt64(uniqExact(id)) AS grp_n,
+         max(id) AS last_id
+       FROM bot_events
+       WHERE at > ${nowExpr} - toIntervalMinute({windowMin:UInt32})
+       GROUP BY bot, ok, reason, error
+     )
+     GROUP BY bot
+     HAVING failed >= {botFailures:UInt32}
+       AND toFloat64(failed) / toFloat64(n) > {rate:Float64}
+     ORDER BY failed DESC`,
+    {
+      windowMin,
+      botFailures,
+      rate: options.rate,
+      ...nowParam,
+    },
+  );
+  if (!recentRows.length) return [];
+
+  // Step 2: check baseline window ONLY for the candidate bots failing in Step 1.
+  const baselineRows = await ch.query<{ bot: string }>(
+    `SELECT bot
+     FROM bot_events
+     WHERE bot IN {bots:Array(String)}
+       AND at > ${nowExpr} - toIntervalMinute({baselineFromMin:UInt32})
+       AND at <= ${nowExpr} - toIntervalMinute({baselineToMin:UInt32})
+     GROUP BY bot
+     HAVING uniqExactIf(id, ok = 0) >= {botFailures:UInt32}
+       AND toFloat64(uniqExactIf(id, ok = 0)) / toFloat64(uniqExact(id)) > {rate:Float64}`,
+    {
+      bots: formatClickHouseStringArray(recentRows.map(r => r.bot)),
+      baselineFromMin,
+      baselineToMin,
+      botFailures,
+      rate: options.rate,
+      ...nowParam,
+    },
+  );
+  const chronic = new Set(baselineRows.map(r => r.bot));
+
+  const out: ClickHouseBotFailingWideRow[] = [];
+  for (const row of recentRows) {
+    if (chronic.has(row.bot)) continue;
+    const sorted = (row.fail_groups ?? [])
+      .map(([lastId, error, reason, grpN]) => ({
+        lastId: BigInt(lastId),
+        error: error ?? null,
+        reason: reason ?? null,
+        n: Number(grpN),
+      }))
+      .sort((a, b) => (b.lastId > a.lastId ? 1 : b.lastId < a.lastId ? -1 : 0));
+    out.push({
+      bot: row.bot,
+      n: Number(row.n),
+      failed: Number(row.failed),
+      noncode: Number(row.noncode),
+      example: sorted[0] ? (sorted[0].error ?? sorted[0].reason ?? null) : null,
+      errors: sorted.map(g => ({ error: g.error, n: g.n })),
+    });
+  }
+  return out;
+}
+
+export interface ClickHouseMissingPermissionsRow {
+  bot: string;
+  n: number;
+  channels: number;
+  channel_ids: string[];
+}
+
+/**
+ * Read bots with Discord 50013 Missing Permissions failures from ClickHouse `bot_events` for watcher
+ * `missingPermissions(db)` without `FINAL` (duplicate-invariant via `uniqExact(id)` and `groupUniqArrayIf`).
+ */
+export async function readClickHouseMissingPermissions(
+  ch: ClickHouseClient,
+  options: { windowMin: number; failures: number; now?: Date },
+): Promise<ClickHouseMissingPermissionsRow[]> {
+  const windowMin = Math.max(1, Math.trunc(options.windowMin));
+  const failures = Math.max(1, Math.trunc(options.failures));
+  const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
+  const rows = await ch.query<{
+    bot: string;
+    n: string | number;
+    channel_ids: string[];
+  }>(
+    `SELECT
+       bot,
+       toUInt64(uniqExact(id)) AS n,
+       arraySort(groupUniqArrayIf(assumeNotNull(channel), isNotNull(channel))) AS channel_ids
+     FROM bot_events
+     WHERE at > ${nowExpr} - toIntervalMinute({windowMin:UInt32})
+       AND ok = 0
+       AND position(ifNull(error, ''), '(50013) Missing Permissions') > 0
+     GROUP BY bot
+     HAVING n >= {failures:UInt32}`,
+    {
+      windowMin,
+      failures,
+      ...(options.now ? { now: formatClickHouseTimestamp(options.now) } : {}),
+    },
+  );
+  return rows.map(row => {
+    const channelIds = Array.isArray(row.channel_ids) ? row.channel_ids : [];
+    return {
+      bot: row.bot,
+      n: Number(row.n),
+      channels: channelIds.length,
+      channel_ids: channelIds,
+    };
+  });
+}
+
+export interface ClickHouseDigestEventCounts24h {
+  events: number;
+  failed: number;
+  used: number;
+  quiet: number;
+  ai: number;
+  heard: number;
+  untracked: number;
+}
+
+/**
+ * Read the 24-hour `bot_events` usage breakdown for watcher `digest(db)` in a single ClickHouse query
+ * without `FINAL` (duplicate-invariant via `uniqExact(id)` over the 24h window).
+ *
+ * Parity with Postgres `USAGE_SQL`: `used` counts both `'used'` and `'quiet'`; `events` counts all events.
+ */
+export async function readClickHouseDigestEventCounts24h(
+  ch: ClickHouseClient,
+  options: { now?: Date } = {},
+): Promise<ClickHouseDigestEventCounts24h> {
+  const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
+  const rows = await ch.query<{ usage: string; n: string | number }>(
+    `SELECT
+       ${CLICKHOUSE_USAGE_EXPR} AS usage,
+       toUInt64(uniqExact(id)) AS n
+     FROM bot_events
+     WHERE at > ${nowExpr} - toIntervalHour(24)
+     GROUP BY usage`,
+    options.now ? { now: formatClickHouseTimestamp(options.now) } : undefined,
+  );
+  let failed = 0;
+  let usedOnly = 0;
+  let quiet = 0;
+  let ai = 0;
+  let heard = 0;
+  let untracked = 0;
+  for (const row of rows) {
+    const n = Number(row.n);
+    if (row.usage === "failed") failed += n;
+    else if (row.usage === "used") usedOnly += n;
+    else if (row.usage === "quiet") quiet += n;
+    else if (row.usage === "ai") ai += n;
+    else if (row.usage === "heard") heard += n;
+    else if (row.usage === "untracked") untracked += n;
+  }
+  const used = usedOnly + quiet;
+  const events = failed + used + ai + heard + untracked;
+  return { events, failed, used, quiet, ai, heard, untracked };
+}
+
+export interface ClickHouseWallCpuEvent {
+  bot: string;
+  reason: "wall" | "cpu";
+  at: Date;
+}
+
+/**
+ * Read recent wall/cpu-limited failure events from ClickHouse `bot_events` for watcher `payingPersonLimited(db)`
+ * without `FINAL` (duplicate-invariant via `GROUP BY bot, reason, id`).
+ */
+export async function readClickHouseWallCpuEvents(
+  ch: ClickHouseClient,
+  options: { windowMin: number; now?: Date },
+): Promise<ClickHouseWallCpuEvent[]> {
+  const windowMin = Math.max(1, Math.trunc(options.windowMin));
+  const nowExpr = options.now ? "toDateTime64({now:String}, 3, 'UTC')" : "now64(3)";
+  const rows = await ch.query<{ bot: string; reason_key: string; event_at: string }>(
+    `SELECT
+       bot,
+       assumeNotNull(reason) AS reason_key,
+       max(at) AS event_at
+     FROM bot_events
+     WHERE at > ${nowExpr} - toIntervalMinute({windowMin:UInt32})
+       AND ok = 0
+       AND isNotNull(reason)
+       AND assumeNotNull(reason) IN ('wall', 'cpu')
+     GROUP BY bot, reason_key, id`,
+    {
+      windowMin,
+      ...(options.now ? { now: formatClickHouseTimestamp(options.now) } : {}),
+    },
+  );
+  return rows
+    .map(row => {
+      const at = parseClickHouseTimestamp(row.event_at);
+      if (!at || (row.reason_key !== "wall" && row.reason_key !== "cpu")) return null;
+      return { bot: row.bot, reason: row.reason_key, at };
+    })
+    .filter((row): row is ClickHouseWallCpuEvent => row !== null);
+}
