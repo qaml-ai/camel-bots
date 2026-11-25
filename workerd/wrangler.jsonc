@@ -19,6 +19,12 @@
       "dataset": "camel_bots_events"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "SHARD_ARCHIVE_R2",
+      "bucket_name": "camel-bots-blobs"
+    }
+  ],
   "vars": {
     "WORKERD_DIRECT_WRITES": "1",
     "WORKERD_DAILY_MAX_ROWS_WRITTEN": "50000",

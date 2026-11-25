@@ -28,6 +28,8 @@ export interface BotShardEnv {
   BOT_SHARD_DO: DurableObjectNamespace<BotShardDO>;
   WORKERD_AUTH_TOKEN?: string;
   BOT_EVENTS_AE?: AnalyticsEngineDataset;
+  /** Optional Cloudflare R2 bucket holding gzipped dormant shard archives (`shard-archive/<shardId>.json.gz`) for lazy on-demand hydration. */
+  SHARD_ARCHIVE_R2?: R2Bucket;
   /** When "1", execute bare writes directly (1x) instead of O(N^2) runDry replays; explicit ctx.sql.transaction() still stages & rolls back. */
   WORKERD_DIRECT_WRITES?: string;
   /** Optional hard per-shard daily SQLite rowsWritten cap (0 or unset = unlimited). */
@@ -2150,6 +2152,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
   private turnTail: Promise<void> = Promise.resolve();
   // Cached per DO lifetime: avoids re-running CREATE TABLE/INDEX IF NOT EXISTS on every delivery commit.
   private deliveriesReady = false;
+  // Lazy R2 archive hydration state (checked once per DO lifetime if empty).
+  private r2HydratedChecked = false;
+  private r2HydrationPromise: Promise<void> | null = null;
   // Bounded in-memory delivery dedup LRU (2,000 entries) so read-only / noop ticks skip SQLite delivery writes in directWrites mode.
   private readonly recentDeliveries = new Set<string>();
   private readonly quota: ShardQuotaTracker;
@@ -2197,6 +2202,146 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     }
   }
 
+  private r2ArchiveKey(shardId: string): string {
+    return `shard-archive/${encodeURIComponent(shardId)}.json.gz`;
+  }
+
+  /**
+   * Lazy on-demand hydration from Cloudflare R2 (`SHARD_ARCHIVE_R2`):
+   * if this DO has zero user/camel tables, check `shard-archive/<shardId>.json.gz` once and import
+   * it atomically into DO SQLite before serving the request. Zero overhead once checked.
+   */
+  private async ensureHydratedFromR2(shardId: string | null | undefined): Promise<void> {
+    if (this.r2HydratedChecked || !this.env.SHARD_ARCHIVE_R2 || !shardId) return;
+    if (this.r2HydrationPromise) return this.r2HydrationPromise;
+
+    const bucket = this.env.SHARD_ARCHIVE_R2;
+    const work = this.withTurn(async () => {
+      if (this.r2HydratedChecked) return;
+      const existing = this.ctx.storage.sql
+        .exec(
+          "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' LIMIT 1",
+        )
+        .toArray();
+      if (existing.length > 0) {
+        this.r2HydratedChecked = true;
+        return;
+      }
+
+      const key = this.r2ArchiveKey(shardId);
+      const obj = await bucket.get(key);
+      if (!obj || !obj.body) {
+        this.r2HydratedChecked = true;
+        return;
+      }
+
+      const decompressed = obj.body.pipeThrough(new DecompressionStream("gzip"));
+      const archive = (await new Response(decompressed).json()) as {
+        schema?: ShardSchemaDump;
+        chunks?: ExportChunk[];
+      };
+      const schema = archive?.schema;
+      const chunks = Array.isArray(archive?.chunks) ? archive.chunks : [];
+      if (!schema || !Array.isArray(schema.tables)) {
+        this.r2HydratedChecked = true;
+        return;
+      }
+
+      let rowsImported = 0;
+      this.ctx.storage.sql.exec("PRAGMA foreign_keys = OFF");
+      try {
+        this.ctx.storage.transactionSync(() => {
+          for (const tbl of schema.tables) {
+            if (!tbl || typeof tbl.name !== "string" || typeof tbl.sql !== "string") continue;
+            if (isInternalSchemaName(tbl.name)) continue;
+            this.ctx.storage.sql.exec(tbl.sql).toArray();
+          }
+          for (const chunk of chunks) {
+            if (!chunk || typeof chunk.table !== "string" || !Array.isArray(chunk.columns) || !chunk.columns.length || !Array.isArray(chunk.rows)) continue;
+            if (isInternalSchemaName(chunk.table)) continue;
+            const quotedTable = quoteIdent(chunk.table);
+            const colList = chunk.columns.map(quoteIdent).join(", ");
+            const defaultPlaceholders = chunk.columns.map(() => "?").join(", ");
+            const defaultStmt = `INSERT OR REPLACE INTO ${quotedTable} (${colList}) VALUES (${defaultPlaceholders})`;
+            for (const row of chunk.rows) {
+              if (!Array.isArray(row) || row.length !== chunk.columns.length) continue;
+              let hasUnsafeBigInt = false;
+              const decoded: SqlParamValue[] = new Array(row.length);
+              for (let i = 0; i < row.length; i++) {
+                const val = decodeSqlParam(row[i]);
+                if (typeof val === "bigint") hasUnsafeBigInt = true;
+                decoded[i] = val;
+              }
+              if (!hasUnsafeBigInt) {
+                this.ctx.storage.sql.exec(defaultStmt, ...(decoded as SqlStorageValue[])).toArray();
+              } else {
+                const placeholders = decoded
+                  .map((v) => (typeof v === "bigint" ? "CAST(? AS INTEGER)" : "?"))
+                  .join(", ");
+                const stmt = `INSERT OR REPLACE INTO ${quotedTable} (${colList}) VALUES (${placeholders})`;
+                this.ctx.storage.sql.exec(stmt, ...bindableParams(decoded)).toArray();
+              }
+              rowsImported++;
+            }
+          }
+          for (const idx of schema.indexes ?? []) {
+            if (idx?.sql && !isInternalSchemaName(idx.name)) {
+              this.ctx.storage.sql.exec(idx.sql).toArray();
+            }
+          }
+          for (const view of schema.views ?? []) {
+            if (view?.sql && !isInternalSchemaName(view.name)) {
+              this.ctx.storage.sql.exec(view.sql).toArray();
+            }
+          }
+          for (const trg of schema.triggers ?? []) {
+            if (trg?.sql && !isInternalSchemaName(trg.name)) {
+              this.ctx.storage.sql.exec(trg.sql).toArray();
+            }
+          }
+          if (Array.isArray(schema.sequences) && schema.sequences.length > 0) {
+            const hasSeq =
+              this.ctx.storage.sql
+                .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'sqlite_sequence'")
+                .toArray().length > 0;
+            if (hasSeq) {
+              this.ctx.storage.sql.exec(
+                "DELETE FROM sqlite_sequence WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+              );
+              for (const s of schema.sequences) {
+                if (!isInternalSchemaName(s.name)) {
+                  this.ctx.storage.sql.exec(
+                    "INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)",
+                    s.name,
+                    Number(s.seq),
+                  );
+                }
+              }
+            }
+          }
+        });
+      } finally {
+        this.ctx.storage.sql.exec("PRAGMA foreign_keys = ON");
+      }
+
+      this.r2HydratedChecked = true;
+      console.log(
+        JSON.stringify({
+          type: "do_r2_hydrated",
+          shardId,
+          tables: schema.tables.length,
+          rows: rowsImported,
+          dbBytes: this.ctx.storage.sql.databaseSize,
+        }),
+      );
+    }).finally(() => {
+      this.r2HydrationPromise = null;
+    });
+
+    this.r2HydrationPromise = work;
+    return work;
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -2206,6 +2351,10 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         return Response.json({ ok: false, error: "Expected WebSocket upgrade" }, { status: 426 });
       }
       const nativeSql = url.searchParams.get("nativeSql") === "1";
+      const shardParam = url.searchParams.get("shard");
+      if (nativeSql && shardParam) {
+        await this.ensureHydratedFromR2(shardParam);
+      }
       const readOnly = url.searchParams.get("readOnly") === "1";
       const maxStorageParam = Number(url.searchParams.get("maxStorageBytes") ?? "");
       const maxStorageBytes =
@@ -2344,6 +2493,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     const shardMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)$/);
     if (shardMatch && request.method === "GET") {
       const shardId = decodeURIComponent(shardMatch[1]!);
+      await this.ensureHydratedFromR2(shardId);
       const alarmAt = await this.ctx.storage.getAlarm();
       return Response.json({
         shardId,
@@ -2359,8 +2509,10 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const shardId = decodeURIComponent(shardMatch[1]!);
       return await this.withTurn(async () => {
         this.deliveriesReady = false;
+        this.r2HydratedChecked = true;
         this.recentDeliveries.clear();
         this.quota.resetCache();
+        await this.env.SHARD_ARCHIVE_R2?.delete(this.r2ArchiveKey(shardId)).catch(() => {});
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
         return Response.json({ ok: true, shardId, wiped: true });
@@ -2370,6 +2522,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     // 4. Direct SQL execution: POST /v1/shards/:shardId/sql
     const sqlMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/sql$/);
     if (sqlMatch && request.method === "POST") {
+      const shardId = decodeURIComponent(sqlMatch[1]!);
+      await this.ensureHydratedFromR2(shardId);
       let body: {
         statements?: Array<string | { sql: string; params?: unknown[]; kind?: "exec" | "query" | "batch" }>;
         readOnly?: boolean;
@@ -2522,6 +2676,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     const migrateMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/migrate$/);
     if (migrateMatch && request.method === "POST") {
       const shardId = decodeURIComponent(migrateMatch[1]!);
+      await this.ensureHydratedFromR2(shardId);
       let body: { sqls?: unknown; maxStorageBytes?: number };
       try {
         body = (await request.json()) as typeof body;
@@ -2611,6 +2766,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     const exportMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)\/export$/);
     if (exportMatch && request.method === "POST") {
       const shardId = decodeURIComponent(exportMatch[1]!);
+      if (!url.searchParams.get("noHydrate")) {
+        await this.ensureHydratedFromR2(shardId);
+      }
       let body: {
         cursor?: ExportCursor | null;
         maxRowsPerPage?: number;
@@ -2815,6 +2973,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         try {
           if (mode === "reset") {
             this.deliveriesReady = false;
+            this.r2HydratedChecked = true;
             this.recentDeliveries.clear();
             this.quota.resetCache();
             const tables = body.schema?.tables;
