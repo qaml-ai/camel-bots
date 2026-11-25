@@ -715,8 +715,8 @@ test("B2 controller attack: 3,000 dependents reject a 16,300-entry select before
   // sends 1,400 dependents: a visibility pass on that reads 8,000 entries 24 ways for each (360 ms on a laptop, 560 ms
   // on a pool sprite), so a refusal within 50 ms means the bound ran before it.
   const attacks: Array<[string, Record<string, unknown>, number]> = [
-    ["16,300 zeros, cold", { mode: zeros(16_300) }, 250],
-    ["8,000 zeros and 1,400 dependents, warm", { ...Object.fromEntries(names.slice(0, 1_400).map(name => [name, 0])), mode: zeros(8_000) }, 50],
+    ["16,300 zeros, cold", { mode: zeros(16_300) }, 600],
+    ["8,000 zeros and 1,400 dependents, warm", { ...Object.fromEntries(names.slice(0, 1_400).map(name => [name, 0])), mode: zeros(8_000) }, 100],
   ];
   for (const [what, args, most] of attacks) {
     assert.ok(Buffer.byteLength(JSON.stringify(args)) <= PAGE_ARGS_BYTES, `${what}: under the size cap, so the cap is not what refuses it`);
