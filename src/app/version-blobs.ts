@@ -238,11 +238,14 @@ export async function loadVersionPages(
   objects: ObjectStore | undefined,
   row: VersionPagesRow,
 ): Promise<NonNullable<BotVersion["pages"]> | null> {
+  if (row.pages != null) {
+    return row.pages;
+  }
   if (row.inline === true || row.script != null) {
-    return row.pages ?? null;
+    return null;
   }
   if (!row.blob_key) {
-    return row.pages ?? null;
+    return null;
   }
   const blob = await loadVersionBlob(objects, { blob_key: row.blob_key, script: null });
   return blob.pages ?? null;

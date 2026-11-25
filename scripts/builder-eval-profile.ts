@@ -84,6 +84,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   CLICKHOUSE_TIMEOUT_MS: infrastructure("Keep eval telemetry off production ClickHouse."),
   CLICKHOUSE_READS: infrastructure("Keep eval OLAP reads off production ClickHouse."),
   PG_BOT_EVENTS_RETENTION_DAYS: infrastructure("Keep eval database off production retention pruning."),
+  BOT_VERSIONS_S3_ONLY: infrastructure("Keep eval version blobs in local Postgres without requiring S3-only mode."),
   WORKERD_MAX_CONCURRENT: processSetting(false, "Use the eval pool's capacity."),
   WORKERD_BIN: processSetting(false, "Use the locally installed workerd binary."),
 

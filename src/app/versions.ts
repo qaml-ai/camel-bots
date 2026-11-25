@@ -334,12 +334,18 @@ export class Versions {
 
   /** Page checks need the released trees and manifest; live dispatch loads its own shared script. */
   async releasedPage(bot: string): Promise<Pick<BotVersion, "version" | "manifest" | "pages"> | null> {
-    const { rows } = await this.db.query(`select v.version, v.blob_key, (v.script is not null) as inline, v.manifest, v.pages from bot_releases r
+    const { rows } = await this.db.query(`select v.version, v.manifest, v.pages, v.blob_key from bot_releases r
       join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
     const row = rows[0];
     if (!row) return null;
     const pages = await loadVersionPages(this.blobStore(), row);
     return { version: row.version, manifest: row.manifest, ...(pages ? { pages } : {}) };
+  }
+
+  /** Clear the in-memory bundle LRU cache (used by tests exercising cold-cache loading). */
+  clearCache(): void {
+    this.bundles.clear();
+    this.bytes = 0;
   }
 }
 
