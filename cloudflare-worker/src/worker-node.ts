@@ -3024,28 +3024,21 @@ export async function handleWorkerRequest(
             await Promise.all(item.events.map((ev, i) => node.dispatchEvent(ev, `${item.key}:${i}`)));
           }
         };
-        const work = (async () => {
-          // Run sequentially inside each 128 MiB Worker isolate so peak memory never exceeds 1 bot execution
-          // and Hyperdrive connection pressure stays bounded.
-          for (const item of items) {
-            try {
-              await runItem(item);
-            } catch (error) {
-              console.error(
-                JSON.stringify({
-                  type: "cf_worker_schedule_dispatch_item_failed",
-                  key: item.key,
-                  error: error instanceof Error ? error.message : String(error),
-                }),
-              );
-            }
+        // Execute synchronously (do NOT return 202 + ctx.waitUntil) so the caller's bounded worker pool
+        // enforces strict backpressure and never piles dozens of concurrent dispatches into one 128 MiB isolate.
+        for (const item of items) {
+          try {
+            await runItem(item);
+          } catch (error) {
+            console.error(
+              JSON.stringify({
+                type: "cf_worker_schedule_dispatch_item_failed",
+                key: item.key,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
           }
-        })();
-        if (ctx) {
-          track(work);
-          return jsonResponse({ ok: true, accepted: true, items: items.length }, 202);
         }
-        await work;
         return jsonResponse({ ok: true, accepted: true, items: items.length });
       }
 
@@ -3343,40 +3336,34 @@ export async function runWorkerScheduled(
       );
     }
 
-    // 3. Claim and fan out due bot schedules & alarms using full `Schedules.claimDue()` parity
-    //    (preserves `guild`, `data`, `once`/`claim`, `scope: 'guild'` fan-out, paused bots, and schedule pauses).
+    // 3. Claim and dispatch due bot schedules & alarms using full `Schedules.claimDue()` parity
+    //    with a strict bounded worker pool (concurrency 8, synchronous responses) so we process
+    //    600-1000+ schedules/min while NEVER piling concurrent `waitUntil` executions into one 128 MiB isolate.
     const dispatchScheduledBatch = async (
       items: Array<{ key: string; events: BotEvent[]; alreadyInInbox?: boolean }>,
     ): Promise<number> => {
       let dispatched = 0;
       if (env.DISPATCH_SERVICE) {
-        // Pack up to 10 schedules per Service Binding call (returns 202 immediately via ctx.waitUntil)
-        // so 2,000+ schedules fan out in <2s using <=200 subrequests instead of blocking sequentially.
-        const chunkSize = 2;
-        const chunks: Array<typeof items> = [];
-        for (let i = 0; i < items.length; i += chunkSize) {
-          chunks.push(items.slice(i, i + chunkSize));
-        }
-        const concurrency = 10;
-        for (let i = 0; i < chunks.length; i += concurrency) {
-          const wave = chunks.slice(i, i + concurrency);
-          await Promise.all(
-            wave.map(async (batch) => {
-              try {
-                const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
-                  method: "POST",
-                  headers,
-                  body: JSON.stringify({ batch }),
-                });
-                await res.arrayBuffer().catch(() => {});
-                if (res.ok) dispatched += batch.reduce((n, item) => n + item.events.length, 0);
-                else summary.errors.push(`sched_dispatch_batch: HTTP ${res.status}`);
-              } catch (error) {
-                summary.errors.push(`sched_dispatch_batch: ${error instanceof Error ? error.message : String(error)}`);
-              }
-            }),
-          );
-        }
+        let cursor = 0;
+        const poolSize = Math.min(8, items.length);
+        const runWorker = async () => {
+          while (cursor < items.length) {
+            const item = items[cursor++]!;
+            try {
+              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+                method: "POST",
+                headers,
+                body: JSON.stringify(item),
+              });
+              await res.arrayBuffer().catch(() => {});
+              if (res.ok) dispatched += item.events.length;
+              else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
+            } catch (error) {
+              summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+            }
+          }
+        };
+        await Promise.all(Array.from({ length: poolSize }, runWorker));
         return dispatched;
       }
 
@@ -3409,39 +3396,15 @@ export async function runWorkerScheduled(
       return dispatched;
     };
 
-    if (env.DISPATCH_SERVICE) {
-      // Fan out 4 parallel claimers (each uses `FOR UPDATE OF s SKIP LOCKED` in `Schedules.claimDue`)
-      // for up to 800 schedules/minute without saturating Hyperdrive PG connections.
+    if (node.schedules) {
       try {
-        const workers = 4;
-        const results = await Promise.all(
-          Array.from({ length: workers }, async (_, idx) => {
-            try {
-              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedules/claim", {
-                method: "POST",
-                headers,
-                body: JSON.stringify({ rounds: 2, batchSize: 100 }),
-              });
-              const data = (await res.json().catch(() => null)) as { claimed?: number } | null;
-              if (!res.ok) {
-                summary.errors.push(`schedules_claim_${idx}: HTTP ${res.status}`);
-                return 0;
-              }
-              return Number(data?.claimed ?? 0);
-            } catch (error) {
-              summary.errors.push(`schedules_claim_${idx}: ${error instanceof Error ? error.message : String(error)}`);
-              return 0;
-            }
-          }),
-        );
-        summary.schedulesTriggered += results.reduce((a, b) => a + b, 0);
-      } catch (error) {
-        summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    } else if (node.schedules) {
-      try {
-        const claimed = await node.schedules.claimDue(100);
-        if (claimed.length > 0) {
+        const schedStart = Date.now();
+        const maxBatches = env.DISPATCH_SERVICE ? 14 : 2;
+        const batchSize = 50;
+        for (let batch = 0; batch < maxBatches; batch++) {
+          if (Date.now() - schedStart > 42_000) break;
+          const claimed = await node.schedules.claimDue(batchSize);
+          if (claimed.length === 0) break;
           const items = claimed.map((event) => {
             const key = event.once
               ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
@@ -3449,6 +3412,7 @@ export async function runWorkerScheduled(
             return { key, events: [{ ...event, delivery: key }] };
           });
           summary.schedulesTriggered += await dispatchScheduledBatch(items);
+          if (claimed.length < batchSize) break;
         }
       } catch (error) {
         summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
