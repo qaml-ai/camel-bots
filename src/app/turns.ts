@@ -311,6 +311,8 @@ export class Turns {
     const timer = setTimeout(() => controller.abort(), Math.max(5_000, maxMs));
     try {
       await this.run(row, controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
     } finally {
       clearTimeout(timer);
     }

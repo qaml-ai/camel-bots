@@ -437,6 +437,12 @@ export class AppGatewayPoolController {
         continue;
       }
 
+      if ((existing.intents & Intents.GUILD_PRESENCES) !== 0 && !existing.presences) {
+        existing.presences = new Presences({ max: 5_000 });
+      } else if ((existing.intents & Intents.GUILD_PRESENCES) === 0 && existing.presences) {
+        existing.presences = null;
+      }
+
       if (existing.presenceKey !== desiredPresenceKey) {
         existing.presence = desiredPresence;
         existing.presenceKey = desiredPresenceKey;
