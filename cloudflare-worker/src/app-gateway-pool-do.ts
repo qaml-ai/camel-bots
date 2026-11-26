@@ -1080,7 +1080,7 @@ function createAppStatusReporter(
         headers,
         body,
       });
-      await res.body?.cancel().catch(() => {});
+      await res.arrayBuffer().catch(() => {});
       if (!res.ok) throw new Error(`DISPATCH_SERVICE rejected app-status (${res.status})`);
       return;
     }
@@ -1091,7 +1091,7 @@ function createAppStatusReporter(
     if (!endpoint) return;
 
     const res = await fetchImpl(endpoint, { method: "POST", headers, body });
-    await res.body?.cancel().catch(() => {});
+    await res.arrayBuffer().catch(() => {});
     if (!res.ok) throw new Error(`App status endpoint ${endpoint} rejected update (${res.status})`);
   };
 }

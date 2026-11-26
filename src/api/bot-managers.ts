@@ -619,10 +619,15 @@ export class BotManagers {
   async sweep(): Promise<void> {
     const { rows } = await this.config.db.query(`select id from manager_briefs where state in ('pending', 'sent', 'ended') and ($1::text is null or id > $1) order by id limit 200`, [this.sweepAfter]);
     this.sweepAfter = rows.length === 200 ? rows[rows.length - 1]!.id : null;
-    for (const { id } of rows) {
-      if (this.following.has(id)) continue;
-      try { await this.step(id); }
-      catch (error) { console.error(JSON.stringify({ type: "manager_brief_sweep_failed", brief: id, error: (error as Error).message })); }
+    const ids = rows.map(r => r.id as string).filter(id => !this.following.has(id));
+    const concurrency = 10;
+    for (let i = 0; i < ids.length; i += concurrency) {
+      await Promise.all(
+        ids.slice(i, i + concurrency).map(async (id) => {
+          try { await this.step(id); }
+          catch (error) { console.error(JSON.stringify({ type: "manager_brief_sweep_failed", brief: id, error: (error as Error).message })); }
+        }),
+      );
     }
   }
 

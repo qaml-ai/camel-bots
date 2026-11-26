@@ -2874,6 +2874,7 @@ export async function handleWorkerRequest(
     pathname === "/_internal/gateway/app-status" ||
     pathname === "/_internal/gateway/status" ||
     pathname === "/_internal/schedule/dispatch" ||
+    pathname === "/_internal/feeds/tick" ||
     pathname === "/_internal/voice/callback";
   if (!isLightweightGatewayInternal && env.BLOBS && !hasBundledTemplates()) {
     await ensureTemplatesLoaded(env.BLOBS);
@@ -2980,43 +2981,77 @@ export async function handleWorkerRequest(
       }
 
       if (request.method === "POST" && pathname === "/_internal/schedule/dispatch") {
-        const body = (await request.json().catch(() => null)) as {
-          key?: string;
-          events?: BotEvent[];
-          alreadyInInbox?: boolean;
-        } | null;
-        if (!body || typeof body.key !== "string" || !Array.isArray(body.events) || body.events.length === 0) {
+        type DispatchItem = { key: string; events: BotEvent[]; alreadyInInbox?: boolean };
+        const body = (await request.json().catch(() => null)) as
+          | { batch?: DispatchItem[] }
+          | DispatchItem
+          | null;
+        const items: DispatchItem[] =
+          body && "batch" in body && Array.isArray(body.batch)
+            ? body.batch
+            : body && "key" in body && typeof body.key === "string" && Array.isArray(body.events)
+              ? [body]
+              : [];
+        if (items.length === 0) {
           return jsonResponse({ ok: false, error: "invalid_schedule_dispatch" }, 400);
         }
-        if (body.alreadyInInbox) {
-          for (let i = 0; i < body.events.length; i++) {
-            const ev = body.events[i]!;
-            const deliveryKey =
-              ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
-              (body.events.length === 1 ? body.key : `${body.key}:${i}`);
-            await node.dispatchEvent(ev, deliveryKey);
+        const runItem = async (item: DispatchItem) => {
+          if (item.alreadyInInbox) {
+            for (let i = 0; i < item.events.length; i++) {
+              const ev = item.events[i]!;
+              const deliveryKey =
+                ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+                (item.events.length === 1 ? item.key : `${item.key}:${i}`);
+              await node.dispatchEvent(ev, deliveryKey);
+            }
+            if (node.db) {
+              await node.db
+                .query(
+                  "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
+                  [item.key],
+                )
+                .catch(() => {});
+            }
+            return;
           }
-          if (node.db) {
-            await node.db
-              .query(
-                "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
-                [body.key],
-              )
-              .catch(() => {});
+          if (node.inbox) {
+            await node.inbox.accept(item.key, item.events);
+          } else {
+            await Promise.all(item.events.map((ev, i) => node.dispatchEvent(ev, `${item.key}:${i}`)));
           }
-          return jsonResponse({ ok: true, accepted: true, count: body.events.length });
+        };
+        const work = Promise.allSettled(items.map(runItem));
+        if (ctx) {
+          track(work);
+          return jsonResponse({ ok: true, accepted: true, items: items.length }, 202);
         }
-        const accepted = node.inbox
-          ? await node.inbox.accept(body.key, body.events)
-          : (await Promise.all(body.events.map((ev, i) => node.dispatchEvent(ev, `${body.key}:${i}`))), true);
-        return jsonResponse({ ok: true, accepted, count: body.events.length });
+        await work;
+        return jsonResponse({ ok: true, accepted: true, items: items.length });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/feeds/tick") {
+        if (!node.feeds) {
+          return jsonResponse({ ok: true, skipped: "feeds_not_configured" });
+        }
+        const work = node.feeds.tick();
+        if (ctx) {
+          track(work);
+          return jsonResponse({ ok: true, accepted: true }, 202);
+        }
+        await work;
+        return jsonResponse({ ok: true });
       }
 
       if (request.method === "POST" && pathname === "/_internal/managers/sweep") {
         if (!node.builder) {
           return jsonResponse({ ok: true, skipped: "builder_not_configured" });
         }
-        await node.builder.managers.sweep();
+        const work = node.builder.managers.sweep();
+        if (ctx) {
+          track(work);
+          return jsonResponse({ ok: true, accepted: true }, 202);
+        }
+        await work;
         return jsonResponse({ ok: true });
       }
 
@@ -3251,46 +3286,62 @@ export async function runWorkerScheduled(
       items: Array<{ key: string; events: BotEvent[]; alreadyInInbox?: boolean }>,
     ): Promise<number> => {
       let dispatched = 0;
-      const concurrency = 25;
-      for (let i = 0; i < items.length; i += concurrency) {
-        const wave = items.slice(i, i + concurrency);
-        await Promise.all(
-          wave.map(async (item) => {
-            try {
-              if (env.DISPATCH_SERVICE) {
-                const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/schedule/dispatch", {
+      if (env.DISPATCH_SERVICE) {
+        // Pack up to 10 schedules per Service Binding call (returns 202 immediately via ctx.waitUntil)
+        // so 2,000+ schedules fan out in <2s using <=200 subrequests instead of blocking sequentially.
+        const chunkSize = 10;
+        const chunks: Array<typeof items> = [];
+        for (let i = 0; i < items.length; i += chunkSize) {
+          chunks.push(items.slice(i, i + chunkSize));
+        }
+        const concurrency = 20;
+        for (let i = 0; i < chunks.length; i += concurrency) {
+          const wave = chunks.slice(i, i + concurrency);
+          await Promise.all(
+            wave.map(async (batch) => {
+              try {
+                const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
                   method: "POST",
                   headers,
-                  body: JSON.stringify(item),
+                  body: JSON.stringify({ batch }),
                 });
-                await res.body?.cancel().catch(() => {});
-                if (res.ok) dispatched += item.events.length;
-                else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
-              } else if (item.alreadyInInbox) {
-                for (let idx = 0; idx < item.events.length; idx++) {
-                  const ev = item.events[idx]!;
-                  await node.dispatchEvent(ev, item.events.length === 1 ? item.key : `${item.key}:${idx}`);
-                }
-                if (node.db) {
-                  await node.db
-                    .query("update event_inbox set done_at = now() where key = $1", [item.key])
-                    .catch(() => {});
-                }
-                dispatched += item.events.length;
-              } else if (node.inbox) {
-                await node.inbox.accept(item.key, item.events);
-                dispatched += item.events.length;
-              } else {
-                for (let idx = 0; idx < item.events.length; idx++) {
-                  await node.dispatchEvent(item.events[idx]!, item.key);
-                }
-                dispatched += item.events.length;
+                await res.arrayBuffer().catch(() => {});
+                if (res.ok) dispatched += batch.reduce((n, item) => n + item.events.length, 0);
+                else summary.errors.push(`sched_dispatch_batch: HTTP ${res.status}`);
+              } catch (error) {
+                summary.errors.push(`sched_dispatch_batch: ${error instanceof Error ? error.message : String(error)}`);
               }
-            } catch (error) {
-              summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+            }),
+          );
+        }
+        return dispatched;
+      }
+
+      for (const item of items) {
+        try {
+          if (item.alreadyInInbox) {
+            for (let idx = 0; idx < item.events.length; idx++) {
+              const ev = item.events[idx]!;
+              await node.dispatchEvent(ev, item.events.length === 1 ? item.key : `${item.key}:${idx}`);
             }
-          }),
-        );
+            if (node.db) {
+              await node.db
+                .query("update event_inbox set done_at = now() where key = $1", [item.key])
+                .catch(() => {});
+            }
+            dispatched += item.events.length;
+          } else if (node.inbox) {
+            await node.inbox.accept(item.key, item.events);
+            dispatched += item.events.length;
+          } else {
+            for (let idx = 0; idx < item.events.length; idx++) {
+              await node.dispatchEvent(item.events[idx]!, item.key);
+            }
+            dispatched += item.events.length;
+          }
+        } catch (error) {
+          summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       return dispatched;
     };
@@ -3298,10 +3349,10 @@ export async function runWorkerScheduled(
     if (node.schedules) {
       try {
         const schedStart = Date.now();
-        const maxBatches = env.DISPATCH_SERVICE ? 15 : 2;
+        const maxBatches = env.DISPATCH_SERVICE ? 20 : 2;
         const batchSize = 100;
         for (let batch = 0; batch < maxBatches; batch++) {
-          if (Date.now() - schedStart > 35_000) break;
+          if (Date.now() - schedStart > 20_000) break;
           const claimed = await node.schedules.claimDue(batchSize);
           if (claimed.length === 0) break;
           const items = claimed.map((event) => {
@@ -3318,16 +3369,18 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 4. Poll RSS/Atom feeds (`Feeds.tick`) and sweep pending `event_inbox` rows (e.g. `feed:*` events).
-    if (node.feeds) {
+    // 4. Kick RSS/Atom feed polling (`/_internal/feeds/tick`, async 202) and sweep pending `event_inbox` rows (`feed:*`).
+    if (env.DISPATCH_SERVICE) {
       try {
-        await Promise.race([
-          node.feeds.tick(),
-          new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
-        ]);
-        summary.feedsTicked = true;
+        const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/feeds/tick", {
+          method: "POST",
+          headers,
+        });
+        await res.arrayBuffer().catch(() => {});
+        if (res.ok) summary.feedsTicked = true;
+        else summary.errors.push(`feeds_tick: HTTP ${res.status}`);
       } catch (error) {
-        summary.errors.push(`feeds: ${error instanceof Error ? error.message : String(error)}`);
+        summary.errors.push(`feeds_tick: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
@@ -3343,7 +3396,7 @@ export async function runWorkerScheduled(
                and node is null
                and created_at > now() - interval '6 hours'
              order by due_at asc
-             limit 50
+             limit 100
              for update skip locked
            )
            returning key, events`,
@@ -3361,14 +3414,14 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 5. Sweep open `manager_briefs` so delegated bot manager agents settle and deliver answers reliably.
+    // 5. Kick `BotManagers.sweep()` (`/_internal/managers/sweep`, async 202) so delegated bot manager briefs settle.
     if (env.DISPATCH_SERVICE) {
       try {
         const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/managers/sweep", {
           method: "POST",
           headers,
         });
-        await res.body?.cancel().catch(() => {});
+        await res.arrayBuffer().catch(() => {});
         if (res.ok) summary.managersSwept = true;
         else summary.errors.push(`managers_sweep: HTTP ${res.status}`);
       } catch (error) {
