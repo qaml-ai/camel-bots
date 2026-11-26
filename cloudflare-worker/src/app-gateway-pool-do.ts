@@ -25,6 +25,7 @@ import {
   DEFAULT_RECONNECT_MAX_MS,
   EDGE_INTENTS,
   FATAL_CLOSE_CODES,
+  FORWARDED_GATEWAY_EVENTS,
   GatewayOp,
   Intents,
   NEW_SESSION_CLOSE_CODES,
@@ -220,6 +221,7 @@ interface ManagedAppConnection {
   sessionId: string | null;
   resumeGatewayUrl: string | null;
   seq: number | null;
+  persistedSeq: number | null;
 
   heartbeatIntervalMs: number | null;
   heartbeatTimer: ReturnType<typeof setTimeout> | null;
@@ -484,6 +486,10 @@ export class AppGatewayPoolController {
         continue;
       }
 
+      if (conn.sessionId && conn.seq !== null && conn.seq !== conn.persistedSeq) {
+        this.#track(this.#persistSession(conn));
+      }
+
       if (conn.heartbeatIntervalMs !== null && conn.ws.readyState === WS_OPEN) {
         const elapsed = now - (conn.lastHeartbeatSentAt ?? 0);
         if (elapsed >= conn.heartbeatIntervalMs) {
@@ -610,6 +616,7 @@ export class AppGatewayPoolController {
       sessionId: canRestore ? saved.sessionId : null,
       resumeGatewayUrl: canRestore ? saved.resumeGatewayUrl : null,
       seq: canRestore ? saved.seq : null,
+      persistedSeq: canRestore ? saved.seq : null,
       heartbeatIntervalMs: null,
       heartbeatTimer: null,
       reconnectTimer: null,
@@ -676,9 +683,6 @@ export class AppGatewayPoolController {
   #onPayload(conn: ManagedAppConnection, payload: GatewayPayload): void {
     if (typeof payload.s === "number") {
       conn.seq = payload.s;
-      if (conn.sessionId && conn.resumeGatewayUrl) {
-        this.#track(this.#persistSession(conn));
-      }
     }
 
     switch (payload.op) {
@@ -746,7 +750,7 @@ export class AppGatewayPoolController {
           }
         }
 
-        if (payload.t && this.#onDispatch) {
+        if (payload.t && this.#onDispatch && FORWARDED_GATEWAY_EVENTS.has(payload.t)) {
           const envelope: GatewayDispatchEnvelope = {
             source: "app",
             applicationId: conn.applicationId,
@@ -922,6 +926,9 @@ export class AppGatewayPoolController {
       ws?.close(RECONNECT_CLOSE, "reconnecting");
     } catch {}
     if (!resume) this.#clearSession(conn);
+    else if (conn.sessionId && conn.seq !== null && conn.seq !== conn.persistedSeq) {
+      this.#track(this.#persistSession(conn));
+    }
     this.#scheduleReconnect(conn, delayOverrideMs);
   }
 
@@ -1003,6 +1010,7 @@ export class AppGatewayPoolController {
 
   async #persistSession(conn: ManagedAppConnection): Promise<void> {
     if (!conn.sessionId || conn.seq === null) return;
+    conn.persistedSeq = conn.seq;
     const data: PersistedAppSession = {
       sessionId: conn.sessionId,
       resumeGatewayUrl: conn.resumeGatewayUrl ?? conn.gatewayUrl,
@@ -1018,6 +1026,7 @@ export class AppGatewayPoolController {
     conn.sessionId = null;
     conn.resumeGatewayUrl = null;
     conn.seq = null;
+    conn.persistedSeq = null;
     this.#track(this.#storage.delete(sessionStorageKey(conn.applicationId)));
   }
 

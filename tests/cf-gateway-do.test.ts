@@ -252,6 +252,9 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     }
     await ctx.flush();
 
+    // Seq is checkpointed on alarm (not per-packet) to avoid millions of DO storage writes.
+    assert.equal(await storage.get("seq"), 1);
+    await controller.onAlarm();
     assert.equal(await storage.get("seq"), 9);
     assert.equal(dispatches.length, 9); // READY + 8 events
     assert.deepEqual(
@@ -342,6 +345,7 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     await ctx1.flush();
 
     assert.equal(sockets[1]!.sent.at(-1)?.op, GatewayOp.PRESENCE_UPDATE);
+    await first.onAlarm();
     assert.equal(await storage.get("seq"), 45);
 
     // Now simulate full Durable Object eviction & cold restart with a brand-new controller on the SAME storage!
@@ -742,6 +746,10 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.equal(pool.status().totalApps, 1);
 
     // 4. Cold pool restart with the same DO storage resumes appA using OP 6 RESUME!
+    // Checkpoint updated seq via periodic alarm before simulating DO eviction.
+    await pool.onAlarm();
+    await ctx.flush();
+
     const resumedSockets: MockWebSocket[] = [];
     const restartedPool = new AppGatewayPoolController({
       storage,

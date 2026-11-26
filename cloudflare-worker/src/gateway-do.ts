@@ -349,6 +349,7 @@ export class SharedGatewayController {
   #sessionId: string | null = null;
   #resumeGatewayUrl: string | null = null;
   #seq: number | null = null;
+  #persistedSeq: number | null = null;
   #botUserId: string | null = null;
 
   #heartbeatIntervalMs: number | null = null;
@@ -404,7 +405,10 @@ export class SharedGatewayController {
     ]);
     if (typeof sessionId === "string" && sessionId.length > 0) this.#sessionId = sessionId;
     if (typeof resumeUrl === "string" && resumeUrl.length > 0) this.#resumeGatewayUrl = resumeUrl;
-    if (typeof seq === "number" && Number.isFinite(seq)) this.#seq = seq;
+    if (typeof seq === "number" && Number.isFinite(seq)) {
+      this.#seq = seq;
+      this.#persistedSeq = seq;
+    }
     if (savedConfig) {
       if (this.#shardId === 0 && savedConfig.shardId !== 0) this.#shardId = savedConfig.shardId;
       if (this.#totalShards === 1 && savedConfig.totalShards !== 1) this.#totalShards = savedConfig.totalShards;
@@ -507,6 +511,12 @@ export class SharedGatewayController {
 
     const now = this.#now();
     await this.#armWatchdogAlarm();
+
+    // Checkpoint seq to DO storage periodically (every 25s alarm) instead of on every incoming WS packet (~99% fewer DO writes!).
+    if (this.#seq !== null && this.#seq !== this.#persistedSeq) {
+      this.#persistedSeq = this.#seq;
+      await this.#storage.put(STORAGE_KEYS.SEQ, this.#seq);
+    }
 
     if (this.#state === "fatal" || !this.#token) return;
 
@@ -656,7 +666,6 @@ export class SharedGatewayController {
   #onPayload(payload: GatewayPayload): void {
     if (typeof payload.s === "number") {
       this.#seq = payload.s;
-      this.#track(this.#storage.put(STORAGE_KEYS.SEQ, payload.s));
     }
 
     switch (payload.op) {
@@ -825,7 +834,11 @@ export class SharedGatewayController {
       this.#sessionId = null;
       this.#resumeGatewayUrl = null;
       this.#seq = null;
+      this.#persistedSeq = null;
       this.#track(this.#clearSession());
+    } else if (this.#seq !== null && this.#seq !== this.#persistedSeq) {
+      this.#persistedSeq = this.#seq;
+      this.#track(this.#storage.put(STORAGE_KEYS.SEQ, this.#seq));
     }
     this.#scheduleReconnect(delayOverrideMs);
   }
@@ -880,7 +893,10 @@ export class SharedGatewayController {
     const writes: Promise<void>[] = [];
     if (this.#sessionId !== null) writes.push(this.#storage.put(STORAGE_KEYS.SESSION_ID, this.#sessionId));
     if (this.#resumeGatewayUrl !== null) writes.push(this.#storage.put(STORAGE_KEYS.RESUME_URL, this.#resumeGatewayUrl));
-    if (this.#seq !== null) writes.push(this.#storage.put(STORAGE_KEYS.SEQ, this.#seq));
+    if (this.#seq !== null) {
+      this.#persistedSeq = this.#seq;
+      writes.push(this.#storage.put(STORAGE_KEYS.SEQ, this.#seq));
+    }
     await Promise.all(writes);
   }
 
@@ -888,6 +904,7 @@ export class SharedGatewayController {
     this.#sessionId = null;
     this.#resumeGatewayUrl = null;
     this.#seq = null;
+    this.#persistedSeq = null;
     await this.#storage.delete([STORAGE_KEYS.SESSION_ID, STORAGE_KEYS.RESUME_URL, STORAGE_KEYS.SEQ]);
   }
 
@@ -945,6 +962,36 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
   "INTERACTION_CREATE",
 ]);
 
+/** Strips multi-MB guild arrays (`members`, `presences`, `emojis`, `stickers`, `roles`) before forwarding over RPC. */
+function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+  if ((envelope.type !== "GUILD_CREATE" && envelope.type !== "GUILD_UPDATE") || !envelope.data || typeof envelope.data !== "object") {
+    return envelope;
+  }
+  const d = envelope.data as Record<string, unknown>;
+  const channels = Array.isArray(d.channels)
+    ? (d.channels as Array<Record<string, unknown>>).map((c) => ({
+        id: c.id,
+        type: c.type,
+        flags: c.flags,
+      }))
+    : undefined;
+  return {
+    ...envelope,
+    data: {
+      id: d.id,
+      name: d.name,
+      unavailable: d.unavailable,
+      member_count: d.member_count,
+      preferred_locale: d.preferred_locale,
+      features: d.features,
+      premium_tier: d.premium_tier,
+      owner_id: d.owner_id,
+      joined_at: d.joined_at,
+      ...(channels ? { channels } : {}),
+    },
+  };
+}
+
 /** Creates a dispatch forwarder that posts GatewayDispatchEnvelope to DISPATCH_SERVICE or HTTP endpoint. */
 export function createDispatchForwarder(
   env: { INTERNAL_SECRET?: string; DISPATCH_URL?: string; WORKER_ORIGIN?: string; DISPATCH_SERVICE?: FetcherLike },
@@ -952,11 +999,9 @@ export function createDispatchForwarder(
 ): (envelope: GatewayDispatchEnvelope) => Promise<void> {
   return async (envelope) => {
     if (!FORWARDED_GATEWAY_EVENTS.has(envelope.type)) return;
-    // Skip bulk GUILD_CREATE bursts on reconnect/startup for BYO apps when already known? Wait: keep GUILD_CREATE,
-    // but skip noisy READY/RESUMED/PRESENCE_UPDATE/TYPING_START/etc. already excluded above.
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
-    const body = JSON.stringify(envelope);
+    const body = JSON.stringify(trimGatewayEnvelope(envelope));
 
     if (env.DISPATCH_SERVICE) {
       const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/dispatch", {
