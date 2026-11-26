@@ -34,6 +34,7 @@ import { R2ObjectStore, type R2BucketLike } from "../../src/storage/r2-object-st
 import { Ownership, WorkerdBotStore, type BotStoreLike } from "../../src/storage/index.ts";
 import { CfWorkerdClient, CfWorkerdExec, type ServiceBindingFetcher } from "../../src/runtime/cf-workerd-client.ts";
 import { WorkerBuilds, codeOf } from "../../src/runtime/cf-build.ts";
+import { registerDefaultBuilds } from "../../src/runtime/build.ts";
 import { createCloudflareImagesRedraw, type CloudflareImagesBinding } from "../../src/runtime/cf-pictures.ts";
 import {
   createCfSvgRenderer,
@@ -954,6 +955,7 @@ export interface WorkerNode {
 
 // Isolate-level pure-JS TypeScript bundler/typechecker (reuses parsed ES2023 + SDK lib ASTs across requests).
 const sharedBuilds = new WorkerBuilds();
+registerDefaultBuilds(sharedBuilds);
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 let templatesLoadPromise: Promise<void> | null = null;
