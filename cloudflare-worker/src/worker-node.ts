@@ -170,7 +170,7 @@ import { Creators } from "../../src/app/creators.ts";
 import { CREATOR_ROLE, DEFAULT_CREATORS_MODE, type CreatorsMode } from "../../src/shared/creators.ts";
 import { FREE_TIER } from "../../src/shared/free-tier.ts";
 import { AiCallStats, CamelRunAi } from "../../src/app/ai.ts";
-import { BotAgents } from "../../src/app/agents.ts";
+import { BotAgents, type PreviewTurn } from "../../src/app/agents.ts";
 import { Turns } from "../../src/app/turns.ts";
 import { ErlcFeed } from "../../src/app/erlc-feed.ts";
 import { PreviewRuns } from "../../src/app/preview-runs.ts";
@@ -178,7 +178,7 @@ import { PreviewFiles } from "../../src/app/preview-files.ts";
 import { PgServerCopies } from "../../src/app/server-copy.ts";
 import { PreviewServer } from "../../src/app/preview-server.ts";
 import { TestServerCounts } from "../../src/app/test-server-counts.ts";
-import { Dispatcher, type DispatcherOptions } from "../../src/app/dispatcher.ts";
+import { Dispatcher, type Dispatched, type DispatcherOptions } from "../../src/app/dispatcher.ts";
 import { builderV2TenantFromEnv, v2RuntimeUrl, type BuilderV2Tenant } from "../../src/app/builder-v2.ts";
 import {
   TWITCH_OFF_RELEASE,
@@ -229,6 +229,7 @@ import { OpsReadTokens } from "../../src/ops/read-tokens.ts";
 import { ownerNoticeDm } from "../../src/ops/owner-notices.ts";
 import { TRIAGE_DAILY_USD } from "../../src/ops/triage-agent.ts";
 import type {
+  AgentEvent,
   AuthorizedEvent,
   BotEvent,
   InteractionEvent,
@@ -1678,6 +1679,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       });
     }
 
+    let previewDeliver:
+      | ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>)
+      | undefined;
+
     turns = new Turns({
       db,
       node: nodeName,
@@ -1703,6 +1708,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       runs,
       previewDailyUsd,
       ...(previewFiles ? { previewFiles } : {}),
+      previewDeliver: (event, preview, costUsd) =>
+        previewDeliver
+          ? previewDeliver(event, preview, costUsd)
+          : Promise.resolve({ ran: false as const, reason: "Previews are not served on this node", retry: true }),
     });
 
     const release = async (bot: string, version: number, healBase?: number) => {
@@ -1851,6 +1860,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
     botsRef = bots;
+    previewDeliver = (event, preview, costUsd) => bots!.previewAgentEvent(event, preview, costUsd);
 
     const publicLinksMode = env.PUBLIC_LINKS === "off" ? "off" : "on";
     const publicLinks = new PublicLinks({
@@ -3427,18 +3437,24 @@ export async function runWorkerScheduled(
           sendQueueBatches(slowQueue, [
             { body: { kind: "feeds_tick" } },
             { body: { kind: "managers_sweep", limit: 60 } },
-            { body: { kind: "turns_sweep", limit: 40 } },
+            { body: { kind: "turns_sweep", limit: 60 } },
             { body: { kind: "help_deliver" } },
             { body: { kind: "erlc_tick", sync: true } },
             { body: { kind: "erlc_tick" }, delaySeconds: 20 },
             { body: { kind: "erlc_tick" }, delaySeconds: 40 },
           ]),
           sendQueueBatches(env.JOBS_QUEUE, [
-            { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 10 },
-            { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 20 },
-            { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 30 },
-            { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 40 },
-            { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 50 },
+            { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
+            { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 10 },
+            { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 15 },
+            { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 20 },
+            { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 25 },
+            { body: { kind: "schedule_claim", round: 6 }, delaySeconds: 30 },
+            { body: { kind: "schedule_claim", round: 7 }, delaySeconds: 35 },
+            { body: { kind: "schedule_claim", round: 8 }, delaySeconds: 40 },
+            { body: { kind: "schedule_claim", round: 9 }, delaySeconds: 45 },
+            { body: { kind: "schedule_claim", round: 10 }, delaySeconds: 50 },
+            { body: { kind: "schedule_claim", round: 11 }, delaySeconds: 55 },
           ]),
         ]);
         summary.feedsTicked = true;
@@ -3750,7 +3766,12 @@ export async function handleWorkerQueue(
 ): Promise<QueueBatchSummary> {
   return workerEnvStorage.run(env, async () => {
     const needsFullNode = batch.messages.some(
-      (m) => m.body?.kind === "managers_sweep" || m.body?.kind === "manager_step" || m.body?.kind === "help_deliver",
+      (m) =>
+        m.body?.kind === "managers_sweep" ||
+        m.body?.kind === "manager_step" ||
+        m.body?.kind === "help_deliver" ||
+        m.body?.kind === "turns_sweep" ||
+        m.body?.kind === "agent_turn",
     );
     if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
       await ensureTemplatesLoaded(env.BLOBS);

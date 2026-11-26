@@ -417,7 +417,7 @@ export class Turns {
     const folded = new TurnText(row.stream?.working);
     let cursor: string | null = null;
     let record: RequestRecord | undefined;
-    let checked = Date.now();
+    let checked = 0;
     const overdue = new Date(row.created_at).getTime() + TURN_LIMITS.overdueMs;
     try {
       while (!signal.aborted) {
@@ -432,9 +432,11 @@ export class Turns {
           continue;
         }
         let responded = false;
+        let sawEvents = false;
         try {
           const polled = await camelRun.events(row.agent_id, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
           cursor = polled.cursor;
+          sawEvents = polled.events.length > 0;
           for (const { data } of polled.events) {
             if (data.type === "snapshot" && data.requestId === row.id) folded.snapshot(data.turn);
             else if (data.type === "event" && data.event?.type === "file_presented" && (data.requestId === row.id || !data.requestId)) await stream.present(data.event.file, data.event.url);
@@ -450,8 +452,10 @@ export class Turns {
           }
           throw error;
         }
-        // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
-        if (responded || Date.now() - checked > 120_000) {
+        // The outcome is the request's record: asked for when the stream says it settled, on initial connect or
+        // empty long-poll (so already-settled turns or serverless 45s `runOne` slices never miss completion),
+        // and periodically every 20s while streaming.
+        if (responded || !sawEvents || Date.now() - checked > 20_000) {
           checked = Date.now();
           record = await camelRun.request(row.agent_id, row.id, responded ? 10 : 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
           if (record.state !== "running") break;
