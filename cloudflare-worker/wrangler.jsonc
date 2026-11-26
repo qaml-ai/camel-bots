@@ -150,23 +150,35 @@
     ]
   },
 
-  // Durable background job queue (`camel-bots-jobs`) for schedules, alarms, RSS/Atom feeds,
-  // and BotManagers sweeps with platform-enforced concurrency cap (`max_concurrency: 12`), retries, and DLQ:
+  // Cloudflare Queues: split fast schedules/alarms (`JOBS_QUEUE`) from long-running agent turns & sweeps
+  // (`SLOW_QUEUE`) so 45s `agent_turn` streams never head-of-line block sub-second schedule & alarm execution:
   "queues": {
     "producers": [
       {
         "binding": "JOBS_QUEUE",
         "queue": "camel-bots-jobs"
+      },
+      {
+        "binding": "SLOW_QUEUE",
+        "queue": "camel-bots-slow"
       }
     ],
     "consumers": [
       {
         "queue": "camel-bots-jobs",
-        "max_batch_size": 2,
+        "max_batch_size": 1,
         "max_batch_timeout": 1,
-        "max_concurrency": 16,
+        "max_concurrency": 30,
         "max_retries": 3,
         "dead_letter_queue": "camel-bots-jobs-dlq"
+      },
+      {
+        "queue": "camel-bots-slow",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_concurrency": 20,
+        "max_retries": 3,
+        "dead_letter_queue": "camel-bots-slow-dlq"
       }
     ]
   },

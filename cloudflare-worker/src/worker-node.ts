@@ -417,6 +417,7 @@ export interface WorkerEnv {
   VOICE_SERVICE?: FetcherLike;
   DISPATCH_SERVICE?: FetcherLike;
   JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
+  SLOW_QUEUE?: QueueProducerLike<WorkerQueueJob>;
   ASSETS?: FetcherLike;
 
   // Non-secret config vars
@@ -1524,8 +1525,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       previewTranscribe: (owner, bot, audio) => ai!.transcribe({ bot, preview: { owner } }, audio),
       publicUrl,
       onStarted: (turnId) => {
-        if (env.JOBS_QUEUE) {
-          void env.JOBS_QUEUE.send({ kind: "agent_turn", turnId }).catch((error) => {
+        const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+        if (q) {
+          void q.send({ kind: "agent_turn", turnId }).catch((error) => {
             console.error(
               JSON.stringify({
                 type: "cf_worker_agent_turn_enqueue_failed",
@@ -3380,7 +3382,7 @@ export async function runWorkerScheduled(
         continue;
       }
       emptyCalls = 0;
-      const packed = packScheduleQueueJobs(claimed.map(toScheduleJob), 10);
+      const packed = packScheduleQueueJobs(claimed.map(toScheduleJob), 5);
       await sendQueueBatches(queue, packed);
       total += claimed.length;
     }
@@ -3388,24 +3390,28 @@ export async function runWorkerScheduled(
   };
 
   try {
-    // 0. When `JOBS_QUEUE` is bound (production), enqueue all durable background jobs AND claim the `:00`
-    //    schedule/alarm wave FIRST (before DO gateway reconcile) so 60s intervals and short alarms never
-    //    wait 15-45s behind BYO gateway reconciliation. Five staggered `schedule_claim` jobs at +10..50s
-    //    keep schedule & alarm latency under ~10 seconds across the entire minute!
+    // 0. When `JOBS_QUEUE` is bound (production), enqueue slow housekeeping into `SLOW_QUEUE` (or `JOBS_QUEUE`
+    //    fallback), enqueue 5 staggered `schedule_claim` jobs at +10..50s into fast `JOBS_QUEUE`, and claim the
+    //    `:00` schedule/alarm wave FIRST (before DO gateway reconcile) so alarms execute in <2s!
     if (env.JOBS_QUEUE) {
+      const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
       try {
-        await sendQueueBatches(env.JOBS_QUEUE, [
-          { body: { kind: "feeds_tick" } },
-          { body: { kind: "managers_sweep", limit: 40 } },
-          { body: { kind: "turns_sweep", limit: 40 } },
-          { body: { kind: "erlc_tick", sync: true } },
-          { body: { kind: "erlc_tick" }, delaySeconds: 20 },
-          { body: { kind: "erlc_tick" }, delaySeconds: 40 },
-          { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 10 },
-          { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 20 },
-          { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 30 },
-          { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 40 },
-          { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 50 },
+        await Promise.all([
+          sendQueueBatches(slowQueue, [
+            { body: { kind: "feeds_tick" } },
+            { body: { kind: "managers_sweep", limit: 40 } },
+            { body: { kind: "turns_sweep", limit: 40 } },
+            { body: { kind: "erlc_tick", sync: true } },
+            { body: { kind: "erlc_tick" }, delaySeconds: 20 },
+            { body: { kind: "erlc_tick" }, delaySeconds: 40 },
+          ]),
+          sendQueueBatches(env.JOBS_QUEUE, [
+            { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 10 },
+            { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 20 },
+            { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 30 },
+            { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 40 },
+            { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 50 },
+          ]),
         ]);
         summary.feedsTicked = true;
         summary.managersSwept = true;
@@ -3792,20 +3798,22 @@ export async function handleWorkerQueue(
               await node.erlcFeed.tick();
             }
           } else if (job.kind === "turns_sweep") {
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             if (node.turns) {
               const swept = await node.turns.claimSweep(job.limit ?? 40);
-              if (swept.running.length > 0 && env.JOBS_QUEUE) {
+              if (swept.running.length > 0 && slowQueue) {
                 await sendQueueBatches(
-                  env.JOBS_QUEUE,
+                  slowQueue,
                   swept.running.map((turnId) => ({ body: { kind: "agent_turn" as const, turnId } })),
                 );
               }
             }
           } else if (job.kind === "agent_turn") {
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             if (node.turns && job.turnId) {
               const outcome = await node.turns.runOne(job.turnId, 45_000);
-              if (outcome === "reschedule" && env.JOBS_QUEUE) {
-                await env.JOBS_QUEUE.send({ kind: "agent_turn", turnId: job.turnId }, { delaySeconds: 2 });
+              if (outcome === "reschedule" && slowQueue) {
+                await slowQueue.send({ kind: "agent_turn", turnId: job.turnId }, { delaySeconds: 2 });
               }
             }
           } else if (job.kind === "schedule_claim") {
@@ -3827,7 +3835,7 @@ export async function handleWorkerQueue(
                     : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
                   return { key, events: [{ ...event, delivery: key }] };
                 });
-                await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(items, 10));
+                await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(items, 5));
                 total += claimed.length;
               }
             }

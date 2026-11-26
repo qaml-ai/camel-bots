@@ -14,7 +14,7 @@ export const SCHEDULE_LIMITS = Object.freeze({
   /** `data`'s JSON, in bytes. */
   dataBytes: 4_096,
   /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
-  alarmLeaseMs: 30_000, alarmAttempts: 10,
+  alarmLeaseMs: 120_000, alarmAttempts: 10,
   /**
    * An alarm whose handler failed on the platform's side (`retry`) fires again after 2, 4, 8 and 16 minutes: 5 runs in
    * all over 30 minutes, then it is dropped. Counted in `attempts`, which counts claims: a claim whose lease lapsed
