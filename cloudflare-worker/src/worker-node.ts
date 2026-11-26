@@ -239,6 +239,46 @@ registerImageRenderer({
   renderSvgToPng: (svg, options) => createCfSvgRenderer().renderSvg(svg, options),
 });
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
+
+/**
+ * Cloudflare Workers `fetch()` throws `TypeError: Invalid redirect value` whenever `redirect: "error"` is passed
+ * (used across `src/` for SSRF protection). This wrapper translates `redirect: "error"` to `redirect: "manual"` and
+ * rejects any 3xx redirect response with a `TypeError`, preserving strict no-redirect semantics on Workers.
+ */
+export function wrapFetchForWorkers(baseFetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  if ((baseFetch as unknown as Record<symbol, unknown>)[FETCH_COMPAT_INSTALLED]) {
+    return baseFetch;
+  }
+  const wrapped: typeof globalThis.fetch = async (input, init) => {
+    const wantsError =
+      init?.redirect === "error" ||
+      (init?.redirect === undefined && input instanceof Request && input.redirect === "error");
+    if (!wantsError) {
+      return baseFetch(input, init);
+    }
+    const nextInit: RequestInit = { ...init, redirect: "manual" };
+    const nextInput = input instanceof Request && input.redirect === "error" ? new Request(input, nextInit) : input;
+    const response =
+      nextInput !== input ? await baseFetch(nextInput) : await baseFetch(input, nextInit);
+    if (
+      REDIRECT_STATUSES.has(response.status) ||
+      (response.status >= 300 && response.status < 400 && response.headers.has("location"))
+    ) {
+      await response.body?.cancel().catch(() => {});
+      throw new TypeError(`Unexpected redirect (${response.status})`);
+    }
+    return response;
+  };
+  (wrapped as unknown as Record<symbol, unknown>)[FETCH_COMPAT_INSTALLED] = true;
+  return wrapped;
+}
+
+if (typeof globalThis.fetch === "function") {
+  globalThis.fetch = wrapFetchForWorkers(globalThis.fetch);
+}
+
 /** Structural subset of Cloudflare `Hyperdrive` binding. */
 export interface HyperdriveLike {
   readonly connectionString: string;
@@ -685,6 +725,8 @@ function resolvePictureHost(env: WorkerEnv, publicUrl: string): string {
 
 /** Optional overrides for dependency injection in tests. */
 export interface WorkerNodeOptions {
+  /** `"dispatch"` skips heavy HTTP API / Builder / Ops / MCP assembly on hot gateway dispatch & cron paths. */
+  mode?: "full" | "dispatch";
   db?: Db;
   builds?: WorkerBuilds;
   pool?: CodeExecutor;
@@ -1457,6 +1499,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       await agents!.apply(bot, prepared);
     };
 
+    if (options.mode !== "dispatch") {
     const creditLedger = new CreditLedger({ db, credits });
     const draftsV2 = {
       apiKey: v2Tenant.apiKey,
@@ -1838,6 +1881,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       team,
       credits,
     });
+    }
   }
 
   return {
@@ -2645,7 +2689,15 @@ export async function handleWorkerRequest(
   const url = new URL(request.url);
   const { pathname } = url;
 
-  const node = createWorkerNode(env, options);
+  const isLightweightGatewayInternal =
+    pathname === "/_internal/gateway/dispatch" ||
+    pathname === "/_internal/gateway/apps" ||
+    pathname === "/_internal/gateway/app-status" ||
+    pathname === "/_internal/gateway/status";
+  const node = createWorkerNode(env, {
+    ...options,
+    ...(isLightweightGatewayInternal && !options?.mode ? { mode: "dispatch" } : {}),
+  });
   const pendingBackground: Promise<unknown>[] = [];
   const track = (promise: Promise<unknown>) => {
     const safe = promise.catch((err) => {
@@ -2870,7 +2922,10 @@ export async function runWorkerScheduled(
   ctx?: WorkerExecutionContextLike,
   options?: WorkerNodeOptions,
 ): Promise<ScheduledTickSummary> {
-  const node = createWorkerNode(env, options);
+  const node = createWorkerNode(env, {
+    ...options,
+    ...(options?.mode ? {} : { mode: "dispatch" }),
+  });
   const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
   const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
   const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);

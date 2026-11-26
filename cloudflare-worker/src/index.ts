@@ -19,6 +19,7 @@ export {
   createWorkerVoiceProxy,
   handleWorkerRequest,
   runWorkerScheduled,
+  wrapFetchForWorkers,
   type DurableObjectIdLike,
   type DurableObjectNamespaceLike,
   type DurableObjectStubLike,

@@ -17,6 +17,7 @@ import workerDefault, {
   createWorkerNode,
   handleWorkerRequest,
   runWorkerScheduled,
+  wrapFetchForWorkers,
   type DurableObjectIdLike,
   type DurableObjectNamespaceLike,
   type WorkerEnv,
@@ -1014,5 +1015,29 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(calls[0]!.guild, "987654321098765432");
     assert.deepEqual((calls[0]!.body as { command: { op: string; text: string } }).command.op, "say");
     await node.close();
+  });
+
+  it("wrapFetchForWorkers translates redirect:'error' to redirect:'manual' and rejects 3xx redirects", async () => {
+    const seenRedirects: Array<string | undefined> = [];
+    const baseFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seenRedirects.push(init?.redirect ?? (input instanceof Request ? input.redirect : undefined));
+      if (url.includes("/redir")) {
+        return new Response(null, { status: 302, headers: { location: "https://evil.example/" } });
+      }
+      return new Response("ok", { status: 200 });
+    };
+
+    const safeFetch = wrapFetchForWorkers(baseFetch);
+    const res = await safeFetch("https://api.example/ok", { redirect: "error" });
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "ok");
+    assert.equal(seenRedirects[0], "manual");
+
+    await assert.rejects(
+      () => safeFetch("https://api.example/redir", { redirect: "error" }),
+      (err: unknown) => err instanceof TypeError && /Unexpected redirect \(302\)/.test(err.message),
+    );
+    assert.equal(seenRedirects[1], "manual");
   });
 });

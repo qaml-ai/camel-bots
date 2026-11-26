@@ -47,10 +47,15 @@ export function createPool(connectionString: string, options: Omit<pg.PoolConfig
     connectionTimeoutMillis: 5_000, keepAlive: true, keepAliveInitialDelayMillis: 10_000, ...options,
   });
   // An idle client whose connection drops emits 'error' on the pool; unheard, that would crash the process.
-  pool.on("error", (error) => console.error("postgres:", error.message));
+  // Ignore benign "This socket has been closed." events emitted during deliberate `pool.end()` teardown on Workers/Hyperdrive.
+  const logPoolError = (error: Error) => {
+    if (pool.ending && error.message === "This socket has been closed.") return;
+    console.error("postgres:", error.message);
+  };
+  pool.on("error", logPoolError);
   // So does one that is checked out (the pool listens only while it is idle): the query it is in, or the next one,
   // fails, and `withClient` drops it.
-  pool.on("connect", (client) => client.on("error", (error) => console.error("postgres:", error.message)));
+  pool.on("connect", (client) => client.on("error", logPoolError));
   return pool;
 }
 

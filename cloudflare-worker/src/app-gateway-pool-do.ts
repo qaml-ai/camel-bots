@@ -351,9 +351,13 @@ export class AppGatewayPoolController {
     this.#stopped = false;
 
     if (options?.poolIndex !== undefined || options?.poolCount !== undefined) {
-      if (options.poolIndex !== undefined) this.#poolIndex = options.poolIndex;
-      if (options.poolCount !== undefined) this.#poolCount = options.poolCount;
-      await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
+      const nextIndex = options.poolIndex ?? this.#poolIndex;
+      const nextCount = options.poolCount ?? this.#poolCount;
+      if (nextIndex !== this.#poolIndex || nextCount !== this.#poolCount) {
+        this.#poolIndex = nextIndex;
+        this.#poolCount = nextCount;
+        await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
+      }
     }
 
     const owned = new Map<string, PoolAppSpec>();
@@ -463,12 +467,15 @@ export class AppGatewayPoolController {
 
     await this.#armAlarm();
 
-    if (this.#fetchApps) {
+    const now = this.#now();
+    if (
+      this.#fetchApps &&
+      (this.#lastReconcileAt === null || now - this.#lastReconcileAt >= this.#reconcileIntervalMs * 2)
+    ) {
       const apps = await this.#fetchApps(this.#poolIndex, this.#poolCount);
       await this.reconcile(apps);
     }
 
-    const now = this.#now();
     for (const conn of this.#connections.values()) {
       if (conn.stopped || conn.state === "needs_token" || conn.state === "fatal" || conn.state === "exhausted") {
         continue;
