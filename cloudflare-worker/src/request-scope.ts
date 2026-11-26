@@ -139,6 +139,8 @@ export type WorkerQueueJob =
   | { kind: "schedule_claim"; round?: number }
   | { kind: "feeds_tick" }
   | { kind: "managers_sweep"; limit?: number }
+  | { kind: "manager_step"; briefId: string }
+  | { kind: "help_deliver" }
   | { kind: "turns_sweep"; limit?: number }
   | { kind: "agent_turn"; turnId: string }
   | { kind: "erlc_tick"; sync?: boolean };

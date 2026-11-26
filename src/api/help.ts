@@ -79,6 +79,8 @@ export interface HelpConfig {
   retryMs?: number[];
   /** How often `start` looks for unsent emails (60 s). */
   intervalMs?: number;
+  /** Optional durable delivery trigger (e.g. Cloudflare Queue enqueue) replacing fire-and-forget `void this.deliver()`. */
+  onDeliver?: () => Promise<void> | void;
 }
 
 /** A new request's id: HR- and 4 characters (HR-7KQ2). */
@@ -168,15 +170,27 @@ export class Help {
     if (!stored.sent.created) return this.again(stored);
     const { sent } = stored;
     console.log(JSON.stringify({ type: "help_request", report: sent.id, user: owner, topic: input.topic, blocking: input.blocking, bot: context.bot?.id ?? null, replyEmail: sent.replyEmail !== null }));
-    if (this.emailing) void this.deliver();
+    if (this.emailing) await this.triggerDeliver();
     else console.log(JSON.stringify({ type: "help_email_skipped", report: sent.id }));
     return sent;
   }
 
   /** A request sent again: its emails, if any is unsent (its node stopped before they went, say), go now. */
-  private again({ sent, unsent }: Replay): HelpSent {
-    if (unsent && this.emailing) void this.deliver();
+  private async again({ sent, unsent }: Replay): Promise<HelpSent> {
+    if (unsent && this.emailing) await this.triggerDeliver();
     return sent;
+  }
+
+  private async triggerDeliver(): Promise<void> {
+    if (this.config.onDeliver) {
+      try {
+        await this.config.onDeliver();
+        return;
+      } catch (error) {
+        console.error(JSON.stringify({ type: "help_email_enqueue_failed", error: scrub(error, 200) }));
+      }
+    }
+    void this.deliver();
   }
 
   /**

@@ -959,6 +959,7 @@ export interface WorkerNode {
   readonly oauth?: OAuth;
   readonly bots?: Bots;
   readonly builder?: Builder;
+  readonly help?: Help;
   readonly twitch?: Twitch;
   readonly robloxLink?: RobloxLinkPages;
   readonly api?: (request: Request) => Promise<Response | null>;
@@ -1229,6 +1230,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let oauth: OAuth | undefined;
   let bots: Bots | undefined;
   let builder: Builder | undefined;
+  let help: Help | undefined;
   let twitch: Twitch | undefined;
   let robloxLink: RobloxLinkPages | undefined;
   let api: ((request: Request) => Promise<Response | null>) | undefined;
@@ -1891,6 +1893,20 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(env.BUILDER_V2_MODEL ? { v2Model: env.BUILDER_V2_MODEL } : {}),
         ...(env.MANAGER_V2_MODEL ? { v2ManagerModel: env.MANAGER_V2_MODEL } : {}),
         managerFollowMs: 0,
+        managerOnFollow: (id) => {
+          const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+          if (q) {
+            void q.send({ kind: "manager_step", briefId: id }, { delaySeconds: 3 }).catch((error) => {
+              console.error(
+                JSON.stringify({
+                  type: "cf_worker_manager_step_enqueue_failed",
+                  briefId: id,
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              );
+            });
+          }
+        },
         ...(env.BUILDER_VISION_MODEL ? { visionModel: env.BUILDER_VISION_MODEL } : {}),
         outbound,
         prompt: resolvedPromptMode,
@@ -1978,7 +1994,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     const mailCfg = mailer ? { mailer: mailer.mailer, from: mailer.from } : {};
     const emails = new ContactEmails({ db, secret: effectiveSessionSecret, publicUrl, ...mailCfg });
-    const help = new Help({
+    help = new Help({
       db,
       bots,
       ...(builder ? { builder } : {}),
@@ -1986,6 +2002,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       to: env.HELP_TO ?? HELP_TO_DEFAULT,
       ...mailCfg,
       node: nodeName,
+      onDeliver: async () => {
+        const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+        if (q) {
+          await q.send({ kind: "help_deliver" });
+          return;
+        }
+        await help!.deliver();
+      },
     });
 
     robloxLink = robloxLinkPages({
@@ -2151,6 +2175,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     oauth,
     bots,
     builder,
+    help,
     twitch,
     robloxLink,
     api,
@@ -2984,6 +3009,8 @@ export async function handleWorkerRequest(
   });
   const scope = new RequestScope(pathname);
   scope.defer(() => node.close());
+  // LIFO: drain any in-process help delivery BEFORE `node.close()` calls `db.end()`.
+  scope.defer(() => node.help?.settled());
   const track = (promise: Promise<unknown>) => scope.fork(promise);
 
   try {
@@ -3399,8 +3426,9 @@ export async function runWorkerScheduled(
         await Promise.all([
           sendQueueBatches(slowQueue, [
             { body: { kind: "feeds_tick" } },
-            { body: { kind: "managers_sweep", limit: 40 } },
+            { body: { kind: "managers_sweep", limit: 60 } },
             { body: { kind: "turns_sweep", limit: 40 } },
+            { body: { kind: "help_deliver" } },
             { body: { kind: "erlc_tick", sync: true } },
             { body: { kind: "erlc_tick" }, delaySeconds: 20 },
             { body: { kind: "erlc_tick" }, delaySeconds: 40 },
@@ -3721,7 +3749,9 @@ export async function handleWorkerQueue(
   options?: WorkerNodeOptions,
 ): Promise<QueueBatchSummary> {
   return workerEnvStorage.run(env, async () => {
-    const needsFullNode = batch.messages.some((m) => m.body?.kind === "managers_sweep");
+    const needsFullNode = batch.messages.some(
+      (m) => m.body?.kind === "managers_sweep" || m.body?.kind === "manager_step" || m.body?.kind === "help_deliver",
+    );
     if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
       await ensureTemplatesLoaded(env.BLOBS);
     }
@@ -3790,8 +3820,27 @@ export async function handleWorkerQueue(
 
           if (job.kind === "feeds_tick") {
             if (node.feeds) await node.feeds.tick();
+          } else if (job.kind === "help_deliver") {
+            if (node.help) await node.help.deliver();
           } else if (job.kind === "managers_sweep") {
-            if (node.builder) await node.builder.managers.sweep(job.limit ?? 40, true);
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+            if (node.builder) {
+              if (slowQueue) {
+                const ids = await node.builder.managers.openBriefIds(job.limit ?? 60);
+                if (ids.length > 0) {
+                  await sendQueueBatches(
+                    slowQueue,
+                    ids.map((briefId) => ({ body: { kind: "manager_step" as const, briefId } })),
+                  );
+                }
+              } else {
+                await node.builder.managers.sweep(job.limit ?? 40, true);
+              }
+            }
+          } else if (job.kind === "manager_step") {
+            if (node.builder && job.briefId) {
+              await node.builder.managers.step(job.briefId, 5);
+            }
           } else if (job.kind === "erlc_tick") {
             if (node.erlcFeed) {
               if (job.sync) await node.erlcFeed.sync();

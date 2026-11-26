@@ -205,6 +205,8 @@ export interface ManagersConfig {
   credits?: EndUserCredits;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
   followMs?: number;
+  /** Optional serverless/queue hook invoked when `follow(id)` is called with `followMs === 0`. */
+  onFollow?: (id: string) => void;
 }
 
 const CALL_MS = 15_000;
@@ -479,7 +481,10 @@ export class BotManagers {
   }
 
   follow(id: string) {
-    if (this.config.followMs === 0) return;
+    if (this.config.followMs === 0) {
+      this.config.onFollow?.(id);
+      return;
+    }
     if (this.following.has(id)) return;
     this.following.add(id);
     const until = Date.now() + (this.config.followMs ?? 2 * MANAGER_LIMITS.maxSeconds * 1000);
@@ -616,10 +621,25 @@ export class BotManagers {
     return true;
   }
 
+  /** List open brief IDs prioritized so active (`sent`/`pending`) briefs are never starved by `ended` delivery retries. */
+  async openBriefIds(limit = 60): Promise<string[]> {
+    const { rows } = await this.config.db.query<{ id: string }>(
+      `select id from manager_briefs
+       where state in ('pending', 'sent', 'ended')
+       order by case state when 'sent' then 0 when 'pending' then 1 else 2 end, created_at asc
+       limit $1`,
+      [Math.max(1, Math.min(200, limit))],
+    );
+    return rows.map(r => r.id);
+  }
+
   async sweep(limit = 40, randomOrder = false): Promise<void> {
     const { rows } = randomOrder
       ? await this.config.db.query(
-          `select id from manager_briefs where state in ('pending', 'sent', 'ended') order by random() limit $1`,
+          `select id from manager_briefs
+           where state in ('pending', 'sent', 'ended')
+           order by case state when 'sent' then 0 when 'pending' then 1 else 2 end, random()
+           limit $1`,
           [limit],
         )
       : await this.config.db.query(
@@ -630,7 +650,8 @@ export class BotManagers {
       this.sweepAfter = rows.length === limit ? rows[rows.length - 1]!.id : null;
     }
     const ids = rows.map(r => r.id as string).filter(id => !this.following.has(id));
-    const concurrency = 10;
+    // Keep in-process concurrency <= 3 so per-Worker PG pools never hit connection timeouts.
+    const concurrency = 3;
     for (let i = 0; i < ids.length; i += concurrency) {
       await Promise.all(
         ids.slice(i, i + concurrency).map(async (id) => {
@@ -766,8 +787,12 @@ export class BotManagers {
     });
     if (!stopped) return false;
     if (stopped.state === "sent") await this.undo(stopped, "requested");
-    this.follow(id);
-    if (stopped.state === "pending") await this.dispatch(stopped.bot);
+    if (stopped.state === "pending") {
+      await this.dispatch(stopped.bot);
+      await this.deliver(id).catch(() => false);
+    } else {
+      this.follow(id);
+    }
     return true;
   }
 

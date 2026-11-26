@@ -169,6 +169,8 @@ export interface BuilderConfig {
   bioTest?: boolean;
   /** How long a manager brief's in-process follow loop waits (0 disables background follow on stateless Workers). */
   managerFollowMs?: number;
+  /** Optional queue/serverless hook invoked when `managers.follow(id)` runs with `managerFollowMs === 0`. */
+  managerOnFollow?: (id: string) => void;
   /**
    * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: a used-up day says to buy credits, and
    * camel-builder is told of free AI and credits (creditsNote). Absent, all is as before.
@@ -706,6 +708,7 @@ export class Builder {
       credits: config.credits,
       ...(managerModel ? { model: managerModel } : {}),
       ...(config.managerFollowMs !== undefined ? { followMs: config.managerFollowMs } : {}),
+      ...(config.managerOnFollow ? { onFollow: config.managerOnFollow } : {}),
       ...(config.templates === false ? { templates: false } : {}),
       ...(config.v2Skills === false ? { useSkills: false } : {}),
     });
