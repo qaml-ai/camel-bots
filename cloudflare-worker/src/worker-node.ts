@@ -1004,7 +1004,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     options.db ??
     (connectionString
       ? createPool(connectionString, {
-          max: 2,
+          max: options.mode === "dispatch" ? 1 : 2,
           idleTimeoutMillis: 10_000,
           connectionTimeoutMillis: 5_000,
         })
@@ -2878,7 +2878,8 @@ export async function handleWorkerRequest(
     pathname === "/_internal/schedule/dispatch" ||
     pathname === "/_internal/schedules/claim" ||
     pathname === "/_internal/feeds/tick" ||
-    pathname === "/_internal/voice/callback";
+    pathname === "/_internal/voice/callback" ||
+    pathname === "/webhooks/camelrun";
   if (!isLightweightGatewayInternal && env.BLOBS && !hasBundledTemplates()) {
     await ensureTemplatesLoaded(env.BLOBS);
   }
@@ -3023,7 +3024,23 @@ export async function handleWorkerRequest(
             await Promise.all(item.events.map((ev, i) => node.dispatchEvent(ev, `${item.key}:${i}`)));
           }
         };
-        const work = Promise.allSettled(items.map(runItem));
+        const work = (async () => {
+          // Run sequentially inside each 128 MiB Worker isolate so peak memory never exceeds 1 bot execution
+          // and Hyperdrive connection pressure stays bounded.
+          for (const item of items) {
+            try {
+              await runItem(item);
+            } catch (error) {
+              console.error(
+                JSON.stringify({
+                  type: "cf_worker_schedule_dispatch_item_failed",
+                  key: item.key,
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              );
+            }
+          }
+        })();
         if (ctx) {
           track(work);
           return jsonResponse({ ok: true, accepted: true, items: items.length }, 202);
@@ -3054,19 +3071,22 @@ export async function handleWorkerRequest(
               : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
             return { key, events: [{ ...event, delivery: key }] };
           });
-          // Pack 10 events per async 202 dispatch call
+          // Pack 2 events per async 202 dispatch call (run sequentially inside the isolate = zero OOMs),
+          // fanned out in waves of 10 so Hyperdrive pool slots never saturate.
           const chunks: Array<Array<{ key: string; events: ScheduleEvent[] }>> = [];
-          for (let i = 0; i < items.length; i += 10) chunks.push(items.slice(i, i + 10));
-          await Promise.all(
-            chunks.map(async (batch) => {
-              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
-                method: "POST",
-                headers: internalHeaders,
-                body: JSON.stringify({ batch }),
-              });
-              await res.arrayBuffer().catch(() => {});
-            }),
-          );
+          for (let i = 0; i < items.length; i += 2) chunks.push(items.slice(i, i + 2));
+          for (let i = 0; i < chunks.length; i += 10) {
+            await Promise.all(
+              chunks.slice(i, i + 10).map(async (batch) => {
+                const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+                  method: "POST",
+                  headers: internalHeaders,
+                  body: JSON.stringify({ batch }),
+                });
+                await res.arrayBuffer().catch(() => {});
+              }),
+            );
+          }
           if (claimed.length < batchSize) break;
         }
         return jsonResponse({ ok: true, claimed: totalClaimed });
@@ -3123,7 +3143,7 @@ export async function handleWorkerRequest(
 
     // 5. External webhooks: CamelRun voice webhooks (`/webhooks/camelrun`) & Twitch EventSub (`/webhooks/twitch`)
     if (pathname === "/webhooks/camelrun") {
-      if (env.VOICE_SERVICE) return await handleVoiceForward(request, env);
+      if (node.voiceController) return await node.voiceController.handleWebhook(request);
       return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
     }
     if (pathname === TWITCH_WEBHOOK_PATH) {
@@ -3332,12 +3352,12 @@ export async function runWorkerScheduled(
       if (env.DISPATCH_SERVICE) {
         // Pack up to 10 schedules per Service Binding call (returns 202 immediately via ctx.waitUntil)
         // so 2,000+ schedules fan out in <2s using <=200 subrequests instead of blocking sequentially.
-        const chunkSize = 10;
+        const chunkSize = 2;
         const chunks: Array<typeof items> = [];
         for (let i = 0; i < items.length; i += chunkSize) {
           chunks.push(items.slice(i, i + chunkSize));
         }
-        const concurrency = 20;
+        const concurrency = 10;
         for (let i = 0; i < chunks.length; i += concurrency) {
           const wave = chunks.slice(i, i + concurrency);
           await Promise.all(
@@ -3390,10 +3410,10 @@ export async function runWorkerScheduled(
     };
 
     if (env.DISPATCH_SERVICE) {
-      // Fan out 6 parallel claimers (each uses `FOR UPDATE OF s SKIP LOCKED` in `Schedules.claimDue`)
-      // for up to 1,200+ schedules/minute without blocking the cron isolate.
+      // Fan out 4 parallel claimers (each uses `FOR UPDATE OF s SKIP LOCKED` in `Schedules.claimDue`)
+      // for up to 800 schedules/minute without saturating Hyperdrive PG connections.
       try {
-        const workers = 6;
+        const workers = 4;
         const results = await Promise.all(
           Array.from({ length: workers }, async (_, idx) => {
             try {
@@ -3454,15 +3474,16 @@ export async function runWorkerScheduled(
       try {
         const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
           `update event_inbox
-           set node = $1, session = $2
+           set node = $1, session = $2, attempts = attempts + 1
            where key in (
              select key from event_inbox
              where done_at is null
                and due_at <= now()
-               and node is null
-               and created_at > now() - interval '6 hours'
+               and attempts < 3
+               and (node is null or created_at < now() - interval '3 minutes')
+               and created_at > now() - interval '30 minutes'
              order by due_at asc
-             limit 100
+             limit 60
              for update skip locked
            )
            returning key, events`,
@@ -3493,6 +3514,16 @@ export async function runWorkerScheduled(
       } catch (error) {
         summary.errors.push(`managers_sweep: ${error instanceof Error ? error.message : String(error)}`);
       }
+    }
+
+    // 6. Hourly lightweight table retention prune (matches src/app/node.ts hourly prune).
+    if (node.db && now.getUTCMinutes() === 0) {
+      await node.db
+        .query("delete from event_inbox where done_at < now() - interval '23 hours'")
+        .catch(() => {});
+      await node.db
+        .query("delete from webhook_budgets where day < current_date - 1")
+        .catch(() => {});
     }
 
     return summary;

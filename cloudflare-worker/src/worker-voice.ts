@@ -8,7 +8,7 @@
  * Zero `@discordjs/voice`, zero `werift`, zero `@snazzah/davey`, zero `minimp3-wasm`, zero `opusscript`.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Db } from "../../src/db.ts";
 import { transaction } from "../../src/db.ts";
 import {
@@ -268,6 +268,20 @@ export interface WorkerVoiceDeps {
 
 export interface WorkerVoiceController extends WorkerVoiceProxy {
   handleCallback(body: Record<string, unknown>): Promise<{ ok: boolean }>;
+  handleWebhook(request: Request): Promise<Response>;
+}
+
+function verifyCamelRunWebhook(body: string, headers: Headers, secret: string, now = Date.now()): boolean {
+  const v2Sig = headers.get("x-camelrun-signature");
+  if (!v2Sig || !secret) return false;
+  const parts = Object.fromEntries(v2Sig.split(",").map((p) => p.trim().split("=", 2)));
+  const ts = parts.t;
+  const sig = parts.v1;
+  if (!ts || !sig || !/^\d+$/.test(ts) || !/^[0-9a-f]{64}$/i.test(sig)) return false;
+  if (Math.abs(now / 1000 - Number(ts)) > 300) return false;
+  const expected = createHmac("sha256", secret).update(`${ts}.${body}`).digest();
+  const given = Buffer.from(sig, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 /**
@@ -1006,6 +1020,79 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       }
 
       return { ok: true };
+    },
+
+    async handleWebhook(request) {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
+      const secret = env.CAMELRUN_WEBHOOK_SECRET?.trim() || "";
+      if (!secret) return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+      const body = await request.text();
+      if (!verifyCamelRunWebhook(body, request.headers, secret)) {
+        return new Response("bad signature", { status: 400 });
+      }
+      let event: { id?: string; type?: string; data?: Record<string, any> } | null = null;
+      try {
+        event = JSON.parse(body) as { id?: string; type?: string; data?: Record<string, any> };
+      } catch {
+        return new Response("invalid json", { status: 400 });
+      }
+      const data = event?.data;
+      const session =
+        typeof data?.session === "string"
+          ? data.session
+          : typeof data?.context?.voiceCall === "string"
+            ? data.context.voiceCall
+            : null;
+      if (session && session.startsWith("vc_")) {
+        if (event?.type === "usage.recorded") {
+          const botId =
+            typeof data?.metadata?.botId === "string"
+              ? data.metadata.botId
+              : typeof data?.context?.bot === "string"
+                ? data.context.bot
+                : null;
+          const costUsd = Number(data?.cost?.usd ?? 0);
+          if (botId && costUsd > 0 && credits) {
+            const { credit } = await botCreditNow(db, botId).catch(() => ({ credit: null }));
+            if (credit) {
+              await credits
+                .debit(credit.subject, credit.bucket, costUsd, `voice:${session}:${event.id ?? randomUUID()}`, {
+                  call: "voice_v2",
+                  bot: botId,
+                  session,
+                })
+                .catch(() => {});
+            }
+          }
+        } else if (event?.type === "voice.session.ended") {
+          const { rows: [call] } = await db
+            .query<VoiceCallRow>(
+              "select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls where session = $1 and v2",
+              [session],
+            )
+            .catch(() => ({ rows: [] as VoiceCallRow[] }));
+          const botId = call?.bot ?? (typeof data?.metadata?.botId === "string" ? data.metadata.botId : null);
+          const costUsd = Number(data?.cost?.usd ?? data?.costUsd ?? 0);
+          if (botId && costUsd > 0 && credits) {
+            const { credit } = await botCreditNow(db, botId).catch(() => ({ credit: null }));
+            if (credit) {
+              await credits
+                .debit(credit.subject, credit.bucket, costUsd, `voice_end:${session}`, {
+                  call: "voice_v2_end",
+                  bot: botId,
+                  session,
+                })
+                .catch(() => {});
+            }
+          }
+          if (call) {
+            await voiceRpc(call, { op: "leave", reason: "ended", ended: true }).catch(() => {});
+            await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
+            await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          }
+        }
+      }
+      return new Response(null, { status: 204 });
     },
   };
 }
