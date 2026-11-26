@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { S3Client } from "@aws-sdk/client-s3";
 import { S3ObjectStore } from "../src/storage/object-store.ts";
 import { CompositeTokenVault, KmsTokenVault, LocalTokenVault, VaultError, vaultFromEnv } from "../src/discord/vault.ts";
-import { mailFromEnv, resendMailer, type OutgoingMail } from "../src/api/mail.ts";
+import { cloudflareEmailMailer, mailFromEnv, type OutgoingMail } from "../src/api/mail.ts";
 
 test("S3ObjectStore with R2 endpoint uses custom host and path-style SigV4 presigned GET", async () => {
   const client = new S3Client({
@@ -64,11 +64,11 @@ test("CompositeTokenVault seals with AES and opens both AES and legacy KMS ciphe
   assert.ok(vaultFromEnv({ TOKEN_ENCRYPTION_KEY: "ab".repeat(32) }) instanceof LocalTokenVault);
 });
 
-test("resendMailer posts to Resend API and MAIL=log still overrides RESEND_API_KEY", async () => {
+test("cloudflareEmailMailer posts to Cloudflare Email Sending API and MAIL=log still overrides", async () => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
     calls.push({ url: String(url), init: init ?? {} });
-    return new Response(JSON.stringify({ id: "email_123" }), { status: 200 });
+    return new Response(JSON.stringify({ success: true, result: { delivered: ["ops@example.com"] } }), { status: 200 });
   }) as typeof globalThis.fetch;
 
   const mail: OutgoingMail = {
@@ -77,25 +77,39 @@ test("resendMailer posts to Resend API and MAIL=log still overrides RESEND_API_K
     subject: "Test",
     text: "Hello",
     cc: ["cc@example.com"],
-    replyTo: ["reply@example.com"],
-    tags: { kind: "alert" },
+    replyTo: ["Pat <reply@example.com>"],
+    headers: { "List-Unsubscribe": "<https://bots.camelai.com/unsub>" },
   };
   const signal = new AbortController().signal;
 
-  const picked = mailFromEnv({ ISSUE_REPORT_FROM: "camel-bots@mail.camelai.com", RESEND_API_KEY: "re_test_123" }, undefined, fakeFetch)!;
+  const picked = mailFromEnv(
+    {
+      ISSUE_REPORT_FROM: "camel-bots@mail.camelai.com",
+      CF_EMAIL_SENDING: "true",
+      CF_ANALYTICS_ACCOUNT_ID: "acct_123",
+      CF_ANALYTICS_API_TOKEN: "cf_tok_123",
+    },
+    undefined,
+    fakeFetch,
+  )!;
   assert.equal(picked.from, "camel-bots@mail.camelai.com");
   await picked.mailer.send(mail, signal);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]!.url, "https://api.resend.com/emails");
-  assert.equal((calls[0]!.init.headers as Record<string, string>).authorization, "Bearer re_test_123");
+  assert.equal(calls[0]!.url, "https://api.cloudflare.com/client/v4/accounts/acct_123/email/sending/send");
+  assert.equal((calls[0]!.init.headers as Record<string, string>).authorization, "Bearer cf_tok_123");
   const payload = JSON.parse(String(calls[0]!.init.body));
-  assert.deepEqual(payload.to, ["ops@example.com"]);
+  assert.deepEqual(payload.from, { address: "camel-bots@mail.camelai.com", name: "camel bots" });
+  assert.equal(payload.to, "ops@example.com");
   assert.deepEqual(payload.cc, ["cc@example.com"]);
-  assert.deepEqual(payload.reply_to, ["reply@example.com"]);
-  assert.deepEqual(payload.tags, [{ name: "kind", value: "alert" }]);
+  assert.deepEqual(payload.reply_to, { address: "reply@example.com", name: "Pat" });
+  assert.deepEqual(payload.headers, { "List-Unsubscribe": "<https://bots.camelai.com/unsub>" });
 
-  // MAIL=log must still win even when RESEND_API_KEY is set
-  const logPicked = mailFromEnv({ MAIL: "log", ISSUE_REPORT_FROM: "camel-bots@mail.camelai.com", RESEND_API_KEY: "re_test_123" }, undefined, fakeFetch)!;
+  // MAIL=log must still win even when CF_EMAIL_SENDING=true
+  const logPicked = mailFromEnv(
+    { MAIL: "log", ISSUE_REPORT_FROM: "camel-bots@mail.camelai.com", CF_EMAIL_SENDING: "true", CF_ANALYTICS_ACCOUNT_ID: "acct_123", CF_ANALYTICS_API_TOKEN: "cf_tok_123" },
+    undefined,
+    fakeFetch,
+  )!;
   const origLog = console.log;
   console.log = () => {};
   try {
@@ -103,9 +117,20 @@ test("resendMailer posts to Resend API and MAIL=log still overrides RESEND_API_K
   } finally {
     console.log = origLog;
   }
-  assert.equal(calls.length, 1, "MAIL=log must not call Resend");
+  assert.equal(calls.length, 1, "MAIL=log must not call Cloudflare Email Sending");
 
-  // Direct resendMailer error propagation
-  const failing = resendMailer("re_bad", (async () => new Response("unauthorized", { status: 401 })) as typeof globalThis.fetch);
-  await assert.rejects(failing.send(mail, signal), /Resend HTTP 401/);
+  // Direct cloudflareEmailMailer error propagation (HTTP error & JSON success=false)
+  const failingHttp = cloudflareEmailMailer({
+    accountId: "acct_123",
+    apiToken: "cf_bad",
+    fetchFn: (async () => new Response("unauthorized", { status: 401 })) as typeof globalThis.fetch,
+  });
+  await assert.rejects(failingHttp.send(mail, signal), /Cloudflare Email Sending HTTP 401/);
+
+  const failingJson = cloudflareEmailMailer({
+    accountId: "acct_123",
+    apiToken: "cf_bad",
+    fetchFn: (async () => new Response(JSON.stringify({ success: false, errors: [{ message: "domain not verified" }] }), { status: 200 })) as typeof globalThis.fetch,
+  });
+  await assert.rejects(failingJson.send(mail, signal), /domain not verified/);
 });

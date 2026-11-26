@@ -70,6 +70,10 @@ locals {
       CF_ANALYTICS_READS      = "true"
       CF_ANALYTICS_ACCOUNT_ID = var.cf_analytics_account_id
     } : {},
+    # Switch outbound email from AWS SES to Cloudflare Email Sending (mail.camelai.com).
+    var.cf_email_sending_enabled ? {
+      CF_EMAIL_SENDING = "true"
+    } : {},
   )
 }
 

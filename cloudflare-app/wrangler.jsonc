@@ -45,6 +45,7 @@
     "PAGES_PICTURE_REGION": "auto",
     "CF_ANALYTICS_INGEST_URL": "https://camel-bots-workerd.miguel-85b.workers.dev/v1/analytics/ingest",
     "CF_ANALYTICS_READS": "true",
+    "CF_EMAIL_SENDING": "true",
     "BOT_VERSIONS_S3_ONLY": "true",
     "BOT_MODEL": "azure/gpt-6-luna",
     "BOT_MODEL_FALLBACK": "azure/gpt-6.1-terra",

@@ -275,3 +275,9 @@ variable "kms_vault_enabled" {
   type        = bool
   default     = true
 }
+
+variable "cf_email_sending_enabled" {
+  description = "Switch outbound operational mail from AWS SES to Cloudflare Email Sending (reuses CF_ANALYTICS_ACCOUNT_ID and CF_ANALYTICS_API_TOKEN)."
+  type        = bool
+  default     = false
+}

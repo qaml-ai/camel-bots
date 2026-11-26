@@ -3,7 +3,7 @@
 # via `wrangler secret bulk`, without printing any secret values.
 #
 # Usage:
-#   PLANETSCALE_DATABASE_URL="postgres://..." [RESEND_API_KEY="re_..."] ./cloudflare-app/scripts/sync-secrets.sh
+#   PLANETSCALE_DATABASE_URL="postgres://..." ./cloudflare-app/scripts/sync-secrets.sh
 set -euo pipefail
 
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID}"
@@ -70,10 +70,6 @@ const out = {
   PAGES_PICTURE_ENDPOINT: `https://${process.env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
   CF_ANALYTICS_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
 };
-
-if (process.env.RESEND_API_KEY?.trim()) {
-  out.RESEND_API_KEY = process.env.RESEND_API_KEY.trim();
-}
 
 for (const name of awsSecretNames) {
   const val = getAwsSecret(`camel-bots/${name}`);
