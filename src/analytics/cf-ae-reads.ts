@@ -50,6 +50,14 @@ function toIsoDay(raw: string): string {
   return raw.slice(0, 10);
 }
 
+const WAE_MAX_IN_ITEMS = 250;
+
+function chunkList<T>(items: readonly T[], size = WAE_MAX_IN_ITEMS): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+}
+
 function toIsoHour(raw: string): string {
   return CfAnalyticsClient.parseTimestamp(raw)?.toISOString() ?? raw;
 }
@@ -61,8 +69,9 @@ export async function readCfErrorHandlers(
 ): Promise<ClickHouseErrorHandlerRow[]> {
   if (options.bots && options.bots.length === 0) return [];
   const since = new Date(Date.now() - Math.max(1, Math.trunc(options.seconds)) * 1000);
-  const botClause = options.bots?.length ? `AND blob1 IN ${cfSqlInList(options.bots)}` : "";
-  const rows = await cf.query<{
+  const filterInJs = options.bots && options.bots.length > WAE_MAX_IN_ITEMS ? new Set(options.bots) : null;
+  const botClause = options.bots?.length && !filterInJs ? `AND blob1 IN ${cfSqlInList(options.bots)}` : "";
+  const rawRows = await cf.query<{
     bot: string;
     kind: string;
     reason_key: string;
@@ -85,8 +94,9 @@ export async function readCfErrorHandlers(
        ${botClause}
      GROUP BY bot, kind, reason_key, error_kind
      ORDER BY n DESC, last_at DESC
-     LIMIT 30`,
+     ${filterInJs ? "" : "LIMIT 30"}`,
   );
+  const rows = (filterInJs ? rawRows.filter(r => filterInJs.has(r.bot)).slice(0, 30) : rawRows);
   if (!rows.length) return [];
   const botIds = [...new Set(rows.map(r => r.bot))];
   const { rows: nameRows } = await db.query<{ bot: string; name: string }>(
@@ -111,9 +121,10 @@ export async function readCfEventHours(
   options: { since: Date; until?: Date; bots?: string[] },
 ): Promise<ClickHouseEventHourRow[]> {
   if (options.bots && options.bots.length === 0) return [];
-  const botClause = options.bots?.length ? `AND blob1 IN ${cfSqlInList(options.bots)}` : "";
+  const filterInJs = options.bots && options.bots.length > WAE_MAX_IN_ITEMS ? new Set(options.bots) : null;
+  const botClause = options.bots?.length && !filterInJs ? `AND blob1 IN ${cfSqlInList(options.bots)}` : "";
   const untilClause = options.until ? `AND timestamp < ${cfSqlDateTime(options.until)}` : "";
-  const rows = await cf.query<{ hr: string; bot: string; usage: string; n: string | number }>(
+  const rawRows = await cf.query<{ hr: string; bot: string; usage: string; n: string | number }>(
     `SELECT
        toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hr,
        blob1 AS bot,
@@ -126,6 +137,7 @@ export async function readCfEventHours(
      GROUP BY hr, bot, usage
      ORDER BY hr, bot, usage`,
   );
+  const rows = filterInJs ? rawRows.filter(r => filterInJs.has(r.bot)) : rawRows;
   return rows.map(row => ({
     day: toIsoDay(row.hr),
     hour: toIsoHour(row.hr),
@@ -144,9 +156,10 @@ export async function readCfEventDays(
   const untilDate = options.toDay
     ? new Date(Date.parse(`${options.toDay}T00:00:00.000Z`) + 86_400_000)
     : undefined;
-  const botClause = options.bots?.length ? `AND blob1 IN ${cfSqlInList(options.bots)}` : "";
+  const filterInJs = options.bots && options.bots.length > WAE_MAX_IN_ITEMS ? new Set(options.bots) : null;
+  const botClause = options.bots?.length && !filterInJs ? `AND blob1 IN ${cfSqlInList(options.bots)}` : "";
   const untilClause = untilDate ? `AND timestamp < ${cfSqlDateTime(untilDate)}` : "";
-  const rows = await cf.query<{ dy: string; bot: string; usage: string; n: string | number }>(
+  const rawRows = await cf.query<{ dy: string; bot: string; usage: string; n: string | number }>(
     `SELECT
        toStartOfInterval(timestamp, INTERVAL '1' DAY) AS dy,
        blob1 AS bot,
@@ -159,6 +172,7 @@ export async function readCfEventDays(
      GROUP BY dy, bot, usage
      ORDER BY dy, bot, usage`,
   );
+  const rows = filterInJs ? rawRows.filter(r => filterInJs.has(r.bot)) : rawRows;
   return rows.map(row => ({
     day: toIsoDay(row.dy),
     bot: row.bot,
@@ -422,16 +436,19 @@ export async function readCfSilentBotCandidates(
   const runGroup = async (bots: string[], excludeMessages: boolean): Promise<ClickHouseSilentBotCandidate[]> => {
     if (!bots.length) return [];
     const kindClause = excludeMessages ? "AND blob2 != 'message'" : "";
+    const botSet = new Set(bots);
+    // Avoid exceeding Cloudflare WAE's 10,000-char SQL length limit when `bots` has hundreds/thousands of IDs.
+    const botWhere = bots.length <= WAE_MAX_IN_ITEMS ? `blob1 IN ${cfSqlInList(bots)} AND ` : "";
 
     // Step 1: fast candidate probe over 9d window.
-    const probeRows = await cf.query<{ bot: string; last_at: string }>(
+    const rawProbeRows = await cf.query<{ bot: string; last_at: string }>(
       `SELECT blob1 AS bot, MAX(timestamp) AS last_at
        FROM ${cf.dataset}
-       WHERE blob1 IN ${cfSqlInList(bots)}
-         AND timestamp > ${cfSqlDateTime(since9d)}
+       WHERE ${botWhere}timestamp > ${cfSqlDateTime(since9d)}
          ${kindClause}
        GROUP BY bot`,
     );
+    const probeRows = bots.length <= WAE_MAX_IN_ITEMS ? rawProbeRows : rawProbeRows.filter(r => botSet.has(r.bot));
     const candidates = probeRows
       .map(r => {
         const lastAt = CfAnalyticsClient.parseTimestamp(r.last_at);
@@ -440,23 +457,29 @@ export async function readCfSilentBotCandidates(
       .filter((r): r is { bot: string; lastAt: Date } => r !== null);
     if (!candidates.length) return [];
 
-    // Step 2: fetch hourly buckets over 7d prior to max(lastAt) for the small candidate set,
+    // Step 2: fetch hourly buckets over 7d prior to max(lastAt) for the candidate set (chunked to stay < 10k chars),
     // computing 7-day steadiness + median daily lull in JS (WAE has no window functions).
     const minLastAtMs = Math.min(...candidates.map(c => c.lastAt.getTime()));
     const maxLastAtMs = Math.max(...candidates.map(c => c.lastAt.getTime()));
-    const hourRows = await cf.query<{ bot: string; hr: string; n: string | number }>(
-      `SELECT
-         blob1 AS bot,
-         toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hr,
-         SUM(_sample_interval) AS n
-       FROM ${cf.dataset}
-       WHERE blob1 IN ${cfSqlInList(candidates.map(c => c.bot))}
-         AND timestamp > ${cfSqlDateTime(new Date(minLastAtMs - 7 * 86_400_000))}
-         AND timestamp <= ${cfSqlDateTime(new Date(maxLastAtMs + 3600_000))}
-         ${kindClause}
-       GROUP BY bot, hr
-       ORDER BY bot, hr`,
-    );
+    const hourRows = (
+      await Promise.all(
+        chunkList(candidates.map(c => c.bot)).map(chunk =>
+          cf.query<{ bot: string; hr: string; n: string | number }>(
+            `SELECT
+               blob1 AS bot,
+               toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hr,
+               SUM(_sample_interval) AS n
+             FROM ${cf.dataset}
+             WHERE blob1 IN ${cfSqlInList(chunk)}
+               AND timestamp > ${cfSqlDateTime(new Date(minLastAtMs - 7 * 86_400_000))}
+               AND timestamp <= ${cfSqlDateTime(new Date(maxLastAtMs + 3600_000))}
+               ${kindClause}
+             GROUP BY bot, hr
+             ORDER BY bot, hr`,
+          ),
+        ),
+      )
+    ).flat();
 
     const hoursByBot = new Map<string, Array<{ ms: number; n: number }>>();
     for (const r of hourRows) {
@@ -511,17 +534,23 @@ export async function readCfOtherChannelActivity(
   minSince: Date,
 ): Promise<ClickHouseChannelActivity[]> {
   if (!channels.length) return [];
-  const rows = await cf.query<{ bot: string; channel_id: string; max_at: string }>(
-    `SELECT
-       blob1 AS bot,
-       blob6 AS channel_id,
-       MAX(timestamp) AS max_at
-     FROM ${cf.dataset}
-     WHERE timestamp > ${cfSqlDateTime(minSince)}
-       AND blob6 IN ${cfSqlInList(channels)}
-       AND blob2 IN ('message', 'command', 'interaction', 'reaction', 'member')
-     GROUP BY bot, channel_id`,
-  );
+  const rows = (
+    await Promise.all(
+      chunkList(channels).map(chunk =>
+        cf.query<{ bot: string; channel_id: string; max_at: string }>(
+          `SELECT
+             blob1 AS bot,
+             blob6 AS channel_id,
+             MAX(timestamp) AS max_at
+           FROM ${cf.dataset}
+           WHERE timestamp > ${cfSqlDateTime(minSince)}
+             AND blob6 IN ${cfSqlInList(chunk)}
+             AND blob2 IN ('message', 'command', 'interaction', 'reaction', 'member')
+           GROUP BY bot, channel_id`,
+        ),
+      ),
+    )
+  ).flat();
   return rows
     .map(r => {
       const maxAt = CfAnalyticsClient.parseTimestamp(r.max_at);
