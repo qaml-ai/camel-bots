@@ -127,10 +127,47 @@ export async function runPool<T>(options: RunPoolOptions<T>): Promise<number> {
 // Cloudflare Queues structural types + typed `camel-bots-jobs` message union
 // ---------------------------------------------------------------------------
 
+export interface ScheduleDispatchItem {
+  key: string;
+  events: BotEvent[];
+  alreadyInInbox?: boolean;
+}
+
 export type WorkerQueueJob =
   | { kind: "schedule"; key: string; events: BotEvent[]; alreadyInInbox?: boolean }
+  | { kind: "schedule_batch"; items: ScheduleDispatchItem[] }
+  | { kind: "schedule_claim"; round?: number }
   | { kind: "feeds_tick" }
-  | { kind: "managers_sweep"; limit?: number };
+  | { kind: "managers_sweep"; limit?: number }
+  | { kind: "turns_sweep"; limit?: number }
+  | { kind: "agent_turn"; turnId: string }
+  | { kind: "erlc_tick"; sync?: boolean };
+
+/**
+ * Pack schedule dispatch items into compact queue messages (up to `packSize` items per ~4 KB message,
+ * cutting Cloudflare Queue operations 10x while keeping single-item messages as `{ kind: "schedule" }`).
+ */
+export function packScheduleQueueJobs(
+  items: readonly ScheduleDispatchItem[],
+  packSize = 10,
+): QueueSendBatchItem<WorkerQueueJob>[] {
+  if (items.length === 0) return [];
+  if (items.length === 1) {
+    const only = items[0]!;
+    return [{ body: { kind: "schedule", key: only.key, events: only.events, ...(only.alreadyInInbox ? { alreadyInInbox: true } : {}) } }];
+  }
+  const out: QueueSendBatchItem<WorkerQueueJob>[] = [];
+  for (let i = 0; i < items.length; i += packSize) {
+    const slice = items.slice(i, i + packSize);
+    if (slice.length === 1) {
+      const only = slice[0]!;
+      out.push({ body: { kind: "schedule", key: only.key, events: only.events, ...(only.alreadyInInbox ? { alreadyInInbox: true } : {}) } });
+    } else if (slice.length > 0) {
+      out.push({ body: { kind: "schedule_batch", items: slice } });
+    }
+  }
+  return out;
+}
 
 export interface QueueSendBatchItem<T = unknown> {
   body: T;

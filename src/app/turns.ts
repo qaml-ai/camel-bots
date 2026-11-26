@@ -259,6 +259,77 @@ export class Turns {
     if (rows[0]) this.follow(rows[0] as TurnRow);
   }
 
+  /**
+   * Serverless/queue-friendly sweep: claim up to `limit` expired-lease turns (`running` or `ended`),
+   * deliver `ended` turns inline, and return `running` turn IDs for isolated queue consumers (`runOne`).
+   */
+  async claimSweep(limit = 40): Promise<{ running: string[]; delivered: number }> {
+    const { db, node } = this.options;
+    const { rows } = await db.query(
+      `update bot_agent_turns set lease_node = $1, lease_until = now() + $2 * interval '1 millisecond'
+       where id in (
+         select id from bot_agent_turns
+         where state in ('running', 'ended') and (lease_until is null or lease_until < now())
+         order by created_at limit $3 for update skip locked
+       )
+       returning *`,
+      [node, TURN_LIMITS.leaseMs, Math.max(1, Math.min(100, limit))],
+    );
+    const running: string[] = [];
+    let delivered = 0;
+    for (const row of rows as TurnRow[]) {
+      if (row.state === "running") {
+        running.push(row.id);
+      } else {
+        await this.deliver(row);
+        delivered++;
+      }
+    }
+    return { running, delivered };
+  }
+
+  /**
+   * Serverless/queue-friendly single-turn driver: claims/extends lease on `turnId`, streams it for up to
+   * `maxMs`, delivers its `agent` event if it finishes, and returns `"reschedule"` if it is still running.
+   */
+  async runOne(turnId: string, maxMs = 45_000): Promise<"done" | "reschedule" | "missing"> {
+    const { db, node } = this.options;
+    const { rows } = await db.query(
+      `update bot_agent_turns
+       set lease_node = $2, lease_until = now() + $3 * interval '1 millisecond'
+       where id = $1 and state in ('running', 'ended')
+       returning *`,
+      [turnId, node, Math.max(TURN_LIMITS.leaseMs, maxMs + 15_000)],
+    );
+    const row = rows[0] as TurnRow | undefined;
+    if (!row) return "missing";
+    if (row.state === "ended") {
+      await this.deliver(row);
+      return "done";
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(5_000, maxMs));
+    try {
+      await this.run(row, controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+    const check = await db.query<{ state: string }>("select state from bot_agent_turns where id = $1", [turnId]);
+    const state = check.rows[0]?.state;
+    if (state === "running") {
+      await db.query(
+        "update bot_agent_turns set lease_until = now() + interval '15 seconds' where id = $1 and state = 'running'",
+        [turnId],
+      ).catch(() => {});
+      return "reschedule";
+    }
+    if (state === "ended") {
+      const endedRes = await db.query("select * from bot_agent_turns where id = $1 and state = 'ended'", [turnId]);
+      if (endedRes.rows[0]) await this.deliver(endedRes.rows[0] as TurnRow);
+    }
+    return "done";
+  }
+
   private follow(row: TurnRow) {
     if (this.stopped) return;
     const current = this.watching.get(row.id);

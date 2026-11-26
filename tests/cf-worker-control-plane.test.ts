@@ -146,7 +146,7 @@ describe("Cloudflare Workers pure control plane", () => {
     const config = JSON.parse(stripped) as Record<string, unknown>;
 
     assert.equal(config.name, "camel-bots-worker");
-    assert.equal(config.main, "src/index.ts");
+    assert.equal(config.main, "src/worker-entry.ts");
     assert.equal(config.containers, undefined, "wrangler.jsonc must have ZERO containers block");
     assert.ok(Array.isArray(config.hyperdrive) && config.hyperdrive.length === 1);
     assert.equal((config.hyperdrive[0] as { binding: string }).binding, "HYPERDRIVE");

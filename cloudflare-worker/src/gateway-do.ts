@@ -960,6 +960,7 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
   "SUBSCRIPTION_UPDATE",
   "SUBSCRIPTION_DELETE",
   "INTERACTION_CREATE",
+  "PRESENCE_CHANGE",
 ]);
 
 /** Strips multi-MB guild arrays (`members`, `presences`, `emojis`, `stickers`, `roles`) before forwarding over RPC. */

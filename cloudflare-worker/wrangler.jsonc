@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "camel-bots-worker",
-  "main": "src/index.ts",
+  "main": "src/worker-entry.ts",
   "workers_dev": false,
   "minify": true,
   "compatibility_date": "2026-11-20",
@@ -162,9 +162,9 @@
     "consumers": [
       {
         "queue": "camel-bots-jobs",
-        "max_batch_size": 10,
-        "max_batch_timeout": 2,
-        "max_concurrency": 12,
+        "max_batch_size": 2,
+        "max_batch_timeout": 1,
+        "max_concurrency": 16,
         "max_retries": 3,
         "dead_letter_queue": "camel-bots-jobs-dlq"
       }

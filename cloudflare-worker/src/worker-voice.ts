@@ -18,13 +18,16 @@ import {
   botPermissions,
   grantUrl,
   isSnowflake,
+  person,
   sharedAppPermissions,
   type BotDirectory,
   type DiscordRest,
+  type RawMember,
+  type RawUser,
 } from "../../src/discord/index.ts";
 import { channelPermissions, type RawOverwrite, type RawRole } from "../../src/discord/reach.ts";
 import { lockPublicBot, publicServers, requirePublicCapability } from "../../src/discord/public-consent.ts";
-import type { BotManifest, Snowflake, VoiceAudioState, VoiceRecording } from "../../src/types.ts";
+import type { BotEvent, BotManifest, HandlerName, Snowflake, VoiceAudioState, VoiceRecording } from "../../src/types.ts";
 import { CamelRun, CamelRunError } from "../../src/app/camelrun.ts";
 import {
   BUILDER_BUCKET,
@@ -36,7 +39,7 @@ import {
 } from "../../src/app/credits.ts";
 import type { BotAgents } from "../../src/app/agents.ts";
 import { callVoice, DEFAULT_VOICE } from "../../src/shared/voices.ts";
-import { addressNames, transcriptionPrompt, type VoiceJoinOptions } from "../../src/app/voice-options.ts";
+import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "../../src/app/voice-options.ts";
 import { limitHit } from "../../src/ops/limit-hits.ts";
 import type { AnalyticsSink } from "../../src/analytics/index.ts";
 import type { R2ObjectStore } from "../../src/storage/r2-object-store.ts";
@@ -264,6 +267,8 @@ export interface WorkerVoiceDeps {
   blobsStore?: R2ObjectStore;
   analytics?: AnalyticsSink;
   nodeName?: string;
+  accept?: (key: string, events: BotEvent[]) => Promise<unknown>;
+  released?: (bot: string) => Promise<{ manifest: BotManifest; handlers?: HandlerName[] } | null>;
 }
 
 export interface WorkerVoiceController extends WorkerVoiceProxy {
@@ -304,6 +309,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     blobsStore,
     analytics,
     nodeName = "cf-worker",
+    accept,
+    released,
   } = deps;
 
   const voiceHeaders = (guild: string): Record<string, string> => ({
@@ -1030,9 +1037,9 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       if (!verifyCamelRunWebhook(body, request.headers, secret)) {
         return new Response("bad signature", { status: 400 });
       }
-      let event: { id?: string; type?: string; data?: Record<string, any> } | null = null;
+      let event: { id?: string; type?: string; created?: number; data?: Record<string, any> } | null = null;
       try {
-        event = JSON.parse(body) as { id?: string; type?: string; data?: Record<string, any> };
+        event = JSON.parse(body) as { id?: string; type?: string; created?: number; data?: Record<string, any> };
       } catch {
         return new Response("invalid json", { status: 400 });
       }
@@ -1089,6 +1096,71 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             await voiceRpc(call, { op: "leave", reason: "ended", ended: true }).catch(() => {});
             await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
             await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          }
+        } else if (event?.type === "voice.agent.replied" || event?.type === "voice.utterance") {
+          const { rows: [call] } = await db
+            .query<VoiceCallRow>(
+              "select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls where session = $1 and v2",
+              [session],
+            )
+            .catch(() => ({ rows: [] as VoiceCallRow[] }));
+          const botId = typeof data?.metadata?.botId === "string" ? data.metadata.botId : null;
+          if (call && botId === call.bot) {
+            const voiceOpt = call.options?.voice;
+            const elevenlabs = typeof voiceOpt === "object" && voiceOpt !== null && voiceOpt.provider === "elevenlabs";
+            if (event.type === "voice.agent.replied") {
+              if (elevenlabs && data?.late === true && typeof data?.reply === "string" && data.reply.trim()) {
+                await voiceRpc(call, { op: "note", text: "[The agent's late reply] " + data.reply }).catch(() => {});
+              }
+            } else if (event.type === "voice.utterance" && typeof data?.text === "string" && data.text.trim() && accept) {
+              const rel = released ? await released(call.bot).catch(() => null) : null;
+              if (rel?.handlers?.includes("speech") !== false && (!elevenlabs || data?.reported === "client")) {
+                const attribution = elevenlabs
+                  ? {
+                      user: isSnowflake(data.speakerId) ? data.speakerId : null,
+                      at: typeof data.endedAt === "number" ? data.endedAt : ((Number(event.created) || 0) * 1000 || Date.now()),
+                      startedAt: typeof data.startedAt === "number" ? data.startedAt : undefined,
+                    }
+                  : await voiceRpc<{ user?: string | null; at?: number; startedAt?: number } | null>(call, {
+                      op: "attribution",
+                      text: data.text.trim(),
+                      seq: data.seq,
+                    }).catch(() => null);
+                let user: { id: string; name: string } = { id: "unknown", name: "Unknown speaker" };
+                let roles: string[] = [];
+                if (attribution?.user && isSnowflake(attribution.user)) {
+                  const rest = await restOf(call.bot).catch(() => null);
+                  const member = rest
+                    ? await rest.get<RawMember & { user?: RawUser }>(`/guilds/${call.guild}/members/${attribution.user}`).catch(() => null)
+                    : null;
+                  if (member?.user?.id === attribution.user) {
+                    user = person(member.user, member, call.guild);
+                    roles = (member as { roles?: string[] }).roles ?? [];
+                  } else {
+                    user = { id: attribution.user, name: "Unknown speaker" };
+                  }
+                }
+                const only = call.options?.only;
+                if (!only?.length || only.includes(user.id) || roles.some((r) => only.includes(r))) {
+                  const botProfile = await directory.bot(call.bot).catch(() => null);
+                  await accept(`voice:${event.id ?? randomUUID()}`, [
+                    {
+                      kind: "speech",
+                      bot: call.bot,
+                      guild: call.guild,
+                      channel: call.channel,
+                      user,
+                      text: data.text,
+                      seconds: Number(data.seconds) || 0,
+                      language: call.options?.language ?? null,
+                      at: attribution?.at ?? ((Number(event.created) || 0) * 1000 || Date.now()),
+                      ...(attribution?.startedAt !== undefined ? { startedAt: attribution.startedAt } : {}),
+                      addressed: names(data.text, addressNames(botProfile?.name ?? "", rel?.manifest.wakeWords ?? [])),
+                    },
+                  ]);
+                }
+              }
+            }
           }
         }
       }

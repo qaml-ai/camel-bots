@@ -13,6 +13,7 @@ export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export {
   RequestScope,
+  packScheduleQueueJobs,
   runPool,
   sendQueueBatches,
   type QueueMessageBatchLike,
@@ -20,6 +21,7 @@ export {
   type QueueProducerLike,
   type QueueSendBatchItem,
   type RunPoolOptions,
+  type ScheduleDispatchItem,
   type WorkerQueueJob,
 } from "./request-scope.ts";
 export {

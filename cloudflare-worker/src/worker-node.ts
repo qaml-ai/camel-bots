@@ -129,6 +129,12 @@ import {
   logAutoBound,
 } from "../../src/discord/guilds.ts";
 import { channelVisibility } from "../../src/discord/visibility.ts";
+import {
+  PresenceBudget,
+  routeAppPresence,
+  routePresence,
+  type PresenceChange,
+} from "../../src/discord/presences.ts";
 import { OVER_GATEWAY } from "../../src/discord/app-gateways.ts";
 import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
 import { breakerLimits } from "../../src/discord/breaker.ts";
@@ -165,6 +171,8 @@ import { CREATOR_ROLE, DEFAULT_CREATORS_MODE, type CreatorsMode } from "../../sr
 import { FREE_TIER } from "../../src/shared/free-tier.ts";
 import { AiCallStats, CamelRunAi } from "../../src/app/ai.ts";
 import { BotAgents } from "../../src/app/agents.ts";
+import { Turns } from "../../src/app/turns.ts";
+import { ErlcFeed } from "../../src/app/erlc-feed.ts";
 import { PreviewRuns } from "../../src/app/preview-runs.ts";
 import { PreviewFiles } from "../../src/app/preview-files.ts";
 import { PgServerCopies } from "../../src/app/server-copy.ts";
@@ -237,10 +245,12 @@ import {
 import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
 import {
   RequestScope,
+  packScheduleQueueJobs,
   runPool,
   sendQueueBatches,
   type QueueMessageBatchLike,
   type QueueProducerLike,
+  type ScheduleDispatchItem,
   type WorkerQueueJob,
 } from "./request-scope.ts";
 import type {
@@ -942,6 +952,8 @@ export interface WorkerNode {
   readonly purchases?: Purchases;
   readonly ai?: CamelRunAi;
   readonly agents?: BotAgents;
+  readonly turns?: Turns;
+  readonly erlcFeed?: ErlcFeed;
   readonly auth?: Auth;
   readonly oauth?: OAuth;
   readonly bots?: Bots;
@@ -965,6 +977,7 @@ export interface WorkerNode {
 // Isolate-level pure-JS TypeScript bundler/typechecker (reuses parsed ES2023 + SDK lib ASTs across requests).
 const sharedBuilds = new WorkerBuilds();
 registerDefaultBuilds(sharedBuilds);
+const presenceBudget = new PresenceBudget();
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 
@@ -1209,6 +1222,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let purchases: Purchases | undefined;
   let ai: CamelRunAi | undefined;
   let agents: BotAgents | undefined;
+  let turns: Turns | undefined;
+  let erlcFeed: ErlcFeed | undefined;
   let auth: Auth | undefined;
   let oauth: OAuth | undefined;
   let bots: Bots | undefined;
@@ -1508,6 +1523,19 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       v2Tenant,
       previewTranscribe: (owner, bot, audio) => ai!.transcribe({ bot, preview: { owner } }, audio),
       publicUrl,
+      onStarted: (turnId) => {
+        if (env.JOBS_QUEUE) {
+          void env.JOBS_QUEUE.send({ kind: "agent_turn", turnId }).catch((error) => {
+            console.error(
+              JSON.stringify({
+                type: "cf_worker_agent_turn_enqueue_failed",
+                turnId,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          });
+        }
+      },
     });
 
     if (env.VOICE_SERVICE) {
@@ -1528,6 +1556,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         blobsStore,
         analytics: analyticsSink,
         nodeName,
+        accept: (key, events) => inbox!.accept(key, events),
+        released: (bot) => versions.released(bot),
       });
       voice = voiceController;
     }
@@ -1544,6 +1574,15 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       publicUrl,
       erlc: new Erlc({ ...(env.ERLC_API_KEY ? { apiKey: env.ERLC_API_KEY } : {}) }),
     };
+
+    if (roblox.erlc.authenticated && secrets) {
+      erlcFeed = new ErlcFeed({
+        db,
+        erlc: roblox.erlc,
+        secret: async (bot, name) => (await secrets!.values(bot, [name]))[name],
+        deliver: (key, events) => inbox!.accept(key, events),
+      });
+    }
 
     const dms = new DmCounts(db);
     const testServers = new TestServerCounts(db);
@@ -1634,6 +1673,33 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         },
       });
     }
+
+    turns = new Turns({
+      db,
+      node: nodeName,
+      agents,
+      dailyUsd,
+      credits,
+      dispatch: async (event) =>
+        dispatcher
+          ? dispatcher.dispatch(event)
+          : dispatchEvent(event, event.delivery ?? event.turn).then(() => ({
+              ran: true as const,
+              node: nodeName,
+              outcome: { ok: true as const, worked: true, wallMs: 0, logs: [] },
+            })),
+      discord: async (bot) => {
+        const profile = await directory.bot(bot);
+        return profile?.app && apps ? (await apps.client(profile.app)).rest : effectiveRest;
+      },
+      directory,
+      dms,
+      dmChat,
+      ...(personas ? { personas } : {}),
+      runs,
+      previewDailyUsd,
+      ...(previewFiles ? { previewFiles } : {}),
+    });
 
     const release = async (bot: string, version: number, healBase?: number) => {
       const stored = await versions.get(bot, version);
@@ -2077,6 +2143,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     purchases,
     ai,
     agents,
+    turns,
+    erlcFeed,
     auth,
     oauth,
     bots,
@@ -2490,6 +2558,12 @@ async function handleGatewayDispatch(
         routedEvents = await routeVoice(node.directory, appUserId, moved);
       } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
         routedEvents = await routeAudit(node.directory, data as RawAuditLogEntry);
+      } else if (type === "PRESENCE_CHANGE" && appUserId) {
+        const payload = data as { change?: PresenceChange; key?: string };
+        if (payload?.change) {
+          if (payload.key) messageDedupKey = payload.key;
+          routedEvents = await routePresence(node.directory, appUserId, payload.change, presenceBudget);
+        }
       }
     } else if (envelope.source === "app" && envelope.applicationId && node.db) {
       const appId = envelope.applicationId;
@@ -2535,7 +2609,8 @@ async function handleGatewayDispatch(
         type in MEMBER_TYPES ||
         type in MESSAGE_CHANGE_TYPES ||
         type === "VOICE_STATE_UPDATE" ||
-        type === "GUILD_AUDIT_LOG_ENTRY_CREATE"
+        type === "GUILD_AUDIT_LOG_ENTRY_CREATE" ||
+        type === "PRESENCE_CHANGE"
       ) {
         const [appBot, appRowRes] = await Promise.all([
           node.directory.appBot(appId),
@@ -2587,6 +2662,18 @@ async function handleGatewayDispatch(
             routedEvents = await routeAppVoice(node.directory, appBot, appRow.bot_user_id, moved);
           } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
             routedEvents = await routeAppAudit(node.directory, appBot, data as RawAuditLogEntry);
+          } else if (type === "PRESENCE_CHANGE") {
+            const payload = data as { change?: PresenceChange; key?: string };
+            if (payload?.change) {
+              if (payload.key) messageDedupKey = payload.key;
+              routedEvents = await routeAppPresence(
+                node.directory,
+                appBot,
+                appRow.bot_user_id,
+                payload.change,
+                presenceBudget,
+              );
+            }
           }
         }
       }
@@ -3268,7 +3355,72 @@ export async function runWorkerScheduled(
     return summary;
   }
 
+  const toScheduleJob = (event: ScheduleEvent): ScheduleDispatchItem => {
+    const key = event.once
+      ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+      : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+    return { key, events: [{ ...event, delivery: key }] };
+  };
+
+  const claimAndEnqueueSchedules = async (
+    queue: QueueProducerLike<WorkerQueueJob>,
+    maxItems = 1500,
+    budgetMs = 15_000,
+  ): Promise<number> => {
+    if (!node.schedules) return 0;
+    const started = Date.now();
+    let total = 0;
+    let emptyCalls = 0;
+    while (total < maxItems && Date.now() - started < budgetMs) {
+      const claimed = await node.schedules.claimDue(100);
+      if (claimed.length === 0) {
+        // `claimDue` filters paused bots & non-ready apps; only stop after 2 consecutive empty rounds.
+        emptyCalls++;
+        if (emptyCalls >= 2) break;
+        continue;
+      }
+      emptyCalls = 0;
+      const packed = packScheduleQueueJobs(claimed.map(toScheduleJob), 10);
+      await sendQueueBatches(queue, packed);
+      total += claimed.length;
+    }
+    return total;
+  };
+
   try {
+    // 0. When `JOBS_QUEUE` is bound (production), enqueue all durable background jobs AND claim the `:00`
+    //    schedule/alarm wave FIRST (before DO gateway reconcile) so 60s intervals and short alarms never
+    //    wait 15-45s behind BYO gateway reconciliation. Five staggered `schedule_claim` jobs at +10..50s
+    //    keep schedule & alarm latency under ~10 seconds across the entire minute!
+    if (env.JOBS_QUEUE) {
+      try {
+        await sendQueueBatches(env.JOBS_QUEUE, [
+          { body: { kind: "feeds_tick" } },
+          { body: { kind: "managers_sweep", limit: 40 } },
+          { body: { kind: "turns_sweep", limit: 40 } },
+          { body: { kind: "erlc_tick", sync: true } },
+          { body: { kind: "erlc_tick" }, delaySeconds: 20 },
+          { body: { kind: "erlc_tick" }, delaySeconds: 40 },
+          { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 10 },
+          { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 20 },
+          { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 30 },
+          { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 40 },
+          { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 50 },
+        ]);
+        summary.feedsTicked = true;
+        summary.managersSwept = true;
+      } catch (error) {
+        summary.errors.push(`queue_housekeeping: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (node.schedules) {
+        try {
+          summary.schedulesTriggered += await claimAndEnqueueSchedules(env.JOBS_QUEUE, 1500, 15_000);
+        } catch (error) {
+          summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+
     // 1. Wake / ensure every SharedGatewayDO shard is running.
     if (env.SHARED_GATEWAY) {
       await Promise.all(
@@ -3326,20 +3478,8 @@ export async function runWorkerScheduled(
       );
     }
 
-    // 2b. Enqueue RSS/Atom feeds (`feeds_tick`) and open manager briefs (`managers_sweep`) BEFORE
-    //     the schedule loop so they run reliably every minute (durable via `JOBS_QUEUE`, or Service Binding fallback).
-    if (env.JOBS_QUEUE) {
-      try {
-        await sendQueueBatches(env.JOBS_QUEUE, [
-          { body: { kind: "feeds_tick" } },
-          { body: { kind: "managers_sweep", limit: 40 } },
-        ]);
-        summary.feedsTicked = true;
-        summary.managersSwept = true;
-      } catch (error) {
-        summary.errors.push(`queue_housekeeping: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    } else if (env.DISPATCH_SERVICE) {
+    // 2b. Service Binding fallback for feeds/managers when `JOBS_QUEUE` is not bound (local/tests).
+    if (!env.JOBS_QUEUE && env.DISPATCH_SERVICE) {
       await Promise.all([
         (async () => {
           try {
@@ -3370,11 +3510,7 @@ export async function runWorkerScheduled(
       ]);
     }
 
-    // 3. Claim and dispatch due bot schedules & alarms using full `Schedules.claimDue()` parity.
-    //    When `JOBS_QUEUE` is bound (production), claiming and execution are fully decoupled:
-    //    cron claims up to 1,500 due schedules in a few seconds and pushes them into `camel-bots-jobs`
-    //    where Cloudflare Queues handles isolated fan-out (`max_concurrency: 12`), backoff retries, and DLQ.
-    //    When `JOBS_QUEUE` is absent (tests/local), fall back to `runPool` over `DISPATCH_SERVICE` or inline dispatch.
+    // 3. Fallback schedule claiming when `JOBS_QUEUE` is absent (tests/local).
     const dispatchScheduledBatch = async (
       items: Array<{ key: string; events: BotEvent[]; alreadyInInbox?: boolean }>,
     ): Promise<number> => {
@@ -3430,43 +3566,13 @@ export async function runWorkerScheduled(
       return dispatched;
     };
 
-    const toScheduleJob = (event: ScheduleEvent): { key: string; events: ScheduleEvent[] } => {
-      const key = event.once
-        ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
-        : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
-      return { key, events: [{ ...event, delivery: key }] };
-    };
-
-    if (node.schedules) {
+    if (!env.JOBS_QUEUE && node.schedules) {
       try {
         const schedStart = Date.now();
-        if (env.JOBS_QUEUE) {
-          const maxItems = 1500;
-          const batchSize = 100;
-          let totalClaimed = 0;
-          let emptyCalls = 0;
-          while (totalClaimed < maxItems && Date.now() - schedStart < 25_000) {
-            const claimed = await node.schedules.claimDue(batchSize);
-            if (claimed.length === 0) {
-              // `claimDue` filters paused bots & non-ready apps; only stop after 2 empty rounds.
-              emptyCalls++;
-              if (emptyCalls >= 2) break;
-              continue;
-            }
-            emptyCalls = 0;
-            const queueItems = claimed.map((event) => {
-              const item = toScheduleJob(event);
-              return { body: { kind: "schedule" as const, key: item.key, events: item.events } };
-            });
-            await sendQueueBatches(env.JOBS_QUEUE, queueItems);
-            totalClaimed += claimed.length;
-            summary.schedulesTriggered += claimed.length;
-          }
-        } else if (env.DISPATCH_SERVICE) {
+        if (env.DISPATCH_SERVICE) {
           const maxItems = 750;
           const batchSize = 50;
-          type SchedItem = { key: string; events: ScheduleEvent[] };
-          const pending: SchedItem[] = [];
+          const pending: ScheduleDispatchItem[] = [];
           let totalClaimed = 0;
           let emptyCalls = 0;
           let exhausted = false;
@@ -3498,7 +3604,7 @@ export async function runWorkerScheduled(
           };
 
           await refill();
-          await runPool<SchedItem>({
+          await runPool<ScheduleDispatchItem>({
             concurrency: 16,
             next: async () => {
               if (Date.now() - schedStart >= 45_000) return null;
@@ -3534,7 +3640,7 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (or Service Binding fallback).
+    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback.
     if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
         const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
@@ -3554,15 +3660,12 @@ export async function runWorkerScheduled(
            returning key, events`,
           ["cf-worker", node.sessionId],
         );
-        const valid = rows
+        const valid: ScheduleDispatchItem[] = rows
           .filter((r) => Array.isArray(r.events) && r.events.length > 0)
-          .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true as const }));
+          .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
         if (valid.length > 0) {
           if (env.JOBS_QUEUE) {
-            await sendQueueBatches(
-              env.JOBS_QUEUE,
-              valid.map((item) => ({ body: { kind: "schedule" as const, ...item } })),
-            );
+            await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(valid, 10));
             summary.inboxSwept = valid.reduce((acc, item) => acc + item.events.length, 0);
           } else {
             summary.inboxSwept = await dispatchScheduledBatch(valid);
@@ -3601,7 +3704,9 @@ export interface QueueBatchSummary {
 /**
  * Cloudflare Queues consumer for `camel-bots-jobs`:
  * Processes messages sequentially within one Worker isolate (Cloudflare scales across isolates up to
- * `max_concurrency: 12`), eliminating OOM pile-ups while providing automatic exponential retry + DLQ.
+ * `max_concurrency: 16`), eliminating OOM pile-ups while providing automatic exponential retry + DLQ.
+ * Supports packed `schedule_batch` (10 schedules/msg = 10x lower queue cost), 10-second `schedule_claim`
+ * ticks, `agent_turn` / `turns_sweep` streaming & delivery, `feeds_tick`, `managers_sweep`, and `erlc_tick`.
  */
 export async function handleWorkerQueue(
   batch: QueueMessageBatchLike<WorkerQueueJob>,
@@ -3629,6 +3734,44 @@ export async function handleWorkerQueue(
       errors: [],
     };
 
+    const runScheduleItem = async (item: ScheduleDispatchItem, attempts: number): Promise<void> => {
+      if (item.alreadyInInbox || attempts > 1) {
+        let alreadyDone = false;
+        if (node.db && !item.alreadyInInbox && attempts > 1) {
+          const check = await node.db
+            .query<{ done_at: Date | string | null }>("select done_at from event_inbox where key = $1", [item.key])
+            .catch(() => ({ rows: [] }));
+          alreadyDone = Boolean(check.rows[0]?.done_at);
+        }
+        if (alreadyDone) return;
+        for (let idx = 0; idx < item.events.length; idx++) {
+          const ev = item.events[idx]!;
+          const deliveryKey =
+            ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+            (item.events.length === 1 ? item.key : `${item.key}:${idx}`);
+          await node.dispatchEvent(ev, deliveryKey);
+        }
+        if (node.db) {
+          await node.db
+            .query(
+              "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
+              [item.key],
+            )
+            .catch(() => {});
+        }
+      } else if (node.inbox) {
+        await node.inbox.accept(item.key, item.events);
+      } else {
+        for (let idx = 0; idx < item.events.length; idx++) {
+          const ev = item.events[idx]!;
+          const deliveryKey =
+            ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+            (item.events.length === 1 ? item.key : `${item.key}:${idx}`);
+          await node.dispatchEvent(ev, deliveryKey);
+        }
+      }
+    };
+
     try {
       for (const message of batch.messages) {
         const job = message.body;
@@ -3643,42 +3786,76 @@ export async function handleWorkerQueue(
             if (node.feeds) await node.feeds.tick();
           } else if (job.kind === "managers_sweep") {
             if (node.builder) await node.builder.managers.sweep(job.limit ?? 40, true);
+          } else if (job.kind === "erlc_tick") {
+            if (node.erlcFeed) {
+              if (job.sync) await node.erlcFeed.sync();
+              await node.erlcFeed.tick();
+            }
+          } else if (job.kind === "turns_sweep") {
+            if (node.turns) {
+              const swept = await node.turns.claimSweep(job.limit ?? 40);
+              if (swept.running.length > 0 && env.JOBS_QUEUE) {
+                await sendQueueBatches(
+                  env.JOBS_QUEUE,
+                  swept.running.map((turnId) => ({ body: { kind: "agent_turn" as const, turnId } })),
+                );
+              }
+            }
+          } else if (job.kind === "agent_turn") {
+            if (node.turns && job.turnId) {
+              const outcome = await node.turns.runOne(job.turnId, 45_000);
+              if (outcome === "reschedule" && env.JOBS_QUEUE) {
+                await env.JOBS_QUEUE.send({ kind: "agent_turn", turnId: job.turnId }, { delaySeconds: 2 });
+              }
+            }
+          } else if (job.kind === "schedule_claim") {
+            if (node.schedules && env.JOBS_QUEUE) {
+              const started = Date.now();
+              let total = 0;
+              let emptyCalls = 0;
+              while (total < 1500 && Date.now() - started < 20_000) {
+                const claimed = await node.schedules.claimDue(100);
+                if (claimed.length === 0) {
+                  emptyCalls++;
+                  if (emptyCalls >= 2) break;
+                  continue;
+                }
+                emptyCalls = 0;
+                const items: ScheduleDispatchItem[] = claimed.map((event) => {
+                  const key = event.once
+                    ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+                    : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+                  return { key, events: [{ ...event, delivery: key }] };
+                });
+                await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(items, 10));
+                total += claimed.length;
+              }
+            }
           } else if (job.kind === "schedule") {
-            if (job.alreadyInInbox || message.attempts > 1) {
-              // On queue retries (attempts > 1), verify the inbox row wasn't already completed on an earlier attempt.
-              let alreadyDone = false;
-              if (node.db && !job.alreadyInInbox && message.attempts > 1) {
-                const check = await node.db
-                  .query<{ done_at: Date | string | null }>("select done_at from event_inbox where key = $1", [job.key])
-                  .catch(() => ({ rows: [] }));
-                alreadyDone = Boolean(check.rows[0]?.done_at);
+            await runScheduleItem(job, message.attempts);
+          } else if (job.kind === "schedule_batch") {
+            const failedItems: ScheduleDispatchItem[] = [];
+            for (const item of job.items) {
+              try {
+                await runScheduleItem(item, message.attempts);
+              } catch (itemError) {
+                const msg = itemError instanceof Error ? itemError.message : String(itemError);
+                summary.errors.push(`schedule_batch(${item.key}): ${msg}`);
+                failedItems.push(item);
               }
-              if (!alreadyDone) {
-                for (let idx = 0; idx < job.events.length; idx++) {
-                  const ev = job.events[idx]!;
-                  const deliveryKey =
-                    ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
-                    (job.events.length === 1 ? job.key : `${job.key}:${idx}`);
-                  await node.dispatchEvent(ev, deliveryKey);
-                }
-                if (node.db) {
-                  await node.db
-                    .query(
-                      "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
-                      [job.key],
-                    )
-                    .catch(() => {});
-                }
-              }
-            } else if (node.inbox) {
-              await node.inbox.accept(job.key, job.events);
-            } else {
-              for (let idx = 0; idx < job.events.length; idx++) {
-                const ev = job.events[idx]!;
-                const deliveryKey =
-                  ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
-                  (job.events.length === 1 ? job.key : `${job.key}:${idx}`);
-                await node.dispatchEvent(ev, deliveryKey);
+            }
+            if (failedItems.length > 0) {
+              if (env.JOBS_QUEUE) {
+                // Isolate failed items individually so the already-succeeded items in this batch never re-run.
+                await sendQueueBatches(
+                  env.JOBS_QUEUE,
+                  failedItems.map((item) => ({
+                    body: { kind: "schedule" as const, key: item.key, events: item.events, ...(item.alreadyInInbox ? { alreadyInInbox: true } : {}) },
+                    delaySeconds: 15,
+                  })),
+                );
+              } else {
+                throw new Error(`${failedItems.length} schedule_batch item(s) failed`);
               }
             }
           }

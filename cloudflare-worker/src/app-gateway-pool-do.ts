@@ -18,6 +18,7 @@
  * - Exposes `POST /reconcile`, `POST /presence`, `POST /command`, `POST /stop`, and `GET /status`.
  */
 
+import { PresenceFeed, Presences } from "../../src/discord/presences.ts";
 import {
   DEFAULT_GATEWAY_URL,
   DEFAULT_HANDSHAKE_TIMEOUT_MS,
@@ -211,6 +212,7 @@ interface ManagedAppConnection {
   presence: Presence | null;
   presenceKey: string;
   presenceUnsent: boolean;
+  presences: Presences | null;
   botUserId: string | null;
 
   ws: WebSocketLike | null;
@@ -294,6 +296,7 @@ export class AppGatewayPoolController {
 
   readonly #connections = new Map<string, ManagedAppConnection>();
   readonly #identifyHistory = new Map<string, number[]>();
+  readonly #presenceFeed: PresenceFeed;
 
   constructor(options: AppGatewayPoolControllerOptions) {
     this.#storage = options.storage;
@@ -325,6 +328,25 @@ export class AppGatewayPoolController {
     this.#identifiesPerDay = options.identifiesPerDay ?? DEFAULT_IDENTIFIES_PER_DAY;
     this.#jitter = options.jitter ?? true;
     this.#useInternalTimers = options.useInternalTimers ?? true;
+    this.#presenceFeed = new PresenceFeed({
+      deliver: async (change, key) => {
+        if (!this.#onDispatch) return;
+        const appId = key.split(":")[0] ?? "";
+        if (!appId) return;
+        const conn = this.#connections.get(appId);
+        await this.#onDispatch({
+          source: "app",
+          applicationId: appId,
+          shardId: 0,
+          totalShards: 1,
+          type: "PRESENCE_CHANGE",
+          data: { change, key },
+          meta: { session: conn?.sessionId ?? null, seq: conn?.seq ?? null },
+          receivedAt: this.#now(),
+        });
+      },
+      onError: (err) => this.#onError(err),
+    });
   }
 
   async load(): Promise<void> {
@@ -615,6 +637,7 @@ export class AppGatewayPoolController {
       presence,
       presenceKey: presenceSignature(presence),
       presenceUnsent: false,
+      presences: (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences({ max: 5_000 }) : null,
       botUserId: spec.botUserId ?? null,
       ws: null,
       state: "idle",
@@ -754,6 +777,17 @@ export class AppGatewayPoolController {
           if (conn.presence) {
             this.#send(conn, { op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(conn.presence) });
             conn.presenceUnsent = false;
+          }
+        }
+
+        if (payload.t && conn.presences) {
+          if (payload.t === "PRESENCE_UPDATE") {
+            const change = conn.presences.observe(payload.t, payload.d);
+            if (change) this.#presenceFeed.push(conn.applicationId, change, conn.presences);
+            return;
+          }
+          if (payload.t === "READY" || payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE") {
+            conn.presences.observe(payload.t, payload.d);
           }
         }
 
