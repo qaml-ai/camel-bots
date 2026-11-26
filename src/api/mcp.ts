@@ -982,9 +982,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     const { rows: [user] } = await db.query("select id, name from users where id = $1", [principal.owner]);
     if (!user) return reply({ error: "invalid_token", error_description: "The account no longer exists" }, 401);
     const owner = { id: user.id as string, name: user.name as string, client: clip(principal.client, CLIENT_CHARS) };
-    void sweep().catch(error => console.error(JSON.stringify({ type: "mcp_turn_sweep_failed", error: (error as Error).message })));
+    const sweepDone = sweep().catch(error => console.error(JSON.stringify({ type: "mcp_turn_sweep_failed", error: (error as Error).message })));
     const messages = Array.isArray(body) ? body : [body];
-    const answers = (await Promise.all(messages.map(message => answerMessage(owner, message)))).filter(answer => answer !== null);
+    const [rawAnswers] = await Promise.all([Promise.all(messages.map(message => answerMessage(owner, message))), sweepDone]);
+    const answers = rawAnswers.filter(answer => answer !== null);
     if (!answers.length) return reply(null, 202);
     return reply(Array.isArray(body) ? answers : answers[0]);
   };
