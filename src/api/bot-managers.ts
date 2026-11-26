@@ -616,9 +616,19 @@ export class BotManagers {
     return true;
   }
 
-  async sweep(limit = 40): Promise<void> {
-    const { rows } = await this.config.db.query(`select id from manager_briefs where state in ('pending', 'sent', 'ended') and ($1::text is null or id > $1) order by id limit $2`, [this.sweepAfter, limit]);
-    this.sweepAfter = rows.length === limit ? rows[rows.length - 1]!.id : null;
+  async sweep(limit = 40, randomOrder = false): Promise<void> {
+    const { rows } = randomOrder
+      ? await this.config.db.query(
+          `select id from manager_briefs where state in ('pending', 'sent', 'ended') order by random() limit $1`,
+          [limit],
+        )
+      : await this.config.db.query(
+          `select id from manager_briefs where state in ('pending', 'sent', 'ended') and ($1::text is null or id > $1) order by id limit $2`,
+          [this.sweepAfter, limit],
+        );
+    if (!randomOrder) {
+      this.sweepAfter = rows.length === limit ? rows[rows.length - 1]!.id : null;
+    }
     const ids = rows.map(r => r.id as string).filter(id => !this.following.has(id));
     const concurrency = 10;
     for (let i = 0; i < ids.length; i += concurrency) {

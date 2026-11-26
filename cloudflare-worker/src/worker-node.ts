@@ -3098,7 +3098,7 @@ export async function handleWorkerRequest(
         if (!node.builder) {
           return jsonResponse({ ok: true, skipped: "builder_not_configured" });
         }
-        const work = node.builder.managers.sweep();
+        const work = node.builder.managers.sweep(40, true);
         if (ctx) {
           track(work);
           return jsonResponse({ ok: true, accepted: true }, 202);
@@ -3332,6 +3332,39 @@ export async function runWorkerScheduled(
       );
     }
 
+    // 2b. Fire fast async 202 kicks for RSS/Atom feeds (`/_internal/feeds/tick`) and open manager briefs
+    //     (`/_internal/managers/sweep`) BEFORE the schedule loop so they run reliably every single minute.
+    if (env.DISPATCH_SERVICE) {
+      await Promise.all([
+        (async () => {
+          try {
+            const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/feeds/tick", {
+              method: "POST",
+              headers,
+            });
+            await res.arrayBuffer().catch(() => {});
+            if (res.ok) summary.feedsTicked = true;
+            else summary.errors.push(`feeds_tick: HTTP ${res.status}`);
+          } catch (error) {
+            summary.errors.push(`feeds_tick: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        })(),
+        (async () => {
+          try {
+            const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/managers/sweep", {
+              method: "POST",
+              headers,
+            });
+            await res.arrayBuffer().catch(() => {});
+            if (res.ok) summary.managersSwept = true;
+            else summary.errors.push(`managers_sweep: HTTP ${res.status}`);
+          } catch (error) {
+            summary.errors.push(`managers_sweep: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        })(),
+      ]);
+    }
+
     // 3. Claim and dispatch due bot schedules & alarms using full `Schedules.claimDue()` parity
     //    with a strict bounded worker pool (concurrency 8, synchronous responses) so we process
     //    600-1000+ schedules/min while NEVER piling concurrent `waitUntil` executions into one 128 MiB isolate.
@@ -3404,11 +3437,12 @@ export async function runWorkerScheduled(
           type SchedItem = { key: string; events: ScheduleEvent[] };
           const queue: SchedItem[] = [];
           let totalClaimed = 0;
+          let emptyCalls = 0;
           let exhausted = false;
           let claimInflight: Promise<void> | null = null;
 
           const refill = async (): Promise<void> => {
-            if (exhausted || totalClaimed >= maxItems || Date.now() - schedStart > 38_000) {
+            if (exhausted || totalClaimed >= maxItems || Date.now() - schedStart > 35_000) {
               exhausted = true;
               return;
             }
@@ -3417,9 +3451,13 @@ export async function runWorkerScheduled(
                 try {
                   const claimed = await node.schedules!.claimDue(batchSize);
                   if (claimed.length === 0) {
-                    exhausted = true;
+                    // `claimDue` filters paused bots & non-ready apps; only stop after 2 empty rounds
+                    // (never when `claimed.length < batchSize`, since 1 paused row out of 50 returns 49).
+                    emptyCalls++;
+                    if (emptyCalls >= 2) exhausted = true;
                     return;
                   }
+                  emptyCalls = 0;
                   totalClaimed += claimed.length;
                   for (const event of claimed) {
                     const key = event.once
@@ -3427,7 +3465,6 @@ export async function runWorkerScheduled(
                       : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
                     queue.push({ key, events: [{ ...event, delivery: key }] });
                   }
-                  if (claimed.length < batchSize) exhausted = true;
                 } finally {
                   claimInflight = null;
                 }
@@ -3478,21 +3515,7 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 4. Kick RSS/Atom feed polling (`/_internal/feeds/tick`, async 202) and sweep pending `event_inbox` rows (`feed:*`).
-    if (env.DISPATCH_SERVICE) {
-      try {
-        const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/feeds/tick", {
-          method: "POST",
-          headers,
-        });
-        await res.arrayBuffer().catch(() => {});
-        if (res.ok) summary.feedsTicked = true;
-        else summary.errors.push(`feeds_tick: HTTP ${res.status}`);
-      } catch (error) {
-        summary.errors.push(`feeds_tick: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-
+    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) and run hourly table retention prune.
     if (node.db && env.DISPATCH_SERVICE) {
       try {
         const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
@@ -3524,22 +3547,7 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 5. Kick `BotManagers.sweep()` (`/_internal/managers/sweep`, async 202) so delegated bot manager briefs settle.
-    if (env.DISPATCH_SERVICE) {
-      try {
-        const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/managers/sweep", {
-          method: "POST",
-          headers,
-        });
-        await res.arrayBuffer().catch(() => {});
-        if (res.ok) summary.managersSwept = true;
-        else summary.errors.push(`managers_sweep: HTTP ${res.status}`);
-      } catch (error) {
-        summary.errors.push(`managers_sweep: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-
-    // 6. Hourly lightweight table retention prune (matches src/app/node.ts hourly prune).
+    // 5. Hourly lightweight table retention prune (matches src/app/node.ts hourly prune).
     if (node.db && now.getUTCMinutes() === 0) {
       await node.db
         .query("delete from event_inbox where done_at < now() - interval '23 hours'")
