@@ -12,6 +12,17 @@
 export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export {
+  RequestScope,
+  runPool,
+  sendQueueBatches,
+  type QueueMessageBatchLike,
+  type QueueMessageLike,
+  type QueueProducerLike,
+  type QueueSendBatchItem,
+  type RunPoolOptions,
+  type WorkerQueueJob,
+} from "./request-scope.ts";
+export {
   createWorkerVoice,
   sendGatewayVoiceState,
   type WorkerVoiceController,
@@ -24,6 +35,7 @@ export {
   createWorkerMailer,
   createWorkerNode,
   createWorkerVoiceProxy,
+  handleWorkerQueue,
   handleWorkerRequest,
   runWorkerScheduled,
   wrapFetchForWorkers,
@@ -31,6 +43,7 @@ export {
   type DurableObjectNamespaceLike,
   type DurableObjectStubLike,
   type HyperdriveLike,
+  type QueueBatchSummary,
   type ScheduledTickSummary,
   type WorkerEnv,
   type WorkerExecutionContextLike,
@@ -43,12 +56,14 @@ export {
 } from "./worker-node.ts";
 
 import {
+  handleWorkerQueue,
   handleWorkerRequest,
   runWorkerScheduled,
   type WorkerEnv,
   type WorkerExecutionContextLike,
   type WorkerScheduledControllerLike,
 } from "./worker-node.ts";
+import type { QueueMessageBatchLike, WorkerQueueJob } from "./request-scope.ts";
 
 export default {
   async fetch(
@@ -66,5 +81,14 @@ export default {
   ): Promise<void> {
     const summary = await runWorkerScheduled(controller, env, ctx);
     console.log(JSON.stringify({ type: "cf_worker_cron_tick", ...summary }));
+  },
+
+  async queue(
+    batch: QueueMessageBatchLike<WorkerQueueJob>,
+    env: WorkerEnv,
+    ctx: WorkerExecutionContextLike,
+  ): Promise<void> {
+    const summary = await handleWorkerQueue(batch, env, ctx);
+    console.log(JSON.stringify({ type: "cf_worker_queue_batch", ...summary }));
   },
 };

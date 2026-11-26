@@ -150,7 +150,28 @@
     ]
   },
 
-  // 1-minute Cron Trigger: keeps SharedGatewayDO & AppGatewayPoolDO warm/reconciled and fires due schedules:
+  // Durable background job queue (`camel-bots-jobs`) for schedules, alarms, RSS/Atom feeds,
+  // and BotManagers sweeps with platform-enforced concurrency cap (`max_concurrency: 12`), retries, and DLQ:
+  "queues": {
+    "producers": [
+      {
+        "binding": "JOBS_QUEUE",
+        "queue": "camel-bots-jobs"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "camel-bots-jobs",
+        "max_batch_size": 10,
+        "max_batch_timeout": 2,
+        "max_concurrency": 12,
+        "max_retries": 3,
+        "dead_letter_queue": "camel-bots-jobs-dlq"
+      }
+    ]
+  },
+
+  // 1-minute Cron Trigger: keeps SharedGatewayDO & AppGatewayPoolDO warm/reconciled and enqueues due jobs:
   "triggers": {
     "crons": ["* * * * *"]
   },

@@ -235,6 +235,14 @@ import {
   type PoolAppSpec,
 } from "./app-gateway-pool-do.ts";
 import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
+import {
+  RequestScope,
+  runPool,
+  sendQueueBatches,
+  type QueueMessageBatchLike,
+  type QueueProducerLike,
+  type WorkerQueueJob,
+} from "./request-scope.ts";
 import type {
   ActivityType,
   FetcherLike,
@@ -398,6 +406,7 @@ export interface WorkerEnv {
   APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
   VOICE_SERVICE?: FetcherLike;
   DISPATCH_SERVICE?: FetcherLike;
+  JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
   ASSETS?: FetcherLike;
 
   // Non-secret config vars
@@ -2229,6 +2238,7 @@ async function handleHealthz(request: Request, node: WorkerNode): Promise<Respon
         appPool: Boolean(node.env.APP_GATEWAY_POOL),
       },
       voice: Boolean(node.env.VOICE_SERVICE),
+      queue: Boolean(node.env.JOBS_QUEUE),
       db: dbStatus,
     },
     ok ? 200 : 503,
@@ -2883,20 +2893,9 @@ export async function handleWorkerRequest(
     ...options,
     ...(isLightweightGatewayInternal && !options?.mode ? { mode: "dispatch" } : {}),
   });
-  const pendingBackground: Promise<unknown>[] = [];
-  const track = (promise: Promise<unknown>) => {
-    const safe = promise.catch((err) => {
-      console.error(
-        JSON.stringify({
-          type: "cf_worker_background_error",
-          path: pathname,
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
-    });
-    pendingBackground.push(safe);
-    ctx?.waitUntil(safe);
-  };
+  const scope = new RequestScope(pathname);
+  scope.defer(() => node.close());
+  const track = (promise: Promise<unknown>) => scope.fork(promise);
 
   try {
     // 1. Health check (`GET /healthz`, `GET /healthz/ready`)
@@ -3203,14 +3202,7 @@ export async function handleWorkerRequest(
 
     return jsonResponse({ error: "not_found", path: pathname }, 404);
   } finally {
-    const cleanup = async () => {
-      if (pendingBackground.length > 0) {
-        await Promise.allSettled(pendingBackground);
-      }
-      await node.close();
-    };
-    if (ctx) ctx.waitUntil(cleanup());
-    else await cleanup();
+    await scope.close(ctx);
   }
   });
 }
@@ -3254,6 +3246,8 @@ export async function runWorkerScheduled(
     ...options,
     ...(options?.mode ? {} : { mode: "dispatch" }),
   });
+  const scope = new RequestScope("cron");
+  scope.defer(() => node.close());
   const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
   const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
   const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
@@ -3332,9 +3326,20 @@ export async function runWorkerScheduled(
       );
     }
 
-    // 2b. Fire fast async 202 kicks for RSS/Atom feeds (`/_internal/feeds/tick`) and open manager briefs
-    //     (`/_internal/managers/sweep`) BEFORE the schedule loop so they run reliably every single minute.
-    if (env.DISPATCH_SERVICE) {
+    // 2b. Enqueue RSS/Atom feeds (`feeds_tick`) and open manager briefs (`managers_sweep`) BEFORE
+    //     the schedule loop so they run reliably every minute (durable via `JOBS_QUEUE`, or Service Binding fallback).
+    if (env.JOBS_QUEUE) {
+      try {
+        await sendQueueBatches(env.JOBS_QUEUE, [
+          { body: { kind: "feeds_tick" } },
+          { body: { kind: "managers_sweep", limit: 40 } },
+        ]);
+        summary.feedsTicked = true;
+        summary.managersSwept = true;
+      } catch (error) {
+        summary.errors.push(`queue_housekeeping: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else if (env.DISPATCH_SERVICE) {
       await Promise.all([
         (async () => {
           try {
@@ -3365,34 +3370,34 @@ export async function runWorkerScheduled(
       ]);
     }
 
-    // 3. Claim and dispatch due bot schedules & alarms using full `Schedules.claimDue()` parity
-    //    with a strict bounded worker pool (concurrency 8, synchronous responses) so we process
-    //    600-1000+ schedules/min while NEVER piling concurrent `waitUntil` executions into one 128 MiB isolate.
+    // 3. Claim and dispatch due bot schedules & alarms using full `Schedules.claimDue()` parity.
+    //    When `JOBS_QUEUE` is bound (production), claiming and execution are fully decoupled:
+    //    cron claims up to 1,500 due schedules in a few seconds and pushes them into `camel-bots-jobs`
+    //    where Cloudflare Queues handles isolated fan-out (`max_concurrency: 12`), backoff retries, and DLQ.
+    //    When `JOBS_QUEUE` is absent (tests/local), fall back to `runPool` over `DISPATCH_SERVICE` or inline dispatch.
     const dispatchScheduledBatch = async (
       items: Array<{ key: string; events: BotEvent[]; alreadyInInbox?: boolean }>,
     ): Promise<number> => {
       let dispatched = 0;
       if (env.DISPATCH_SERVICE) {
         let cursor = 0;
-        const poolSize = Math.min(8, items.length);
-        const runWorker = async () => {
-          while (cursor < items.length) {
-            const item = items[cursor++]!;
-            try {
-              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
-                method: "POST",
-                headers,
-                body: JSON.stringify(item),
-              });
-              await res.arrayBuffer().catch(() => {});
-              if (res.ok) dispatched += item.events.length;
-              else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
-            } catch (error) {
-              summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
-            }
-          }
-        };
-        await Promise.all(Array.from({ length: poolSize }, runWorker));
+        await runPool({
+          concurrency: Math.min(8, Math.max(1, items.length)),
+          next: () => (cursor < items.length ? items[cursor++]! : null),
+          worker: async (item) => {
+            const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+              method: "POST",
+              headers,
+              body: JSON.stringify(item),
+            });
+            await res.arrayBuffer().catch(() => {});
+            if (res.ok) dispatched += item.events.length;
+            else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
+          },
+          onError: (error, item) => {
+            summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+          },
+        });
         return dispatched;
       }
 
@@ -3425,17 +3430,43 @@ export async function runWorkerScheduled(
       return dispatched;
     };
 
+    const toScheduleJob = (event: ScheduleEvent): { key: string; events: ScheduleEvent[] } => {
+      const key = event.once
+        ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+        : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+      return { key, events: [{ ...event, delivery: key }] };
+    };
+
     if (node.schedules) {
       try {
         const schedStart = Date.now();
-        const maxItems = env.DISPATCH_SERVICE ? 750 : 100;
-        const batchSize = 50;
-        if (env.DISPATCH_SERVICE) {
-          // Continuous bounded worker pool (concurrency 16, synchronous responses, NO batch barrier) so
-          // 1 slow bot never blocks the other 15 workers from churning through 600-750 schedules/minute
-          // while strictly bounding peak isolate memory (zero OOMs).
+        if (env.JOBS_QUEUE) {
+          const maxItems = 1500;
+          const batchSize = 100;
+          let totalClaimed = 0;
+          let emptyCalls = 0;
+          while (totalClaimed < maxItems && Date.now() - schedStart < 25_000) {
+            const claimed = await node.schedules.claimDue(batchSize);
+            if (claimed.length === 0) {
+              // `claimDue` filters paused bots & non-ready apps; only stop after 2 empty rounds.
+              emptyCalls++;
+              if (emptyCalls >= 2) break;
+              continue;
+            }
+            emptyCalls = 0;
+            const queueItems = claimed.map((event) => {
+              const item = toScheduleJob(event);
+              return { body: { kind: "schedule" as const, key: item.key, events: item.events } };
+            });
+            await sendQueueBatches(env.JOBS_QUEUE, queueItems);
+            totalClaimed += claimed.length;
+            summary.schedulesTriggered += claimed.length;
+          }
+        } else if (env.DISPATCH_SERVICE) {
+          const maxItems = 750;
+          const batchSize = 50;
           type SchedItem = { key: string; events: ScheduleEvent[] };
-          const queue: SchedItem[] = [];
+          const pending: SchedItem[] = [];
           let totalClaimed = 0;
           let emptyCalls = 0;
           let exhausted = false;
@@ -3451,20 +3482,13 @@ export async function runWorkerScheduled(
                 try {
                   const claimed = await node.schedules!.claimDue(batchSize);
                   if (claimed.length === 0) {
-                    // `claimDue` filters paused bots & non-ready apps; only stop after 2 empty rounds
-                    // (never when `claimed.length < batchSize`, since 1 paused row out of 50 returns 49).
                     emptyCalls++;
                     if (emptyCalls >= 2) exhausted = true;
                     return;
                   }
                   emptyCalls = 0;
                   totalClaimed += claimed.length;
-                  for (const event of claimed) {
-                    const key = event.once
-                      ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
-                      : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
-                    queue.push({ key, events: [{ ...event, delivery: key }] });
-                  }
+                  for (const event of claimed) pending.push(toScheduleJob(event));
                 } finally {
                   claimInflight = null;
                 }
@@ -3474,40 +3498,35 @@ export async function runWorkerScheduled(
           };
 
           await refill();
-          const poolSize = 16;
-          const runWorker = async () => {
-            while (Date.now() - schedStart < 45_000) {
-              if (queue.length === 0) {
-                if (exhausted) break;
+          await runPool<SchedItem>({
+            concurrency: 16,
+            next: async () => {
+              if (Date.now() - schedStart >= 45_000) return null;
+              if (pending.length === 0) {
+                if (exhausted) return null;
                 await refill();
-                if (queue.length === 0) break;
+                if (pending.length === 0) return null;
               }
-              const item = queue.shift()!;
-              try {
-                const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
-                  method: "POST",
-                  headers,
-                  body: JSON.stringify(item),
-                });
-                await res.arrayBuffer().catch(() => {});
-                if (res.ok) summary.schedulesTriggered += item.events.length;
-                else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
-              } catch (error) {
-                summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
-              }
-            }
-          };
-          await Promise.all(Array.from({ length: poolSize }, runWorker));
+              return pending.shift() ?? null;
+            },
+            worker: async (item) => {
+              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+                method: "POST",
+                headers,
+                body: JSON.stringify(item),
+              });
+              await res.arrayBuffer().catch(() => {});
+              if (res.ok) summary.schedulesTriggered += item.events.length;
+              else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
+            },
+            onError: (error, item) => {
+              summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+            },
+          });
         } else {
-          const claimed = await node.schedules.claimDue(batchSize);
+          const claimed = await node.schedules.claimDue(50);
           if (claimed.length > 0) {
-            const items = claimed.map((event) => {
-              const key = event.once
-                ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
-                : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
-              return { key, events: [{ ...event, delivery: key }] };
-            });
-            summary.schedulesTriggered += await dispatchScheduledBatch(items);
+            summary.schedulesTriggered += await dispatchScheduledBatch(claimed.map(toScheduleJob));
           }
         }
       } catch (error) {
@@ -3515,8 +3534,8 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) and run hourly table retention prune.
-    if (node.db && env.DISPATCH_SERVICE) {
+    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (or Service Binding fallback).
+    if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
         const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
           `update event_inbox
@@ -3529,18 +3548,25 @@ export async function runWorkerScheduled(
                and (node is null or created_at < now() - interval '3 minutes')
                and created_at > now() - interval '30 minutes'
              order by due_at asc
-             limit 60
+             limit 100
              for update skip locked
            )
            returning key, events`,
           ["cf-worker", node.sessionId],
         );
-        if (rows.length > 0) {
-          summary.inboxSwept = await dispatchScheduledBatch(
-            rows
-              .filter((r) => Array.isArray(r.events) && r.events.length > 0)
-              .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true })),
-          );
+        const valid = rows
+          .filter((r) => Array.isArray(r.events) && r.events.length > 0)
+          .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true as const }));
+        if (valid.length > 0) {
+          if (env.JOBS_QUEUE) {
+            await sendQueueBatches(
+              env.JOBS_QUEUE,
+              valid.map((item) => ({ body: { kind: "schedule" as const, ...item } })),
+            );
+            summary.inboxSwept = valid.reduce((acc, item) => acc + item.events.length, 0);
+          } else {
+            summary.inboxSwept = await dispatchScheduledBatch(valid);
+          }
         }
       } catch (error) {
         summary.errors.push(`inbox_sweep: ${error instanceof Error ? error.message : String(error)}`);
@@ -3559,9 +3585,116 @@ export async function runWorkerScheduled(
 
     return summary;
   } finally {
-    const cleanup = node.close();
-    if (ctx) ctx.waitUntil(cleanup);
-    else await cleanup;
+    await scope.close(ctx);
   }
+  });
+}
+
+export interface QueueBatchSummary {
+  queue: string;
+  total: number;
+  acked: number;
+  retried: number;
+  errors: string[];
+}
+
+/**
+ * Cloudflare Queues consumer for `camel-bots-jobs`:
+ * Processes messages sequentially within one Worker isolate (Cloudflare scales across isolates up to
+ * `max_concurrency: 12`), eliminating OOM pile-ups while providing automatic exponential retry + DLQ.
+ */
+export async function handleWorkerQueue(
+  batch: QueueMessageBatchLike<WorkerQueueJob>,
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContextLike,
+  options?: WorkerNodeOptions,
+): Promise<QueueBatchSummary> {
+  return workerEnvStorage.run(env, async () => {
+    const needsFullNode = batch.messages.some((m) => m.body?.kind === "managers_sweep");
+    if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
+      await ensureTemplatesLoaded(env.BLOBS);
+    }
+    const node = createWorkerNode(env, {
+      ...options,
+      ...(options?.mode ? {} : { mode: needsFullNode ? "full" : "dispatch" }),
+    });
+    const scope = new RequestScope(`queue:${batch.queue}`);
+    scope.defer(() => node.close());
+
+    const summary: QueueBatchSummary = {
+      queue: batch.queue,
+      total: batch.messages.length,
+      acked: 0,
+      retried: 0,
+      errors: [],
+    };
+
+    try {
+      for (const message of batch.messages) {
+        const job = message.body;
+        try {
+          if (!job || typeof job !== "object" || !("kind" in job)) {
+            message.ack();
+            summary.acked++;
+            continue;
+          }
+
+          if (job.kind === "feeds_tick") {
+            if (node.feeds) await node.feeds.tick();
+          } else if (job.kind === "managers_sweep") {
+            if (node.builder) await node.builder.managers.sweep(job.limit ?? 40, true);
+          } else if (job.kind === "schedule") {
+            if (job.alreadyInInbox || message.attempts > 1) {
+              // On queue retries (attempts > 1), verify the inbox row wasn't already completed on an earlier attempt.
+              let alreadyDone = false;
+              if (node.db && !job.alreadyInInbox && message.attempts > 1) {
+                const check = await node.db
+                  .query<{ done_at: Date | string | null }>("select done_at from event_inbox where key = $1", [job.key])
+                  .catch(() => ({ rows: [] }));
+                alreadyDone = Boolean(check.rows[0]?.done_at);
+              }
+              if (!alreadyDone) {
+                for (let idx = 0; idx < job.events.length; idx++) {
+                  const ev = job.events[idx]!;
+                  const deliveryKey =
+                    ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+                    (job.events.length === 1 ? job.key : `${job.key}:${idx}`);
+                  await node.dispatchEvent(ev, deliveryKey);
+                }
+                if (node.db) {
+                  await node.db
+                    .query(
+                      "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
+                      [job.key],
+                    )
+                    .catch(() => {});
+                }
+              }
+            } else if (node.inbox) {
+              await node.inbox.accept(job.key, job.events);
+            } else {
+              for (let idx = 0; idx < job.events.length; idx++) {
+                const ev = job.events[idx]!;
+                const deliveryKey =
+                  ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+                  (job.events.length === 1 ? job.key : `${job.key}:${idx}`);
+                await node.dispatchEvent(ev, deliveryKey);
+              }
+            }
+          }
+
+          message.ack();
+          summary.acked++;
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          summary.errors.push(`${job?.kind ?? "unknown"}(${message.id}): ${msg}`);
+          message.retry({ delaySeconds: Math.min(60, 15 * Math.max(1, message.attempts)) });
+          summary.retried++;
+        }
+      }
+      return summary;
+    } finally {
+      await scope.close(ctx);
+    }
   });
 }

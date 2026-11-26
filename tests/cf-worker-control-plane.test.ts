@@ -1391,4 +1391,169 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(gatewayCommands[1]!.body.d.channel_id, null);
     assert.deepEqual(endedCamelRun, [{ session: "cr_vc_99", reason: "idle" }]);
   });
+
+  it("RequestScope awaits all forked tasks before running LIFO finalizers and isolates errors", async () => {
+    const { RequestScope } = await import("../cloudflare-worker/src/index.ts");
+    const order: string[] = [];
+    const scope = new RequestScope("test-scope");
+    scope.defer(async () => {
+      order.push("close-db");
+    });
+    scope.defer(() => {
+      order.push("drain-analytics");
+    });
+    scope.fork(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      order.push("fork-done");
+    });
+    scope.fork(async () => {
+      throw new Error("boom");
+    }, "failing-task");
+
+    await scope.close();
+    assert.deepEqual(order, ["fork-done", "drain-analytics", "close-db"]);
+  });
+
+  it("runPool runs a barrier-free bounded worker pool with error isolation", async () => {
+    const { runPool } = await import("../cloudflare-worker/src/index.ts");
+    const items = [1, 2, 3, 4, 5, 6];
+    let idx = 0;
+    let active = 0;
+    let maxActive = 0;
+    const done: number[] = [];
+    const failed: number[] = [];
+
+    const processed = await runPool({
+      concurrency: 3,
+      next: () => (idx < items.length ? items[idx++]! : null),
+      worker: async (item) => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        try {
+          await new Promise((r) => setTimeout(r, item === 1 ? 30 : 5));
+          if (item === 4) throw new Error("transient");
+          done.push(item);
+        } finally {
+          active--;
+        }
+      },
+      onError: (_err, item) => failed.push(item),
+    });
+
+    assert.equal(processed, 5);
+    assert.ok(maxActive <= 3 && maxActive >= 2, `Expected maxActive in [2..3], got ${maxActive}`);
+    assert.deepEqual(failed, [4]);
+    assert.deepEqual(done.sort((a, b) => a - b), [1, 2, 3, 5, 6]);
+  });
+
+  it("runWorkerScheduled enqueues schedules/feeds/managers to JOBS_QUEUE and handleWorkerQueue acks & retries cleanly", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const enqueued: any[] = [];
+    const nowMs = Date.UTC(2026, 10, 26, 15, 0, 0);
+    let claimedOnce = false;
+
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from bot_schedules")) {
+        if (claimedOnce) return { rows: [] };
+        claimedOnce = true;
+        return {
+          rows: [
+            {
+              bot: "bot-q-1",
+              name: "hourly-post",
+              source: "manifest",
+              cron: "0 * * * *",
+              interval_ms: null,
+              next_at: new Date(nowMs - 1_000),
+              data: { text: "hi" },
+              guild: "111222333444555666",
+              scope: "bot",
+              fire_at: null,
+              attempts: 0,
+              taken_at: null,
+              app_status: null,
+              paused: false,
+            },
+          ],
+        };
+      }
+      if (sql.includes("update bot_schedules") || sql.includes("insert into event_inbox")) {
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [] };
+    });
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "q-sec",
+      JOBS_QUEUE: {
+        async send(body) {
+          enqueued.push(body);
+        },
+        async sendBatch(items) {
+          for (const item of items) enqueued.push(item.body);
+        },
+      },
+    };
+
+    const summary = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: nowMs }, env, undefined, {
+      db,
+      now: () => nowMs,
+    });
+    assert.equal(summary.schedulesTriggered, 1);
+    assert.equal(summary.feedsTicked, true);
+    assert.equal(summary.managersSwept, true);
+    assert.deepEqual(summary.errors, []);
+    assert.ok(enqueued.some((m) => m.kind === "feeds_tick"));
+    assert.ok(enqueued.some((m) => m.kind === "managers_sweep"));
+    const schedJob = enqueued.find((m) => m.kind === "schedule");
+    assert.ok(schedJob);
+    assert.equal(schedJob.events[0].bot, "bot-q-1");
+    assert.equal(schedJob.events[0].guild, "111222333444555666");
+
+    // Now consume that job plus a failing job through handleWorkerQueue
+    const acked: string[] = [];
+    const retried: Array<{ id: string; delay?: number }> = [];
+    const dispatched: string[] = [];
+
+    const batchRes = await handleWorkerQueue(
+      {
+        queue: "camel-bots-jobs",
+        messages: [
+          {
+            id: "m1",
+            timestamp: new Date(nowMs),
+            body: schedJob,
+            attempts: 1,
+            ack: () => acked.push("m1"),
+            retry: (opts) => retried.push({ id: "m1", delay: opts?.delaySeconds }),
+          },
+          {
+            id: "m2",
+            timestamp: new Date(nowMs),
+            body: { kind: "schedule", key: "fail-key", events: [{ ...schedJob.events[0], bot: "bot-fail" }] },
+            attempts: 2,
+            ack: () => acked.push("m2"),
+            retry: (opts) => retried.push({ id: "m2", delay: opts?.delaySeconds }),
+          },
+        ],
+        ackAll() {},
+        retryAll() {},
+      },
+      env,
+      undefined,
+      {
+        db,
+        onDispatchEvent: async (ev) => {
+          if (ev.bot === "bot-fail") throw new Error("transient_pg_error");
+          dispatched.push(ev.bot);
+        },
+      },
+    );
+
+    assert.equal(batchRes.acked, 1);
+    assert.equal(batchRes.retried, 1);
+    assert.deepEqual(acked, ["m1"]);
+    assert.deepEqual(retried, [{ id: "m2", delay: 30 }]);
+    assert.deepEqual(dispatched, ["bot-q-1"]);
+  });
 });

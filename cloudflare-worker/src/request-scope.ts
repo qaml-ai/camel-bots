@@ -1,0 +1,175 @@
+/**
+ * Lightweight structured concurrency primitives for Cloudflare Workers (zero dependencies).
+ *
+ * - `RequestScope`: owns every forked background task (`fork`) and resource finalizer (`defer`)
+ *   for a single request, cron tick, or queue batch. Guarantees LIFO finalizers (such as `db.end()`)
+ *   NEVER run until every forked task settles, eliminating `Cannot use a pool after calling end`.
+ * - `runPool`: barrier-free bounded worker pool with per-item error isolation and AbortSignal support.
+ * - Typed Cloudflare Queue job contracts (`WorkerQueueJob`, `QueueProducerLike`, `QueueMessageBatchLike`).
+ */
+import type { BotEvent } from "../../src/types.ts";
+import type { WorkerExecutionContextLike } from "./worker-node.ts";
+
+/** Structured background-task & resource-finalizer scope bound to one Worker invocation. */
+export class RequestScope {
+  readonly #label: string;
+  readonly #tasks: Promise<unknown>[] = [];
+  readonly #finalizers: Array<() => Promise<unknown> | unknown> = [];
+  #closed = false;
+
+  constructor(label: string) {
+    this.#label = label;
+  }
+
+  /**
+   * Register a background promise (or thunk) inside this scope.
+   * Rejections are caught and logged cleanly; `close()` awaits every forked task before running finalizers.
+   */
+  fork(task: Promise<unknown> | (() => Promise<unknown>), taskLabel?: string): void {
+    const work = (typeof task === "function" ? Promise.resolve().then(task) : task).catch((error) => {
+      console.error(
+        JSON.stringify({
+          type: "cf_worker_background_error",
+          path: taskLabel ? `${this.#label}:${taskLabel}` : this.#label,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    });
+    this.#tasks.push(work);
+  }
+
+  /** Register a LIFO resource finalizer (e.g. `() => node.close()`), run only after all forked tasks settle. */
+  defer(finalizer: () => Promise<unknown> | unknown): void {
+    this.#finalizers.push(finalizer);
+  }
+
+  /** Number of forked background tasks currently tracked by this scope. */
+  get size(): number {
+    return this.#tasks.length;
+  }
+
+  /**
+   * Drain all forked tasks, then run all deferred finalizers in reverse (LIFO) order.
+   * When `ctx` is provided, schedules the drain on `ctx.waitUntil(...)` so the HTTP response returns immediately.
+   */
+  close(ctx?: WorkerExecutionContextLike): Promise<void> {
+    if (this.#closed) return Promise.resolve();
+    this.#closed = true;
+
+    const drain = async () => {
+      // Loop in case a forked task forks another task before settling.
+      let index = 0;
+      while (index < this.#tasks.length) {
+        const slice = this.#tasks.slice(index);
+        index = this.#tasks.length;
+        await Promise.allSettled(slice);
+      }
+      for (let i = this.#finalizers.length - 1; i >= 0; i--) {
+        try {
+          await this.#finalizers[i]!();
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              type: "cf_worker_scope_finalizer_error",
+              scope: this.#label,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        }
+      }
+    };
+
+    const done = drain();
+    if (ctx) {
+      ctx.waitUntil(done);
+      return Promise.resolve();
+    }
+    return done;
+  }
+}
+
+export interface RunPoolOptions<T> {
+  concurrency: number;
+  /** Return the next work item, or `null`/`undefined` when exhausted. */
+  next: () => Promise<T | null | undefined> | T | null | undefined;
+  worker: (item: T) => Promise<void>;
+  signal?: AbortSignal;
+  onError?: (error: unknown, item: T) => void;
+}
+
+/**
+ * Barrier-free bounded concurrency pool: up to `concurrency` workers pull items via `next()`
+ * continuously so one slow item never stalls the rest of the queue.
+ */
+export async function runPool<T>(options: RunPoolOptions<T>): Promise<number> {
+  const concurrency = Math.max(1, Math.floor(options.concurrency));
+  let processed = 0;
+
+  const loop = async () => {
+    while (!options.signal?.aborted) {
+      const item = await options.next();
+      if (item === null || item === undefined) break;
+      try {
+        await options.worker(item);
+        processed++;
+      } catch (error) {
+        if (options.onError) options.onError(error, item);
+        else throw error;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, loop));
+  return processed;
+}
+
+// ---------------------------------------------------------------------------
+// Cloudflare Queues structural types + typed `camel-bots-jobs` message union
+// ---------------------------------------------------------------------------
+
+export type WorkerQueueJob =
+  | { kind: "schedule"; key: string; events: BotEvent[]; alreadyInInbox?: boolean }
+  | { kind: "feeds_tick" }
+  | { kind: "managers_sweep"; limit?: number };
+
+export interface QueueSendBatchItem<T = unknown> {
+  body: T;
+  delaySeconds?: number;
+}
+
+export interface QueueProducerLike<T = unknown> {
+  send(message: T, options?: { delaySeconds?: number }): Promise<void>;
+  sendBatch(messages: Iterable<QueueSendBatchItem<T>>, options?: { delaySeconds?: number }): Promise<void>;
+}
+
+export interface QueueMessageLike<T = unknown> {
+  readonly id: string;
+  readonly timestamp: Date;
+  readonly body: T;
+  readonly attempts: number;
+  ack(): void;
+  retry(options?: { delaySeconds?: number }): void;
+}
+
+export interface QueueMessageBatchLike<T = unknown> {
+  readonly queue: string;
+  readonly messages: readonly QueueMessageLike<T>[];
+  ackAll(): void;
+  retryAll(options?: { delaySeconds?: number }): void;
+}
+
+/** Send items to a Cloudflare Queue in compliant chunks of at most 100 messages per `sendBatch()` call. */
+export async function sendQueueBatches<T>(
+  queue: QueueProducerLike<T>,
+  items: readonly QueueSendBatchItem<T>[],
+  chunkSize = 100,
+): Promise<number> {
+  let sent = 0;
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    if (chunk.length === 0) continue;
+    await queue.sendBatch(chunk);
+    sent += chunk.length;
+  }
+  return sent;
+}
