@@ -33,6 +33,8 @@ export interface OutboundPolicy {
   perMinute?: number;
   /** Response bytes per bot per minute, on this node: 200 MiB (about $0.01 of NAT processing). */
   perMinuteBytes?: number;
+  /** Optional Web Fetch transport (used on Cloudflare Workers where `node:http`'s `options.lookup` is unsupported). */
+  fetch?: typeof globalThis.fetch;
 }
 
 // Loopback, unspecified, private, CGNAT, link-local (the cloud metadata endpoints), protocol assignments,
@@ -121,6 +123,7 @@ export class Outbound {
   private readonly maxRequestBytes: number;
   private readonly perMinute: number;
   private readonly perMinuteBytes: number;
+  private readonly fetchImpl?: typeof globalThis.fetch;
   private readonly recent = new Map<string, number[]>();
   /** Each bot's responses in the last minute: when, and how many bytes. */
   private readonly received = new Map<string, Array<{ at: number; bytes: number }>>();
@@ -136,6 +139,7 @@ export class Outbound {
     this.maxRequestBytes = policy.maxRequestBytes ?? 1024 * 1024;
     this.perMinute = policy.perMinute ?? 60;
     this.perMinuteBytes = policy.perMinuteBytes ?? 200 * 1024 * 1024;
+    this.fetchImpl = policy.fetch;
   }
 
   /** Why `address` may not be reached, or undefined when it may. */
@@ -242,6 +246,9 @@ export class Outbound {
       else callback(null, pinned.address, pinned.family);
     });
     const headers: Record<string, string> = { ...init.headers, ...(body ? { "content-length": String(body.byteLength) } : {}) };
+    if (this.fetchImpl) {
+      return this.requestViaFetch(bot, url, method, headers, body, maxBytes, init.maxTextBytes, allowance, discord);
+    }
     let size = 0;
     return new Promise<{ status: number; headers: Record<string, string>; body: Buffer }>((resolve, reject) => {
       // Rejects, then closes quietly: once the response has begun, request.destroy(error) emits the error nowhere it is
@@ -282,5 +289,82 @@ export class Outbound {
       request.on("error", fail);
       request.end(body);
     }).finally(() => this.count(bot, size));
+  }
+
+  private async requestViaFetch(
+    bot: string,
+    url: URL,
+    method: string,
+    headers: Record<string, string>,
+    body: Buffer | undefined,
+    maxBytes: number,
+    maxTextBytes: number | undefined,
+    allowance: number,
+    discord: string | null,
+  ): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+    let size = 0;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new HostError(`No complete response within ${this.timeoutMs} ms`)), this.timeoutMs);
+    try {
+      let response: Response;
+      try {
+        response = await this.fetchImpl!(url.toString(), {
+          method,
+          headers,
+          ...(body !== undefined && method !== "GET" && method !== "HEAD" ? { body: new Uint8Array(body) } : {}),
+          redirect: "manual",
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (controller.signal.aborted && controller.signal.reason instanceof HostError) throw controller.signal.reason;
+        throw error instanceof HostError ? error : new HostError(`fetch failed: ${(error as Error).message}`);
+      }
+      const flat: Record<string, string> = {};
+      response.headers.forEach((value, name) => {
+        flat[name.toLowerCase()] = value;
+      });
+      const contentType = flat["content-type"];
+      const type = contentType?.split(";")[0]?.trim();
+      const answer = { status: response.status, contentType };
+      if (discord) noteDiscordResponse(answer.status, flat["x-ratelimit-scope"] ?? null, discord, bot);
+      const cap = type && maxTextBytes !== undefined && TEXT_TYPE.test(type) ? Math.min(maxTextBytes, maxBytes) : maxBytes;
+      const declared = Number(flat["content-length"]);
+      if (declared > cap) {
+        await response.body?.cancel().catch(() => {});
+        throw new Refused(`The response is over ${cap} bytes (it is ${declared})`, answer);
+      }
+      if (declared > allowance) {
+        await response.body?.cancel().catch(() => {});
+        throw new Refused(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`, answer);
+      }
+      const chunks: Uint8Array[] = [];
+      if (response.body) {
+        const reader = response.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            size += value.byteLength;
+            if (size > cap) {
+              await reader.cancel().catch(() => {});
+              throw new Refused(`The response is over ${cap} bytes`, answer);
+            }
+            if (size > allowance) {
+              await reader.cancel().catch(() => {});
+              throw new Refused(`fetch is limited to ${this.perMinuteBytes / 1024 / 1024} MiB a minute per bot`, answer);
+            }
+            chunks.push(value);
+          }
+        } catch (error) {
+          if (controller.signal.aborted && controller.signal.reason instanceof HostError) throw controller.signal.reason;
+          throw error instanceof HostError ? error : new HostError(`fetch failed: ${(error as Error).message}`);
+        }
+      }
+      return { status: response.status, headers: flat, body: Buffer.concat(chunks) };
+    } finally {
+      clearTimeout(timer);
+      this.count(bot, size);
+    }
   }
 }

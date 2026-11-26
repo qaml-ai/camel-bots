@@ -335,8 +335,11 @@ export function wrapFetchForWorkers(baseFetch: typeof globalThis.fetch): typeof 
   return wrapped;
 }
 
-if (typeof globalThis.fetch === "function") {
-  globalThis.fetch = wrapFetchForWorkers(globalThis.fetch);
+const rawGlobalFetch: typeof globalThis.fetch | undefined =
+  typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined;
+
+if (rawGlobalFetch) {
+  globalThis.fetch = wrapFetchForWorkers(rawGlobalFetch);
 }
 
 /** Structural subset of Cloudflare `Hyperdrive` binding. */
@@ -1442,7 +1445,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     });
 
     const fetchHosts = new FetchHosts();
-    const outbound = new Outbound({ fetchHosts });
+    const outbound = new Outbound({
+      fetchHosts,
+      ...(options.fetch || rawGlobalFetch ? { fetch: options.fetch ?? rawGlobalFetch } : {}),
+    });
 
     const roblox = {
       client: new Roblox(),

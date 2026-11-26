@@ -1102,4 +1102,33 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(await directRes.json(), { ok: true, via: "v2" });
     await sseRes.body?.cancel();
   });
+
+  it("Outbound Web Fetch transport enforces SSRF blocking, redirect:'manual', and size caps without node:http lookup", async () => {
+    const { Outbound } = await import("../src/app/outbound.ts");
+    const calls: Array<{ url: string; redirect?: string }> = [];
+    const outbound = new Outbound({
+      resolve: async (host) =>
+        host === "private.test"
+          ? [{ address: "10.0.0.1", family: 4 }]
+          : [{ address: "93.184.216.34", family: 4 }],
+      maxResponseBytes: 32,
+      fetch: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        calls.push({ url, redirect: init?.redirect });
+        if (url.includes("/big")) {
+          return new Response("x".repeat(64), { status: 200, headers: { "content-type": "text/plain" } });
+        }
+        return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
+      },
+    });
+
+    const ok = await outbound.fetch("bot-1", "https://api.example.com/data");
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body, '{"ok":true}');
+    assert.deepEqual(calls[0], { url: "https://api.example.com/data", redirect: "manual" });
+
+    await assert.rejects(() => outbound.fetch("bot-1", "https://private.test/secret"), /private, local or reserved/);
+    await assert.rejects(() => outbound.fetch("bot-1", "https://api.example.com/big"), /over 32 bytes/);
+    assert.equal(calls.length, 2, "SSRF-blocked host must never reach fetch()");
+  });
 });
