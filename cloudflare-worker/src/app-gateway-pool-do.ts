@@ -1,0 +1,1236 @@
+/**
+ * Sharded Durable Object pool for bring-your-own (BYO) Discord application Gateways.
+ *
+ * Replaces AWS ECS leased gateway nodes for ~2,887 BYO Discord apps with a fixed pool of
+ * Durable Objects (`app-pool-0` .. `app-pool-15`, ~180 outbound WebSockets per DO):
+ *
+ * - Deterministic sharding: `appPoolIndex(applicationId, poolCount)` hashes `application_id % poolCount`
+ *   so every BYO app maps to exactly one pool DO with zero database lease coordination.
+ * - Uses DO `alarm()` every 60 s to reconcile its owned slice of ready BYO apps (pulled via a configured
+ *   fetch hook / control-plane endpoint, or pushed via `POST /reconcile` from a Cloudflare Cron Trigger).
+ * - Connects new apps, disconnects removed/unready apps, updates presence in-place on `OP 3`, reconnects
+ *   on token/generation/intent changes, and persists per-app resume state (`session_id`, `resume_gateway_url`,
+ *   `seq`) in DO storage so evictions resume seamlessly.
+ * - Handles Discord close codes:
+ *   - `4004` (invalid token): stops retrying, clears session, marks `needs_token`, invokes status callback/hook.
+ *   - `4014` (disallowed privileged intent): drops the refused intent (`GUILD_PRESENCES` -> `GUILD_MEMBERS` ->
+ *     `MESSAGE_CONTENT`), notifies callback/hook, and reconnects immediately without it.
+ * - Exposes `POST /reconcile`, `POST /presence`, `POST /command`, `POST /stop`, and `GET /status`.
+ */
+
+import {
+  DEFAULT_GATEWAY_URL,
+  DEFAULT_HANDSHAKE_TIMEOUT_MS,
+  DEFAULT_RECONNECT_BASE_MS,
+  DEFAULT_RECONNECT_MAX_MS,
+  EDGE_INTENTS,
+  FATAL_CLOSE_CODES,
+  GatewayOp,
+  Intents,
+  NEW_SESSION_CLOSE_CODES,
+  RECONNECT_CLOSE,
+  WS_CONNECTING,
+  WS_OPEN,
+  appIntents,
+  buildGatewayUrl,
+  createDispatchForwarder,
+  decodeWsData,
+  defaultCreateWebSocket,
+  presencePayload,
+  withoutRefusedIntent,
+  type DurableObjectStateLike,
+  type DurableObjectStorageLike,
+  type FetcherLike,
+  type GatewayConnectionState,
+  type GatewayDispatchEnvelope,
+  type GatewayPayload,
+  type Presence,
+  type WebSocketFactory,
+  type WebSocketLike,
+} from "./gateway-do.ts";
+
+export const DEFAULT_POOL_COUNT = 16;
+export const DEFAULT_RECONCILE_INTERVAL_MS = 60_000;
+export const DEFAULT_CONNECT_CONCURRENCY = 8;
+export const DEFAULT_IDENTIFIES_PER_DAY = 50;
+const DAY_MS = 86_400_000;
+
+/**
+ * Deterministic pool assignment (`application_id % poolCount`).
+ * Uses exact BigInt modulo for Discord Snowflakes (decimal unsigned 64-bit integers) and falls back to
+ * FNV-1a 32-bit hashing for any non-numeric identifier.
+ */
+export function appPoolIndex(applicationId: string, poolCount = DEFAULT_POOL_COUNT): number {
+  if (!Number.isInteger(poolCount) || poolCount < 1) {
+    throw new Error(`poolCount must be a positive integer, got ${poolCount}`);
+  }
+  if (/^\d+$/.test(applicationId)) {
+    return Number(BigInt(applicationId) % BigInt(poolCount));
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < applicationId.length; i++) {
+    hash ^= applicationId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % poolCount;
+}
+
+export function appPoolName(applicationId: string, poolCount = DEFAULT_POOL_COUNT): string {
+  return `app-pool-${appPoolIndex(applicationId, poolCount)}`;
+}
+
+/** Partitions a list of apps into their deterministic pool buckets (`0 .. poolCount - 1`). */
+export function partitionAppsByPool<T extends { applicationId: string }>(
+  apps: readonly T[],
+  poolCount = DEFAULT_POOL_COUNT,
+): Map<number, T[]> {
+  const buckets = new Map<number, T[]>();
+  for (let i = 0; i < poolCount; i++) buckets.set(i, []);
+  for (const app of apps) {
+    buckets.get(appPoolIndex(app.applicationId, poolCount))!.push(app);
+  }
+  return buckets;
+}
+
+export interface PoolAppSpec {
+  applicationId: string;
+  token: string;
+  generation: number;
+  /** Explicit gateway intents bitmask; derived from `flags` + `readsPresence` if omitted. */
+  intents?: number;
+  flags?: number;
+  readsPresence?: boolean;
+  botUserId?: string;
+  name?: string;
+  owner?: string;
+  presence?: Presence | null;
+  gatewayUrl?: string;
+}
+
+export interface PersistedAppSession {
+  sessionId: string;
+  resumeGatewayUrl: string;
+  seq: number;
+  generation: number;
+  intents: number;
+  updatedAt: number;
+}
+
+export type AppConnectionState = GatewayConnectionState | "needs_token" | "exhausted";
+
+export interface AppConnectionStatus {
+  applicationId: string;
+  generation: number;
+  intents: number;
+  state: AppConnectionState;
+  live: boolean;
+  sessionId: string | null;
+  seq: number | null;
+  botUserId: string | null;
+  lastCloseCode: number | null;
+  statusDetail: string | null;
+  reconnectAttempts: number;
+  dispatchCount: number;
+  lastDispatchAt: number | null;
+  presence: Presence | null;
+}
+
+export interface AppPoolReconcileResult {
+  poolIndex: number;
+  poolCount: number;
+  added: string[];
+  removed: string[];
+  reconnected: string[];
+  presenceUpdated: string[];
+  unchanged: string[];
+  ignoredOtherPool: number;
+  total: number;
+}
+
+export interface AppPoolStatus {
+  poolIndex: number;
+  poolCount: number;
+  totalApps: number;
+  connectedCount: number;
+  reconnectingCount: number;
+  needsTokenCount: number;
+  fatalCount: number;
+  lastReconcileAt: number | null;
+  alarmScheduledAt: number | null;
+  apps: Record<string, AppConnectionStatus>;
+}
+
+export interface AppNeedsTokenEvent {
+  applicationId: string;
+  generation: number;
+  code: number;
+  detail: string;
+}
+
+export interface AppIntentRefusedEvent {
+  applicationId: string;
+  generation: number;
+  previousIntents: number;
+  nextIntents: number;
+  refusedIntent: "GUILD_PRESENCES" | "GUILD_MEMBERS" | "MESSAGE_CONTENT";
+  code: 4014;
+}
+
+export interface AppGatewayPoolControllerOptions {
+  storage: DurableObjectStorageLike;
+  waitUntil?: (promise: Promise<unknown>) => void;
+  poolIndex?: number;
+  poolCount?: number;
+  reconcileIntervalMs?: number;
+  handshakeTimeoutMs?: number;
+  reconnectBaseMs?: number;
+  reconnectMaxMs?: number;
+  connectConcurrency?: number;
+  identifiesPerDay?: number;
+  jitter?: boolean;
+  useInternalTimers?: boolean;
+  now?: () => number;
+  createWebSocket?: WebSocketFactory;
+  /** Optional pull-based source of ready BYO apps for this pool, invoked on each 60 s alarm(). */
+  fetchApps?: (poolIndex: number, poolCount: number) => Promise<PoolAppSpec[]>;
+  onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
+  onNeedsToken?: (event: AppNeedsTokenEvent) => void | Promise<void>;
+  onIntentRefused?: (event: AppIntentRefusedEvent) => void | Promise<void>;
+  onError?: (error: unknown) => void;
+}
+
+interface ManagedAppConnection {
+  applicationId: string;
+  token: string;
+  generation: number;
+  intents: number;
+  /** Original requested intents before any 4014 downgrade, so reconcile doesn't undo a 4014 retry. */
+  requestedIntents: number;
+  gatewayUrl: string;
+  presence: Presence | null;
+  presenceKey: string;
+  presenceUnsent: boolean;
+  botUserId: string | null;
+
+  ws: WebSocketLike | null;
+  state: AppConnectionState;
+  live: boolean;
+  stopped: boolean;
+
+  sessionId: string | null;
+  resumeGatewayUrl: string | null;
+  seq: number | null;
+
+  heartbeatIntervalMs: number | null;
+  heartbeatTimer: ReturnType<typeof setTimeout> | null;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+  acked: boolean;
+  lastHeartbeatSentAt: number | null;
+  lastHeartbeatAckAt: number | null;
+  handshakeStartedAt: number | null;
+
+  reconnectAttempts: number;
+  nextReconnectAt: number | null;
+  lastCloseCode: number | null;
+  statusDetail: string | null;
+  dispatchCount: number;
+  lastDispatchAt: number | null;
+}
+
+const POOL_CONFIG_KEY = "pool_config";
+const SESSION_PREFIX = "app_session:";
+
+function sessionStorageKey(applicationId: string): string {
+  return `${SESSION_PREFIX}${applicationId}`;
+}
+
+function resolveIntents(spec: PoolAppSpec): number {
+  if (typeof spec.intents === "number") return spec.intents;
+  if (typeof spec.flags === "number") return appIntents(spec.flags, spec.readsPresence === true);
+  return EDGE_INTENTS;
+}
+
+function presenceSignature(presence: Presence | null | undefined): string {
+  return JSON.stringify(presence ?? null);
+}
+
+function refusedIntentName(previousIntents: number): "GUILD_PRESENCES" | "GUILD_MEMBERS" | "MESSAGE_CONTENT" {
+  if ((previousIntents & Intents.GUILD_PRESENCES) !== 0) return "GUILD_PRESENCES";
+  if ((previousIntents & Intents.GUILD_MEMBERS) !== 0) return "GUILD_MEMBERS";
+  return "MESSAGE_CONTENT";
+}
+
+/**
+ * Pure controller managing one shard (`app-pool-N`) of BYO Discord application Gateways.
+ */
+export class AppGatewayPoolController {
+  readonly #storage: DurableObjectStorageLike;
+  readonly #waitUntil: (promise: Promise<unknown>) => void;
+  readonly #now: () => number;
+  readonly #createWebSocket: WebSocketFactory;
+  readonly #fetchApps?: (poolIndex: number, poolCount: number) => Promise<PoolAppSpec[]>;
+  readonly #onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
+  readonly #onNeedsToken?: (event: AppNeedsTokenEvent) => void | Promise<void>;
+  readonly #onIntentRefused?: (event: AppIntentRefusedEvent) => void | Promise<void>;
+  readonly #onError: (error: unknown) => void;
+
+  readonly #reconcileIntervalMs: number;
+  readonly #handshakeTimeoutMs: number;
+  readonly #reconnectBaseMs: number;
+  readonly #reconnectMaxMs: number;
+  readonly #connectConcurrency: number;
+  readonly #identifiesPerDay: number;
+  readonly #jitter: boolean;
+  readonly #useInternalTimers: boolean;
+
+  #poolIndex: number;
+  #poolCount: number;
+  #loaded = false;
+  #stopped = false;
+  #lastReconcileAt: number | null = null;
+  #alarmScheduledAt: number | null = null;
+
+  readonly #connections = new Map<string, ManagedAppConnection>();
+  readonly #identifyHistory = new Map<string, number[]>();
+
+  constructor(options: AppGatewayPoolControllerOptions) {
+    this.#storage = options.storage;
+    this.#waitUntil = options.waitUntil ?? ((p) => { void p.catch(() => {}); });
+    this.#now = options.now ?? (() => Date.now());
+    this.#createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
+    this.#fetchApps = options.fetchApps;
+    this.#onDispatch = options.onDispatch;
+    this.#onNeedsToken = options.onNeedsToken;
+    this.#onIntentRefused = options.onIntentRefused;
+    this.#onError =
+      options.onError ??
+      ((err) =>
+        console.error(
+          JSON.stringify({
+            type: "cf_app_gateway_pool_error",
+            poolIndex: this.#poolIndex,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        ));
+
+    this.#poolIndex = options.poolIndex ?? 0;
+    this.#poolCount = options.poolCount ?? DEFAULT_POOL_COUNT;
+    this.#reconcileIntervalMs = options.reconcileIntervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
+    this.#handshakeTimeoutMs = options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
+    this.#reconnectBaseMs = options.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS;
+    this.#reconnectMaxMs = options.reconnectMaxMs ?? DEFAULT_RECONNECT_MAX_MS;
+    this.#connectConcurrency = options.connectConcurrency ?? DEFAULT_CONNECT_CONCURRENCY;
+    this.#identifiesPerDay = options.identifiesPerDay ?? DEFAULT_IDENTIFIES_PER_DAY;
+    this.#jitter = options.jitter ?? true;
+    this.#useInternalTimers = options.useInternalTimers ?? true;
+  }
+
+  async load(): Promise<void> {
+    if (this.#loaded) return;
+    this.#loaded = true;
+    const saved = await this.#storage.get<{ poolIndex: number; poolCount: number }>(POOL_CONFIG_KEY);
+    if (saved) {
+      if (this.#poolIndex === 0 && saved.poolIndex !== 0) this.#poolIndex = saved.poolIndex;
+      if (this.#poolCount === DEFAULT_POOL_COUNT && saved.poolCount !== DEFAULT_POOL_COUNT) {
+        this.#poolCount = saved.poolCount;
+      }
+    }
+  }
+
+  /**
+   * Reconciles active connections against the desired ready BYO apps list.
+   * Automatically filters to apps owned by `this.#poolIndex` (`appPoolIndex(id, poolCount) === poolIndex`).
+   */
+  async reconcile(
+    apps: readonly PoolAppSpec[],
+    options?: { poolIndex?: number; poolCount?: number },
+  ): Promise<AppPoolReconcileResult> {
+    await this.load();
+    this.#stopped = false;
+
+    if (options?.poolIndex !== undefined || options?.poolCount !== undefined) {
+      if (options.poolIndex !== undefined) this.#poolIndex = options.poolIndex;
+      if (options.poolCount !== undefined) this.#poolCount = options.poolCount;
+      await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
+    }
+
+    const owned = new Map<string, PoolAppSpec>();
+    let ignoredOtherPool = 0;
+    for (const app of apps) {
+      if (appPoolIndex(app.applicationId, this.#poolCount) !== this.#poolIndex) {
+        ignoredOtherPool++;
+        continue;
+      }
+      owned.set(app.applicationId, app);
+    }
+
+    const added: string[] = [];
+    const removed: string[] = [];
+    const reconnected: string[] = [];
+    const presenceUpdated: string[] = [];
+    const unchanged: string[] = [];
+
+    // 1. Disconnect apps no longer owned / ready.
+    for (const [appId, conn] of [...this.#connections.entries()]) {
+      if (!owned.has(appId)) {
+        this.#teardownConnection(conn, 1000, "removed");
+        this.#connections.delete(appId);
+        await this.#storage.delete(sessionStorageKey(appId));
+        removed.push(appId);
+      }
+    }
+
+    // 2. Compare desired apps against existing connections.
+    const toConnect: ManagedAppConnection[] = [];
+    for (const [appId, spec] of owned) {
+      const desiredIntents = resolveIntents(spec);
+      const desiredPresence = spec.presence ?? null;
+      const desiredPresenceKey = presenceSignature(desiredPresence);
+      const existing = this.#connections.get(appId);
+
+      if (!existing) {
+        const conn = await this.#createConnection(spec, desiredIntents);
+        this.#connections.set(appId, conn);
+        toConnect.push(conn);
+        added.push(appId);
+        continue;
+      }
+
+      const tokenOrGenChanged = existing.generation !== spec.generation || existing.token !== spec.token;
+      const requestedIntentsChanged = existing.requestedIntents !== desiredIntents;
+
+      if (tokenOrGenChanged || requestedIntentsChanged) {
+        this.#teardownConnection(existing, 1000, "reconfigured");
+        await this.#storage.delete(sessionStorageKey(appId));
+        const fresh = await this.#createConnection(spec, desiredIntents);
+        this.#connections.set(appId, fresh);
+        toConnect.push(fresh);
+        reconnected.push(appId);
+        continue;
+      }
+
+      if (existing.presenceKey !== desiredPresenceKey) {
+        existing.presence = desiredPresence;
+        existing.presenceKey = desiredPresenceKey;
+        if (desiredPresence) {
+          if (existing.live && existing.ws?.readyState === WS_OPEN) {
+            this.#send(existing, { op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(desiredPresence) });
+            existing.presenceUnsent = false;
+          } else {
+            existing.presenceUnsent = true;
+          }
+        } else {
+          existing.presenceUnsent = false;
+        }
+        presenceUpdated.push(appId);
+      } else {
+        unchanged.push(appId);
+      }
+    }
+
+    // 3. Connect new / reconfigured apps with bounded concurrency.
+    await this.#connectBatch(toConnect);
+
+    this.#lastReconcileAt = this.#now();
+    await this.#armAlarm();
+
+    return {
+      poolIndex: this.#poolIndex,
+      poolCount: this.#poolCount,
+      added,
+      removed,
+      reconnected,
+      presenceUpdated,
+      unchanged,
+      ignoredOtherPool,
+      total: this.#connections.size,
+    };
+  }
+
+  /**
+   * DO `alarm()` every 60 s:
+   * 1. Pulls and reconciles this pool's slice of ready BYO apps if `fetchApps` is configured.
+   * 2. Runs a health & heartbeat watchdog across every managed connection.
+   */
+  async onAlarm(): Promise<void> {
+    await this.load();
+    if (this.#stopped) {
+      this.#alarmScheduledAt = null;
+      return;
+    }
+
+    await this.#armAlarm();
+
+    if (this.#fetchApps) {
+      const apps = await this.#fetchApps(this.#poolIndex, this.#poolCount);
+      await this.reconcile(apps);
+    }
+
+    const now = this.#now();
+    for (const conn of this.#connections.values()) {
+      if (conn.stopped || conn.state === "needs_token" || conn.state === "fatal" || conn.state === "exhausted") {
+        continue;
+      }
+
+      if (!conn.ws || (conn.ws.readyState !== WS_OPEN && conn.ws.readyState !== WS_CONNECTING)) {
+        if (conn.nextReconnectAt === null || now >= conn.nextReconnectAt) {
+          this.#openSocket(conn);
+        }
+        continue;
+      }
+
+      if (!conn.live && conn.handshakeStartedAt !== null && now - conn.handshakeStartedAt >= this.#handshakeTimeoutMs) {
+        this.#reconnectConnection(conn, this.#canResume(conn));
+        continue;
+      }
+
+      if (conn.heartbeatIntervalMs !== null && conn.ws.readyState === WS_OPEN) {
+        const elapsed = now - (conn.lastHeartbeatSentAt ?? 0);
+        if (elapsed >= conn.heartbeatIntervalMs) {
+          if (!conn.acked) {
+            this.#reconnectConnection(conn, true);
+          } else {
+            this.#sendHeartbeat(conn);
+          }
+        }
+      }
+    }
+  }
+
+  /** Updates a single BYO app's presence immediately when live, or queues it for READY/RESUMED. */
+  setPresence(applicationId: string, presence: Presence | null): { found: boolean; sent: boolean } {
+    const conn = this.#connections.get(applicationId);
+    if (!conn) return { found: false, sent: false };
+    conn.presence = presence;
+    conn.presenceKey = presenceSignature(presence);
+    if (!presence) {
+      conn.presenceUnsent = false;
+      return { found: true, sent: true };
+    }
+    if (conn.live && conn.ws?.readyState === WS_OPEN) {
+      this.#send(conn, { op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(presence) });
+      conn.presenceUnsent = false;
+      return { found: true, sent: true };
+    }
+    conn.presenceUnsent = true;
+    return { found: true, sent: false };
+  }
+
+  /** Sends a gateway command (e.g. OP 4 voice state or OP 8 guild members) on a BYO app's live socket. */
+  sendCommand(applicationId: string, op: number, d: unknown): { found: boolean; sent: boolean } {
+    const conn = this.#connections.get(applicationId);
+    if (!conn) return { found: false, sent: false };
+    if (!conn.live || conn.ws?.readyState !== WS_OPEN) return { found: true, sent: false };
+    this.#send(conn, { op, d });
+    return { found: true, sent: true };
+  }
+
+  /** Stops every managed app connection and cancels the pool alarm. */
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    for (const conn of this.#connections.values()) {
+      this.#teardownConnection(conn, 1000, "pool_stopped");
+    }
+    this.#connections.clear();
+    this.#alarmScheduledAt = null;
+    await this.#storage.deleteAlarm();
+  }
+
+  status(): AppPoolStatus {
+    const apps: Record<string, AppConnectionStatus> = {};
+    let connectedCount = 0;
+    let reconnectingCount = 0;
+    let needsTokenCount = 0;
+    let fatalCount = 0;
+
+    for (const [appId, conn] of this.#connections) {
+      if (conn.state === "connected") connectedCount++;
+      else if (conn.state === "reconnecting" || conn.state === "connecting" || conn.state === "identifying" || conn.state === "resuming") {
+        reconnectingCount++;
+      } else if (conn.state === "needs_token") needsTokenCount++;
+      else if (conn.state === "fatal" || conn.state === "exhausted") fatalCount++;
+
+      apps[appId] = {
+        applicationId: conn.applicationId,
+        generation: conn.generation,
+        intents: conn.intents,
+        state: conn.state,
+        live: conn.live,
+        sessionId: conn.sessionId,
+        seq: conn.seq,
+        botUserId: conn.botUserId,
+        lastCloseCode: conn.lastCloseCode,
+        statusDetail: conn.statusDetail,
+        reconnectAttempts: conn.reconnectAttempts,
+        dispatchCount: conn.dispatchCount,
+        lastDispatchAt: conn.lastDispatchAt,
+        presence: conn.presence,
+      };
+    }
+
+    return {
+      poolIndex: this.#poolIndex,
+      poolCount: this.#poolCount,
+      totalApps: this.#connections.size,
+      connectedCount,
+      reconnectingCount,
+      needsTokenCount,
+      fatalCount,
+      lastReconcileAt: this.#lastReconcileAt,
+      alarmScheduledAt: this.#alarmScheduledAt,
+      apps,
+    };
+  }
+
+  async #createConnection(spec: PoolAppSpec, intents: number): Promise<ManagedAppConnection> {
+    const saved = await this.#storage.get<PersistedAppSession>(sessionStorageKey(spec.applicationId));
+    const canRestore =
+      saved !== undefined &&
+      saved.generation === spec.generation &&
+      saved.intents === intents &&
+      typeof saved.sessionId === "string" &&
+      typeof saved.seq === "number";
+
+    const presence = spec.presence ?? null;
+    return {
+      applicationId: spec.applicationId,
+      token: spec.token,
+      generation: spec.generation,
+      intents,
+      requestedIntents: intents,
+      gatewayUrl: spec.gatewayUrl ?? DEFAULT_GATEWAY_URL,
+      presence,
+      presenceKey: presenceSignature(presence),
+      presenceUnsent: false,
+      botUserId: spec.botUserId ?? null,
+      ws: null,
+      state: "idle",
+      live: false,
+      stopped: false,
+      sessionId: canRestore ? saved.sessionId : null,
+      resumeGatewayUrl: canRestore ? saved.resumeGatewayUrl : null,
+      seq: canRestore ? saved.seq : null,
+      heartbeatIntervalMs: null,
+      heartbeatTimer: null,
+      reconnectTimer: null,
+      acked: true,
+      lastHeartbeatSentAt: null,
+      lastHeartbeatAckAt: null,
+      handshakeStartedAt: null,
+      reconnectAttempts: 0,
+      nextReconnectAt: null,
+      lastCloseCode: null,
+      statusDetail: null,
+      dispatchCount: 0,
+      lastDispatchAt: null,
+    };
+  }
+
+  async #connectBatch(list: ManagedAppConnection[]): Promise<void> {
+    if (list.length === 0) return;
+    const queue = [...list];
+    const workers = Math.min(this.#connectConcurrency, queue.length);
+    await Promise.all(
+      Array.from({ length: workers }, async () => {
+        for (let conn = queue.shift(); conn && !this.#stopped; conn = queue.shift()) {
+          this.#openSocket(conn);
+        }
+      }),
+    );
+  }
+
+  #openSocket(conn: ManagedAppConnection): void {
+    if (conn.stopped || this.#stopped) return;
+    this.#clearTimers(conn);
+    conn.live = false;
+    conn.acked = true;
+    conn.nextReconnectAt = null;
+
+    const resuming = this.#canResume(conn);
+    const base = (resuming && conn.resumeGatewayUrl) || conn.gatewayUrl;
+    const ws = this.#createWebSocket(buildGatewayUrl(base));
+    conn.ws = ws;
+    conn.state = "connecting";
+    conn.handshakeStartedAt = this.#now();
+
+    ws.addEventListener("message", (event) => {
+      if (conn.ws !== ws) return;
+      let payload: GatewayPayload;
+      try {
+        payload = JSON.parse(decodeWsData(event.data)) as GatewayPayload;
+      } catch {
+        return;
+      }
+      this.#onPayload(conn, payload);
+    });
+
+    ws.addEventListener("close", (event) => {
+      if (conn.ws === ws) this.#onClose(conn, event.code);
+    });
+
+    ws.addEventListener("error", (event) => {
+      this.#onError(event);
+    });
+  }
+
+  #onPayload(conn: ManagedAppConnection, payload: GatewayPayload): void {
+    if (typeof payload.s === "number") {
+      conn.seq = payload.s;
+      if (conn.sessionId && conn.resumeGatewayUrl) {
+        this.#track(this.#persistSession(conn));
+      }
+    }
+
+    switch (payload.op) {
+      case GatewayOp.HELLO: {
+        const d = payload.d as { heartbeat_interval?: number } | undefined;
+        const interval = typeof d?.heartbeat_interval === "number" && d.heartbeat_interval > 0 ? d.heartbeat_interval : 41_250;
+        conn.heartbeatIntervalMs = interval;
+        conn.handshakeStartedAt = this.#now();
+        this.#startHeartbeat(conn, interval);
+        this.#authenticate(conn);
+        return;
+      }
+      case GatewayOp.HEARTBEAT: {
+        this.#send(conn, { op: GatewayOp.HEARTBEAT, d: conn.seq });
+        conn.lastHeartbeatSentAt = this.#now();
+        return;
+      }
+      case GatewayOp.HEARTBEAT_ACK: {
+        conn.acked = true;
+        conn.lastHeartbeatAckAt = this.#now();
+        return;
+      }
+      case GatewayOp.RECONNECT: {
+        this.#reconnectConnection(conn, true, 0);
+        return;
+      }
+      case GatewayOp.INVALID_SESSION: {
+        const resumable = payload.d === true;
+        if (!resumable) this.#clearSession(conn);
+        const delayMs = resumable ? 0 : this.#jitter ? 1_000 + Math.floor(Math.random() * 4_000) : this.#reconnectBaseMs;
+        this.#reconnectConnection(conn, resumable, delayMs);
+        return;
+      }
+      case GatewayOp.DISPATCH: {
+        conn.reconnectAttempts = 0;
+        conn.lastDispatchAt = this.#now();
+        conn.dispatchCount++;
+
+        if (payload.t === "READY") {
+          const d = (payload.d ?? {}) as {
+            session_id?: string;
+            resume_gateway_url?: string;
+            user?: { id?: string };
+          };
+          if (typeof d.session_id === "string") conn.sessionId = d.session_id;
+          if (typeof d.resume_gateway_url === "string") conn.resumeGatewayUrl = d.resume_gateway_url;
+          if (typeof d.user?.id === "string") conn.botUserId = d.user.id;
+          conn.live = true;
+          conn.state = "connected";
+          conn.statusDetail = null;
+          conn.handshakeStartedAt = null;
+          this.#track(this.#persistSession(conn));
+          if (conn.presence && conn.presenceUnsent) {
+            this.#send(conn, { op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(conn.presence) });
+            conn.presenceUnsent = false;
+          }
+        } else if (payload.t === "RESUMED") {
+          conn.live = true;
+          conn.state = "connected";
+          conn.statusDetail = null;
+          conn.handshakeStartedAt = null;
+          if (conn.presence) {
+            this.#send(conn, { op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(conn.presence) });
+            conn.presenceUnsent = false;
+          }
+        }
+
+        if (payload.t && this.#onDispatch) {
+          const envelope: GatewayDispatchEnvelope = {
+            source: "app",
+            applicationId: conn.applicationId,
+            shardId: 0,
+            totalShards: 1,
+            type: payload.t,
+            data: payload.d,
+            meta: { session: conn.sessionId, seq: typeof payload.s === "number" ? payload.s : conn.seq },
+            receivedAt: conn.lastDispatchAt,
+          };
+          this.#track(Promise.resolve(this.#onDispatch(envelope)));
+        }
+        return;
+      }
+    }
+  }
+
+  #authenticate(conn: ManagedAppConnection): void {
+    if (this.#canResume(conn)) {
+      conn.state = "resuming";
+      this.#send(conn, {
+        op: GatewayOp.RESUME,
+        d: {
+          token: conn.token,
+          session_id: conn.sessionId,
+          seq: conn.seq,
+        },
+      });
+      return;
+    }
+
+    // Protect against Discord's 1,000 IDENTIFY/day token reset limit.
+    if (!this.#consumeIdentifyBudget(conn.applicationId)) {
+      this.#teardownConnection(conn, 1000, "identify_budget_exhausted");
+      conn.state = "exhausted";
+      conn.statusDetail = "Daily IDENTIFY budget exhausted for this app";
+      return;
+    }
+
+    conn.state = "identifying";
+    conn.presenceUnsent = false;
+    this.#send(conn, {
+      op: GatewayOp.IDENTIFY,
+      d: {
+        token: conn.token,
+        intents: conn.intents,
+        properties: { os: "cloudflare-workers", browser: "camel-bots", device: "camel-bots" },
+        shard: [0, 1],
+        ...(conn.presence ? { presence: presencePayload(conn.presence) } : {}),
+      },
+    });
+  }
+
+  #onClose(conn: ManagedAppConnection, code: number): void {
+    conn.live = false;
+    conn.handshakeStartedAt = null;
+    conn.ws = null;
+    this.#clearTimers(conn);
+    conn.lastCloseCode = code;
+
+    if (conn.stopped || this.#stopped) {
+      conn.state = "stopped";
+      return;
+    }
+
+    // 4004: invalid / reset bot token -> mark needs_token and stop retrying.
+    if (code === 4004) {
+      conn.stopped = true;
+      conn.state = "needs_token";
+      conn.statusDetail = "Discord refused the bot token (4004)";
+      this.#clearSession(conn);
+      if (this.#onNeedsToken) {
+        this.#track(
+          Promise.resolve(
+            this.#onNeedsToken({
+              applicationId: conn.applicationId,
+              generation: conn.generation,
+              code: 4004,
+              detail: conn.statusDetail,
+            }),
+          ),
+        );
+      }
+      return;
+    }
+
+    // 4014: disallowed privileged intent -> drop refused intent and retry immediately.
+    if (code === 4014) {
+      const nextIntents = withoutRefusedIntent(conn.intents);
+      if (nextIntents !== conn.intents) {
+        const refusedIntent = refusedIntentName(conn.intents);
+        const previousIntents = conn.intents;
+        conn.intents = nextIntents;
+        conn.statusDetail = `Discord refused ${refusedIntent} (4014); retrying without it`;
+        this.#clearSession(conn);
+        if (this.#onIntentRefused) {
+          this.#track(
+            Promise.resolve(
+              this.#onIntentRefused({
+                applicationId: conn.applicationId,
+                generation: conn.generation,
+                previousIntents,
+                nextIntents,
+                refusedIntent,
+                code: 4014,
+              }),
+            ),
+          );
+        }
+        this.#scheduleReconnect(conn, 0);
+        return;
+      }
+      conn.stopped = true;
+      conn.state = "fatal";
+      conn.statusDetail = "Discord refused all remaining gateway intents (4014)";
+      this.#clearSession(conn);
+      return;
+    }
+
+    if (FATAL_CLOSE_CODES.has(code)) {
+      conn.stopped = true;
+      conn.state = "fatal";
+      conn.statusDetail = `Discord closed the connection with fatal code ${code}`;
+      this.#clearSession(conn);
+      return;
+    }
+
+    if (NEW_SESSION_CLOSE_CODES.has(code)) {
+      this.#clearSession(conn);
+    }
+
+    conn.statusDetail = `Discord closed the connection (${code})`;
+    this.#scheduleReconnect(conn);
+  }
+
+  #startHeartbeat(conn: ManagedAppConnection, intervalMs: number): void {
+    this.#clearHeartbeatTimer(conn);
+    conn.acked = true;
+    if (!this.#useInternalTimers) return;
+
+    const beat = () => {
+      if (!conn.ws || conn.ws.readyState !== WS_OPEN) return;
+      if (!conn.acked) {
+        this.#reconnectConnection(conn, true);
+        return;
+      }
+      this.#sendHeartbeat(conn);
+    };
+
+    const firstDelay = this.#jitter ? Math.max(10, Math.floor(intervalMs * Math.random())) : intervalMs;
+    conn.heartbeatTimer = setTimeout(() => {
+      beat();
+      if (conn.ws && !conn.stopped) {
+        conn.heartbeatTimer = setInterval(beat, intervalMs);
+      }
+    }, firstDelay);
+  }
+
+  #sendHeartbeat(conn: ManagedAppConnection): void {
+    if (!conn.ws || conn.ws.readyState !== WS_OPEN) return;
+    conn.acked = false;
+    conn.lastHeartbeatSentAt = this.#now();
+    this.#send(conn, { op: GatewayOp.HEARTBEAT, d: conn.seq });
+  }
+
+  #reconnectConnection(conn: ManagedAppConnection, resume: boolean, delayOverrideMs?: number): void {
+    conn.live = false;
+    conn.handshakeStartedAt = null;
+    this.#clearTimers(conn);
+    const ws = conn.ws;
+    conn.ws = null;
+    try {
+      ws?.close(RECONNECT_CLOSE, "reconnecting");
+    } catch {}
+    if (!resume) this.#clearSession(conn);
+    this.#scheduleReconnect(conn, delayOverrideMs);
+  }
+
+  #scheduleReconnect(conn: ManagedAppConnection, delayOverrideMs?: number): void {
+    if (conn.stopped || this.#stopped) return;
+    const delayMs =
+      delayOverrideMs ??
+      (conn.reconnectAttempts === 0
+        ? 0
+        : Math.min(this.#reconnectMaxMs, this.#reconnectBaseMs * 2 ** (conn.reconnectAttempts - 1)));
+    conn.reconnectAttempts++;
+    conn.state = "reconnecting";
+    conn.nextReconnectAt = this.#now() + delayMs;
+
+    if (!this.#useInternalTimers) return;
+    this.#clearReconnectTimer(conn);
+    conn.reconnectTimer = setTimeout(() => {
+      conn.reconnectTimer = null;
+      if (!conn.stopped && !this.#stopped && !conn.ws) {
+        this.#openSocket(conn);
+      }
+    }, delayMs);
+  }
+
+  #teardownConnection(conn: ManagedAppConnection, code: number, reason: string): void {
+    conn.stopped = true;
+    conn.live = false;
+    conn.state = "stopped";
+    this.#clearTimers(conn);
+    const ws = conn.ws;
+    conn.ws = null;
+    try {
+      ws?.close(code, reason);
+    } catch {}
+  }
+
+  #clearHeartbeatTimer(conn: ManagedAppConnection): void {
+    if (conn.heartbeatTimer !== null) {
+      clearTimeout(conn.heartbeatTimer);
+      clearInterval(conn.heartbeatTimer);
+      conn.heartbeatTimer = null;
+    }
+  }
+
+  #clearReconnectTimer(conn: ManagedAppConnection): void {
+    if (conn.reconnectTimer !== null) {
+      clearTimeout(conn.reconnectTimer);
+      conn.reconnectTimer = null;
+    }
+  }
+
+  #clearTimers(conn: ManagedAppConnection): void {
+    this.#clearHeartbeatTimer(conn);
+    this.#clearReconnectTimer(conn);
+  }
+
+  #canResume(conn: ManagedAppConnection): boolean {
+    return conn.sessionId !== null && conn.seq !== null;
+  }
+
+  #send(conn: ManagedAppConnection, payload: GatewayPayload): void {
+    if (conn.ws?.readyState === WS_OPEN) {
+      conn.ws.send(JSON.stringify(payload));
+    }
+  }
+
+  #consumeIdentifyBudget(applicationId: string): boolean {
+    const now = this.#now();
+    const list = this.#identifyHistory.get(applicationId) ?? [];
+    while (list.length > 0 && list[0]! <= now - DAY_MS) list.shift();
+    if (list.length >= this.#identifiesPerDay) {
+      this.#identifyHistory.set(applicationId, list);
+      return false;
+    }
+    list.push(now);
+    this.#identifyHistory.set(applicationId, list);
+    return true;
+  }
+
+  async #persistSession(conn: ManagedAppConnection): Promise<void> {
+    if (!conn.sessionId || conn.seq === null) return;
+    const data: PersistedAppSession = {
+      sessionId: conn.sessionId,
+      resumeGatewayUrl: conn.resumeGatewayUrl ?? conn.gatewayUrl,
+      seq: conn.seq,
+      generation: conn.generation,
+      intents: conn.intents,
+      updatedAt: this.#now(),
+    };
+    await this.#storage.put(sessionStorageKey(conn.applicationId), data);
+  }
+
+  #clearSession(conn: ManagedAppConnection): void {
+    conn.sessionId = null;
+    conn.resumeGatewayUrl = null;
+    conn.seq = null;
+    this.#track(this.#storage.delete(sessionStorageKey(conn.applicationId)));
+  }
+
+  async #armAlarm(): Promise<void> {
+    const at = this.#now() + this.#reconcileIntervalMs;
+    this.#alarmScheduledAt = at;
+    await this.#storage.setAlarm(at);
+  }
+
+  #track(promise: Promise<unknown>): void {
+    this.#waitUntil(promise.catch((err) => this.#onError(err)));
+  }
+}
+
+export interface AppGatewayPoolEnv {
+  APP_POOL_COUNT?: string;
+  INTERNAL_SECRET?: string;
+  WORKER_ORIGIN?: string;
+  DISPATCH_URL?: string;
+  APP_STATUS_URL?: string;
+  APPS_RECONCILE_URL?: string;
+  DISPATCH_SERVICE?: FetcherLike;
+  [key: string]: unknown;
+}
+
+function parsePoolIndexFromName(name?: string): number {
+  if (!name) return 0;
+  const match = name.match(/app-pool-(\d+)$/);
+  return match ? Number(match[1]) : 0;
+}
+
+function createAppStatusReporter(
+  env: AppGatewayPoolEnv,
+  fetchImpl: typeof fetch = fetch,
+): (payload: Record<string, unknown>) => Promise<void> {
+  return async (payload) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    const body = JSON.stringify(payload);
+
+    if (env.DISPATCH_SERVICE) {
+      const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", {
+        method: "POST",
+        headers,
+        body,
+      });
+      if (!res.ok) throw new Error(`DISPATCH_SERVICE rejected app-status (${res.status})`);
+      return;
+    }
+
+    const endpoint =
+      env.APP_STATUS_URL ||
+      (env.WORKER_ORIGIN ? `${env.WORKER_ORIGIN.replace(/\/+$/, "")}/_internal/gateway/app-status` : null);
+    if (!endpoint) return;
+
+    const res = await fetchImpl(endpoint, { method: "POST", headers, body });
+    if (!res.ok) throw new Error(`App status endpoint ${endpoint} rejected update (${res.status})`);
+  };
+}
+
+function createAppsFetcher(
+  env: AppGatewayPoolEnv,
+  fetchImpl: typeof fetch = fetch,
+): ((poolIndex: number, poolCount: number) => Promise<PoolAppSpec[]>) | undefined {
+  if (!env.DISPATCH_SERVICE && !env.APPS_RECONCILE_URL) return undefined;
+  return async (poolIndex, poolCount) => {
+    const headers: Record<string, string> = {};
+    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    const query = `pool=${poolIndex}&poolCount=${poolCount}`;
+
+    const res = env.DISPATCH_SERVICE
+      ? await env.DISPATCH_SERVICE.fetch(`https://internal/_internal/gateway/apps?${query}`, { method: "GET", headers })
+      : await fetchImpl(`${env.APPS_RECONCILE_URL!}?${query}`, { method: "GET", headers });
+
+    if (!res.ok) throw new Error(`Failed to fetch apps for pool ${poolIndex} (${res.status})`);
+    const body = (await res.json()) as PoolAppSpec[] | { apps?: PoolAppSpec[] };
+    return Array.isArray(body) ? body : body.apps ?? [];
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function isAuthorized(request: Request, secret?: string): boolean {
+  if (!secret) return true;
+  return request.headers.get("x-internal-secret") === secret;
+}
+
+/**
+ * Cloudflare Durable Object hosting one shard (`app-pool-0` .. `app-pool-15`) of BYO Discord app Gateways.
+ */
+export class AppGatewayPoolDO {
+  readonly #ctx: DurableObjectStateLike;
+  readonly #env: AppGatewayPoolEnv;
+  readonly controller: AppGatewayPoolController;
+
+  constructor(
+    ctx: DurableObjectStateLike,
+    env: AppGatewayPoolEnv,
+    options?: Partial<AppGatewayPoolControllerOptions>,
+  ) {
+    this.#ctx = ctx;
+    this.#env = env;
+
+    const parsedCount = env.APP_POOL_COUNT ? Number(env.APP_POOL_COUNT) : DEFAULT_POOL_COUNT;
+    const poolCount = Number.isInteger(parsedCount) && parsedCount >= 1 ? parsedCount : DEFAULT_POOL_COUNT;
+    const reportStatus = createAppStatusReporter(env);
+
+    this.controller = new AppGatewayPoolController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolIndex: options?.poolIndex ?? parsePoolIndexFromName(ctx.id?.name),
+      poolCount: options?.poolCount ?? poolCount,
+      fetchApps: options?.fetchApps ?? createAppsFetcher(env),
+      onDispatch: options?.onDispatch ?? createDispatchForwarder(env),
+      onNeedsToken:
+        options?.onNeedsToken ??
+        (async (event) => {
+          await reportStatus({ event: "needs_token", ...event });
+        }),
+      onIntentRefused:
+        options?.onIntentRefused ??
+        (async (event) => {
+          await reportStatus({ event: "intent_refused", ...event });
+        }),
+      ...options,
+    });
+  }
+
+  async alarm(): Promise<void> {
+    await this.controller.onAlarm();
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (!isAuthorized(request, this.#env.INTERNAL_SECRET)) {
+      return jsonResponse({ error: "forbidden" }, 403);
+    }
+
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (request.method === "GET" && (pathname === "/status" || pathname === "/")) {
+      await this.controller.load();
+      return jsonResponse(this.controller.status());
+    }
+
+    if (request.method === "POST" && pathname === "/reconcile") {
+      const body = (await request.json().catch(() => null)) as
+        | { apps?: PoolAppSpec[]; poolIndex?: number; poolCount?: number }
+        | PoolAppSpec[]
+        | null;
+      if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+
+      const apps = Array.isArray(body) ? body : body.apps;
+      if (!Array.isArray(apps)) return jsonResponse({ ok: false, error: "missing_apps" }, 400);
+
+      const result = await this.controller.reconcile(
+        apps,
+        Array.isArray(body) ? undefined : { poolIndex: body.poolIndex, poolCount: body.poolCount },
+      );
+      return jsonResponse({ ok: true, ...result });
+    }
+
+    if (request.method === "POST" && pathname === "/presence") {
+      await this.controller.load();
+      const body = (await request.json().catch(() => null)) as
+        | {
+            applicationId?: string;
+            presence?: Presence | null;
+            updates?: Array<{ applicationId: string; presence: Presence | null }>;
+          }
+        | null;
+      if (!body || typeof body !== "object") return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+
+      if (Array.isArray(body.updates)) {
+        const results = body.updates.map((u) => ({
+          applicationId: u.applicationId,
+          ...this.controller.setPresence(u.applicationId, u.presence),
+        }));
+        return jsonResponse({ ok: true, results });
+      }
+
+      if (typeof body.applicationId === "string") {
+        const res = this.controller.setPresence(body.applicationId, body.presence ?? null);
+        return jsonResponse({ ok: res.found, ...res }, res.found ? 200 : 404);
+      }
+
+      return jsonResponse({ ok: false, error: "missing_application_id" }, 400);
+    }
+
+    if (request.method === "POST" && pathname === "/command") {
+      await this.controller.load();
+      const body = (await request.json().catch(() => null)) as
+        | { applicationId?: string; op?: number; d?: unknown }
+        | null;
+      if (!body || typeof body.applicationId !== "string" || typeof body.op !== "number") {
+        return jsonResponse({ ok: false, error: "invalid_command" }, 400);
+      }
+      const res = this.controller.sendCommand(body.applicationId, body.op, body.d);
+      if (!res.found) return jsonResponse({ ok: false, error: "app_not_found" }, 404);
+      if (!res.sent) return jsonResponse({ ok: false, error: "not_live" }, 503);
+      return jsonResponse({ ok: true, sent: true });
+    }
+
+    if (request.method === "POST" && pathname === "/stop") {
+      await this.controller.stop();
+      return jsonResponse({ ok: true, status: this.controller.status() });
+    }
+
+    return jsonResponse({ error: "not_found", path: pathname }, 404);
+  }
+}

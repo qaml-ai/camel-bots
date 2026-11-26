@@ -31,6 +31,17 @@ export const BUILD_LIMITS = Object.freeze({ wallMs: 30_000, memoryMb: 512 });
 
 export type Problem = { file?: string; line?: number; message: string };
 
+/**
+ * Structural contract for bot bundling and typechecking, satisfied by both
+ * Node `Builds` (esbuild + worker process) and pure-Workers `WorkerBuilds`.
+ */
+export interface BuildsLike {
+  bundle(sources: Record<string, string>, entry: string): Promise<string>;
+  bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }>;
+  typecheck(sources: Record<string, string>, limit?: number): Promise<Problem[]>;
+  close?(): Promise<void>;
+}
+
 /** What is wrong with a bot's files, each problem with its file and line where known. */
 export class BundleError extends Error {
   readonly problems: Problem[];

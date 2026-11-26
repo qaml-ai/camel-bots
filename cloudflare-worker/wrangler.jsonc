@@ -1,0 +1,165 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "camel-bots-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "define": {
+    "__filename": "\"/worker/index.js\"",
+    "__dirname": "\"/worker\""
+  },
+
+  // Alias unused AWS SDK / native Node / voice packages out of the pure Cloudflare Workers bundle:
+  "alias": {
+    "@aws-sdk/client-s3": "./src/aws-empty-shim.ts",
+    "@aws-sdk/client-kms": "./src/aws-empty-shim.ts",
+    "@aws-sdk/client-sesv2": "./src/aws-empty-shim.ts",
+    "@aws-sdk/client-cloudwatch": "./src/aws-empty-shim.ts",
+    "sharp": "./src/aws-empty-shim.ts",
+    "esbuild": "./src/aws-empty-shim.ts",
+    "ws": "./src/aws-empty-shim.ts",
+    "@discordjs/voice": "./src/aws-empty-shim.ts",
+    "werift": "./src/aws-empty-shim.ts",
+    "@snazzah/davey": "./src/aws-empty-shim.ts",
+    "minimp3-wasm": "./src/aws-empty-shim.ts",
+    "opusscript": "./src/aws-empty-shim.ts",
+    "node:child_process": "./src/aws-empty-shim.ts",
+    "node:sqlite": "./src/aws-empty-shim.ts",
+    "node:fs": "./src/aws-empty-shim.ts"
+  },
+
+  // Zero containers: 100% pure Cloudflare Workers + Durable Objects control plane.
+  // Postgres 17 (PlanetScale aws-us-west-2-3.pg.psdb.cloud) via Cloudflare Hyperdrive:
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "c3fe82b3660e4215a1dac1275b8484ab"
+    }
+  ],
+
+  // Native R2 bindings (zero @aws-sdk/client-s3):
+  "r2_buckets": [
+    {
+      "binding": "BLOBS",
+      "bucket_name": "camel-bots-blobs"
+    },
+    {
+      "binding": "PICTURES",
+      "bucket_name": "camel-bots-pictures"
+    }
+  ],
+
+  // Zero-hop Service Bindings to BotShardDO (`camel-bots-workerd`) and right-sized Voice (`camel-bots-voice`):
+  "services": [
+    {
+      "binding": "WORKERD",
+      "service": "camel-bots-workerd"
+    },
+    {
+      "binding": "VOICE_SERVICE",
+      "service": "camel-bots-voice"
+    }
+  ],
+
+  // Native Cloudflare Images binding for pure-Workers picture redraw (zero sharp):
+  "images": {
+    "binding": "IMAGES"
+  },
+
+  // Durable Objects for persistent outbound Discord Gateways (shared shards + 16-pool BYO apps):
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SHARED_GATEWAY",
+        "class_name": "SharedGatewayDO"
+      },
+      {
+        "name": "APP_GATEWAY_POOL",
+        "class_name": "AppGatewayPoolDO"
+      }
+    ]
+  },
+
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SharedGatewayDO", "AppGatewayPoolDO"]
+    }
+  ],
+
+  // Built React SPA static assets served from the edge; dynamic routes run the Worker first:
+  "assets": {
+    "directory": "../dist/web",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/auth/*",
+      "/interactions*",
+      "/hooks/*",
+      "/webhooks/*",
+      "/agents/*",
+      "/builder/*",
+      "/activity/api/*",
+      "/preview-files/*",
+      "/ops/*",
+      "/healthz*",
+      "/_internal/*",
+      "/p/*",
+      "/i/*",
+      "/b/*",
+      "/bots/*/add",
+      "/add",
+      "/new",
+      "/link/*",
+      "/tips/*",
+      "/.well-known/*",
+      "/oauth/*",
+      "/mcp*"
+    ]
+  },
+
+  // 1-minute Cron Trigger: keeps SharedGatewayDO & AppGatewayPoolDO warm/reconciled and fires due schedules:
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
+
+  // Non-secret production environment variables (secrets set via `wrangler secret put`):
+  "vars": {
+    "PUBLIC_URL": "https://bots.camelai.com",
+    "PUBLIC_ALIASES": "https://bots-next.camelai.com",
+    "CAMELRUN_URL": "https://run.camelai.com",
+    "CF_WORKERD_URL": "https://camel-bots-workerd.miguel-85b.workers.dev",
+    "CF_WORKERD_SHARDS": "*",
+    "OBJECT_STORE_BUCKET": "camel-bots-blobs",
+    "OBJECT_STORE_REGION": "auto",
+    "OBJECT_STORE_PREFIX": "snapshots/",
+    "PAGES_PICTURE_BUCKET": "camel-bots-pictures",
+    "PAGES_PICTURE_REGION": "auto",
+    "CF_ANALYTICS_INGEST_URL": "https://camel-bots-workerd.miguel-85b.workers.dev/v1/analytics/ingest",
+    "CF_ANALYTICS_READS": "true",
+    "CF_EMAIL_SENDING": "true",
+    "BOT_VERSIONS_S3_ONLY": "true",
+    "ISSUE_REPORT_FROM": "camel-bots@mail.camelai.com",
+    "OPS_ALERT_TO": "miguel@camelqa.com",
+    "BOT_MODEL": "azure/gpt-6-luna",
+    "BOT_MODEL_FALLBACK": "azure/gpt-6.1-terra",
+    "BUILDER_V2_MODEL": "azure/gpt-6-luna",
+    "MANAGER_V2_MODEL": "azure/gpt-6.1-terra",
+    "GPT_CREDIT_MULTIPLIER": "0.2",
+    "BUILDER_PROMPT": "lean",
+    "VOICE": "on",
+    "HEAL_MODE": "on",
+    "TEMPLATE_STARTS": "ab",
+    "REFERRALS": "on",
+    "SMOKE_BOT": "b38b998981b759286",
+    "CREDIT_SKUS": "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534",
+    "TRIAGE": "on",
+    "TRIAGE_WRITES": "on",
+    "TRIAGE_DIGEST": "email",
+    "SHARED_SHARD_COUNT": "1",
+    "APP_GATEWAY_POOLS": "16",
+    "GATEWAY_CRON_ENABLED": "false",
+    "APP_POOL_COUNT": "16"
+  }
+}

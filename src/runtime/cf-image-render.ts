@@ -1,0 +1,458 @@
+/**
+ * Pure JavaScript / Cloudflare Workers image encoding and SVG rendering.
+ *
+ * Replaces native `sharp` / `librsvg` dependencies with:
+ * 1. A 100% pure-JS RGBA8 -> PNG encoder using Web `CompressionStream("deflate")`
+ *    (with a lazy `node:zlib` fallback) and IEEE 802.3 CRC32.
+ * 2. An SVG -> PNG renderer that enforces `sanitizeSvg` and `IMAGE_RENDER_LIMITS`,
+ *    delegating rasterization either to a Cloudflare Worker service binding
+ *    (e.g. `env.SVG_RENDERER` via `POST /render`) or pure WASM (`@resvg/resvg-wasm`).
+ */
+
+import { imageInfo } from "./image-info.ts";
+import {
+  IMAGE_RENDER_LIMITS,
+  normalizePngName,
+  sanitizeSvg,
+  type RenderSvgOptions,
+  type RenderedPng,
+} from "./image-render.ts";
+
+export {
+  IMAGE_RENDER_LIMITS,
+  normalizePngName,
+  sanitizeSvg,
+  type RenderSvgOptions,
+  type RenderedPng,
+};
+
+const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const DEFAULT_SVG_SERVICE_URL = "https://svg-renderer.internal/render";
+const RESVG_WASM_SPECIFIER = "@resvg/resvg-wasm";
+
+// Precompute IEEE 802.3 CRC32 lookup table (polynomial 0xEDB88320).
+const CRC32_TABLE = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+  let c = n;
+  for (let k = 0; k < 8; k++) {
+    c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  }
+  CRC32_TABLE[n] = c >>> 0;
+}
+
+/** Compute standard PNG / IEEE 802.3 CRC32 checksum as an unsigned 32-bit integer. */
+export function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function checkDimension(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > IMAGE_RENDER_LIMITS.maxDimension) {
+    throw new RangeError(`${name} must be an integer from 1 to ${IMAGE_RENDER_LIMITS.maxDimension}`);
+  }
+  return value;
+}
+
+function makePngChunk(type: string, payload: Uint8Array): Uint8Array {
+  const chunk = new Uint8Array(12 + payload.byteLength);
+  const view = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  view.setUint32(0, payload.byteLength, false);
+  chunk[4] = type.charCodeAt(0);
+  chunk[5] = type.charCodeAt(1);
+  chunk[6] = type.charCodeAt(2);
+  chunk[7] = type.charCodeAt(3);
+  chunk.set(payload, 8);
+  const checksum = crc32(chunk.subarray(4, 8 + payload.byteLength));
+  view.setUint32(8 + payload.byteLength, checksum, false);
+  return chunk;
+}
+
+async function readStreamBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/** Compress bytes into RFC 1950 zlib format for PNG IDAT chunks. */
+async function compressZlib(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  if (typeof CompressionStream === "function") {
+    const cs = new CompressionStream("deflate");
+    const writer = cs.writable.getWriter();
+    const writeAll = (async () => {
+      try {
+        await writer.write(data);
+        await writer.close();
+      } finally {
+        writer.releaseLock();
+      }
+    })();
+    const [compressed] = await Promise.all([readStreamBytes(cs.readable), writeAll]);
+    return compressed;
+  }
+
+  // Fallback for Node runtimes without global Web CompressionStream.
+  const zlibModName = "node:zlib";
+  const zlib = (await import(zlibModName)) as { deflateSync(input: Uint8Array): Uint8Array };
+  const compressed = zlib.deflateSync(data);
+  return new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength);
+}
+
+export interface EncodeRgbaToPngInput {
+  width: number;
+  height: number;
+  rgba: Uint8Array | number[];
+  name?: string;
+}
+
+/**
+ * Encode raw RGBA8 pixel bytes (`width * height * 4` bytes) to a PNG buffer in pure JS.
+ * Uses Web `CompressionStream("deflate")` (or `node:zlib` fallback) and enforces `IMAGE_RENDER_LIMITS`.
+ */
+export async function encodeRgbaToPng(input: EncodeRgbaToPngInput): Promise<RenderedPng> {
+  if (!input || typeof input !== "object") {
+    throw new TypeError("input must be an object with width, height, and rgba");
+  }
+  const width = checkDimension(input.width, "width");
+  const height = checkDimension(input.height, "height");
+  if (width * height > IMAGE_RENDER_LIMITS.maxPixels) {
+    throw new RangeError(`Image ${width}x${height} exceeds the ${IMAGE_RENDER_LIMITS.maxPixels} pixel limit`);
+  }
+  if (input.name !== undefined) {
+    normalizePngName(input.name, "image.png");
+  }
+
+  const expected = width * height * 4;
+  let rgbaBytes: Uint8Array;
+  if (input.rgba instanceof Uint8Array) {
+    if (input.rgba.byteLength !== expected) {
+      throw new RangeError(
+        `rgba byteLength is ${input.rgba.byteLength}; expected ${expected} (${width} * ${height} * 4 for RGBA8)`,
+      );
+    }
+    rgbaBytes = input.rgba;
+  } else if (Array.isArray(input.rgba)) {
+    if (input.rgba.length !== expected) {
+      throw new RangeError(
+        `rgba length is ${input.rgba.length}; expected ${expected} (${width} * ${height} * 4 for RGBA8)`,
+      );
+    }
+    rgbaBytes = Uint8Array.from(input.rgba);
+  } else {
+    throw new TypeError("rgba must be a Uint8Array or number[]");
+  }
+
+  // Build PNG scanlines: 1 filter byte (0 = None) + width * 4 RGBA bytes per row.
+  const rowBytes = width * 4;
+  const stride = rowBytes + 1;
+  const scanlines = new Uint8Array(height * stride);
+  for (let y = 0; y < height; y++) {
+    const dst = y * stride;
+    scanlines[dst] = 0;
+    scanlines.set(rgbaBytes.subarray(y * rowBytes, (y + 1) * rowBytes), dst + 1);
+  }
+
+  const compressed = await compressZlib(scanlines);
+
+  // IHDR: width (4), height (4), bitDepth=8 (1), colorType=6/RGBA (1), compression=0, filter=0, interlace=0.
+  const ihdrData = new Uint8Array(13);
+  const ihdrView = new DataView(ihdrData.buffer);
+  ihdrView.setUint32(0, width, false);
+  ihdrView.setUint32(4, height, false);
+  ihdrData[8] = 8;
+  ihdrData[9] = 6;
+  ihdrData[10] = 0;
+  ihdrData[11] = 0;
+  ihdrData[12] = 0;
+
+  const ihdr = makePngChunk("IHDR", ihdrData);
+  const idat = makePngChunk("IDAT", compressed);
+  const iend = makePngChunk("IEND", new Uint8Array(0));
+
+  const totalLength = PNG_SIGNATURE.byteLength + ihdr.byteLength + idat.byteLength + iend.byteLength;
+  if (totalLength > IMAGE_RENDER_LIMITS.maxOutputBytes) {
+    throw new RangeError(
+      `Encoded PNG is ${(totalLength / 1024 / 1024).toFixed(1)} MiB; at most ${IMAGE_RENDER_LIMITS.maxOutputBytes / 1024 / 1024} MiB`,
+    );
+  }
+
+  const data = new Uint8Array(totalLength);
+  let offset = 0;
+  data.set(PNG_SIGNATURE, offset);
+  offset += PNG_SIGNATURE.byteLength;
+  data.set(ihdr, offset);
+  offset += ihdr.byteLength;
+  data.set(idat, offset);
+  offset += idat.byteLength;
+  data.set(iend, offset);
+
+  return { data, width, height };
+}
+
+export interface SvgRendererServiceBinding {
+  fetch(req: Request): Promise<Response>;
+}
+
+export interface ResvgRenderedImageLike {
+  readonly width: number;
+  readonly height: number;
+  asPng(): Uint8Array;
+  free?(): void;
+}
+
+export interface ResvgInstanceLike {
+  readonly width: number;
+  readonly height: number;
+  render(): ResvgRenderedImageLike;
+  free?(): void;
+}
+
+export type ResvgRenderOptionsLike = {
+  fitTo?:
+    | { mode: "original" }
+    | { mode: "width"; value: number }
+    | { mode: "height"; value: number }
+    | { mode: "zoom"; value: number };
+  background?: string;
+  font?: { loadSystemFonts?: boolean; fontBuffers?: Uint8Array[] };
+};
+
+export type ResvgConstructorLike = new (
+  svg: Uint8Array | string,
+  options?: ResvgRenderOptionsLike,
+) => ResvgInstanceLike;
+
+export interface CfSvgRendererOptions {
+  /** Optional Cloudflare Worker service binding (e.g. `env.SVG_RENDERER`) accepting `POST /render`. */
+  serviceBinding?: SvgRendererServiceBinding;
+  /** Optional URL sent to `serviceBinding.fetch` (defaults to `https://svg-renderer.internal/render`). */
+  serviceUrl?: string;
+  /**
+   * Optional initializer for `@resvg/resvg-wasm` (called lazily once).
+   * May return `void` (after calling `initWasm`), a `{ Resvg }` module object, or a `Resvg` constructor.
+   */
+  resvgInit?: () => Promise<unknown>;
+  /** Optional explicit `Resvg` constructor if already imported. */
+  Resvg?: ResvgConstructorLike;
+}
+
+export interface PureRenderSvgOptions extends RenderSvgOptions, CfSvgRendererOptions {}
+
+export interface CfSvgRenderer {
+  (svg: string, options?: RenderSvgOptions): Promise<RenderedPng>;
+  renderSvg(svg: string, options?: RenderSvgOptions): Promise<RenderedPng>;
+}
+
+interface PreparedSvg {
+  sanitizedSvg: string;
+  width?: number;
+  height?: number;
+  background?: string;
+}
+
+function prepareSvgRender(svg: string, options: RenderSvgOptions): PreparedSvg {
+  const width = options.width === undefined ? undefined : checkDimension(options.width, "width");
+  const height = options.height === undefined ? undefined : checkDimension(options.height, "height");
+  if (width !== undefined && height !== undefined && width * height > IMAGE_RENDER_LIMITS.maxPixels) {
+    throw new RangeError(
+      `Rendered image ${width}x${height} exceeds the ${IMAGE_RENDER_LIMITS.maxDimension}x${IMAGE_RENDER_LIMITS.maxDimension} limit`,
+    );
+  }
+  let background: string | undefined;
+  if (options.background !== undefined) {
+    if (
+      typeof options.background !== "string" ||
+      !options.background.trim() ||
+      options.background.length > IMAGE_RENDER_LIMITS.maxBackgroundChars
+    ) {
+      throw new TypeError(
+        `background must be a CSS color string (up to ${IMAGE_RENDER_LIMITS.maxBackgroundChars} characters)`,
+      );
+    }
+    background = options.background.trim();
+  }
+  if (options.name !== undefined) {
+    normalizePngName(options.name, "render.png");
+  }
+
+  const sanitizedBytes = sanitizeSvg(svg);
+  const sanitizedSvg = new TextDecoder().decode(sanitizedBytes);
+  return { sanitizedSvg, width, height, background };
+}
+
+function validateRenderedPng(pngBytes: Uint8Array): RenderedPng {
+  if (pngBytes.byteLength > IMAGE_RENDER_LIMITS.maxOutputBytes) {
+    throw new RangeError(
+      `Rendered PNG is ${(pngBytes.byteLength / 1024 / 1024).toFixed(1)} MiB; at most ${IMAGE_RENDER_LIMITS.maxOutputBytes / 1024 / 1024} MiB`,
+    );
+  }
+  const info = imageInfo(pngBytes);
+  if (info?.format !== "png") {
+    throw new Error("SVG renderer did not return a valid PNG image");
+  }
+  if (
+    info.width > IMAGE_RENDER_LIMITS.maxDimension ||
+    info.height > IMAGE_RENDER_LIMITS.maxDimension ||
+    info.width * info.height > IMAGE_RENDER_LIMITS.maxPixels
+  ) {
+    throw new RangeError(
+      `Rendered image ${info.width}x${info.height} exceeds the ${IMAGE_RENDER_LIMITS.maxDimension}x${IMAGE_RENDER_LIMITS.maxDimension} limit`,
+    );
+  }
+  return { data: pngBytes, width: info.width, height: info.height };
+}
+
+async function renderViaServiceBinding(
+  binding: SvgRendererServiceBinding,
+  serviceUrl: string,
+  prepared: PreparedSvg,
+): Promise<RenderedPng> {
+  const payload: Record<string, unknown> = { svg: prepared.sanitizedSvg };
+  if (prepared.width !== undefined) payload.width = prepared.width;
+  if (prepared.height !== undefined) payload.height = prepared.height;
+  if (prepared.background !== undefined) payload.background = prepared.background;
+
+  const request = new Request(serviceUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const response = await binding.fetch(request);
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).slice(0, 512).trim();
+    throw new Error(
+      `SVG renderer service returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
+    );
+  }
+  const pngBytes = new Uint8Array(await response.arrayBuffer());
+  return validateRenderedPng(pngBytes);
+}
+
+async function resolveResvgCtor(
+  initResult: unknown,
+  explicitCtor?: ResvgConstructorLike,
+): Promise<ResvgConstructorLike> {
+  if (explicitCtor) return explicitCtor;
+  if (typeof initResult === "function") {
+    return initResult as ResvgConstructorLike;
+  }
+  if (initResult && typeof initResult === "object" && typeof (initResult as { Resvg?: unknown }).Resvg === "function") {
+    return (initResult as { Resvg: ResvgConstructorLike }).Resvg;
+  }
+  const mod = (await import(RESVG_WASM_SPECIFIER)) as { Resvg?: ResvgConstructorLike };
+  if (typeof mod.Resvg !== "function") {
+    throw new Error(`@resvg/resvg-wasm module did not export a Resvg constructor`);
+  }
+  return mod.Resvg;
+}
+
+function renderViaResvg(ResvgCtor: ResvgConstructorLike, prepared: PreparedSvg): RenderedPng {
+  const renderOpts: ResvgRenderOptionsLike = {
+    font: { loadSystemFonts: false },
+  };
+  if (prepared.width !== undefined) {
+    renderOpts.fitTo = { mode: "width", value: prepared.width };
+  } else if (prepared.height !== undefined) {
+    renderOpts.fitTo = { mode: "height", value: prepared.height };
+  } else {
+    renderOpts.fitTo = { mode: "original" };
+  }
+  if (prepared.background !== undefined) {
+    renderOpts.background = prepared.background;
+  }
+
+  const instance = new ResvgCtor(prepared.sanitizedSvg, renderOpts);
+  try {
+    const w = instance.width;
+    const h = instance.height;
+    if (!w || !h) {
+      throw new TypeError("SVG has no readable width or height (set width/height or viewBox on <svg>)");
+    }
+    if (w > IMAGE_RENDER_LIMITS.maxDimension || h > IMAGE_RENDER_LIMITS.maxDimension || w * h > IMAGE_RENDER_LIMITS.maxPixels) {
+      throw new RangeError(
+        `Rendered image ${w}x${h} exceeds the ${IMAGE_RENDER_LIMITS.maxDimension}x${IMAGE_RENDER_LIMITS.maxDimension} limit`,
+      );
+    }
+    const rendered = instance.render();
+    try {
+      // Copy PNG bytes out of WASM linear memory before freeing the handle.
+      const pngBytes = new Uint8Array(rendered.asPng());
+      return validateRenderedPng(pngBytes);
+    } finally {
+      rendered.free?.();
+    }
+  } finally {
+    instance.free?.();
+  }
+}
+
+/**
+ * Create a Cloudflare Workers–compatible SVG renderer backed by either a Worker service binding
+ * (`POST /render`) or pure WASM (`@resvg/resvg-wasm` via `resvgInit`).
+ */
+export function createCfSvgRenderer(options: CfSvgRendererOptions = {}): CfSvgRenderer {
+  const { serviceBinding, serviceUrl = DEFAULT_SVG_SERVICE_URL, resvgInit, Resvg } = options;
+  let resvgReady: Promise<ResvgConstructorLike> | undefined;
+
+  const getResvg = (): Promise<ResvgConstructorLike> => {
+    if (!resvgReady) {
+      resvgReady = (async () => {
+        const initResult = resvgInit ? await resvgInit() : undefined;
+        return resolveResvgCtor(initResult, Resvg);
+      })().catch(error => {
+        resvgReady = undefined;
+        throw error;
+      });
+    }
+    return resvgReady;
+  };
+
+  const renderSvg = async (svg: string, renderOptions: RenderSvgOptions = {}): Promise<RenderedPng> => {
+    const prepared = prepareSvgRender(svg, renderOptions);
+
+    if (serviceBinding) {
+      return renderViaServiceBinding(serviceBinding, serviceUrl, prepared);
+    }
+
+    if (resvgInit || Resvg) {
+      const ResvgCtor = await getResvg();
+      return renderViaResvg(ResvgCtor, prepared);
+    }
+
+    throw new Error(
+      "SVG rendering is not configured: pass a Cloudflare Worker serviceBinding (e.g. env.SVG_RENDERER) or resvgInit (@resvg/resvg-wasm)",
+    );
+  };
+
+  return Object.assign(renderSvg, { renderSvg });
+}
+
+/**
+ * Pure SVG-to-PNG entrypoint for Cloudflare Workers.
+ * Sanitizes the SVG via `sanitizeSvg`, enforces `IMAGE_RENDER_LIMITS`, and renders via
+ * `options.serviceBinding` or `options.resvgInit` / `options.Resvg`.
+ */
+export async function renderSvgToPngPure(svg: string, options: PureRenderSvgOptions = {}): Promise<RenderedPng> {
+  const { serviceBinding, serviceUrl, resvgInit, Resvg, ...renderOptions } = options;
+  const renderer = createCfSvgRenderer({ serviceBinding, serviceUrl, resvgInit, Resvg });
+  return renderer.renderSvg(svg, renderOptions);
+}

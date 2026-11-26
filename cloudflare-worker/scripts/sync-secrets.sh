@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# Copies camel-bots secrets from AWS Secrets Manager directly into Cloudflare Workers (`camel-bots-app`)
+# Copies camel-bots secrets from AWS Secrets Manager directly into Cloudflare Workers (`camel-bots-worker`)
 # via `wrangler secret bulk`, without printing any secret values.
-#
-# Usage:
-#   PLANETSCALE_DATABASE_URL="postgres://..." ./cloudflare-app/scripts/sync-secrets.sh
 set -euo pipefail
 
 : "${CLOUDFLARE_ACCOUNT_ID:?Set CLOUDFLARE_ACCOUNT_ID}"
 : "${CLOUDFLARE_API_TOKEN:?Set CLOUDFLARE_API_TOKEN}"
-: "${PLANETSCALE_DATABASE_URL:?Set PLANETSCALE_DATABASE_URL (direct port 5432 TLS connection string)}"
 
 REGION="${AWS_REGION:-us-west-2}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +12,7 @@ TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 chmod 600 "$TMP"
 
-node -e '
+REGION="$REGION" TMP="$TMP" node -e '
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 
@@ -65,11 +61,13 @@ function getAwsSecret(id) {
 }
 
 const out = {
-  DATABASE_URL: process.env.PLANETSCALE_DATABASE_URL.trim(),
   OBJECT_STORE_ENDPOINT: `https://${process.env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
   PAGES_PICTURE_ENDPOINT: `https://${process.env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
   CF_ANALYTICS_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
 };
+
+const psUrl = getAwsSecret("camel-bots/PLANETSCALE_DATABASE_URL");
+if (psUrl && psUrl !== "None") out.DATABASE_URL = psUrl;
 
 for (const name of awsSecretNames) {
   const val = getAwsSecret(`camel-bots/${name}`);
@@ -82,9 +80,9 @@ if (builderTenant && builderTenant !== "None") {
 }
 
 fs.writeFileSync(process.env.TMP, JSON.stringify(out), { mode: 0o600 });
-console.log(`Prepared ${Object.keys(out).length} secrets for Cloudflare Workers bulk upload:`);
+console.log(`Prepared ${Object.keys(out).length} secrets for camel-bots-worker bulk upload:`);
 console.log(Object.keys(out).sort().join(", "));
-' REGION="$REGION" TMP="$TMP"
+'
 
-(cd "$HERE" && npx wrangler secret bulk "$TMP")
-echo "All secrets uploaded cleanly to camel-bots-app."
+(cd "$HERE" && ./node_modules/.bin/wrangler secret bulk "$TMP")
+echo "All secrets uploaded cleanly to camel-bots-worker."

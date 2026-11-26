@@ -15,7 +15,8 @@ import {
   DiscordHeldError, DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
-import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type Builds, type CodeExecutor } from "../runtime/index.ts";
+import type { BuildsLike } from "../runtime/build.ts";
 import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
 import { AgentRefusedError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
@@ -239,6 +240,8 @@ export interface BotsDeps {
   /** The app's REST client (its bot token): channels of guilds. */
   rest: DiscordRest;
   pool?: CodeExecutor;
+  /** Optional structural bundler/typechecker (e.g. pure-Workers `WorkerBuilds`, avoiding native `esbuild`/`child_process`). */
+  builds?: BuildsLike;
   /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
@@ -1994,7 +1997,8 @@ export class Bots {
     try {
       const files = sources ?? await this.saved(bot);
       const pool = this.deps.pool;
-      const bundled = await bundleBot(codeOf(files), ENTRY, pool ? { pool } : {});
+      const builds = this.deps.builds as unknown as Builds | undefined;
+      const bundled = await bundleBot(codeOf(files), ENTRY, { ...(pool ? { pool } : {}), ...(builds ? { builds } : {}) });
       const storageProblem = bot && await this.storageProblem(bot, bundled.manifest);
       if (storageProblem) return { ok: false, problems: [{ file: ENTRY, message: storageProblem }] };
       const compiled = compilePages(files, bundled.manifest);
@@ -2002,8 +2006,11 @@ export class Bots {
       if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings, built: bundled };
       return { ok: true, ...bundled, pages: compiled.pages, warnings };
     } catch (error) {
-      if (error instanceof BundleError) return { ok: false, problems: error.problems,
-        ...(/^(The bot does not load|The check took too long)(:|$)/.test(error.message) ? { transient: true as const } : {}) };
+      if (error instanceof BundleError || (error instanceof Error && error.name === "BundleError" && Array.isArray((error as { problems?: unknown }).problems))) {
+        const problems = (error as BundleError).problems;
+        return { ok: false, problems,
+          ...(/^(The bot does not load|The check took too long)(:|$)/.test(error.message) ? { transient: true as const } : {}) };
+      }
       throw error;
     }
   }
@@ -2062,9 +2069,11 @@ export class Bots {
   /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */
   private async types(sources: Record<string, string>): Promise<BundleError["problems"]> {
     try {
-      return await typecheck(sources);
+      return this.deps.builds ? await this.deps.builds.typecheck(sources) : await typecheck(sources);
     } catch (error) {
-      if (error instanceof BundleError) return error.problems;
+      if (error instanceof BundleError || (error instanceof Error && error.name === "BundleError" && Array.isArray((error as { problems?: unknown }).problems))) {
+        return (error as BundleError).problems;
+      }
       throw error;
     }
   }

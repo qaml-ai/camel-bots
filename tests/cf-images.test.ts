@@ -1,0 +1,557 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  IMAGE_RENDER_LIMITS,
+  crc32,
+  createCfSvgRenderer,
+  encodeRgbaToPng,
+  renderSvgToPngPure,
+  type ResvgConstructorLike,
+} from "../src/runtime/cf-image-render.ts";
+import {
+  createCloudflareImagesRedraw,
+  type CloudflareImagesBinding,
+} from "../src/runtime/cf-pictures.ts";
+import { imageInfo } from "../src/runtime/image-info.ts";
+import { PICTURE_LIMITS, PictureError } from "../src/runtime/picture.ts";
+
+const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+interface ParsedPngChunk {
+  type: string;
+  data: Uint8Array;
+  crc: number;
+  expectedCrc: number;
+}
+
+/** Independently parse a PNG file into chunks and compute CRC32 for each chunk. */
+function parsePngChunks(bytes: Uint8Array): ParsedPngChunk[] {
+  assert.ok(bytes.byteLength >= 8, "PNG must be at least 8 bytes");
+  assert.deepEqual(bytes.subarray(0, 8), PNG_SIGNATURE, "PNG signature mismatch");
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const chunks: ParsedPngChunk[] = [];
+  let offset = 8;
+  while (offset < bytes.byteLength) {
+    assert.ok(offset + 12 <= bytes.byteLength, "Truncated PNG chunk");
+    const length = view.getUint32(offset, false);
+    const typeBytes = bytes.subarray(offset + 4, offset + 8);
+    const type = new TextDecoder("ascii").decode(typeBytes);
+    assert.ok(offset + 12 + length <= bytes.byteLength, `Truncated ${type} chunk`);
+    const data = bytes.subarray(offset + 8, offset + 8 + length);
+    const storedCrc = view.getUint32(offset + 8 + length, false);
+    const expectedCrc = crc32(bytes.subarray(offset + 4, offset + 8 + length));
+    chunks.push({ type, data, crc: storedCrc, expectedCrc });
+    offset += 12 + length;
+  }
+  return chunks;
+}
+
+async function inflateZlib(compressed: Uint8Array): Promise<Uint8Array> {
+  const ds = new DecompressionStream("deflate");
+  const writer = ds.writable.getWriter();
+  const writePromise = (async () => {
+    await writer.write(new Uint8Array(compressed));
+    await writer.close();
+  })();
+  const reader = ds.readable.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  const readPromise = (async () => {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      total += value.byteLength;
+    }
+  })();
+  await Promise.all([readPromise, writePromise]);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.byteLength;
+  }
+  return out;
+}
+
+/** Build a minimal valid JPEG with SOF0 header (width, height), optional EXIF APP1, and EOI. */
+function makeMinimalJpeg(width: number, height: number, extraPayload?: Uint8Array): Uint8Array<ArrayBuffer> {
+  const parts: Uint8Array[] = [new Uint8Array([0xff, 0xd8])];
+  if (extraPayload) {
+    // APP1 marker segment
+    const len = extraPayload.byteLength + 2;
+    const app1 = new Uint8Array(2 + len);
+    app1[0] = 0xff;
+    app1[1] = 0xe1;
+    app1[2] = (len >>> 8) & 0xff;
+    app1[3] = len & 0xff;
+    app1.set(extraPayload, 4);
+    parts.push(app1);
+  }
+  // SOF0 segment: FF C0, length 11 (00 0B), precision 8, height (2 BE), width (2 BE), 1 component
+  const sof0 = new Uint8Array([
+    0xff, 0xc0, 0x00, 0x0b, 0x08,
+    (height >>> 8) & 0xff, height & 0xff,
+    (width >>> 8) & 0xff, width & 0xff,
+    0x01, 0x01, 0x11, 0x00,
+  ]);
+  parts.push(sof0, new Uint8Array([0xff, 0xd9]));
+
+  const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.byteLength;
+  }
+  return out;
+}
+
+async function consumeStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    total += value.byteLength;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.byteLength;
+  }
+  return out;
+}
+
+test("encodeRgbaToPng produces a spec-compliant PNG with valid IHDR, IDAT, IEND, and CRC32s", async () => {
+  const width = 4;
+  const height = 3;
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    rgba[i * 4] = (i * 23) & 0xff;
+    rgba[i * 4 + 1] = (i * 59) & 0xff;
+    rgba[i * 4 + 2] = (i * 97) & 0xff;
+    rgba[i * 4 + 3] = i === 0 ? 128 : 255;
+  }
+
+  const png = await encodeRgbaToPng({ width, height, rgba, name: "sprite.png" });
+  assert.equal(png.width, width);
+  assert.equal(png.height, height);
+  assert.deepEqual(imageInfo(png.data), { format: "png", width, height });
+
+  const chunks = parsePngChunks(png.data);
+  assert.equal(chunks.length, 3);
+  assert.deepEqual(
+    chunks.map(c => c.type),
+    ["IHDR", "IDAT", "IEND"],
+  );
+
+  // Every chunk CRC32 must match.
+  for (const chunk of chunks) {
+    assert.equal(chunk.crc, chunk.expectedCrc, `CRC32 mismatch on ${chunk.type}`);
+  }
+
+  // Verify IHDR payload fields.
+  const ihdr = chunks[0]!;
+  assert.equal(ihdr.data.byteLength, 13);
+  const ihdrView = new DataView(ihdr.data.buffer, ihdr.data.byteOffset, ihdr.data.byteLength);
+  assert.equal(ihdrView.getUint32(0, false), width);
+  assert.equal(ihdrView.getUint32(4, false), height);
+  assert.equal(ihdr.data[8], 8, "bit depth must be 8");
+  assert.equal(ihdr.data[9], 6, "colorType must be 6 (RGBA)");
+  assert.equal(ihdr.data[10], 0, "compression method must be 0");
+  assert.equal(ihdr.data[11], 0, "filter method must be 0");
+  assert.equal(ihdr.data[12], 0, "interlace method must be 0");
+
+  // Verify IDAT decompresses back to exact filtered scanlines & RGBA pixels.
+  const idat = chunks[1]!;
+  const scanlines = await inflateZlib(idat.data);
+  const stride = width * 4 + 1;
+  assert.equal(scanlines.byteLength, height * stride);
+  const decoded = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    assert.equal(scanlines[y * stride], 0, "filter byte must be 0 (None)");
+    decoded.set(scanlines.subarray(y * stride + 1, (y + 1) * stride), y * width * 4);
+  }
+  assert.deepEqual(decoded, rgba);
+
+  // Verify IEND chunk.
+  const iend = chunks[2]!;
+  assert.equal(iend.data.byteLength, 0);
+  assert.equal(iend.crc, 0xae426082);
+});
+
+test("encodeRgbaToPng accepts number[] pixels and enforces IMAGE_RENDER_LIMITS", async () => {
+  const png = await encodeRgbaToPng({
+    width: 1,
+    height: 1,
+    rgba: [255, 0, 128, 255],
+    name: "dot",
+  });
+  assert.equal(png.width, 1);
+  assert.equal(png.height, 1);
+  const chunks = parsePngChunks(png.data);
+  assert.equal(chunks[0]!.crc, chunks[0]!.expectedCrc);
+
+  // Dimension limits
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: 0, height: 1, rgba: new Uint8Array(0) }),
+    RangeError,
+  );
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: IMAGE_RENDER_LIMITS.maxDimension + 1, height: 1, rgba: new Uint8Array(4) }),
+    RangeError,
+  );
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: 1, height: IMAGE_RENDER_LIMITS.maxDimension + 1, rgba: new Uint8Array(4) }),
+    RangeError,
+  );
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: 2.5, height: 2, rgba: new Uint8Array(20) }),
+    RangeError,
+  );
+
+  // RGBA length mismatch & wrong type
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: 2, height: 2, rgba: new Uint8Array(12) }),
+    /expected 16/,
+  );
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: 2, height: 2, rgba: [1, 2, 3] }),
+    /expected 16/,
+  );
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: 1, height: 1, rgba: "not-bytes" as unknown as Uint8Array }),
+    TypeError,
+  );
+
+  // Invalid file name
+  await assert.rejects(
+    () => encodeRgbaToPng({ width: 1, height: 1, rgba: [0, 0, 0, 255], name: "evil.jpg" }),
+    TypeError,
+  );
+});
+
+test("createCloudflareImagesRedraw transforms valid input, strips metadata, and validates JPEG output", async () => {
+  const exifMarker = new TextEncoder().encode("Exif\0\0SECRET_GPS_COORDS");
+  const inputJpeg = makeMinimalJpeg(800, 600, exifMarker);
+  const strippedJpeg = makeMinimalJpeg(800, 600);
+
+  let infoBytesSeen = 0;
+  let transformArgs: unknown;
+  let outputArgs: unknown;
+
+  const mockImages: CloudflareImagesBinding = {
+    async info(stream) {
+      const received = await consumeStream(stream);
+      infoBytesSeen = received.byteLength;
+      return { width: 800, height: 600, format: "image/jpeg" };
+    },
+    input(stream) {
+      return {
+        transform(opts) {
+          transformArgs = opts;
+          return this;
+        },
+        async output(opts) {
+          outputArgs = opts;
+          await consumeStream(stream);
+          return {
+            response: () => new Response(strippedJpeg, { headers: { "content-type": "image/jpeg" } }),
+          };
+        },
+      };
+    },
+  };
+
+  const redraw = createCloudflareImagesRedraw(mockImages);
+  const result = await redraw(inputJpeg);
+
+  assert.equal(infoBytesSeen, inputJpeg.byteLength);
+  assert.deepEqual(transformArgs, { fit: "scale-down", width: 2048, height: 2048 });
+  assert.deepEqual(outputArgs, { format: "image/jpeg", quality: 85 });
+  assert.equal(result.format, "jpg");
+  assert.equal(result.width, 800);
+  assert.equal(result.height, 600);
+  assert.deepEqual(result.bytes, strippedJpeg);
+  assert.ok(!new TextDecoder("latin1").decode(result.bytes).includes("SECRET_GPS_COORDS"));
+});
+
+test("createCloudflareImagesRedraw supports image() ReadableStream output and enforces PictureError limits", async () => {
+  const validPng = (await encodeRgbaToPng({ width: 2, height: 2, rgba: new Uint8Array(16) })).data;
+  const validOutJpeg = makeMinimalJpeg(2, 2);
+
+  // Supports output().image() ReadableStream path
+  const streamBinding: CloudflareImagesBinding = {
+    async info(stream) {
+      await consumeStream(stream);
+      return { width: 2, height: 2, format: "image/png" };
+    },
+    input(stream) {
+      return {
+        transform() {
+          return this;
+        },
+        async output() {
+          await consumeStream(stream);
+          return {
+            image: () =>
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  controller.enqueue(validOutJpeg);
+                  controller.close();
+                },
+              }),
+          };
+        },
+      };
+    },
+  };
+  const fromStream = await createCloudflareImagesRedraw(streamBinding)(validPng);
+  assert.deepEqual(fromStream, { bytes: validOutJpeg, width: 2, height: 2, format: "jpg" });
+
+  // Rejects non-image input bytes with PictureError("type")
+  let infoCalled = false;
+  const noopBinding: CloudflareImagesBinding = {
+    async info() {
+      infoCalled = true;
+      return { width: 1, height: 1, format: "image/png" };
+    },
+    input() {
+      throw new Error("should not be called");
+    },
+  };
+  await assert.rejects(
+    () => createCloudflareImagesRedraw(noopBinding)(new TextEncoder().encode("not an image")),
+    (err: unknown) => err instanceof PictureError && err.code === "type",
+  );
+  assert.equal(infoCalled, false);
+
+  // Rejects oversized input (> 10 MiB) with PictureError("input")
+  const hugeInput = new Uint8Array(PICTURE_LIMITS.inputBytes + 1);
+  hugeInput.set(PNG_SIGNATURE, 0);
+  await assert.rejects(
+    () => createCloudflareImagesRedraw(noopBinding)(hugeInput),
+    (err: unknown) => err instanceof PictureError && err.code === "input",
+  );
+  assert.equal(infoCalled, false);
+
+  // Rejects images exceeding PICTURE_LIMITS.pixels with PictureError("pixels")
+  const hugePixelsBinding: CloudflareImagesBinding = {
+    async info(stream) {
+      await consumeStream(stream);
+      return { width: 2049, height: 2049, format: "image/png" };
+    },
+    input() {
+      throw new Error("input() must not be called when pixel limit is exceeded");
+    },
+  };
+  await assert.rejects(
+    () => createCloudflareImagesRedraw(hugePixelsBinding)(validPng),
+    (err: unknown) => err instanceof PictureError && err.code === "pixels",
+  );
+
+  // Rejects output exceeding PICTURE_LIMITS.outputBytes with PictureError("output")
+  const hugeOutputBinding: CloudflareImagesBinding = {
+    async info(stream) {
+      await consumeStream(stream);
+      return { width: 100, height: 100, format: "image/png" };
+    },
+    input(stream) {
+      return {
+        transform() {
+          return this;
+        },
+        async output() {
+          await consumeStream(stream);
+          const big = new Uint8Array(PICTURE_LIMITS.outputBytes + 1);
+          big.set(validOutJpeg, 0);
+          return { response: () => new Response(big) };
+        },
+      };
+    },
+  };
+  await assert.rejects(
+    () => createCloudflareImagesRedraw(hugeOutputBinding)(validPng),
+    (err: unknown) => err instanceof PictureError && err.code === "output",
+  );
+
+  // Rejects non-JPEG output bytes with PictureError("worker")
+  const badMagicBinding: CloudflareImagesBinding = {
+    async info(stream) {
+      await consumeStream(stream);
+      return { width: 2, height: 2, format: "image/png" };
+    },
+    input(stream) {
+      return {
+        transform() {
+          return this;
+        },
+        async output() {
+          await consumeStream(stream);
+          return { response: () => new Response(new Uint8Array(validPng)) };
+        },
+      };
+    },
+  };
+  await assert.rejects(
+    () => createCloudflareImagesRedraw(badMagicBinding)(validPng),
+    (err: unknown) => err instanceof PictureError && err.code === "worker",
+  );
+
+  // Rejects corrupt input when info() throws with PictureError("corrupt")
+  const corruptBinding: CloudflareImagesBinding = {
+    async info() {
+      throw new Error("ImagesError 9412: not an image");
+    },
+    input() {
+      throw new Error("should not be called");
+    },
+  };
+  await assert.rejects(
+    () => createCloudflareImagesRedraw(corruptBinding)(validPng),
+    (err: unknown) => err instanceof PictureError && err.code === "corrupt",
+  );
+});
+
+test("createCfSvgRenderer calls service binding with sanitized SVG and rejects unsafe SVGs before fetch", async () => {
+  const samplePng = await encodeRgbaToPng({ width: 4, height: 2, rgba: new Uint8Array(4 * 2 * 4) });
+  const requests: Array<{ method: string; pathname: string; body: Record<string, unknown> }> = [];
+
+  const serviceBinding = {
+    async fetch(req: Request): Promise<Response> {
+      const url = new URL(req.url);
+      const body = (await req.json()) as Record<string, unknown>;
+      requests.push({ method: req.method, pathname: url.pathname, body });
+      return new Response(new Uint8Array(samplePng.data), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    },
+  };
+
+  const renderer = createCfSvgRenderer({ serviceBinding });
+  const svg = `<!-- secret comment --><svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="#5865f2"/></svg>`;
+
+  const rendered = await renderer.renderSvg(svg, { width: 4, height: 2, background: "#112233", name: "card.png" });
+  assert.equal(rendered.width, 4);
+  assert.equal(rendered.height, 2);
+  assert.deepEqual(rendered.data, samplePng.data);
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.method, "POST");
+  assert.equal(requests[0]!.pathname, "/render");
+  assert.equal(requests[0]!.body.width, 4);
+  assert.equal(requests[0]!.body.height, 2);
+  assert.equal(requests[0]!.body.background, "#112233");
+  assert.ok(!String(requests[0]!.body.svg).includes("secret comment"), "XML comments must be stripped by sanitizeSvg");
+
+  // Callable invocation and renderSvgToPngPure helper work identically.
+  const rendered2 = await renderer(svg);
+  assert.equal(rendered2.width, 4);
+  const rendered3 = await renderSvgToPngPure(svg, { serviceBinding, width: 4 });
+  assert.equal(rendered3.width, 4);
+  assert.equal(requests.length, 3);
+
+  // Unsafe SVGs must be rejected by sanitizeSvg WITHOUT hitting the service binding.
+  const unsafeSvgs = [
+    `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+    `<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg">&xxe;</svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/a.png"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example/x.css");</style></svg>`,
+  ];
+  for (const bad of unsafeSvgs) {
+    await assert.rejects(() => renderer.renderSvg(bad), TypeError);
+  }
+  assert.equal(requests.length, 3, "service binding must never be called for rejected SVGs");
+
+  // Service error status is surfaced clearly.
+  const failingRenderer = createCfSvgRenderer({
+    serviceBinding: {
+      async fetch() {
+        return new Response("render failed", { status: 500 });
+      },
+    },
+  });
+  await assert.rejects(
+    () => failingRenderer.renderSvg(svg),
+    /HTTP 500: render failed/,
+  );
+});
+
+test("createCfSvgRenderer supports pure WASM resvgInit and throws clearly when unconfigured", async () => {
+  const samplePng = await encodeRgbaToPng({ width: 3, height: 2, rgba: new Uint8Array(3 * 2 * 4) });
+  let initCalls = 0;
+  let freedInstances = 0;
+  let freedImages = 0;
+  let lastFitTo: unknown;
+
+  const MockResvg: ResvgConstructorLike = class {
+    readonly width = 3;
+    readonly height = 2;
+    constructor(_svg: Uint8Array | string, opts?: { fitTo?: unknown }) {
+      lastFitTo = opts?.fitTo;
+    }
+    render() {
+      return {
+        width: 3,
+        height: 2,
+        asPng: () => samplePng.data,
+        free() {
+          freedImages++;
+        },
+      };
+    }
+    free() {
+      freedInstances++;
+    }
+  };
+
+  const renderer = createCfSvgRenderer({
+    resvgInit: async () => {
+      initCalls++;
+      return { Resvg: MockResvg };
+    },
+  });
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2"/></svg>`;
+  const first = await renderer.renderSvg(svg, { width: 3 });
+  const second = await renderer.renderSvg(svg, { height: 2 });
+
+  assert.equal(initCalls, 1, "resvgInit must only run once");
+  assert.equal(first.width, 3);
+  assert.equal(first.height, 2);
+  assert.equal(second.width, 3);
+  assert.deepEqual(lastFitTo, { mode: "height", value: 2 });
+  assert.equal(freedInstances, 2);
+  assert.equal(freedImages, 2);
+
+  // Unconfigured renderer throws clear error.
+  await assert.rejects(
+    () => renderSvgToPngPure(svg),
+    /SVG rendering is not configured/,
+  );
+});
+
+test("cf-image-render.ts and cf-pictures.ts have zero native Node addon or filesystem imports", () => {
+  const dir = path.dirname(fileURLToPath(import.meta.url));
+  const cfImageRenderSrc = fs.readFileSync(path.join(dir, "../src/runtime/cf-image-render.ts"), "utf8");
+  const cfPicturesSrc = fs.readFileSync(path.join(dir, "../src/runtime/cf-pictures.ts"), "utf8");
+
+  for (const [name, src] of [
+    ["cf-image-render.ts", cfImageRenderSrc],
+    ["cf-pictures.ts", cfPicturesSrc],
+  ] as const) {
+    assert.ok(!/from\s+["']sharp["']|import\s*\(\s*["']sharp["']\s*\)/.test(src), `${name} must not import sharp`);
+    assert.ok(!/from\s+["'](?:node:)?child_process["']|import\s*\(\s*["'](?:node:)?child_process["']\s*\)/.test(src), `${name} must not import child_process`);
+    assert.ok(!/from\s+["'](?:node:)?fs["']|import\s*\(\s*["'](?:node:)?fs["']\s*\)/.test(src), `${name} must not import node:fs`);
+  }
+});

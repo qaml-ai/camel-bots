@@ -9,7 +9,13 @@ export const BOT_SDK = readFileSync(new URL("./bot-sdk.d.ts", import.meta.url), 
 
 const ROOT = "/bot/";
 const SDK = "/camel-bots/index.d.ts";
-const LIB_DIR = realpathSync(dirname(createRequire(import.meta.url).resolve("typescript/lib/lib.es2023.d.ts")));
+let cachedLibDir: string | undefined;
+function getLibDir(): string {
+  if (cachedLibDir === undefined) {
+    cachedLibDir = realpathSync(dirname(createRequire(import.meta.url).resolve("typescript/lib/lib.es2023.d.ts")));
+  }
+  return cachedLibDir;
+}
 const SHARED_VERSION = "shared-v1";
 const BOT_CACHE_MAX = 350;
 const HEAP_GUARD_BYTES = 280 * 1024 * 1024;
@@ -21,7 +27,8 @@ const sha1 = (text: string) => createHash("sha1").update(text).digest("hex");
 /** A path the compiler asks for, normalized, when it is one of the standard library's files: the only ones read from disk. */
 export function libPath(name: string): string | undefined {
   const path = posix.normalize(name);
-  return path.startsWith(`${LIB_DIR}/`) ? path : undefined;
+  const libDir = getLibDir();
+  return path.startsWith(`${libDir}/`) ? path : undefined;
 }
 
 /**
@@ -99,8 +106,8 @@ export function checkTypes(sources: Record<string, string>, limit = 20): TypePro
       const entry = files.get(norm);
       return entry !== undefined ? cachedBotFile(norm, entry.text, entry.hash) : sharedFile(norm);
     },
-    getDefaultLibFileName: () => posix.join(LIB_DIR, "lib.es2023.d.ts"),
-    getDefaultLibLocation: () => LIB_DIR,
+    getDefaultLibFileName: () => posix.join(getLibDir(), "lib.es2023.d.ts"),
+    getDefaultLibLocation: () => getLibDir(),
     writeFile: () => {},
     getCurrentDirectory: () => ROOT,
     getCanonicalFileName: name => name,
