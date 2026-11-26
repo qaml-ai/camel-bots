@@ -129,7 +129,7 @@ export function checkTypes(sources: Record<string, string>, limit = 20): TypePro
     },
     directoryExists: name => {
       const path = posix.normalize(name);
-      return path === "/" || path === ROOT.slice(0, -1) || path.startsWith(ROOT) || path === "/camel-bots" || path === LIB_DIR || libPath(path) !== undefined;
+      return path === "/" || path === ROOT.slice(0, -1) || path.startsWith(ROOT) || path === "/camel-bots" || path === getLibDir() || libPath(path) !== undefined;
     },
     getDirectories: () => [],
   };

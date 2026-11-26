@@ -83,7 +83,51 @@ import { AppDmStops } from "../../src/discord/dm-stops.ts";
 import { BotAuthorizations } from "../../src/discord/authorizations.ts";
 import { createActivityLaunch } from "../../src/discord/activity-launch.ts";
 import { channelAs, postAsBot } from "../../src/discord/post-as.ts";
-import { routeAppMessage, routeMessage } from "../../src/discord/messages.ts";
+import {
+  BUILDER,
+  addressedOnly,
+  dmEvent,
+  hearsMessages,
+  routeAppMessage,
+  routeDm,
+  routeMessage,
+} from "../../src/discord/messages.ts";
+import { isSnowflake, type RawInteraction } from "../../src/discord/api.ts";
+import {
+  MEMBER_TYPES,
+  MESSAGE_CHANGE_TYPES,
+  REACTION_TYPES,
+  routeAppMember,
+  routeAppMessageChange,
+  routeAppReaction,
+  routeMember,
+  routeMessageChange,
+  routeReaction,
+  type RawMemberEvent,
+  type RawMessageDelete,
+  type RawMessageUpdate,
+  type RawReaction,
+} from "../../src/discord/guild-events.ts";
+import {
+  VoiceStates,
+  routeAppAudit,
+  routeAppBoost,
+  routeAppVoice,
+  routeAudit,
+  routeBoost,
+  routeVoice,
+  type RawAuditLogEntry,
+} from "../../src/discord/server-events.ts";
+import {
+  appGuildEvent,
+  appGuildInstalled,
+  appGuildPlaced,
+  appGuildRemoved,
+  guildDetails,
+  logAutoBound,
+} from "../../src/discord/guilds.ts";
+import { channelVisibility } from "../../src/discord/visibility.ts";
+import { OVER_GATEWAY } from "../../src/discord/app-gateways.ts";
 import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
 import { breakerLimits } from "../../src/discord/breaker.ts";
 import { Versions } from "../../src/app/versions.ts";
@@ -690,6 +734,7 @@ export class WorkerInbox {
     key: string,
     events: BotEvent[],
     client: Pick<Db, "query">,
+    track?: (promise: Promise<unknown>) => void,
   ): Promise<() => void> {
     const { rowCount } = await client.query(
       "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
@@ -697,7 +742,7 @@ export class WorkerInbox {
     );
     if (!rowCount) return () => {};
     return () => {
-      void this.#run(key, events).catch((error) => {
+      const work = this.#run(key, events).catch((error) => {
         console.error(
           JSON.stringify({
             type: "cf_worker_inbox_run_failed",
@@ -706,6 +751,8 @@ export class WorkerInbox {
           }),
         );
       });
+      if (track) track(work);
+      else void work;
     };
   }
 
@@ -1884,7 +1931,7 @@ export async function loadReadyByoApps(
       a.activity_url,
       coalesce((b.manifest ->> 'presence')::boolean, false) as reads_presence
     from discord_apps a
-    left join discord_bots b on b.app = a.application_id
+    inner join discord_bots b on b.app = a.application_id
     where a.status = 'ready'
   `);
 
@@ -1983,7 +2030,7 @@ async function handleHealthz(request: Request, node: WorkerNode): Promise<Respon
 async function handleSharedInteractions(
   request: Request,
   node: WorkerNode,
-  ctx?: WorkerExecutionContextLike,
+  track?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
   if (!node.env.DISCORD_PUBLIC_KEY || !node.env.DISCORD_APPLICATION_ID) {
     return jsonResponse({ error: "discord_interactions_not_configured" }, 503);
@@ -2008,7 +2055,7 @@ async function handleSharedInteractions(
       const work = node.inbox
         ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
         : node.dispatchEvent({ ...event, delivery: key }, key);
-      if (ctx) ctx.waitUntil(work);
+      if (track) track(work);
       return work;
     },
     camel: async (interaction) => {
@@ -2040,7 +2087,7 @@ async function handleAppInteractions(
   request: Request,
   appId: string,
   node: WorkerNode,
-  ctx?: WorkerExecutionContextLike,
+  track?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
   if (!node.db || !node.directory) {
     return jsonResponse({ error: "database_not_configured" }, 503);
@@ -2094,7 +2141,7 @@ async function handleAppInteractions(
       const work = node.inbox
         ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
         : node.dispatchEvent({ ...event, delivery: key }, key);
-      if (ctx) ctx.waitUntil(work);
+      if (track) track(work);
       return work;
     },
   });
@@ -2104,7 +2151,7 @@ async function handleAppInteractions(
 async function handleGatewayDispatch(
   request: Request,
   node: WorkerNode,
-  ctx?: WorkerExecutionContextLike,
+  track?: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
   if (request.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
   const envelope = (await request.json().catch(() => null)) as GatewayDispatchEnvelope | null;
@@ -2114,11 +2161,14 @@ async function handleGatewayDispatch(
 
   const dedupKey = `gw:${envelope.source}:${envelope.applicationId ?? envelope.shardId}:${envelope.type}:${envelope.meta?.seq ?? envelope.receivedAt}`;
 
-  // Forward voice gateway signaling events to VOICE_SERVICE container when present.
+  // Forward voice gateway signaling events to VOICE_SERVICE container when present,
+  // AND continue routing VOICE_STATE_UPDATE to bots listening to `onVoice` events!
+  let forwardedToVoice = false;
   if (
     (envelope.type === "VOICE_STATE_UPDATE" || envelope.type === "VOICE_SERVER_UPDATE") &&
     node.env.VOICE_SERVICE
   ) {
+    forwardedToVoice = true;
     const guildId =
       envelope.data && typeof envelope.data === "object" && typeof (envelope.data as { guild_id?: unknown }).guild_id === "string"
         ? (envelope.data as { guild_id: string }).guild_id
@@ -2131,10 +2181,12 @@ async function handleGatewayDispatch(
         ...(guildId ? { "x-voice-guild-id": guildId } : {}),
       },
       body: JSON.stringify(envelope),
-    });
-    if (ctx) ctx.waitUntil(forward.catch((err) => console.error("voice forward failed:", err)));
-    else await forward.catch(() => {});
-    return jsonResponse({ ok: true, accepted: true, routedEvents: 1, forwardedToVoice: true, dedupKey });
+    }).catch((err) => console.error("voice forward failed:", err));
+    if (track) track(forward);
+    else await forward;
+    if (envelope.type === "VOICE_SERVER_UPDATE") {
+      return jsonResponse({ ok: true, accepted: true, routedEvents: 1, forwardedToVoice: true, dedupKey });
+    }
   }
 
   // Forward Discord entitlement/subscription purchase events into `Purchases.receive`.
@@ -2147,54 +2199,174 @@ async function handleGatewayDispatch(
     return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: true, dedupKey });
   }
 
-  // Route MESSAGE_CREATE events via PgBotDirectory into Inbox -> Dispatcher -> BotShardDO.
+  // Full production-parity gateway event routing for both shared and BYO app gateways:
   let routedEvents: BotEvent[] = [];
-  if (envelope.type === "MESSAGE_CREATE" && node.directory && envelope.data && typeof envelope.data === "object") {
-    const rawMsg = envelope.data as RawMessage;
+  let messageDedupKey: string | undefined;
+
+  if (node.directory && envelope.data && typeof envelope.data === "object") {
+    const { type, data } = envelope;
+
     if (envelope.source === "shared") {
       const appUserId = node.env.DISCORD_APPLICATION_ID ?? "";
-      if (appUserId) {
-        routedEvents = await routeMessage(node.directory, appUserId, rawMsg);
+      if (type === "GUILD_CREATE" || type === "GUILD_UPDATE") {
+        const d = data as { id?: unknown; name?: string; unavailable?: boolean };
+        if (!d.unavailable && isSnowflake(d.id)) {
+          await node.directory.guildInstalled(d.id, d.name ?? "", guildDetails(data)).catch(() => {});
+          const vis = channelVisibility(type, data);
+          if (vis) await node.directory.channelVisibility?.(null, vis).catch(() => {});
+          if (type === "GUILD_CREATE") await node.directory.rolesChanged?.(d.id, null).catch(() => {});
+        }
+      } else if (type === "GUILD_DELETE") {
+        const d = data as { id?: unknown; unavailable?: boolean };
+        if (!d.unavailable && isSnowflake(d.id)) {
+          await node.directory.guildRemoved(d.id, true).catch(() => {});
+        }
+      } else if (type === "CHANNEL_CREATE" || type === "CHANNEL_UPDATE") {
+        const vis = channelVisibility(type, data);
+        if (vis) await node.directory.channelVisibility?.(null, vis).catch(() => {});
+      } else if (type === "MESSAGE_CREATE" && appUserId) {
+        const rawMsg = data as RawMessage;
+        messageDedupKey = `MESSAGE_CREATE:${rawMsg.id}`;
+        if (!rawMsg.guild_id && !rawMsg.author?.bot && !rawMsg.webhook_id) {
+          const { route: dm } = await routeDm(node.directory, rawMsg);
+          if (dm.to !== null && dm.to !== BUILDER) {
+            await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
+            routedEvents = [dmEvent(rawMsg, dm.to)];
+          } else if (dm.to === null && dm.via === "refused" && node.dmChat) {
+            await node.dmChat.refused(rawMsg.channel_id, dm.bot, rawMsg.author.id).catch(() => {});
+          }
+        } else {
+          const [msgs, boosts] = await Promise.all([
+            routeMessage(node.directory, appUserId, rawMsg),
+            routeBoost(node.directory, rawMsg),
+          ]);
+          routedEvents = [...msgs, ...boosts];
+        }
+      } else if ((type === "MESSAGE_REACTION_ADD" || type === "MESSAGE_REACTION_REMOVE") && appUserId) {
+        routedEvents = await routeReaction(node.directory, appUserId, REACTION_TYPES[type], data as RawReaction);
+      } else if ((type === "MESSAGE_UPDATE" || type === "MESSAGE_DELETE" || type === "MESSAGE_DELETE_BULK") && appUserId) {
+        routedEvents = await routeMessageChange(node.directory, appUserId, type, data as RawMessageUpdate | RawMessageDelete);
+      } else if ((type === "GUILD_MEMBER_ADD" || type === "GUILD_MEMBER_REMOVE") && appUserId) {
+        routedEvents = await routeMember(node.directory, appUserId, MEMBER_TYPES[type], data as RawMemberEvent);
+      } else if (type === "VOICE_STATE_UPDATE" && appUserId) {
+        const moved = new VoiceStates().observe(type, data);
+        routedEvents = await routeVoice(node.directory, appUserId, moved);
+      } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
+        routedEvents = await routeAudit(node.directory, data as RawAuditLogEntry);
       }
     } else if (envelope.source === "app" && envelope.applicationId && node.db) {
-      const { rows } = await node.db.query<{
-        bot_user_id: string;
-        app_name: string;
-        bot: string | null;
-        bot_name: string | null;
-        prefix: string | null;
-      }>(
-        `select a.bot_user_id, a.name as app_name, b.bot, b.name as bot_name, b.prefix
-         from discord_apps a
-         left join discord_bots b on b.app = a.application_id
-         where a.application_id = $1 and a.status = 'ready'`,
-        [envelope.applicationId],
-      );
-      const row = rows[0];
-      if (row?.bot) {
-        routedEvents = await routeAppMessage(
-          node.directory,
-          { id: row.bot, name: row.bot_name ?? "bot", ...(row.prefix ? { prefix: row.prefix } : {}), app: envelope.applicationId },
-          row.bot_user_id,
-          rawMsg,
-          undefined,
-          undefined,
-          row.app_name,
-        );
+      const appId = envelope.applicationId;
+      const vis = channelVisibility(type, data);
+      if (vis) await node.directory.channelVisibility?.(appId, vis).catch(() => {});
+
+      if (type === "GUILD_CREATE" || type === "GUILD_UPDATE" || type === "GUILD_DELETE") {
+        const guild = appGuildEvent(type, data);
+        if (guild) {
+          if (guild.removed) {
+            await appGuildRemoved(node.db, appId, guild.id).catch(() => {});
+          } else {
+            const { placed } = await appGuildInstalled(node.db, appId, guild);
+            if (!placed) {
+              const appBot = await node.directory.appBot(appId);
+              if (appBot && (await node.directory.bindJoined(appBot.id, guild.id))) {
+                logAutoBound({ app: appId, bot: appBot.id, guild: guild.id, reason: "join" });
+              }
+              await appGuildPlaced(node.db, appId, guild.id).catch(() => {});
+            }
+          }
+        }
+      } else if (type === "INTERACTION_CREATE" && node.apps) {
+        const interaction = data as RawInteraction;
+        if (interaction.type !== InteractionType.PING && interaction.type !== InteractionType.AUTOCOMPLETE && interaction.id && interaction.token) {
+          const client = await node.apps.client(appId).catch(() => null);
+          if (client) {
+            await client.rest
+              .post(`/interactions/${interaction.id}/${interaction.token}/callback`, {
+                auth: false,
+                retries: 0,
+                body: {
+                  type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+                  data: { content: OVER_GATEWAY, flags: MessageFlags.EPHEMERAL },
+                },
+              })
+              .catch(() => {});
+          }
+        }
+      } else if (
+        type === "MESSAGE_CREATE" ||
+        type in REACTION_TYPES ||
+        type in MEMBER_TYPES ||
+        type in MESSAGE_CHANGE_TYPES ||
+        type === "VOICE_STATE_UPDATE" ||
+        type === "GUILD_AUDIT_LOG_ENTRY_CREATE"
+      ) {
+        const [appBot, appRowRes] = await Promise.all([
+          node.directory.appBot(appId),
+          node.db.query<{ bot_user_id: string; name: string }>(
+            `select bot_user_id, name from discord_apps where application_id = $1 and status = 'ready'`,
+            [appId],
+          ),
+        ]);
+        const appRow = appRowRes.rows[0];
+        if (appBot && appRow) {
+          if (type === "MESSAGE_CREATE") {
+            const rawMsg = data as RawMessage;
+            messageDedupKey = `app:${appId}:MESSAGE_CREATE:${rawMsg.id}`;
+            const [msgs, boosts] = await Promise.all([
+              routeAppMessage(node.directory, appBot, appRow.bot_user_id, rawMsg, undefined, undefined, appRow.name),
+              routeAppBoost(node.directory, appBot, rawMsg),
+            ]);
+            const filteredMsgs =
+              !hearsMessages(appBot) || (addressedOnly(appBot) && msgs.some((ev) => ev.kind === "message" && !ev.message.mentionsBot))
+                ? []
+                : msgs;
+            routedEvents = [...filteredMsgs, ...boosts];
+          } else if (type in REACTION_TYPES) {
+            routedEvents = await routeAppReaction(
+              node.directory,
+              appBot,
+              appRow.bot_user_id,
+              REACTION_TYPES[type as keyof typeof REACTION_TYPES],
+              data as RawReaction,
+            );
+          } else if (type in MESSAGE_CHANGE_TYPES) {
+            routedEvents = await routeAppMessageChange(
+              node.directory,
+              appBot,
+              appRow.bot_user_id,
+              type as keyof typeof MESSAGE_CHANGE_TYPES,
+              data as RawMessageUpdate | RawMessageDelete,
+            );
+          } else if (type in MEMBER_TYPES) {
+            routedEvents = await routeAppMember(
+              node.directory,
+              appBot,
+              appRow.bot_user_id,
+              MEMBER_TYPES[type as keyof typeof MEMBER_TYPES],
+              data as RawMemberEvent,
+            );
+          } else if (type === "VOICE_STATE_UPDATE") {
+            const moved = new VoiceStates().observe(type, data);
+            routedEvents = await routeAppVoice(node.directory, appBot, appRow.bot_user_id, moved);
+          } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
+            routedEvents = await routeAppAudit(node.directory, appBot, data as RawAuditLogEntry);
+          }
+        }
       }
     }
   }
 
+  const effectiveKey = messageDedupKey ?? dedupKey;
   if (routedEvents.length > 0) {
-    const tagged = routedEvents.map((ev, i) => ({ ...ev, delivery: `${dedupKey}:${i}` }));
+    const tagged = routedEvents.map((ev, i) => ({ ...ev, delivery: `${effectiveKey}:${i}` }));
     if (node.inbox) {
-      const accepted = await node.inbox.accept(dedupKey, tagged);
-      return jsonResponse({ ok: true, accepted, routedEvents: tagged.length, dedupKey });
+      const accepted = await node.inbox.accept(effectiveKey, tagged);
+      return jsonResponse({ ok: true, accepted, routedEvents: tagged.length, ...(forwardedToVoice ? { forwardedToVoice: true } : {}), dedupKey: effectiveKey });
     }
     const work = Promise.all(tagged.map((ev) => node.dispatchEvent(ev, ev.delivery!)));
-    if (ctx) ctx.waitUntil(work);
+    if (track) track(work);
     else await work;
-    return jsonResponse({ ok: true, accepted: true, routedEvents: tagged.length, dedupKey });
+    return jsonResponse({ ok: true, accepted: true, routedEvents: tagged.length, ...(forwardedToVoice ? { forwardedToVoice: true } : {}), dedupKey: effectiveKey });
   }
 
   return jsonResponse({
@@ -2203,7 +2375,8 @@ async function handleGatewayDispatch(
     type: envelope.type,
     source: envelope.source,
     routedEvents: 0,
-    dedupKey,
+    ...(forwardedToVoice ? { forwardedToVoice: true } : {}),
+    dedupKey: effectiveKey,
   });
 }
 
@@ -2256,7 +2429,13 @@ async function handleVoiceForward(request: Request, env: WorkerEnv): Promise<Res
     return jsonResponse({ ok: false, error: "voice_service_not_configured" }, 503);
   }
   const url = new URL(request.url);
-  const targetUrl = new URL(url.pathname + url.search, "https://voice.internal");
+  const forwardPath =
+    url.pathname === "/_internal/voice/healthz"
+      ? "/healthz"
+      : url.pathname === "/_internal/voice/metrics"
+        ? "/metrics"
+        : url.pathname;
+  const targetUrl = new URL(forwardPath + url.search, "https://voice.internal");
   const headers = new Headers(request.headers);
   if (env.INTERNAL_SECRET) headers.set("x-internal-secret", env.INTERNAL_SECRET);
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
@@ -2395,6 +2574,21 @@ export async function handleWorkerRequest(
   const { pathname } = url;
 
   const node = createWorkerNode(env, options);
+  const pendingBackground: Promise<unknown>[] = [];
+  const track = (promise: Promise<unknown>) => {
+    const safe = promise.catch((err) => {
+      console.error(
+        JSON.stringify({
+          type: "cf_worker_background_error",
+          path: pathname,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    });
+    pendingBackground.push(safe);
+    ctx?.waitUntil(safe);
+  };
+
   try {
     // 1. Health check (`GET /healthz`, `GET /healthz/ready`)
     if (request.method === "GET" && (pathname === "/healthz" || pathname === "/healthz/ready")) {
@@ -2403,11 +2597,11 @@ export async function handleWorkerRequest(
 
     // 2. Discord Interactions (`POST /interactions` and `POST /interactions/:appId`)
     if (pathname === "/interactions") {
-      return await handleSharedInteractions(request, node, ctx);
+      return await handleSharedInteractions(request, node, track);
     }
     const appInteractionMatch = pathname.match(/^\/interactions\/([^/]+)$/);
     if (appInteractionMatch) {
-      return await handleAppInteractions(request, decodeURIComponent(appInteractionMatch[1]!), node, ctx);
+      return await handleAppInteractions(request, decodeURIComponent(appInteractionMatch[1]!), node, track);
     }
 
     // 3. Internal control-plane endpoints (`/_internal/*`, strictly gated by `x-internal-secret`)
@@ -2417,7 +2611,7 @@ export async function handleWorkerRequest(
       }
 
       if (pathname === "/_internal/gateway/dispatch") {
-        return await handleGatewayDispatch(request, node, ctx);
+        return await handleGatewayDispatch(request, node, track);
       }
 
       if (request.method === "GET" && pathname === "/_internal/gateway/status") {
@@ -2486,7 +2680,7 @@ export async function handleWorkerRequest(
 
     // 4. Inbound bot webhooks (`/hooks/:bot/:name/:token`)
     if (pathname.startsWith("/hooks/") && node.webhooks && node.inbox) {
-      return await node.webhooks.receive(request, (key, events, sql) => node.inbox!.prepare(key, events, sql));
+      return await node.webhooks.receive(request, (key, events, sql) => node.inbox!.prepare(key, events, sql, track));
     }
 
     // 5. External webhooks: CamelRun voice webhooks (`/webhooks/camelrun`) & Twitch EventSub (`/webhooks/twitch`)
@@ -2562,9 +2756,14 @@ export async function handleWorkerRequest(
 
     return jsonResponse({ error: "not_found", path: pathname }, 404);
   } finally {
-    const cleanup = node.close();
-    if (ctx) ctx.waitUntil(cleanup);
-    else await cleanup;
+    const cleanup = async () => {
+      if (pendingBackground.length > 0) {
+        await Promise.allSettled(pendingBackground);
+      }
+      await node.close();
+    };
+    if (ctx) ctx.waitUntil(cleanup());
+    else await cleanup();
   }
 }
 

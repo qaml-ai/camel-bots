@@ -49,7 +49,7 @@
     }
   ],
 
-  // Zero-hop Service Bindings to BotShardDO (`camel-bots-workerd`) and right-sized Voice (`camel-bots-voice`):
+  // Zero-hop Service Bindings to BotShardDO (`camel-bots-workerd`), Voice (`camel-bots-voice`), and self-dispatch (`DISPATCH_SERVICE`):
   "services": [
     {
       "binding": "WORKERD",
@@ -58,6 +58,10 @@
     {
       "binding": "VOICE_SERVICE",
       "service": "camel-bots-voice"
+    },
+    {
+      "binding": "DISPATCH_SERVICE",
+      "service": "camel-bots-worker"
     }
   ],
 
@@ -160,6 +164,7 @@
     "SHARED_SHARD_COUNT": "1",
     "APP_GATEWAY_POOLS": "16",
     "GATEWAY_CRON_ENABLED": "false",
-    "APP_POOL_COUNT": "16"
+    "APP_POOL_COUNT": "16",
+    "WORKER_ORIGIN": "https://camel-bots-worker.miguel-85b.workers.dev"
   }
 }
