@@ -3,6 +3,7 @@
   "name": "camel-bots-worker",
   "main": "src/index.ts",
   "workers_dev": false,
+  "minify": true,
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {

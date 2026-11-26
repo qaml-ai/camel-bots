@@ -570,17 +570,17 @@ export function createWorkerVoiceProxy(
         const { rows } = await db.query<{
           guild: string;
           channel: string;
-          speaks: boolean;
-          started_at: Date;
+          speak: boolean;
+          created_at: Date;
         }>(
-          "select guild, channel, speaks, started_at from voice_calls where bot = $1 and state = 'live'",
+          "select guild, channel, speak, created_at from voice_calls where bot = $1 and state = 'live'",
           [bot],
         );
         return rows.map((r) => ({
           guild: r.guild,
           channel: r.channel,
-          speaks: Boolean(r.speaks),
-          since: new Date(r.started_at).getTime(),
+          speaks: Boolean(r.speak),
+          since: new Date(r.created_at).getTime(),
         }));
       }
       return rpc("list", { bot });
@@ -849,7 +849,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     (connectionString
       ? createPool(connectionString, {
           max: 2,
-          idleTimeoutMillis: 500,
+          idleTimeoutMillis: 10_000,
           connectionTimeoutMillis: 5_000,
         })
       : undefined);
@@ -2573,6 +2573,67 @@ async function handlePureWorkerApiExtras(request: Request, node: WorkerNode): Pr
 }
 
 /**
+ * Keeps the per-request DB pool and bindings alive for the full lifetime of an SSE (`text/event-stream`)
+ * response (e.g. `GET /api/bots/:id/live`, builder chat streams), closing `node` only once the stream
+ * finishes or the client disconnects.
+ */
+function trackStreamingResponse(
+  response: Response,
+  track: (promise: Promise<unknown>) => void,
+): Response {
+  const ct = response.headers.get("content-type") ?? "";
+  if (!response.body || !ct.includes("text/event-stream")) return response;
+  const source = response.body;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let settled = false;
+  let resolveDone!: () => void;
+  const donePromise = new Promise<void>((resolve) => {
+    resolveDone = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+  });
+  track(donePromise);
+
+  const wrapped = new ReadableStream<Uint8Array>({
+    start() {
+      reader = source.getReader();
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await reader!.read();
+        if (done) {
+          controller.close();
+          resolveDone();
+          return;
+        }
+        if (value) controller.enqueue(value);
+      } catch (error) {
+        controller.error(error);
+        resolveDone();
+      }
+    },
+    async cancel(reason) {
+      try {
+        await reader?.cancel(reason);
+      } catch {
+        // Ignore downstream cancel errors.
+      } finally {
+        resolveDone();
+      }
+    },
+  });
+
+  return new Response(wrapped, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
+/**
  * Main HTTP request router for the pure Cloudflare Workers control plane.
  */
 export async function handleWorkerRequest(
@@ -2721,7 +2782,7 @@ export async function handleWorkerRequest(
     //    `/b/*`, `/bots/:id/add`, `/activity/api/*`)
     if (node.api) {
       const apiResponse = await node.api(request);
-      if (apiResponse) return apiResponse;
+      if (apiResponse) return trackStreamingResponse(apiResponse, track);
     }
 
     // 9. Roblox account linking pages (`/link/*`)
