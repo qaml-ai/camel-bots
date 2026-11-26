@@ -705,6 +705,15 @@ test("decodeVoiceV2Rpc decodes both say.pcm and play.source.bytes wire envelopes
   assert.ok(Buffer.isBuffer(say.command.pcm));
   assert.equal((say.command.pcm as Buffer).toString("utf8"), "abcd");
 
+  const sayAudio = decodeVoiceV2Rpc({
+    session: "s",
+    app: "a",
+    guild: "g",
+    command: { op: "say", text: "yo", audio: { voiceBytes: Buffer.from("mp3!").toString("base64") } },
+  });
+  assert.ok(Buffer.isBuffer(sayAudio.command.audio));
+  assert.equal((sayAudio.command.audio as Buffer).toString("utf8"), "mp3!");
+
   const play = decodeVoiceV2Rpc({
     session: "s",
     app: "a",
@@ -716,6 +725,130 @@ test("decodeVoiceV2Rpc decodes both say.pcm and play.source.bytes wire envelopes
   });
   assert.ok("bytes" in play.command.source! && Buffer.isBuffer(play.command.source.bytes));
   assert.equal((play.command.source!.bytes as Buffer).toString("utf8"), "wxyz");
+});
+
+test("VoiceContainerDO ignores /voice/v2/gateway-event when container is sleeping ($0 idle)", async () => {
+  const container = new FakeContainer({ activeCallsRef: { value: 0 } });
+  const state = new FakeDurableObjectState(container);
+  const doInstance = new VoiceContainerDO(state, {
+    VOICE_CONTAINER: createMockNamespace().namespace,
+    INTERNAL_SECRET: "idle-secret",
+  });
+
+  const res = await doInstance.fetch(
+    new Request("https://voice.example.com/voice/v2/gateway-event", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-internal-secret": "idle-secret",
+        "x-cf-voice-guild-id": "777666555444333222",
+      },
+      body: JSON.stringify({ type: "VOICE_STATE_UPDATE", app: "1", guild: "777666555444333222", data: {} }),
+    }),
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, ignored: true });
+  assert.equal(container.startCalls.length, 0, "Gateway events must not cold-start a sleeping voice container");
+  assert.equal(state.alarmAt, null);
+});
+
+test("voice-worker/server.ts supports identify re-keying, gateway-event credentials, and wait_connect", async () => {
+  const createdWorkers: FakeCallWorker[] = [];
+  const handle = createVoiceServer({
+    internalSecret: "gw-secret",
+    host: "127.0.0.1",
+    port: 0,
+    workerFactory: (settings) => {
+      const w = new FakeCallWorker(settings);
+      createdWorkers.push(w);
+      return w;
+    },
+  });
+  const { port } = await handle.listen();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const startRes = await fetch(`${base}/voice/v2/sessions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-secret": "gw-secret" },
+      body: JSON.stringify({
+        session: "pending_temp_1",
+        app: "app_1",
+        guild: "111222333444555666",
+        botUserId: "999000111222333444",
+        channelId: "888777666555444333",
+        settings: { speak: true, bargeIn: true, speakers: {}, ignore: [] },
+      }),
+    });
+    assert.equal(startRes.status, 200);
+
+    // Re-key temp session -> real CamelRun session via `identify`
+    const idRes = await fetch(`${base}/voice/v2/rpc`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-secret": "gw-secret" },
+      body: JSON.stringify({
+        session: "pending_temp_1",
+        app: "app_1",
+        guild: "111222333444555666",
+        command: { op: "identify", session: "vc_real_42", provider: "openai" },
+      }),
+    });
+    assert.equal(idRes.status, 200);
+
+    // Kick off wait_connect while delivering Discord VOICE_STATE_UPDATE + VOICE_SERVER_UPDATE
+    const waitPromise = fetch(`${base}/voice/v2/rpc`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-secret": "gw-secret" },
+      body: JSON.stringify({
+        session: "vc_real_42",
+        app: "app_1",
+        guild: "111222333444555666",
+        command: { op: "wait_connect", timeoutMs: 5_000 },
+      }),
+    });
+
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-secret": "gw-secret" },
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_1",
+        guild: "111222333444555666",
+        data: {
+          guild_id: "111222333444555666",
+          channel_id: "888777666555444333",
+          user_id: "999000111222333444",
+          session_id: "discord_sess_xyz",
+        },
+      }),
+    });
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-secret": "gw-secret" },
+      body: JSON.stringify({
+        type: "VOICE_SERVER_UPDATE",
+        app: "app_1",
+        guild: "111222333444555666",
+        data: {
+          guild_id: "111222333444555666",
+          endpoint: "us-east123.discord.media:443",
+          token: "voice_token_abc",
+        },
+      }),
+    });
+
+    const waitRes = await waitPromise;
+    assert.equal(waitRes.status, 200);
+    const waitJson = (await waitRes.json()) as { result: { sessionId: string } };
+    assert.equal(waitJson.result.sessionId, "discord_sess_xyz");
+
+    const connectCmd = createdWorkers[0]!.receivedCommands.find((c) => c.command?.op === "connect");
+    assert.ok(connectCmd, "wait_connect must send { op: 'connect', credentials } to CallWorker");
+    assert.equal(connectCmd.command.credentials.endpoint, "us-east123.discord.media:443");
+    assert.equal(connectCmd.command.credentials.token, "voice_token_abc");
+    assert.equal(connectCmd.command.credentials.sessionId, "discord_sess_xyz");
+  } finally {
+    await handle.close();
+  }
 });
 
 // ---------------------------------------------------------------------------

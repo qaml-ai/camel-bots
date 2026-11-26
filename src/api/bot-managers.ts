@@ -479,6 +479,7 @@ export class BotManagers {
   }
 
   follow(id: string) {
+    if (this.config.followMs === 0) return;
     if (this.following.has(id)) return;
     this.following.add(id);
     const until = Date.now() + (this.config.followMs ?? 2 * MANAGER_LIMITS.maxSeconds * 1000);
@@ -627,12 +628,21 @@ export class BotManagers {
 
   /** Whether the bot's v2 manager agent works on a brief now (one under way or queued). */
   async busy(bot: string): Promise<boolean> {
-    const { rows: [row] } = await this.config.db.query<{ agent: string; open: boolean }>(`
+    const { rows: [row] } = await this.config.db.query<{ agent: string; open_id: string | null }>(`
       select coalesce(m.v2_agent, m.agent) as agent,
-        exists (select 1 from manager_briefs t where t.bot = m.bot and t.state in ('pending', 'sent')) as open
+        (select t.id from manager_briefs t where t.bot = m.bot and t.state in ('pending', 'sent') order by t.created_at, t.id limit 1) as open_id
       from bot_managers m where m.bot = $1`, [bot]);
     if (!row) return false;
-    if (row.open) return true;
+    if (row.open_id) {
+      // Opportunistically advance an open brief on demand so stateless Workers settle finished runs immediately on Publish.
+      const done = await this.step(row.open_id, 0).catch(() => false);
+      if (!done) return true;
+      const { rows: [still] } = await this.config.db.query<{ open: boolean }>(
+        "select exists (select 1 from manager_briefs t where t.bot = $1 and t.state in ('pending', 'sent')) as open",
+        [bot],
+      );
+      if (still?.open) return true;
+    }
     try {
       const found = await this.v2Call<{ status?: string; activeRunId?: string | null }>("GET", `/agents/${encodeURIComponent(row.agent)}`, undefined, 5_000);
       return found.status === "running" || Boolean(found.activeRunId);

@@ -251,6 +251,11 @@ export class VoiceContainerDO {
     const url = new URL(request.url);
     const isReadOnlyProbe = request.method === "GET" && (url.pathname === "/healthz" || url.pathname === "/metrics");
 
+    // Never cold-start a sleeping container for a gateway signaling event when no call is running in this guild ($0 idle).
+    if (url.pathname === "/voice/v2/gateway-event" && !this.ctx.container?.running) {
+      return jsonResponse({ ok: true, ignored: true });
+    }
+
     this.starting ??= this.startAndWait().finally(() => {
       this.starting = undefined;
     });

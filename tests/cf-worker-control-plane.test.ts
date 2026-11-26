@@ -39,10 +39,14 @@ function makeMockCtx(): { ctx: WorkerExecutionContextLike; promises: Promise<unk
 }
 
 function makeMockDb(handler: (sql: string, params?: unknown[]) => { rows: unknown[]; rowCount?: number }): Db {
+  const exec = async (sql: string, params?: unknown[]) => {
+    const res = handler(sql, params);
+    return { rows: res.rows, rowCount: res.rowCount ?? res.rows.length };
+  };
   return {
-    async query(sql: string, params?: unknown[]) {
-      const res = handler(sql, params);
-      return { rows: res.rows, rowCount: res.rowCount ?? res.rows.length };
+    query: exec,
+    async connect() {
+      return { query: exec, release() {} };
     },
     async end() {},
   } as unknown as Db;
@@ -470,8 +474,9 @@ describe("Cloudflare Workers pure control plane", () => {
     const poolDo = makeMockDoNamespace(async () => new Response(JSON.stringify({ ok: true })));
 
     const nowMs = Date.UTC(2026, 10, 26, 2, 0, 0);
-    const dueNextAt = new Date(nowMs - 5_000).toISOString();
-    const dispatchedEvents: Array<{ bot: string; kind: string; key: string }> = [];
+    const dueNextAt = new Date(nowMs - 5_000);
+    const dispatchedEvents: Array<{ bot: string; kind: string; key: string; guild?: string | null; data?: unknown }> = [];
+    let schedulesClaimed = false;
 
     const db = makeMockDb((sql) => {
       if (sql.includes("from discord_apps")) {
@@ -495,6 +500,8 @@ describe("Cloudflare Workers pure control plane", () => {
         };
       }
       if (sql.includes("from bot_schedules")) {
+        if (schedulesClaimed) return { rows: [] };
+        schedulesClaimed = true;
         return {
           rows: [
             {
@@ -504,6 +511,14 @@ describe("Cloudflare Workers pure control plane", () => {
               cron: "*/5 * * * *",
               interval_ms: null,
               next_at: dueNextAt,
+              data: { msg: "hello" },
+              guild: "999888777666555444",
+              scope: "bot",
+              fire_at: null,
+              attempts: 0,
+              taken_at: null,
+              app_status: null,
+              paused: false,
             },
           ],
         };
@@ -1130,5 +1145,250 @@ describe("Cloudflare Workers pure control plane", () => {
     await assert.rejects(() => outbound.fetch("bot-1", "https://private.test/secret"), /private, local or reserved/);
     await assert.rejects(() => outbound.fetch("bot-1", "https://api.example.com/big"), /over 32 bytes/);
     assert.equal(calls.length, 2, "SSRF-blocked host must never reach fetch()");
+  });
+
+  it("handleGatewayDispatch skips VOICE_SERVICE forwarding when voice_calls has no active row, and forwards when active", async () => {
+    const voiceForwards: Array<{ url: string; body: unknown; guild: string | null }> = [];
+    let hasActiveVoiceCall = false;
+
+    const fakeDb = {
+      async query(sql: string) {
+        if (sql.includes("from voice_calls")) {
+          return { rows: hasActiveVoiceCall ? [{ "?column?": 1 }] : [], rowCount: hasActiveVoiceCall ? 1 : 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      async end() {},
+    };
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "gw-voice-sec",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      VOICE_SERVICE: {
+        async fetch(input, init) {
+          const req = input instanceof Request ? input : new Request(input, init);
+          voiceForwards.push({
+            url: req.url,
+            guild: req.headers.get("x-voice-guild-id"),
+            body: await req.json(),
+          });
+          return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+        },
+      },
+    };
+
+    const mkReq = (type: string) =>
+      new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "gw-voice-sec" },
+        body: JSON.stringify({
+          source: "shared",
+          shardId: 0,
+          type,
+          receivedAt: Date.now(),
+          data: { guild_id: "222222222222222222", user_id: "333333333333333333", channel_id: "444444444444444444" },
+        }),
+      });
+
+    // No active call -> zero VOICE_SERVICE subrequests
+    const idleRes = await handleWorkerRequest(mkReq("VOICE_STATE_UPDATE"), env, undefined, { db: fakeDb as never });
+    assert.equal(idleRes.status, 200);
+    assert.equal(voiceForwards.length, 0, "Idle guilds must not trigger VOICE_SERVICE subrequests");
+
+    // Active call -> forwards to /voice/v2/gateway-event with x-voice-guild-id
+    hasActiveVoiceCall = true;
+    const liveRes = await handleWorkerRequest(mkReq("VOICE_SERVER_UPDATE"), env, undefined, { db: fakeDb as never });
+    assert.equal(liveRes.status, 200);
+    assert.equal(voiceForwards.length, 1);
+    assert.equal(voiceForwards[0]!.url, "https://voice.internal/voice/v2/gateway-event");
+    assert.equal(voiceForwards[0]!.guild, "222222222222222222");
+    assert.equal((voiceForwards[0]!.body as { app: string; type: string }).app, "111111111111111111");
+    assert.equal((voiceForwards[0]!.body as { app: string; type: string }).type, "VOICE_SERVER_UPDATE");
+  });
+
+  it("createWorkerVoice orchestrates full join -> Gateway OP 4 -> wait_connect -> leave and lost callback", async () => {
+    const { createWorkerVoice } = await import("../cloudflare-worker/src/index.ts");
+    const { CamelRun } = await import("../src/app/camelrun.ts");
+
+    const voiceCalls: Array<{ path: string; body: any }> = [];
+    const gatewayCommands: Array<{ name: string; body: any }> = [];
+    const endedCamelRun: Array<{ session: string; reason: string }> = [];
+    let storedCall: any = null;
+
+    const fakeDb = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql.includes("from discord_bindings")) {
+          return { rows: [{ "?column?": 1 }], rowCount: 1 };
+        }
+        if (sql.includes("from bot_public_links") || sql.includes("from voice_idle_holds")) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("from discord_bots where bot =")) {
+          return { rows: [{ description: "A test bot" }], rowCount: 1 };
+        }
+        if (sql.includes("from bot_versions")) {
+          return { rows: [{ manifest: { voiceCharacter: "marin" } }], rowCount: 1 };
+        }
+        if (sql.includes("from app_bots where bot =")) {
+          return { rows: [{ owner: "owner-1", voice: "marin", ai_credit_out: false, ai_credit_since: null }], rowCount: 1 };
+        }
+        if (sql.includes("insert into voice_calls")) {
+          storedCall = {
+            app: params[0],
+            guild: params[1],
+            bot: params[2],
+            channel: params[3],
+            state: "joining",
+            session: null,
+            speak: params[5],
+            options: JSON.parse(String(params[7])),
+            created_at: new Date(),
+            v2: true,
+          };
+          return { rows: [storedCall], rowCount: 1 };
+        }
+        if (sql.includes("update voice_calls set session =")) {
+          if (storedCall) storedCall.session = params[2];
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("update voice_calls set state = 'live'")) {
+          if (storedCall) storedCall.state = "live";
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls")) {
+          return { rows: storedCall ? [storedCall] : [], rowCount: storedCall ? 1 : 0 };
+        }
+        if (sql.includes("delete from voice_calls")) {
+          storedCall = null;
+          return { rows: [], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      async connect() {
+        return {
+          query: (sql: string, params?: unknown[]) => fakeDb.query(sql, params),
+          release() {},
+        };
+      },
+      async end() {},
+    };
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "voice-int-sec",
+      SHARED_GATEWAY: {
+        idFromName(name: string) {
+          return { toString: () => name, name };
+        },
+        get(id) {
+          return {
+            async fetch(_input, init) {
+              gatewayCommands.push({ name: id.toString(), body: JSON.parse(String(init?.body ?? "{}")) });
+              return new Response(JSON.stringify({ ok: true }), { status: 200 });
+            },
+          };
+        },
+      },
+    };
+
+    const voiceService = {
+      async fetch(input: RequestInfo | URL, init?: RequestInit) {
+        const req = input instanceof Request ? input : new Request(input, init);
+        const path = new URL(req.url).pathname;
+        const body = req.method === "POST" ? await req.json() : null;
+        voiceCalls.push({ path, body });
+        if (path === "/voice/v2/sessions") {
+          return new Response(JSON.stringify({ ok: true, activeCalls: 1 }), { status: 200 });
+        }
+        if (path === "/voice/v2/rpc") {
+          const op = body.command?.op;
+          if (op === "offer") return new Response(JSON.stringify({ result: "v=0\r\no=fake-offer\r\n" }), { status: 200 });
+          if (op === "wait_connect") return new Response(JSON.stringify({ result: { sessionId: "disc_sess_1" } }), { status: 200 });
+          return new Response(JSON.stringify({ result: { ok: true } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    };
+
+    const camelRun = new CamelRun({
+      url: "https://run.camelai.com",
+      apiKey: "test-key",
+      fetch: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("/voice/calls/cr_vc_99/end")) {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as { reason?: string };
+          endedCamelRun.push({ session: "cr_vc_99", reason: parsed.reason ?? "" });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.includes("/voice/calls") && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({ id: "cr_vc_99", connect: { sdpAnswer: "v=0\r\no=fake-answer\r\n" } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+
+    const controller = createWorkerVoice({
+      voiceService,
+      env,
+      db: fakeDb as never,
+      directory: {
+        async bot() {
+          return { id: "bot-1", name: "DJ Camel", app: null };
+        },
+        async botGuilds() {
+          return ["111111111111111111"];
+        },
+      } as never,
+      restOf: async () => ({
+        async get(path: string) {
+          if (path === "/channels/222222222222222222") {
+            return { guild_id: "111111111111111111", type: 2, name: "Lounge", permission_overwrites: [] } as never;
+          }
+          if (path === "/users/@me") return { id: "999999999999999999" } as never;
+          if (path.endsWith("/roles")) return [{ id: "111111111111111111", permissions: String((1n << 3n)) }] as never;
+          if (path.includes("/members/")) return { roles: [] } as never;
+          return {} as never;
+        },
+        async post() {
+          return { id: "msg-1" } as never;
+        },
+      }),
+      camelRun,
+      publicUrl: "https://bots.camelai.com",
+      sharedAppId: "555555555555555555",
+      agents: {
+        async voiceAgent() {
+          return { agent: "agent_voice_1", instructions: "Be friendly." };
+        },
+      } as never,
+    });
+
+    const joined = await controller.join("bot-1", "222222222222222222", { speak: true });
+    assert.deepEqual(joined, { channel: "222222222222222222", guild: "111111111111111111" });
+    assert.equal(storedCall?.state, "live");
+    assert.equal(storedCall?.session, "cr_vc_99");
+    assert.deepEqual(
+      voiceCalls.map((c) => (c.path === "/voice/v2/sessions" ? "start" : c.body?.command?.op)),
+      ["start", "offer", "identify", "answer", "wait_connect"],
+    );
+    assert.equal(gatewayCommands.length, 1);
+    assert.equal(gatewayCommands[0]!.body.op, 4);
+    assert.equal(gatewayCommands[0]!.body.d.channel_id, "222222222222222222");
+
+    // Simulate `lost` callback from camel-bots-voice container
+    const cbRes = await controller.handleCallback({
+      type: "lost",
+      session: "cr_vc_99",
+      app: "555555555555555555",
+      guild: "111111111111111111",
+      payload: { reason: "idle" },
+    });
+    assert.deepEqual(cbRes, { ok: true });
+    assert.equal(storedCall, null, "lost callback must remove voice_calls row");
+    assert.equal(gatewayCommands.length, 2, "lost callback must send OP 4 disconnect");
+    assert.equal(gatewayCommands[1]!.body.d.channel_id, null);
+    assert.deepEqual(endedCamelRun, [{ session: "cr_vc_99", reason: "idle" }]);
   });
 });

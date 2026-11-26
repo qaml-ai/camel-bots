@@ -42,9 +42,12 @@ export interface CallWorkerSettings {
 export interface VoiceRpcCommand {
   op: string;
   pcm?: Uint8Array | { voiceBytes: string };
+  audio?: Uint8Array | { voiceBytes: string };
   source?: { url: string } | { bytes: Uint8Array | { voiceBytes: string } };
   reason?: string;
   ended?: boolean;
+  session?: string;
+  timeoutMs?: number;
   [key: string]: unknown;
 }
 
@@ -59,6 +62,8 @@ export interface StartSessionRequest {
   session: string;
   app: string;
   guild: string;
+  botUserId?: string;
+  channelId?: string;
   settings: CallWorkerSettings;
   callbackUrl?: string;
 }
@@ -120,6 +125,10 @@ export function decodeVoiceV2Rpc<T extends VoiceRpcRequest>(body: T): T {
     if (wire && typeof wire === "object" && "voiceBytes" in wire && typeof (wire as { voiceBytes?: unknown }).voiceBytes === "string") {
       body.command.pcm = Buffer.from((wire as { voiceBytes: string }).voiceBytes, "base64");
     }
+    const audioWire = body.command.audio as unknown;
+    if (audioWire && typeof audioWire === "object" && "voiceBytes" in audioWire && typeof (audioWire as { voiceBytes?: unknown }).voiceBytes === "string") {
+      body.command.audio = Buffer.from((audioWire as { voiceBytes: string }).voiceBytes, "base64");
+    }
   }
   if (body.command?.op === "play" && body.command.source && "bytes" in body.command.source) {
     const wire = body.command.source.bytes as unknown;
@@ -159,13 +168,27 @@ function defaultWorkerFactory(settings: CallWorkerSettings): WorkerLike {
 }
 
 class ManagedCallWorker {
-  readonly session: string;
+  session: string;
   readonly app: string;
   readonly guild: string;
+  readonly botUserId?: string;
+  readonly channelId?: string;
   readonly provider: "openai" | "elevenlabs";
   readonly startedAt: number;
   readonly callbackUrl?: string;
   lastRpcAt: number;
+  connected = false;
+  readonly credentials: {
+    guildId: string;
+    channelId: string;
+    userId: string;
+    sessionId?: string;
+    endpoint?: string | null;
+    token?: string;
+  };
+  private readonly credentialsReady = createDeferred<void>();
+  private credentialsSettled = false;
+  private readonly onLostHandler: (reason: string) => void;
 
   private readonly worker: WorkerLike;
   private readonly pending = new Map<number, Deferred<unknown>>();
@@ -189,11 +212,20 @@ class ManagedCallWorker {
     this.session = input.session;
     this.app = input.app;
     this.guild = input.guild;
+    this.botUserId = input.botUserId;
+    this.channelId = input.channelId;
     this.provider = input.settings.provider ?? "openai";
     this.startedAt = Date.now();
     this.lastRpcAt = this.startedAt;
     this.callbackUrl = input.callbackUrl;
     this.callTimeoutMs = callTimeoutMs;
+    this.onLostHandler = handlers.onLost;
+    this.credentials = {
+      guildId: input.guild,
+      channelId: input.channelId ?? "",
+      userId: input.botUserId ?? "",
+    };
+    void this.credentialsReady.promise.catch(() => {});
 
     this.worker = factory({
       ...input.settings,
@@ -253,9 +285,81 @@ class ManagedCallWorker {
     });
   }
 
+  private resolveCredentialsReady(): void {
+    if (this.credentialsSettled) return;
+    this.credentialsSettled = true;
+    this.credentialsReady.resolve();
+  }
+
+  private rejectCredentialsReady(error: unknown): void {
+    if (this.credentialsSettled) return;
+    this.credentialsSettled = true;
+    this.credentialsReady.reject(error);
+  }
+
+  onGatewayEvent(type: string, data: Record<string, unknown>): void {
+    if (this.closed) return;
+    this.lastRpcAt = Date.now();
+    if (type === "VOICE_SERVER_UPDATE") {
+      if (typeof data.token !== "string") return;
+      this.credentials.endpoint = typeof data.endpoint === "string" ? data.endpoint : null;
+      this.credentials.token = data.token;
+    } else if (type === "VOICE_STATE_UPDATE") {
+      const userId = typeof data.user_id === "string" ? data.user_id : "";
+      if (!userId || (this.botUserId && userId !== this.botUserId)) return;
+      if (!this.credentials.userId) this.credentials.userId = userId;
+      const channelId = typeof data.channel_id === "string" ? data.channel_id : null;
+      if (this.channelId && channelId !== this.channelId) {
+        if (this.connected) {
+          this.handleFailure("kicked", this.onLostHandler);
+          void this.close();
+        } else {
+          this.rejectCredentialsReady(new VoiceHttpError(409, "Discord moved the bot out of the voice channel"));
+        }
+        return;
+      }
+      if (typeof data.session_id === "string" && data.session_id) {
+        this.credentials.sessionId = data.session_id;
+      }
+    } else {
+      return;
+    }
+
+    if (this.credentials.sessionId && this.credentials.endpoint && this.credentials.token) {
+      if (this.connected) {
+        void this.send({ op: "update", credentials: this.credentials }).catch(() => {});
+      } else {
+        this.resolveCredentialsReady();
+      }
+    }
+  }
+
+  async waitAndConnect(timeoutMs = 12_000): Promise<{ sessionId: string }> {
+    if (this.closed) throw new VoiceHttpError(409, "The voice worker has ended");
+    if (!(this.credentials.sessionId && this.credentials.endpoint && this.credentials.token)) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          this.credentialsReady.promise,
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new VoiceHttpError(504, "Discord did not answer the voice join")), timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    if (this.closed) throw new VoiceHttpError(409, "The voice call was cancelled");
+    await this.send({ op: "connect", credentials: this.credentials });
+    this.connected = true;
+    return { sessionId: this.credentials.sessionId! };
+  }
+
   private handleFailure(reason: string, onLost: (reason: string) => void) {
     if (this.closed) return;
     this.closed = true;
+    this.rejectCredentialsReady(new VoiceHttpError(409, reason));
     for (const pending of this.pending.values()) {
       pending.reject(new VoiceHttpError(409, reason));
     }
@@ -482,6 +586,8 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
         session: input.session,
         app: input.app,
         guild: input.guild,
+        ...(typeof input.botUserId === "string" ? { botUserId: input.botUserId } : {}),
+        ...(typeof input.channelId === "string" ? { channelId: input.channelId } : {}),
         settings,
         ...(typeof input.callbackUrl === "string" ? { callbackUrl: input.callbackUrl } : {}),
       },
@@ -557,7 +663,78 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
       }
     }
 
+    if (op === "identify" && typeof decoded.command.session === "string" && decoded.command.session.trim()) {
+      const nextSession = decoded.command.session.trim();
+      if (nextSession !== held.session) {
+        bySessionId.delete(held.session);
+        held.session = nextSession;
+        bySessionId.set(nextSession, held);
+      }
+      return held.send(decoded.command);
+    }
+
+    if (op === "wait_connect") {
+      const timeoutMs = typeof decoded.command.timeoutMs === "number" && decoded.command.timeoutMs > 0
+        ? Math.min(decoded.command.timeoutMs, 30_000)
+        : 12_000;
+      return held.waitAndConnect(timeoutMs);
+    }
+
+    if (op === "say" && decoded.command.audio instanceof Uint8Array && !(decoded.command.pcm instanceof Uint8Array)) {
+      const { decodeAudio } = await import("../src/app/voice-v2/media/audio-decode.ts");
+      const rawBytes = new Uint8Array(
+        decoded.command.audio.buffer,
+        decoded.command.audio.byteOffset,
+        decoded.command.audio.byteLength,
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(rawBytes);
+          controller.close();
+        },
+      });
+      const frames: Uint8Array[] = [];
+      for await (const chunk of decodeAudio(stream)) frames.push(chunk);
+      const { audio: _ignored, ...rest } = decoded.command;
+      return held.send({ ...rest, pcm: Uint8Array.from(Buffer.concat(frames)) });
+    }
+
     return held.send(decoded.command);
+  }
+
+  function handleGatewayEvent(rawBody: unknown): { ok: true; delivered: boolean } {
+    const body = (rawBody ?? {}) as {
+      type?: unknown;
+      app?: unknown;
+      applicationId?: unknown;
+      guild?: unknown;
+      data?: Record<string, unknown>;
+    };
+    const type = typeof body.type === "string" ? body.type : "";
+    const data = body.data && typeof body.data === "object" ? body.data : null;
+    if (!data || (type !== "VOICE_STATE_UPDATE" && type !== "VOICE_SERVER_UPDATE")) {
+      return { ok: true, delivered: false };
+    }
+    const guild =
+      (typeof body.guild === "string" && body.guild) ||
+      (typeof data.guild_id === "string" && data.guild_id) ||
+      "";
+    const app =
+      (typeof body.app === "string" && body.app) ||
+      (typeof body.applicationId === "string" && body.applicationId) ||
+      "";
+    let managed = app && guild ? sessions.get(keyOf(app, guild)) : undefined;
+    if (!managed && guild) {
+      for (const candidate of sessions.values()) {
+        if (candidate.guild === guild) {
+          managed = candidate;
+          break;
+        }
+      }
+    }
+    if (!managed) return { ok: true, delivered: false };
+    managed.onGatewayEvent(type, data);
+    return { ok: true, delivered: true };
   }
 
   async function closeAllSessions(): Promise<number> {
@@ -636,6 +813,12 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
         const body = await readJsonBody(req, MAX_RPC_BODY_BYTES);
         const result = await handleRpc(body);
         sendJson(res, 200, { result });
+        return;
+      }
+
+      if (method === "POST" && (path === "/voice/v2/gateway-event" || path === "/_internal/voice/gateway-event")) {
+        const body = await readJsonBody(req, DEFAULT_BODY_BYTES);
+        sendJson(res, 200, handleGatewayEvent(body));
         return;
       }
 

@@ -1009,6 +1009,7 @@ export function createDispatchForwarder(
         headers,
         body,
       });
+      await res.body?.cancel().catch(() => {});
       if (!res.ok) {
         throw new Error(`DISPATCH_SERVICE rejected ${envelope.type} (${res.status})`);
       }
@@ -1021,6 +1022,7 @@ export function createDispatchForwarder(
     if (!endpoint) return;
 
     const res = await fetchImpl(endpoint, { method: "POST", headers, body });
+    await res.body?.cancel().catch(() => {});
     if (!res.ok) {
       throw new Error(`Dispatch endpoint ${endpoint} rejected ${envelope.type} (${res.status})`);
     }

@@ -1,0 +1,1011 @@
+/**
+ * Pure Cloudflare Workers Discord Voice v2 coordinator.
+ *
+ * Bridges stateless `camel-bots-worker` requests + Durable Object Discord Gateways
+ * (`SharedGatewayDO` / `AppGatewayPoolDO`) with the isolated `camel-bots-voice` Cloudflare Container
+ * (`VoiceContainerDO`, 1 container per active guild, $0 idle).
+ *
+ * Zero `@discordjs/voice`, zero `werift`, zero `@snazzah/davey`, zero `minimp3-wasm`, zero `opusscript`.
+ */
+
+import { randomUUID } from "node:crypto";
+import type { Db } from "../../src/db.ts";
+import { transaction } from "../../src/db.ts";
+import {
+  DiscordApiError,
+  HostError,
+  Permissions,
+  botPermissions,
+  grantUrl,
+  isSnowflake,
+  sharedAppPermissions,
+  type BotDirectory,
+  type DiscordRest,
+} from "../../src/discord/index.ts";
+import { channelPermissions, type RawOverwrite, type RawRole } from "../../src/discord/reach.ts";
+import { lockPublicBot, publicServers, requirePublicCapability } from "../../src/discord/public-consent.ts";
+import type { BotManifest, Snowflake, VoiceAudioState, VoiceRecording } from "../../src/types.ts";
+import { CamelRun, CamelRunError } from "../../src/app/camelrun.ts";
+import {
+  BUILDER_BUCKET,
+  botCreditNow,
+  creditError,
+  creditRefused,
+  noteCreditRefusal,
+  type EndUserCredits,
+} from "../../src/app/credits.ts";
+import type { BotAgents } from "../../src/app/agents.ts";
+import { callVoice, DEFAULT_VOICE } from "../../src/shared/voices.ts";
+import { addressNames, transcriptionPrompt, type VoiceJoinOptions } from "../../src/app/voice-options.ts";
+import { limitHit } from "../../src/ops/limit-hits.ts";
+import type { AnalyticsSink } from "../../src/analytics/index.ts";
+import type { R2ObjectStore } from "../../src/storage/r2-object-store.ts";
+import { appPoolIndex, DEFAULT_POOL_COUNT } from "./app-gateway-pool-do.ts";
+import { GatewayOp, type FetcherLike } from "./gateway-do.ts";
+import type {
+  DurableObjectNamespaceLike,
+  WorkerEnv,
+  WorkerVoiceProxy,
+} from "./worker-node.ts";
+
+const VOICE_CHANNEL = 2;
+const VOICE_NEEDS: ReadonlyArray<readonly [bigint, string]> = [
+  [Permissions.VIEW_CHANNEL, "View Channel"],
+  [Permissions.CONNECT, "Connect"],
+  [Permissions.SPEAK, "Speak"],
+  [Permissions.SEND_MESSAGES, "Send Messages"],
+];
+const LISTEN_CREDIT_USED =
+  "This bot's owner has used today's AI budget for their bots and has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
+const AUTO_JOIN_HOLD_SECS = 10 * 60;
+const RECORDING_PREFIX = (id: string) => `voice-v2/${id}/`;
+
+const ENDED_REASONS: Record<string, string> = {
+  requested: "it was asked to leave",
+  empty: "nobody else was in the channel",
+  idle: "nobody spoke for a while",
+  max_duration: "the call reached its longest length",
+  budget: "the bot's AI budget for today ran out",
+  kicked: "the bot was disconnected from the channel",
+  credentials: "Discord stopped taking the bot's voice connection",
+  error: "the voice connection failed",
+};
+
+function idleHeldMessage(reason: string): string {
+  return (
+    `camel ended the bot's last call in that voice channel because ${ENDED_REASONS[reason] ?? "nobody used it"}, so its code doesn't join it again ` +
+    "until a person comes into the channel or asks (a command, a message). Don't rejoin on a schedule: catch this, or use the manifest's autoJoin"
+  );
+}
+
+function listed(items: string[]): string {
+  return items.length <= 1 ? items[0] ?? "" : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+function plainName(name: string): string {
+  return name.replace(/[@#<>*_~`|\\]/g, "").slice(0, 80) || "This bot";
+}
+
+function noticeText(name: string, speak: boolean, records = false): string {
+  const stored = records
+    ? "Audio is not stored unless camel says here that it is recording."
+    : speak
+      ? "Audio is not stored."
+      : "Audio is not stored; only the text goes to the bot.";
+  return speak
+    ? `**${plainName(name)}** is listening, transcribing speech and may speak in this channel. ${stored}`
+    : `**${plainName(name)}** is listening and transcribing speech in this channel. ${stored}`;
+}
+
+function buildRealtimePersona(input: {
+  name: string;
+  description: string | null;
+  instructions: string | null;
+  style?: string;
+  agent: string | null;
+  agentToken?: string | null;
+  abilities?: string[];
+  wakeWords?: string[];
+}): { agent: string | null; agentToken?: string; instructions: string; names?: string[] } {
+  const name = input.name.replace(/[-_]+/g, " ");
+  const about = input.description ? `: ${input.description}` : "";
+  const how = input.style ? `How you speak: ${input.style}` : "";
+  const names = input.wakeWords?.length ? { names: addressNames(input.name, input.wakeWords).slice(0, 20) } : {};
+  if (!input.agent) {
+    const instructions = [`You are ${name}, a Discord bot${about}.`, input.instructions ?? "", how]
+      .filter(Boolean)
+      .join("\n\n")
+      .slice(0, 8_000);
+    return { agent: null, instructions, ...names };
+  }
+  const who = `You are the voice of ${name}, a Discord bot${about}. You speak as ${name}${input.instructions ? ", in its character:" : "."}`;
+  const abilities = input.abilities?.length
+    ? [
+        `${name}'s agent (ask_agent) is its brain and does the work behind your voice. It can:`,
+        ...input.abilities.map((ability) => `- ${ability}`),
+        "Ask it whenever a request touches any of these, and for any fact you would otherwise guess.",
+      ].join("\n")
+    : "";
+  const room = 8_000 - [who, abilities, how].join("\n\n\n\n").length;
+  const character = (input.instructions ?? "").slice(0, Math.max(0, room));
+  return {
+    agent: input.agent,
+    ...(input.agentToken ? { agentToken: input.agentToken } : {}),
+    instructions: [who, character, abilities, how].filter(Boolean).join("\n\n").slice(0, 8_000),
+    ...names,
+  };
+}
+
+function serializeVoicePayload(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => {
+    if (item instanceof Uint8Array) {
+      return { voiceBytes: Buffer.from(item.buffer, item.byteOffset, item.byteLength).toString("base64") };
+    }
+    return item;
+  });
+}
+
+async function readStreamBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number, max = 64): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : fallback;
+}
+
+function sharedShardForGuild(guild: Snowflake, shardCount: number): number {
+  if (shardCount <= 1) return 0;
+  try {
+    return Number((BigInt(guild) >> 22n) % BigInt(shardCount));
+  } catch {
+    return 0;
+  }
+}
+
+export async function sendGatewayVoiceState(
+  env: Pick<WorkerEnv, "SHARED_GATEWAY" | "APP_GATEWAY_POOL" | "INTERNAL_SECRET" | "SHARED_SHARD_COUNT" | "APP_GATEWAY_POOLS" | "APP_POOL_COUNT">,
+  sharedAppId: Snowflake,
+  app: Snowflake,
+  guild: Snowflake,
+  channelId: Snowflake | null,
+  speak: boolean,
+): Promise<boolean> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+  const payload = {
+    guild_id: guild,
+    channel_id: channelId,
+    self_mute: channelId ? !speak : false,
+    self_deaf: false,
+  };
+
+  if (app === sharedAppId) {
+    if (!env.SHARED_GATEWAY) return false;
+    const shardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
+    const shardId = sharedShardForGuild(guild, shardCount);
+    const stub = env.SHARED_GATEWAY.get(env.SHARED_GATEWAY.idFromName(`shared-shard-${shardId}`));
+    const res = await stub
+      .fetch("https://gateway.internal/command", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ op: GatewayOp.VOICE_STATE_UPDATE, d: payload }),
+      })
+      .catch(() => null);
+    return Boolean(res?.ok);
+  }
+
+  if (!env.APP_GATEWAY_POOL) return false;
+  const poolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+  const poolIndex = appPoolIndex(app, poolCount);
+  const stub = env.APP_GATEWAY_POOL.get(env.APP_GATEWAY_POOL.idFromName(`app-pool-${poolIndex}`));
+  const res = await stub
+    .fetch("https://gateway.internal/command", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ applicationId: app, op: GatewayOp.VOICE_STATE_UPDATE, d: payload }),
+    })
+    .catch(() => null);
+  return Boolean(res?.ok);
+}
+
+interface VoiceCallRow {
+  app: Snowflake;
+  guild: Snowflake;
+  bot: string;
+  channel: Snowflake;
+  state: "joining" | "live";
+  session: string | null;
+  speak: boolean;
+  options: VoiceJoinOptions & { voice?: string | { provider?: string; id?: string } };
+  created_at: Date;
+  v2: boolean;
+}
+
+interface VoiceChannelRaw {
+  guild_id?: Snowflake;
+  type?: number;
+  name?: string;
+  permission_overwrites?: RawOverwrite[];
+}
+
+export interface WorkerVoiceDeps {
+  voiceService: FetcherLike;
+  env: WorkerEnv;
+  db: Db;
+  directory: BotDirectory;
+  restOf: (bot: string) => Promise<Pick<DiscordRest, "get" | "post">>;
+  camelRun: CamelRun;
+  publicUrl: string;
+  sharedAppId: Snowflake;
+  credits?: EndUserCredits;
+  agents?: BotAgents;
+  blobsStore?: R2ObjectStore;
+  analytics?: AnalyticsSink;
+  nodeName?: string;
+}
+
+export interface WorkerVoiceController extends WorkerVoiceProxy {
+  handleCallback(body: Record<string, unknown>): Promise<{ ok: boolean }>;
+}
+
+/**
+ * Full pure-Workers Discord Voice v2 controller backed by `env.VOICE_SERVICE` (`camel-bots-voice`
+ * Cloudflare Containers), Hyperdrive Postgres (`voice_calls` / `voice_recordings` / `voice_turns`),
+ * R2 (`blobsStore`), CamelRun realtime voice, and DO Gateways (`SharedGatewayDO` / `AppGatewayPoolDO`).
+ */
+export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController {
+  const {
+    voiceService,
+    env,
+    db,
+    directory,
+    restOf,
+    camelRun,
+    publicUrl,
+    sharedAppId,
+    credits,
+    agents,
+    blobsStore,
+    analytics,
+    nodeName = "cf-worker",
+  } = deps;
+
+  const voiceHeaders = (guild: string): Record<string, string> => ({
+    "content-type": "application/json",
+    "x-voice-guild-id": guild,
+    ...(env.INTERNAL_SECRET ? { "x-internal-secret": env.INTERNAL_SECRET } : {}),
+  });
+
+  const voicePost = async <T = unknown>(
+    path: string,
+    guild: string,
+    payload: unknown,
+  ): Promise<T> => {
+    const response = await voiceService.fetch(`https://voice.internal${path}`, {
+      method: "POST",
+      headers: voiceHeaders(guild),
+      body: serializeVoicePayload(payload),
+    });
+    const text = await response.text().catch(() => "");
+    let parsed: { result?: T; error?: string } | null = null;
+    try {
+      parsed = text ? (JSON.parse(text) as { result?: T; error?: string }) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!response.ok) {
+      const msg = parsed?.error || `Voice service error (HTTP ${response.status})`;
+      if (response.status >= 400 && response.status < 500) throw new HostError(msg);
+      throw new HostError(msg);
+    }
+    return (parsed && "result" in parsed ? parsed.result : parsed) as T;
+  };
+
+  const voiceRpc = async <T = unknown>(
+    call: Pick<VoiceCallRow, "session" | "app" | "guild">,
+    command: Record<string, unknown>,
+  ): Promise<T> => {
+    if (!call.session) throw new HostError("The voice call is still connecting; try again");
+    return voicePost<T>("/voice/v2/rpc", call.guild, {
+      session: call.session,
+      app: call.app,
+      guild: call.guild,
+      command,
+    });
+  };
+
+  const findCall = async (bot: string, guild: string | null, includeJoining = false): Promise<VoiceCallRow | undefined> => {
+    if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
+    const { rows } = await db.query<VoiceCallRow>(
+      "select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls where bot = $1 and ($2::text is null or guild = $2) and ($3 or state = 'live')",
+      [bot, guild, includeJoining],
+    );
+    if (rows.length > 1) throw new HostError("The bot is in voice in more than one server: pass the server's id");
+    return rows[0];
+  };
+
+  const liveCall = async (bot: string, guild: string | null, requireSpeak = false): Promise<VoiceCallRow> => {
+    const call = await findCall(bot, guild, false);
+    if (!call) throw new HostError("The bot isn't in a voice channel there: ctx.voice.join first");
+    if (requireSpeak && !call.speak) {
+      throw new HostError("The bot joined that call to listen only: speaking needs `speak: true` in the manifest");
+    }
+    return call;
+  };
+
+  const savedBotVoice = async (bot: string): Promise<string> => {
+    const { rows: [row] } = await db.query<{ voice: string | null }>("select voice from app_bots where bot = $1", [bot]);
+    return row?.voice || DEFAULT_VOICE;
+  };
+
+  const lackingPermissions = async (
+    rest: Pick<DiscordRest, "get" | "post">,
+    guild: Snowflake,
+    channel: VoiceChannelRaw,
+    speak: boolean,
+  ): Promise<{ botUserId: Snowflake; lacking: string[] }> => {
+    const me = await rest.get<{ id: Snowflake }>("/users/@me");
+    try {
+      const [roles, member] = await Promise.all([
+        rest.get<RawRole[]>(`/guilds/${guild}/roles`),
+        rest.get<{ roles: Snowflake[] }>(`/guilds/${guild}/members/${me.id}`),
+      ]);
+      const allowed = channelPermissions(
+        guild,
+        roles,
+        { id: me.id, roles: member.roles },
+        channel.permission_overwrites ?? [],
+      );
+      const lacking = VOICE_NEEDS
+        .filter(([bit]) => speak || bit !== Permissions.SPEAK)
+        .filter(([bit]) => !(allowed & bit))
+        .map(([, name]) => name);
+      return { botUserId: me.id, lacking };
+    } catch {
+      return { botUserId: me.id, lacking: [] };
+    }
+  };
+
+  const recordingRow = async (bot: string, id: string) => {
+    const { rows: [row] } = await db.query<{ state: string; expires_at: Date; guild: string }>(
+      "select state, expires_at, guild from voice_recordings where id = $1 and bot = $2",
+      [id, bot],
+    );
+    return row;
+  };
+
+  const getRecording = async (bot: string, id: string): Promise<VoiceRecording> => {
+    const row = await recordingRow(bot, id);
+    if (row?.state === "recording") throw new HostError("That recording is still going: ctx.voice.record.stop() first");
+    if (row?.state !== "ready" || new Date(row.expires_at).getTime() <= Date.now()) {
+      throw new HostError("That recording's files are gone");
+    }
+    if (!blobsStore) throw new HostError("Recording storage is not configured");
+    const manifest = await blobsStore.get(RECORDING_PREFIX(id) + "manifest.json");
+    if (!manifest) throw new HostError("That recording's files are gone");
+    return JSON.parse(Buffer.from(manifest).toString("utf8")) as VoiceRecording;
+  };
+
+  const deleteRecording = async (bot: string, id: string): Promise<{ deleted: boolean }> => {
+    const row = await recordingRow(bot, id);
+    if (!row) return { deleted: false };
+    if (row.state === "recording") throw new HostError("That recording is still going: ctx.voice.record.stop() first");
+    if (blobsStore) {
+      for await (const { key } of blobsStore.list(RECORDING_PREFIX(id))) {
+        await blobsStore.delete(key);
+      }
+    }
+    await db.query("delete from voice_recordings where id = $1 and bot = $2", [id, bot]);
+    return { deleted: true };
+  };
+
+  const leave = async (bot: string, guild: string | null): Promise<{ left: boolean }> => {
+    const call = await findCall(bot, guild, true);
+    if (!call) return { left: false };
+    if (call.session) {
+      await voiceRpc(call, { op: "leave", reason: "requested" }).catch(() => {});
+      await camelRun.endVoiceCall(call.session, "requested").catch(() => {});
+    }
+    await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
+    await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]);
+    return { left: true };
+  };
+
+  return {
+    async join(bot, channel, joinOpts = {}) {
+      const { speak = false, options = {}, wakeWords = [], unasked = false, records = false } = joinOpts as {
+        speak?: boolean;
+        options?: VoiceJoinOptions;
+        wakeWords?: string[];
+        unasked?: boolean;
+        records?: boolean;
+      };
+      if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
+      if (unasked) {
+        const { rows: [held] } = await db.query<{ reason: string }>(
+          "select reason from voice_idle_holds where bot = $1 and channel = $2",
+          [bot, channel],
+        );
+        if (held) throw new HostError(idleHeldMessage(held.reason));
+      }
+      const profile = await directory.bot(bot);
+      if (!profile) throw new HostError("This bot has no Discord profile");
+      const rest = await restOf(bot);
+      const raw = await rest.get<VoiceChannelRaw>(`/channels/${channel}`).catch(() => null);
+      if (!raw?.guild_id || !(await directory.botGuilds(bot)).includes(raw.guild_id)) {
+        throw new HostError(`channel ${channel} isn't a voice channel in one of the bot's servers (or the bot can't see it)`);
+      }
+      if (raw.type !== VOICE_CHANNEL) {
+        throw new HostError(`channel ${channel} isn't a voice channel: ctx.voice.join takes a voice channel's id`);
+      }
+      const guild = raw.guild_id;
+      if (!profile.app) {
+        const blocked = await db.query(
+          `select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
+           and (exists (select 1 from bot_public_servers s where s.bot = l.bot and s.guild = $2)
+             or exists (select 1 from bot_public_blocks s where s.bot = l.bot and s.guild = $2 and s.blocked_by = 'team'))`,
+          [bot, guild],
+        );
+        if (blocked.rowCount) throw new HostError("The team blocked this bot in other servers");
+        const consent = await publicServers(db, bot, publicUrl);
+        await requirePublicCapability(consent, guild, "listen");
+        if (speak) await requirePublicCapability(consent, guild, "speak");
+        if (records) await requirePublicCapability(consent, guild, "recordVoice");
+      }
+
+      const app = profile.app ?? sharedAppId;
+      const { botUserId, lacking } = await lackingPermissions(rest, guild, raw, speak);
+      if (lacking.length) {
+        const shared = app === sharedAppId;
+        const { rows: [latest] } = await db.query<{ manifest: BotManifest }>(
+          "select manifest from bot_versions where bot = $1 order by version desc limit 1",
+          [bot],
+        );
+        const permissions = shared
+          ? await sharedAppPermissions(db, guild, [bot])
+          : botPermissions(latest?.manifest ?? null);
+        const where = raw.name ? `voice channel ${raw.name}` : "that voice channel";
+        throw new HostError(
+          `${shared ? "camel's app" : "The bot's Discord app"} lacks ${listed(lacking)} in ${where}, so it can't join. ` +
+            `Someone who manages the server can grant ${lacking.length > 1 ? "them" : "it"}: ${grantUrl(app, guild, permissions | (speak ? Permissions.SPEAK : 0n))}`,
+        );
+      }
+
+      const { credit, out, since } = await botCreditNow(db, bot);
+      if (out) {
+        limitHit("ai_budget", bot, null);
+        throw new HostError(LISTEN_CREDIT_USED);
+      }
+      let spendLimitUsd: number | undefined;
+      if (credits) {
+        const refused = await credits.refusal(credit.subject, credit.bucket);
+        if (refused) {
+          await noteCreditRefusal(db, bot, since, creditError(refused));
+          limitHit("ai_budget", bot, null);
+          throw new HostError(LISTEN_CREDIT_USED);
+        }
+        const rem = await credits.remaining(credit.subject, credit.bucket);
+        if (!rem.allowed) {
+          await noteCreditRefusal(db, bot, since, creditError(rem.refusal!));
+          limitHit("ai_budget", bot, null);
+          throw new HostError(LISTEN_CREDIT_USED);
+        }
+        if (rem.enabled) {
+          const { rows: [active] } = await db.query<{ n: number }>(
+            "select count(*)::int as n from voice_calls c join app_bots b using (bot) where b.owner = $1 and c.v2",
+            [credit.subject],
+          );
+          const share = Math.floor((rem.rawUsd / ((active?.n ?? 0) + 1)) * 1_000_000) / 1_000_000;
+          if (share < 0.01) {
+            await noteCreditRefusal(
+              db,
+              bot,
+              since,
+              creditError({ reason: "balance", endUser: credit.subject, bucket: credit.bucket, message: "Out of credit" }),
+            );
+            limitHit("ai_budget", bot, null);
+            throw new HostError(LISTEN_CREDIT_USED);
+          }
+          spendLimitUsd = share;
+        }
+      }
+
+      const [{ rows: [botRow] }, { rows: [released] }, voiceAgent] = await Promise.all([
+        db.query<{ description: string | null }>("select description from discord_bots where bot = $1", [bot]),
+        db.query<{ manifest: BotManifest }>(
+          "select v.manifest from bot_versions v join bot_releases r on r.bot = v.bot and r.version = v.version where v.bot = $1",
+          [bot],
+        ),
+        agents
+          ? agents.voiceAgent(bot, guild).catch((error) => {
+              console.error(JSON.stringify({ type: "voice_realtime_agent_failed", bot, error: (error as Error).message.slice(0, 200) }));
+              return null;
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const persona = buildRealtimePersona({
+        name: profile.name,
+        description: botRow?.description ?? null,
+        instructions: voiceAgent?.instructions ?? null,
+        style: options.style,
+        agent: voiceAgent?.agent ?? null,
+        agentToken: voiceAgent?.agentToken ?? null,
+        abilities: voiceAgent?.abilities,
+        wakeWords,
+      });
+      if (!persona.agent) throw new HostError("Voice v2 needs an agent for this bot");
+
+      const voiceChoice = options.voice ?? released?.manifest.voiceCharacter ?? (await savedBotVoice(bot));
+      const requestedProvider = (typeof voiceChoice === "object" ? voiceChoice.provider : undefined) ?? "openai";
+      if (requestedProvider !== "openai" && requestedProvider !== "elevenlabs") {
+        throw new HostError("Voice v2 currently supports OpenAI and ElevenLabs voices");
+      }
+      const elevenlabsEnabled = env.ELEVENLABS_VOICE === "on" || env.ELEVENLABS_VOICE === "true";
+      const provider: "openai" | "elevenlabs" =
+        requestedProvider === "elevenlabs" && !elevenlabsEnabled ? "openai" : requestedProvider;
+      const selectedVoice =
+        provider === "elevenlabs" && typeof voiceChoice === "object"
+          ? voiceChoice.id
+          : callVoice(typeof voiceChoice === "string" ? voiceChoice : voiceChoice.id || DEFAULT_VOICE);
+
+      const claimed = await transaction(db, async (sql) => {
+        await lockPublicBot(sql, bot);
+        const allowed = await sql.query(
+          `select 1 from discord_bindings b where b.bot = $1 and b.guild = $2
+           and not exists (select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
+             and (exists (select 1 from bot_public_servers s where s.bot = l.bot and s.guild = $2)
+               or exists (select 1 from bot_public_blocks s where s.bot = l.bot and s.guild = $2 and s.blocked_by = 'team')))`,
+          [bot, guild],
+        );
+        if (!allowed.rowCount) throw new HostError("The bot can no longer join voice in that server");
+        await sql.query(
+          `delete from voice_calls where app = $1 and guild = $2 and v2 and state = 'joining' and updated_at < now() - interval '1 minute'`,
+          [app, guild],
+        );
+        return sql.query<VoiceCallRow>(
+          `insert into voice_calls (app, guild, bot, channel, state, node, speak, realtime, agent_id, options, v2)
+           values ($1, $2, $3, $4, 'joining', $5, $6, true, $7, $8, true)
+           on conflict (app, guild) do nothing
+           returning app, guild, bot, channel, state, session, speak, options, created_at, v2`,
+          [
+            app,
+            guild,
+            bot,
+            channel,
+            nodeName,
+            speak,
+            persona.agent,
+            JSON.stringify({ ...options, voice: provider === "elevenlabs" ? voiceChoice : selectedVoice }),
+          ],
+        );
+      });
+
+      const call = claimed.rows[0];
+      if (!call) {
+        const { rows: [existing] } = await db.query<VoiceCallRow>(
+          "select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls where app = $1 and guild = $2",
+          [app, guild],
+        );
+        if (existing && existing.bot !== bot) {
+          const other = await directory.bot(existing.bot);
+          throw new HostError(
+            `${other?.name ?? "Another bot"} is already in a voice channel on this server using camel's shared Discord app.`,
+          );
+        }
+        if (existing?.state === "live" && existing.channel === channel) return { channel, guild };
+        throw new HostError("Leave the current call in this server before joining another channel");
+      }
+
+      const tempSession = `pending_${randomUUID()}`;
+      let activeSession = tempSession;
+      let camelRunSession: string | null = null;
+      let workerStarted = false;
+      let gatewaySent = false;
+
+      try {
+        await voicePost("/voice/v2/sessions", guild, {
+          session: tempSession,
+          app,
+          guild,
+          botUserId,
+          channelId: channel,
+          callbackUrl: `${publicUrl.replace(/\/+$/, "")}/_internal/voice/callback`,
+          settings: {
+            speak,
+            bargeIn: options.bargeIn !== false,
+            speakers: {},
+            ignore: Array.isArray(options.ignore) ? options.ignore : [],
+            provider,
+          },
+        });
+        workerStarted = true;
+
+        const callBody = {
+          agent: persona.agent,
+          subject: credit.subject,
+          bucket: credit.bucket,
+          context: { bot },
+          metadata: { botId: bot, app, guild },
+          speakers: {},
+          instructions: persona.instructions,
+          language: options.language,
+          voice: selectedVoice,
+          maxMinutes: 30,
+          ...(spendLimitUsd !== undefined ? { spendLimitUsd } : {}),
+        };
+
+        let created: Awaited<ReturnType<CamelRun["createVoiceCall"]>>;
+        if (provider === "elevenlabs") {
+          created = await camelRun.createVoiceCall({ ...callBody, provider });
+        } else {
+          const sdpOffer = await voicePost<string>("/voice/v2/rpc", guild, {
+            session: tempSession,
+            app,
+            guild,
+            command: { op: "offer" },
+          });
+          created = await camelRun.createVoiceCall({ ...callBody, provider, interruptResponse: false, sdp: sdpOffer });
+        }
+
+        camelRunSession = created.id;
+        await voicePost("/voice/v2/rpc", guild, {
+          session: tempSession,
+          app,
+          guild,
+          command: { op: "identify", session: created.id, provider },
+        });
+        activeSession = created.id;
+
+        const updated = await db.query(
+          "update voice_calls set session = $3, updated_at = now() where app = $1 and guild = $2 and v2 and node = $4",
+          [app, guild, created.id, nodeName],
+        );
+        if (!updated.rowCount) throw new HostError("The voice call was cancelled");
+
+        if (provider === "elevenlabs") {
+          if (!created.connect || !("signedUrl" in created.connect) || typeof created.connect.signedUrl !== "string") {
+            throw new HostError("camelRun did not return an ElevenLabs signed URL");
+          }
+          const baseLanguage = options.language?.split("-")[0]?.toLowerCase();
+          const language = baseLanguage === "tl" ? "fil" : baseLanguage;
+          await voicePost("/voice/v2/rpc", guild, {
+            session: activeSession,
+            app,
+            guild,
+            command: { op: "connect_signed_url", signedUrl: created.connect.signedUrl, voiceId: selectedVoice, language },
+          });
+        } else {
+          if (!created.connect || !("sdpAnswer" in created.connect) || typeof created.connect.sdpAnswer !== "string") {
+            throw new HostError("camelRun did not return an OpenAI answer");
+          }
+          await voicePost("/voice/v2/rpc", guild, {
+            session: activeSession,
+            app,
+            guild,
+            command: { op: "answer", sdp: created.connect.sdpAnswer },
+          });
+        }
+
+        await rest
+          .post(`/channels/${channel}/messages`, {
+            body: { content: noticeText(profile.name, speak, records), allowed_mentions: { parse: [] } },
+          })
+          .catch(() => {});
+
+        gatewaySent = await sendGatewayVoiceState(env, sharedAppId, app, guild, channel, speak);
+        if (!gatewaySent) throw new HostError("Discord's gateway is reconnecting; try again");
+
+        const connected = await voicePost<{ sessionId: string }>("/voice/v2/rpc", guild, {
+          session: activeSession,
+          app,
+          guild,
+          command: { op: "wait_connect", timeoutMs: 12_000 },
+        });
+
+        await db.query(
+          "update voice_calls set state = 'live', voice_session = $2, updated_at = now() where session = $1",
+          [activeSession, connected.sessionId],
+        );
+        await db.query("delete from voice_idle_holds where bot = $1 and guild = $2", [bot, guild]);
+        return { channel, guild };
+      } catch (error) {
+        if (creditRefused(error)) {
+          await noteCreditRefusal(db, bot, since, error);
+          limitHit("ai_budget", bot, null);
+        }
+        if (workerStarted) {
+          await voiceService
+            .fetch(`https://voice.internal/voice/v2/sessions/${encodeURIComponent(activeSession)}`, {
+              method: "DELETE",
+              headers: voiceHeaders(guild),
+            })
+            .catch(() => {});
+        }
+        if (gatewaySent) {
+          await sendGatewayVoiceState(env, sharedAppId, app, guild, null, false).catch(() => {});
+        }
+        if (camelRunSession) {
+          await camelRun.endVoiceCall(camelRunSession, "error").catch(() => {});
+        }
+        await db.query("delete from voice_calls where app = $1 and guild = $2", [app, guild]).catch(() => {});
+        throw error instanceof HostError ? error : new HostError(`Could not start voice v2: ${(error as Error).message}`);
+      }
+    },
+
+    async channelOf(bot, guild, user) {
+      if (!isSnowflake(guild)) throw new HostError("guild must be a server's id");
+      if (!isSnowflake(user)) throw new HostError("user must be a member's id");
+      if (!(await directory.botGuilds(bot)).includes(guild)) {
+        throw new HostError(`server ${guild} isn't one of the bot's servers`);
+      }
+      const rest = await restOf(bot);
+      try {
+        const state = await rest.get<{ channel_id?: Snowflake | null }>(`/guilds/${guild}/voice-states/${user}`);
+        return state?.channel_id ?? null;
+      } catch (error) {
+        if (error instanceof DiscordApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+
+    leave,
+
+    async list(bot) {
+      const { rows } = await db.query<{
+        guild: string;
+        channel: string;
+        speak: boolean;
+        created_at: Date;
+      }>("select guild, channel, speak, created_at from voice_calls where bot = $1 and state = 'live'", [bot]);
+      return rows.map((r) => ({
+        guild: r.guild,
+        channel: r.channel,
+        speaks: Boolean(r.speak),
+        since: new Date(r.created_at).getTime(),
+      }));
+    },
+
+    async stop(bot, guild) {
+      const call = await liveCall(bot, guild, false);
+      if (!call.speak) return { stopped: false };
+      return voiceRpc<{ stopped: boolean }>(call, { op: "stop" });
+    },
+
+    async say(bot, guild, text, options = {}) {
+      const call = await liveCall(bot, guild, true);
+      const { credit: { subject, bucket }, since } = await botCreditNow(db, bot);
+      if (credits) {
+        const refusal = await credits.refusal(subject, bucket);
+        if (refusal) {
+          await noteCreditRefusal(db, bot, since, creditError(refusal));
+          limitHit("ai_budget", bot, null);
+          throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+        }
+      }
+      const voiceOpt = call.options?.voice;
+      const voiceName = typeof voiceOpt === "string" ? voiceOpt : callVoice(await savedBotVoice(bot));
+      const { audio } = await camelRun.speech({ text, voice: voiceName, subject, bucket, context: { bot } });
+      if (credits) {
+        const estimatedUsd = Math.max(0.0001, text.length * 0.000015);
+        await credits.debit(subject, bucket, estimatedUsd, `speech:${randomUUID()}`, { call: "speech", bot }).catch(() => {});
+      }
+      const audioBytes = await readStreamBytes(audio);
+      return voiceRpc<{ queued: number }>(call, { op: "say", audio: audioBytes, text, ...options });
+    },
+
+    async prompt(bot, guild, instructions, options = {}) {
+      const call = await liveCall(bot, guild, true);
+      return voiceRpc<{ queued: number }>(call, { op: "prompt", instructions, ...options });
+    },
+
+    async play(bot, guild, source, options = {}) {
+      if ("url" in source) {
+        let parsed: URL;
+        try {
+          parsed = new URL(source.url);
+        } catch {
+          throw new HostError("Voice audio needs a valid HTTPS URL");
+        }
+        if (parsed.protocol !== "https:") throw new HostError("Voice audio needs an HTTPS URL");
+      }
+      const call = await liveCall(bot, guild, true);
+      return voiceRpc<{ track: string; position: number }>(call, { op: "play", source, options });
+    },
+
+    async audio(bot, guild, control) {
+      const call = await liveCall(bot, guild, true);
+      const state = await voiceRpc<VoiceAudioState>(call, { op: "audio", ...control });
+      const track = (entry: VoiceAudioState["queue"][number]) => ({ id: entry.id, title: entry.title });
+      return {
+        playing: state.playing ? { ...track(state.playing), positionMs: state.playing.positionMs } : null,
+        queue: (state.queue ?? []).map(track),
+        volume: state.volume,
+        paused: state.paused,
+      };
+    },
+
+    async recordStart(bot, guild, given) {
+      const call = await liveCall(bot, guild, false);
+      return voiceRpc(call, { op: "startRecording", given });
+    },
+
+    async recordStop(bot, guild) {
+      const call = await liveCall(bot, guild, false);
+      return voiceRpc<VoiceRecording>(call, { op: "recordStop" });
+    },
+
+    recording: getRecording,
+    deleteRecording,
+
+    async recordingFile(bot, id, name, maxBytes) {
+      const view = await getRecording(bot, id);
+      const file = view.files.find((f) => f.name === name);
+      if (!file) throw new HostError("That recording file does not exist");
+      if (file.size > maxBytes) throw new HostError("That recording file is too big for this event");
+      if (!blobsStore) throw new HostError("Recording storage is not configured");
+      const bytes = await blobsStore.get(RECORDING_PREFIX(id) + name);
+      if (!bytes) throw new HostError("That recording file is gone");
+      return bytes;
+    },
+
+    async previewVoice(input) {
+      if (credits) {
+        const refusal = await credits.refusal(input.owner, BUILDER_BUCKET);
+        if (refusal) {
+          limitHit("builder_budget", input.bot, input.owner);
+          throw new HostError("Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)");
+        }
+      }
+      try {
+        const out = await camelRun.speech(
+          {
+            text: input.text,
+            voice: callVoice(input.voice),
+            subject: input.owner,
+            bucket: BUILDER_BUCKET,
+            context: { bot: input.bot, preview: true },
+          },
+          input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : undefined,
+        );
+        if (credits) {
+          const estimatedUsd = Math.max(0.0001, input.text.length * 0.000015);
+          await credits
+            .debit(input.owner, BUILDER_BUCKET, estimatedUsd, `voice-preview:${randomUUID()}`, {
+              call: "speech",
+              bot: input.bot,
+              preview: true,
+            })
+            .catch(() => {});
+        }
+        return out;
+      } catch (error) {
+        const { status, code } = error as CamelRunError;
+        if (status === 402) limitHit("builder_budget", input.bot, input.owner);
+        throw new HostError(
+          status === 404
+            ? "Voice previews aren't available yet"
+            : status === 402
+              ? "Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)"
+              : status === 400 && code !== "SPEECH_UNAVAILABLE"
+                ? "camel couldn't say that line: try other words"
+                : "The preview couldn't be made; try again",
+        );
+      }
+    },
+
+    async forgetRecordings(bot) {
+      const { rows } = await db.query<{ id: string; state: string; guild: string }>(
+        "select id, state, guild from voice_recordings where bot = $1",
+        [bot],
+      );
+      for (const row of rows) {
+        if (row.state === "recording") await leave(bot, row.guild).catch(() => {});
+        await deleteRecording(bot, row.id).catch(() => {});
+      }
+    },
+
+    async handleCallback(body) {
+      const type = typeof body.type === "string" ? body.type : "";
+      const session = typeof body.session === "string" ? body.session : "";
+      const app = typeof body.app === "string" ? body.app : "";
+      const guild = typeof body.guild === "string" ? body.guild : "";
+      const payload = (body.payload ?? {}) as Record<string, unknown>;
+      if (!type || !session) return { ok: false };
+
+      const { rows: [call] } = await db.query<VoiceCallRow>(
+        "select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls where session = $1 or (app = $2 and guild = $3) limit 1",
+        [session, app, guild],
+      );
+
+      if (type === "lost") {
+        const reason = typeof payload.reason === "string" ? payload.reason : "error";
+        if (call) {
+          await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
+          await camelRun.endVoiceCall(session, reason).catch(() => {});
+          await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          if (reason === "empty" || reason === "idle") {
+            await db
+              .query(
+                `insert into voice_idle_holds (bot, guild, channel, reason, at) values ($1, $2, $3, $4, now())
+                 on conflict (bot, guild) do update set channel = excluded.channel, reason = excluded.reason, at = now()`,
+                [call.bot, call.guild, call.channel, reason],
+              )
+              .catch(() => {});
+            await db
+              .query(
+                `insert into voice_auto_join_holds (bot, guild, until, reason) values ($1, $2, now() + $3 * interval '1 second', $4)
+                 on conflict (bot, guild) do update set until = excluded.until, reason = excluded.reason`,
+                [call.bot, call.guild, AUTO_JOIN_HOLD_SECS, reason],
+              )
+              .catch(() => {});
+          }
+        }
+        return { ok: true };
+      }
+
+      if (type === "transcript") {
+        const text = typeof payload.text === "string" ? payload.text.slice(0, 4_000) : "";
+        if (text) {
+          await camelRun
+            .voiceTranscript(session, {
+              speaker: typeof payload.user === "string" ? payload.user : "unknown",
+              text,
+              startedAt: typeof payload.startedAt === "number" ? payload.startedAt : Date.now(),
+              endedAt: typeof payload.at === "number" ? payload.at : Date.now(),
+            })
+            .catch(() => {});
+        }
+        return { ok: true };
+      }
+
+      if (type === "turn" && call) {
+        const id = typeof payload.id === "string" ? payload.id : randomUUID();
+        const speechEndAt = new Date(Number(payload.speechEndAt) || Date.now());
+        const askedAt = new Date(Number(payload.askedAt) || Date.now());
+        const firstAudioAt = new Date(Number(payload.firstAudioAt) || Date.now());
+        await db
+          .query(
+            `insert into voice_turns (id, bot, session, speech_end_at, asked_at, first_audio_at)
+             values ($1, $2, $3, $4, $5, $6)
+             on conflict (id) do nothing`,
+            [id, call.bot, session, speechEndAt, askedAt, firstAudioAt],
+          )
+          .catch(() => {});
+        analytics?.recordVoiceTurn({
+          id,
+          bot: call.bot,
+          session,
+          speech_end_at: speechEndAt,
+          asked_at: askedAt,
+          first_audio_at: firstAudioAt,
+        });
+        return { ok: true };
+      }
+
+      return { ok: true };
+    },
+  };
+}

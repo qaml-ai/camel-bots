@@ -167,6 +167,8 @@ export interface BuilderConfig {
   prompt?: PromptMode;
   /** The About me line test is on (src/discord/bio-test.ts): set_bot_profile says its line too. */
   bioTest?: boolean;
+  /** How long a manager brief's in-process follow loop waits (0 disables background follow on stateless Workers). */
+  managerFollowMs?: number;
   /**
    * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: a used-up day says to buy credits, and
    * camel-builder is told of free AI and credits (creditsNote). Absent, all is as before.
@@ -703,6 +705,7 @@ export class Builder {
       sendNotice: notice => this.sendManagerNotice(notice),
       credits: config.credits,
       ...(managerModel ? { model: managerModel } : {}),
+      ...(config.managerFollowMs !== undefined ? { followMs: config.managerFollowMs } : {}),
       ...(config.templates === false ? { templates: false } : {}),
       ...(config.v2Skills === false ? { useSkills: false } : {}),
     });

@@ -136,7 +136,13 @@ import { Schedules } from "../../src/app/schedules.ts";
 import { nextCron, parseCron } from "../../src/app/cron.ts";
 import { Webhooks } from "../../src/app/webhooks.ts";
 import { Feeds } from "../../src/app/feeds.ts";
+import { FEED_LIMITS } from "../../src/app/feed-parser.ts";
 import { Outbound } from "../../src/app/outbound.ts";
+import {
+  hasBundledTemplates,
+  registerBundledTemplates,
+  type BundledTemplates,
+} from "../../src/templates/assemble.ts";
 import { FetchHosts } from "../../src/ops/fetch-hosts.ts";
 import { BotSecrets } from "../../src/app/bot-secrets.ts";
 import { CamelRun } from "../../src/app/camelrun.ts";
@@ -227,6 +233,7 @@ import {
   partitionAppsByPool,
   type PoolAppSpec,
 } from "./app-gateway-pool-do.ts";
+import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
 import type {
   ActivityType,
   FetcherLike,
@@ -389,6 +396,7 @@ export interface WorkerEnv {
   SHARED_GATEWAY?: DurableObjectNamespaceLike;
   APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
   VOICE_SERVICE?: FetcherLike;
+  DISPATCH_SERVICE?: FetcherLike;
   ASSETS?: FetcherLike;
 
   // Non-secret config vars
@@ -427,6 +435,7 @@ export interface WorkerEnv {
   GPT_CREDIT_MULTIPLIER?: string;
   DECIDE_DAILY_USD?: string;
   VOICE?: string;
+  ELEVENLABS_VOICE?: string;
   BIO_TEST?: string;
   SHARED_PRESENCE?: string;
   CREATORS?: string;
@@ -908,7 +917,10 @@ export interface WorkerNode {
   readonly versions?: Versions;
   readonly rest?: DiscordRest;
   readonly voice?: WorkerVoiceProxy;
+  readonly voiceController?: WorkerVoiceController;
   readonly dispatcher?: Dispatcher;
+  readonly schedules?: Schedules;
+  readonly feeds?: Feeds;
   readonly webhooks?: Webhooks;
   readonly pagePictures?: PagePictures;
   readonly apps?: DiscordApps;
@@ -942,6 +954,41 @@ export interface WorkerNode {
 
 // Isolate-level pure-JS TypeScript bundler/typechecker (reuses parsed ES2023 + SDK lib ASTs across requests).
 const sharedBuilds = new WorkerBuilds();
+
+const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
+let templatesLoadPromise: Promise<void> | null = null;
+
+/**
+ * Lazily hydrates the in-memory templates bundle (`src/templates/assemble.ts`) once per Worker isolate
+ * from R2 (`platform/templates-bundle.json.gz`) so `use_template` and `create_bot` work on diskless Workers.
+ */
+async function ensureTemplatesLoaded(bucket: R2BucketLike | undefined): Promise<void> {
+  if (!bucket || hasBundledTemplates()) return;
+  if (!templatesLoadPromise) {
+    templatesLoadPromise = (async () => {
+      try {
+        const obj = await bucket.get(TEMPLATES_R2_KEY);
+        if (!obj) return;
+        const gzBytes = new Uint8Array(await obj.arrayBuffer());
+        const stream = new Response(gzBytes).body!.pipeThrough(new DecompressionStream("gzip"));
+        const text = await new Response(stream).text();
+        const parsed = JSON.parse(text) as BundledTemplates;
+        if (parsed && Array.isArray(parsed.catalog) && parsed.files && typeof parsed.files === "object") {
+          registerBundledTemplates(parsed);
+        }
+      } catch (error) {
+        templatesLoadPromise = null;
+        console.error(
+          JSON.stringify({
+            type: "cf_worker_templates_load_failed",
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+    })();
+  }
+  await templatesLoadPromise;
+}
 
 /**
  * Instantiates a full-parity pure-Workers control-plane node from Cloudflare bindings (`env`).
@@ -1073,7 +1120,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const store: BotStoreLike | undefined = options.store ?? workerdStore;
   const pool: CodeExecutor | undefined = options.pool ?? workerdExec;
 
-  const voice = env.VOICE_SERVICE ? createWorkerVoiceProxy(env.VOICE_SERVICE, env, db) : undefined;
+  let voiceController: WorkerVoiceController | undefined;
+  let voice: WorkerVoiceProxy | undefined = env.VOICE_SERVICE
+    ? createWorkerVoiceProxy(env.VOICE_SERVICE, env, db)
+    : undefined;
 
   const directory = db
     ? new PgBotDirectory(db, async (bot, guild) => {
@@ -1139,6 +1189,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   };
 
   let dispatcher: Dispatcher | undefined;
+  let schedules: Schedules | undefined;
+  let feeds: Feeds | undefined;
   let webhooks: Webhooks | undefined;
   let pagePictures: PagePictures | undefined;
   let apps: DiscordApps | undefined;
@@ -1275,9 +1327,16 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           })
         : undefined;
 
-    const schedules = new Schedules(db);
+    schedules = new Schedules(db);
     webhooks = new Webhooks(db, publicUrl);
-    const feeds = new Feeds(db);
+    const feedOutbound = new Outbound({
+      maxResponseBytes: FEED_LIMITS.bytes,
+      maxFileBytes: FEED_LIMITS.bytes,
+      perMinute: 1000,
+      perMinuteBytes: 1024 * 1024 * 1024,
+      ...(options.fetch || rawGlobalFetch ? { fetch: options.fetch ?? rawGlobalFetch } : {}),
+    });
+    feeds = new Feeds(db, feedOutbound);
 
     const helpTo = (env.HELP_TO ?? HELP_TO_DEFAULT)
       .split(",")
@@ -1444,6 +1503,28 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       publicUrl,
     });
 
+    if (env.VOICE_SERVICE) {
+      voiceController = createWorkerVoice({
+        voiceService: env.VOICE_SERVICE,
+        env,
+        db,
+        directory,
+        restOf: async (bot) => {
+          const profile = await directory.bot(bot);
+          return profile?.app && apps ? (await apps.client(profile.app)).rest : effectiveRest;
+        },
+        camelRun: new CamelRun(camelRunConfig),
+        publicUrl,
+        sharedAppId: sharedAppId || "0",
+        credits,
+        agents,
+        blobsStore,
+        analytics: analyticsSink,
+        nodeName,
+      });
+      voice = voiceController;
+    }
+
     const fetchHosts = new FetchHosts();
     const outbound = new Outbound({
       fetchHosts,
@@ -1557,11 +1638,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
       await transaction(db, async (sql) => {
         await versions.release(bot, version, sql, healBase);
-        await schedules.sync(bot, stored.manifest, sql);
+        await schedules!.sync(bot, stored.manifest, sql);
         if (twitch) await twitch.sync(bot, stored.manifest, sql);
         else await sql.query("delete from twitch_follows where bot = $1", [bot]);
         await webhooks!.sync(bot, stored.manifest, sql);
-        await feeds.sync(bot, stored.manifest, sql);
+        await feeds!.sync(bot, stored.manifest, sql);
       });
       twitch?.kick();
       await releaseBot(admin, bot, stored.manifest);
@@ -1734,6 +1815,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         v2Tenant,
         ...(env.BUILDER_V2_MODEL ? { v2Model: env.BUILDER_V2_MODEL } : {}),
         ...(env.MANAGER_V2_MODEL ? { v2ManagerModel: env.MANAGER_V2_MODEL } : {}),
+        managerFollowMs: 0,
         ...(env.BUILDER_VISION_MODEL ? { visionModel: env.BUILDER_VISION_MODEL } : {}),
         outbound,
         prompt: resolvedPromptMode,
@@ -1774,12 +1856,13 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       previewTool: (input) => bots!.previewTool(input),
     });
 
+    const activeVoice = voice;
     const bans = new Bans({
       db,
       node: nodeName,
       publicLinkOff: (bot, reason) => publicLinks.turnOff(bot, "team", true, true, reason),
       unbindServer: (bot, guild) => bots!.unbindServer(bot, guild),
-      ...(voice ? { leaveVoice: (bot: string, guild: string) => voice.leave(bot, guild) } : {}),
+      ...(activeVoice ? { leaveVoice: (bot: string, guild: string) => activeVoice.leave(bot, guild) } : {}),
       ...(builder ? { removeEditor: (bot: string, person: string) => builder!.sharing.removeByTeam(bot, person) } : {}),
       removeCreator: (user, reason, author) => creators.remove(user, { reason, author }),
       ...(builder ? { stopBuilder: (user: string) => builder!.stopTurn(user) } : {}),
@@ -1972,7 +2055,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     versions,
     rest,
     voice,
+    voiceController,
     dispatcher,
+    schedules,
+    feeds,
     webhooks,
     pagePictures,
     apps,
@@ -2285,31 +2371,50 @@ async function handleGatewayDispatch(
 
   const dedupKey = `gw:${envelope.source}:${envelope.applicationId ?? envelope.shardId}:${envelope.type}:${envelope.meta?.seq ?? envelope.receivedAt}`;
 
-  // Forward voice gateway signaling events to VOICE_SERVICE container when present,
+  // Forward voice gateway signaling events to VOICE_SERVICE container ONLY when an active/joining
+  // `voice_calls` row exists for (app, guild) — keeps idle voice containers at $0 and avoids wasted subrequests —
   // AND continue routing VOICE_STATE_UPDATE to bots listening to `onVoice` events!
   let forwardedToVoice = false;
   if (
     (envelope.type === "VOICE_STATE_UPDATE" || envelope.type === "VOICE_SERVER_UPDATE") &&
     node.env.VOICE_SERVICE
   ) {
-    forwardedToVoice = true;
     const guildId =
       envelope.data && typeof envelope.data === "object" && typeof (envelope.data as { guild_id?: unknown }).guild_id === "string"
         ? (envelope.data as { guild_id: string }).guild_id
         : undefined;
-    const forward = node.env.VOICE_SERVICE.fetch("https://voice.internal/_internal/voice/gateway-event", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(node.env.INTERNAL_SECRET ? { "x-internal-secret": node.env.INTERNAL_SECRET } : {}),
-        ...(guildId ? { "x-voice-guild-id": guildId } : {}),
-      },
-      body: JSON.stringify(envelope),
-    }).catch((err) => console.error("voice forward failed:", err));
-    if (track) track(forward);
-    else await forward;
-    if (envelope.type === "VOICE_SERVER_UPDATE") {
-      return jsonResponse({ ok: true, accepted: true, routedEvents: 1, forwardedToVoice: true, dedupKey });
+    const appId =
+      envelope.source === "shared"
+        ? (node.env.DISCORD_APPLICATION_ID ?? "")
+        : (envelope.applicationId ?? "");
+    let hasActiveCall = !node.db;
+    if (node.db && appId && guildId) {
+      const { rowCount } = await node.db
+        .query("select 1 from voice_calls where app = $1 and guild = $2 limit 1", [appId, guildId])
+        .catch(() => ({ rowCount: 0 }));
+      hasActiveCall = Boolean(rowCount);
+    }
+    if (hasActiveCall && guildId) {
+      forwardedToVoice = true;
+      const forward = node.env.VOICE_SERVICE.fetch("https://voice.internal/voice/v2/gateway-event", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(node.env.INTERNAL_SECRET ? { "x-internal-secret": node.env.INTERNAL_SECRET } : {}),
+          "x-voice-guild-id": guildId,
+        },
+        body: JSON.stringify({
+          type: envelope.type,
+          app: appId,
+          guild: guildId,
+          data: envelope.data,
+        }),
+      }).catch((err) => console.error("voice forward failed:", err));
+      if (track) track(forward);
+      else await forward;
+      if (envelope.type === "VOICE_SERVER_UPDATE") {
+        return jsonResponse({ ok: true, accepted: true, routedEvents: 1, forwardedToVoice: true, dedupKey });
+      }
     }
   }
 
@@ -2767,7 +2872,12 @@ export async function handleWorkerRequest(
     pathname === "/_internal/gateway/dispatch" ||
     pathname === "/_internal/gateway/apps" ||
     pathname === "/_internal/gateway/app-status" ||
-    pathname === "/_internal/gateway/status";
+    pathname === "/_internal/gateway/status" ||
+    pathname === "/_internal/schedule/dispatch" ||
+    pathname === "/_internal/voice/callback";
+  if (!isLightweightGatewayInternal && env.BLOBS && !hasBundledTemplates()) {
+    await ensureTemplatesLoaded(env.BLOBS);
+  }
   const node = createWorkerNode(env, {
     ...options,
     ...(isLightweightGatewayInternal && !options?.mode ? { mode: "dispatch" } : {}),
@@ -2867,6 +2977,58 @@ export async function handleWorkerRequest(
           }
         }
         return jsonResponse({ ok: true });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/schedule/dispatch") {
+        const body = (await request.json().catch(() => null)) as {
+          key?: string;
+          events?: BotEvent[];
+          alreadyInInbox?: boolean;
+        } | null;
+        if (!body || typeof body.key !== "string" || !Array.isArray(body.events) || body.events.length === 0) {
+          return jsonResponse({ ok: false, error: "invalid_schedule_dispatch" }, 400);
+        }
+        if (body.alreadyInInbox) {
+          for (let i = 0; i < body.events.length; i++) {
+            const ev = body.events[i]!;
+            const deliveryKey =
+              ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+              (body.events.length === 1 ? body.key : `${body.key}:${i}`);
+            await node.dispatchEvent(ev, deliveryKey);
+          }
+          if (node.db) {
+            await node.db
+              .query(
+                "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
+                [body.key],
+              )
+              .catch(() => {});
+          }
+          return jsonResponse({ ok: true, accepted: true, count: body.events.length });
+        }
+        const accepted = node.inbox
+          ? await node.inbox.accept(body.key, body.events)
+          : (await Promise.all(body.events.map((ev, i) => node.dispatchEvent(ev, `${body.key}:${i}`))), true);
+        return jsonResponse({ ok: true, accepted, count: body.events.length });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/managers/sweep") {
+        if (!node.builder) {
+          return jsonResponse({ ok: true, skipped: "builder_not_configured" });
+        }
+        await node.builder.managers.sweep();
+        return jsonResponse({ ok: true });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/voice/callback") {
+        if (!node.voiceController) {
+          return jsonResponse({ ok: false, error: "voice_controller_not_configured" }, 503);
+        }
+        const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!body || typeof body !== "object") {
+          return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+        }
+        return jsonResponse(await node.voiceController.handleCallback(body));
       }
 
       if (pathname.startsWith("/_internal/voice/")) {
@@ -2971,6 +3133,9 @@ export interface ScheduledTickSummary {
   appPoolsReconciled: number;
   byoAppsPartitioned: number;
   schedulesTriggered: number;
+  inboxSwept?: number;
+  feedsTicked?: boolean;
+  managersSwept?: boolean;
   errors: string[];
 }
 
@@ -3080,56 +3245,134 @@ export async function runWorkerScheduled(
       );
     }
 
-    // 3. Trigger due bot schedules (`bot_schedules` where `next_at <= now()`).
-    if (node.db) {
-      try {
-        const { rows } = await node.db.query<DueScheduleRow>(
-          `select bot, name, source, cron, interval_ms, next_at
-           from bot_schedules
-           where next_at <= $1
-           order by next_at asc
-           limit 50`,
-          [now.toISOString()],
+    // 3. Claim and fan out due bot schedules & alarms using full `Schedules.claimDue()` parity
+    //    (preserves `guild`, `data`, `once`/`claim`, `scope: 'guild'` fan-out, paused bots, and schedule pauses).
+    const dispatchScheduledBatch = async (
+      items: Array<{ key: string; events: BotEvent[]; alreadyInInbox?: boolean }>,
+    ): Promise<number> => {
+      let dispatched = 0;
+      const concurrency = 25;
+      for (let i = 0; i < items.length; i += concurrency) {
+        const wave = items.slice(i, i + concurrency);
+        await Promise.all(
+          wave.map(async (item) => {
+            try {
+              if (env.DISPATCH_SERVICE) {
+                const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/schedule/dispatch", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify(item),
+                });
+                await res.body?.cancel().catch(() => {});
+                if (res.ok) dispatched += item.events.length;
+                else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
+              } else if (item.alreadyInInbox) {
+                for (let idx = 0; idx < item.events.length; idx++) {
+                  const ev = item.events[idx]!;
+                  await node.dispatchEvent(ev, item.events.length === 1 ? item.key : `${item.key}:${idx}`);
+                }
+                if (node.db) {
+                  await node.db
+                    .query("update event_inbox set done_at = now() where key = $1", [item.key])
+                    .catch(() => {});
+                }
+                dispatched += item.events.length;
+              } else if (node.inbox) {
+                await node.inbox.accept(item.key, item.events);
+                dispatched += item.events.length;
+              } else {
+                for (let idx = 0; idx < item.events.length; idx++) {
+                  await node.dispatchEvent(item.events[idx]!, item.key);
+                }
+                dispatched += item.events.length;
+              }
+            } catch (error) {
+              summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+            }
+          }),
         );
-        for (const row of rows) {
-          let nextAt: Date;
-          if (row.cron) {
-            nextAt = nextCron(parseCron(row.cron), now);
-          } else {
-            const intervalMs = Math.max(60_000, Number(row.interval_ms ?? 60_000));
-            nextAt = new Date(now.getTime() + intervalMs);
-          }
+      }
+      return dispatched;
+    };
 
-          // Advance next_at optimistically with a conditional update so concurrent ticks never double-fire.
-          const updated = await node.db.query(
-            `update bot_schedules set next_at = $1 where bot = $2 and name = $3 and next_at = $4`,
-            [nextAt.toISOString(), row.bot, row.name, row.next_at],
-          );
-          if (!updated.rowCount) continue;
-
-          const scheduledAt = new Date(row.next_at).getTime();
-          const deliveryKey = `sched:${row.bot}:${row.name}:${scheduledAt}`;
-          const event: ScheduleEvent = {
-            kind: "schedule",
-            bot: row.bot,
-            guild: null,
-            channel: null,
-            user: null,
-            name: row.name,
-            at: now.getTime(),
-            scheduledAt,
-            firedAt: now.getTime(),
-            delivery: deliveryKey,
-          };
-          if (node.inbox) {
-            await node.inbox.accept(deliveryKey, [event]);
-          } else {
-            await node.dispatchEvent(event, deliveryKey);
-          }
-          summary.schedulesTriggered++;
+    if (node.schedules) {
+      try {
+        const schedStart = Date.now();
+        const maxBatches = env.DISPATCH_SERVICE ? 15 : 2;
+        const batchSize = 100;
+        for (let batch = 0; batch < maxBatches; batch++) {
+          if (Date.now() - schedStart > 35_000) break;
+          const claimed = await node.schedules.claimDue(batchSize);
+          if (claimed.length === 0) break;
+          const items = claimed.map((event) => {
+            const key = event.once
+              ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+              : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+            return { key, events: [{ ...event, delivery: key }] };
+          });
+          summary.schedulesTriggered += await dispatchScheduledBatch(items);
+          if (claimed.length < batchSize) break;
         }
       } catch (error) {
         summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    // 4. Poll RSS/Atom feeds (`Feeds.tick`) and sweep pending `event_inbox` rows (e.g. `feed:*` events).
+    if (node.feeds) {
+      try {
+        await Promise.race([
+          node.feeds.tick(),
+          new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
+        ]);
+        summary.feedsTicked = true;
+      } catch (error) {
+        summary.errors.push(`feeds: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    if (node.db && env.DISPATCH_SERVICE) {
+      try {
+        const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
+          `update event_inbox
+           set node = $1, session = $2
+           where key in (
+             select key from event_inbox
+             where done_at is null
+               and due_at <= now()
+               and node is null
+               and created_at > now() - interval '6 hours'
+             order by due_at asc
+             limit 50
+             for update skip locked
+           )
+           returning key, events`,
+          ["cf-worker", node.sessionId],
+        );
+        if (rows.length > 0) {
+          summary.inboxSwept = await dispatchScheduledBatch(
+            rows
+              .filter((r) => Array.isArray(r.events) && r.events.length > 0)
+              .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true })),
+          );
+        }
+      } catch (error) {
+        summary.errors.push(`inbox_sweep: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    // 5. Sweep open `manager_briefs` so delegated bot manager agents settle and deliver answers reliably.
+    if (env.DISPATCH_SERVICE) {
+      try {
+        const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/managers/sweep", {
+          method: "POST",
+          headers,
+        });
+        await res.body?.cancel().catch(() => {});
+        if (res.ok) summary.managersSwept = true;
+        else summary.errors.push(`managers_sweep: HTTP ${res.status}`);
+      } catch (error) {
+        summary.errors.push(`managers_sweep: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 

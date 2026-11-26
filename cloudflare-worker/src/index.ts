@@ -12,6 +12,12 @@
 export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export {
+  createWorkerVoice,
+  sendGatewayVoiceState,
+  type WorkerVoiceController,
+  type WorkerVoiceDeps,
+} from "./worker-voice.ts";
+export {
   WorkerAesTokenVault,
   WorkerInbox,
   createEnvFetch,
