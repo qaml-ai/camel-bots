@@ -1040,4 +1040,42 @@ describe("Cloudflare Workers pure control plane", () => {
     );
     assert.equal(seenRedirects[1], "manual");
   });
+
+  it("routes run.camelai.com fetches inside handleWorkerRequest through CAMELRUN_V2 and CAMELRUN_INGRESS service bindings", async () => {
+    const v2Calls: Array<{ url: string; redirect?: string }> = [];
+    const ingressCalls: Array<{ url: string }> = [];
+
+    const env: WorkerEnv = {
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_V2: {
+        async fetch(input, init) {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          v2Calls.push({ url, redirect: init?.redirect });
+          return new Response(JSON.stringify({ ok: true, via: "v2" }), { status: 200 });
+        },
+      },
+      CAMELRUN_INGRESS: {
+        async fetch(input) {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          ingressCalls.push({ url });
+          return new Response(JSON.stringify({ ok: true, via: "ingress" }), { status: 200 });
+        },
+      },
+      ASSETS: {
+        async fetch() {
+          const r1 = await globalThis.fetch("https://run.camelai.com/v2/agents/test", { redirect: "error" });
+          const r2 = await globalThis.fetch("https://run.camelai.com/healthz");
+          return new Response(JSON.stringify({ a: await r1.json(), b: await r2.json() }), { status: 200 });
+        },
+      },
+    };
+
+    const res = await handleWorkerRequest(new Request("https://bots.camelai.com/test-camelrun-routing"), env);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { a: { via: string }; b: { via: string } };
+    assert.equal(body.a.via, "v2");
+    assert.equal(body.b.via, "ingress");
+    assert.deepEqual(v2Calls, [{ url: "https://run.camelai.com/v2/agents/test", redirect: "manual" }]);
+    assert.deepEqual(ingressCalls, [{ url: "https://run.camelai.com/healthz" }]);
+  });
 });

@@ -27,6 +27,7 @@
  * - Static SPA asset fallback (`env.ASSETS`)
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createPool, transaction, type Db } from "../../src/db.ts";
 import { R2ObjectStore, type R2BucketLike } from "../../src/storage/r2-object-store.ts";
@@ -241,27 +242,67 @@ registerImageRenderer({
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
+const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
+
+function resolveServiceBindingForUrl(input: RequestInfo | URL, env: WorkerEnv | undefined): FetcherLike | null {
+  if (!env || (!env.CAMELRUN_V2 && !env.CAMELRUN_INGRESS)) return null;
+  let parsed: URL;
+  try {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  let camelRunHost = "run.camelai.com";
+  if (env.CAMELRUN_URL) {
+    try {
+      camelRunHost = new URL(env.CAMELRUN_URL).hostname;
+    } catch {}
+  }
+  if (parsed.hostname !== camelRunHost && parsed.hostname !== "run.camelai.com") {
+    return null;
+  }
+  if ((parsed.pathname === "/v2" || parsed.pathname.startsWith("/v2/")) && env.CAMELRUN_V2) {
+    return env.CAMELRUN_V2;
+  }
+  if (env.CAMELRUN_INGRESS) {
+    return env.CAMELRUN_INGRESS;
+  }
+  return null;
+}
 
 /**
- * Cloudflare Workers `fetch()` throws `TypeError: Invalid redirect value` whenever `redirect: "error"` is passed
- * (used across `src/` for SSRF protection). This wrapper translates `redirect: "error"` to `redirect: "manual"` and
- * rejects any 3xx redirect response with a `TypeError`, preserving strict no-redirect semantics on Workers.
+ * Cloudflare Workers `fetch()` compatibility wrapper:
+ * 1. Routes same-zone `run.camelai.com` subrequests through zero-hop Service Bindings
+ *    (`env.CAMELRUN_V2` for `/v2/*`, `env.CAMELRUN_INGRESS` otherwise) via `AsyncLocalStorage`,
+ *    avoiding Cloudflare same-zone Worker route HTTP 530 errors.
+ * 2. Translates `redirect: "error"` (unsupported on Workers) to `redirect: "manual"` and rejects
+ *    any 3xx redirect response with a `TypeError`, preserving strict no-redirect SSRF protection.
  */
 export function wrapFetchForWorkers(baseFetch: typeof globalThis.fetch): typeof globalThis.fetch {
   if ((baseFetch as unknown as Record<symbol, unknown>)[FETCH_COMPAT_INSTALLED]) {
     return baseFetch;
   }
   const wrapped: typeof globalThis.fetch = async (input, init) => {
+    const serviceBinding = resolveServiceBindingForUrl(input, workerEnvStorage.getStore());
     const wantsError =
       init?.redirect === "error" ||
       (init?.redirect === undefined && input instanceof Request && input.redirect === "error");
+
+    const invoke = (reqInput: RequestInfo | URL, reqInit?: RequestInit): Promise<Response> => {
+      if (serviceBinding) {
+        const normalized = reqInput instanceof URL ? reqInput.toString() : reqInput;
+        return serviceBinding.fetch(normalized, reqInit);
+      }
+      return baseFetch(reqInput, reqInit);
+    };
+
     if (!wantsError) {
-      return baseFetch(input, init);
+      return invoke(input, init);
     }
     const nextInit: RequestInit = { ...init, redirect: "manual" };
     const nextInput = input instanceof Request && input.redirect === "error" ? new Request(input, nextInit) : input;
-    const response =
-      nextInput !== input ? await baseFetch(nextInput) : await baseFetch(input, nextInit);
+    const response = nextInput !== input ? await invoke(nextInput) : await invoke(input, nextInit);
     if (
       REDIRECT_STATUSES.has(response.status) ||
       (response.status >= 300 && response.status < 400 && response.headers.has("location"))
@@ -321,6 +362,8 @@ export interface WorkerEnv {
   WORKERD?: ServiceBindingFetcher;
   IMAGES?: CloudflareImagesBinding;
   SVG_RENDERER?: SvgRendererServiceBinding;
+  CAMELRUN_V2?: FetcherLike;
+  CAMELRUN_INGRESS?: FetcherLike;
   SHARED_GATEWAY?: DurableObjectNamespaceLike;
   APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
   VOICE_SERVICE?: FetcherLike;
@@ -2686,6 +2729,7 @@ export async function handleWorkerRequest(
   ctx?: WorkerExecutionContextLike,
   options?: WorkerNodeOptions,
 ): Promise<Response> {
+  return workerEnvStorage.run(env, async () => {
   const url = new URL(request.url);
   const { pathname } = url;
 
@@ -2889,6 +2933,7 @@ export async function handleWorkerRequest(
     if (ctx) ctx.waitUntil(cleanup());
     else await cleanup();
   }
+  });
 }
 
 export interface ScheduledTickSummary {
@@ -2922,6 +2967,7 @@ export async function runWorkerScheduled(
   ctx?: WorkerExecutionContextLike,
   options?: WorkerNodeOptions,
 ): Promise<ScheduledTickSummary> {
+  return workerEnvStorage.run(env, async () => {
   const node = createWorkerNode(env, {
     ...options,
     ...(options?.mode ? {} : { mode: "dispatch" }),
@@ -3063,4 +3109,5 @@ export async function runWorkerScheduled(
     if (ctx) ctx.waitUntil(cleanup);
     else await cleanup;
   }
+  });
 }

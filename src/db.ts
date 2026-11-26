@@ -49,7 +49,7 @@ export function createPool(connectionString: string, options: Omit<pg.PoolConfig
   // An idle client whose connection drops emits 'error' on the pool; unheard, that would crash the process.
   // Ignore benign "This socket has been closed." events emitted during deliberate `pool.end()` teardown on Workers/Hyperdrive.
   const logPoolError = (error: Error) => {
-    if (pool.ending && error.message === "This socket has been closed.") return;
+    if ((pool.ending || pool.ended) && error.message === "This socket has been closed.") return;
     console.error("postgres:", error.message);
   };
   pool.on("error", logPoolError);

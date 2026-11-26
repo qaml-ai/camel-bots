@@ -35,10 +35,11 @@
   },
 
   // Zero containers: 100% pure Cloudflare Workers + Durable Objects control plane.
-  // Production custom routes (instant edge routing on proxied Cloudflare zone camelai.com):
+  // Production Custom Domains (origin-level Worker bindings so same-zone Workers like `camelrun-v2-prod`
+  // can call `https://bots.camelai.com/builder/mcp/v2` and webhooks without HTTP 530 zone-route loops):
   "routes": [
-    { "pattern": "bots.camelai.com/*", "zone_name": "camelai.com" },
-    { "pattern": "bots-next.camelai.com/*", "zone_name": "camelai.com" }
+    { "pattern": "bots.camelai.com", "custom_domain": true },
+    { "pattern": "bots-next.camelai.com", "custom_domain": true }
   ],
 
   // Postgres 17 (PlanetScale aws-us-west-2-3.pg.psdb.cloud) via Cloudflare Hyperdrive:
@@ -61,7 +62,9 @@
     }
   ],
 
-  // Zero-hop Service Bindings to BotShardDO (`camel-bots-workerd`), Voice (`camel-bots-voice`), SVG renderer (`camelrun-v2-svg-renderer`), and self-dispatch (`DISPATCH_SERVICE`):
+  // Zero-hop Service Bindings to BotShardDO (`camel-bots-workerd`), Voice (`camel-bots-voice`),
+  // SVG renderer (`camelrun-v2-svg-renderer`), CamelRun v2 (`camelrun-v2-prod` / `camelrun-v2-ingress`),
+  // and self-dispatch (`DISPATCH_SERVICE`):
   "services": [
     {
       "binding": "WORKERD",
@@ -74,6 +77,14 @@
     {
       "binding": "SVG_RENDERER",
       "service": "camelrun-v2-svg-renderer"
+    },
+    {
+      "binding": "CAMELRUN_V2",
+      "service": "camelrun-v2-prod"
+    },
+    {
+      "binding": "CAMELRUN_INGRESS",
+      "service": "camelrun-v2-ingress"
     },
     {
       "binding": "DISPATCH_SERVICE",
