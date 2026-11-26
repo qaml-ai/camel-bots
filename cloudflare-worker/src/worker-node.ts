@@ -2874,6 +2874,7 @@ export async function handleWorkerRequest(
     pathname === "/_internal/gateway/app-status" ||
     pathname === "/_internal/gateway/status" ||
     pathname === "/_internal/schedule/dispatch" ||
+    pathname === "/_internal/schedules/claim" ||
     pathname === "/_internal/feeds/tick" ||
     pathname === "/_internal/voice/callback";
   if (!isLightweightGatewayInternal && env.BLOBS && !hasBundledTemplates()) {
@@ -3027,6 +3028,46 @@ export async function handleWorkerRequest(
         }
         await work;
         return jsonResponse({ ok: true, accepted: true, items: items.length });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/schedules/claim") {
+        if (!node.schedules || !env.DISPATCH_SERVICE) {
+          return jsonResponse({ ok: true, claimed: 0 });
+        }
+        const body = (await request.json().catch(() => ({}))) as { rounds?: number; batchSize?: number };
+        const rounds = Math.min(Math.max(1, Number(body.rounds ?? 2) || 2), 4);
+        const batchSize = Math.min(Math.max(10, Number(body.batchSize ?? 100) || 100), 150);
+        const internalHeaders: Record<string, string> = { "content-type": "application/json" };
+        if (env.INTERNAL_SECRET) internalHeaders["x-internal-secret"] = env.INTERNAL_SECRET;
+        let totalClaimed = 0;
+        const started = Date.now();
+        for (let r = 0; r < rounds; r++) {
+          if (Date.now() - started > 20_000) break;
+          const claimed: ScheduleEvent[] = await node.schedules.claimDue(batchSize);
+          if (claimed.length === 0) break;
+          totalClaimed += claimed.length;
+          const items: Array<{ key: string; events: ScheduleEvent[] }> = claimed.map((event) => {
+            const key = event.once
+              ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+              : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+            return { key, events: [{ ...event, delivery: key }] };
+          });
+          // Pack 10 events per async 202 dispatch call
+          const chunks: Array<Array<{ key: string; events: ScheduleEvent[] }>> = [];
+          for (let i = 0; i < items.length; i += 10) chunks.push(items.slice(i, i + 10));
+          await Promise.all(
+            chunks.map(async (batch) => {
+              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+                method: "POST",
+                headers: internalHeaders,
+                body: JSON.stringify({ batch }),
+              });
+              await res.arrayBuffer().catch(() => {});
+            }),
+          );
+          if (claimed.length < batchSize) break;
+        }
+        return jsonResponse({ ok: true, claimed: totalClaimed });
       }
 
       if (request.method === "POST" && pathname === "/_internal/feeds/tick") {
@@ -3346,15 +3387,39 @@ export async function runWorkerScheduled(
       return dispatched;
     };
 
-    if (node.schedules) {
+    if (env.DISPATCH_SERVICE) {
+      // Fan out 6 parallel claimers (each uses `FOR UPDATE OF s SKIP LOCKED` in `Schedules.claimDue`)
+      // for up to 1,200+ schedules/minute without blocking the cron isolate.
       try {
-        const schedStart = Date.now();
-        const maxBatches = env.DISPATCH_SERVICE ? 20 : 2;
-        const batchSize = 100;
-        for (let batch = 0; batch < maxBatches; batch++) {
-          if (Date.now() - schedStart > 20_000) break;
-          const claimed = await node.schedules.claimDue(batchSize);
-          if (claimed.length === 0) break;
+        const workers = 6;
+        const results = await Promise.all(
+          Array.from({ length: workers }, async (_, idx) => {
+            try {
+              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedules/claim", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ rounds: 2, batchSize: 100 }),
+              });
+              const data = (await res.json().catch(() => null)) as { claimed?: number } | null;
+              if (!res.ok) {
+                summary.errors.push(`schedules_claim_${idx}: HTTP ${res.status}`);
+                return 0;
+              }
+              return Number(data?.claimed ?? 0);
+            } catch (error) {
+              summary.errors.push(`schedules_claim_${idx}: ${error instanceof Error ? error.message : String(error)}`);
+              return 0;
+            }
+          }),
+        );
+        summary.schedulesTriggered += results.reduce((a, b) => a + b, 0);
+      } catch (error) {
+        summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else if (node.schedules) {
+      try {
+        const claimed = await node.schedules.claimDue(100);
+        if (claimed.length > 0) {
           const items = claimed.map((event) => {
             const key = event.once
               ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
@@ -3362,7 +3427,6 @@ export async function runWorkerScheduled(
             return { key, events: [{ ...event, delivery: key }] };
           });
           summary.schedulesTriggered += await dispatchScheduledBatch(items);
-          if (claimed.length < batchSize) break;
         }
       } catch (error) {
         summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
