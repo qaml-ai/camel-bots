@@ -66,7 +66,7 @@ jobs:
           npm ci --prefer-offline --no-audit --no-fund
           npm --prefix web ci --prefer-offline --no-audit --no-fund
           npm --prefix cloudflare-worker ci --prefer-offline --no-audit --no-fund
-          npm run web:build
+          npm --prefix web run build
       - name: Deploy camel-bots-workerd (BotShardDO)
         if: steps.changes.outputs.workerd == 'true'
         working-directory: workerd
@@ -84,8 +84,7 @@ jobs:
         run: npx wrangler deploy
       - name: Verify live health check
         run: |
-          curl -fsS "https://camel-bots-worker.miguel-85b.workers.dev/healthz?db=1"
+          curl -fsS "https://bots.camelai.com/healthz?db=1"
           echo ""
-          if curl -fsS "https://bots.camelai.com/healthz?db=1" >/dev/null 2>&1; then
-            echo "bots.camelai.com healthy"
-          fi
+          curl -fsS "https://bots-next.camelai.com/healthz?db=1"
+          echo ""

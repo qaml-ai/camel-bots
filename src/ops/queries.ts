@@ -910,19 +910,43 @@ export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", c
     db,
     by === "day" ? "ops_events_daily" : "ops_events_hourly",
     async ch => {
-      const [{ rows: teamRows }, rawRows] = await Promise.all([
+      const [{ rows: teamRows }, rawRows, pgHistoryRes] = await Promise.all([
         db.query<{ bot: string }>(`select bot from app_bots b where ${TEAM_SQL("b.owner")}`, [team]),
         by === "day"
           ? readClickHouseEventKindDays(ch, { days: count }).then(rows =>
               rows.map(row => ({ hour: `${row.day}T00:00:00.000Z`, bot: row.bot, kind: row.kind, usage: row.usage, n: row.n })),
             )
           : readClickHouseEventKindHours(ch, { hours: count }),
+        by === "day"
+          ? db.query<{ hour: Date; bot: string; kind: string; usage: string; n: string | number }>(`
+              select (c.day::timestamp at time zone 'UTC') as hour, c.bot, c.kind, c.usage, c.n
+              from ops_event_counts c
+              join ops_event_days d on d.day = c.day
+              where d.through >= (d.day + 1)::timestamp at time zone 'UTC'
+                and c.day >= (now() at time zone 'UTC')::date - ($1::int - 1)`, [count]).catch(() => ({ rows: [] }))
+          : db.query<{ hour: Date; bot: string; kind: string; usage: string; n: string | number }>(`
+              select h.hour, h.bot, h.kind, h.usage, h.n
+              from ops_event_kind_hours h
+              join ops_event_kind_days d on d.day = h.day
+              where d.through >= (d.day + 1)::timestamp at time zone 'UTC'
+                and h.hour >= now() - make_interval(hours => $1::int)`, [count]).catch(() => ({ rows: [] })),
       ]);
+      const pgCoveredBuckets = new Set<string>();
+      const pgRows = pgHistoryRes.rows.map(row => {
+        const hourIso = row.hour instanceof Date ? row.hour.toISOString() : new Date(row.hour).toISOString();
+        pgCoveredBuckets.add(hourIso);
+        return { hour: hourIso, bot: row.bot, kind: row.kind, usage: row.usage, n: Number(row.n) };
+      });
+      // Blend completed historical PG rollup buckets (pre-WAE) with live WAE buckets (post-cutover):
+      const mergedRows = [
+        ...pgRows,
+        ...rawRows.filter(row => !pgCoveredBuckets.has(row.hour)),
+      ];
       const teamBots = new Set(teamRows.map(row => row.bot));
       const grouped = new Map<string, {
         hour: string; kind: string; ok: number; failed: number; used: number; quiet: number; ai: number; heard: number; untracked: number; team: boolean;
       }>();
-      for (const row of rawRows) {
+      for (const row of mergedRows) {
         if (!row.n) continue;
         const isTeam = teamBots.has(row.bot);
         const key = `${row.hour}\0${row.kind}\0${isTeam ? "1" : "0"}`;
@@ -1017,14 +1041,46 @@ export async function daily(db: Db, team: string[], days: number) {
           versions as (
             select (v.created_at at time zone 'utc')::date as day, count(*)::int as n from bot_versions v
             where v.created_at >= ${since} and v.bot not in (select bot from team_bots) group by 1
+          ),
+          pg_done as (
+            select day from ops_event_days where day >= ${first} and through >= (day + 1)::timestamp at time zone 'utc'
+          ),
+          pg_bot_counts as (
+            select c.day, c.bot,
+              coalesce(sum(c.n) filter (where c.usage in ('used','quiet')), 0) as n,
+              coalesce(sum(c.n) filter (where c.usage = 'failed'), 0) as failed,
+              coalesce(sum(c.n) filter (where c.usage = 'quiet'), 0) as quiet,
+              coalesce(sum(c.n) filter (where c.usage = 'heard'), 0) as heard,
+              coalesce(sum(c.n) filter (where c.usage = 'ai'), 0) as ai,
+              coalesce(sum(c.n) filter (where c.usage = 'untracked'), 0) as untracked
+            from ops_event_counts c join pg_done d using (day)
+            where c.bot not in (select bot from team_bots) group by c.day, c.bot
+          ),
+          pg_event_days as (
+            select day, sum(n)::int as events, sum(failed)::int as failed_events, sum(quiet)::int as quiet,
+              sum(heard)::int as heard, sum(ai)::int as ai, sum(untracked)::int as untracked_events,
+              count(*) filter (where n > 0)::int as bots_active
+            from pg_bot_counts group by day
+          ),
+          pg_people_days as (
+            select d.day, p.people_reached from pg_done d cross join lateral (
+              select count(distinct user_id)::int as people_reached from ops_event_people
+              where day = d.day and bot not in (select bot from team_bots)
+            ) p
           )
           select to_char(s.day, 'YYYY-MM-DD') as day, now() as clock,
             s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' as before_member_window,
             coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
             coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
-            coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published
+            coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published,
+            (pd.day is not null) as pg_rolled_up,
+            coalesce(pev.bots_active, 0) as pg_bots_active, coalesce(pev.events, 0) as pg_events,
+            coalesce(pev.failed_events, 0) as pg_failed_events, coalesce(pp.people_reached, 0) as pg_people_reached,
+            coalesce(pev.quiet, 0) as pg_quiet, coalesce(pev.heard, 0) as pg_heard,
+            coalesce(pev.ai, 0) as pg_ai, coalesce(pev.untracked_events, 0) as pg_untracked_events
           from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
             left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
+            left join pg_done pd using (day) left join pg_event_days pev using (day) left join pg_people_days pp using (day)
           order by s.day`, [team, days]),
       ]);
       const now = (baseRows[0]?.clock as Date | undefined) ?? new Date();
@@ -1036,15 +1092,21 @@ export async function daily(db: Db, team: string[], days: number) {
       });
       return baseRows.map(row => {
         const day = row.day as string;
-        const ev = chStats.get(day);
+        const usePg = Boolean(row.pg_rolled_up);
+        const ev = usePg ? undefined : chStats.get(day);
         return {
           day,
           signups: row.signups as number, builders_active: row.builders_active as number, builder_messages: row.builder_messages as number,
           active_users: row.active_users as number, bots_created: row.bots_created as number, bots_first_live: row.bots_first_live as number,
           versions_published: row.versions_published as number,
-          bots_active: ev?.bots_active ?? 0, events: ev?.events ?? 0, failed_events: ev?.failed_events ?? 0,
-          people_reached: row.before_member_window ? null : (ev?.people_reached ?? 0),
-          quiet: ev?.quiet ?? 0, heard: ev?.heard ?? 0, ai: ev?.ai ?? 0, untracked_events: ev?.untracked_events ?? 0,
+          bots_active: usePg ? (row.pg_bots_active as number) : (ev?.bots_active ?? 0),
+          events: usePg ? (row.pg_events as number) : (ev?.events ?? 0),
+          failed_events: usePg ? (row.pg_failed_events as number) : (ev?.failed_events ?? 0),
+          people_reached: row.before_member_window ? null : (usePg ? (row.pg_people_reached as number) : (ev?.people_reached ?? 0)),
+          quiet: usePg ? (row.pg_quiet as number) : (ev?.quiet ?? 0),
+          heard: usePg ? (row.pg_heard as number) : (ev?.heard ?? 0),
+          ai: usePg ? (row.pg_ai as number) : (ev?.ai ?? 0),
+          untracked_events: usePg ? (row.pg_untracked_events as number) : (ev?.untracked_events ?? 0),
         };
       });
     },

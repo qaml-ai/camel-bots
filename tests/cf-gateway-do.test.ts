@@ -525,12 +525,12 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     });
     await ctx.flush();
 
-    // Dispatches forwarded through DISPATCH_SERVICE with INTERNAL_SECRET.
-    assert.equal(forwarded.length, 2);
-    assert.equal(forwarded[1]!.url, "https://internal/_internal/gateway/dispatch");
-    assert.equal(forwarded[1]!.secret, "super-secret");
-    assert.equal(forwarded[1]!.body.type, "MESSAGE_CREATE");
-    assert.equal(forwarded[1]!.body.shardId, 2);
+    // Noisy events like READY are filtered inside the DO; actionable events like MESSAGE_CREATE forward through DISPATCH_SERVICE.
+    assert.equal(forwarded.length, 1);
+    assert.equal(forwarded[0]!.url, "https://internal/_internal/gateway/dispatch");
+    assert.equal(forwarded[0]!.secret, "super-secret");
+    assert.equal(forwarded[0]!.body.type, "MESSAGE_CREATE");
+    assert.equal(forwarded[0]!.body.shardId, 2);
 
     // POST /command: presence update, OP 8 guild member chunking, OP 4 voice state update.
     const presRes = await gatewayDo.fetch(

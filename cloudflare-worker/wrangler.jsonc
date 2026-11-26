@@ -2,8 +2,13 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "camel-bots-worker",
   "main": "src/index.ts",
+  "workers_dev": false,
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
   "define": {
     "__filename": "\"/worker/index.js\"",
     "__dirname": "\"/worker\""
@@ -29,6 +34,12 @@
   },
 
   // Zero containers: 100% pure Cloudflare Workers + Durable Objects control plane.
+  // Production custom routes (instant edge routing on proxied Cloudflare zone camelai.com):
+  "routes": [
+    { "pattern": "bots.camelai.com/*", "zone_name": "camelai.com" },
+    { "pattern": "bots-next.camelai.com/*", "zone_name": "camelai.com" }
+  ],
+
   // Postgres 17 (PlanetScale aws-us-west-2-3.pg.psdb.cloud) via Cloudflare Hyperdrive:
   "hyperdrive": [
     {
@@ -163,8 +174,8 @@
     "TRIAGE_DIGEST": "email",
     "SHARED_SHARD_COUNT": "1",
     "APP_GATEWAY_POOLS": "16",
-    "GATEWAY_CRON_ENABLED": "false",
+    "GATEWAY_CRON_ENABLED": "true",
     "APP_POOL_COUNT": "16",
-    "WORKER_ORIGIN": "https://camel-bots-worker.miguel-85b.workers.dev"
+    "WORKER_ORIGIN": "https://bots.camelai.com"
   }
 }

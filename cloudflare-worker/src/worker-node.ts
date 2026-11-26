@@ -848,8 +848,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     options.db ??
     (connectionString
       ? createPool(connectionString, {
-          max: 5,
-          idleTimeoutMillis: 1_000,
+          max: 2,
+          idleTimeoutMillis: 500,
           connectionTimeoutMillis: 5_000,
         })
       : undefined);
@@ -911,10 +911,21 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const mailer = createWorkerMailer(env, options.fetch);
 
   const aeCfg = cfAnalyticsConfigFromEnv(envMap);
+  const analyticsFetch: typeof globalThis.fetch | undefined =
+    options.fetch ??
+    (env.WORKERD
+      ? (input, init) => {
+          const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          if (urlStr.includes("/v1/analytics/ingest")) {
+            return env.WORKERD!.fetch(input, init);
+          }
+          return globalThis.fetch(input, init);
+        }
+      : undefined);
   const analytics = aeCfg
     ? new CfAnalyticsClient({
         ...aeCfg,
-        ...(options.fetch ? { fetch: options.fetch } : {}),
+        ...(analyticsFetch ? { fetch: analyticsFetch } : {}),
       })
     : undefined;
   const analyticsSink = analytics?.canWrite ? new AnalyticsSink({ cfClient: analytics }) : undefined;

@@ -914,12 +914,46 @@ export interface SharedGatewayEnv {
   [key: string]: unknown;
 }
 
+/**
+ * Only Discord Gateway dispatch event types that `camel-bots-worker` actually processes.
+ * Filtering noisy/ignored events (`READY`, `RESUMED`, `PRESENCE_UPDATE`, `TYPING_START`, etc.)
+ * inside the DO avoids thousands of wasted Worker invocations and Hyperdrive PG connections.
+ */
+export const FORWARDED_GATEWAY_EVENTS = new Set([
+  "MESSAGE_CREATE",
+  "MESSAGE_UPDATE",
+  "MESSAGE_DELETE",
+  "MESSAGE_DELETE_BULK",
+  "MESSAGE_REACTION_ADD",
+  "MESSAGE_REACTION_REMOVE",
+  "GUILD_MEMBER_ADD",
+  "GUILD_MEMBER_REMOVE",
+  "GUILD_CREATE",
+  "GUILD_UPDATE",
+  "GUILD_DELETE",
+  "CHANNEL_CREATE",
+  "CHANNEL_UPDATE",
+  "VOICE_STATE_UPDATE",
+  "VOICE_SERVER_UPDATE",
+  "GUILD_AUDIT_LOG_ENTRY_CREATE",
+  "ENTITLEMENT_CREATE",
+  "ENTITLEMENT_UPDATE",
+  "ENTITLEMENT_DELETE",
+  "SUBSCRIPTION_CREATE",
+  "SUBSCRIPTION_UPDATE",
+  "SUBSCRIPTION_DELETE",
+  "INTERACTION_CREATE",
+]);
+
 /** Creates a dispatch forwarder that posts GatewayDispatchEnvelope to DISPATCH_SERVICE or HTTP endpoint. */
 export function createDispatchForwarder(
   env: { INTERNAL_SECRET?: string; DISPATCH_URL?: string; WORKER_ORIGIN?: string; DISPATCH_SERVICE?: FetcherLike },
   fetchImpl: typeof fetch = fetch,
 ): (envelope: GatewayDispatchEnvelope) => Promise<void> {
   return async (envelope) => {
+    if (!FORWARDED_GATEWAY_EVENTS.has(envelope.type)) return;
+    // Skip bulk GUILD_CREATE bursts on reconnect/startup for BYO apps when already known? Wait: keep GUILD_CREATE,
+    // but skip noisy READY/RESUMED/PRESENCE_UPDATE/TYPING_START/etc. already excluded above.
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
     const body = JSON.stringify(envelope);

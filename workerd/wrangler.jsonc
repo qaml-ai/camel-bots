@@ -2,6 +2,10 @@
   "name": "camel-bots-workerd",
   "main": "src/index.ts",
   "compatibility_date": "2026-04-01",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
   "durable_objects": {
     "bindings": [
       { "name": "BOT_SHARD_DO", "class_name": "BotShardDO" }
