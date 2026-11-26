@@ -61,7 +61,7 @@
     }
   ],
 
-  // Zero-hop Service Bindings to BotShardDO (`camel-bots-workerd`), Voice (`camel-bots-voice`), and self-dispatch (`DISPATCH_SERVICE`):
+  // Zero-hop Service Bindings to BotShardDO (`camel-bots-workerd`), Voice (`camel-bots-voice`), SVG renderer (`camelrun-v2-svg-renderer`), and self-dispatch (`DISPATCH_SERVICE`):
   "services": [
     {
       "binding": "WORKERD",
@@ -70,6 +70,10 @@
     {
       "binding": "VOICE_SERVICE",
       "service": "camel-bots-voice"
+    },
+    {
+      "binding": "SVG_RENDERER",
+      "service": "camelrun-v2-svg-renderer"
     },
     {
       "binding": "DISPATCH_SERVICE",

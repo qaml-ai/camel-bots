@@ -487,6 +487,42 @@ test("createCfSvgRenderer calls service binding with sanitized SVG and rejects u
   );
 });
 
+test("createCfSvgRenderer adapts XML declaration, dimensions, background, and inline base64 images for camelrun-v2-svg-renderer", async () => {
+  const samplePng = await encodeRgbaToPng({ width: 8, height: 4, rgba: new Uint8Array(8 * 4 * 4) });
+  const pngB64 = Buffer.from(samplePng.data).toString("base64");
+  let lastBody: Record<string, unknown> | undefined;
+
+  const serviceBinding = {
+    async fetch(req: Request): Promise<Response> {
+      lastBody = (await req.json()) as Record<string, unknown>;
+      return new Response(new Uint8Array(samplePng.data), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    },
+  };
+
+  const renderer = createCfSvgRenderer({ serviceBinding });
+  const svg =
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2">` +
+    `<image x="0" y="0" width="4" height="2" href="data:image/png;base64,${pngB64}"/>` +
+    `</svg>`;
+
+  const rendered = await renderer.renderSvg(svg, { width: 8, background: "#0f172a" });
+  assert.equal(rendered.width, 8);
+  assert.equal(rendered.height, 4);
+
+  const sentSvg = String(lastBody?.svg ?? "");
+  assert.ok(!sentSvg.includes("<?xml"), "XML declaration must be stripped");
+  assert.ok(sentSvg.includes('viewBox="0 0 4 2"'), "original coordinate space preserved in viewBox");
+  assert.ok(sentSvg.includes('width="8"'), "target width written onto root <svg>");
+  assert.ok(sentSvg.includes('height="4"'), "proportional target height written onto root <svg>");
+  assert.ok(sentSvg.includes('<rect width="100%" height="100%" fill="#0f172a"/>'), "background rect injected");
+  assert.ok(sentSvg.includes('href="img_0"'), "inline base64 image rewritten to files key");
+  assert.deepEqual(lastBody?.files, { img_0: { data: pngB64 } });
+});
+
 test("createCfSvgRenderer supports pure WASM resvgInit and throws clearly when unconfigured", async () => {
   const samplePng = await encodeRgbaToPng({ width: 3, height: 2, rgba: new Uint8Array(3 * 2 * 4) });
   let initCalls = 0;

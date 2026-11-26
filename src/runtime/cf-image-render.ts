@@ -321,12 +321,110 @@ function validateRenderedPng(pngBytes: Uint8Array): RenderedPng {
   return { data: pngBytes, width: info.width, height: info.height };
 }
 
+function escapeXmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function parseSvgLength(value: string | undefined): number {
+  if (!value) return 0;
+  const trimmed = value.trim();
+  return /^(?:\d+(?:\.\d+)?|\.\d+)(?:px)?$/i.test(trimmed) ? Number.parseFloat(trimmed) : 0;
+}
+
+function adaptSvgForServiceBinding(prepared: PreparedSvg): {
+  svg: string;
+  files?: Record<string, { data: string }>;
+} {
+  // 1. Strip XML processing instructions (e.g. `<?xml version="1.0"?>`) which strict SVG services reject.
+  let svg = prepared.sanitizedSvg.replace(/^\s*<\?xml\b[\s\S]*?\?>\s*/i, "");
+
+  // 2. Apply explicit width / height / background onto the root <svg> element so services that
+  //    read dimensions solely from SVG markup (like `camelrun-v2-svg-renderer`) honor options.
+  const rootMatch = /<svg\b([^>]*?)(\/?)>/i.exec(svg);
+  if (rootMatch && (prepared.width !== undefined || prepared.height !== undefined || prepared.background !== undefined)) {
+    let attrs = rootMatch[1] ?? "";
+    const selfClosing = rootMatch[2] === "/";
+
+    const readAttr = (name: string): string | undefined => {
+      const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(attrs);
+      return m ? (m[1] ?? m[2]) : undefined;
+    };
+    const setAttr = (name: string, value: string): void => {
+      const re = new RegExp(`(\\b${name}\\s*=\\s*)(?:"[^"]*"|'[^']*')`, "i");
+      if (re.test(attrs)) {
+        attrs = attrs.replace(re, `$1"${escapeXmlAttr(value)}"`);
+      } else {
+        attrs = `${attrs} ${name}="${escapeXmlAttr(value)}"`;
+      }
+    };
+
+    if (prepared.width !== undefined || prepared.height !== undefined) {
+      const rawW = parseSvgLength(readAttr("width"));
+      const rawH = parseSvgLength(readAttr("height"));
+      const viewBoxRaw = readAttr("viewBox");
+      const vbParts = viewBoxRaw?.trim().split(/[\s,]+/).map(Number);
+      const vbW = vbParts?.length === 4 && Number.isFinite(vbParts[2]) && vbParts[2]! > 0 ? vbParts[2]! : 0;
+      const vbH = vbParts?.length === 4 && Number.isFinite(vbParts[3]) && vbParts[3]! > 0 ? vbParts[3]! : 0;
+      const intrinsicW = rawW || vbW;
+      const intrinsicH = rawH || vbH;
+
+      // Preserve the original coordinate space via viewBox before overriding width/height.
+      if (!viewBoxRaw && intrinsicW > 0 && intrinsicH > 0) {
+        setAttr("viewBox", `0 0 ${intrinsicW} ${intrinsicH}`);
+      }
+
+      let targetW = prepared.width;
+      let targetH = prepared.height;
+      if (targetW !== undefined && targetH === undefined && intrinsicW > 0 && intrinsicH > 0) {
+        targetH = Math.max(1, Math.round((intrinsicH * targetW) / intrinsicW));
+      } else if (targetH !== undefined && targetW === undefined && intrinsicW > 0 && intrinsicH > 0) {
+        targetW = Math.max(1, Math.round((intrinsicW * targetH) / intrinsicH));
+      }
+      if (targetW !== undefined) setAttr("width", String(targetW));
+      if (targetH !== undefined) setAttr("height", String(targetH));
+    }
+
+    const bgRect = prepared.background !== undefined
+      ? `<rect width="100%" height="100%" fill="${escapeXmlAttr(prepared.background)}"/>`
+      : "";
+    const replacement = selfClosing
+      ? (bgRect ? `<svg${attrs}>${bgRect}</svg>` : `<svg${attrs}/>`)
+      : `<svg${attrs}>${bgRect}`;
+    svg = svg.slice(0, rootMatch.index) + replacement + svg.slice(rootMatch.index + rootMatch[0].length);
+  }
+
+  // 3. Extract inline raster `data:image/(png|jpeg|jpg);base64,...` inside `<image>` elements into `files`
+  //    so `camelrun-v2-svg-renderer`'s strict `<image href="name">` file map works seamlessly.
+  const files: Record<string, { data: string }> = {};
+  let imageIdx = 0;
+  svg = svg.replace(/<image\b([^>]*?)(\/?)>/gi, (whole, attrs: string, selfClose: string) => {
+    const rewritten = attrs.replace(
+      /(\b(?:xlink:)?href\s*=\s*)(["'])data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)\2/i,
+      (_m, prefix: string, quote: string, b64: string) => {
+        const cleaned = b64.replace(/\s+/g, "");
+        const key = `img_${imageIdx++}`;
+        files[key] = { data: cleaned };
+        return `${prefix}${quote}${key}${quote}`;
+      },
+    );
+    return rewritten === attrs ? whole : `<image${rewritten}${selfClose}>`;
+  });
+
+  return imageIdx > 0 ? { svg, files } : { svg };
+}
+
 async function renderViaServiceBinding(
   binding: SvgRendererServiceBinding,
   serviceUrl: string,
   prepared: PreparedSvg,
 ): Promise<RenderedPng> {
-  const payload: Record<string, unknown> = { svg: prepared.sanitizedSvg };
+  const adapted = adaptSvgForServiceBinding(prepared);
+  const payload: Record<string, unknown> = { svg: adapted.svg };
+  if (adapted.files) payload.files = adapted.files;
   if (prepared.width !== undefined) payload.width = prepared.width;
   if (prepared.height !== undefined) payload.height = prepared.height;
   if (prepared.background !== undefined) payload.background = prepared.background;
