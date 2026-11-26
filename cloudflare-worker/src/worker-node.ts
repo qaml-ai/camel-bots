@@ -271,6 +271,52 @@ function resolveServiceBindingForUrl(input: RequestInfo | URL, env: WorkerEnv | 
   return null;
 }
 
+async function invokeWorkersCompatFetch(
+  baseFetch: typeof globalThis.fetch,
+  env: WorkerEnv | undefined,
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  const serviceBinding = resolveServiceBindingForUrl(input, env);
+  const wantsError =
+    init?.redirect === "error" ||
+    (init?.redirect === undefined && input instanceof Request && input.redirect === "error");
+
+  const invoke = (reqInput: RequestInfo | URL, reqInit?: RequestInit): Promise<Response> => {
+    if (serviceBinding) {
+      const normalized = reqInput instanceof URL ? reqInput.toString() : reqInput;
+      return serviceBinding.fetch(normalized, reqInit);
+    }
+    return baseFetch(reqInput, reqInit);
+  };
+
+  if (!wantsError) {
+    return invoke(input, init);
+  }
+  const nextInit: RequestInit = { ...init, redirect: "manual" };
+  const nextInput = input instanceof Request && input.redirect === "error" ? new Request(input, nextInit) : input;
+  const response = nextInput !== input ? await invoke(nextInput) : await invoke(input, nextInit);
+  if (
+    REDIRECT_STATUSES.has(response.status) ||
+    (response.status >= 300 && response.status < 400 && response.headers.has("location"))
+  ) {
+    await response.body?.cancel().catch(() => {});
+    throw new TypeError(`Unexpected redirect (${response.status})`);
+  }
+  return response;
+}
+
+/**
+ * Returns a `fetch` bound directly to `env`'s CamelRun Service Bindings (`CAMELRUN_V2` / `CAMELRUN_INGRESS`),
+ * safe for long-lived SSE `ReadableStream` callbacks that execute after `handleWorkerRequest` returns.
+ */
+export function createEnvFetch(
+  env: WorkerEnv,
+  baseFetch: typeof globalThis.fetch = globalThis.fetch,
+): typeof globalThis.fetch {
+  return (input, init) => invokeWorkersCompatFetch(baseFetch, env, input, init);
+}
+
 /**
  * Cloudflare Workers `fetch()` compatibility wrapper:
  * 1. Routes same-zone `run.camelai.com` subrequests through zero-hop Service Bindings
@@ -283,35 +329,8 @@ export function wrapFetchForWorkers(baseFetch: typeof globalThis.fetch): typeof 
   if ((baseFetch as unknown as Record<symbol, unknown>)[FETCH_COMPAT_INSTALLED]) {
     return baseFetch;
   }
-  const wrapped: typeof globalThis.fetch = async (input, init) => {
-    const serviceBinding = resolveServiceBindingForUrl(input, workerEnvStorage.getStore());
-    const wantsError =
-      init?.redirect === "error" ||
-      (init?.redirect === undefined && input instanceof Request && input.redirect === "error");
-
-    const invoke = (reqInput: RequestInfo | URL, reqInit?: RequestInit): Promise<Response> => {
-      if (serviceBinding) {
-        const normalized = reqInput instanceof URL ? reqInput.toString() : reqInput;
-        return serviceBinding.fetch(normalized, reqInit);
-      }
-      return baseFetch(reqInput, reqInit);
-    };
-
-    if (!wantsError) {
-      return invoke(input, init);
-    }
-    const nextInit: RequestInit = { ...init, redirect: "manual" };
-    const nextInput = input instanceof Request && input.redirect === "error" ? new Request(input, nextInit) : input;
-    const response = nextInput !== input ? await invoke(nextInput) : await invoke(input, nextInit);
-    if (
-      REDIRECT_STATUSES.has(response.status) ||
-      (response.status >= 300 && response.status < 400 && response.headers.has("location"))
-    ) {
-      await response.body?.cancel().catch(() => {});
-      throw new TypeError(`Unexpected redirect (${response.status})`);
-    }
-    return response;
-  };
+  const wrapped: typeof globalThis.fetch = (input, init) =>
+    invokeWorkersCompatFetch(baseFetch, workerEnvStorage.getStore(), input, init);
   (wrapped as unknown as Record<symbol, unknown>)[FETCH_COMPAT_INSTALLED] = true;
   return wrapped;
 }
@@ -1108,10 +1127,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     apiKey: camelRunApiKey || "unconfigured",
     url: `${camelRunUrl.replace(/\/+$/, "").replace(/\/v2$/, "")}/v2`,
   };
+  const boundFetch = options.fetch ?? (env.CAMELRUN_V2 || env.CAMELRUN_INGRESS ? createEnvFetch(env) : undefined);
   const camelRunConfig = {
     url: camelRunUrl,
     apiKey: camelRunApiKey || "unconfigured",
-    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(boundFetch ? { fetch: boundFetch } : {}),
     v2: v2Tenant,
   };
 
@@ -1292,7 +1312,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       team,
       gptCostMultiplier,
     });
-    credits.useV2Runtime(v2RuntimeUrl(v2Tenant), v2Tenant.apiKey, options.fetch);
+    credits.useV2Runtime(v2RuntimeUrl(v2Tenant), v2Tenant.apiKey, boundFetch);
 
     const referrals = new Referrals({
       db,
@@ -1384,7 +1404,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       v2Tenant,
       ...(env.BOT_MODEL ? { model: env.BOT_MODEL } : {}),
       ...(env.BOT_MODEL_FALLBACK ? { fallbackModel: env.BOT_MODEL_FALLBACK } : {}),
-      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(boundFetch ? { fetch: boundFetch } : {}),
     });
 
     const runs = new PreviewRuns(db);
@@ -1547,7 +1567,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const draftsV2 = {
       apiKey: v2Tenant.apiKey,
       url: v2RuntimeUrl(v2Tenant),
-      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(boundFetch ? { fetch: boundFetch } : {}),
     };
     const drafts = new Drafts(db, (bot) => draftKey(publicUrl, bot), draftsV2);
     const postAs = { rest: effectiveRest, directory, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) };
@@ -1704,7 +1724,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         testServers,
         publicUrl,
         ...(publicAliases.length ? { publicAliases } : {}),
-        camelRun: { url: camelRunUrl, apiKey: camelRunApiKey, ...(options.fetch ? { fetch: options.fetch } : {}) },
+        camelRun: { url: camelRunUrl, apiKey: camelRunApiKey, ...(boundFetch ? { fetch: boundFetch } : {}) },
         v2Tenant,
         ...(env.BUILDER_V2_MODEL ? { v2Model: env.BUILDER_V2_MODEL } : {}),
         ...(env.MANAGER_V2_MODEL ? { v2ManagerModel: env.MANAGER_V2_MODEL } : {}),
@@ -1744,7 +1764,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(publicAliases.length ? { publicAliases } : {}),
       tenant: () => builderCamelRun.tenant(),
       v2Tenant,
-      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(boundFetch ? { fetch: boundFetch } : {}),
       previewTool: (input) => bots!.previewTool(input),
     });
 
@@ -2667,6 +2687,7 @@ async function handlePureWorkerApiExtras(request: Request, node: WorkerNode): Pr
 function trackStreamingResponse(
   response: Response,
   track: (promise: Promise<unknown>) => void,
+  env?: WorkerEnv,
 ): Response {
   const ct = response.headers.get("content-type") ?? "";
   if (!response.body || !ct.includes("text/event-stream")) return response;
@@ -2684,13 +2705,16 @@ function trackStreamingResponse(
   });
   track(donePromise);
 
+  const runWithEnv = <T>(fn: () => Promise<T>): Promise<T> =>
+    env ? workerEnvStorage.run(env, fn) : fn();
+
   const wrapped = new ReadableStream<Uint8Array>({
     start() {
       reader = source.getReader();
     },
     async pull(controller) {
       try {
-        const { done, value } = await reader!.read();
+        const { done, value } = await runWithEnv(() => reader!.read());
         if (done) {
           controller.close();
           resolveDone();
@@ -2704,7 +2728,7 @@ function trackStreamingResponse(
     },
     async cancel(reason) {
       try {
-        await reader?.cancel(reason);
+        await runWithEnv(() => (reader ? reader.cancel(reason) : Promise.resolve()));
       } catch {
         // Ignore downstream cancel errors.
       } finally {
@@ -2878,7 +2902,7 @@ export async function handleWorkerRequest(
     //    `/b/*`, `/bots/:id/add`, `/activity/api/*`)
     if (node.api) {
       const apiResponse = await node.api(request);
-      if (apiResponse) return trackStreamingResponse(apiResponse, track);
+      if (apiResponse) return trackStreamingResponse(apiResponse, track, env);
     }
 
     // 9. Roblox account linking pages (`/link/*`)

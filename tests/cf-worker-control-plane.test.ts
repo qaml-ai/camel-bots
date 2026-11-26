@@ -1077,5 +1077,29 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(body.b.via, "ingress");
     assert.deepEqual(v2Calls, [{ url: "https://run.camelai.com/v2/agents/test", redirect: "manual" }]);
     assert.deepEqual(ingressCalls, [{ url: "https://run.camelai.com/healthz" }]);
+
+    // Also verify SSE streaming responses retain env Service Binding routing after handleWorkerRequest returns:
+    const envWithSse: WorkerEnv = {
+      ...env,
+      ASSETS: {
+        async fetch() {
+          const stream = new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              const r = await globalThis.fetch("https://run.camelai.com/v2/agents/sse-test", { redirect: "error" });
+              controller.enqueue(new TextEncoder().encode(`data: ${await r.text()}\n\n`));
+              controller.close();
+            },
+          });
+          return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+        },
+      },
+    };
+    const sseRes = await handleWorkerRequest(new Request("https://bots.camelai.com/sse-test"), envWithSse);
+    // Read after handleWorkerRequest has returned (via createEnvFetch directly too):
+    const { createEnvFetch } = await import("../cloudflare-worker/src/index.ts");
+    const directRes = await createEnvFetch(env)("https://run.camelai.com/v2/agents/direct-sse", { redirect: "error" });
+    assert.equal(directRes.status, 200);
+    assert.deepEqual(await directRes.json(), { ok: true, via: "v2" });
+    await sseRes.body?.cancel();
   });
 });

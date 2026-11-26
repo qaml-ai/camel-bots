@@ -14,6 +14,7 @@ export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export {
   WorkerAesTokenVault,
   WorkerInbox,
+  createEnvFetch,
   createWorkerMailer,
   createWorkerNode,
   createWorkerVoiceProxy,
