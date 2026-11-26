@@ -958,38 +958,34 @@ const sharedBuilds = new WorkerBuilds();
 registerDefaultBuilds(sharedBuilds);
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
-let templatesLoadPromise: Promise<void> | null = null;
 
 /**
  * Lazily hydrates the in-memory templates bundle (`src/templates/assemble.ts`) once per Worker isolate
  * from R2 (`platform/templates-bundle.json.gz`) so `use_template` and `create_bot` work on diskless Workers.
+ *
+ * IMPORTANT: Never share an in-flight I/O Promise across requests in Cloudflare Workers (doing so triggers
+ * cross-request promise resolution errors). Cache only the parsed data via `registerBundledTemplates()`.
  */
 async function ensureTemplatesLoaded(bucket: R2BucketLike | undefined): Promise<void> {
   if (!bucket || hasBundledTemplates()) return;
-  if (!templatesLoadPromise) {
-    templatesLoadPromise = (async () => {
-      try {
-        const obj = await bucket.get(TEMPLATES_R2_KEY);
-        if (!obj) return;
-        const gzBytes = new Uint8Array(await obj.arrayBuffer());
-        const stream = new Response(gzBytes).body!.pipeThrough(new DecompressionStream("gzip"));
-        const text = await new Response(stream).text();
-        const parsed = JSON.parse(text) as BundledTemplates;
-        if (parsed && Array.isArray(parsed.catalog) && parsed.files && typeof parsed.files === "object") {
-          registerBundledTemplates(parsed);
-        }
-      } catch (error) {
-        templatesLoadPromise = null;
-        console.error(
-          JSON.stringify({
-            type: "cf_worker_templates_load_failed",
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
-      }
-    })();
+  try {
+    const obj = await bucket.get(TEMPLATES_R2_KEY);
+    if (!obj) return;
+    const gzBytes = new Uint8Array(await obj.arrayBuffer());
+    const stream = new Response(gzBytes).body!.pipeThrough(new DecompressionStream("gzip"));
+    const text = await new Response(stream).text();
+    const parsed = JSON.parse(text) as BundledTemplates;
+    if (parsed && Array.isArray(parsed.catalog) && parsed.files && typeof parsed.files === "object") {
+      registerBundledTemplates(parsed);
+    }
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        type: "cf_worker_templates_load_failed",
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
   }
-  await templatesLoadPromise;
 }
 
 /**
@@ -3399,20 +3395,83 @@ export async function runWorkerScheduled(
     if (node.schedules) {
       try {
         const schedStart = Date.now();
-        const maxBatches = env.DISPATCH_SERVICE ? 14 : 2;
+        const maxItems = env.DISPATCH_SERVICE ? 750 : 100;
         const batchSize = 50;
-        for (let batch = 0; batch < maxBatches; batch++) {
-          if (Date.now() - schedStart > 42_000) break;
+        if (env.DISPATCH_SERVICE) {
+          // Continuous bounded worker pool (concurrency 16, synchronous responses, NO batch barrier) so
+          // 1 slow bot never blocks the other 15 workers from churning through 600-750 schedules/minute
+          // while strictly bounding peak isolate memory (zero OOMs).
+          type SchedItem = { key: string; events: ScheduleEvent[] };
+          const queue: SchedItem[] = [];
+          let totalClaimed = 0;
+          let exhausted = false;
+          let claimInflight: Promise<void> | null = null;
+
+          const refill = async (): Promise<void> => {
+            if (exhausted || totalClaimed >= maxItems || Date.now() - schedStart > 38_000) {
+              exhausted = true;
+              return;
+            }
+            if (!claimInflight) {
+              claimInflight = (async () => {
+                try {
+                  const claimed = await node.schedules!.claimDue(batchSize);
+                  if (claimed.length === 0) {
+                    exhausted = true;
+                    return;
+                  }
+                  totalClaimed += claimed.length;
+                  for (const event of claimed) {
+                    const key = event.once
+                      ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+                      : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+                    queue.push({ key, events: [{ ...event, delivery: key }] });
+                  }
+                  if (claimed.length < batchSize) exhausted = true;
+                } finally {
+                  claimInflight = null;
+                }
+              })();
+            }
+            await claimInflight;
+          };
+
+          await refill();
+          const poolSize = 16;
+          const runWorker = async () => {
+            while (Date.now() - schedStart < 45_000) {
+              if (queue.length === 0) {
+                if (exhausted) break;
+                await refill();
+                if (queue.length === 0) break;
+              }
+              const item = queue.shift()!;
+              try {
+                const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify(item),
+                });
+                await res.arrayBuffer().catch(() => {});
+                if (res.ok) summary.schedulesTriggered += item.events.length;
+                else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
+              } catch (error) {
+                summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+              }
+            }
+          };
+          await Promise.all(Array.from({ length: poolSize }, runWorker));
+        } else {
           const claimed = await node.schedules.claimDue(batchSize);
-          if (claimed.length === 0) break;
-          const items = claimed.map((event) => {
-            const key = event.once
-              ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
-              : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
-            return { key, events: [{ ...event, delivery: key }] };
-          });
-          summary.schedulesTriggered += await dispatchScheduledBatch(items);
-          if (claimed.length < batchSize) break;
+          if (claimed.length > 0) {
+            const items = claimed.map((event) => {
+              const key = event.once
+                ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+                : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+              return { key, events: [{ ...event, delivery: key }] };
+            });
+            summary.schedulesTriggered += await dispatchScheduledBatch(items);
+          }
         }
       } catch (error) {
         summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
