@@ -255,6 +255,7 @@ export const TEXT = {
 
   // Problems on /settings
   problemRoles: (role: string) => `I couldn't give ${role}. In Server Settings > Roles, drag the bot's role above your rank roles.`,
+  problemPerms: "I couldn't change roles because I'm missing the Manage Roles permission in this server. Enable Manage Roles on the bot's role in Server Settings > Roles.",
   problemNick: "I can't change nicknames. The bot needs Manage Nicknames.",
   problemGroup: (id: number, cmd: string) => `Roblox has no group ${id} any more. Pick the group again in /${cmd}.`,
   problemKeyName: "The Key name has to start with ROBLOX_ and use only capital letters, numbers and _, like ROBLOX_API_KEY. It can't be ROBLOX_GAME_SECRET, the game's own secret. Until then, ranking from Discord is off.",
@@ -271,11 +272,15 @@ export const TEXT = {
   pickGroupUnlinked: "Link your Roblox account to pick from your groups, or type the group's link.",
   pickGroupPlaceholder: "Your groups",
   owner: "you're the owner",
+  iveLinked: "I've linked",
   typeGroup: "Type a group link",
   noGroup: "No group",
   groupForm: "Your Roblox group",
   groupField: "Group link or id",
   noSuchGroup: "There's no Roblox group with that link. Copy it from the group's page and try again.",
+  setupGroupBusy: "Roblox is temporarily rate-limited or unreachable, so I couldn't load your groups. Type a group link or try again in a minute.",
+  setupCreateRoleFailed: "I couldn't create the setup roles — check that I have Manage Roles permission in Server Settings > Roles, then try again.",
+  setupRolesAboveBot: (n: number) => `⚠️ ${n} existing ${n === 1 ? "role couldn't" : "roles couldn't"} be matched because ${n === 1 ? "it sits" : "they sit"} at or above my role. Drag my role above them in Server Settings > Roles, then press Match by name again.`,
   presetTitle: "What is this server for?",
   linkedRoleRefused: (role: string) => `I couldn't give you ${role}. In Server Settings > Roles, drag the bot's role above the roles it gives.`,
   suggestTitle: "These look like the same rank",
@@ -290,8 +295,67 @@ export const TEXT = {
   setupAbout: "Members link their Roblox account once on camel's page. This bot gives them roles from it.",
   setupFooter: "Everything else is in /settings, Roblox page.",
   stepGroup: (name: string, ranks: number, members: number) => `✅ **Group** ${name} · ${ranks} ranks · ${members.toLocaleString("en-US")} members`,
+  stepGroupBusy: (name: string, id: number) => `⚠️ **Group** ${name} (\`${id}\`) — Roblox is temporarily rate-limited or unreachable. Existing roles are unchanged.`,
+  stepGroupInvalid: (id: number) => `⚠️ **Group** \`${id}\` was not found on Roblox. Pick a valid group on the Group page.`,
   stepNoGroup: "⬜ **Group** None. Members are only linked.",
-  stepRoles: (ranks: number, linked: string) => `${ranks || linked ? "✅" : "⬜"} **Roles** ${ranks} ${ranks === 1 ? "rank gives" : "ranks give"} a role${linked ? ` · ${linked} for everyone linked` : ""}`,
+  stepRoles: (ranks: number, linked: string, other = 0) => {
+    const parts: string[] = [];
+    if (ranks || !other) parts.push(`${ranks} ${ranks === 1 ? "rank gives" : "ranks give"} a role`);
+    if (other) parts.push(`${other} other ${other === 1 ? "binding" : "bindings"}`);
+    if (linked) parts.push(`${linked} for everyone linked`);
+    return `${ranks || other || linked ? "✅" : "⬜"} **Roles** ${parts.join(" · ")}`;
+  },
+  stepLastSync: (when: string | null) => when ? `✅ **Last successful sync** ${when}` : "⬜ **Last successful sync** never run",
+  checkSetup: "Check setup",
+  rolesGroupBusy: "⚠️ Roblox is temporarily rate-limited or unreachable, so live group ranks couldn't be loaded. Existing bindings are shown below; try again in a minute.",
+  // Read-only admin diagnostic (/… status & Setup → Check setup)
+  diagTitle: "Roblox sync diagnostics",
+  diagFooter: "Read-only check: no roles, ranks or settings were changed.",
+  diagRefresh: "Refresh",
+  diagNotSetUp: (cmd: string) => `⚠️ **Setup** Not finished yet. Run /${cmd} to pick your group and role bindings.`,
+  diagGroupOk: (name: string, id: number, ranks: number) => `✅ **Group** ${name} (\`${id}\`) · ${ranks} assignable ranks`,
+  diagGroupBusy: (name: string, id: number) => `⚠️ **Group** ${name} (\`${id}\`) — Roblox is temporarily rate-limited or unreachable. Existing roles are left unchanged; try again in a minute.`,
+  diagGroupInvalid: (id: number, cmd: string) => `❌ **Group** Roblox group \`${id}\` was not found (invalid or deleted group). Pick a valid group in /${cmd} → Group.`,
+  diagGroupNone: (cmd: string) => `⬜ **Group** None configured (linking only). Pick a group in /${cmd} → Group to sync ranks.`,
+  diagBindingsSummary: (ranks: number, other: number, linked: string) => {
+    const parts = [`${ranks} rank ${ranks === 1 ? "binding" : "bindings"}`];
+    if (other) parts.push(`${other} group/guest/linked ${other === 1 ? "binding" : "bindings"}`);
+    if (linked) parts.push(`${linked} for linked members`);
+    return `✅ **Bindings** ${parts.join(" · ")}`;
+  },
+  diagBindingsNone: (cmd: string) => `⚠️ **Bindings** None configured yet. Add rank-to-role mappings in /${cmd} → Roles.`,
+  diagLastSync: (when: string, everyoneLast: string) => `✅ **Last successful sync** ${when}${everyoneLast ? ` (${everyoneLast})` : ""}`,
+  diagLastSyncNever: "⬜ **Last successful sync** never run",
+  diagMissingPerms: "❌ **Discord permissions** Missing Manage Roles permission (or role access in this server). Enable Manage Roles on the bot's role in Server Settings → Roles.",
+  diagHierarchy: (roles: string, bot: string) => `❌ **Role hierarchy** ${roles} sit at or above ${bot}. In Server Settings → Roles, drag ${bot} above them.`,
+  diagDeletedRoles: (roles: string, cmd: string) => `❌ **Invalid role mapping** ${roles} no longer exist in this server. Remove or replace them in /${cmd} → Roles.`,
+  diagInvalidRanks: (ranks: string, group: string, cmd: string) => `⚠️ **Invalid rank mapping** Rank ${ranks} no longer exists in **${group}**. Update those bindings in /${cmd} → Roles.`,
+  diagUnlinked: (who: string, cmd: string) => `⬜ **Account check** ${who}: no Roblox account linked yet. Run /${cmd} (or press Link Roblox) to link once, then re-check.`,
+  diagMemberBusy: (who: string) => `⚠️ **Account check** ${who}: Roblox is temporarily rate-limited or unreachable, so group ranks couldn't be read. Existing roles are left unchanged; try again in a minute.`,
+  diagMemberHeld: (who: string, account: string, why: string) => `⚠️ **Account check** ${who} (${account}): held by server requirement (${why}).`,
+  diagMemberNotInGroup: (who: string, account: string, group: string) => `⬜ **Account check** ${who} (${account}): linked, not a member of **${group}** on Roblox (no rank roles match).`,
+  diagMemberInGroup: (who: string, account: string, rankName: string, rank: number, group: string, roles: string) =>
+    `✅ **Account check** ${who} (${account}): **${rankName}** (${rank}) in **${group}** → ${roles ? `maps to ${roles}` : "no binding covers this rank yet"}.`,
+  diagMemberLinked: (who: string, account: string) => `✅ **Account check** ${who} (${account}): linked.`,
+  diagRankingOff: "⬜ **Rank changes (optional)** Off in this bot. Linking and Discord role sync still work normally.",
+  diagRankingOthersServer: "⬜ **Rank changes (optional)** Not enabled for this server (only the bot owner's servers or allowed servers can use the owner's Open Cloud key).",
+  diagRankingBadName: "⚠️ **Rank changes (optional)** Invalid Key name setting (must start with `ROBLOX_` and not be `ROBLOX_GAME_SECRET`).",
+  diagRankingMissing: (name: string) => `⬜ **Rank changes (optional)** No Open Cloud key saved as \`${name}\` (not required for linking or role sync). To enable Discord rank changes, the bot owner creates a narrowly scoped Open Cloud key (Groups API: \`group:read\` + \`group:write\` for this group) on create.roblox.com and saves it as secret \`${name}\`.`,
+  diagRankingRefused: (name: string) => `❌ **Rank changes (optional)** Roblox refused \`${name}\` (expired/invalid key, missing \`group:write\` permission for this group, or the key owner's rank isn't above the target rank). Create or fix the Open Cloud key on create.roblox.com and update \`${name}\`.`,
+  diagRankingPaused: "⚠️ **Rank changes (optional)** Paused for 30 minutes by the safety limit after a burst of rank changes.",
+  diagRankingReady: (name: string, cmd: string) => `✅ **Rank changes (optional)** Open Cloud key saved as \`${name}\` (not write-tested here). Staff using /${cmd} must be linked, in the group, and outrank the member and target rank.`,
+  diagNextStep: (stepText: string) => `**Next step:** ${stepText}`,
+  diagNextSetup: (cmd: string) => `Run /${cmd} to pick your Roblox group and configure rank-to-role bindings.`,
+  diagNextBusy: "Wait a minute for Roblox's rate limit or outage to clear, then re-run this check. Existing Discord roles are untouched.",
+  diagNextInvalidGroup: (cmd: string) => `Open /${cmd} → Group and enter a valid Roblox group link or ID.`,
+  diagNextPerms: "In Discord Server Settings → Roles, grant Manage Roles to the bot's role.",
+  diagNextHierarchy: (bot: string) => `In Discord Server Settings → Roles, drag ${bot} above the bound roles.`,
+  diagNextMappings: (cmd: string) => `Open /${cmd} → Roles to remove deleted Discord roles or stale Roblox rank bindings.`,
+  diagNextAddBinds: (cmd: string) => `Open /${cmd} → Roles to bind Roblox group ranks to Discord roles.`,
+  diagNextLink: (cmd: string, isSelf: boolean) => isSelf ? `Run /${cmd} (or click Link Roblox below) to link your account, then test sync.` : `Ask the member to run /${cmd} and link their Roblox account.`,
+  diagNextKeyName: "Update the Key name setting in /settings to a valid ROBLOX_* secret name.",
+  diagNextKeyRefused: (name: string) => `Replace secret ${name} on the bot's page with a valid Open Cloud key scoped to group:read + group:write for this group.`,
+  diagNextHealthy: (cmd: string) => `Setup looks healthy. Have a member run /${cmd} (or press Test it on me in setup) to verify role sync.`,
   stepNickOff: "⬜ **Nicknames** Off in this bot. The bot's owner can turn them on.",
   stepNick: (nick: string) => `✅ **Nicknames** Yours would be **${nick}**.`,
   stepNickNone: "⬜ **Nicknames** None: the Nickname setting is empty.",

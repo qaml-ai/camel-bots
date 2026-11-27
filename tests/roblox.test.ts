@@ -112,6 +112,23 @@ test("Roblox's rate limit: a spent window waits when it turns soon, else fails s
   await assert.rejects(slow.group(7), /rate limit for a group's roles is used up: try again in 33 s/);
 });
 
+test("transient malformed 200 outage payloads throw retryable errors instead of empty groups or null group", async () => {
+  const htmlOutage = new Roblox({
+    base: BASE,
+    fetch: (async () => new Response("<html>temporarily unavailable</html>", { status: 200, headers: { "content-type": "text/html" } })) as typeof globalThis.fetch,
+  });
+  await assert.rejects(htmlOutage.groups(156), (error: unknown) => error instanceof HostError && /unexpected response.*try again in a minute/i.test(error.message));
+  await assert.rejects(htmlOutage.group(7), (error: unknown) => error instanceof HostError && /unexpected response.*try again in a minute/i.test(error.message));
+  await assert.rejects(htmlOutage.user(156), (error: unknown) => error instanceof HostError && /unexpected response.*try again in a minute/i.test(error.message));
+
+  const roles503 = new Roblox({
+    base: BASE,
+    fetch: fakeRoblox((_m, url) => url.pathname === "/groups/v1/groups/7/roles"
+      ? { status: 503, body: { errors: [{ message: "Service unavailable" }] } } : undefined).fetch,
+  });
+  await assert.rejects(roles503.group(7), (error: unknown) => error instanceof HostError && /503|try again/i.test(error.message));
+});
+
 test("setRank: by rank or role name, through Open Cloud with the key, its current role read first; refusals say what to fix", async () => {
   const fake = fakeRoblox();
   const roblox = new Roblox({ base: BASE, fetch: fake.fetch });

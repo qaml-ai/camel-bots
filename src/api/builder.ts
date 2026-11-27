@@ -868,6 +868,14 @@ export class Builder {
       const existing = await this.ownerRoute(owner, sql);
       if (existing && existing.runtime === "v2" && existing.v2_agent) return existing;
       if (existing) {
+        console.warn(JSON.stringify({
+          type: "builder_v1_upgraded_empty",
+          owner,
+          legacyAgent: existing.agent,
+          previousRuntime: existing.runtime,
+          hadV2Agent: Boolean(existing.v2_agent),
+          newV2Agent: agent,
+        }));
         const { rows: [upgraded] } = await sql.query<BuilderRoute>(`
           update builder_agents set runtime = 'v2', v2_agent = coalesce(v2_agent, $2), setup = $3, updated_at = now()
           where owner = $1 and (runtime = 'v1' or v2_agent is null)
