@@ -896,6 +896,49 @@ export class Builder {
     return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits) : undefined;
   }
 
+  /** Operator audit helper: checks v2 history status for a batch of owners without mutating anything. */
+  async checkV1HistoryStatus(owners: string[]) {
+    const tenant = this.v2Tenant;
+    const fetcher = this.config.camelRun.fetch ?? fetch;
+    const { rows } = await this.config.db.query<BuilderRoute & { owner: string }>(
+      "select owner, runtime, agent, v2_agent, setup from builder_agents where owner = any($1::text[])",
+      [owners],
+    );
+    const byOwner = new Map(rows.map(r => [r.owner, r]));
+    return Promise.all(owners.map(async owner => {
+      const row = byOwner.get(owner);
+      if (!row) return { owner, found: false as const };
+      if (!row.v2_agent) {
+        return {
+          owner,
+          found: true as const,
+          runtime: row.runtime,
+          legacyAgent: row.agent,
+          v2Agent: null,
+          messageCount: 0,
+          hasV1: false,
+          firstCreatedAt: null as number | null,
+        };
+      }
+      const [state, firstPage] = await Promise.all([
+        BuilderV2.getState(tenant, row.v2_agent, fetcher).catch(() => null),
+        BuilderV2.getHistoryPage(tenant, row.v2_agent, { after: 0, limit: 5 }, fetcher).catch(() => null),
+      ]);
+      const msgs = firstPage?.messages ?? [];
+      return {
+        owner,
+        found: true as const,
+        runtime: row.runtime,
+        legacyAgent: row.agent,
+        v2Agent: row.v2_agent,
+        messageCount: Number(state?.messageCount ?? msgs.length),
+        hasV1: msgs.some(m => Boolean(m.content?.meta?.v1)),
+        firstCreatedAt: msgs[0]?.createdAt ?? null,
+        stateError: state === null,
+      };
+    }));
+  }
+
   /**
    * Operator backfill helper (Step 1/3): inspects a user's current builder routing and
    * provisions a fresh CamelRun v2 agent ready to receive chunked v1 history imports.

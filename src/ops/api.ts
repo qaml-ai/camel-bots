@@ -290,6 +290,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         const body = await request.json().catch(() => null) as {
           mode?: unknown;
           owner?: unknown;
+          owners?: unknown;
           suffix?: unknown;
           force?: unknown;
           targetAgentId?: unknown;
@@ -301,6 +302,12 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         } | null;
         if (!body || typeof body !== "object") return json({ error: "JSON body required" }, 400);
         try {
+          if (body.mode === "check") {
+            if (!Array.isArray(body.owners) || body.owners.length > 50 || body.owners.some(o => typeof o !== "string")) {
+              return json({ error: "owners must be an array of up to 50 strings" }, 400);
+            }
+            return json({ results: await config.builder.checkV1HistoryStatus(body.owners) });
+          }
           if (body.mode === "init") {
             if (typeof body.owner !== "string" || !body.owner.trim()) return json({ error: "owner is required" }, 400);
             return json(await config.builder.initV1HistoryRestore(body.owner.trim(), {
