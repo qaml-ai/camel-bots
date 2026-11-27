@@ -2130,6 +2130,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       migrationRepair,
       sourceRepair,
       ...(workerdStore ? { storage: workerdStore } : {}),
+      ...(builder ? { builder } : {}),
       ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
       camelRun: opsCamelRun,
       node: nodeName,

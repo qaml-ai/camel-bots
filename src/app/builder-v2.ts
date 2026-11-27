@@ -408,6 +408,30 @@ export class BuilderV2 {
     return (await BuilderV2.provisionWithToken(tenant, key, setup, fetcher)).id;
   }
 
+  /** Fetch agent state by id or key (`GET /v2/agents/:idOrKey`). */
+  static async getState(tenant: BuilderV2Tenant, idOrKey: string, fetcher = fetch): Promise<{ id: string; key: string; repoId?: string | null; messageCount?: number; status?: string; activeRunId?: string | null }> {
+    return builderRequest(fetcher, tenant.apiKey, "GET", "/agents/" + encodeURIComponent(idOrKey), undefined, undefined, v2RuntimeUrl(tenant));
+  }
+
+  /** Fetch a history page by id or key (`GET /v2/agents/:idOrKey/history`). */
+  static async getHistoryPage(tenant: BuilderV2Tenant, idOrKey: string, query: { after?: number; before?: number | "latest"; limit?: number }, fetcher = fetch): Promise<{ messages: V2Message[]; nextAfter: number; nextBefore?: number | null }> {
+    const params = new URLSearchParams();
+    if (query.after !== undefined) params.set("after", String(query.after));
+    if (query.before !== undefined) params.set("before", String(query.before));
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    return builderRequest(fetcher, tenant.apiKey, "GET", `/agents/${encodeURIComponent(idOrKey)}/history?${params.toString()}`, undefined, undefined, v2RuntimeUrl(tenant));
+  }
+
+  /** Import legacy/v1 or exported messages into a CamelRun v2 agent (`POST /v2/agents/:idOrKey/import-history`). */
+  static async importHistory(
+    tenant: BuilderV2Tenant,
+    idOrKey: string,
+    body: { messages?: unknown[]; append?: boolean; compaction?: unknown; appendFromAgentId?: string | null },
+    fetcher = fetch,
+  ): Promise<{ imported: number; appendedFromSource: number; alreadyImported: boolean; messageCount: number }> {
+    return builderRequest(fetcher, tenant.apiKey, "POST", `/agents/${encodeURIComponent(idOrKey)}/import-history`, body, undefined, v2RuntimeUrl(tenant));
+  }
+
   private call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     return builderRequest(this.fetcher, this.config.apiKey, body === undefined ? "GET" : "POST", path, body, signal, this.baseUrl);
   }

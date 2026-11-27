@@ -896,6 +896,131 @@ export class Builder {
     return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits) : undefined;
   }
 
+  /**
+   * Operator backfill helper (Step 1/3): inspects a user's current builder routing and
+   * provisions a fresh CamelRun v2 agent ready to receive chunked v1 history imports.
+   * Preserves any existing v2 workspace repoId and reports whether v1 history is already present.
+   */
+  async initV1HistoryRestore(owner: string, opts?: { suffix?: string; force?: boolean }) {
+    const tenant = this.v2Tenant;
+    const fetcher = this.config.camelRun.fetch ?? fetch;
+    const row = await this.ownerRoute(owner);
+    if (!row) throw new ApiError(404, "not_found", `No builder_agents row for owner ${owner}`);
+
+    let existingMessageCount = 0;
+    let alreadyHasV1 = false;
+    let repoId: string | null = null;
+    if (row.v2_agent) {
+      const state = await BuilderV2.getState(tenant, row.v2_agent, fetcher).catch(() => null);
+      if (state) {
+        existingMessageCount = Number(state.messageCount ?? 0);
+        repoId = state.repoId ?? null;
+      }
+      const firstPage = await BuilderV2.getHistoryPage(tenant, row.v2_agent, { after: 0, limit: 10 }, fetcher).catch(() => null);
+      if (firstPage?.messages?.length) {
+        if (existingMessageCount === 0) existingMessageCount = firstPage.messages.length;
+        alreadyHasV1 = firstPage.messages.some(m => Boolean(m.content?.meta?.v1));
+      }
+    }
+
+    if (alreadyHasV1 && !opts?.force) {
+      return {
+        owner,
+        legacyAgent: row.agent,
+        previousRuntime: row.runtime,
+        previousV2Agent: row.v2_agent,
+        existingMessageCount,
+        alreadyHasV1: true,
+        targetAgentId: row.v2_agent!,
+        targetAgentKey: "",
+        repoId,
+        setup: row.setup ?? "",
+      };
+    }
+
+    const { slug, setup } = await this.ensureV2Definition(tenant);
+    const baseKey = userAgentKey(this.config.publicUrl, owner);
+    const suffix = opts?.suffix?.trim() || "v1r1";
+    const targetAgentKey = row.v2_agent ? `${baseKey}-${suffix}` : baseKey;
+    const upsertPayload = {
+      definition: slug,
+      toolIdentity: { subject: owner, context: { builder: "user" } },
+      ...(repoId ? { repoId } : {}),
+    };
+    let targetAgentId: string;
+    if (repoId) {
+      const upserted = await BuilderV2.upsertAgent(tenant, targetAgentKey, upsertPayload, fetcher);
+      targetAgentId = upserted.id;
+    } else {
+      targetAgentId = await BuilderV2.provision(tenant, targetAgentKey, upsertPayload, fetcher);
+    }
+
+    return {
+      owner,
+      legacyAgent: row.agent,
+      previousRuntime: row.runtime,
+      previousV2Agent: row.v2_agent,
+      existingMessageCount,
+      alreadyHasV1: false,
+      targetAgentId,
+      targetAgentKey,
+      repoId,
+      setup,
+    };
+  }
+
+  /** Operator backfill helper (Step 2/3): imports one chunk of messages into the target v2 agent. */
+  async importV1HistoryChunk(
+    targetAgentId: string,
+    payload: { messages?: unknown[]; append?: boolean; compaction?: unknown; appendFromAgentId?: string | null },
+  ) {
+    return BuilderV2.importHistory(this.v2Tenant, targetAgentId, payload, this.config.camelRun.fetch ?? fetch);
+  }
+
+  /**
+   * Operator backfill helper (Step 3/3): optionally appends existing post-cutover v2 turns
+   * from `appendFromAgentId` onto `targetAgentId`, then atomically flips `builder_agents`.
+   */
+  async commitV1HistoryRestore(
+    owner: string,
+    targetAgentId: string,
+    setup: string,
+    opts?: { appendFromAgentId?: string | null },
+  ) {
+    const tenant = this.v2Tenant;
+    const fetcher = this.config.camelRun.fetch ?? fetch;
+    let appendedFromSource = 0;
+    let messageCount: number | null = null;
+    if (opts?.appendFromAgentId && opts.appendFromAgentId !== targetAgentId) {
+      const res = await BuilderV2.importHistory(
+        tenant,
+        targetAgentId,
+        { append: true, appendFromAgentId: opts.appendFromAgentId },
+        fetcher,
+      );
+      appendedFromSource = res.appendedFromSource;
+      messageCount = res.messageCount;
+    }
+    const updated = await this.forOwner(owner, async sql => {
+      const { rows: [row] } = await sql.query<BuilderRoute>(
+        `update builder_agents set runtime = 'v2', v2_agent = $2, setup = $3, updated_at = now()
+         where owner = $1
+         returning runtime, agent, v2_agent, setup`,
+        [owner, targetAgentId, setup],
+      );
+      return row;
+    });
+    if (!updated) throw new ApiError(404, "not_found", `No builder_agents row for owner ${owner}`);
+    return {
+      owner,
+      runtime: updated.runtime,
+      legacyAgent: updated.agent,
+      v2Agent: updated.v2_agent,
+      appendedFromSource,
+      ...(messageCount !== null ? { messageCount } : {}),
+    };
+  }
+
   private async sendManagerNotice({ owner, requestId, body }: ManagerNotice) {
     // Seamlessly provision/upgrade dormant runtime='v1' rows before delivering a manager notice.
     const existing = await this.ownerRoute(owner);
