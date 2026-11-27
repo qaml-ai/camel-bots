@@ -1556,4 +1556,93 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(retried, [{ id: "m2", delay: 30 }]);
     assert.deepEqual(dispatched, ["bot-q-1"]);
   });
+
+  it("runWorkerScheduled enqueues ops_spend_refresh every 5 minutes and handleWorkerQueue refreshes camelrun_usage_daily", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const queries: Array<{ sql: string; params?: unknown[] }> = [];
+    const db = makeMockDb((sql, params) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    });
+
+    const slowEnqueued: any[] = [];
+    const fastEnqueued: any[] = [];
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "spend-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      JOBS_QUEUE: {
+        async send(body) { fastEnqueued.push(body); },
+        async sendBatch(items) { for (const item of items) fastEnqueued.push(item.body); },
+      },
+      SLOW_QUEUE: {
+        async send(body) { slowEnqueued.push(body); },
+        async sendBatch(items) { for (const item of items) slowEnqueued.push(item.body); },
+      },
+    };
+
+    // Minute 14: should NOT enqueue ops_spend_refresh
+    const min14 = Date.parse("2026-11-27T19:14:00.000Z");
+    await runWorkerScheduled({ cron: "* * * * *", scheduledTime: min14 }, env, undefined, { db, now: () => min14 });
+    assert.equal(slowEnqueued.some((m) => m.kind === "ops_spend_refresh"), false);
+
+    // Minute 15: SHOULD enqueue ops_spend_refresh
+    slowEnqueued.length = 0;
+    const min15 = Date.parse("2026-11-27T19:15:00.000Z");
+    await runWorkerScheduled({ cron: "* * * * *", scheduledTime: min15 }, env, undefined, { db, now: () => min15 });
+    assert.equal(slowEnqueued.some((m) => m.kind === "ops_spend_refresh"), true);
+
+    // Execute ops_spend_refresh via handleWorkerQueue with mocked CamelRun /v2/usage & /v2/billing
+    queries.length = 0;
+    const fetchedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      fetchedUrls.push(url);
+      if (url.includes("/v2/usage")) {
+        return new Response(JSON.stringify({
+          days: [
+            { day: "2026-11-27", model: "azure/gpt-6-luna", kind: "turn", cost: 42.5, platformCost: 42.5, responses: 120, input: 50000, output: 12000 },
+          ],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/v2/billing")) {
+        return new Response(JSON.stringify({ busyAgents: { busy: 7, limit: 250 } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const acked: string[] = [];
+    const batchRes = await handleWorkerQueue(
+      {
+        queue: "camel-bots-slow",
+        messages: [
+          {
+            id: "spend-1",
+            timestamp: new Date(min15),
+            body: { kind: "ops_spend_refresh" },
+            attempts: 1,
+            ack: () => acked.push("spend-1"),
+            retry: () => {},
+          },
+        ],
+        ackAll() {},
+        retryAll() {},
+      },
+      env,
+      undefined,
+      { db, fetch: mockFetch },
+    );
+
+    assert.equal(batchRes.acked, 1);
+    assert.equal(batchRes.retried, 0);
+    assert.deepEqual(acked, ["spend-1"]);
+    assert.ok(fetchedUrls.some((u) => u.includes("/v2/usage?days=")));
+    assert.ok(fetchedUrls.some((u) => u.includes("/v2/billing")));
+    assert.ok(queries.some((q) => q.sql.includes("insert into camelrun_usage_daily")));
+    assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_spend"));
+    assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_busy"));
+  });
 });

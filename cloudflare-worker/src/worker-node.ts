@@ -152,7 +152,7 @@ import {
 } from "../../src/templates/assemble.ts";
 import { FetchHosts } from "../../src/ops/fetch-hosts.ts";
 import { BotSecrets } from "../../src/app/bot-secrets.ts";
-import { CamelRun } from "../../src/app/camelrun.ts";
+import { CamelRun, monthTotal } from "../../src/app/camelrun.ts";
 import {
   DEFAULT_GPT_COST_MULTIPLIER,
   EndUserCredits,
@@ -225,8 +225,10 @@ import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../../src/api/
 import { signinClientFromEnv, webSigninClient } from "../../src/api/discord-signin.ts";
 import { opsHandler } from "../../src/ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp, productionOpsAccess } from "../../src/ops/mcp.ts";
+import { captureCreditDays } from "../../src/ops/money.ts";
 import { OpsReadTokens } from "../../src/ops/read-tokens.ts";
 import { ownerNoticeDm } from "../../src/ops/owner-notices.ts";
+import { captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "../../src/ops/spend.ts";
 import { TRIAGE_DAILY_USD } from "../../src/ops/triage-agent.ts";
 import type {
   AgentEvent,
@@ -425,6 +427,7 @@ export interface WorkerEnv {
   PUBLIC_URL?: string;
   PUBLIC_ALIASES?: string;
   CAMELRUN_URL?: string;
+  CAMELRUN_MONTHLY_CAP_USD?: string;
   CF_WORKERD_URL?: string;
   CF_WORKERD_SHARDS?: string;
   OBJECT_STORE_BUCKET?: string;
@@ -973,8 +976,20 @@ export interface WorkerNode {
   readonly signedInUser?: (request: Request) => Promise<string | null>;
   readonly inbox?: WorkerInbox;
   readonly sessionId: string;
+  readonly refreshOpsSpend?: (now?: Date) => Promise<OpsSpendRefreshResult>;
   dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface OpsSpendRefreshResult {
+  usageRows: number;
+  monthUsd: number | null;
+  busy?: number;
+  builderRead?: number;
+  builderClosed?: number;
+  creditHolders?: number;
+  creditDaysRead?: number;
+  errors: string[];
 }
 
 // Isolate-level pure-JS TypeScript bundler/typechecker (reuses parsed ES2023 + SDK lib ASTs across requests).
@@ -1243,6 +1258,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let activityLaunch: ReturnType<typeof createActivityLaunch> | undefined;
   let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
   let inbox: WorkerInbox | undefined;
+  let refreshOpsSpend: ((now?: Date) => Promise<OpsSpendRefreshResult>) | undefined;
 
   // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
   const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<void> => {
@@ -1735,6 +1751,111 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       await agents!.apply(bot, prepared);
     };
 
+    const usageCamelRun = new CamelRun(camelRunConfig);
+    const parsedCapUsd = Number(env.CAMELRUN_MONTHLY_CAP_USD);
+    const camelRunCapUsd = Number.isFinite(parsedCapUsd) && parsedCapUsd > 0 ? parsedCapUsd : 10_000;
+    refreshOpsSpend = async (now = new Date()): Promise<OpsSpendRefreshResult> => {
+      const result: OpsSpendRefreshResult = { usageRows: 0, monthUsd: null, errors: [] };
+      const saveState = (key: string, value: unknown) =>
+        db.query(
+          `insert into ops_state (key, value, updated_at) values ($1, $2, $3)
+           on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+          [key, JSON.stringify(value), now],
+        );
+
+      // 1. Refresh CamelRun's daily meter (`camelrun_usage_daily`) & monthly spend (`ops_state['camelrun_spend']`).
+      const days = usageMonthDays(now);
+      let rows: Awaited<ReturnType<CamelRun["usage"]>> | null = null;
+      try {
+        rows = await usageCamelRun.usage(days);
+        const spentUsd = monthTotal(rows, now);
+        result.usageRows = rows.length;
+        result.monthUsd = spentUsd;
+        await saveState("camelrun_spend", {
+          month: now.toISOString().slice(0, 7),
+          spentUsd,
+          capUsd: camelRunCapUsd,
+          at: now.toISOString(),
+        });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        result.errors.push(`camelrun_spend: ${msg}`);
+        console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: msg }));
+      }
+      if (rows) {
+        try {
+          await saveUsage(db, rows, days, now);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          result.errors.push(`camelrun_usage: ${msg}`);
+          console.error(JSON.stringify({ type: "ops_camelrun_usage_failed", error: msg }));
+        }
+      }
+
+      // 2. Refresh CamelRun busy agents peak (`ops_state['camelrun_busy']`).
+      try {
+        const { busy, limit } = await usageCamelRun.busyAgents();
+        const day = now.toISOString().slice(0, 10);
+        const { rows: [prev] } = await db.query<{ value: string }>(
+          "select value from ops_state where key = 'camelrun_busy'",
+        );
+        let kept: { day?: string; peak?: number } | null = null;
+        try {
+          kept = prev?.value ? JSON.parse(prev.value) : null;
+        } catch {
+          kept = null;
+        }
+        const peak = Math.max(busy, kept?.day === day && typeof kept.peak === "number" ? kept.peak : 0);
+        result.busy = busy;
+        await saveState("camelrun_busy", { day, busy, peak, limit, at: now.toISOString() });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        result.errors.push(`camelrun_busy: ${msg}`);
+        console.error(JSON.stringify({ type: "ops_camelrun_busy_failed", error: msg }));
+      }
+
+      // 3. Refresh today's builder spend (`builder_spend_daily`) & paid credit balances/days (`credit_balance_days`, `credit_days`).
+      if (credits) {
+        const spendSignal = AbortSignal.timeout(20_000);
+        try {
+          const done = await captureBuilderSpend(
+            db,
+            (owner, signal) => creditBuilderSpent(db, credits!, owner, signal),
+            { perRound: 30, signal: spendSignal },
+          );
+          result.builderRead = done.read;
+          result.builderClosed = done.closed;
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          result.errors.push(`builder_spend: ${msg}`);
+          console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: msg }));
+        }
+
+        if (paidOn) {
+          const creditSignal = AbortSignal.timeout(20_000);
+          try {
+            const done = await captureCreditDays(
+              db,
+              {
+                list: credits.endUsers.list.bind(credits.endUsers),
+                days: credits.days.bind(credits),
+              },
+              { team, perRound: 30, signal: creditSignal, now },
+            );
+            result.creditHolders = done.holders;
+            result.creditDaysRead = done.read;
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            result.errors.push(`credit_days: ${msg}`);
+            console.error(JSON.stringify({ type: "credit_days_capture_failed", error: msg }));
+          }
+        }
+      }
+
+      console.log(JSON.stringify({ type: "cf_worker_ops_spend_refresh", ...result }));
+      return result;
+    };
+
     if (options.mode !== "dispatch") {
     const creditLedger = new CreditLedger({ db, credits });
     const draftsV2 = {
@@ -2199,6 +2320,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     signedInUser,
     inbox,
     sessionId,
+    refreshOpsSpend,
     dispatchEvent,
     async close() {
       if (db) {
@@ -3009,6 +3131,7 @@ export async function handleWorkerRequest(
     pathname === "/_internal/schedule/dispatch" ||
     pathname === "/_internal/schedules/claim" ||
     pathname === "/_internal/feeds/tick" ||
+    pathname === "/_internal/ops/refresh-spend" ||
     pathname === "/_internal/voice/callback" ||
     pathname === "/webhooks/camelrun";
   if (!isLightweightGatewayInternal && env.BLOBS && !hasBundledTemplates()) {
@@ -3218,6 +3341,14 @@ export async function handleWorkerRequest(
         }
         await work;
         return jsonResponse({ ok: true });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/ops/refresh-spend") {
+        if (!node.refreshOpsSpend) {
+          return jsonResponse({ ok: true, skipped: "db_not_configured" });
+        }
+        const refreshed = await node.refreshOpsSpend();
+        return jsonResponse({ ok: refreshed.errors.length === 0, ...refreshed });
       }
 
       if (request.method === "POST" && pathname === "/_internal/managers/sweep") {
@@ -3443,6 +3574,7 @@ export async function runWorkerScheduled(
             { body: { kind: "erlc_tick", sync: true } },
             { body: { kind: "erlc_tick" }, delaySeconds: 20 },
             { body: { kind: "erlc_tick" }, delaySeconds: 40 },
+            ...(now.getUTCMinutes() % 5 === 0 ? [{ body: { kind: "ops_spend_refresh" as const } }] : []),
           ]),
           sendQueueBatches(env.JOBS_QUEUE, [
             { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
@@ -3867,6 +3999,10 @@ export async function handleWorkerQueue(
             if (node.erlcFeed) {
               if (job.sync) await node.erlcFeed.sync();
               await node.erlcFeed.tick();
+            }
+          } else if (job.kind === "ops_spend_refresh") {
+            if (node.refreshOpsSpend) {
+              await node.refreshOpsSpend();
             }
           } else if (job.kind === "turns_sweep") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;

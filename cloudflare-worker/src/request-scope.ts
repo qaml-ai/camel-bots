@@ -143,7 +143,8 @@ export type WorkerQueueJob =
   | { kind: "help_deliver" }
   | { kind: "turns_sweep"; limit?: number }
   | { kind: "agent_turn"; turnId: string }
-  | { kind: "erlc_tick"; sync?: boolean };
+  | { kind: "erlc_tick"; sync?: boolean }
+  | { kind: "ops_spend_refresh" };
 
 /**
  * Pack schedule dispatch items into compact queue messages (up to `packSize` items per ~4 KB message,
