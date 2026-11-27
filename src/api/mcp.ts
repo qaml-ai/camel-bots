@@ -165,6 +165,8 @@ function failureReason(record: { outcome?: { error?: unknown; result?: { error?:
 
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
+const cachedMcpInputSchemas = new WeakMap<z.ZodType, Record<string, unknown>>();
+
 export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, bots, builder, camelRun, publicUrl, paidCredits } = config;
   const turnWaitMs = config.turnWaitMs ?? 40_000;
@@ -833,9 +835,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     start: startFirstBuild,
   };
   oauth.firstBuild = firstBuild;
+  const toInputSchema = (schema: z.ZodType): Record<string, unknown> => {
+    let cached = cachedMcpInputSchemas.get(schema);
+    if (!cached) {
+      cached = (({ $schema: _, ...rest }) => rest)(z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>);
+      cachedMcpInputSchemas.set(schema, cached);
+    }
+    return cached;
+  };
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
-    inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),
+    inputSchema: toInputSchema(tool.input),
     annotations: { title: tool.title, ...tool.annotations },
     _meta: {
       "openai/toolInvocation/invoking": tool.invoking, "openai/toolInvocation/invoked": tool.invoked,

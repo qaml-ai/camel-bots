@@ -2065,18 +2065,22 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       builderV2: async (agent) => builder?.v2ForAgent(agent),
     });
 
-    agentTools = agentToolsHandler({
-      db,
-      versions,
-      dispatch: (event) => effectiveDispatcher.dispatch(event),
-      runtime: camelRunUrl,
-      publicUrl,
-      ...(publicAliases.length ? { publicAliases } : {}),
-      tenant: () => builderCamelRun.tenant(),
-      v2Tenant,
-      ...(boundFetch ? { fetch: boundFetch } : {}),
-      previewTool: (input) => bots!.previewTool(input),
-    });
+    let agentToolsImpl: ((request: Request, bot: string) => Promise<Response>) | undefined;
+    agentTools = (request: Request, bot: string) => {
+      agentToolsImpl ??= agentToolsHandler({
+        db,
+        versions,
+        dispatch: (event) => effectiveDispatcher.dispatch(event),
+        runtime: camelRunUrl,
+        publicUrl,
+        ...(publicAliases.length ? { publicAliases } : {}),
+        tenant: () => builderCamelRun.tenant(),
+        v2Tenant,
+        ...(boundFetch ? { fetch: boundFetch } : {}),
+        previewTool: (input) => bots!.previewTool(input),
+      });
+      return agentToolsImpl(request, bot);
+    };
 
     const activeVoice = voice;
     const bans = new Bans({
@@ -2107,21 +2111,25 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       counts: oauthCounts,
     });
 
-    opsMcp = createOpsMcp({
-      db,
-      oauth,
-      team,
-      code: bots,
-      bans,
-      migrationRepair,
-      transcripts: builderCamelRun,
-      codeUsers: opsAccess.mcpCodeUsers,
-      supportUsers: opsAccess.mcpSupportUsers,
-      support: { credits, purchases },
-      node: nodeName,
-      referrals: referrals.options,
-      rewards: rewards.options,
-    });
+    let opsMcpImpl: ((request: Request) => Promise<Response>) | undefined;
+    opsMcp = (request: Request) => {
+      opsMcpImpl ??= createOpsMcp({
+        db,
+        oauth: oauth!,
+        team,
+        code: bots,
+        bans,
+        migrationRepair,
+        transcripts: builderCamelRun,
+        codeUsers: opsAccess.mcpCodeUsers,
+        supportUsers: opsAccess.mcpSupportUsers,
+        support: { credits: credits!, purchases },
+        node: nodeName,
+        referrals: referrals.options,
+        rewards: rewards.options,
+      });
+      return opsMcpImpl(request);
+    };
 
     const mailCfg = mailer ? { mailer: mailer.mailer, from: mailer.from } : {};
     const emails = new ContactEmails({ db, secret: effectiveSessionSecret, publicUrl, ...mailCfg });
@@ -2243,27 +2251,31 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       builderV2: async (agent) => builder?.v2ForAgent(agent),
     });
 
-    ops = opsHandler({
-      db,
-      ...(pagePictures ? { pictures: pagePictures } : {}),
-      publicLinks,
-      bans,
-      migrationRepair,
-      sourceRepair,
-      ...(workerdStore ? { storage: workerdStore } : {}),
-      ...(builder ? { builder } : {}),
-      ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
-      camelRun: opsCamelRun,
-      node: nodeName,
-      code: bots,
-      aiDailyUsd: dailyUsd,
-      referrals,
-      creators,
-      referralSettings: referrals.options,
-      rewardSettings: rewards.options,
-      team,
-      credits,
-    });
+    let opsImpl: ((request: Request) => Promise<Response | null>) | undefined;
+    ops = (request: Request) => {
+      opsImpl ??= opsHandler({
+        db,
+        ...(pagePictures ? { pictures: pagePictures } : {}),
+        publicLinks,
+        bans,
+        migrationRepair,
+        sourceRepair,
+        ...(workerdStore ? { storage: workerdStore } : {}),
+        ...(builder ? { builder } : {}),
+        ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
+        camelRun: opsCamelRun,
+        node: nodeName,
+        code: bots,
+        aiDailyUsd: dailyUsd,
+        referrals,
+        creators,
+        referralSettings: referrals.options,
+        rewardSettings: rewards.options,
+        team,
+        credits,
+      });
+      return opsImpl(request);
+    };
     }
   }
 
@@ -3134,7 +3146,16 @@ export async function handleWorkerRequest(
     pathname === "/_internal/ops/refresh-spend" ||
     pathname === "/_internal/voice/callback" ||
     pathname === "/webhooks/camelrun";
-  if (!isLightweightGatewayInternal && env.BLOBS && !hasBundledTemplates()) {
+  const needsTemplates =
+    !isLightweightGatewayInternal &&
+    !pathname.endsWith("/events") &&
+    !pathname.endsWith("/live") &&
+    !pathname.startsWith("/p/") &&
+    !pathname.startsWith("/api/credits") &&
+    pathname !== "/api/me" &&
+    pathname !== "/healthz" &&
+    pathname !== "/healthz/ready";
+  if (needsTemplates && env.BLOBS && !hasBundledTemplates()) {
     await ensureTemplatesLoaded(env.BLOBS);
   }
   const node = createWorkerNode(env, {

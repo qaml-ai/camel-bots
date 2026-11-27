@@ -285,7 +285,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const checkAppErrorLimit = (key: string) => {
     if (!appErrors.take(key)) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
   };
-  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
+  let cachedOpsTools: ReturnType<typeof opsTools> | undefined;
+  const getOpsTools = () =>
+    (cachedOpsTools ??= config.ops
+      ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
+      : []);
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
     const session = signedIn(context);
@@ -293,12 +297,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return session;
   };
 
-  const mcp = config.mcp && config.builder
-    ? createMcp({ db: config.mcp.db, oauth: config.mcp.oauth, bots, builder: config.builder, camelRun: config.mcp.camelRun, publicUrl: config.publicUrl,
-      installLink: (user, bot, guild) => installLink(user, bot, guild, undefined, false, "mcp"),
-      pickedHere: (owner, bot, guild, channel) => config.builder!.pickedHere(owner, bot, guild, channel),
-      helloOffer: async (owner, bot, resumed) => { await config.firstUsers?.offer(owner, bot, resumed ? "builder" : "elsewhere", "dm"); },
-      ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}), ...(config.paidCredits ? { paidCredits: config.paidCredits } : {}) })
+  let cachedMcp: ((request: Request) => Promise<Response>) | undefined;
+  const getMcp = config.mcp && config.builder
+    ? () => (cachedMcp ??= createMcp({ db: config.mcp!.db, oauth: config.mcp!.oauth, bots, builder: config.builder!, camelRun: config.mcp!.camelRun, publicUrl: config.publicUrl,
+        installLink: (user, bot, guild) => installLink(user, bot, guild, undefined, false, "mcp"),
+        pickedHere: (owner, bot, guild, channel) => config.builder!.pickedHere(owner, bot, guild, channel),
+        helloOffer: async (owner, bot, resumed) => { await config.firstUsers?.offer(owner, bot, resumed ? "builder" : "elsewhere", "dm"); },
+        ...(config.mcp!.turnWaitMs ? { turnWaitMs: config.mcp!.turnWaitMs } : {}), ...(config.paidCredits ? { paidCredits: config.paidCredits } : {}) }))
     : undefined;
 
   const routes: Route<Context>[] = [];
@@ -1312,7 +1317,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
   });
   const opsTool = async (request: Request, params: Params) => {
-    const tool = tools.find(entry => entry.name === params.tool);
+    const tool = getOpsTools().find(entry => entry.name === params.tool);
     if (!tool) throw notFound(`No ${params.tool}`);
     // Preserve identifiers as strings (Discord snowflakes exceed Number's precision). Coerce only when the
     // field's schema rejects text and accepts that primitive, such as days or include_internal.
@@ -2036,7 +2041,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (path === BUILDER_V2_TOOLS_PATH) return await builder().toolServerV2(request);
       if (path === BUILDER_V2_MANAGER_TOOLS_PATH) return await builder().managerToolServerV2(request);
       // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
-      if (mcp && path === "/mcp") return await changesVia("mcp", () => mcp(request));
+      if (getMcp && path === "/mcp") return await changesVia("mcp", () => getMcp()(request));
       const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
       if (oauthAnswer) return oauthAnswer;
       // The app directory's domain check: a public token, answered as plain text.

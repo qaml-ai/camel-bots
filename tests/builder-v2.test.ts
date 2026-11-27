@@ -1176,7 +1176,7 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
     data: { inputId: "in_bad" },
   };
   const encoder = new TextEncoder();
-  const makeFetch = (mode: "poll" | "sse-events" | "sse-disconnect"): typeof fetch => async (input) => {
+  const makeFetch = (mode: "poll" | "sse-events" | "sse-disconnect" | "sse-eof"): typeof fetch => async (input) => {
     const url = new URL(String(input));
     if (url.pathname.endsWith("/runs/run_flat")) {
       return Response.json({
@@ -1192,6 +1192,14 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
       return Response.json({ events: [], nextAfter: 0 });
     }
     if (url.pathname.endsWith("/events") && url.searchParams.get("follow") === "1") {
+      if (mode === "sse-eof") {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }
       if (mode === "sse-disconnect") {
         const body = new ReadableStream<Uint8Array>({
           pull() {
@@ -1261,6 +1269,15 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
   assert.equal(dropRes.status, 200);
   const dropText = await dropRes.text();
   assert.match(dropText, /event: ready/);
+
+  // 4. Clean upstream EOF (e.g. DO hibernation/eviction/deploy) also closes SSE cleanly without throwing.
+  const eofClient = new BuilderV2(config, makeFetch("sse-eof"));
+  const eofRes = await eofClient.chatFetch(`${BUILDER_V2_CHAT_ORIGIN}/v1/agents/${config.agentId}/events`, {
+    headers: { "last-event-id": "0" },
+  });
+  assert.equal(eofRes.status, 200);
+  const eofText = await eofRes.text();
+  assert.match(eofText, /event: ready/);
 });
 
 test("Builder state() does not 503 and POST chat self-heals a v2 row whose v2_agent is NULL", async () => {

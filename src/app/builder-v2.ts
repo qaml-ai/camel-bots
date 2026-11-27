@@ -165,6 +165,10 @@ function isStreamDisconnect(error: unknown): boolean {
   return error.name === "TypeError" && /\bterminated\b/i.test(error.message);
 }
 
+function isCleanStreamEnd(error: unknown): boolean {
+  return error instanceof CamelRunError && error.code === "builder_v2_event_stream" && error.message === "Builder v2 event stream ended unexpectedly";
+}
+
 /** The native front Worker writes complete SSE events over its hibernatable Agent connection. */
 async function* readNativeEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncGenerator<NativeEventBatch> {
   const reader = body.getReader();
@@ -1005,7 +1009,13 @@ export class BuilderV2 {
           for (;;) {
             watching.throwIfAborted();
             const { done, value } = await follow.next();
-            if (done) throw eventStreamError("Builder v2 event stream ended unexpectedly");
+            if (done) {
+              // Upstream CamelRun v2 SSE closed cleanly (e.g. DO WebSocket hibernation/eviction/deploy);
+              // close downstream cleanly so the browser EventSource reconnects from Last-Event-ID.
+              controller.close();
+              stop();
+              return;
+            }
             const fresh = value.events.filter(event => {
               if (event.seq <= after) return false;
               after = event.seq;
@@ -1019,7 +1029,9 @@ export class BuilderV2 {
           }
         } catch (error) {
           if (closed.signal.aborted) return;
-          if (signal.aborted || isStreamDisconnect(error)) controller.close();
+          // Upstream CamelRun v2 SSE can close cleanly on DO hibernation/eviction/deploy;
+          // close downstream cleanly so the browser EventSource reconnects from Last-Event-ID.
+          if (signal.aborted || isStreamDisconnect(error) || isCleanStreamEnd(error)) controller.close();
           else controller.error(error);
           stop();
         }
