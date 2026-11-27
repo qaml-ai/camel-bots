@@ -448,9 +448,19 @@ export class BuilderV2 {
   }
 
   private async key(id: string, signal?: AbortSignal): Promise<string> {
-    return this.runKeys.get(id) ?? this.remember(await this.call<V2Run>(
-      this.agentPath + "/runs/" + encodeURIComponent(id), undefined, signal,
-    ));
+    const cached = this.runKeys.get(id);
+    if (cached !== undefined) return cached;
+    try {
+      return this.remember(await this.call<V2Run>(
+        this.agentPath + "/runs/" + encodeURIComponent(id), undefined, signal,
+      ));
+    } catch (error) {
+      if (error instanceof CamelRunError && error.status === 404) {
+        this.runKeys.set(id, id);
+        return id;
+      }
+      throw error;
+    }
   }
 
   /** The stored request key of the signed native run, for tool authorization. */
