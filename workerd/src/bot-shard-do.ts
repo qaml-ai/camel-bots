@@ -1116,8 +1116,10 @@ const DELIVERIES_TABLE_SQL =
 const DELIVERIES_INDEX_SQL =
   "create index if not exists _camel_deliveries_at on _camel_deliveries (at)";
 // Event inbox retries expire after 14 minutes and agent turns stop retrying after 24 hours;
-// 7 days keeps 7x safety margin while avoiding 30-day multi-million-row bloat on high-frequency bots.
-const DELIVERIES_KEPT_MS = 7 * 24 * 3600_000;
+// 48 hours keeps 2x safety margin over the longest retry window while keeping the table compact.
+const DELIVERIES_KEPT_MS = 48 * 3600_000;
+const DELIVERIES_PRUNE_INTERVAL_MS = 15 * 60_000;
+const DELIVERIES_PRUNE_EVERY_WRITES = 250;
 const DELIVERIES_PRUNE_SQL =
   "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 250)";
 
@@ -1154,6 +1156,8 @@ class ShardQuotaTracker {
   readonly maxDailyRowsRead: number;
   readonly maxEventRowsRead: number;
   private loaded = false;
+  private tableReady = false;
+  private dayPruned = "";
   private day = "";
   private rowsWritten = 0;
   private rowsRead = 0;
@@ -1176,6 +1180,8 @@ class ShardQuotaTracker {
 
   resetCache(): void {
     this.loaded = false;
+    this.tableReady = false;
+    this.dayPruned = "";
     this.day = "";
     this.rowsWritten = 0;
     this.rowsRead = 0;
@@ -1250,7 +1256,7 @@ class ShardQuotaTracker {
     this.dirtyWrites += eventRowsWritten;
     this.dirtyReads += eventRowsRead;
     if (
-      this.dirtyWrites >= 250 ||
+      this.dirtyWrites >= 1_000 ||
       this.dirtyReads >= 500_000 ||
       (this.maxDailyRowsWritten > 0 && this.rowsWritten >= this.maxDailyRowsWritten) ||
       (this.maxDailyRowsRead > 0 && this.rowsRead >= this.maxDailyRowsRead)
@@ -1262,7 +1268,10 @@ class ShardQuotaTracker {
   private flush(): void {
     try {
       this.storage.transactionSync(() => {
-        this.storage.sql.exec(QUOTA_TABLE_SQL).toArray();
+        if (!this.tableReady) {
+          this.storage.sql.exec(QUOTA_TABLE_SQL).toArray();
+          this.tableReady = true;
+        }
         this.storage.sql
           .exec(
             "insert into _camel_quota (day, rows_written, rows_read) values (?, ?, ?) on conflict (day) do update set rows_written = excluded.rows_written, rows_read = excluded.rows_read",
@@ -1271,7 +1280,10 @@ class ShardQuotaTracker {
             this.rowsRead,
           )
           .toArray();
-        this.storage.sql.exec("delete from _camel_quota where day < ?", this.day).toArray();
+        if (this.dayPruned !== this.day) {
+          this.storage.sql.exec("delete from _camel_quota where day < ?", this.day).toArray();
+          this.dayPruned = this.day;
+        }
       });
       this.dirtyWrites = 0;
       this.dirtyReads = 0;
@@ -1799,6 +1811,8 @@ export class NativeSqlSession {
     delivery?: string;
     deliveriesReady?: boolean;
     onDeliveriesReady?: () => void;
+    pruneDeliveries?: boolean;
+    onDeliveriesPruned?: (now: number) => void;
   }): { wrote: boolean; deliveryRecorded: boolean } {
     if (this.brokenError) {
       const err = this.brokenError;
@@ -1822,6 +1836,7 @@ export class NativeSqlSession {
 
     let deliveryRecorded = Boolean(delivery && !persistDeliveryToSql);
     let initializedDeliveries = false;
+    let prunedDeliveriesAt: number | null = null;
     try {
       this.storage.transactionSync(() => {
         if (this.pendingOps.length > 0) {
@@ -1866,11 +1881,14 @@ export class NativeSqlSession {
           } finally {
             this.recordCursor(cInsert, "delivery");
           }
-          const cDelete = this.storage.sql.exec(DELIVERIES_PRUNE_SQL, now - DELIVERIES_KEPT_MS);
-          try {
-            cDelete.toArray();
-          } finally {
-            this.recordCursor(cDelete, "delivery");
+          if (options?.pruneDeliveries !== false) {
+            const cDelete = this.storage.sql.exec(DELIVERIES_PRUNE_SQL, now - DELIVERIES_KEPT_MS);
+            try {
+              cDelete.toArray();
+            } finally {
+              this.recordCursor(cDelete, "delivery");
+            }
+            prunedDeliveriesAt = now;
           }
           deliveryRecorded = true;
         } else if (delivery) {
@@ -1879,6 +1897,9 @@ export class NativeSqlSession {
       });
       if (initializedDeliveries) {
         options?.onDeliveriesReady?.();
+      }
+      if (prunedDeliveriesAt !== null) {
+        options?.onDeliveriesPruned?.(prunedDeliveriesAt);
       }
     } finally {
       this.pendingOps.length = 0;
@@ -2152,6 +2173,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
   private turnTail: Promise<void> = Promise.resolve();
   // Cached per DO lifetime: avoids re-running CREATE TABLE/INDEX IF NOT EXISTS on every delivery commit.
   private deliveriesReady = false;
+  // Throttle expired _camel_deliveries pruning to cold start + once per 15m or 250 delivery writes.
+  private lastDeliveryPruneAt = 0;
+  private deliveryWritesSincePrune = 0;
   // Lazy R2 archive hydration state (checked once per DO lifetime if empty).
   private r2HydratedChecked = false;
   private r2HydrationPromise: Promise<void> | null = null;
@@ -2402,6 +2426,11 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
                 sqlSession.abortAll();
               } else {
+                const now = Date.now();
+                const shouldPrune =
+                  this.lastDeliveryPruneAt === 0 ||
+                  this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
+                  now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
                 const { wrote, deliveryRecorded } = sqlSession.commitEvent(
                   delivery
                     ? {
@@ -2410,10 +2439,18 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                         onDeliveriesReady: () => {
                           this.deliveriesReady = true;
                         },
+                        pruneDeliveries: shouldPrune,
+                        onDeliveriesPruned: (prunedAt) => {
+                          this.lastDeliveryPruneAt = prunedAt;
+                          this.deliveryWritesSincePrune = 0;
+                        },
                       }
                     : undefined,
                 );
-                if (delivery && deliveryRecorded) this.rememberDelivery(delivery);
+                if (delivery && deliveryRecorded) {
+                  this.rememberDelivery(delivery);
+                  if (!shouldPrune && wrote) this.deliveryWritesSincePrune++;
+                }
                 if (wrote) outcome.result.sqlWrote = true;
                 if (deliveryRecorded) outcome.result.deliveryRecorded = true;
               }
@@ -2509,6 +2546,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const shardId = decodeURIComponent(shardMatch[1]!);
       return await this.withTurn(async () => {
         this.deliveriesReady = false;
+        this.lastDeliveryPruneAt = 0;
+        this.deliveryWritesSincePrune = 0;
         this.r2HydratedChecked = true;
         this.recentDeliveries.clear();
         this.quota.resetCache();
@@ -2973,6 +3012,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         try {
           if (mode === "reset") {
             this.deliveriesReady = false;
+            this.lastDeliveryPruneAt = 0;
+            this.deliveryWritesSincePrune = 0;
             this.r2HydratedChecked = true;
             this.recentDeliveries.clear();
             this.quota.resetCache();
