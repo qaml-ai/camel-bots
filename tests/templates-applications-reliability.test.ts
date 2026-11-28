@@ -504,7 +504,7 @@ both("G7. A refused cut-down of a withdrawn card queues its deletion", async s =
   assert.equal(appRow(rig).review_message_id, "");
 });
 
-both("G7. Pre-v32 delete jobs without a number can be rechecked after the last refusal", async s => {
+both("G7. Pre-v33 delete jobs without a number can be rechecked after the last refusal", async s => {
   const { rig, review } = s, { thread } = await apply(rig, s.panel);
   rig.exec("update applications_apps set status = 'cancelled' where guild_id = ? and number = 1", G);
   const card = { channel: review, message: "650000000000000090" };
@@ -527,7 +527,7 @@ both("G7. Pre-v32 delete jobs without a number can be rechecked after the last r
 const sweep = (rig: TemplateRig, guild: string = G) =>
   rig.schedule(rig.version.manifest.storage === "server" ? "core:server-sweep" : "core:sweep", guild);
 const cursor = (rig: TemplateRig, guild = G) => JSON.parse(rig.queryIn<{ value: string }>(guild,
-  "select value from kv where key = ?", `applications:cleanup-v32:${guild}`)[0]?.value ?? "null");
+  "select value from kv where key = ?", `applications:cleanup-v33:${guild}`)[0]?.value ?? "null");
 const seedOld = (rig: TemplateRig, guild: string, count: number, decided: number | null = null) => rig.execIn(guild,
   `with recursive apps(n) as (select 1 union all select n + 1 from apps where n < ?)
    insert into applications_apps (guild_id, number, position_id, position_name, user_id, status, questions,
@@ -560,7 +560,7 @@ both("Q1. An hourly catch-up shares its 200 applications across the servers in t
 
 both("Q1. A catch-up timer uses only the unused part of its sweep", async ({ rig }) => {
   seedOld(rig, G, 5);
-  rig.exec("insert into core_timers (module,guild,kind,key,due,data) values ('applications',?,'catch-up','v32',0,'2')", G);
+  rig.exec("insert into core_timers (module,guild,kind,key,due,data) values ('applications',?,'catch-up','v33',0,'2')", G);
   ok(await fire(rig, "catch-up"));
   assert.equal(cursor(rig), 2);
   assert.equal(jobs(rig, "card").length, 2);
@@ -614,7 +614,7 @@ both("Q2. A refusal displaces the oldest catch-up copy to waiting until Recheck 
   seedOld(rig, G, 200);
   rig.exec("update applications_apps set review_message_id = '', review_channel = '' where guild_id = ?", G);
   rig.exec("insert or replace into kv (key, value) values (?, 'true'), (?, ?)",
-    `applications:cleanup-v32:${G}`, `applications:left:${G}`, JSON.stringify(existing));
+    `applications:cleanup-v33:${G}`, `applications:left:${G}`, JSON.stringify(existing));
   const ordinary = { number: 900, thread: thread(900) };
   rig.exec("insert into core_queue (module,guild,kind,lane,data,tries,not_before) values ('applications',?,'drop-thread','delete',?,2,0)",
     G, JSON.stringify(ordinary));

@@ -73,9 +73,9 @@ export async function setPing(ctx: Ctx, guild: string, user: string, on?: boolea
 export type CardKind = "request" | "unanswered";
 type Card = [message: string, kind: CardKind];
 export const cardsOf = (row: Pick<Question, "cards">) => JSON.parse(row.cards || "[]") as Card[];
-// A question has at most one card of each kind. Only the v31 cards list identifies Discord messages.
+// A question has at most one card of each kind. Only the older cards list identifies Discord messages.
 // The archived lines are bot-written action receipts (with staff display names). The question, answer
-// and staff's form fields never go here. The current card's lines and done flag remain the v31 fields.
+// and staff's form fields never go here. The current card's lines and done flag remain the older fields.
 type CardState = Partial<Record<CardKind, { channel?: string; done?: number; lines?: string }>>;
 const cardState = (row: Question): CardState => JSON.parse(row.card_state);
 

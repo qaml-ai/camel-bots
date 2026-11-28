@@ -11,7 +11,7 @@ import { LEFT_LIMIT, leftPrefix, queueCard, queueCopies, resumeLeft, waitingPref
 import type { AppsCore } from "./settings.ts";
 import { deleteWritten, getApp, saveApp } from "./store.ts";
 
-const catchUpKey = "applications:cleanup-v32:";
+const catchUpKey = "applications:cleanup-v33:";
 const COPY_BATCH = 200;
 type OldCopies = { number: number; thread: string; channel: string; message: string; saved: string | null };
 const cutDown = "(answers_deleted_at is not null or status = 'withdrawn')";
@@ -48,7 +48,7 @@ export async function catchUp(ctx: Ctx, core: AppsCore, fromGuild = "", remainin
   for (const [index, { guild, cursor, used }] of guilds.entries()) {
     if (!remaining) return;
     if (index === 50 || core.callsLeft() < 50 || core.timeLeft() < 3_000) {
-      await core.timers.set({ guild, kind: "catch-up", key: "v32", when: 1_000, data: remaining, sooner: true });
+      await core.timers.set({ guild, kind: "catch-up", key: "v33", when: 1_000, data: remaining, sooner: true });
       return;
     }
     const room = Math.min(remaining, LEFT_LIMIT - used);

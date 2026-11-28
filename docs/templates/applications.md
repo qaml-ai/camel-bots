@@ -733,8 +733,8 @@ and records, `(guild_id, status)` for the queue; `applications_answers (guild_id
   oldest item to the catch-up's waiting store. The line counts each affected application once across Recheck and
   the waiting store. It shows up to three application numbers, how many more there are, and whether any older copies
   lack a number. Old applications the catch-up has yet to try enter the count only if Discord refuses cleanup.
-- Once per server after the update, the bot retries every old card cut-down and thread delete that version 31
-  may have lost and for which it still has a Discord ID. Most already succeeded in Discord. If the bot can
+- Once per server after the update, the bot retries every old card cut-down and thread delete that earlier
+  versions may have lost and for which it still has a Discord ID. Most already succeeded in Discord. If the bot can
   no longer reach a card, the leftovers line names its application even if the card was already cut down.
   Each hourly sweep queues up to 200 applications across all the servers it visits. With empty leftovers lists,
   1,000 applications in one bot database take five hourly sweeps to queue. With both copies, that means 1,000 edits and 1,000 thread deletes. The shared

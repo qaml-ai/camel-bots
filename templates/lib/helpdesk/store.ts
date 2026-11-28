@@ -63,8 +63,8 @@ export interface Note {
  * `quiet`: asked in a help channel without addressing the bot. `cards`: its cards in the help requests channel, as JSON
  * [message id, kind] pairs (staff.ts). `card_state` keeps the channel by kind and staff action receipts.
  * `edits` counts re-asks and identifies the wording a turn used. `prior_replies` counts today's replaced
- * replies for the person's limit. `reply_to` is 'reply' for a Discord reply, '' for none, NULL if 31 didn't record it.
- * The target id belongs to the pending prompt, which even 31 clears with the words. `changed_reply` identifies
+ * replies for the person's limit. `reply_to` is 'reply' for a Discord reply, '' for none, NULL from older versions.
+ * The target id belongs to the pending prompt, which even older versions clear with the words. `changed_reply` identifies
  * only the bot's fixed changed-message notice.
  */
 export interface Question {

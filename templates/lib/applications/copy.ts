@@ -16,7 +16,7 @@ export function inWords(ms: number): string {
 }
 
 /**
- * "old application #19", "3 old applications (#12, #15 and #20)"; jobs queued before version 32 may carry no number:
+ * "old application #19", "3 old applications (#12, #15 and #20)"; jobs queued before version 33 may carry no number:
  * "… and some older ones".
  */
 function oldApplications(numbers: number[], unnumbered: boolean, total: number): string {

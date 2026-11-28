@@ -114,15 +114,15 @@ const unansweredText = async (rig: TemplateRig) => textOf(lastMessage(await rig.
 const CHECKED = { asks: 0.95, answered: 0.9, best: ["n1", 0.9] as [string, number], topic: 0.9, supported: 0.9, refuses: 0.05 };
 
 /** Overlay the released files, including the page. The pool runs a git archive without repository history. */
-async function release31(t: TestContext, storage: "server" | "bot") {
+async function release32(t: TestContext, storage: "server" | "bot") {
   const { files, modules } = await assembleTemplate(["helpdesk"]);
   files["bot.ts"] = botTs(modules, true, storage);
   const old: Record<string, string> = { "bot.ts": files["bot.ts"], "NOTES.md": files["NOTES.md"] };
-  for (const [path, hash] of Object.entries(readReleased().versions[31]!)) {
+  for (const [path, hash] of Object.entries(readReleased().versions[32]!)) {
     if (!["core", "helpdesk"].includes(templateModule(path) ?? "")) continue;
-    const fixture = new URL(`./fixtures/templates-v31/${path}.txt`, import.meta.url);
+    const fixture = new URL(`./fixtures/templates-v32/${path}.txt`, import.meta.url);
     old[path] = existsSync(fixture) ? readFileSync(fixture, "utf8") : files[path];
-    assert.equal(fileHash(old[path]), hash, `version 31 needs its released copy of ${path}`);
+    assert.equal(fileHash(old[path]), hash, `version 32 needs its released copy of ${path}`);
   }
   const rig = await TemplateRig.start(old, pool);
   t.after(() => rig.close());
@@ -154,9 +154,9 @@ const defaults = { edits: 0, prior_replies: 0, reply_to: null, changed_reply: ""
 const questionDefaults = (rig: TemplateRig) => rig.query(`select ${newColumns.join(", ")} from helpdesk_questions order by id`);
 
 for (const storage of ["server", "bot"] as const) {
-  test(`Update: version 31 questions, cards and Check on them survive the first version 32 event (${storage} storage)`,
+  test(`Update: version 32 questions, cards and Check on them survive the first version 33 event (${storage} storage)`,
     { skip, timeout: 120_000 }, async t => {
-      const { rig, files } = await release31(t, storage);
+      const { rig, files } = await release32(t, storage);
       const answered = await answeredQuestion(rig, "How do I change booking 5814?");
       const request = await answeredQuestion(rig, "Can the host change the date?");
       ok(await rig.click(`helpdesk:staff:${request.id}`, { user: bo, messageId: request.answer_id }));
@@ -206,12 +206,12 @@ for (const storage of ["server", "bot"] as const) {
       assert.deepEqual(components(redrawn.message), []);
     });
 
-  test(`Undo: version 31 answers a new question and reads its dashboard on the migrated database (${storage} storage)`,
+  test(`Undo: version 32 answers a new question and reads its dashboard on the migrated database (${storage} storage)`,
     { skip, timeout: 120_000 }, async t => {
-      const { rig, old, files } = await release31(t, storage);
+      const { rig, old, files } = await release32(t, storage);
       await rig.update(files);
       const before = await answeredQuestion(rig, "Can I book before noon?");
-      // A v32 reply is still being written when the owner undoes the update.
+      // A v33 reply is still being written when the owner undoes the update.
       ok(await rig.message("What about Saturday?", { user: bo, mentionsBot: true, replyTo: before.answer_id }));
       const pending = lastQuestion(rig);
       const prompt = () => rig.query<{ prompt: string }>("select prompt from helpdesk_questions where id = ?", pending.id)[0]!.prompt;
@@ -401,10 +401,10 @@ test("the retention notice explains what happens when Discord refuses a card red
   assert.match(kept, /old words until staff delete (it|the card)/i);
 });
 
-test("the retention notice covers cards whose questions were erased before version 32", () => {
+test("the retention notice covers cards whose questions were erased before version 33", () => {
   const doc = readFileSync(new URL("../docs/templates/ai-helpdesk.md", import.meta.url), "utf8");
   const kept = doc.split("**What is kept, and for how long**")[1]!.replace(/\s+/g, " ");
-  assert.match(kept, /cards of questions erased before version 32 keep their old words until staff delete them/i);
+  assert.match(kept, /cards of questions erased before version 33 keep their old words until staff delete them/i);
 });
 
 test("both help desk guides list the rating timer and explain edits during deferred replies", () => {

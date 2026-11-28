@@ -67,14 +67,14 @@ answer one question at a time in a private thread, and hear the result there. Re
   The line counts distinct numbered applications across both lists, shows the first three numbers and how many
   more, and mentions older copies with no number. A later sweep puts waiting items back on Recheck and retries them.
 
-- **Version 32 catch-up**. The hourly sweep retries every card cut-down and thread delete version 31 may have
+- **Version 33 catch-up**. The hourly sweep retries every card cut-down and thread delete earlier versions may have
   lost, using the IDs on old records. Most already succeeded in Discord. If a card is now unreachable, its
   application appears on the leftovers line even if the card was already cut down. Each sweep queues at most
   200 applications in total across the servers it visits, including work resumed by a timer. With empty leftovers
   lists, 1,000 applications in one bot database take five hourly sweeps to queue.
   Each application can add a card edit and a thread delete. A refused edit can add a card delete.
   The shared lanes run up to 30 edits and 50 deletes a minute.
-  `applications:cleanup-v32:<guild>` holds the cursor and becomes `true` once the old applications were queued.
+  `applications:cleanup-v33:<guild>` holds the cursor and becomes `true` once the old applications were queued.
   A full leftovers list pauses this work for that server. If a record expires before its turn,
   `applications:cleanup-wait:<guild>:<number>` keeps its Discord addresses for a later sweep.
   For a record already gone at the update, the bot needs IDs left on a job or the Recheck list.

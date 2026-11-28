@@ -13,7 +13,7 @@ import { renderCard } from "./views.ts";
 
 type Thread = { thread: string };
 type Card = { channel: string; message: string };
-// Delete jobs queued before v32 can lack the number.
+// Delete jobs queued before v33 can lack the number.
 type Item = (Thread | Card) & { number?: number };
 type CopyJob = Item & { recheck?: boolean; catchUp?: boolean };
 export const waitingPrefix = "applications:cleanup-wait:";

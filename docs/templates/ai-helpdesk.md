@@ -549,10 +549,10 @@ summary, and the daily sweep clears old questions.
 - The daily sweep removes questions after 30 days. An edit or deletion clears the old words, search wording and
   AI answer. A correction the bot can answer keeps the new wording in the same row. An edit keeps the link to
   Discord. A deletion removes the bot's reply and keeps a row only while staff still have a mark or an open help
-  request to follow up. From version 32, the bot redraws each posted staff card with the edit or deletion notice
+  request to follow up. From version 33, the bot redraws each posted staff card with the edit or deletion notice
   and removes the old answer.
-  Cards of questions erased before version 32 keep their old words until staff delete them.
-  A card Discord refuses to redraw, for example a pre-version-32 card after the help requests channel moves, keeps
+  Cards of questions erased before version 33 keep their old words until staff delete them.
+  A card Discord refuses to redraw, for example a pre-version-33 card after the help requests channel moves, keeps
   the old words until staff delete it. A busy card is tried again every 30 seconds, even if its question has since been removed.
 - Each question's conversation is due for reset 30 minutes after its last turn, or as soon as the question is
   answered, marked Done, dismissed or erased. A turn that ends quietly, refuses or gives no answer is due for
