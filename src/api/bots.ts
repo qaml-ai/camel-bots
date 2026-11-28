@@ -4152,7 +4152,9 @@ export class Bots {
         const permissions = listed.app ? botPermissions(manifest) : await this.serverPermissions(guild, bot);
         voice.push({ guildId: guild, guildName, missing, grantUrl: grantUrl(app, guild, permissions) });
       } catch (error) {
-        console.error(JSON.stringify({ type: "reach_voice_failed", bot, guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
+        const expectedGone = error instanceof DiscordApiError && (error.status === 403 || error.status === 404);
+        const log = expectedGone ? console.warn : console.error;
+        log(JSON.stringify({ type: "reach_voice_failed", bot, guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
       }
     }
     return voice;

@@ -760,12 +760,14 @@ export class Auth {
 
   private async askDiscord<T>(accessToken: string, path: string, options: DiscordReadOptions, attempt = 1): Promise<T> {
     const started = Date.now(), route = `GET ${path}`;
-    const failed = (status: number | null, answer: { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null, extra: Record<string, unknown> = {}) =>
-      console.error(JSON.stringify({
+    const failed = (status: number | null, answer: { code?: unknown; message?: unknown; retry_after?: unknown; global?: unknown } | null, extra: Record<string, unknown> = {}) => {
+      const log = status === 429 ? console.warn : console.error;
+      log(JSON.stringify({
         type: "discord_user_failed", path, attempt, ms: Date.now() - started, status, ...(options.actor ? { person: options.actor } : {}),
         code: typeof answer?.code === "number" ? answer.code : null, message: typeof answer?.message === "string" ? clip(answer.message, 120) : null,
         ...(answer?.retry_after !== undefined ? { retryAfter: Number(answer.retry_after) } : {}), ...(answer?.global === true ? { global: true } : {}), ...extra,
       }));
+    };
     let response: Response;
     try {
       // Through the guard as `user-tokens` (invalid-requests.ts guardedFetch): one person's dead token is held at their

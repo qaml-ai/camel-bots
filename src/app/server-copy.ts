@@ -177,13 +177,14 @@ export class PgServerCopies implements ServerCopies {
       };
     } catch (failure) {
       const error = failure instanceof GuildReadError ? failure.cause : failure;
-      console.error(JSON.stringify({
+      const gone = failure instanceof GuildReadError && absent(error);
+      const log = gone ? console.warn : console.error;
+      log(JSON.stringify({
         type: "server_copy_failed", bot, guild, app,
         status: error instanceof DiscordApiError ? error.status : null,
         code: error instanceof DiscordApiError ? error.code ?? null : null,
       }));
       const names = await this.#names(app, guild).catch(() => ({ guild: "that server", app: "camelBot" }));
-      const gone = failure instanceof GuildReadError && absent(error);
       const problem = gone ? `${names.app} isn't in ${names.guild} anymore` : `Couldn't copy ${names.guild} just now`;
       return { source: { kind: "made-up", chosen, problem, tried: { name: names.guild, app: names.app, gone } }, copy: null };
     }

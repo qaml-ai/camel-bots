@@ -545,17 +545,23 @@ export class Drafts {
       reach(() => this.v2.ls(repoId, { recursive: true }, signal)),
       reach(() => this.v2.ls(repoId, { at: baselineCommit, recursive: true }, signal)),
     ]);
-    const codeHashes = (res: CamelFsLsResponse) => {
-      const out: Record<string, string> = Object.create(null);
+    const codeHashes = (res: CamelFsLsResponse): Map<string, string> => {
+      const out = new Map<string, string>();
       for (const entry of res.entries) {
         if (entry.type !== "file") continue;
         const p = entry.path.replace(/^\/+/, "");
         if (p.endsWith(".md")) continue;
-        try { filePath(p); out[p] = entry.hash; } catch {}
+        try { filePath(p); out.set(p, entry.hash); } catch {}
       }
       return out;
     };
-    return !isDeepStrictEqual(codeHashes(headLs), codeHashes(baseLs));
+    const headHashes = codeHashes(headLs);
+    const baseHashes = codeHashes(baseLs);
+    if (headHashes.size !== baseHashes.size) return true;
+    for (const [p, hash] of headHashes) {
+      if (baseHashes.get(p) !== hash) return true;
+    }
+    return false;
   }
 
   /** Diff two refs/commits in the bot's CamelFS repository via `GET /v2/repos/:repoId/diff`. */

@@ -1346,7 +1346,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
       const result = await dispatcher.dispatch(eventWithDelivery);
       if (!result.ran && !result.skipped && !result.recorded) {
-        console.error(
+        const expectedDrop =
+          result.reason === "the bot is paused" ||
+          result.reason === "the bot has no released version" ||
+          result.reason === "the alarm was cancelled, replaced or claimed again";
+        const log = expectedDrop ? console.log : console.warn;
+        log(
           JSON.stringify({
             type: "cf_worker_event_dropped",
             bot: event.bot,

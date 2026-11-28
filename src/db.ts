@@ -55,9 +55,10 @@ export function createPool(connectionString: string, options: Omit<pg.PoolConfig
     console.error("postgres:", error.message);
   });
   // So does one that is checked out (the pool listens only while it is idle): the query it is in, or the next one,
-  // fails, and `withClient` drops it.
+  // fails, and `withClient` drops it. Hyperdrive also routinely closes sockets with "This socket has been closed."
+  // when recycling connections; suppress that noise here (any active query still receives the rejection directly).
   pool.on("connect", (client) => client.on("error", (error: Error) => {
-    if ((pool.ending || pool.ended) && error.message === "This socket has been closed.") return;
+    if (error.message === "This socket has been closed.") return;
     console.error("postgres:", error.message);
   }));
   return pool;
