@@ -1,3 +1,5 @@
+/// <reference lib="es2024.string" />
+
 import type { Db } from "../db.ts";
 import type { AnalyticsSink } from "../analytics/index.ts";
 import { redactTokens } from "../discord/apps.ts";
@@ -155,9 +157,27 @@ export const redactOpsTokens = (text: string) => redactTokens(text)
   .replace(/(\/(?:join|api\/bot-invites)\/)[\w-]{43}(?![\w-])/g, "$1[invite removed]")
   .replace(/(\/hooks\/[^/\s]+\/[^/\s]+\/)[\w-]{43}(?![\w-])/g, "$1[webhook token removed]");
 
+const graphemes = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+  ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
+
+/** Keep whole graphemes within a UTF-16 limit. */
+export function cutText(text: string, chars: number): string {
+  text = text.toWellFormed();
+  if (text.length <= chars) return text;
+  if (chars <= 0) return "";
+  if (!graphemes) {
+    const cut = text.slice(0, chars);
+    return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+  }
+  // Look past the cut to find the grapheme containing the first omitted unit.
+  const segments = graphemes.segment(text.slice(0, chars + 16));
+  return text.slice(0, segments.containing(chars)!.index);
+}
+
 export function clip(error: unknown, chars = ERROR_CHARS): string {
   const text = redactOpsTokens(String(error instanceof Error ? error.message : error).replace(/\s+/g, " ").trim());
-  return text.length > chars ? `${text.slice(0, chars)}…` : text;
+  const cut = cutText(text, chars);
+  return text.length > chars ? `${cut}…` : cut;
 }
 
 /** What else looks like a secret or a person in text, past Discord tokens: what `redactSecrets` removes. */
@@ -183,11 +203,12 @@ export function redactSecrets(text: string): string {
 }
 
 /**
- * `clip` for the team's tools: secrets removed (`redactSecrets`) before it's cut, so none is left half cut. Only the
- * first `chars` and 512 more are read, which keeps the patterns quick on a long stack.
+ * `clip` for the team's tools: secrets removed (`redactSecrets`) before the final cut, so none is left half cut.
+ * The patterns read only the first `chars` and 512 more, which keeps them quick on a long stack.
  */
 export function scrub(value: unknown, chars = ERROR_CHARS): string {
-  return clip(redactSecrets(String(value instanceof Error ? value.message : value).slice(0, chars + 512).replace(/\s+/g, " ")), chars);
+  const text = cutText(String(value instanceof Error ? value.message : value), chars + 512);
+  return clip(redactSecrets(text.replace(/\s+/g, " ")), chars);
 }
 
 /** Safe JSON for Postgres jsonb: strips NUL escapes (\u0000) and replaces lone surrogates with U+FFFD. */

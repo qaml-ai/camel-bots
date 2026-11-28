@@ -319,6 +319,7 @@ export default {
 - `ctx.timeLeftMs()`: remaining event wall-time ms (zero RPC cost); in long loops, break when `< 5_000`, save a cursor, and continue in a fresh event with `await ctx.schedule.at("job:continue", 1_000, { cursor })`.
 - Events on each database shard run serialized one at a time in an implicit event transaction; `ctx.sql.transaction(async sql => ...)` adds nested savepoints and rolls back on throw (so conditional `UPDATE ... WHERE status = ...` safely prevents races/double-charges without external locks).
 - `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.
+- Daily row limits (Limits below): write only rows that changed, keep a counter in one row (not a row per event), and never scan a whole table each schedule run (`WHERE` on an index).
 
 ## Configuration
 

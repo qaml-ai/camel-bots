@@ -411,6 +411,8 @@ export interface WorkerScheduledControllerLike {
   readonly scheduledTime: number;
 }
 
+type WorkerVersionMetadata = { readonly id: string; readonly timestamp: string; readonly tag?: string };
+
 /** Bindings and environment variables for `camel-bots-worker`. */
 export interface WorkerEnv {
   HYPERDRIVE?: HyperdriveLike;
@@ -428,6 +430,7 @@ export interface WorkerEnv {
   JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
   SLOW_QUEUE?: QueueProducerLike<WorkerQueueJob>;
   ASSETS?: FetcherLike;
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
 
   // Non-secret config vars
   PUBLIC_URL?: string;
@@ -1043,6 +1046,8 @@ async function ensureTemplatesLoaded(bucket: R2BucketLike | undefined): Promise<
  */
 export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}): WorkerNode {
   const envMap = stringEnvRecord(env);
+  const version = env.CF_VERSION_METADATA;
+  const runtime = { name: "cloudflare-workers" as const, version: version ? { id: version.id, at: version.timestamp } : null };
   const connectionString = env.HYPERDRIVE?.connectionString?.trim() || env.DATABASE_URL?.trim();
   const ownsDb = !options.db && Boolean(connectionString);
   const db =
@@ -2174,6 +2179,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         db,
         oauth: oauth!,
         team,
+        runtime,
         code: bots,
         bans,
         migrationRepair,
@@ -2277,6 +2283,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ops: {
         db,
         team,
+        runtime,
         readTokens,
         referrals: referrals.options,
         rewards: rewards.options,

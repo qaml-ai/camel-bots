@@ -21,8 +21,16 @@ function HealthTiles({ health }: { health: UseQueryResult<OpsHealth> }) {
   const summary = health.data?.summary;
   const loading = <Skeleton className="h-8 w-16" />;
   const money = summary ? spend(summary.camelrun_spent_usd, summary.camelrun_cap_usd) : null;
+  const onWorker = summary?.runtime === "cloudflare-workers";
   const live = health.data?.rows.filter((node) => node.live).length;
-  const gateway = summary ? summary.gateway_closed_24h + summary.gateway_stalled_24h + summary.gateway_fatal_24h : 0;
+  const deploy = summary?.last_deploy;
+  const release = deploy && ("version" in deploy ? deploy.version : deploy.sha);
+  const { gateway_closed_24h: closed, gateway_stalled_24h: stalled, gateway_fatal_24h: fatal } = summary ?? {};
+  const gateway = closed == null || stalled == null || fatal == null ? null : closed + stalled + fatal;
+  const gatewayNote = [
+    gateway === null ? null : `${closed} closed · ${stalled} stalled · ${fatal} fatal`,
+    summary?.guilds != null ? `${count(summary.guilds)} servers` : null,
+  ].filter(Boolean).join(" · ");
   return (
     <section aria-label="Health right now" className="grid grid-flow-row-dense grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
       <Stat label="Open findings" tone={summary?.open_findings ? "warn" : undefined} sub={summary ? (summary.open_findings ? "Below, open ones first" : "Nothing wrong right now") : undefined}>
@@ -32,16 +40,17 @@ function HealthTiles({ health }: { health: UseQueryResult<OpsHealth> }) {
         {money ? money.spent : loading}
         {money?.share !== null && money?.share !== undefined ? <Meter share={money.share} label="camelRun spend of this month's cap" /> : null}
       </Stat>
-      <Stat label="Nodes live" sub={health.data ? `of ${health.data.rows.length} seen in the last hour` : undefined}>{live !== undefined ? count(live) : loading}</Stat>
-      <Stat label="Last deploy" sub={summary?.last_deploy ? shortAgo(summary.last_deploy.at) : undefined}>
-        {summary ? <span className="font-mono text-lg">{summary.last_deploy?.sha?.slice(0, 7) ?? "—"}</span> : loading}
+      {onWorker ? <Stat label="Runtime">Cloudflare Worker</Stat>
+        : <Stat label="Nodes live" sub={health.data ? `of ${health.data.rows.length} seen in the last hour` : undefined}>{live !== undefined ? count(live) : loading}</Stat>}
+      <Stat label="Last deploy" sub={deploy ? shortAgo(deploy.at) : undefined}>
+        {summary ? <span className="font-mono text-lg" title={release ?? undefined}>{release?.slice(0, 7) ?? "—"}</span> : loading}
       </Stat>
       <Stat
         label="Shared gateway, 24 h"
-        tone={summary?.gateway_fatal_24h ? "bad" : gateway ? "warn" : undefined}
-        sub={summary ? `${summary.gateway_closed_24h} closed · ${summary.gateway_stalled_24h} stalled · ${summary.gateway_fatal_24h} fatal${summary.guilds !== null ? ` · ${count(summary.guilds)} servers` : ""}` : undefined}
+        tone={fatal ? "bad" : gateway ? "warn" : undefined}
+        sub={gatewayNote || undefined}
       >
-        {summary ? `${count(gateway)} ${gateway === 1 ? "issue" : "issues"}` : loading}
+        {summary ? (gateway === null ? "Not recorded" : `${count(gateway)} ${gateway === 1 ? "issue" : "issues"}`) : loading}
       </Stat>
       <ReachTile summary={summary} loading={loading} />
     </section>
@@ -126,7 +135,7 @@ function Findings({ findings }: { findings: OpsFinding[] }) {
 }
 
 function Nodes({ health }: { health: OpsHealth }) {
-  if (!health.rows.length) return <p className="text-sm text-muted-foreground">No node seen in the last hour.</p>;
+  if (!health.rows.length) return <p className="text-sm text-muted-foreground">{health.summary.runtime === "cloudflare-workers" ? "Production runs as one Cloudflare Worker, so there are no nodes to list." : "No node seen in the last hour."}</p>;
   return (
     <ul className="grid gap-2">
       {health.rows.map((node) => (
@@ -156,9 +165,10 @@ export function HealthTab({ health, spendView, setSpendView, onPerson, onBot }: 
   const profiler = insights.data?.summary;
   const usd = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const open = findings.data?.filter((finding) => finding.state === "open").length ?? 0;
+  const onWorker = health.data?.summary.runtime === "cloudflare-workers";
   return (
     <div className="grid gap-4">
-      <SectionHead title="Is the system healthy?">Right now, from the ops watcher and the nodes.</SectionHead>
+      <SectionHead title="Is the system healthy?">{onWorker ? "Right now, from the ops watcher and the Worker." : "Right now, from the ops watcher and the nodes."}</SectionHead>
       <HealthTiles health={health} />
       <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
         <Card
@@ -171,9 +181,9 @@ export function HealthTab({ health, spendView, setSpendView, onPerson, onBot }: 
         </Card>
         <Card
           title="Nodes"
-          note="Each node seen in the last hour, the release it runs and the bots it holds."
+          note={onWorker ? undefined : "Each node seen in the last hour, the release it runs and the bots it holds."}
           query={health}
-          figure={health.data ? <Figure value={count(health.data.rows.filter((node) => node.live).length)}>live</Figure> : null}
+          figure={health.data && !onWorker ? <Figure value={count(health.data.rows.filter((node) => node.live).length)}>live</Figure> : null}
         >
           {health.data ? <Nodes health={health.data} /> : null}
         </Card>

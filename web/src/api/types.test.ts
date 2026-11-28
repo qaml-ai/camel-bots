@@ -1,8 +1,24 @@
 import { expect, it } from "vitest";
 import { botPageSummarySchema, viewedAs } from "./pages";
-import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, publicBotSchema, publicBotTextSchema, publicLinkSchema, serverIdentitySchema, versionSchema } from "./types";
+import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, opsHealthSchema, previewRunSchema, publicBotSchema, publicBotTextSchema, publicLinkSchema, serverIdentitySchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
+
+it("reads health from Node and Cloudflare Workers", () => {
+  const at = "2026-11-28T00:00:00.000Z";
+  const summary = {
+    open_findings: 2, camelrun_spent_usd: null, camelrun_cap_usd: null, guilds: 10,
+    gateway_closed_24h: 1, gateway_stalled_24h: 0, gateway_fatal_24h: 0, last_deploy: { sha: "abc1234", at },
+  };
+  const node = { rows: [{ node: "node-1", live: true, bots: 0, sha: "abc1234", started_at: at, gateway: null }], summary };
+  expect(opsHealthSchema.parse(node)).toEqual(node);
+  const worker = { rows: [], summary: {
+    ...summary, runtime: "cloudflare-workers", nodes: "none: production is one Cloudflare Worker, so there are no node rows",
+    gateway_closed_24h: null, gateway_stalled_24h: null, gateway_fatal_24h: null, last_deploy: { version: "worker-version-id", at },
+  } };
+  expect(opsHealthSchema.parse(worker)).toEqual(worker);
+  expect(opsHealthSchema.parse({ ...worker, summary: { ...worker.summary, last_deploy: null } }).summary.last_deploy).toBeNull();
+});
 
 it("reads owner texts without facts and ready-made texts from older nodes", () => {
   const text = { code: "demo", kind: "privacy", text: "Owner words", updatedAt: "2026-11-10T00:00:00Z",

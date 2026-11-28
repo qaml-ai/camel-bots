@@ -381,7 +381,13 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           const found = await Q.changes(db, { bot: arg || undefined, by: query.get("by") || undefined, limit, before });
           return "error" in found ? json({ error: found.error, ...(found.matches ? { matches: found.matches } : {}) }, found.status) : json(found);
         }
-        case "errors": return json(await Q.errors(db, Q.sinceSeconds(query.get("since"), "1h")));
+        case "errors": {
+          const hours = query.get("hours");
+          if (query.has("since") || hours === null) return json(await Q.errors(db, Q.sinceSeconds(query.get("since"), "1h")));
+          const count = Number(hours);
+          if (!/^\d+$/.test(hours) || count < 1 || count > 720) return json({ error: "hours must be an integer from 1 to 720" }, 400);
+          return json(await Q.errors(db, count * 3600));
+        }
         case "fetch_hosts": {
           const days = Number(query.get("days") ?? 7);
           if (!Number.isInteger(days) || days < 1 || days > 30) return json({ error: "days must be an integer from 1 to 30" }, 400);

@@ -45,11 +45,11 @@ use (`create table if not exists`).
 
 ## Limits
 
-A database holds 400 MiB. A statement runs 1 s at most (a write cut off undoes the event); a query returns 10,000 rows
-and 4 MB at most (`LIMIT`, or page with `WHERE id > ?`). An event saves 16 MB of changes at most. Integers past ±2^53
-(Discord ids) read back as an error: store them as text. One `ctx` call's arguments are 128 KB of JSON at most.
-Storage errors are `quota`, `timeout`, `refused` or `lost_claim` (the bot moved mid-event; nothing saved); SQLite's
-own fail only that statement: catch them to carry on.
+A database holds 400 MiB. A UTC day takes 250,000 rows written and 100,000,000 scanned, then writes or reads throw
+until 00:00 UTC. At most: 500,000 rows scanned an event, 1 s a statement (a write cut off undoes the event), 10,000
+rows and 4 MB a query (page by `WHERE id > ?`), 16 MB changed an event, 128 KB of JSON a `ctx` call. Integers
+past ±2^53 (Discord ids) read back as an error: store them as text. Storage errors: `quota`, `timeout`, `refused`,
+`lost_claim` (moved mid-event; nothing saved); SQLite's own fail only that statement: catch them to carry on.
 
 ## Threads, channels and history
 
