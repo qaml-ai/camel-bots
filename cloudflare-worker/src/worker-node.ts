@@ -2079,7 +2079,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (builder) {
       builderDm = new BuilderDm({
         db,
-        node: nodeName,
+        // Its own name per invocation: its leases are its own, so one queue job's stop() (drainFor) releases only the
+        // turns it followed, never a turn another job is still following.
+        node: `${nodeName}:${crypto.randomUUID()}`,
         builder,
         bots,
         referrals: referralsMode === "on",

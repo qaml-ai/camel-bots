@@ -1727,6 +1727,43 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok(queries.some((sql) => sql.includes("builder_dm_turns")));
   });
 
+  it("each builder DM queue job releases only its own leases", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const released: unknown[] = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("update builder_dm_turns set lease_until = now() where lease_node = $1")) released.push(params?.[0]);
+      return { rows: [] };
+    });
+    const queue = { async send() {}, async sendBatch() {} };
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "dm-lease-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      JOBS_QUEUE: queue,
+      SLOW_QUEUE: queue,
+    };
+    const mockFetch: typeof fetch = async () => new Response(null, { status: 404 });
+    const tick = (id: string) =>
+      handleWorkerQueue(
+        {
+          queue: "camel-bots-slow",
+          messages: [{ id, timestamp: new Date(), body: { kind: "builder_dm_tick" }, attempts: 1, ack() {}, retry() {} }],
+          ackAll() {}, retryAll() {},
+        },
+        env,
+        undefined,
+        { db, fetch: mockFetch },
+      );
+    await tick("tick-a");
+    await tick("tick-b");
+
+    // Two jobs, two lease names: one job's stop() never releases a turn the other is following.
+    assert.equal(released.length, 2);
+    assert.ok(released.every((node) => typeof node === "string" && node.startsWith("cf-worker:")));
+    assert.notEqual(released[0], released[1]);
+  });
+
   it("uses Workers-compatible redirect:manual in CamelRunAi, exports pure-JS SQL dumps, and awaits pending credit settlements", async () => {
     // 1. CamelRunAi nativeTextRun uses redirect: "manual" (never redirect: "error") and rejects 3xx
     const db = makeMockDb(() => ({ rows: [] }));
