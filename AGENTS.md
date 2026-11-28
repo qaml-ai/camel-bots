@@ -15,12 +15,24 @@ replaced; it still runs locally and in tests, and deploy.yml no longer builds it
 ## Read first, and where things stand (2026-11-28)
 
 **Branches and workflow.** `main` is production: a push runs CI (`.github/workflows/ci.yml`: 16 test shards, web,
-e2e, on `ubuntu-latest`), and a green run triggers Deploy (`.github/workflows/deploy.yml`: `wrangler deploy` of
-`camel-bots-worker` always, of `camel-bots-workerd` and `camel-bots-voice` when `workerd/`, `voice-worker/` or
-`src/app/voice-v2/` changed, then `GET /healthz?db=1` on both hosts). A red main skips Deploy, so production stays at
+e2e, on `ubuntu-latest`), and a green run triggers Deploy (`.github/workflows/deploy.yml`: the pending Postgres
+migrations against production (`npm run migrate`), then `wrangler deploy` of `camel-bots-worker` always, of
+`camel-bots-workerd` and `camel-bots-voice` when `workerd/`, `voice-worker/` or `src/app/voice-v2/` changed, then
+`GET /healthz?db=1` on both hosts). A red main skips Deploy, so production stays at
 the last green commit until main is fixed — nothing else gates it (no branch protection, no merge queue). Work lands by pushing small, tested commits straight to main (no PRs); CI is the gate. There is no staging host;
 risky flags go to the team's bots first ([staged-rollouts.md](docs/operations/staged-rollouts.md)). Check `gh run list -b main` before assuming a
 merged change is live.
+
+**Migrations.** `migrations/*.sql` (`npm run migration:new -- name`) are applied by `src/db.ts` `migrate`, recorded by
+filename in `schema_migrations`, one runner at a time under an advisory lock. The Node process ran it at boot; the
+Workers never do (no `node:fs`), so Deploy runs `npm run migrate` (`scripts/migrate.ts`) against production **before**
+any `wrangler deploy`, and a failing migration stops the deploy with production still on the last green commit. So a
+migration ships before the code that needs it, and the code that is live while it runs is the previous commit's:
+write migrations expand-only (add tables, columns, indexes; new columns nullable or with a default; never a
+`not null` the live code's inserts don't fill). A destructive change — dropping or renaming a table or column — takes
+two deploys: first the code stops reading and writing it, then a later commit drops it. The step reads the
+`production` environment's `DATABASE_URL` secret (the PlanetScale URL from AWS Secrets Manager
+`camel-bots/PLANETSCALE_DATABASE_URL`); without it the deploy fails before touching anything.
 
 **Read in this order.** This file; [README.md](README.md) for the environment variables (its "Run locally" and
 v8-exec text is the old deploy); `cloudflare-worker/wrangler.jsonc`; `cloudflare-worker/src/worker-node.ts` (how a

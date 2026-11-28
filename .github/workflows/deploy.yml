@@ -2,6 +2,8 @@ name: Deploy
 # Every main commit that passes CI deploys directly to Cloudflare Workers (`camel-bots-worker`, ~15s, zero containers).
 # `workerd/` (BotShardDO) deploys only when `workerd/` changes; `voice-worker/` (isolated Discord Voice container)
 # deploys only when `voice-worker/` or `src/app/voice-v2/` changes (or when requested manually).
+# Before any of them, the pending Postgres migrations run against production (`npm run migrate`): the Workers never
+# run `migrate`, so a migration ships here, before the code that needs it (AGENTS.md, "Migrations").
 on:
   workflow_run:
     workflows: [CI]
@@ -127,6 +129,21 @@ jobs:
           npm --prefix web ci --prefer-offline --no-audit --no-fund
           npm --prefix cloudflare-worker ci --prefer-offline --no-audit --no-fund
           npm --prefix web run build
+      # The Node process ran `migrate` at boot; the Workers can't (no node:fs), so the deploy does, before the first
+      # `wrangler deploy`: one transaction under the migrations' advisory lock (src/db.ts), a no-op when nothing is
+      # pending, and a failure here fails the deploy with production still on the last green commit. DATABASE_URL is
+      # the `production` environment's secret: the PlanetScale URL that `cloudflare-worker/scripts/sync-secrets.sh`
+      # reads from AWS Secrets Manager `camel-bots/PLANETSCALE_DATABASE_URL`.
+      - name: Run pending Postgres migrations
+        if: steps.changes.outputs.skip != 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::No DATABASE_URL secret in the production environment (the PlanetScale URL, as AWS Secrets Manager camel-bots/PLANETSCALE_DATABASE_URL holds it). Add it under Settings > Environments > production."
+            exit 1
+          fi
+          npm run migrate
       - name: Deploy camel-bots-workerd (BotShardDO)
         if: steps.changes.outputs.skip != 'true' && steps.changes.outputs.workerd == 'true'
         working-directory: workerd
