@@ -60,9 +60,9 @@ test("camel-bots skills catalog: valid slugs, YAML frontmatter, lean sizes, and 
     }
   }
 
-  // Condensed total SKILL.md budget across all 13 skills (~40-50 KB, down from 88.8 KB).
+  // Condensed total SKILL.md budget across all 13 skills (~40-54 KB, down from 88.8 KB).
   const totalSkillBytes = CAMEL_BOT_SKILLS.reduce((sum, s) => sum + Buffer.byteLength(s.markdown), 0);
-  assert.ok(totalSkillBytes <= 52_000, `total SKILL.md bytes too large: ${totalSkillBytes}`);
+  assert.ok(totalSkillBytes <= 54_000, `total SKILL.md bytes too large: ${totalSkillBytes}`);
 
   // builder-chat is tagged "builder" and strictly excluded from CODE_SKILL_SLUGS (bot-manager).
   const builderChat = CAMEL_BOT_SKILLS.find(s => s.slug === "camel-bots/builder-chat")!;

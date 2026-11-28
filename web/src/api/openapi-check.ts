@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+import type { BotConfigView, ConfigPatch, TestSetting } from "@shared/bot-config";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
 import type { botPageSummarySchema, botPageViewSchema, PageCallRequest, PageDataRequest, pageDataResultSchema, pagePictureListSchema, pagePictureSchema } from "./pages";
@@ -8,7 +8,7 @@ import type { AppPage } from "@shared/app-start";
 import type {
   creatorMeSchema, creatorCodeCheckSchema, creditsTodaySchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
   activitySchema, botHistorySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
-  templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, ProfilePatch, serverBotsSchema, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
+  botChangesSchema, testSettingsSchema, templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, ProfilePatch, serverBotsSchema, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
 
 /**
@@ -71,6 +71,10 @@ export type Contract = [
   Check<Fits<S["ServerProfile"], z.input<typeof serverProfileSchema>>>,
   Check<Fits<S["BotConfig"], BotConfigView>>,
   Check<Fits<ConfigPatch, S["SetBotConfig"]>>,
+  // The test settings a first publish offers (in the changes), and Configuration's offer and copy after it.
+  Check<Fits<S["BotChanges"], z.input<typeof botChangesSchema>>>,
+  Check<Fits<S["TestSettings"], z.input<typeof testSettingsSchema>>>,
+  Check<Fits<{ settings: Array<Pick<TestSetting, "key" | "value">> }, S["CopyTestSettings"]>>,
   Check<Fits<S["ServerBots"], z.input<typeof serverBotsSchema>>>,
   Check<Fits<S["PageSummary"], z.input<typeof botPageSummarySchema>>>,
   // Kit 5's pictures: the page view's switch and host, a fetch's picture links, an upload's and a list's answers.

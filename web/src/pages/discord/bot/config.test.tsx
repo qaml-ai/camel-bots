@@ -27,7 +27,8 @@ it.each([false, true])("starts on the linked server's values and uses defaults f
   expect(linked).toContain("Book Club");
   expect(linked).toContain("Welcome, readers");
   const manual = render();
-  expect(manual).toContain("Bot defaults");
+  // Test values say so (a bot never published edits only its test settings).
+  expect(manual).toContain(draft ? "Test defaults" : "Bot defaults");
   expect(manual).not.toContain("Welcome, readers");
 });
 

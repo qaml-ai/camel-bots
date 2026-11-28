@@ -409,12 +409,12 @@ const MockDiscordInstall =
 const mockInstall = createRoute({
   getParentRoute: () => root,
   path: "/mock-discord/install",
-  validateSearch: z.object({ bot: z.string(), guildId: z.string().optional() }),
+  validateSearch: z.object({ bot: z.string(), guildId: z.string().optional(), testSettings: z.string().optional() }),
   component: function Install() {
     const search = mockInstall.useSearch();
     return (
       <Suspense>
-        <MockDiscordInstall botId={search.bot} guildId={search.guildId} />
+        <MockDiscordInstall botId={search.bot} guildId={search.guildId} testSettings={search.testSettings?.split(",")} />
       </Suspense>
     );
   },

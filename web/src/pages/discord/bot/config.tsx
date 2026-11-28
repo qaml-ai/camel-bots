@@ -1,18 +1,21 @@
-import { useCallback, useContext, useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { fieldLabel, Select, Switch } from "@/components/discord/controls";
 import { useConfirm } from "@/components/discord/confirm";
-import { configVisible, isPickerField, type BotConfigView, type ConfigOption, type ConfigPatch, type ConfigValue } from "@shared/bot-config";
+import { configVisible, isPickerField, type BotConfigView, type ConfigOption, type ConfigPatch, type ConfigValue, type TestSetting } from "@shared/bot-config";
 import { editOf, type ConfigEdit } from "./config-pickers";
 import { DurationField, PickerField, TimeZoneField, usePickerTargets } from "./config-picker-fields";
+import { ConfirmWindow } from "./page/actions";
 import { draftReducer, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, settingsPatch, shownValues } from "./page/settings-edits";
 import { UnsavedBar } from "./page/unsaved-bar";
 import { useUnsavedLeave, useUnsavedReport } from "./page/unsaved-guard";
 import { SettingsWindow, WindowRow, type WindowOpening } from "./settings-window";
 import { LinkedPlace } from "./linked-place";
+import { refreshOffers, stillOffered, TestSettingChoices } from "./test-settings";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -73,13 +76,20 @@ export function ConfigRow({ bot }: { bot: Bot }) {
   </>;
 }
 
-/** The Configuration window: where it opened from gets the focus back as it closes (the dialog's own). */
+/**
+ * The Configuration window: where it opened from gets the focus back as it closes (the dialog's own). Opened before its
+ * settings are read, it is drawn at the height a loading window has (`loading`), so it opens about where it stays.
+ */
 function ConfigWindow({ bot, startOnDraft, opening, onClose }: { bot: Bot; startOnDraft: boolean; opening: WindowOpening; onClose: () => void }) {
   const { t } = useI18n();
+  const client = useQueryClient();
   const box = useRef<HTMLDivElement | null>(null);
   const focusWindow = useCallback(() => box.current?.focus(), []);
-  return <SettingsWindow linkedRow={opening.linkedRow} title={t("Configuration")} box={box} onClose={onClose}>
-    <ConfigSettings bot={bot} startOnDraft={startOnDraft} initialServer={opening.server} onFocusLost={focusWindow} />
+  // What it shows first is read already, or not (ConfigSettings says when that changes).
+  const [loading, setLoading] = useState(() => client.getQueryData(keys.config(bot.id, startOnDraft)) === undefined
+    || (opening.server !== undefined && client.getQueryData(keys.config(bot.id, startOnDraft, opening.server)) === undefined));
+  return <SettingsWindow linkedRow={opening.linkedRow} title={t("Configuration")} box={box} loading={loading} onClose={onClose}>
+    <ConfigSettings bot={bot} startOnDraft={startOnDraft} initialServer={opening.server} onFocusLost={focusWindow} onLoading={setLoading} />
   </SettingsWindow>;
 }
 
@@ -90,9 +100,14 @@ function ConfigWindow({ bot, startOnDraft, opening, onClose }: { bot: Bot; start
  * choose: the window edits the draft's, with no "Values for", as for a bot never published. Another server or
  * "Values for" while something is unsaved: held back, the bar shakes (unsaved-tabs.tsx). Its own export so a test can
  * draw it without the window.
+ *
+ * Where it shows test values, it says so: the Server picker's bot-wide choice is "Test defaults". At the live bot's
+ * defaults of a published bot, the settings saved while testing that the live bot doesn't use (its first publish
+ * offered them, and some may have been left) are offered once more, in a quiet line under where they apply, with
+ * Review: a window to choose which the live bot takes (held back while something is unsaved, like any leave).
  */
-export function ConfigSettings({ bot, startOnDraft, initialServer, onFocusLost }: { bot: Bot; startOnDraft: boolean; initialServer?: string; onFocusLost: () => void }) {
-  const { t } = useI18n();
+export function ConfigSettings({ bot, startOnDraft, initialServer, onFocusLost, onLoading }: { bot: Bot; startOnDraft: boolean; initialServer?: string; onFocusLost: () => void; onLoading?: (loading: boolean) => void }) {
+  const { t, number } = useI18n();
   const leave = useUnsavedLeave();
   const unpublished = bot.releasedVersion === null;
   const changes = !unpublished && bot.draftChanged;
@@ -113,14 +128,39 @@ export function ConfigSettings({ bot, startOnDraft, initialServer, onFocusLost }
   const defaults = useQuery({ queryKey: keys.config(bot.id, preview), queryFn: () => api.botConfig(bot.id, preview), refetchOnWindowFocus: false });
   const server = useQuery({ queryKey: keys.config(bot.id, preview, guild), queryFn: () => api.botConfig(bot.id, preview, guild), enabled: guild !== null, refetchOnWindowFocus: false });
   const query = guild === null ? defaults : server;
+  // Its settings (and the server list, which the defaults bring) still coming: the window's height waits for them.
+  const loading = defaults.isPending || (guild !== null && server.isPending);
+  useLayoutEffect(() => onLoading?.(loading), [loading, onLoading]);
   // A server picker only does something when there are settings and a server to choose.
   const servers = hasSettings(defaults.data) && (!!defaults.data?.guilds.length || guild !== null);
   const known = guild ? defaults.data?.guilds.find(choice => choice.id === guild) : undefined;
-  const serverChoices = [{ value: "", label: t("Bot defaults") }, ...(defaults.data?.guilds.map(choice => ({ value: choice.id, label: choice.name })) ?? []),
+  // Test values say so: their bot-wide choice is the test bot's.
+  const serverChoices = [{ value: "", label: preview ? t("Test defaults") : t("Bot defaults") }, ...(defaults.data?.guilds.map(choice => ({ value: choice.id, label: choice.name })) ?? []),
     ...(guild && defaults.data && !known ? [{ value: guild, label: t("Unavailable server") }] : [])];
   const serverName = known?.name ?? t("Unavailable server");
   const reportState = useCallback((_dirty: boolean, busy: boolean) => setSaving(busy), []);
   const reportSave = useCallback((saved: BotConfigView) => setOverflowing(saved.guild === null ? saved.overflowingGuilds : []), []);
+  // The test settings the live bot doesn't use: offered at the live bot's defaults, once it is published.
+  const offering = !unpublished && !preview && guild === null && hasSettings(query.data);
+  const offer = useQuery({ queryKey: keys.testSettings(bot.id), queryFn: () => api.testSettings(bot.id), enabled: offering, refetchOnWindowFocus: false });
+  const offered = offering ? offer.data ?? [] : [];
+  const [reviewing, setReviewing] = useState(false);
+  // Nothing left to offer (all copied, or changed elsewhere): the Review window has nothing to choose, and the line
+  // goes, Review with it; the focus it had goes to the window.
+  const hadOffer = useRef(false);
+  useEffect(() => {
+    if (offered.length) { hadOffer.current = true; return; }
+    setReviewing(false);
+    if (!hadOffer.current) return;
+    hadOffer.current = false;
+    requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) onFocusLost(); });
+  }, [offered.length, onFocusLost]);
+  const offerLineId = `config-test-settings-${bot.id}`;
+  // Copied, the first of them that shows is brought into view and flashed, once the form holds the new values.
+  const showCopied = (copied: string[]) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const field = copied.map(key => document.getElementById(`config-live-defaults-${key}`)).find(Boolean);
+    if (field) flash(field);
+  }));
   const switchContext = (next: ConfigContext) => {
     setChosePreview(next.preview);
     setGuilds(old => ({ ...old, [next.preview ? "preview" : "live"]: next.guild }));
@@ -132,8 +172,8 @@ export function ConfigSettings({ bot, startOnDraft, initialServer, onFocusLost }
   const serverId = `config-server-${bot.id}`, modeId = `config-mode-${bot.id}`;
   const where = guild
     ? preview ? t("Changes here apply only to tests in {server}.", { server: serverName }) : t("Changes here apply only in {server}.", { server: serverName })
-    // The preview's values are never copied to the live bot: once it is published, its live settings start at their defaults.
-    : unpublished || draftOnly ? t("These are only for testing. After you publish, set the live settings here.")
+    // Copied to the live bot only when chosen, at the publish (the chat's Publish card) or here after.
+    : unpublished || draftOnly ? t("These are only for testing. When you publish, you can choose which ones to use live.")
     : preview ? t("Used when you test the bot before publishing.") : t("Used in DMs and in servers, unless a server changes it. Saved changes apply right away.");
   const pickers = choosing || servers;
   return <>
@@ -155,8 +195,15 @@ export function ConfigSettings({ bot, startOnDraft, initialServer, onFocusLost }
           }} />
       </div> : null}
     </div>}
-    {/* 8px under the pickers, as Discord puts a field's note under it. */}
-    {hasSettings(query.data) ? <p className={cn("text-sm text-muted-foreground", pickers && "-mt-3")}>{where}</p> : null}
+    {/* 8px under the pickers, as Discord puts a field's note under it; the test settings' line 4px under it. */}
+    {hasSettings(query.data) ? <div className={cn("grid gap-1", pickers && "-mt-3")}>
+      <p className="text-sm text-muted-foreground">{where}</p>
+      {offered.length ? <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
+        <span id={offerLineId}>{offered.length === 1 ? t("1 test setting isn't live.") : t("{count} test settings aren't live.", { count: number(offered.length) })}</span>
+        <button type="button" className={cn(linkButton, "pointer-coarse:-my-2.5")} aria-describedby={offerLineId} onClick={() => leave(() => setReviewing(true))}>{t("Review")}</button>
+      </p> : null}
+    </div> : null}
+    {reviewing && offered.length ? <TestSettingsReview bot={bot.id} settings={offered} onClose={() => setReviewing(false)} onCopied={showCopied} /> : null}
     {query.isPending ? <p role="status" className="text-sm text-muted-foreground">{t("Loading settings…")}</p> : null}
     {query.error ? <div role="alert" className="text-sm">{errorText(query.error)} <Button variant="ghost" onClick={() => void query.refetch()}>{t("Try again")}</Button></div> : null}
     {defaults.error && guild !== null ? <div role="alert" className="text-sm">{t("Could not load the server list.")} <Button variant="ghost" onClick={() => void defaults.refetch()}>{t("Retry server list")}</Button></div> : null}
@@ -165,6 +212,64 @@ export function ConfigSettings({ bot, startOnDraft, initialServer, onFocusLost }
     {overflowing.length ? <p role="status" className="text-sm text-muted-foreground">{t("Too large for {servers}: they use the bot defaults until you shorten these values.",
       { servers: overflowing.map(id => defaults.data?.guilds.find(choice => choice.id === id)?.name ?? id).join(", ") })}</p> : null}
   </>;
+}
+
+/**
+ * Brings a field into view in its window and flashes its box, as the create flow's previews show what differs
+ * (index.css, `dc-callout-border`: blue, held, twice; `dc-callout` for a switch's words, which have no box).
+ */
+function flash(field: HTMLElement) {
+  const box = field.closest<HTMLElement>(".dc-field") ?? field.closest<HTMLElement>(".dc-switch-row") ?? field;
+  box.scrollIntoView({ block: "nearest" });
+  box.style.animation = "none";
+  void box.offsetWidth;
+  box.style.animation = `${box.matches(".dc-switch-row") ? "dc-callout" : "dc-callout-border"} 1s ease-in-out 2`;
+  box.addEventListener("animationend", () => box.style.removeProperty("animation"), { once: true });
+}
+
+/**
+ * Configuration's Review: the test settings the live bot doesn't use, one check box each and none checked, each with
+ * what the live bot uses now; "Use settings" (off until one is checked) copies those checked to the live bot. Then the
+ * window closes, the form under it holds the live values it now has, and a toast says how many. When the offer changed
+ * meanwhile (409 config_conflict) it is read again, the checks are cleared, and the window says so.
+ */
+function TestSettingsReview({ bot, settings, onClose, onCopied }: { bot: string; settings: readonly TestSetting[]; onClose: () => void; onCopied: (copied: string[]) => void }) {
+  const { t, number } = useI18n();
+  const client = useQueryClient();
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [changed, setChanged] = useState(false);
+  const chosen = stillOffered(ticked, settings);
+  const titleId = useId();
+  const copy = useMutation({
+    mutationFn: (picked: TestSetting[]) => api.copyTestSettings(bot, picked.map(({ key, value }) => ({ key, value }))),
+    onSuccess: (fresh, settled) => {
+      const picked = settled.map(setting => setting.key);
+      client.setQueryData(keys.config(bot, false), fresh);
+      // Every server that follows the bot's defaults follows these too.
+      void client.invalidateQueries({ queryKey: ["bots", bot, "config", false], predicate: query => query.queryKey[4] !== null });
+      refreshOffers(client, bot);
+      toast.success(picked.length === 1 ? t("1 test setting is live now.") : t("{count} test settings are live now.", { count: number(picked.length) }), { id: `test-settings-${bot}` });
+      onClose();
+      onCopied(picked);
+    },
+    onError: error => {
+      if (!(error instanceof ApiError && error.code === "config_conflict")) return;
+      setTicked([]);
+      setChanged(true);
+      void client.invalidateQueries({ queryKey: keys.testSettings(bot) });
+    },
+  });
+  // Said until a box is ticked again.
+  const problem = changed ? t("These changed. Check them again.") : copy.error ? errorText(copy.error) : null;
+  return <ConfirmWindow title={<span id={titleId}>{t("Use test settings")}</span>} text={t("Choose the ones to use live. The others stay as they are.")}
+    body={<div className="mt-4">
+      <TestSettingChoices settings={settings} value={chosen} variant="boxed" replaces="live" disabled={copy.isPending} aria-labelledby={titleId}
+        onChange={next => { setTicked(next); setChanged(false); copy.reset(); }} />
+    </div>}
+    // The button says how many it uses, as the toast after it does.
+    problem={problem ? { words: problem } : null} action={!chosen.length ? t("Use settings") : chosen.length === 1 ? t("Use 1 setting") : t("Use {count} settings", { count: number(chosen.length) })}
+    cancel={t("Cancel")} close={t("Close window")} tone="default"
+    busy={copy.isPending} off={!chosen.length} wideAction onConfirm={() => copy.mutate(settings.filter(setting => chosen.includes(setting.key)))} onCancel={onClose} />;
 }
 
 /**
@@ -210,6 +315,8 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
       saved.current = fresh.revision;
       onSaved?.(fresh);
       client.setQueryData(keys.config(bot, preview, guild), fresh);
+      // Any save, live or a test one, may change what a publish offers (the card's) or the live bot lacks (the line).
+      refreshOffers(client, bot);
       // A changed bot default also changes every server that inherits it.
       if (guild === null) void client.invalidateQueries({ queryKey: ["bots", bot, "config", preview], predicate: query => query.queryKey[4] !== null });
     },

@@ -764,7 +764,7 @@ export class CamelRunAi implements Ai {
     model?: string,
   ): Promise<NativeTextRun> {
     // Use redirect: "manual" + explicit 3xx check (Cloudflare Workers' Request/fetch rejects redirect: "error").
-    const response = await (this.options.fetch ?? fetch)(this.v2Base + "/runs/text", {
+    const request = new Request(this.v2Base + "/runs/text", {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(timeoutMs),
       headers: {
         authorization: `Bearer ${apiKey}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID(),
@@ -777,6 +777,7 @@ export class CamelRunAi implements Ai {
         ...(model ? { model } : {}),
       }),
     });
+    const response = await (this.options.fetch ?? fetch)(request);
     if (response.status >= 300 && response.status < 400) {
       await response.body?.cancel().catch(() => {});
       throw new TypeError(`Unexpected redirect (${response.status})`);

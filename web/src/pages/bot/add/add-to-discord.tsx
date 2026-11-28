@@ -15,6 +15,8 @@ import { WAIT_MS } from "@/lib/bot-problem";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
 import { cn } from "@/lib/utils";
 import { usePending } from "../use-publish";
+import type { TestSetting } from "@shared/bot-config";
+import { copiedWords, useInstallOffer, useReleaseAndCopy, useTestSettingsOffer } from "@/pages/discord/bot/test-settings";
 import { appJoined } from "./app-joined";
 import { ChannelChoice, ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
 import { Success } from "./success";
@@ -204,15 +206,22 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
     if (startAll) pick(null, true);
   }, [startAll]);
 
+  // Every link to Discord's screen that may publish it there asks first, when there's something to offer
+  // (test-settings.tsx, `useInstallOffer`), and carries what was chosen.
+  const installOffer = useInstallOffer(bot);
+  const toDiscord = (go: (testSettings: string[]) => Promise<unknown>) =>
+    installOffer.open({ title: translateMessage("Add {name} to Discord?", { name: bot.name }), action: translateMessage("Add to Discord"), go });
   // Wrong server: Discord's screen again, with nothing preselected.
   const elsewhere = useMutation({
-    mutationFn: () => api.installUrl(bot.id),
+    mutationFn: (testSettings: string[] = []) => api.installUrl(bot.id, undefined, testSettings.length ? testSettings : undefined),
     onSuccess: (url) => window.location.assign(url),
     onError: (error) => toast.error(errorText(error)),
   });
   const canGoElsewhere = !bot.app || !!bot.app.oneScreenInstall;
   const install = useMutation({
-    mutationFn: async (target: Guild) => (own.data ? api.appInstallUrl(own.data, target.id) : api.installUrl(bot.id, target.id)),
+    // Its own app's link adds the app alone (no publish), so it carries nothing.
+    mutationFn: async ({ target, testSettings = [] }: { target: Guild; testSettings?: string[] }) =>
+      (own.data ? api.appInstallUrl(own.data, target.id) : api.installUrl(bot.id, target.id, testSettings.length ? testSettings : undefined)),
     // The shared app's install comes back here through its redirect; an own app's opens beside this, which watches for it
     // from now (not from when this opened).
     onSuccess: (url) => {
@@ -222,28 +231,46 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
     },
     onError: (error) => toast.error(errorText(error)),
   });
+  // Adding it releases the draft when nothing is released yet, or when it isn't in Discord and the draft moved on;
+  // adding a channel to a live bot changes nothing else. A release at its first publish with settings asks first which
+  // test settings go live too, in a window over this one (test-settings.tsx), its button this one's words.
+  const releases = bot.releasedVersion === null || (!bot.bindings.length && pending !== 0);
+  const offer = useTestSettingsOffer(bot);
+  const releaseAndCopy = useReleaseAndCopy();
+  // Test settings this press made live, kept for the bind's error: they're live whether or not the bind goes.
+  const copiedHere = useRef(0);
   const confirm = useMutation({
-    mutationFn: async ({ guild, channel }: { guild: Guild; channel: Channel | null }) => {
-      // Release the draft when nothing is released yet, or when it isn't in Discord and the draft moved on; adding a
-      // channel to a live bot changes nothing else.
-      if (bot.releasedVersion === null || (!bot.bindings.length && pending !== 0)) await api.release(bot.id);
-      return api.bind(bot.id, guild.id, channel ? channel.id : ALL_CHANNELS);
+    mutationFn: async ({ guild, channel, copy = [] }: { guild: Guild; channel: Channel | null; copy?: TestSetting[] }) => {
+      copiedHere.current = 0;
+      const copied = releases ? (await releaseAndCopy(bot, copy)).copied : 0;
+      copiedHere.current = copied;
+      return { next: await api.bind(bot.id, guild.id, channel ? channel.id : ALL_CHANNELS), copied };
     },
-    onSuccess: (next, picked) => {
+    onSuccess: ({ next, copied }, picked) => {
       storeBot(client, next);
       void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
       if (picked.channel) rememberPlace({ guildId: picked.guild.id, channelId: picked.channel.id });
       setDone(picked);
+      // Its success is a screen, not a toast: the copy's one toast (a refused copy's says so itself).
+      if (copied) toast.success(copiedWords(copied), { id: `test-settings-${bot.id}` });
     },
     onError: (error) => {
+      // It may have been published before the bind failed: read it again, so a second press neither asks nor copies
+      // again.
+      void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
+      void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       // The app left that server since the list was loaded: show its Install button again.
       if (error instanceof ApiError && error.code === "app_not_installed") void client.invalidateQueries({ queryKey: bot.app ? keys.appGuilds(bot.app.id) : keys.guilds });
-      toast.error(errorText(error));
+      // Published and copied, then the bind failed: the settings did go live, and its one toast says so too.
+      toast.error(errorText(error), copiedHere.current ? { description: copiedWords(copiedHere.current) } : undefined);
     },
   });
 
   // The channel picked under One channel stays while All channels is picked, so which card counts.
   const ready = guild?.botInstalled && (all ? !allHere : channel);
+  const addWords = all ? translateMessage("Add {value1} to all channels", { value1: bot.name }) : channel ? translateMessage("Add {value1} to #{value2}", { value1: bot.name, value2: channel.name }) : translateMessage("Add {value1}", { value1: bot.name });
+  // The offer window's question, the same as its button's.
+  const addQuestion = all ? translateMessage("Add {name} to all channels?", { name: bot.name }) : channel ? translateMessage("Add {name} to #{channel}?", { name: bot.name, channel: channel.name }) : translateMessage("Add {name}?", { name: bot.name });
   const problem = returned && "error" in returned ? returned.error : undefined;
 
   return (
@@ -258,7 +285,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
             steps={steps.data}
             onClose={() => onOpenChange(false)}
             onDashboard={onDashboard}
-            onElsewhere={canGoElsewhere ? () => elsewhere.mutate() : undefined}
+            onElsewhere={canGoElsewhere ? () => toDiscord((testSettings) => elsewhere.mutateAsync(testSettings)) : undefined}
           />
         ) : (
           <>
@@ -305,7 +332,7 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                   >
                      <T source={"Wrong server? Pick another"} /></Button>
                 ) : canGoElsewhere ? (
-                  <Button variant="link" size="sm" className="h-auto px-0 text-xs" disabled={elsewhere.isPending} onClick={() => elsewhere.mutate()}>
+                  <Button variant="link" size="sm" className="h-auto px-0 text-xs" disabled={elsewhere.isPending || installOffer.checking} onClick={() => toDiscord((testSettings) => elsewhere.mutateAsync(testSettings))}>
                      <T source={"Wrong server? Add it to another"} /></Button>
                 ) : null}
               </div>
@@ -327,8 +354,8 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                     {appName}  <T source={"isn't in"} /> <strong>{guild.name}</strong>  <T source={"yet."} />{" "}
                     {bot.app ? translateMessage("Discord opens in a new tab: approve it there, and this updates by itself.") : translateMessage("Discord will ask you to approve it, then bring you right back.")}
                   </p>
-                  <Button className="mt-3 w-full gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]" onClick={() => install.mutate(guild)} disabled={install.isPending || (!!bot.app && !own.data)}>
-                    {install.isPending ? <Loader2 className="animate-spin" /> : <ExternalLink />}
+                  <Button className="mt-3 w-full gap-2 bg-[#5865f2] text-white hover:bg-[#4752c4]" onClick={() => (own.data ? install.mutate({ target: guild }) : toDiscord((testSettings) => install.mutateAsync({ target: guild, testSettings })))} disabled={install.isPending || installOffer.checking || (!!bot.app && !own.data)}>
+                    {install.isPending || installOffer.checking ? <Loader2 className="animate-spin" /> : <ExternalLink />}
                     {bot.app ? translateMessage("Add {value1} to {value2}", { value1: appName, value2: guild.name }) : translateMessage("Install in {value1}", { value1: guild.name })}
                   </Button>
                   {bot.app && install.isSuccess ? (
@@ -383,14 +410,21 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
             {noServers ? null : (
               <Button
                 size="lg"
-                disabled={!ready || confirm.isPending}
-                onClick={() => ready && confirm.mutate({ guild, channel: all ? null : channel })}
+                disabled={!ready || confirm.isPending || offer.checking}
+                onClick={() => {
+                  if (!ready) return;
+                  const target = { guild, channel: all ? null : channel };
+                  if (releases) offer.ask({ title: addQuestion, action: addWords, run: (copy) => confirm.mutateAsync({ ...target, copy }) });
+                  else confirm.mutate(target);
+                }}
                 className="mt-2 w-full gap-2 bg-brand text-brand-foreground hover:bg-brand/90"
               >
-                {confirm.isPending ? <Loader2 className="animate-spin" /> : null}
-                {all ? translateMessage("Add {value1} to all channels", { value1: bot.name }) : channel ? translateMessage("Add {value1} to #{value2}", { value1: bot.name, value2: channel.name }) : translateMessage("Add {value1}", { value1: bot.name })}
+                {confirm.isPending || offer.checking ? <Loader2 className="animate-spin" /> : null}
+                {addWords}
               </Button>
             )}
+            {offer.dialog}
+            {installOffer.dialog}
           </>
         )}
       </DialogContent>

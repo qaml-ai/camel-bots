@@ -1724,8 +1724,14 @@ describe("Cloudflare Workers pure control plane", () => {
       },
       async end() {},
     } as unknown as Db;
-    const credits = new EndUserCredits({ db: slowDb, camelRun: { url: "https://run.camelai.com", apiKey: "k" }, builderDailyUsd: 1, botDailyUsd: 1 });
-    credits.settleV2Run("run_123", 500);
+    const credits = new EndUserCredits({
+      db: slowDb,
+      camelRun: { url: "https://run.camelai.com", apiKey: "k" },
+      builderDailyUsd: 1,
+      botDailyUsd: 1,
+      triageDailyUsd: 1,
+    });
+    void credits.settleV2Run("run_123", "owner-1", "builder", 0.05, "agt_1").catch(() => {});
     let settledDone = false;
     const waiting = credits.settled().then(() => { settledDone = true; });
     await Promise.resolve();

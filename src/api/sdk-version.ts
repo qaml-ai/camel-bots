@@ -53,10 +53,6 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-10-29", what: "RSS/Atom/YouTube: manifest.feeds, ctx.feeds watch/unwatch/list/read and feed events (`read_guide` feeds)" },
   { date: "2026-10-29", what: "`ctx.files.read`/`info`: a file's bytes (8 MiB) and a picture's size; ctx.fetch files to 20 MiB; mov and mkv attach (`read_sdk_reference`)" },
   { date: "2026-10-29", what: "`event.group` on commands and their forms' submits: two groups may share a command name (`giveaway create`, `ember create`) (`read_sdk_reference`)" },
-  { date: "2026-10-28", what: "`ctx.sql.transaction` nests: one inside another is a savepoint, whose throw undoes only its writes (`read_sdk_reference`)" },
-  { date: "2026-10-28", what: "`ctx.discord.fetchMember` needs no manifest flag: a staff check by role asks servers for nothing (`read_sdk_reference`)" },
-  { date: "2026-10-28", what: "`messageEvents: \"addressed\"` in the manifest: only messages addressed to the bot reach it (`read_guide` messages)" },
-  { date: "2026-10-28", what: "`ctx.decide`: typed decisions (moderate, classify, route, score), not `ctx.ai` (`read_guide` ai)" },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;

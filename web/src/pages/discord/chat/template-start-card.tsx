@@ -3,7 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import type { StartAnswer, TemplateStartCard } from "@shared/template-starts";
 import { api } from "@/api";
-import { errorText } from "@/api/queries";
+import { errorText, useBot } from "@/api/queries";
+import { useInstallOffer } from "@/pages/discord/bot/test-settings";
 import { Button } from "@/components/ui/button";
 import { translate as translateText } from "@/i18n";
 import { picksHere } from "@/lib/errors";
@@ -28,8 +29,11 @@ export function TemplateStartActions({ card, answers, busy, send }: { card: Temp
   const inFlight = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
   const pick = () => void navigate({ to: "/bots/$botId", params: { botId: card.bot }, search: { pick: "1" } });
+  // Discord's screen publishes a bot that needs no channel: its test settings are offered first (test-settings.tsx).
+  const bot = useBot(card.bot).data;
+  const offer = useInstallOffer(bot);
   const install = useMutation({
-    mutationFn: () => api.installUrl(card.bot),
+    mutationFn: (testSettings: string[] = []) => api.installUrl(card.bot, undefined, testSettings.length ? testSettings : undefined),
     onSuccess: url => { window.open(url, "_blank", "noopener"); },
     onError: error => { if (picksHere(error)) pick(); },
   });
@@ -42,7 +46,7 @@ export function TemplateStartActions({ card, answers, busy, send }: { card: Temp
     catch (error) { setProblem(errorText(error)); }
     finally { inFlight.current = false; setSending(false); }
   };
-  const disabled = busy || sending || install.isPending;
+  const disabled = busy || sending || install.isPending || offer.checking;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -53,9 +57,13 @@ export function TemplateStartActions({ card, answers, busy, send }: { card: Temp
         ))}
       </div>
       <div className="mt-1 flex flex-wrap gap-2">
-        <Button variant="grey" size="sm" className="px-3.5" disabled={disabled} onClick={() => install.mutate()}>{translateText("Add it as it is")}</Button>
+        <Button variant="grey" size="sm" className="px-3.5" disabled={disabled}
+          onClick={() => offer.open({ title: translateText("Add {name} to Discord?", { name: bot?.name ?? card.name }), action: translateText("Add to Discord"), go: (testSettings) => install.mutateAsync(testSettings) })}>
+          {translateText("Add it as it is")}
+        </Button>
       </div>
       {problem || (install.isError && !picksHere(install.error)) ? <p role="alert" className="text-sm text-dc-red-text">{problem ?? errorText(install.error)}</p> : null}
+      {offer.dialog}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { managerBriefStateSchema } from "./types";
-import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, configThreadsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
+import { botConfigSchema, testSettingsSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, configThreadsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, pagePictureListSchema, pagePictureSchema, viewedAs, type PagePicture, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { apiAuth, apiPath, apiUnauthorized } from "./runtime";
@@ -279,8 +279,10 @@ export const realApi: Api = {
   },
   versionDownloadUrl: (id, version) => `/api/bots/${enc(id)}/versions/${version}/download`,
 
-  async installUrl(id, guildId) {
-    const response = await request("GET", `/api/bots/${enc(id)}/install${guildId ? `?guildId=${enc(guildId)}` : ""}`);
+  async installUrl(id, guildId, testSettings) {
+    // The test settings to copy once the install has published it: sent only when some were chosen.
+    const query = new URLSearchParams({ ...(guildId ? { guildId } : {}), ...(testSettings?.length ? { testSettings: testSettings.join(",") } : {}) }).toString();
+    const response = await request("GET", `/api/bots/${enc(id)}/install${query ? `?${query}` : ""}`);
     return ((await response.json()) as { url: string }).url;
   },
   bind: (id, guildId, channelId) => json(botSchema, "POST", `/api/bots/${enc(id)}/bindings`, channelId === ALL_CHANNELS ? { guildId, allChannels: true } : { guildId, channelId }),
@@ -375,6 +377,8 @@ export const realApi: Api = {
     await request("DELETE", `${picturesAt(guildId, botId)}/${enc(id)}?preview=${preview}`);
   },
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
+  testSettings: async (id) => (await json(testSettingsSchema, "GET", `/api/bots/${enc(id)}/config/test-settings`)).settings,
+  copyTestSettings: (id, settings) => json(botConfigSchema, "POST", `/api/bots/${enc(id)}/config/test-settings`, { settings }),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   botSecretAsk: (id, name) => json(secretAskSchema, "GET", `/api/bots/${enc(id)}/secrets/${enc(name)}/ask`),
   setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),

@@ -34,6 +34,11 @@ export const botSearch = z.object({
    * camel-builder, src/api/first-users.ts).
    */
   ask: z.string().max(300).optional().catch(undefined),
+  /**
+   * Back from Discord's screen, which published it and copied the test settings its link carried (a bot that needs no
+   * channel, `added=1`): how many went live, or `failed`. Said once in a toast, then taken out of the address.
+   */
+  testSettings: z.string().max(10).optional().catch(undefined),
 });
 
 type BotSearch = z.infer<typeof botSearch>;
