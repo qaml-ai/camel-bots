@@ -237,6 +237,22 @@ that matrix row to 16 vCPUs. Keep required checks and browser workers intact.
    become healthy. Its logs are in CloudWatch (infra/terraform/README.md). Redeploy any commit with
    `gh workflow run Deploy` from that commit, or locally with `infra/ecs-deploy.sh <tag>`.
 
+## Test shards
+
+`npm test` picks a shard's files with `scripts/test-shard.mjs` (`TEST_SHARD=i/n`): the longest file first, each to the
+shard with the least work so far, from `tests/timings.json`. That file holds each test file's last measured wall time;
+a file missing from it (new or renamed) counts as the median. Shard 1 is charged 75 s up front for the root typecheck
+and the workerd verify it also runs. Every CI shard writes its times through `scripts/test-timings-reporter.mjs` and
+uploads them as `test-timings-<shard>`. To refresh the file from a green run:
+
+```sh
+gh run download <run id> -p 'test-timings-*' -D /tmp/timings
+node scripts/test-shard.mjs --update /tmp/timings/*/*.json
+```
+
+Before this (run 45736144066, 2026-11-26) Node's own `--test-shard` dealt files out by name, and the shards took 221
+to 718 s.
+
 ## Slow tests
 
 The test shards are the critical path, and one test sitting out a server-side wait can be half a shard. To list a

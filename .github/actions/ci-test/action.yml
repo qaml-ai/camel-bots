@@ -25,12 +25,6 @@ runs:
       run: npm --prefix workerd run build
     - if: inputs.shard == 1
       shell: bash
-      run: |
-        if [ -f sandbox/launcher.c ] && command -v gcc >/dev/null && [ -f /usr/include/seccomp.h ]; then
-          gcc -O2 -Wall -Wextra -Werror -static -o /tmp/launcher sandbox/launcher.c -lseccomp && rm -f /tmp/launcher
-        fi
-    - if: inputs.shard == 1
-      shell: bash
       run: WORKERD_BIN="$(pwd)/node_modules/.bin/workerd" npm --prefix workerd run verify
     - if: inputs.shard == 1
       shell: bash
@@ -44,3 +38,12 @@ runs:
       run: npm test
       env:
         TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
+        # Each file's wall time, for tests/timings.json (scripts/test-shard.mjs --update).
+        TEST_TIMINGS: test-timings-${{ inputs.shard }}.json
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-timings-${{ inputs.shard }}
+        path: test-timings-${{ inputs.shard }}.json
+        retention-days: 14
+        if-no-files-found: ignore

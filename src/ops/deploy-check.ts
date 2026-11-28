@@ -4,7 +4,7 @@
  * message's lateness is when it reached the inbox (event_inbox.created_at) less the time in its Discord id: the time
  * Discord took to send it, plus any gap while its connection moved between gateway nodes, plus routing. It is lost when
  * the inbox gave up on it, or it hasn't run `pendingMs` after it came (zero by default: the deploy gate waits for every
- * pending message). A message Discord never delivered can't be seen here: tests/rolling-deploy.test.ts shows that a rolling deploy delivers each.
+ * pending message). A message Discord never delivered can't be seen here (tests/rolling-deploy.test.ts showed an ECS rolling deploy delivered each, until that deploy ended).
  *
  * Messages of own apps that can't be used now (needs a new token, disabled, deleted) are left out, as the watcher's
  * inbox check leaves them out: they fail because of the app. Both of the inbox's indexes are used (done since, and

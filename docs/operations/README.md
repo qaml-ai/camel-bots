@@ -111,8 +111,8 @@ times in a day (triage-agent.md, "AWS alarms").
   reached the inbox after Discord sent it (from the time in its id), and whether each ran. A message given up on, or
   still not run when the check gives up (10 minutes), fails the deploy ("lost"), and so does one received more than
   15 s late ("late"). The rollout can't be undone by then: this tells, and the logs to read are in its message.
-  `tests/rolling-deploy.test.ts` shows the same in CI: a rolling deploy of two gateway nodes and a node, under a steady
-  stream of messages, loses none, runs each once and delays none past 5 s.
+  `tests/rolling-deploy.test.ts` showed the same in CI until the ECS deploy ended (removed 2026-11-28): a rolling deploy of
+  two gateway nodes and a node, under a steady stream of messages, lost none, ran each once and delayed none past 5 s.
 - **Check after a deploy**: `scripts/ops.ts health` (every node on the new sha, drain times), `errors --since 15m`,
   `inbox`.
 - **Roll back**: revert the commit on main, which deploys like any other. To go back faster, an operator runs
