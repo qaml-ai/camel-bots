@@ -152,6 +152,8 @@ export type WorkerQueueJob =
   | { kind: "ops_tick" }
   /** Every app's servers (src/ops/servers.ts), hourly; refreshServersDue keeps its 6-hour cadence. */
   | { kind: "ops_servers_refresh" }
+  | { kind: "template_updates_sweep" }
+  | { kind: "owner_notices_tick" }
   | { kind: "purchases_reconcile" }
   | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
   | { kind: "builder_dm_tick" };

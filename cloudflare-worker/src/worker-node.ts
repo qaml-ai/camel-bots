@@ -149,6 +149,8 @@ import { OVER_GATEWAY } from "../../src/discord/app-gateways.ts";
 import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
 import { breakerLimits } from "../../src/discord/breaker.ts";
 import { Versions } from "../../src/app/versions.ts";
+import { autoUpdatesBatchFromEnv, autoUpdatesFromEnv, templateUpdatesOrOff, type TemplateUpdates } from "../../src/templates/update.ts";
+import { TemplateUpdatesSweep } from "../../src/templates/update-sweep.ts";
 import { Schedules } from "../../src/app/schedules.ts";
 import { nextCron, parseCron } from "../../src/app/cron.ts";
 import { Webhooks } from "../../src/app/webhooks.ts";
@@ -226,7 +228,7 @@ import { GuildAccess } from "../../src/api/guild-access.ts";
 import { Ideas } from "../../src/api/ideas.ts";
 import { TemplateStarts, templateStartsMode } from "../../src/api/template-starts.ts";
 import { FrontDoorCounts } from "../../src/api/front-door.ts";
-import { FirstUsers } from "../../src/api/first-users.ts";
+import { FirstUsers, tipsStopUrl } from "../../src/api/first-users.ts";
 import { IssueReports } from "../../src/api/issue-reports.ts";
 import { ContactEmails } from "../../src/api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../../src/api/help.ts";
@@ -239,7 +241,8 @@ import { opsHandler } from "../../src/ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp, productionOpsAccess } from "../../src/ops/mcp.ts";
 import { captureCreditDays } from "../../src/ops/money.ts";
 import { OpsReadTokens } from "../../src/ops/read-tokens.ts";
-import { ownerNoticeDm } from "../../src/ops/owner-notices.ts";
+import { OwnerNotices, ownerNoticeDm, ownerNoticesFromEnv } from "../../src/ops/owner-notices.ts";
+import { FirstUserNotices, camelRunIdeas } from "../../src/ops/first-user-notices.ts";
 import { captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "../../src/ops/spend.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_DAILY_USD, TRIAGE_PATH } from "../../src/ops/triage-agent.ts";
 import { Triage, type TriageWrites } from "../../src/ops/triage.ts";
@@ -516,6 +519,11 @@ export interface WorkerEnv {
   REWARDS_MONTHLY_CREDITS?: string;
   PUBLIC_LINKS?: string;
   TEMPLATE_STARTS?: string;
+  TEMPLATE_AUTO_UPDATES?: string;
+  TEMPLATE_AUTO_UPDATES_BATCH?: string;
+  OWNER_NOTICES?: string;
+  OWNER_TIPS?: string;
+  MCP_WIN_BACK?: string;
   REFERRALS?: string;
   REFERRALS_MONTHLY_USD?: string;
   CREDIT_SKUS?: string;
@@ -1015,6 +1023,8 @@ export interface WorkerNode {
   readonly oauth?: OAuth;
   readonly bots?: Bots;
   readonly builder?: Builder;
+  readonly templateUpdates?: TemplateUpdates;
+  readonly ownerNotices?: OwnerNotices;
   readonly help?: Help;
   readonly twitch?: Twitch;
   readonly robloxLink?: RobloxLinkPages;
@@ -1044,6 +1054,8 @@ export interface WorkerNode {
   readonly runOpsTick?: (now?: Date) => Promise<OpsTickResult>;
   /** Every app's servers, when due (src/ops/tick.ts `runOpsServersRefresh`). */
   readonly refreshOpsServers?: (now?: Date) => Promise<OpsServersRefreshResult>;
+  readonly runTemplateUpdatesSweep?: () => Promise<void>;
+  readonly runOwnerNotices?: () => Promise<void>;
   dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -1315,6 +1327,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let oauth: OAuth | undefined;
   let bots: Bots | undefined;
   let builder: Builder | undefined;
+  let templateUpdates: TemplateUpdates | undefined;
+  let ownerNotices: OwnerNotices | undefined;
+  let runTemplateUpdatesSweep: WorkerNode["runTemplateUpdatesSweep"];
+  let runOwnerNotices: WorkerNode["runOwnerNotices"];
   let help: Help | undefined;
   let twitch: Twitch | undefined;
   let robloxLink: RobloxLinkPages | undefined;
@@ -2064,6 +2080,22 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     botsRef = bots;
     previewDeliver = (event, preview, costUsd) => bots!.previewAgentEvent(event, preview, costUsd);
 
+    templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions,
+      enabled: () => autoUpdatesFromEnv(envMap) });
+    if (templateUpdates) {
+      const updates = templateUpdates;
+      runTemplateUpdatesSweep = async () => {
+        const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+        try {
+          await lease.start();
+          await new TemplateUpdatesSweep({ updates, ownership: lease,
+            batch: () => autoUpdatesBatchFromEnv(envMap) }).run();
+        } finally {
+          await lease.close();
+        }
+      };
+    }
+
     const publicLinksMode = env.PUBLIC_LINKS === "off" ? "off" : "on";
     const publicLinks = new PublicLinks({
       db,
@@ -2091,6 +2123,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       builder = new Builder({
         sharedActivity: activityLaunch.sharedKnown,
         qualifyReferral: (owner) => referrals.qualify(owner),
+        templateUpdates,
         db,
         bots,
         publicLinks,
@@ -2433,6 +2466,35 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       builderV2: async (agent) => builder?.v2ForAgent(agent),
     });
 
+    if (apps) {
+      const noticeSettings = ownerNoticesFromEnv(envMap);
+      const tips = new FirstUserNotices({
+        db, rest: effectiveRest, publicUrl, hellos: firstUsers,
+        ...(mailer ? { mail: mailer } : {}),
+        idea: camelRunIdeas({ ...camelRunConfig, ...(env.BOT_MODEL ? { model: env.BOT_MODEL } : {}) }),
+        stopUrl: (user) => tipsStopUrl(publicUrl, user, (value) => auth!.seal(value)),
+        recordSent: (bot, channel, message) => directory.recordSent(bot, channel, message),
+        winBack: noticeSettings.winBack,
+      });
+      const notices = (lease: Ownership) => new OwnerNotices({
+        db, ownership: lease, rest: effectiveRest, publicUrl,
+        send: noticeSettings.send, tips, sendTips: noticeSettings.tips,
+        referrals: referralsMode === "on",
+        ...(mailer ? { mail: mailer } : {}),
+        ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
+      });
+      ownerNotices = notices(new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS }));
+      runOwnerNotices = async () => {
+        const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+        try {
+          await lease.start();
+          await notices(lease).run();
+        } finally {
+          await lease.close();
+        }
+      };
+    }
+
     // The ops plane on Workers (src/ops/tick.ts): what src/app/node.ts starts on timers runs here from the `ops_tick`
     // and `ops_servers_refresh` queue jobs the cron enqueues, each invocation under a lease of its own.
     const alertTo = (env.OPS_ALERT_TO ?? "support@camelai.com").split(",").map((address) => address.trim()).filter(Boolean);
@@ -2586,6 +2648,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         sourceRepair,
         ...(workerdStore ? { storage: workerdStore } : {}),
         ...(builder ? { builder } : {}),
+        ...(templateUpdates ? { templateUpdates } : {}),
+        ...(ownerNotices ? { ownerNotices } : {}),
         ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
         camelRun: opsCamelRun,
         node: nodeName,
@@ -2644,6 +2708,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     oauth,
     bots,
     builder,
+    templateUpdates,
+    ownerNotices,
     help,
     twitch,
     robloxLink,
@@ -2665,6 +2731,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     triage,
     runOpsTick: runOpsTickImpl,
     refreshOpsServers,
+    runTemplateUpdatesSweep,
+    runOwnerNotices,
     dispatchEvent,
     async close() {
       if (db) {
@@ -4040,6 +4108,10 @@ export async function runWorkerScheduled(
             // The ops plane (src/ops/tick.ts): the watcher's round every 5 minutes, every app's servers hourly.
             ...(env.OPS_WATCH !== "off" && opsTickDue(now) ? [{ body: { kind: "ops_tick" as const } }] : []),
             ...(env.OPS_WATCH !== "off" && opsServersRefreshDue(now) ? [{ body: { kind: "ops_servers_refresh" as const } }] : []),
+            ...(env.OPS_WATCH !== "off" && autoUpdatesFromEnv(stringEnvRecord(env)) && now.getUTCMinutes() % 30 === 15
+              ? [{ body: { kind: "template_updates_sweep" as const } }] : []),
+            ...(env.OPS_WATCH !== "off" && now.getUTCMinutes() % 5 === 2
+              ? [{ body: { kind: "owner_notices_tick" as const } }] : []),
           ]),
           sendQueueBatches(env.JOBS_QUEUE, [
             { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
@@ -4374,7 +4446,9 @@ export async function handleWorkerQueue(
         m.body?.kind === "agent_turn" ||
         // The ops tick's self-healing round needs the builder; the servers' refresh, the ops assembly.
         m.body?.kind === "ops_tick" ||
-        m.body?.kind === "ops_servers_refresh",
+        m.body?.kind === "ops_servers_refresh" ||
+        m.body?.kind === "template_updates_sweep" ||
+        m.body?.kind === "owner_notices_tick",
     );
     if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
       await ensureTemplatesLoaded(env.BLOBS);
@@ -4481,6 +4555,10 @@ export async function handleWorkerQueue(
             if (node.runOpsTick) await node.runOpsTick();
           } else if (job.kind === "ops_servers_refresh") {
             if (node.refreshOpsServers) await node.refreshOpsServers();
+          } else if (job.kind === "template_updates_sweep") {
+            if (node.runTemplateUpdatesSweep) await node.runTemplateUpdatesSweep();
+          } else if (job.kind === "owner_notices_tick") {
+            if (node.runOwnerNotices) await node.runOwnerNotices();
           } else if (job.kind === "purchases_reconcile") {
             if (node.purchases) {
               await node.purchases.run();
