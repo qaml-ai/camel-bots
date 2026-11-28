@@ -987,7 +987,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
 
       if (type === "lost") {
         const reason = typeof payload.reason === "string" ? payload.reason : "error";
-        if (call) {
+        // The row is matched by session or by server: a late callback for an earlier call finds the newer call that took
+        // the server since, and must not leave its channel, delete its row or hold its bot. Only its own session ends.
+        if (call && call.session !== session) {
+          await endCamelRunCall(call, session, reason);
+        } else if (call) {
           await leaveGatewayChannel(call);
           // camelRun's session ended, or the row stays so the call is not forgotten while camelRun still bills it.
           if (await endCamelRunCall(call, session, reason)) {
