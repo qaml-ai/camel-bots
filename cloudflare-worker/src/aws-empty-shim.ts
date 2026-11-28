@@ -11,8 +11,13 @@ import {
   EMBEDDED_DOCS,
   EMBEDDED_CATALOG,
   EMBEDDED_CHANGELOG,
+  EMBEDDED_RELEASED,
+  EMBEDDED_RELEASED_UI,
+  EMBEDDED_TEMPLATE_PATHS,
   EMBEDDED_CORE_VERSION,
 } from "./generated-embedded-assets.ts";
+
+const EMBEDDED_TEMPLATE_PATH_SET = new Set(EMBEDDED_TEMPLATE_PATHS);
 
 function unavailable(name: string): never {
   throw new Error(`${name} is unavailable in the pure Cloudflare Workers runtime`);
@@ -94,10 +99,23 @@ function lookupEmbeddedFile(input: unknown): string | undefined {
   if (p.endsWith("/templates/changelog.json") || p === "templates/changelog.json") {
     return EMBEDDED_CHANGELOG;
   }
+  if (p.endsWith("/templates/released.json") || p === "templates/released.json") {
+    return EMBEDDED_RELEASED;
+  }
+  if (p.endsWith("/templates/released-ui.json") || p === "templates/released-ui.json") {
+    return EMBEDDED_RELEASED_UI;
+  }
   if (p.endsWith("/templates/lib/core/version.ts") || p === "templates/lib/core/version.ts") {
     return EMBEDDED_CORE_VERSION;
   }
   return undefined;
+}
+
+function isEmbeddedTemplatePath(input: unknown): boolean {
+  const p = pathString(input).replace(/\\/g, "/");
+  const idx = p.lastIndexOf("/templates/");
+  const rel = idx >= 0 ? p.slice(idx + "/templates/".length) : p.startsWith("templates/") ? p.slice("templates/".length) : "";
+  return rel.length > 0 && EMBEDDED_TEMPLATE_PATH_SET.has(rel);
 }
 
 // node:fs (virtual read-only shim for embedded static assets)
@@ -111,7 +129,7 @@ export function readFileSync(filePath: unknown, encoding?: unknown): string | Bu
   throw err;
 }
 export function existsSync(filePath: unknown): boolean {
-  return lookupEmbeddedFile(filePath) !== undefined;
+  return lookupEmbeddedFile(filePath) !== undefined || isEmbeddedTemplatePath(filePath);
 }
 export function readdirSync(dirPath: unknown): string[] {
   const p = pathString(dirPath).replace(/\\/g, "/").replace(/\/+$/, "");
@@ -127,6 +145,9 @@ export function statSync(filePath: unknown): { isFile(): boolean; isDirectory():
   const found = lookupEmbeddedFile(filePath);
   if (found !== undefined) {
     return { isFile: () => true, isDirectory: () => false, size: found.length };
+  }
+  if (isEmbeddedTemplatePath(filePath)) {
+    return { isFile: () => true, isDirectory: () => false, size: 1 };
   }
   const err = new Error(`ENOENT: no such file or directory, stat ${JSON.stringify(pathString(filePath))}`) as Error & { code?: string };
   err.code = "ENOENT";

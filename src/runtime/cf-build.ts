@@ -203,15 +203,365 @@ function decodeSingleSourceMappings(mappings: string, maxLines: number): RawSegm
 
 interface CompiledModule {
   id: string;
+  numId: number;
+  isJson?: boolean;
+  params: [string, string, string];
   lines: string[];
   deps: string[];
   /** Per-line mapped segments for this module's emitted lines (only when `mapped`). */
   segments?: RawSegment[][];
 }
 
+const SHORT_ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+function allocShortIdent(prefix: string, used: Set<string>, startIndex = 0): { name: string; nextIndex: number } {
+  let idx = startIndex;
+  while (true) {
+    let n = idx++;
+    let suffix = "";
+    do {
+      suffix = SHORT_ID_CHARS[n % SHORT_ID_CHARS.length]! + suffix;
+      n = Math.floor(n / SHORT_ID_CHARS.length) - 1;
+    } while (n >= 0);
+    const candidate = `${prefix}${suffix}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return { name: candidate, nextIndex: idx };
+    }
+  }
+}
+
+function collectIdentifierNames(sf: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const walk = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, walk);
+  };
+  walk(sf);
+  return names;
+}
+
+function isObjectDefineEsModuleStmt(stmt: ts.Statement): boolean {
+  if (!ts.isExpressionStatement(stmt)) return false;
+  const expr = stmt.expression;
+  if (!ts.isCallExpression(expr) || expr.arguments.length !== 3) return false;
+  if (!ts.isPropertyAccessExpression(expr.expression)) return false;
+  if (!ts.isIdentifier(expr.expression.expression) || expr.expression.expression.text !== "Object") return false;
+  if (expr.expression.name.text !== "defineProperty") return false;
+  const [arg0, arg1] = expr.arguments;
+  return (
+    !!arg0 && ts.isIdentifier(arg0) && arg0.text === "exports" &&
+    !!arg1 && ts.isStringLiteral(arg1) && arg1.text === "__esModule"
+  );
+}
+
+function isExportsVoidZeroStmt(stmt: ts.Statement): boolean {
+  if (!ts.isExpressionStatement(stmt)) return false;
+  let expr: ts.Expression = stmt.expression;
+  let sawExportAssign = false;
+  while (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    if (
+      !ts.isPropertyAccessExpression(expr.left) ||
+      !ts.isIdentifier(expr.left.expression) ||
+      expr.left.expression.text !== "exports"
+    ) {
+      return false;
+    }
+    sawExportAssign = true;
+    expr = expr.right;
+  }
+  return sawExportAssign && ts.isVoidExpression(expr);
+}
+
+function isGeneratedCjsRequireInit(expr: ts.Expression | undefined): boolean {
+  if (!expr || !ts.isCallExpression(expr)) return false;
+  if (ts.isIdentifier(expr.expression) && expr.expression.text === "require" && expr.arguments.length === 1) {
+    return true;
+  }
+  if (
+    ts.isIdentifier(expr.expression) &&
+    (expr.expression.text === "__importDefault" || expr.expression.text === "__importStar") &&
+    expr.arguments.length === 1
+  ) {
+    return isGeneratedCjsRequireInit(expr.arguments[0]);
+  }
+  return false;
+}
+
+function isWordLikeToken(kind: ts.SyntaxKind): boolean {
+  return (
+    kind === ts.SyntaxKind.Identifier ||
+    kind === ts.SyntaxKind.PrivateIdentifier ||
+    kind === ts.SyntaxKind.NumericLiteral ||
+    kind === ts.SyntaxKind.BigIntLiteral ||
+    kind === ts.SyntaxKind.RegularExpressionLiteral ||
+    (kind >= ts.SyntaxKind.FirstKeyword && kind <= ts.SyntaxKind.LastKeyword)
+  );
+}
+
+function needsHorizontalSpace(
+  prevKind: ts.SyntaxKind,
+  prevText: string,
+  nextKind: ts.SyntaxKind,
+  nextText: string,
+): boolean {
+  if (isWordLikeToken(prevKind) && isWordLikeToken(nextKind)) return true;
+  if (prevText === "+" && (nextText === "+" || nextText === "++")) return true;
+  if (prevText === "-" && (nextText === "-" || nextText === "--")) return true;
+  if (prevText === "/" && (nextText === "/" || nextText === "*")) return true;
+  if (prevKind === ts.SyntaxKind.NumericLiteral && nextText === ".") return true;
+  if (prevText === "!" && nextText === "=") return true;
+  if (prevText === "<" && nextText === "!--") return true;
+  return false;
+}
+
+function canDropNewline(prevKind: ts.SyntaxKind, nextKind: ts.SyntaxKind): boolean {
+  // Never triggers ASI after these delimiters/punctuators:
+  if (
+    prevKind === ts.SyntaxKind.SemicolonToken ||
+    prevKind === ts.SyntaxKind.OpenBraceToken ||
+    prevKind === ts.SyntaxKind.CommaToken ||
+    prevKind === ts.SyntaxKind.OpenParenToken ||
+    prevKind === ts.SyntaxKind.OpenBracketToken ||
+    prevKind === ts.SyntaxKind.ColonToken ||
+    prevKind === ts.SyntaxKind.EqualsToken ||
+    prevKind === ts.SyntaxKind.EqualsGreaterThanToken ||
+    prevKind === ts.SyntaxKind.QuestionToken ||
+    prevKind === ts.SyntaxKind.BarBarToken ||
+    prevKind === ts.SyntaxKind.AmpersandAmpersandToken ||
+    prevKind === ts.SyntaxKind.QuestionQuestionToken
+  ) {
+    return true;
+  }
+  if (
+    prevKind === ts.SyntaxKind.CloseBraceToken &&
+    (nextKind === ts.SyntaxKind.ElseKeyword ||
+      nextKind === ts.SyntaxKind.CatchKeyword ||
+      nextKind === ts.SyntaxKind.FinallyKeyword ||
+      nextKind === ts.SyntaxKind.CommaToken ||
+      nextKind === ts.SyntaxKind.CloseParenToken ||
+      nextKind === ts.SyntaxKind.CloseBracketToken ||
+      nextKind === ts.SyntaxKind.SemicolonToken ||
+      nextKind === ts.SyntaxKind.CloseBraceToken)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Lossless, parser-exact JS whitespace minifier + CJS binding shortener powered by
+ * TypeScript's own JS parser. Runs on the ALREADY-PRINTED JS (after TS's emit-time
+ * `onSubstituteNode` has materialized every `exports.X` reference), so 100% of CJS
+ * wrapper params and generated `*_1` import bindings are renamed safely with zero
+ * missed references and exact V3 source map coordinate remapping.
+ */
+function minifyJsWithMap(
+  jsCode: string,
+  origSegments?: RawSegment[][],
+): { lines: string[]; params: [string, string, string]; segments?: RawSegment[][] } {
+  const defaultParams: [string, string, string] = ["exports", "require", "module"];
+  if (!jsCode.length) return { lines: [], params: defaultParams, ...(origSegments ? { segments: [] } : {}) };
+
+  const sf = ts.createSourceFile("m.js", jsCode, ts.ScriptTarget.ES2023, true, ts.ScriptKind.JS);
+
+  // 1. Collect all identifier names & determine safe renames for generated CJS import bindings
+  //    and the module wrapper parameters (exports, require, module).
+  const usedNames = collectIdentifierNames(sf);
+  const renameMap = new Map<string, string>();
+  let shortIdx = 0;
+
+  for (const stmt of sf.statements) {
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (
+          ts.isIdentifier(decl.name) &&
+          /_\d+$/.test(decl.name.text) &&
+          isGeneratedCjsRequireInit(decl.initializer) &&
+          !renameMap.has(decl.name.text)
+        ) {
+          const alloc = allocShortIdent("_", usedNames, shortIdx);
+          shortIdx = alloc.nextIndex;
+          renameMap.set(decl.name.text, alloc.name);
+        }
+      }
+    }
+  }
+
+  const shadowedParams = new Set<string>();
+  const checkShadows = (node: ts.Node): void => {
+    if (
+      (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name) &&
+      (node.name.text === "exports" || node.name.text === "require" || node.name.text === "module")
+    ) {
+      shadowedParams.add(node.name.text);
+    }
+    ts.forEachChild(node, checkShadows);
+  };
+  checkShadows(sf);
+
+  const pickParam = (orig: "exports" | "require" | "module", preferred: string): string => {
+    if (shadowedParams.has(orig)) return orig;
+    if (!usedNames.has(preferred)) {
+      usedNames.add(preferred);
+      renameMap.set(orig, preferred);
+      return preferred;
+    }
+    const alloc = allocShortIdent("_", usedNames, shortIdx);
+    shortIdx = alloc.nextIndex;
+    renameMap.set(orig, alloc.name);
+    return alloc.name;
+  };
+  const params: [string, string, string] = [
+    pickParam("exports", "e"),
+    pickParam("require", "r"),
+    pickParam("module", "m"),
+  ];
+
+  const isNonRefIdent = (ident: ts.Identifier): boolean => {
+    const parent = ident.parent;
+    if (!parent) return false;
+    if (ts.isPropertyAccessExpression(parent) && parent.name === ident) return true;
+    if (ts.isPropertyAssignment(parent) && parent.name === ident) return true;
+    if (
+      (ts.isMethodDeclaration(parent) ||
+        ts.isGetAccessorDeclaration(parent) ||
+        ts.isSetAccessorDeclaration(parent) ||
+        ts.isPropertyDeclaration(parent)) &&
+      parent.name === ident
+    ) {
+      return true;
+    }
+    if ((ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent)) && parent.label === ident) {
+      return true;
+    }
+    return false;
+  };
+
+  const tokens: Array<{ start: number; end: number; kind: ts.SyntaxKind; text: string }> = [];
+
+  const visit = (node: ts.Node): void => {
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      if (node.kind !== ts.SyntaxKind.EndOfFileToken) {
+        const start = node.getStart(sf, false);
+        const end = node.getEnd();
+        if (end > start) {
+          let text = jsCode.slice(start, end);
+          if (ts.isIdentifier(node)) {
+            const mapped = renameMap.get(node.text);
+            if (mapped && !isNonRefIdent(node)) {
+              if (node.parent && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node) {
+                text = `${node.text}:${mapped}`;
+              } else {
+                text = mapped;
+              }
+            }
+          }
+          tokens.push({ start, end, kind: node.kind, text });
+        }
+      }
+      return;
+    }
+    for (let i = 0; i < children.length; i++) visit(children[i]!);
+  };
+  visit(sf);
+
+  if (tokens.length === 0) return { lines: [], params, ...(origSegments ? { segments: [] } : {}) };
+
+  // Build old-offset -> (newLine, newCol) mapping for source-map remapping only when mapped.
+  const lineStarts = origSegments ? sf.getLineStarts() : undefined;
+  const tokenMap = origSegments ? new Map<number, { line: number; col: number }>() : undefined;
+
+  const outLines: string[] = [];
+  let curLine = "";
+  let prevKind = ts.SyntaxKind.Unknown;
+  let prevText = "";
+  let prevEnd = 0;
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (i > 0) {
+      const gap = jsCode.slice(prevEnd, tok.start);
+      const hadNewline = gap.includes("\n") || gap.includes("\r");
+      if (hadNewline && !canDropNewline(prevKind, tok.kind)) {
+        outLines.push(curLine);
+        curLine = "";
+      } else if (curLine.length > 0 && needsHorizontalSpace(prevKind, prevText, tok.kind, tok.text)) {
+        curLine += " ";
+      }
+    }
+
+    if (tokenMap) {
+      tokenMap.set(tok.start, { line: outLines.length, col: curLine.length });
+    }
+
+    // Multi-line tokens (e.g. template literals containing literal newlines) advance output lines properly.
+    if (tok.text.includes("\n")) {
+      const parts = tok.text.split("\n");
+      curLine += parts[0]!;
+      for (let p = 1; p < parts.length; p++) {
+        outLines.push(curLine);
+        curLine = parts[p]!;
+      }
+    } else {
+      curLine += tok.text;
+    }
+    prevKind = tok.kind;
+    prevText = tok.text;
+    prevEnd = tok.end;
+  }
+  if (curLine.length > 0 || outLines.length === 0) outLines.push(curLine);
+
+  if (!origSegments || !lineStarts || !tokenMap) {
+    return { lines: outLines, params };
+  }
+
+  // Remap each original (oldLine, oldCol) segment to the nearest token at or after its byte offset.
+  const tokenStarts = tokens.map(t => t.start);
+  const findMappedPos = (offset: number): { line: number; col: number } | undefined => {
+    let lo = 0;
+    let hi = tokenStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tokenStarts[mid]! < offset) lo = mid + 1;
+      else hi = mid;
+    }
+    const start = tokenStarts[lo];
+    return start !== undefined ? tokenMap.get(start) : undefined;
+  };
+
+  const newSegments: RawSegment[][] = Array.from({ length: outLines.length }, () => []);
+  for (let oldLine = 0; oldLine < origSegments.length; oldLine++) {
+    const segs = origSegments[oldLine];
+    if (!segs || segs.length === 0) continue;
+    const lineStart = lineStarts[oldLine];
+    if (lineStart === undefined) continue;
+    for (const seg of segs) {
+      const mapped = findMappedPos(lineStart + seg.genCol);
+      if (mapped && newSegments[mapped.line]) {
+        newSegments[mapped.line]!.push({
+          genCol: mapped.col,
+          srcLine: seg.srcLine,
+          srcCol: seg.srcCol,
+        });
+      }
+    }
+  }
+  for (const row of newSegments) {
+    if (row.length > 1) row.sort((a, b) => a.genCol - b.genCol);
+  }
+
+  return { lines: outLines, params, segments: newSegments };
+}
+
 function compileModule(
   sources: Record<string, string>,
   id: string,
+  numId: number,
+  moduleIdOf: (path: string) => number,
   mapped: boolean,
   errors: Problem[],
 ): CompiledModule {
@@ -222,12 +572,14 @@ function compileModule(
       parsed = JSON.parse(text);
     } catch (err) {
       errors.push({ file: id, line: 1, message: err instanceof Error ? err.message : "Invalid JSON" });
-      return { id, lines: ["module.exports = null;"], deps: [] };
+      return { id, numId, isJson: true, params: ["e", "r", "m"], lines: ["null"], deps: [] };
     }
-    const jsonLine = `module.exports = ${JSON.stringify(parsed)};`;
     return {
       id,
-      lines: [jsonLine],
+      numId,
+      isJson: true,
+      params: ["e", "r", "m"],
+      lines: [JSON.stringify(parsed)],
       deps: [],
       ...(mapped ? { segments: [[{ genCol: 0, srcLine: 0, srcCol: 0 }]] } : {}),
     };
@@ -238,6 +590,7 @@ function compileModule(
   const transpileFileName = id.replace(/\.mts$/, ".ts").replace(/\.mjs$/, ".js");
   const isJsFile = /\.m?js$/.test(id);
   const runtimeDeps = new Set<string>();
+  let wrapperParams: [string, string, string] = ["exports", "require", "module"];
   const lineOfNode = (sf: ts.SourceFile, node: ts.Node) =>
     sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 
@@ -358,8 +711,17 @@ function compileModule(
     return ts.visitNode(sourceFile, visit) as ts.SourceFile;
   };
 
-  // After-transform: inspect the emitted CommonJS `require("...")` calls that actually survived type elision.
+  // After-transform: inspect emitted CommonJS `require("...")` calls, rewrite to numeric IDs,
+  // and drop redundant CJS boilerplate (`__esModule` and `exports.x = void 0`).
   const afterTransformer: ts.TransformerFactory<ts.SourceFile> = context => sourceFile => {
+    const keptStatements: ts.Statement[] = [];
+    for (const stmt of sourceFile.statements) {
+      if (isObjectDefineEsModuleStmt(stmt) || isExportsVoidZeroStmt(stmt)) {
+        continue;
+      }
+      keptStatements.push(stmt);
+    }
+
     const visit = (node: ts.Node): ts.Node => {
       if (
         ts.isCallExpression(node) &&
@@ -371,6 +733,12 @@ function compileModule(
         const target = node.arguments[0].text;
         if (Object.hasOwn(sources, target)) {
           runtimeDeps.add(target);
+          return ts.factory.updateCallExpression(
+            node,
+            node.expression,
+            node.typeArguments,
+            [ts.factory.createNumericLiteral(moduleIdOf(target))],
+          );
         } else if (target === "camel-bots") {
           errors.push({
             file: id,
@@ -380,7 +748,9 @@ function compileModule(
       }
       return ts.visitEachChild(node, visit, context);
     };
-    return ts.visitNode(sourceFile, visit) as ts.SourceFile;
+
+    const updated = ts.factory.updateSourceFile(sourceFile, keptStatements);
+    return ts.visitEachChild(updated, visit, context);
   };
 
   const result = ts.transpileModule(text, {
@@ -421,21 +791,29 @@ function compileModule(
   // Strip TS's appended `//# sourceMappingURL=...` comment so the script never references a map
   // and `bundle()` produces the exact same script as `bundleMapped()`.
   const cleaned = result.outputText.replace(/\r?\n?\/\/# sourceMappingURL=[^\r\n]*\s*$/, "").trimEnd();
-  const lines = cleaned.length > 0 ? cleaned.split("\n") : [];
+  const rawLineCount = cleaned.length > 0 ? cleaned.split("\n").length : 0;
 
-  let segments: RawSegment[][] | undefined;
+  let rawSegments: RawSegment[][] | undefined;
   if (mapped && result.sourceMapText) {
     try {
       const rawMap = JSON.parse(result.sourceMapText) as { mappings?: unknown };
       if (typeof rawMap.mappings === "string") {
-        segments = decodeSingleSourceMappings(rawMap.mappings, lines.length);
+        rawSegments = decodeSingleSourceMappings(rawMap.mappings, rawLineCount);
       }
     } catch {
       // Ignore malformed per-module source map; bundle map still builds cleanly.
     }
   }
 
-  return { id, lines, deps: [...runtimeDeps], ...(segments ? { segments } : {}) };
+  const minified = minifyJsWithMap(cleaned, rawSegments);
+  return {
+    id,
+    numId,
+    params: minified.params,
+    lines: minified.lines,
+    deps: [...runtimeDeps],
+    ...(minified.segments ? { segments: minified.segments } : {}),
+  };
 }
 
 /** Compose a lean V3 source map across all bundled modules. */
@@ -531,13 +909,22 @@ function* bundleSteps(sources: Record<string, string>, entry: string, mapped: bo
   }
 
   const errors: Problem[] = [];
+  const moduleIds = new Map<string, number>([[entry, 0]]);
+  const moduleIdOf = (path: string): number => {
+    let existing = moduleIds.get(path);
+    if (existing === undefined) {
+      existing = moduleIds.size;
+      moduleIds.set(path, existing);
+    }
+    return existing;
+  };
   const compiled = new Map<string, CompiledModule>();
   const queue: string[] = [entry];
 
   while (queue.length > 0) {
     const id = queue.shift()!;
     if (compiled.has(id)) continue;
-    const mod = compileModule(sources, id, mapped, errors);
+    const mod = compileModule(sources, id, moduleIdOf(id), moduleIdOf, mapped, errors);
     compiled.set(id, mod);
     for (const dep of mod.deps) {
       if (!compiled.has(dep)) queue.push(dep);
@@ -549,26 +936,35 @@ function* bundleSteps(sources: Record<string, string>, entry: string, mapped: bo
     throw new BundleError("The bot does not build", errors.slice(0, 20));
   }
 
-  const outLines: string[] = ["var __bot=(()=>{var __modules={"];
+  const ordered = [...compiled.values()].sort((a, b) => a.numId - b.numId);
+  const outLines: string[] = ["var __bot=(()=>{var __m=["];
   const mapEntries: Array<{ id: string; startLine: number; segments?: RawSegment[][] }> = [];
 
-  for (const mod of compiled.values()) {
-    outLines.push(`${JSON.stringify(mod.id)}:function(exports,require,module){`);
-    const startLine = outLines.length;
-    for (const line of mod.lines) outLines.push(line);
-    outLines.push("},");
-    mapEntries.push({ id: mod.id, startLine, ...(mod.segments ? { segments: mod.segments } : {}) });
+  for (const mod of ordered) {
+    if (mod.isJson) {
+      const startLine = outLines.length;
+      outLines.push(`${mod.lines[0] ?? "null"},`);
+      mapEntries.push({ id: mod.id, startLine, ...(mod.segments ? { segments: mod.segments } : {}) });
+    } else {
+      const [pE, pR, pM] = mod.params;
+      outLines.push(`function(${pE},${pR},${pM}){`);
+      const startLine = outLines.length;
+      for (const line of mod.lines) outLines.push(line);
+      outLines.push("},");
+      mapEntries.push({ id: mod.id, startLine, ...(mod.segments ? { segments: mod.segments } : {}) });
+    }
   }
 
   outLines.push(
-    "};var __cache=Object.create(null);function __require(id){" +
-      "if(id in __cache)return __cache[id].exports;" +
-      "var fn=__modules[id];" +
-      "if(!fn)throw new Error('Cannot find module '+JSON.stringify(id));" +
-      "var mod=__cache[id]={exports:{}};" +
-      "fn(mod.exports,__require,mod);" +
-      "return mod.exports;" +
-      `};return __require(${JSON.stringify(entry)});})();`,
+    "];var __c=[];function __r(i){" +
+      "if(i in __c)return __c[i].exports;" +
+      "var f=__m[i];" +
+      "if(f===void 0)throw new Error('Cannot find module '+i);" +
+      "if(typeof f!=='function'){__c[i]={exports:f};return f;}" +
+      "var d=__c[i]={exports:Object.defineProperty({},'__esModule',{value:true})};" +
+      "f(d.exports,__r,d);" +
+      "return d.exports;" +
+      "};return __r(0);})();",
   );
 
   const script = outLines.join("\n");
