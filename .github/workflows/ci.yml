@@ -10,7 +10,9 @@ permissions:
   actions: read
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a run on main: a busy main would otherwise cancel every run and Deploy (which follows a completed CI)
+  # would never fire. GitHub keeps one running and the newest pending; PR branches still cancel superseded runs.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   reuse:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
