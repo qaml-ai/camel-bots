@@ -1109,6 +1109,45 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(insertedStates.length, 1);
   });
 
+  it("GET /api/me says camelBot's Activity is on from the first request, and later requests don't ask Discord again", async (t) => {
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from sessions")) {
+        return { rows: [{ id: "sess-test-1", user_id: "user-123", name: "Alice", avatar_url: null, expires_at: new Date(Date.now() + 3600_000), banned_at: null }] };
+      }
+      return { rows: [] };
+    });
+    const env: WorkerEnv = {
+      PUBLIC_URL: "https://bots.camelai.com",
+      DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_CLIENT_SECRET: "test-discord-client-secret",
+      SESSION_SECRET: "test-session-secret-0123456789abcdef",
+      DISCORD_TOKEN: "test-discord-token",
+      DISCORD_API_BASE: "https://discord.test/api/v10",
+    };
+    let commandReads = 0;
+    const realFetch = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith("https://discord.test/api/v10/applications/123456789012345678/commands")) {
+        commandReads++;
+        return new Response(JSON.stringify([{ id: "1", type: 4, name: "launch" }]), { headers: { "content-type": "application/json" } });
+      }
+      return realFetch(input, init);
+    });
+    const activityState = {};
+    const node = createWorkerNode(env, { db, activityState });
+    const cookie = `${SESSION_COOKIE}=${node.auth!.seal("sess-test-1")}`;
+    await node.close();
+
+    // Each request makes its own node, as production does.
+    for (let i = 0; i < 2; i++) {
+      const res = await handleWorkerRequest(new Request("https://bots.camelai.com/api/me", { headers: { cookie } }), env, undefined, { db, activityState });
+      assert.equal(res.status, 200);
+      assert.equal(((await res.json()) as { sharedActivity: boolean }).sharedActivity, true);
+    }
+    assert.equal(commandReads, 1);
+  });
+
   it("mounts real opsHandler routes (/ops/storage, /ops/bans) alongside Workers-native /ops/workerd", async () => {
     const db = makeMockDb((sql) => {
       if (sql.includes("from bans")) return { rows: [] };

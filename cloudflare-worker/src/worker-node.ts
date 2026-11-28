@@ -89,7 +89,7 @@ import {
 } from "../../src/discord/index.ts";
 import { AppDmStops } from "../../src/discord/dm-stops.ts";
 import { BotAuthorizations } from "../../src/discord/authorizations.ts";
-import { createActivityLaunch } from "../../src/discord/activity-launch.ts";
+import { createActivityLaunch, type ActivityState } from "../../src/discord/activity-launch.ts";
 import { createCamelHandler, type CamelSubcommand } from "../../src/discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../../src/discord/camel/channels.ts";
 import { createCommand } from "../../src/discord/camel/create.ts";
@@ -895,6 +895,8 @@ export interface WorkerNodeOptions {
   now?: () => number;
   fetch?: typeof globalThis.fetch;
   onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
+  activityState?: ActivityState;
 }
 
 /** Pure-Workers durable event inbox backed by Postgres `event_inbox` (dedup + dispatch into real `Dispatcher`). */
@@ -1077,6 +1079,11 @@ export interface OpsSpendRefreshResult {
 const sharedBuilds = new WorkerBuilds();
 registerDefaultBuilds(sharedBuilds);
 const presenceBudget = new PresenceBudget();
+/** Whether camel's shared app has its Activity on, as Discord last said in this isolate (createActivityLaunch). */
+const sharedActivityState: ActivityState = {};
+const SHARED_ACTIVITY_MAX_AGE_MS = 10 * 60_000;
+/** How long GET /api/me and camel-builder's tools wait for that read in a new isolate. */
+const SHARED_ACTIVITY_WARM_MS = 1_500;
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 
@@ -1984,6 +1991,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       directory,
       sharedApp: sharedAppId || "0",
       publicUrl,
+      // This launcher lives one request; what Discord said lives in the isolate, read again after 10 minutes.
+      state: options.activityState ?? sharedActivityState,
+      maxAgeMs: SHARED_ACTIVITY_MAX_AGE_MS,
     });
 
     const effectiveSessionSecret = sessionSecret || "cf-worker-ephemeral-session-secret";
@@ -4037,6 +4047,11 @@ export async function handleWorkerRequest(
     // 8. Full production `createApi(...)` (Discord OAuth `/auth/*`, `/api/me`, `/api/bots/*`, builder chat,
     //    pages, `/mcp`, `/oauth/*`, `/.well-known/*`, paid credits, help, referrals, creators, public links,
     //    `/b/*`, `/bots/:id/add`, `/activity/api/*`)
+    // GET /api/me and camel-builder's tools say whether camelBot's Activity is on from what this isolate knows: a new
+    // isolate asks Discord first, briefly, or it would say off.
+    if (node.activityLaunch && (pathname === "/api/me" || pathname.startsWith("/builder/mcp"))) {
+      await node.activityLaunch.warm(SHARED_ACTIVITY_WARM_MS);
+    }
     if (node.api) {
       const apiResponse = await node.api(request);
       if (apiResponse) return trackStreamingResponse(apiResponse, track, env);
