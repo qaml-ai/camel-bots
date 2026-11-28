@@ -987,7 +987,10 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         const reason = typeof payload.reason === "string" ? payload.reason : "error";
         if (call) {
           await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
-          await endAndSettle({ ...call, session }, reason);
+          // The row is matched by session or by server: a late callback for a call that has since given the server to
+          // another must not bill that one. Its own session still ends; its webhook settles it with the right bot.
+          if (call.session === session) await endAndSettle({ ...call, session }, reason);
+          else await camelRun.endVoiceCall(session, reason).catch(() => {});
           await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
           if (reason === "empty" || reason === "idle") {
             await db
@@ -1092,26 +1095,31 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             .catch(() => ({ rows: [] as VoiceCallRow[] }));
           const botId = call?.bot ?? (typeof data?.metadata?.botId === "string" ? data.metadata.botId : null);
           const costUsd = Number(data?.cost?.usd ?? data?.costUsd ?? 0);
-          if (botId) {
-            // The call's total, less what its turns were charged: the rest, once.
-            const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
-            await settleVoiceSession(spend, {
-              bot: botId,
-              guild: call?.guild ?? (typeof data?.metadata?.guild === "string" ? data.metadata.guild : null),
-              session,
-              provider: data?.provider === "elevenlabs" ? "elevenlabs" : "openai",
-              reason: String(data?.reason ?? "error"),
-              costUsd,
-              startedAt: number(data?.startedAt),
-              endedAt: number(data?.endedAt) ?? Date.now(),
-              turns: number(data?.turns),
-              audioSeconds: number(data?.audioSeconds),
-            });
-          }
-          if (call) {
-            await voiceRpc(call, { op: "leave", reason: "ended", ended: true }).catch(() => {});
-            await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
-            await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          // A settle that fails (Hyperdrive) still leaves the call, so the bot isn't left in the channel and the row
+          // doesn't block joins in that server; the error still answers camelRun, which retries, and settling is idempotent.
+          try {
+            if (botId) {
+              // The call's total, less what its turns were charged: the rest, once.
+              const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+              await settleVoiceSession(spend, {
+                bot: botId,
+                guild: call?.guild ?? (typeof data?.metadata?.guild === "string" ? data.metadata.guild : null),
+                session,
+                provider: data?.provider === "elevenlabs" ? "elevenlabs" : "openai",
+                reason: String(data?.reason ?? "error"),
+                costUsd,
+                startedAt: number(data?.startedAt),
+                endedAt: number(data?.endedAt) ?? Date.now(),
+                turns: number(data?.turns),
+                audioSeconds: number(data?.audioSeconds),
+              });
+            }
+          } finally {
+            if (call) {
+              await voiceRpc(call, { op: "leave", reason: "ended", ended: true }).catch(() => {});
+              await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
+              await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+            }
           }
         } else if (event?.type === "voice.agent.replied" || event?.type === "voice.utterance") {
           const { rows: [call] } = await db

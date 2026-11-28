@@ -121,7 +121,8 @@ export function resourceOf(entry: Pick<EndUserLedgerEntry, "bucket" | "metadata"
   const call = typeof entry.metadata?.call === "string" ? entry.metadata.call : typeof entry.metadata?.kind === "string" ? entry.metadata.kind : "";
   if (entry.bucket?.startsWith("decide:") || call === "decision") return "decide";
   if (call === "image") return "images";
-  if (call === "voice" || call === "voice_say" || call === "voice_realtime" || call === "speech") return "voice";
+  // voice_v2 and voice_v2_end: the Worker's labels from 2026-11-26 to 11-28 (since then voice_realtime, as on Node).
+  if (call === "voice" || call === "voice_say" || call === "voice_realtime" || call === "voice_v2" || call === "voice_v2_end" || call === "speech") return "voice";
   if (entry.bucket === BUILDER_BUCKET) return "builder";
   if (call === "response" || call === "compaction" || call === "web_search" || call === "transcription" || call === "") {
     const agent = typeof entry.metadata?.agent === "string" ? entry.metadata.agent : null;

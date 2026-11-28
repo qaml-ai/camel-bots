@@ -49,7 +49,8 @@ test("an entry's kind comes from its key; a usage's resource from its bucket, ca
     resourceOf(usage("bot:b1", "image"), agents), resourceOf(usage("bot:b1", "voice_realtime"), agents), resourceOf(usage("bot:b1", "voice"), agents),
     resourceOf(usage(decideBucket("b1"), "decision"), agents), resourceOf(usage("bot:b1", "decision"), agents), resourceOf(usage("builder", "response"), agents),
     resourceOf(usage("builder", "image"), agents), resourceOf(usage("bot:b1", "computer"), agents),
-  ], ["agent", "ai", "ai", "images", "voice", "voice", "decide", "decide", "builder", "images", "other"]);
+    resourceOf(usage("bot:b1", "voice_v2"), agents), resourceOf(usage("bot:b1", "voice_v2_end"), agents),
+  ], ["agent", "ai", "ai", "images", "voice", "voice", "decide", "decide", "builder", "images", "other", "voice", "voice"]);
 });
 
 test("the ledger: balance, today's free pools with their reset, spend per hour per pool and resource, the days, and the history", async () => {

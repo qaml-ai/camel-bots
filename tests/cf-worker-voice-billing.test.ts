@@ -53,7 +53,24 @@ async function world(options: { refuseAfterUsd?: number; ended?: Partial<VoiceCa
       return options.ended ? { id: session, ...options.ended } : null;
     },
   } as unknown as CamelRun;
-  const rpcs: unknown[] = [];
+  const rpcs: Array<{ session?: string; command?: { op?: string } }> = [];
+  // What the gateway was told: a leave is a VOICE_STATE_UPDATE with no channel.
+  const gateway: Array<{ d?: { guild_id?: string; channel_id?: string | null } }> = [];
+  const sharedGateway = {
+    idFromName: (name: string) => name,
+    get: () => ({
+      async fetch(_input: unknown, init?: RequestInit) {
+        gateway.push(JSON.parse(String(init?.body ?? "null")));
+        return new Response("{}");
+      },
+    }),
+  };
+  // Hyperdrive failing: transactions (settling, counting a turn) can't get a connection; single queries still run.
+  const broken = { on: false };
+  const faulty = {
+    query: (text: string, values?: unknown[]) => db.query(text, values),
+    connect: () => broken.on ? Promise.reject(new Error("Hyperdrive: connection lost")) : db.connect(),
+  } as unknown as typeof db;
   const voice = createWorkerVoice({
     voiceService: {
       async fetch(_input, init) {
@@ -61,8 +78,8 @@ async function world(options: { refuseAfterUsd?: number; ended?: Partial<VoiceCa
         return new Response(JSON.stringify({ result: { left: true } }), { headers: { "content-type": "application/json" } });
       },
     },
-    env: { CAMELRUN_WEBHOOK_SECRET: SECRET, INTERNAL_SECRET: "internal" } as unknown as WorkerEnv,
-    db,
+    env: { CAMELRUN_WEBHOOK_SECRET: SECRET, INTERNAL_SECRET: "internal", SHARED_GATEWAY: sharedGateway } as unknown as WorkerEnv,
+    db: faulty,
     directory: {} as BotDirectory,
     restOf: async () => { throw new Error("No Discord in this test"); },
     camelRun,
@@ -71,29 +88,34 @@ async function world(options: { refuseAfterUsd?: number; ended?: Partial<VoiceCa
     credits,
   });
   let sequence = 0;
-  const webhook = async (type: string, data: Record<string, unknown>, id = `evt_${++sequence}`) => {
+  const post = (type: string, data: Record<string, unknown>, id = `evt_${++sequence}`) => {
     const body = JSON.stringify({ id, type, created: Math.floor(Date.now() / 1000), data });
     const ts = Math.floor(Date.now() / 1000);
     const signature = createHmac("sha256", SECRET).update(`${ts}.${body}`).digest("hex");
-    const response = await voice.handleWebhook(new Request("https://bots.example.test/webhooks/camelrun", {
+    return voice.handleWebhook(new Request("https://bots.example.test/webhooks/camelrun", {
       method: "POST", body, headers: { "content-type": "application/json", "x-camelrun-signature": `t=${ts},v1=${signature}` },
     }));
-    assert.equal(response.status, 204);
+  };
+  const webhook = async (type: string, data: Record<string, unknown>, id = `evt_${++sequence}`) => {
+    assert.equal((await post(type, data, id)).status, 204);
     return id;
   };
   const turn = (session: string, usd: number, id?: string) => webhook("usage.recorded", {
     session, provider: "openai", metadata: { botId: bot, app, guild }, context: { bot }, cost: { usd },
   }, id);
-  const end = (session: string, usd: number, reason = "requested") => webhook("voice.session.ended", {
+  const ending = (session: string, usd: number, reason = "requested") => ({
     session, provider: "openai", reason, metadata: { botId: bot, app, guild }, costUsd: usd, cost: { usd },
     startedAt: Date.now() - 60_000, endedAt: Date.now(), turns: 3, audioSeconds: 12,
   });
+  const end = (session: string, usd: number, reason = "requested") => webhook("voice.session.ended", ending(session, usd, reason));
+  const liveCall = (session: string, who = bot) => db.query(`insert into voice_calls (app, guild, bot, channel, state, session, node, speak, realtime, options, v2)
+    values ($1, $2, $3, $4, 'live', $5, 'cf-worker', true, true, '{"voice":"alloy"}', true)`, [app, guild, who, channel, session]);
   const botSpend = async () => {
     const { rows: [row] } = await db.query<{ usd: string }>(
       "select usd from bot_ai_spend where bot = $1 and day = (now() at time zone 'utc')::date", [bot]);
     return row ? Number(row.usd) : null;
   };
-  return { db, voice, debits, total, ended, rpcs, turn, end, botSpend };
+  return { db, voice, debits, total, ended, rpcs, gateway, broken, post, turn, end, ending, liveCall, botSpend };
 }
 
 test("a Worker voice call is charged its total once: turns as they come, then only the rest", async () => {
@@ -133,8 +155,7 @@ test("a Worker voice call ends with `budget` once its owner has no credit left",
 
 test("leaving a Worker voice call settles camelRun's answer, and the end webhook after it charges nothing more", async () => {
   const w = await world({ ended: { costUsd: 0.4, reason: "requested", turns: 2, audioSeconds: 9 } });
-  await w.db.query(`insert into voice_calls (app, guild, bot, channel, state, session, node, speak, realtime, options, v2)
-    values ($1, $2, $3, $4, 'live', 'vc_leave', 'cf-worker', true, true, '{"voice":"alloy"}', true)`, [app, guild, bot, channel]);
+  await w.liveCall("vc_leave");
   await w.turn("vc_leave", 0.3);
   assert.deepEqual(await w.voice.leave(bot, guild), { left: true });
   assert.deepEqual(w.ended, [{ session: "vc_leave", reason: "requested" }]);
@@ -142,4 +163,31 @@ test("leaving a Worker voice call settles camelRun's answer, and the end webhook
   await w.end("vc_leave", 0.4);
   assert.equal(w.total(), 0.4, "the webhook finds it settled");
   assert.equal(await w.botSpend(), 0.4);
+});
+
+test("a Worker voice call whose end can't be settled still leaves, and the webhook fails so camelRun retries", async () => {
+  const w = await world();
+  await w.liveCall("vc_fail");
+  await w.turn("vc_fail", 0.1);
+  w.broken.on = true;
+  await assert.rejects(w.post("voice.session.ended", w.ending("vc_fail", 0.3)), /Hyperdrive/);
+  assert.ok(w.rpcs.some(rpc => rpc.session === "vc_fail" && rpc.command?.op === "leave"), "the container leaves the call");
+  assert.ok(w.gateway.some(command => command.d?.guild_id === guild && command.d.channel_id === null), "the bot leaves the channel");
+  const { rows } = await w.db.query("select 1 from voice_calls where app = $1 and guild = $2", [app, guild]);
+  assert.equal(rows.length, 0, "the row is gone, so the bot can join that server again");
+  w.broken.on = false;
+  await w.end("vc_fail", 0.3);
+  assert.equal(w.total(), 0.3, "camelRun's retry settles the rest, once");
+});
+
+test("a late lost callback for an earlier call doesn't bill the call that took the server since", async () => {
+  const w = await world({ ended: { costUsd: 0.4, reason: "error" } });
+  await w.db.query("insert into users (id, name) values ('owner-2', 'Other owner')");
+  await w.db.query("insert into app_bots (bot, owner) values ('other', 'owner-2')");
+  await w.liveCall("vc_new", "other");
+  assert.deepEqual(await w.voice.handleCallback({ type: "lost", session: "vc_old", app, guild, payload: { reason: "error" } }), { ok: true });
+  assert.deepEqual(w.ended, [{ session: "vc_old", reason: "error" }], "the earlier call still ends on camelRun");
+  assert.equal(w.total(), 0, "nobody is billed for it here: its own webhook settles it with its bot");
+  const { rows } = await w.db.query("select 1 from voice_session_spend where session = 'vc_old'");
+  assert.equal(rows.length, 0);
 });
