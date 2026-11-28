@@ -15,10 +15,13 @@
  *   - `4004` (invalid token): stops retrying, clears session, marks `needs_token`, invokes status callback/hook.
  *   - `4014` (disallowed privileged intent): drops the refused intent (`GUILD_PRESENCES` -> `GUILD_MEMBERS` ->
  *     `MESSAGE_CONTENT`), notifies callback/hook, and schedules a reconnect without it.
- * - Exposes `POST /reconcile`, `POST /presence`, `POST /command`, `POST /stop`, and `GET /status`.
+ * - Exposes `POST /reconcile`, `POST /presence`, `POST /presence/read` (ctx.discord.getPresence), `POST /command`,
+ *   `POST /stop`, and `GET /status`.
  */
 
 import { PresenceFeed, Presences } from "../../src/discord/presences.ts";
+import { HostError } from "../../src/discord/manage.ts";
+import type { MemberPresence } from "../../src/types.ts";
 import {
   BoundedDispatchQueue,
   DAY_MS,
@@ -113,6 +116,9 @@ export interface PoolAppSpec {
   presence?: Presence | null;
   gatewayUrl?: string;
 }
+
+/** POST /presence/read's answer (src/app/presence.ts's shape): `error` is words for the bot, `notHere` not held live. */
+export type PoolPresenceAnswer = { ok: true; presence: MemberPresence } | { ok: false; error: string } | { notHere: true };
 
 /**
  * What a reconcile is told, beyond the specs it could build. `unresolved` names apps that are ready but whose token
@@ -265,6 +271,8 @@ interface ManagedAppConnection {
   presenceKey: string;
   presenceUnsent: boolean;
   presences: Presences | null;
+  /** The bot's released version asks for presences (its manifest's `presence`): what a presence read refusal says. */
+  readsPresence: boolean;
   botUserId: string | null;
 
   ws: WebSocketLike | null;
@@ -603,6 +611,7 @@ export class AppGatewayPoolController {
         existing.requestedIntents = desiredIntents;
         requestedIntentsChanged = false;
       }
+      existing.readsPresence = spec.readsPresence === true;
 
       if (tokenOrGenChanged || requestedIntentsChanged) {
         this.#teardownConnection(existing, 1000, "reconfigured");
@@ -746,6 +755,34 @@ export class AppGatewayPoolController {
     return { found: true, sent: false };
   }
 
+  /**
+   * A member's presence, for ctx.discord.getPresence (src/discord/presences.ts): as this pool's connection keeps it, else
+   * as Discord answers an op 8 on it. `notHere`: this pool doesn't hold the app's connection live.
+   */
+  async readPresence(applicationId: string, guild: string, user: string): Promise<PoolPresenceAnswer> {
+    const conn = this.#connections.get(applicationId);
+    if (!conn || !conn.live || conn.ws?.readyState !== WS_OPEN) return { notHere: true };
+    if (!conn.presences) {
+      return {
+        ok: false,
+        error: conn.readsPresence
+          ? `Discord gives presences only to an app with its Presence Intent, which this bot's app doesn't have: switch on Bot > Presence Intent in Discord's Developer Portal (https://discord.com/developers/applications/${applicationId}/bot), and camel reconnects with it within 5 minutes`
+          : "This bot's released version doesn't ask for presences: add `presence: true` to its manifest and publish",
+      };
+    }
+    try {
+      const presence = await conn.presences.read(guild, user, (op, d) => {
+        if (conn.ws?.readyState !== WS_OPEN) return false;
+        this.#send(conn, { op, d });
+        return true;
+      });
+      return { ok: true, presence };
+    } catch (error) {
+      if (error instanceof HostError) return { ok: false, error: error.message };
+      throw error;
+    }
+  }
+
   /** Sends a gateway command (e.g. OP 4 voice state or OP 8 guild members) on a BYO app's live socket. */
   sendCommand(applicationId: string, op: number, d: unknown): { found: boolean; sent: boolean } {
     const conn = this.#connections.get(applicationId);
@@ -849,6 +886,7 @@ export class AppGatewayPoolController {
       presenceKey: presenceSignature(presence),
       presenceUnsent: false,
       presences: (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences({ max: this.#maxPresencesPerApp }) : null,
+      readsPresence: spec.readsPresence === true,
       botUserId: spec.botUserId ?? null,
       ws: null,
       state: exhaustedUntil !== null ? "exhausted" : "idle",
@@ -1036,7 +1074,11 @@ export class AppGatewayPoolController {
             if (change && this.#dispatchQueue) this.#presenceFeed.push(conn.applicationId, change, conn.presences);
             return;
           }
-          if (payload.t === "READY" || payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE") {
+          // GUILD_MEMBERS_CHUNK and RATE_LIMITED answer a presence read's op 8 (readPresence).
+          if (
+            payload.t === "READY" || payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE" ||
+            payload.t === "GUILD_MEMBERS_CHUNK" || payload.t === "RATE_LIMITED"
+          ) {
             conn.presences.observe(payload.t, payload.d);
           }
         }
@@ -1559,6 +1601,15 @@ export class AppGatewayPoolDO {
       }
 
       return jsonResponse({ ok: false, error: "missing_application_id" }, 400);
+    }
+
+    if (request.method === "POST" && pathname === "/presence/read") {
+      await this.controller.load();
+      const body = (await request.json().catch(() => null)) as { applicationId?: unknown; guild?: unknown; user?: unknown } | null;
+      if (typeof body?.applicationId !== "string" || typeof body.guild !== "string" || typeof body.user !== "string") {
+        return jsonResponse({ ok: false, error: "a presence read takes an app, a server and a user" }, 400);
+      }
+      return jsonResponse(await this.controller.readPresence(body.applicationId, body.guild, body.user));
     }
 
     if (request.method === "POST" && pathname === "/command") {

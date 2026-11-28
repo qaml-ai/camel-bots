@@ -1863,4 +1863,62 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     sockets[2]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
     assert.equal((sockets[2]!.sent[0]!.d as { intents: number }).intents, EDGE_INTENTS | Intents.GUILD_PRESENCES);
   });
+
+  it("reads a member's presence for ctx.discord.getPresence: as kept, else by asking Discord over op 8", async () => {
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    const poolDo = new AppGatewayPoolDO(ctx, { APP_POOL_COUNT: "1" }, {
+      useInternalTimers: false,
+      jitter: false,
+      onDispatch: () => {},
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    const read = async (applicationId: string, guild: string, user: string) => (await (await poolDo.fetch(new Request("https://do/presence/read", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ applicationId, guild, user }),
+    }))).json()) as { ok?: boolean; presence?: { status: string }; error?: string; notHere?: boolean };
+
+    await poolDo.controller.reconcile([
+      { applicationId: "1", token: "tok", generation: 1, intents: EDGE_INTENTS | Intents.GUILD_PRESENCES, readsPresence: true },
+      { applicationId: "2", token: "tok", generation: 1, intents: EDGE_INTENTS, readsPresence: true },
+    ]);
+    assert.deepEqual(await read("1", "10", "20"), { notHere: true }, "not live yet");
+    const [withPresences, without] = sockets as [MockWebSocket, MockWebSocket];
+    for (const ws of sockets) {
+      ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+      ws.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s", resume_gateway_url: "wss://r.discord.gg" } });
+    }
+    withPresences.receive({ op: GatewayOp.DISPATCH, s: 2, t: "GUILD_CREATE", d: { id: "10", presences: [{ user: { id: "20" }, status: "idle" }] } });
+
+    // Kept from GUILD_CREATE.
+    const kept = await read("1", "10", "20");
+    assert.equal(kept.ok, true);
+    assert.equal(kept.presence?.status, "idle");
+
+    // A server not kept whole: asked over op 8, answered by the chunk with its nonce.
+    const asking = read("1", "11", "21");
+    for (let i = 0; i < 20 && withPresences.sent.at(-1)?.op !== GatewayOp.REQUEST_GUILD_MEMBERS; i++) await new Promise((resolve) => setImmediate(resolve));
+    const ask = withPresences.sent.at(-1)!;
+    assert.equal(ask.op, GatewayOp.REQUEST_GUILD_MEMBERS);
+    const { nonce } = ask.d as { nonce: string; guild_id: string; presences: boolean };
+    withPresences.receive({
+      op: GatewayOp.DISPATCH, s: 3, t: "GUILD_MEMBERS_CHUNK",
+      d: { guild_id: "11", nonce, members: [{ user: { id: "21" } }], presences: [{ user: { id: "21" }, status: "dnd" }] },
+    });
+    const asked = await asking;
+    assert.equal(asked.ok, true);
+    assert.equal(asked.presence?.status, "dnd");
+
+    // An app connected without the Presence intent says what to switch on.
+    const refused = await read("2", "10", "20");
+    assert.equal(refused.ok, false);
+    assert.match(refused.error ?? "", /Presence Intent/);
+    assert.equal(without.sent.some((payload) => payload.op === GatewayOp.REQUEST_GUILD_MEMBERS), false);
+    assert.deepEqual(await read("3", "10", "20"), { notHere: true });
+  });
 });

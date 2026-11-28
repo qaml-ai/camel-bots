@@ -268,15 +268,19 @@ import type {
   AuthorizedEvent,
   BotEvent,
   InteractionEvent,
+  MemberPresence,
   ScheduleEvent,
+  Snowflake,
   VoiceAudioState,
   VoiceRecording,
 } from "../../src/types.ts";
 import {
   DEFAULT_POOL_COUNT,
   appPoolIndex,
+  appPoolName,
   partitionAppsByPool,
   type PoolAppSpec,
+  type PoolPresenceAnswer,
 } from "./app-gateway-pool-do.ts";
 import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
 import {
@@ -851,6 +855,39 @@ export function isOpsAuthorized(request: Request, env: WorkerEnv): boolean {
 export function parsePositiveInt(raw: string | undefined, fallback: number, max = 128): number {
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 && n <= max ? n : fallback;
+}
+
+/**
+ * ctx.discord.getPresence on Workers: members' presences live in the memory of the AppGatewayPoolDO holding the own
+ * app's connection (src/discord/presences.ts), so the read goes there (POST /presence/read). The shared app's shards keep
+ * none (no SHARED_PRESENCE here), so a shared-app bot is told so, as on a node without its Presence intent.
+ */
+export function poolPresenceReader(
+  env: Pick<WorkerEnv, "APP_GATEWAY_POOL" | "APP_GATEWAY_POOLS" | "APP_POOL_COUNT" | "INTERNAL_SECRET">,
+  sharedAppId: Snowflake,
+): (app: Snowflake, guild: Snowflake, user: Snowflake) => Promise<MemberPresence> {
+  return async (app, guild, user) => {
+    if (app === sharedAppId) {
+      throw new HostError("Discord hasn't given camel's shared app its Presence intent yet: connect the bot's own app to read statuses");
+    }
+    const pools = env.APP_GATEWAY_POOL;
+    if (!pools) throw new HostError("ctx.discord.getPresence isn't available here");
+    const poolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    const response = await pools.get(pools.idFromName(appPoolName(app, poolCount))).fetch("https://gateway.internal/presence/read", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ applicationId: app, guild, user }),
+    });
+    const answer = (await response.json().catch(() => null)) as PoolPresenceAnswer | null;
+    if (answer && "ok" in answer) {
+      if (answer.ok) return answer.presence;
+      throw new HostError(answer.error);
+    }
+    if (!response.ok) throw new Error(`The app gateway pool didn't read the presence (HTTP ${response.status})`);
+    throw new HostError("camel's connection to Discord for that server is reconnecting; try again in a minute");
+  };
 }
 
 export function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -1797,6 +1834,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           ...(personas ? { personas } : {}),
           leave: (bot, guild) => leaveGuild(admin, bot, guild),
           ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
+          presence: poolPresenceReader(env, sharedAppId || "0"),
         },
       });
     }

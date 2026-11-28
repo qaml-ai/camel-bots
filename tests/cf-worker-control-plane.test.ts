@@ -28,6 +28,8 @@ import workerDefault, {
   type WorkerExecutionContextLike,
 } from "../cloudflare-worker/src/index.ts";
 import { FakeRest } from "./discord/fakes.ts";
+import { poolPresenceReader } from "../cloudflare-worker/src/worker-node.ts";
+import { HostError } from "../src/discord/host.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -1146,6 +1148,34 @@ describe("Cloudflare Workers pure control plane", () => {
       assert.equal(((await res.json()) as { sharedActivity: boolean }).sharedActivity, true);
     }
     assert.equal(commandReads, 1);
+  });
+
+  it("gives bots ctx.discord.getPresence, read from the app gateway pool holding the own app's connection", async () => {
+    const pools = makeMockDoNamespace(async (_name, req) => {
+      const { applicationId, user } = (await req.json()) as { applicationId: string; user: string };
+      if (applicationId === "100000000000000002") return Response.json({ notHere: true });
+      if (user === "300000000000000009") return Response.json({ ok: false, error: "Discord didn't say that member's presence in time; try again" });
+      return Response.json({ ok: true, presence: { status: "idle", activities: [] } });
+    });
+    const env: WorkerEnv = { APP_GATEWAY_POOL: pools.ns, APP_GATEWAY_POOLS: "4", INTERNAL_SECRET: "pool-secret" };
+    const read = poolPresenceReader(env, "123456789012345678");
+
+    assert.deepEqual(await read("100000000000000001", "400000000000000001", "300000000000000001"), { status: "idle", activities: [] });
+    // 100000000000000001 % 4 === 1: the pool holding that app's connection.
+    assert.deepEqual(pools.calls.map((call) => [call.name, call.path, (call.body as { guild: string }).guild]), [["app-pool-1", "/presence/read", "400000000000000001"]]);
+    await assert.rejects(read("100000000000000001", "400000000000000001", "300000000000000009"), (error: Error) => error instanceof HostError && /in time/.test(error.message));
+    await assert.rejects(read("100000000000000002", "400000000000000001", "300000000000000001"), (error: Error) => error instanceof HostError && /reconnecting/.test(error.message));
+    await assert.rejects(read("123456789012345678", "400000000000000001", "300000000000000001"), (error: Error) => error instanceof HostError && /shared app/.test(error.message));
+    assert.equal(pools.calls.length, 3, "the shared app's read never reaches a pool");
+
+    // Wired into the Dispatcher's Discord host options.
+    const node = createWorkerNode({ ...env, WORKERD: { fetch: async () => new Response("{}") } }, { db: makeMockDb(() => ({ rows: [] })) });
+    try {
+      const discord = (node.dispatcher as unknown as { options: { discord: { presence?: unknown } } } | undefined)?.options.discord;
+      assert.equal(typeof discord?.presence, "function");
+    } finally {
+      await node.close();
+    }
   });
 
   it("mounts real opsHandler routes (/ops/storage, /ops/bans) alongside Workers-native /ops/workerd", async () => {
