@@ -116,7 +116,7 @@ export async function offlineRuntime() {
 }
 
 export async function extractInputs(env: NodeJS.ProcessEnv = process.env, runtime?: Awaited<ReturnType<typeof offlineRuntime>>, taskNames: readonly string[] = []) {
-  const profile = await productionProfile({ mode: env.PROFILE === "recorded" ? "recorded" : "live", allowDrift: env.ALLOW_DRIFT === "1" });
+  const profile = await productionProfile({ mode: env.PROFILE, allowDrift: env.ALLOW_DRIFT === "1" });
   process.env.PREVIEW_EVAL_ROLES = "1";
   applyEvalProcessEnv(profile);
   const product = evalProductOptions(profile, variantOverrides(env));
@@ -176,7 +176,7 @@ export async function extractInputs(env: NodeJS.ProcessEnv = process.env, runtim
       personPrompts.push(prompt);
     }
     return { definition, managerDefinition, instructions: definition.instructions, tools, skills, model, personPrompts,
-      profile: { source: profile.source, taskDefinition: profile.taskDefinition, drift: profile.drift }, overrides: product.overrides };
+      profile: { source: profile.source, worker: profile.worker, readAt: profile.readAt, drift: profile.drift }, overrides: product.overrides };
   } finally {
     await node.close({ keep: false });
   }
