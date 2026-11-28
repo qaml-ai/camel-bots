@@ -54,6 +54,8 @@ import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
   ASK_PREFIX,
+  BotChatBreaker,
+  BotRoles,
   CommandRegistrar,
   DM_PREFIX,
   DiscordApps,
@@ -83,6 +85,7 @@ import {
   moderationLimiter,
   pingLimiter,
   releaseBot,
+  type BotMessageOptions,
   type BuilderVia,
   type RawMessage,
   type TokenVault,
@@ -153,6 +156,7 @@ import { Versions } from "../../src/app/versions.ts";
 import { autoUpdatesBatchFromEnv, autoUpdatesFromEnv, templateUpdatesOrOff, type TemplateUpdates } from "../../src/templates/update.ts";
 import { TemplateUpdatesSweep } from "../../src/templates/update-sweep.ts";
 import { Schedules, skippedTicks, type SkippedTicks } from "../../src/app/schedules.ts";
+import { limitHit } from "../../src/ops/limit-hits.ts";
 import { nextCron, parseCron } from "../../src/app/cron.ts";
 import { Webhooks } from "../../src/app/webhooks.ts";
 import { Feeds } from "../../src/app/feeds.ts";
@@ -1007,6 +1011,14 @@ export interface WorkerNode {
   readonly voiceController?: WorkerVoiceController;
   readonly dispatcher?: Dispatcher;
   readonly schedules?: Schedules;
+  /** The shared gateway's thread parents (src/discord/threads.ts): a message in a thread of a bound channel is bound. */
+  readonly threads?: ThreadMap;
+  /**
+   * How the shared gateway's messages reach bots (src/discord/messages.ts BotMessageOptions), as src/app/node.ts routes
+   * them: the camel app's users, its roles (a role mention addresses the bot it belongs to) and the bots-hearing-bots
+   * breaker. The breaker lives as long as this node, one Worker invocation; Node's lived as long as the process.
+   */
+  readonly botMessages?: BotMessageOptions;
   readonly feeds?: Feeds;
   readonly webhooks?: Webhooks;
   readonly pagePictures?: PagePictures;
@@ -1311,6 +1323,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
   let dispatcher: Dispatcher | undefined;
   let schedules: Schedules | undefined;
+  let sharedThreads: ThreadMap | undefined;
+  let botMessages: BotMessageOptions | undefined;
   let feeds: Feeds | undefined;
   let webhooks: Webhooks | undefined;
   let pagePictures: PagePictures | undefined;
@@ -1455,6 +1469,30 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(paidOn ? { madeWithOff: true } : {}),
     });
     const threads = new ThreadMap({ rest: effectiveRest });
+    sharedThreads = threads;
+    // Bots hearing bots (src/discord/hear-bots.ts): the breaker's trips go in the bots' logs (event 0, which
+    // camel-builder's logs tool reads) and in the node's, as on Node.
+    botMessages = {
+      camelUsers: sharedAppId ? [sharedAppId] : [],
+      roles: new BotRoles({ rest: effectiveRest }),
+      breaker: new BotChatBreaker({
+        tripped: (note) => {
+          console.log(JSON.stringify({ type: "bot_chat_breaker", scope: note.scope, channel: note.channel, author: note.author, bots: note.bots, until: new Date(note.until).toISOString() }));
+          for (const bot of note.bots) limitHit(`bot_chat_${note.scope}`, bot, null);
+          void db
+            .query<{ id: string | number; bot: string; at: Date }>(
+              "insert into bot_logs (bot, event_id, level, message, at) select bot, 0, 'warn', $2, now() from unnest($1::text[]) as bot returning id, bot, at",
+              [note.bots, note.message],
+            )
+            .then((result) => {
+              if (analyticsSink && result.rows.length) {
+                analyticsSink.recordBotLogs(result.rows.map((row) => ({ id: row.id, bot: row.bot, event_id: 0, level: "warn", message: note.message, at: row.at ?? new Date() })));
+              }
+            })
+            .catch((error) => console.error(JSON.stringify({ type: "bot_chat_breaker_log_failed", error: error instanceof Error ? error.message : String(error) })));
+        },
+      }),
+    };
     secrets = vault ? new BotSecrets({ db, vault }) : undefined;
     personas =
       vault && sharedAppId
@@ -2696,6 +2734,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     voiceController,
     dispatcher,
     schedules,
+    threads: sharedThreads,
+    botMessages,
     feeds,
     webhooks,
     pagePictures,
@@ -3208,8 +3248,11 @@ async function handleGatewayDispatch(
             }
           }
         } else {
+          // With the thread map and the message options, as src/discord/gateway.ts routes on Node: without them a
+          // message in a thread of a bound channel reached no bot, a role mention addressed none, and bots' messages
+          // were attributed and admitted without the node's breaker (2026-11-26..28: message used -30 %, heard +20 %).
           const [msgs, boosts] = await Promise.all([
-            routeMessage(node.directory, appUserId, rawMsg),
+            routeMessage(node.directory, appUserId, rawMsg, node.threads, node.botMessages),
             routeBoost(node.directory, rawMsg),
           ]);
           routedEvents = [...msgs, ...boosts];
