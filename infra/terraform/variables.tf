@@ -187,7 +187,7 @@ variable "app_env" {
     BOT_MODEL_FALLBACK    = "azure/gpt-6.1-terra"
     BUILDER_V2_MODEL      = "azure/gpt-6-luna"
     MANAGER_V2_MODEL      = "azure/gpt-6.1-terra"
-    GPT_CREDIT_MULTIPLIER = "0.2"
+    GPT_CREDIT_MULTIPLIER = "1"
     BUILDER_PROMPT        = "lean"
     VOICE                 = "on"
     HEAL_MODE          = "on"

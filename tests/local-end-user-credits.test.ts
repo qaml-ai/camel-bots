@@ -462,7 +462,7 @@ test("local credits: team accounts automatically get $1,000/day allowances even 
 });
 
 test("local credits: gptCostMultiplier discounts GPT response/decision calls, scales spendLimitUsd and in-flight holds, leaves voice/images full price, and skips pre-cutoff v2 runs", async () => {
-  assert.equal(DEFAULT_GPT_COST_MULTIPLIER, 0.2);
+  assert.equal(DEFAULT_GPT_COST_MULTIPLIER, 1);
   assert.equal(parseGptCostMultiplier(undefined, 0.2), 0.2);
   assert.equal(parseGptCostMultiplier("0.25", 1), 0.25);
   assert.equal(parseGptCostMultiplier("1", 0.2), 1);

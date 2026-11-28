@@ -51,8 +51,8 @@ export const decideBucket = (bot: string) => bot.length <= 93 ? `decide:${bot}` 
  */
 export const V2_RUN_BILLING_CUTOFF_MS = Date.parse("2026-11-22T04:00:00Z");
 
-/** Production default Azure GPT end-user credit multiplier (0.2 = 80% off / 5x more AI usage on Azure credits). */
-export const DEFAULT_GPT_COST_MULTIPLIER = 0.2;
+/** Production default Azure GPT end-user credit multiplier: 1, people pay the run's cost (0.2 would be 80% off, 5x the AI on the same credits). */
+export const DEFAULT_GPT_COST_MULTIPLIER = 1;
 
 /** Hard single-run raw USD cap when scaling up `spendLimitUsd` for subsidized Azure GPT runs. */
 const MAX_SUBSIDIZED_RUN_RAW_USD = 5;
