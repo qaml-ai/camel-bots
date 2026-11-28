@@ -3,11 +3,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ENV_NAMES, applyEvalProcessEnv, evalProductOptions, productionProfile, variantOverrides } from "../scripts/builder-eval-profile.ts";
+import { ClassificationError, ENV_NAMES, applyEvalProcessEnv, evalProductOptions, productionProfile, variantOverrides, workerProfile } from "../scripts/builder-eval-profile.ts";
 import { productOptionsFromEnv } from "../src/app/product-env.ts";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
+const workerDir = fileURLToPath(new URL("../cloudflare-worker/", import.meta.url));
 const recorded = () => productionProfile({ mode: "recorded" }, async () => { throw new Error("unexpected live read"); });
 
 // Scan helpers too: most take the whole env, and required() and breakerLimits' over() index it by name.
@@ -29,11 +30,13 @@ function envReads(source: string): string[] {
   return [...names];
 }
 
-test("classify every env name the node and its helpers read", () => {
-  for (const path of readdirSync(src, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".ts"))) {
-    const names = envReads(readFileSync(join(src, path), "utf8"));
-    for (const name of names) {
-      assert.ok(Object.hasOwn(ENV_NAMES, name), `${path} reads ${name}: classify it in scripts/builder-eval-profile.ts so the eval keeps running what production runs.`);
+test("classify every env name the node, the Worker and their helpers read", () => {
+  for (const dir of [src, join(workerDir, "src")]) {
+    for (const path of readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".ts"))) {
+      const names = envReads(readFileSync(join(dir, path), "utf8"));
+      for (const name of names) {
+        assert.ok(Object.hasOwn(ENV_NAMES, name), `${join(dir, path)} reads ${name}: classify it in scripts/builder-eval-profile.ts so the eval keeps running what production runs.`);
+      }
     }
   }
   // Catch computed reads in the product helpers, and product settings accidentally marked off or unused.
@@ -54,8 +57,7 @@ test("main passes the shared product options and adds its camelRun connection", 
   assert.deepEqual(envReads(main).filter(name => ENV_NAMES[name].class === "product"), []);
 });
 
-test("the recorded product settings build the production models, budgets and flags", async () => {
-  const profile = await recorded();
+function checkCopiedSettings(profile: ReturnType<typeof workerProfile>) {
   for (const name of Object.keys(profile.env)) {
     const setting = ENV_NAMES[name];
     assert.ok(setting?.class === "product" && !setting.secret || setting?.class === "process" && setting.copy, name);
@@ -65,6 +67,75 @@ test("the recorded product settings build the production models, budgets and fla
     assert.ok(setting?.class === "product" && setting.secret, name);
     assert.ok(!Object.hasOwn(profile.env, name));
   }
+}
+
+const fixture = {
+  worker: "camel-bots-worker vars in this checkout at HEAD 000000000001", readAt: "2026-11-28",
+  wrangler: '{"vars": {}}', syncSecrets: 'const awsSecretNames = ["SESSION_SECRET"];',
+};
+
+test("the checkout's Worker vars and secret names are classified", () => {
+  checkCopiedSettings(workerProfile({
+    ...fixture, wrangler: readFileSync(join(workerDir, "wrangler.jsonc"), "utf8"),
+    syncSecrets: readFileSync(join(workerDir, "scripts/sync-secrets.sh"), "utf8"),
+  }));
+});
+
+test("copy product and process vars from JSONC and only product names from the three secret declarations", () => {
+  const url = 'https://example.test/a/\\"//b/*c*/,},]';
+  const wrangler = `{
+    "routes": ["first", /* ignore */ ],
+    // Worker vars
+    "vars": {
+      "PAGES_IMAGE_HOST": ${JSON.stringify(url)},
+      "CF_WORKERD_URL": "https://example.test",
+      "OBJECT_STORE_BUCKET": "blobs",
+      "BUILDER_PROMPT": "lean", // trailing comma
+    },
+  }`;
+  const syncSecrets = `
+    const awsSecretNames = ["TWITCH_CLIENT_SECRET", "SESSION_SECRET", /* "UNUSED" */];
+    const out = { ERLC_API_KEY: get("key"), "DATABASE_URL": get("OTHER_NAME") };
+    if (present) out.ROBLOX_CLIENT_ID = value;
+    out.TWITCH_CLIENT_SECRET = value;
+    // out.COMMENTED = value;
+  `;
+  const profile = workerProfile({ ...fixture, wrangler, syncSecrets });
+  assert.deepEqual(profile, { worker: fixture.worker, readAt: fixture.readAt,
+    env: { BUILDER_PROMPT: "lean", PAGES_IMAGE_HOST: url }, secrets: ["ERLC_API_KEY", "ROBLOX_CLIENT_ID", "TWITCH_CLIENT_SECRET"] });
+  assert.deepEqual(Object.keys(profile.env), ["BUILDER_PROMPT", "PAGES_IMAGE_HOST"]);
+});
+
+test("unknown Worker vars and secret names require classification", () => {
+  const unknown = (names: string) => (error: unknown) => error instanceof ClassificationError &&
+    error.message === `Classify ${names} in scripts/builder-eval-profile.ts so the eval keeps running what production runs.`;
+  const wrangler = '{"vars": {"UNKNOWN_VAR": "setting"}}';
+  assert.throws(() => workerProfile({ ...fixture, wrangler }), unknown("UNKNOWN_VAR"));
+  for (const syncSecrets of ['const awsSecretNames = ["NEW_SECRET"];', 'const out = { NEW_SECRET: value };', 'out.NEW_SECRET = value;']) {
+    assert.throws(() => workerProfile({ ...fixture, syncSecrets }), unknown("NEW_SECRET"));
+    assert.throws(() => workerProfile({ ...fixture, wrangler, syncSecrets }), unknown("NEW_SECRET, UNKNOWN_VAR"));
+  }
+});
+
+test("product secrets belong in the sync script and product values belong in Worker vars", async () => {
+  const read = async () => workerProfile({ ...fixture, wrangler: '{"vars": {"ERLC_API_KEY": "fixture"}}' });
+  await assert.rejects(productionProfile({ mode: "live" }, read), (error: unknown) =>
+    error instanceof ClassificationError && error.message === "ERLC_API_KEY must be a Worker secret, not a var in cloudflare-worker/wrangler.jsonc.");
+  assert.throws(() => workerProfile({ ...fixture, syncSecrets: "out.BUILDER_PROMPT = value;" }), (error: unknown) =>
+    error instanceof ClassificationError && error.message === "The eval can't read the Worker secret BUILDER_PROMPT. Make it a var in cloudflare-worker/wrangler.jsonc.");
+});
+
+test("reject unreadable vars and missing secret declarations", () => {
+  for (const vars of [null, undefined, [], "string"]) {
+    assert.throws(() => workerProfile({ ...fixture, wrangler: JSON.stringify({ vars }) }), /vars must be an object/);
+  }
+  assert.throws(() => workerProfile({ ...fixture, wrangler: '{"vars": {"PAGES_ENABLED": true}}' }), /PAGES_ENABLED must be a string/);
+  assert.throws(() => workerProfile({ ...fixture, syncSecrets: "const out = {};" }), /No secret names found/);
+});
+
+test("the recorded product settings build the production models, budgets and flags", async () => {
+  const profile = await recorded();
+  checkCopiedSettings(profile);
   const standIns = Object.fromEntries(profile.secrets.map(name => [name, "eval-test-placeholder"]));
   const options = productOptionsFromEnv({ ...profile.env, ...standIns });
   assert.equal(options.camelRun.builderV2Model, profile.env.BUILDER_V2_MODEL);
@@ -73,7 +144,8 @@ test("the recorded product settings build the production models, budgets and fla
   assert.equal(options.camelRun.botModelFallback, profile.env.BOT_MODEL_FALLBACK);
   assert.equal(options.camelRun.dailyUsd, FREE_TIER.botDailyUsd);
   assert.equal(options.camelRun.builderLimits.dailyUsd, FREE_TIER.builderDailyUsd);
-  assert.equal(options.gptCostMultiplier, 0.2);
+  assert.equal(options.camelRun.builderPrompt, "lean");
+  assert.equal(options.gptCostMultiplier, 1);
   assert.ok(options.voice);
   assert.equal(!!options.paid, !!profile.env.CREDIT_SKUS);
 });
@@ -166,7 +238,7 @@ test("compare live values, absences and secret presence with the recorded profil
   const profile = await recorded();
   const { BOT_MODEL, ...rest } = profile.env;
   const env = { ...rest, BUILDER_V2_MODEL: "changed", PAGES_ENABLED: profile.env.PAGES_ENABLED === "false" ? "true" : "false" };
-  const readLive = async () => ({ taskDefinition: "camel-bots:999", readAt: "2026-11-24", env, secrets: profile.secrets.filter(name => name !== "ERLC_API_KEY") });
+  const readLive = async () => ({ worker: "camel-bots-worker vars at origin/main 000000000099", readAt: "2026-11-24", env, secrets: profile.secrets.filter(name => name !== "ERLC_API_KEY") });
   const allow = await productionProfile({ mode: "live", allowDrift: true }, readLive);
   assert.deepEqual(allow.drift, [
     { name: "BOT_MODEL", recorded: BOT_MODEL, live: null },
@@ -178,17 +250,37 @@ test("compare live values, absences and secret presence with the recorded profil
   assert.equal(allow.env.BUILDER_V2_MODEL, "changed");
   await assert.rejects(productionProfile({ mode: "live", allowDrift: false }, readLive), (error: Error) => {
     for (const d of allow.drift) assert.ok(error.message.includes(`${d.name}: recorded=${JSON.stringify(d.recorded)} live=${JSON.stringify(d.live)}`));
-    return error.message.endsWith('Production changed: run "node --experimental-strip-types scripts/builder-eval-profile.ts record" and commit scripts/builder-eval-production.json (or ALLOW_DRIFT=1 to run on production\'s live values).');
+    return error.message.endsWith('Worker settings changed: run "node --experimental-strip-types scripts/builder-eval-profile.ts record" and commit scripts/builder-eval-production.json (or ALLOW_DRIFT=1 to run with these settings).');
   });
-  const same = await productionProfile({ mode: "live" }, async () => ({ ...profile, secrets: [...profile.secrets].reverse(), taskDefinition: "camel-bots:804" }));
+  const same = await productionProfile({ mode: "live" }, async () => ({ ...profile, secrets: [...profile.secrets].reverse(), worker: "camel-bots-worker vars at origin/main 000000000004" }));
   assert.equal(same.source, "live");
   assert.deepEqual(same.drift, []);
 });
 
+test("PROFILE selects the source unless options.mode overrides it", async () => {
+  const saved = process.env.PROFILE;
+  const snapshot = await recorded();
+  try {
+    delete process.env.PROFILE;
+    const read = async (source: string) => ({ ...snapshot, worker: source });
+    assert.equal((await productionProfile({}, read)).worker, "live");
+    process.env.PROFILE = "checkout";
+    const checkout = await productionProfile({}, read);
+    assert.equal(checkout.source, "checkout");
+    assert.equal(checkout.worker, "checkout");
+    process.env.PROFILE = "bogus";
+    await assert.rejects(productionProfile({}, read), { message: 'PROFILE must be "live", "checkout" or "recorded", not "bogus".' });
+    assert.equal((await recorded()).source, "recorded");
+  } finally {
+    if (saved === undefined) delete process.env.PROFILE;
+    else process.env.PROFILE = saved;
+  }
+});
+
 test("a failed live read explains how to select the dated snapshot", async () => {
   const snapshot = await recorded();
-  await assert.rejects(productionProfile({ mode: "live" }, async () => { throw new Error("ECS unavailable"); }), {
-    message: `Could not read production. ECS unavailable\nPROFILE=recorded runs on the snapshot ${snapshot.taskDefinition} from ${snapshot.readAt}.`,
+  await assert.rejects(productionProfile({ mode: "live" }, async () => { throw new Error("git fetch origin main failed."); }), {
+    message: `Could not read production's Worker settings. git fetch origin main failed.\nPROFILE=checkout reads this checkout's cloudflare-worker/wrangler.jsonc. PROFILE=recorded runs on the snapshot (${snapshot.worker}, ${snapshot.readAt}).`,
   });
 });
 

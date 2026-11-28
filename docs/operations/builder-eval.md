@@ -44,34 +44,48 @@ With no variant set, the eval node runs what production runs:
 
 - **The same code.** The node's product settings (models, the v2 builder and native bot AI, local credits and their GPT
   multiplier, voice, paid credits, referrals, creators, rewards, public links, template starts, Twitch, ER:LC, Roblox,
-  the moderation breaker) come from `productOptionsFromEnv` (src/app/product-env.ts). main.ts builds production's node
-  with the same function. Prompt, tools, definitions and the managers' setup are the node's own code.
-- **The same values.** Production's values live in its ECS task definition's environment. At start the harness reads
-  them, read-only, with the AWS CLI (cluster and service `camel-bots`, us-west-2). It compares them with the recorded
-  snapshot, `scripts/builder-eval-production.json`. If they differ, it stops and lists each difference. Re-record the
-  snapshot and commit it:
+  the moderation breaker) come from `productOptionsFromEnv` (src/app/product-env.ts), the function main.ts uses.
+  Production's Worker reads the same names with its own parsing (cloudflare-worker/src/worker-node.ts). On today's
+  values the two agree. They differ on bad values: the Worker falls back to a default where `productOptionsFromEnv`
+  refuses to start. They also differ on one name: the Worker turns ElevenLabs on with `ELEVENLABS_VOICE`, the node
+  with `VOICE_ELEVENLABS`. Prompt, tools, definitions and the managers' setup are the node's own code, which the Worker
+  runs too.
+- **The same values.** Production is the Cloudflare Worker `camel-bots-worker`, deployed from main. Its settings are
+  the `vars` in `cloudflare-worker/wrangler.jsonc`, and the names of its secrets are in
+  `cloudflare-worker/scripts/sync-secrets.sh`. At start the harness fetches `origin/main` and reads both files from
+  it. It reads no AWS or Cloudflare account, and never a secret's value. It compares the product settings with the
+  recorded snapshot, `scripts/builder-eval-production.json`. If they differ, it stops and lists each difference.
+  Re-record the snapshot and commit it:
 
   ```sh
   node --experimental-strip-types scripts/builder-eval-profile.ts record
   ```
 
-  `ALLOW_DRIFT=1` runs on production's live values anyway. A failed live read stops the eval and gives the reason.
-  `PROFILE=recorded` uses the snapshot (its task definition and date are in the file) without reading AWS.
-  `node --experimental-strip-types scripts/builder-eval-profile.ts show` prints the settings, and `check` exits 1 on
-  drift. The snapshot keeps product settings only: no secret values and no infrastructure names.
+  `ALLOW_DRIFT=1` runs on main's values anyway. A failed read (no network for `git fetch`, say) stops the eval and
+  gives the reason. `PROFILE=checkout` reads the two files from this checkout instead, for a branch that changes a
+  var (with `ALLOW_DRIFT=1`, or re-record on that branch). `PROFILE=recorded` uses the snapshot (the commit and date it
+  was recorded from are in the file) without git. `node --experimental-strip-types scripts/builder-eval-profile.ts show`
+  prints the settings, and `check` exits 1 on drift. The snapshot keeps product settings only: no secret values and
+  no infrastructure names. A secret counts as set when sync-secrets.sh pushes it. `wrangler secret list` (it needs a
+  Cloudflare token) says what the Worker really has, and the eval doesn't read it.
+
+  Until 2026-11-28 the profile read the ECS task definition. ECS has run no tasks since the 2026-11-26 move, and its
+  last task definition (camel-bots:807) is stale: evals from 11-26 to 11-28 ran the `full` prompt where the Worker runs
+  `lean`, and a GPT credit multiplier of 0.2 where the Worker has 1 (since 2026-11-28).
 - **Every setting accounted for.** `ENV_NAMES` in scripts/builder-eval-profile.ts classifies every environment name
-  production's node reads. `product` names are applied to the eval node. `process` names are read inside the app, and
-  the product-facing ones are copied into `process.env` before it loads. `eval` names are the eval's own. `off` names
-  are operations the eval doesn't run. A test (tests/builder-eval-profile.test.ts) fails on a new name nobody has
-  classified, so a new production setting can't silently miss the eval.
+  production reads: the node's (src/), the Worker's own code (cloudflare-worker/src/), and every var and secret the
+  Worker is given. `product` names are applied to the eval node. `process` names are read inside the app, and the
+  product-facing ones are copied into `process.env` before it loads. `eval` names are the eval's own. `off` names are
+  operations the eval doesn't run. A test (tests/builder-eval-profile.test.ts) fails on a new name nobody has
+  classified, in the code or in the Worker's two files, so a new production setting can't silently miss the eval.
 - **What differs, and why.** Secrets production has (Twitch, ER:LC, Roblox, the voice webhook secret) get stand-in values,
   so the same features are on. A call that needs the real credential fails in a preview. `HEAL_MODE` is off, because
   heal would prompt builders in the middle of a task. Fake Discord lists no servers for each person. Their first
   message gets the same `<no-server>` note production gives someone who manages no server. Each person starts with production's
   free-tier budget for a new person, including the bigger first days, and the same per-run spend limits.
 
-Every result records the profile it ran on (`profile`: source, task definition, drift), the variant's `overrides`, the
-`models` and the `budget`. A run that a spend limit stopped is marked `stopped: "spend_limit"`, so it doesn't read as
+Every result records the profile it ran on (`profile`: `source` live, checkout or recorded; `worker`, the file and
+commit it read; `drift`), the `prompt`, the variant's `overrides`, the `models` and the `budget`. A run that a spend limit stopped is marked `stopped: "spend_limit"`, so it doesn't read as
 the model's failure.
 
 ### The smoke task
@@ -265,8 +279,8 @@ SHARED=1 TASKS=tournament MANAGER_MODEL=openrouter/meta/muse-ember …
 ```
 
 **Production's builder.** A new camel-builder is a native v2 builder (`BUILDER_V2_NEW`) on `BUILDER_V2_MODEL`, and its
-managers run on `MANAGER_V2_MODEL`. On camel-bots:806 (2026-11-23) those are `azure/gpt-6-luna` and
-`azure/gpt-6.1-terra`; `scripts/builder-eval-profile.ts show` prints today's. Neither definition sends a thinking
+managers run on `MANAGER_V2_MODEL`. In the Worker's vars on 2026-11-28 those are `azure/gpt-6-luna` and
+`azure/gpt-6.1-terra`, with `BUILDER_PROMPT` `lean`; `scripts/builder-eval-profile.ts show` prints today's. Neither definition sends a thinking
 level: camelRun v2 has no such field, and it runs every Azure model at low effort. The harness runs exactly that by
 default. Results from before 2026-11-23 ran on v1's runtime (with `MODEL=azure/gpt-6.1-terra`): compare them with
 care.
@@ -356,8 +370,8 @@ runs without them.
 ## Running a session
 
 Needs: Node 22, a Postgres (`TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`; on the
-founder's Mac it's port 55439), workerd built (`npm run build:workerd`), `cloudflared`, and AWS credentials that can
-read production's task definition and the eval tenant's secret.
+founder's Mac it's port 55439), workerd built (`npm run build:workerd`), `cloudflared`, a `git fetch` that reaches
+origin (for main's Worker settings), and AWS credentials that can read the eval tenant's secret.
 
 ```sh
 scripts/eval-session.sh start        # the eval tenant's key file + a quick tunnel for each of ports 18741 18742 18743

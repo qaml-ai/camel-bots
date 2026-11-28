@@ -1,8 +1,9 @@
 // Native v2 camel-builder eval. Each fake person builds through their builder and the bot's manager
 // on the eval tenant (EVAL_TENANT, default camel-bots-eval). Grade the saved code with real previews.
 // Production settings and the fresh-user budget are the defaults. MODEL, MANAGER_MODEL,
-// BUILDER_DAILY_USD, prompt/tool variants and EVAL_ENV are explicit overrides. PROFILE=recorded
-// uses the snapshot. KEEP=1 retains the schema, agents, repos and definitions after the run.
+// BUILDER_DAILY_USD, prompt/tool variants and EVAL_ENV are explicit overrides. PROFILE=checkout
+// uses this checkout's Worker settings. PROFILE=recorded uses the snapshot. KEEP=1 retains
+// the schema, agents, repos and definitions after the run.
 //
 //   PUBLIC_URL=https://<tunnel> PORT=18741 TASKS=smoke OUT=results.json node --experimental-strip-types scripts/builder-eval.ts
 //
@@ -38,7 +39,7 @@ if (builderDailyUsd !== undefined && !(Number.isFinite(builderDailyUsd) && build
 // The profile's product parsers also load preview.ts. Greeter's roles must be set first.
 process.env.PREVIEW_EVAL_ROLES = "1";
 const { productionProfile, variantOverrides, evalProductOptions, applyEvalProcessEnv } = await import("./builder-eval-profile.ts");
-const profile = await productionProfile({ mode: env.PROFILE === "recorded" ? "recorded" : "live", allowDrift: env.ALLOW_DRIFT === "1" });
+const profile = await productionProfile({ mode: env.PROFILE, allowDrift: env.ALLOW_DRIFT === "1" });
 applyEvalProcessEnv(profile);
 const product = evalProductOptions(profile, variantOverrides(env));
 const { loadEvalTenant, guardTenant, followTurn, runFollowups, turnHistory, agentState, changeModel, cleanupRun } = await import("./builder-eval-v2.ts");
@@ -56,8 +57,8 @@ const budget = { dailyUsd, freshUserDailyUsd: dailyUsd === FREE_TIER.builderDail
   firstDays: FREE_TIER.firstDays, gptCostMultiplier: product.options.gptCostMultiplier };
 const overrides = { ...product.overrides, ...(builderDailyUsd !== undefined ? { BUILDER_DAILY_USD: env.BUILDER_DAILY_USD } : {}),
   ...(env.FOLLOWUPS === "1" && FOLLOWUP_MODEL ? { FOLLOWUP_MODEL } : {}) };
-const metadata = { profile: { source: profile.source, taskDefinition: profile.taskDefinition, readAt: profile.readAt, drift: profile.drift },
-  runtime: "v2", models, budget, overrides, forced: product.forced, tenantBalanceUsd: me.balanceUsd ?? null };
+const metadata = { profile: { source: profile.source, worker: profile.worker, readAt: profile.readAt, drift: profile.drift },
+  runtime: "v2", prompt: PROMPT, models, budget, overrides, forced: product.forced, tenantBalanceUsd: me.balanceUsd ?? null };
 console.log(JSON.stringify(metadata));
 
 const { startEvalNode } = await import("./builder-eval-node.ts");
@@ -549,7 +550,7 @@ async function turn(cookie: string, agent: string, owner: string, text: string, 
 async function runTask(name: string) {
   const task = TASKS[name]!;
   const user = `3${(randomBytes(8).readBigUInt64BE(0) % 10n ** 17n).toString().padStart(17, "0")}`;
-  const result: any = { task: name, ...metadata, model: MODEL, prompt: PROMPT, templates: TEMPLATES, shared: SHARED };
+  const result: any = { task: name, ...metadata, model: MODEL, templates: TEMPLATES, shared: SHARED };
   try {
     const cookie = await signIn(user);
     const session = await call(cookie, "POST", "/api/builder/session");

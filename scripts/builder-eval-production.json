@@ -1,12 +1,13 @@
 {
-  "taskDefinition": "camel-bots:807",
-  "recordedAt": "2026-11-23",
+  "worker": "camel-bots-worker vars at origin/main 0b42c16e5623",
+  "recordedAt": "2026-11-28",
   "env": {
     "BOT_MODEL": "azure/gpt-6-luna",
     "BOT_MODEL_FALLBACK": "azure/gpt-6.1-terra",
+    "BUILDER_PROMPT": "lean",
     "BUILDER_V2_MODEL": "azure/gpt-6-luna",
     "CREDIT_SKUS": "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534",
-    "GPT_CREDIT_MULTIPLIER": "0.2",
+    "GPT_CREDIT_MULTIPLIER": "1",
     "HEAL_MODE": "on",
     "MANAGER_V2_MODEL": "azure/gpt-6.1-terra",
     "REFERRALS": "on",

@@ -1,10 +1,15 @@
+// The builder eval runs with production's product settings. On main, cloudflare-worker/wrangler.jsonc
+// supplies the vars and cloudflare-worker/scripts/sync-secrets.sh supplies secret names. The eval
+// uses stand-ins and never reads secret values. PROFILE=live (default) fetches origin/main,
+// checkout reads the working tree, and recorded reads the snapshot. CLI: show|check|record.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import type { Node as SyntaxNode } from "typescript";
 import type { ProductOptions } from "../src/app/product-env.ts";
 
 type EnvSetting =
@@ -20,7 +25,7 @@ const local = (reason: string): EnvSetting => ({ class: "eval", reason });
 const off = (reason: string): EnvSetting => ({ class: "off", reason });
 const unused = (reason: string): EnvSetting => ({ class: "unused", reason });
 
-/** Every setting the production node reads, plus retired names deployments can still supply. */
+/** Every setting the production node reads, the Worker's vars, bindings and secrets, plus retired names. */
 export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   BOT_MODEL: product("Sets the model bots use for AI."),
   BOT_MODEL_FALLBACK: product("Sets the retry model for bot AI."),
@@ -80,6 +85,29 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   SVG_RENDERER: infrastructure("Keep eval SVG rendering local rather than calling a remote Worker."),
   IMAGES: infrastructure("Cloudflare Workers Images binding is only available in the Workers runtime."),
   WORKERD: infrastructure("Cloudflare Workers Service Binding to camel-bots-workerd is only available in the Workers runtime."),
+  APPS_RECONCILE_URL: infrastructure("The gateway pool uses this endpoint to fetch its assigned apps."),
+  APP_GATEWAY_POOL: infrastructure("Binds the Worker's Durable Objects for own-app gateways."),
+  APP_GATEWAY_POOLS: infrastructure("Sizes the Worker's pool of own-app gateways."),
+  APP_POOL_COUNT: infrastructure("Sets the pool count used by own-app gateway objects."),
+  APP_STATUS_URL: infrastructure("Routes gateway status updates to the control plane."),
+  ASSETS: infrastructure("Serves the web app's static assets on the Worker."),
+  BLOBS: infrastructure("Binds the Worker's R2 bucket for bot snapshots."),
+  CAMELRUN_INGRESS: infrastructure("Routes camelRun ingress requests over a Worker service binding."),
+  CAMELRUN_V2: infrastructure("Routes camelRun v2 requests over a Worker service binding."),
+  CF_VERSION_METADATA: infrastructure("Identifies the deployed Worker version."),
+  DISCORD_GATEWAY_URL: infrastructure("Connects the Worker's gateways to Discord."),
+  DISCORD_OAUTH_BASE: infrastructure("Routes the Worker's Discord OAuth requests."),
+  DISCORD_TOTAL_SHARDS: infrastructure("Sets the shared gateway's Discord shard count."),
+  DISPATCH_SERVICE: infrastructure("Routes internal dispatch through the Worker service binding."),
+  DISPATCH_URL: infrastructure("Routes gateway events to the control plane over HTTP."),
+  HYPERDRIVE: infrastructure("Connects the Worker to Postgres through Hyperdrive."),
+  JOBS_QUEUE: infrastructure("Delivers the Worker's schedules and alarms."),
+  PICTURES: infrastructure("Binds the Worker's R2 bucket for page pictures."),
+  SHARED_GATEWAY: infrastructure("Binds the shared Discord gateway Durable Objects."),
+  SHARED_SHARD_COUNT: infrastructure("Sets how many shared gateway shards the Worker reconciles."),
+  SLOW_QUEUE: infrastructure("Delivers the Worker's agent turns and sweeps."),
+  VOICE_SERVICE: infrastructure("Connects the Worker to the voice service."),
+  WORKER_ORIGIN: infrastructure("Supplies the base URL for gateway callbacks."),
   PREVIEW_EVAL_ROLES: processSetting(false, "The harness supplies its own test-server roles before preview.ts loads."),
   DATABASE_POOL_SIZE: processSetting(false, "Keep the eval database's connection limit."),
   AGENT_SANDBOX_DIR: processSetting(false, "Use the local sandbox directory."),
@@ -147,7 +175,10 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   CAMELRUN_DEFINITIONS_LIMIT: off("The watcher monitors the tenant's definition limit."),
   CAMELRUN_MONTHLY_CAP_USD: off("The watcher monitors the tenant's spending cap."),
   DATABASE_HOST: off("Only production uses its RDS proxy host."),
+  DISCORD_INTENTS: off("Selects the shared gateway's Discord events. The eval node does not apply this mask."),
   ECS_CONTAINER_METADATA_URI_V4: off("Only ECS uses task metadata for networking and release identity."),
+  ELEVENLABS_VOICE: off("Selects the Worker's ElevenLabs voice provider. The eval node reads VOICE_ELEVENLABS instead."),
+  GATEWAY_CRON_ENABLED: off("Controls the Worker's gateway and schedule ticks. The eval node does not run this cron."),
   GITHUB_APP_ID: off("The eval omits the triage GitHub app."),
   GITHUB_APP_INSTALLATION_ID: off("The eval omits the triage app installation."),
   GITHUB_APP_PRIVATE_KEY: off("The eval omits triage authentication."),
@@ -159,6 +190,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   OPS_ALERT_TO: off("Routes production alerts."),
   OPS_READ_TOKEN: off("Authenticates read-only operator requests."),
   OPS_TOKEN: off("Authenticates production operators."),
+  OPS_WATCH: off("Controls Worker ticks for ops, template updates and owner notices. The eval node omits these ticks."),
   OWNER_NOTICES: off("Controls delivery of owner notices."),
   OWNER_TIPS: off("Controls delivery of first-user tips."),
   PROFILER: off("Enables the operations profiler."),
@@ -166,6 +198,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   PROFILER_MONTHLY_USD: off("Sets the profiler's budget."),
   PROMPT_CATEGORIES: off("Enables the operations category graph."),
   PROMPT_CATEGORIES_MONTHLY_USD: off("Sets the category graph budget."),
+  RELEASE_SHA: off("Identifies the release in Worker ops reports."),
   CF_EMAIL_SENDING: off("Routes operational mail through Cloudflare Email Sending."),
   CF_EMAIL_ACCOUNT_ID: off("Selects the Cloudflare account for Email Sending."),
   CF_EMAIL_API_TOKEN: off("Authenticates operational mail to Cloudflare Email Sending."),
@@ -207,19 +240,25 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
 };
 
 export type ProductionProfile = {
-  source: "live" | "recorded";
-  taskDefinition: string;
+  source: "live" | "checkout" | "recorded";
+  worker: string;
   readAt: string;
   env: Record<string, string>;
   secrets: string[];
   drift: Array<{ name: string; recorded: string | null; live: string | null }>;
 };
 
-type ProfileData = Pick<ProductionProfile, "taskDefinition" | "readAt" | "env" | "secrets">;
+type ProfileData = Pick<ProductionProfile, "worker" | "readAt" | "env" | "secrets">;
 type Snapshot = Omit<ProfileData, "readAt"> & { recordedAt: string };
+type WorkerSource = Exclude<ProductionProfile["source"], "recorded">;
+const repoRoot = new URL("../", import.meta.url);
+const wranglerPath = "cloudflare-worker/wrangler.jsonc";
+const syncSecretsPath = "cloudflare-worker/scripts/sync-secrets.sh";
 const snapshotPath = new URL("./builder-eval-production.json", import.meta.url);
+const require = createRequire(import.meta.url);
 const recordCommand = "node --experimental-strip-types scripts/builder-eval-profile.ts record";
-const driftFix = `Production changed: run "${recordCommand}" and commit scripts/builder-eval-production.json (or ALLOW_DRIFT=1 to run on production's live values).`;
+const driftFix = (source: WorkerSource) =>
+  `Worker settings changed: run "${source === "checkout" ? "PROFILE=checkout " : ""}${recordCommand}" and commit scripts/builder-eval-production.json (or ALLOW_DRIFT=1 to run with these settings).`;
 const copiesValue = (setting: EnvSetting) => setting.class === "product" ? !setting.secret : setting.class === "process" && setting.copy;
 
 // Reports and diffs can show env verbatim. Check the boundary for both a live read and a hand-edited snapshot.
@@ -233,55 +272,112 @@ function checkProfileNames({ env, secrets }: Pick<ProfileData, "env" | "secrets"
 }
 
 function readRecorded(): ProductionProfile {
-  const { taskDefinition, recordedAt, env, secrets } = JSON.parse(readFileSync(snapshotPath, "utf8")) as Snapshot;
+  const { worker, recordedAt, env, secrets } = JSON.parse(readFileSync(snapshotPath, "utf8")) as Snapshot;
   checkProfileNames({ env, secrets });
-  return { source: "recorded", taskDefinition, readAt: recordedAt, env, secrets, drift: [] };
+  return { source: "recorded", worker, readAt: recordedAt, env, secrets, drift: [] };
+}
+
+export class ClassificationError extends Error {}
+
+function workerVars(wrangler: string): Record<string, string> {
+  // Match whole strings first so URLs, escaped quotes and commas in values survive both passes.
+  const uncommented = wrangler.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    token => token.startsWith('"') ? token : " ");
+  const json = uncommented.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, token => token === "," ? "" : token);
+  let vars: unknown;
+  try {
+    vars = JSON.parse(json)?.vars;
+  } catch {
+    throw new Error(`Invalid JSONC in ${wranglerPath}.`);
+  }
+  if (!vars || typeof vars !== "object" || Array.isArray(vars)) throw new Error(`${wranglerPath} vars must be an object.`);
+  for (const [name, value] of Object.entries(vars)) {
+    if (typeof value !== "string") throw new Error(`${wranglerPath} var ${name} must be a string.`);
+  }
+  return vars as Record<string, string>;
+}
+
+function workerSecretNames(syncSecrets: string): Set<string> {
+  // Read the inline node program as syntax. Only array entries, object keys and assignment targets matter.
+  const ts: typeof import("typescript") = require("typescript");
+  const js = /\bnode\s+-e\s+'([^']*)'/.exec(syncSecrets)?.[1] ?? syncSecrets;
+  const file = ts.createSourceFile("sync-secrets.js", js, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  const names = new Set<string>();
+  function visit(node: SyntaxNode) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (node.name.text === "awsSecretNames" && ts.isArrayLiteralExpression(node.initializer)) {
+        for (const entry of node.initializer.elements) {
+          if (!ts.isStringLiteral(entry)) throw new Error(`Expected literal names in awsSecretNames in ${syncSecretsPath}.`);
+          names.add(entry.text);
+        }
+      }
+      if (node.name.text === "out" && ts.isObjectLiteralExpression(node.initializer)) {
+        for (const { name } of node.initializer.properties) {
+          if (!name || !(ts.isIdentifier(name) || ts.isStringLiteral(name))) throw new Error(`Expected literal keys in out in ${syncSecretsPath}.`);
+          names.add(name.text);
+        }
+      }
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = node.left;
+      if (ts.isPropertyAccessExpression(target) && ts.isIdentifier(target.expression) && target.expression.text === "out") names.add(target.name.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  if (!names.size) throw new Error(`No secret names found in ${syncSecretsPath}. Update the profile's secret name parser.`);
+  return names;
+}
+
+export function workerProfile({ wrangler, syncSecrets, worker, readAt }: {
+  wrangler: string; syncSecrets: string; worker: string; readAt: string;
+}): ProfileData {
+  const vars = workerVars(wrangler);
+  const secretNames = workerSecretNames(syncSecrets);
+  const names = new Set([...Object.keys(vars), ...secretNames]);
+  const unknown = [...names].filter(name => !Object.hasOwn(ENV_NAMES, name));
+  if (unknown.length) throw new ClassificationError(`Classify ${unknown.sort().join(", ")} in scripts/builder-eval-profile.ts so the eval keeps running what production runs.`);
+  for (const name of Object.keys(vars)) {
+    const setting = ENV_NAMES[name];
+    if (setting.class === "product" && setting.secret) throw new ClassificationError(`${name} must be a Worker secret, not a var in ${wranglerPath}.`);
+  }
+  for (const name of secretNames) {
+    const setting = ENV_NAMES[name];
+    if (setting.class === "product" && !setting.secret) throw new ClassificationError(`The eval can't read the Worker secret ${name}. Make it a var in ${wranglerPath}.`);
+  }
+  const env = Object.fromEntries(Object.entries(vars)
+    .filter(([name]) => copiesValue(ENV_NAMES[name]))
+    .sort(([a], [b]) => a.localeCompare(b, "en")));
+  const secrets = [...secretNames].filter(name => ENV_NAMES[name].class === "product").sort();
+  return { worker, readAt, env, secrets };
 }
 
 const run = promisify(execFile);
-async function ecs(args: string[], query: string) {
-  let stdout: string;
+async function git(...args: string[]): Promise<string> {
   try {
-    ({ stdout } = await run("aws", ["ecs", ...args, "--region", "us-west-2", "--query", query, "--output", "json"], {
-      env: { ...process.env, AWS_PAGER: "" }, timeout: 30_000,
-    }));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("AWS CLI missing: install aws to read the production ECS service.");
-    // AWS error output can contain task metadata. Report only the operation that failed.
-    throw new Error(`AWS ECS ${args[0]} failed. Check connectivity and credentials with read access to camel-bots in us-west-2.`);
+    const { stdout } = await run("git", args, { cwd: repoRoot, timeout: 30_000 });
+    return stdout;
+  } catch {
+    throw new Error(`git ${args.filter(arg => arg !== "--quiet").join(" ")} failed.`);
   }
-  return JSON.parse(stdout);
 }
 
-// An accessible task with an unclassified setting needs a decision even when a recorded profile exists.
-class ClassificationError extends Error {}
-
-async function readLive(): Promise<ProfileData> {
-  const arn: unknown = await ecs(["describe-services", "--cluster", "camel-bots", "--services", "camel-bots"], "services[0].taskDefinition");
-  const taskDefinition = typeof arn === "string" && /^arn:aws:ecs:us-west-2:904534089871:task-definition\/(camel-bots:\d+)$/.exec(arn)?.[1];
-  if (typeof arn !== "string" || !taskDefinition) throw new Error("Could not find the production camel-bots service in account 904534089871, us-west-2.");
-
-  // Project in the CLI: stdout contains only names for everything else, including ECS secret references.
-  const names = Object.keys(ENV_NAMES).filter(name => copiesValue(ENV_NAMES[name]));
-  const query = "taskDefinition.containerDefinitions[?name=='camel-bots'] | [0].{names:environment[].name," +
-    `env:environment[?contains(\`${JSON.stringify(names)}\`, name)].{name:name,value:value},secrets:secrets[].name}`;
-  const container: { names: string[]; env: { name: string; value: string }[]; secrets: string[] | null } | null =
-    await ecs(["describe-task-definition", "--task-definition", arn], query);
-  if (!container) throw new Error(`Container camel-bots missing from ${taskDefinition}.`);
-  const secretNames = container.secrets ?? [];
-  const unknown = [...container.names, ...secretNames].filter(name => !Object.hasOwn(ENV_NAMES, name));
-  if (unknown.length) throw new ClassificationError(`Classify ${unknown.sort().join(", ")} in scripts/builder-eval-profile.ts so the eval keeps running what production runs.`);
-  for (const name of container.names) {
-    const setting = ENV_NAMES[name];
-    if (setting.class === "product" && setting.secret) throw new ClassificationError(`${name} must be supplied through ECS secrets to record its presence safely.`);
-  }
-
-  const env = Object.fromEntries(container.env.map(entry => [entry.name, entry.value] as const).sort(([a], [b]) => a.localeCompare(b, "en")));
-  const secrets = secretNames.filter(name => ENV_NAMES[name].class === "product").sort();
-  return { taskDefinition, readAt: new Date().toISOString(), env, secrets };
+function profileMode(value = process.env.PROFILE ?? "live"): ProductionProfile["source"] {
+  if (value === "live" || value === "checkout" || value === "recorded") return value;
+  throw new Error(`PROFILE must be "live", "checkout" or "recorded", not "${value}".`);
 }
 
-function compareLive(live: ProfileData, recorded: ProductionProfile, allowDrift: boolean): ProductionProfile {
+async function readWorker(source: WorkerSource): Promise<ProfileData> {
+  if (source === "live") await git("fetch", "--quiet", "origin", "main");
+  const ref = source === "live" ? "origin/main" : "HEAD";
+  const read = (path: string) => source === "live" ? git("show", `${ref}:${path}`) : readFile(new URL(path, repoRoot), "utf8");
+  const [wrangler, syncSecrets, commit] = await Promise.all([read(wranglerPath), read(syncSecretsPath), git("rev-parse", "--short=12", ref)]);
+  const location = source === "live" ? "at origin/main" : "in this checkout at HEAD";
+  const worker = `camel-bots-worker vars ${location} ${commit.trim()}`;
+  return workerProfile({ wrangler, syncSecrets, worker, readAt: new Date().toISOString() });
+}
+
+function compareLive(live: ProfileData, recorded: ProductionProfile, allowDrift: boolean, source: WorkerSource): ProductionProfile {
   checkProfileNames(live);
   const names = new Set([...Object.keys(recorded.env), ...Object.keys(live.env), ...recorded.secrets, ...live.secrets]);
   const value = (data: ProfileData, name: string) => data.secrets.includes(name) ? "<set>" : data.env[name] ?? null;
@@ -291,29 +387,27 @@ function compareLive(live: ProfileData, recorded: ProductionProfile, allowDrift:
     if (before !== after) drift.push({ name, recorded: before, live: after });
   }
   if (drift.length && !allowDrift) {
-    throw new Error([...drift.map(d => `${d.name}: recorded=${JSON.stringify(d.recorded)} live=${JSON.stringify(d.live)}`), driftFix].join("\n"));
+    throw new Error([...drift.map(d => `${d.name}: recorded=${JSON.stringify(d.recorded)} live=${JSON.stringify(d.live)}`), driftFix(source)].join("\n"));
   }
-  return { ...live, source: "live", drift };
+  return { ...live, source, drift };
 }
 
 /** Use the snapshot only when the caller selects it. */
 export async function productionProfile(
-  options: { mode?: "live" | "recorded"; allowDrift?: boolean } = {},
-  liveReader: () => Promise<ProfileData> = readLive,
+  options: { mode?: string; allowDrift?: boolean } = {},
+  liveReader: (source: WorkerSource) => Promise<ProfileData> = readWorker,
 ): Promise<ProductionProfile> {
+  const source = profileMode(options.mode);
   const recorded = readRecorded();
-  let profile = recorded;
-  if ((options.mode ?? process.env.PROFILE) !== "recorded") {
-    let live: ProfileData;
-    try {
-      live = await liveReader();
-    } catch (error) {
-      if (error instanceof ClassificationError) throw error;
-      throw new Error(`Could not read production. ${(error as Error).message}\nPROFILE=recorded runs on the snapshot ${recorded.taskDefinition} from ${recorded.readAt}.`, { cause: error });
-    }
-    profile = compareLive(live, recorded, options.allowDrift ?? process.env.ALLOW_DRIFT === "1");
+  if (source === "recorded") return recorded;
+  let live: ProfileData;
+  try {
+    live = await liveReader(source);
+  } catch (error) {
+    if (error instanceof ClassificationError) throw error;
+    throw new Error(`Could not read production's Worker settings. ${(error as Error).message}\nPROFILE=checkout reads this checkout's ${wranglerPath}. PROFILE=recorded runs on the snapshot (${recorded.worker}, ${recorded.readAt}).`, { cause: error });
   }
-  return profile;
+  return compareLive(live, recorded, options.allowDrift ?? process.env.ALLOW_DRIFT === "1", source);
 }
 
 function rejectThinking(name: string): never {
@@ -349,8 +443,6 @@ export function variantOverrides(env: Record<string, string | undefined>): Recor
   validateOverrides(overrides);
   return overrides;
 }
-
-const require = createRequire(import.meta.url);
 
 // Apply these before the product parsers load any app modules.
 export function applyEvalProcessEnv(profile: ProductionProfile, env: NodeJS.ProcessEnv = process.env) {
@@ -402,12 +494,17 @@ export function evalProductOptions(profile: ProductionProfile, overrides: Record
 async function cli(command: string | undefined) {
   if (command === "show") {
     console.log(JSON.stringify(await productionProfile(), null, 2));
-  } else if (command === "check") {
-    const profile = compareLive(await readLive(), readRecorded(), false);
-    console.log(`Product settings match production (${profile.taskDefinition}).`);
-  } else if (command === "record") {
-    const { taskDefinition, readAt, env, secrets } = await readLive();
-    const snapshot: Snapshot = { taskDefinition, recordedAt: readAt.slice(0, 10), env, secrets };
+    return;
+  }
+  if (command !== "check" && command !== "record") throw new Error("Usage: node --experimental-strip-types scripts/builder-eval-profile.ts show|check|record");
+  const source = profileMode();
+  if (source === "recorded") throw new Error(`Use PROFILE=live or PROFILE=checkout to ${command} the snapshot against Worker settings.`);
+  if (command === "check") {
+    const profile = await productionProfile({ mode: source, allowDrift: false });
+    console.log(`Product settings match the snapshot (${profile.worker}).`);
+  } else {
+    const { worker, readAt, env, secrets } = await readWorker(source);
+    const snapshot: Snapshot = { worker, recordedAt: readAt.slice(0, 10), env, secrets };
     checkProfileNames(snapshot);
     const temp = new URL(`./builder-eval-production.${randomUUID()}.tmp`, snapshotPath);
     try {
@@ -416,9 +513,7 @@ async function cli(command: string | undefined) {
     } finally {
       await rm(temp, { force: true });
     }
-    console.log(`Recorded ${taskDefinition} in scripts/builder-eval-production.json.`);
-  } else {
-    throw new Error("Usage: node --experimental-strip-types scripts/builder-eval-profile.ts show|check|record");
+    console.log(`Recorded ${worker} in scripts/builder-eval-production.json.`);
   }
 }
 
