@@ -9,7 +9,10 @@ import { IDS, TemplateRig, type PagePerson } from "./template-harness.ts";
 const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const pool = new LocalWorkerdExec();
 const options = { skip, timeout: 600_000 };
-const MEMBERS = 20_000, LIMIT = 25, CALL_MS = 5_000, STATEMENT_MS = 1_000;
+// A page past the end still sorts all 20,000 rows by a computed order no index serves: its statement took 597 ms in one
+// CI run and 1,011 ms three times running in another, on the same main (2026-11-28). The statement budget leaves that
+// room; a per-row subquery or a sort that grew with the page would still be many times over it.
+const MEMBERS = 20_000, LIMIT = 25, CALL_MS = 5_000, STATEMENT_MS = 2_500;
 type Counter = { user_id: string; name: string; counts: number; mistakes: number };
 type Row = Counter & { id: string; place: number; avatar: string; right: number };
 type List = { rows: Row[]; total: number };
