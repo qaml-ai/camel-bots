@@ -2803,6 +2803,9 @@ async function handleGatewayDispatch(
               })
             : false;
           if (!heldByAsks) {
+            // The gateway's dispatch node has no BuilderDm. With a queue it counts and enqueues the DM.
+            // The queue's full node (needsFullNode) runs it.
+            const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
             if (dm.to !== null && dm.to !== BUILDER) {
               await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
               node.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
@@ -2811,7 +2814,7 @@ async function handleGatewayDispatch(
               await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
               node.dms?.add("reply_refused");
               await node.dmChat.refused(rawMsg.channel_id, dm.bot, rawMsg.author.id).catch(() => {});
-            } else if (dm.to === BUILDER && node.builderDm) {
+            } else if (dm.to === BUILDER && (slowQueue || node.builderDm)) {
               await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
               if (dm.via === "fallback") {
                 node.dms?.add("fallback");
@@ -2823,10 +2826,9 @@ async function handleGatewayDispatch(
                 dm.via === "fallback"
                   ? { via: "fallback", from: dm.from }
                   : { via: dm.via === "reply" ? "reply" : "typed" };
-              const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
               if (slowQueue) {
                 await slowQueue.send({ kind: "builder_dm_message", message: rawMsg, via });
-              } else {
+              } else if (node.builderDm) {
                 node.builderDm.start();
                 await node.builderDm.receive(rawMsg, via);
                 await node.builderDm.drainFor(45_000);
@@ -4049,6 +4051,8 @@ export async function handleWorkerQueue(
         m.body?.kind === "managers_sweep" ||
         m.body?.kind === "manager_step" ||
         m.body?.kind === "help_deliver" ||
+        m.body?.kind === "builder_dm_message" ||
+        m.body?.kind === "builder_dm_tick" ||
         m.body?.kind === "turns_sweep" ||
         m.body?.kind === "agent_turn",
     );
