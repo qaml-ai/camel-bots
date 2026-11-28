@@ -402,7 +402,10 @@ export class EndUserCredits {
 
   private trackPending<T>(promise: Promise<T>): Promise<T> {
     this.#pending.add(promise);
-    void promise.finally(() => { this.#pending.delete(promise); });
+    void promise.then(
+      () => { this.#pending.delete(promise); },
+      () => { this.#pending.delete(promise); },
+    );
     return promise;
   }
 

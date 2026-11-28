@@ -2108,6 +2108,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (path === BUILDER_V2_MANAGER_TOOLS_PATH) return await builder().managerToolServerV2(request);
       // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
       if (getMcp && path === "/mcp") return await changesVia("mcp", () => getMcp()(request));
+      if (getMcp && path === "/oauth/authorize") getMcp();
       const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
       if (oauthAnswer) return oauthAnswer;
       // The app directory's domain check: a public token, answered as plain text.

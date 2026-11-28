@@ -2178,6 +2178,23 @@ export class BuilderDm {
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_release_failed", error: (error as Error).message })));
   }
 
+  /**
+   * Wait up to `maxMs` for turns currently followed on this node to settle, then release any unfinished leases cleanly.
+   * Designed for stateless Cloudflare Workers Queue invocations.
+   */
+  async drainFor(maxMs: number): Promise<{ active: number }> {
+    const pending = [...this.following.values()].map(entry => entry.done);
+    if (pending.length) {
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise<void>(resolve => setTimeout(resolve, maxMs)),
+      ]);
+    }
+    const active = this.following.size;
+    await this.stop();
+    return { active };
+  }
+
   /** As if the process died: stop everything at once, releasing nothing (tests of takeover). */
   /** Stop following, as a dead node would, without releasing leases; resolves once the tick under way is done. */
   crash(): Promise<void> {

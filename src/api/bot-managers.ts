@@ -647,7 +647,7 @@ export class BotManagers {
           [this.sweepAfter, limit],
         );
     if (!randomOrder) {
-      this.sweepAfter = rows.length === limit ? rows[rows.length - 1]!.id : null;
+      this.sweepAfter = rows.length >= limit ? rows[rows.length - 1]!.id : null;
     }
     const ids = rows.map(r => r.id as string).filter(id => !this.following.has(id));
     // Keep in-process concurrency <= 3 so per-Worker PG pools never hit connection timeouts.
