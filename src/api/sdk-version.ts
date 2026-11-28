@@ -46,13 +46,6 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-10-30", what: "`ctx.commandPrefix`; message `event.parent`/`mentionsEveryone`; `botRole`; owner DMs without `messages` (`read_sdk_reference`)" },
   { date: "2026-10-30", what: "`ctx.decide` has its own daily allowance; `error.limit` \"day\" on AI errors, `limit` and `stoppedBy` on agent events (`read_sdk_reference`)" },
   { date: "2026-10-30", what: "agent `limits.contextTokens` (20,000 to 1,000,000) caps a model request's context (`read_sdk_reference`)" },
-  { date: "2026-10-29", what: "`ctx.games.status`: native Minecraft, Bedrock, Source/CS2 and FiveM status; public servers, cached reads, real previews (`read_guide` games)" },
-  { date: "2026-10-29", what: "Twitch: the manifest's `twitch`, the `twitch` event (go-live alerts), `ctx.twitch` (follow, stream, clips, videos; `read_guide` twitch)" },
-  { date: "2026-10-29", what: "voice from code: `ctx.voice.say`, `prompt`; `playAudio` with `ctx.voice.play` and `audio` (MP3, Ogg Opus, WAV) (`read_guide` voice)" },
-  { date: "2026-10-29", what: "ctx.discord: `pin`, emojis and stickers (`manageExpressions`), scheduled events (`read_sdk_reference`)" },
-  { date: "2026-10-29", what: "RSS/Atom/YouTube: manifest.feeds, ctx.feeds watch/unwatch/list/read and feed events (`read_guide` feeds)" },
-  { date: "2026-10-29", what: "`ctx.files.read`/`info`: a file's bytes (8 MiB) and a picture's size; ctx.fetch files to 20 MiB; mov and mkv attach (`read_sdk_reference`)" },
-  { date: "2026-10-29", what: "`event.group` on commands and their forms' submits: two groups may share a command name (`giveaway create`, `ember create`) (`read_sdk_reference`)" },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;

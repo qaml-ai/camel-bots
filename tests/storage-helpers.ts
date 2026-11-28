@@ -42,6 +42,9 @@ export async function testDatabase(options: { upTo?: string; now?: Date } = {}) 
   } finally { await admin.end(); }
   const url = new URL(TEST_DATABASE_URL);
   url.searchParams.set("options", options.now ? `-c search_path=${schema},pg_catalog` : `-c search_path=${schema}`);
+  // Names this world's connections in pg_stat_activity, so a test can tell its own sessions from other files' sharing
+  // the database (tests/server-commands-storage.test.ts counts only its own advisory locks).
+  url.searchParams.set("application_name", schema);
   const pools: pg.Pool[] = [];
   const pool = () => { const created = new pg.Pool({ connectionString: url.toString(), max: 4 }); pools.push(created); return created; };
   // Register before migration: failed setup must still drop its schema. Neither setup-only connection stays open
