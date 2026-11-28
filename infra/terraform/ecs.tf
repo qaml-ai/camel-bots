@@ -30,28 +30,50 @@ locals {
     gateway = { name = "${var.name}-gateway", family = "${var.name}-gateway", shards = var.gateway_shards, count = var.gateway_count, cpu = var.gateway_task_cpu, memory = var.gateway_task_memory }
   }
 
-  app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, local.workerd_app_environment, {
+  app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, local.workerd_app_environment, local.clickhouse_app_environment, {
     PUBLIC_URL = "https://${var.hostname}"
     # The builder's tools accept agents' identity tokens for these too (an agent on an older definition revision).
     PUBLIC_ALIASES       = join(",", [for alias in var.aliases : "https://${alias}"])
     S3_BUCKET            = aws_s3_bucket.snapshots.id
     S3_PREFIX            = local.snapshot_prefix
-    PAGES_PICTURE_BUCKET = aws_s3_bucket.pictures.id
+    PAGES_PICTURE_BUCKET = var.r2_pictures_enabled ? var.r2_pictures_bucket : aws_s3_bucket.pictures.id
     AWS_REGION           = var.region
-    # Seals bring-your-own Discord apps' bot tokens (kms.tf).
-    TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
     # (src/app/main.ts), and peers reach it there on app_port (the task security group admits itself).
     },
+    # Seals bring-your-own Discord apps' bot tokens & bot secrets (kms.tf); disable once migrated to TOKEN_ENCRYPTION_KEY.
+    var.kms_vault_enabled ? { TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn } : {},
+    # Switch PagePictures bucket from AWS S3 to Cloudflare R2 (reuses R2 credentials from r2_object_store_enabled).
+    var.r2_pictures_enabled ? {
+      PAGES_PICTURE_ENDPOINT = var.r2_object_store_endpoint
+      PAGES_PICTURE_REGION   = "auto"
+    } : {},
+    # Override CF_WORKERD_SHARDS without editing variables.tf (e.g. "*" for 100% Cloudflare DO cutover).
+    var.cf_workerd_shards != "" ? { CF_WORKERD_SHARDS = var.cf_workerd_shards } : {},
     var.bot_journey_enabled ? {
       BOT_JOURNEY_ENABLED   = "true"
       BOT_JOURNEY_SALES_URL = "https://camelai.com"
     } : { BOT_JOURNEY_ENABLED = "false" },
     # Postgres through RDS Proxy (rds-proxy.tf): the host the node connects to instead of DATABASE_URL's.
     var.database_use_proxy ? { DATABASE_HOST = aws_db_proxy.main.endpoint } : {},
-    var.builder_v2_new ? { BUILDER_V2_NEW = "on" } : {},
-    var.bot_ai_v2_text ? { BOT_AI_V2_TEXT = "on" } : {},
-    var.bot_agents_v2 ? { BOT_AGENTS_V2 = "on" } : {},
+    # Stop writing bot_versions inline blobs (script, source_map, pages) to Postgres once all nodes read blob_key from S3.
+    var.bot_versions_s3_only ? { BOT_VERSIONS_S3_ONLY = "true" } : {},
+    # Switch S3ObjectStore from AWS S3 to Cloudflare R2 (camel-bots-blobs).
+    var.r2_object_store_enabled ? {
+      OBJECT_STORE_ENDPOINT = var.r2_object_store_endpoint
+      OBJECT_STORE_BUCKET   = var.r2_object_store_bucket
+      OBJECT_STORE_REGION   = "auto"
+      OBJECT_STORE_PREFIX   = local.snapshot_prefix
+    } : {},
+    # Switch OLAP reads from ClickHouse to Cloudflare Workers Analytics Engine.
+    var.cf_analytics_reads_enabled ? {
+      CF_ANALYTICS_READS      = "true"
+      CF_ANALYTICS_ACCOUNT_ID = var.cf_analytics_account_id
+    } : {},
+    # Switch outbound email from AWS SES to Cloudflare Email Sending (mail.camelai.com).
+    var.cf_email_sending_enabled ? {
+      CF_EMAIL_SENDING = "true"
+    } : {},
   )
 }
 
@@ -235,13 +257,6 @@ resource "aws_ecs_task_definition" "app" {
       }
     }
   }])
-
-  lifecycle {
-    precondition {
-      condition     = !(var.builder_v2_new || var.bot_ai_v2_text || var.bot_agents_v2) || var.builder_v2_tenant_secret_arn != ""
-      error_message = "New v2 builders, native bot text AI, and native bot agents require builder_v2_tenant_secret_arn."
-    }
-  }
 }
 
 resource "aws_ecs_service" "app" {

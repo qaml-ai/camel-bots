@@ -37,7 +37,6 @@ export const BIO_TEST = Object.freeze({
 
 /** A server's side of the split: `camel-create` shows the test's line while the test is on; `control` never does. */
 export type BioArm = "camel-create" | "control";
-export const BIO_ARMS: readonly BioArm[] = Object.freeze(["camel-create", "control"]);
 
 /**
  * BIO_TEST as set: trimmed and in any case, off, false or 0 turn the test off; on, true, 1, empty or unset leave it on.

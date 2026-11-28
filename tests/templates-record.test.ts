@@ -26,13 +26,13 @@ async function rig(existing: Record<string, string> = {}) {
   const db = await testDb();
   const { Builder } = await import("../src/api/builder.ts");
   const { TEMPLATE } = await import("../src/api/bots.ts");
-  const bot = `template-${++nextBot}`, volume = `volume-${bot}`;
+  const bot = `template-${++nextBot}`, repoId = `repo-${bot}`;
   await db.query("insert into users (id, name) values ($1, 'Owner') on conflict do nothing", [OWNER]);
   await db.query("insert into discord_bots (bot, name) values ($1, $1)", [bot]);
-  await db.query("insert into app_bots (bot, owner, draft_volume) values ($1, $2, $3)", [bot, OWNER, volume]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, $3)", [bot, OWNER, repoId]);
   await db.query(`
-    insert into builder_agents (owner, agent, setup, open_bot) values ($1, $2, '', $3)
-    on conflict (owner) do update set open_bot = excluded.open_bot`, [OWNER, AGENT, bot]);
+    insert into builder_agents (owner, agent, setup, open_bot, runtime, v2_agent) values ($1, $2, '', $3, 'v2', $2)
+    on conflict (owner) do update set open_bot = excluded.open_bot, runtime = 'v2', v2_agent = $2`, [OWNER, AGENT, bot]);
   const files: Record<string, string> = { "bot.ts": TEMPLATE, ...existing };
   const changed = new Set<string>();
   const drafts = {
@@ -53,13 +53,11 @@ async function rig(existing: Record<string, string> = {}) {
   const builder = new Builder({
     db, bots: null as never, auth: null as never, credits: null as never, drafts: drafts as unknown as Drafts,
     publicUrl: "https://bots.example",
-    camelRun: { url: "https://camelrun.example", apiKey: "test-key", fetch: async (input) => {
-      assert.equal(new URL(String(input)).pathname, `/v1/agents/${AGENT}/mounts`);
-      return Response.json([{ path: "/bot", volumeId: volume, mode: "rw" }]);
-    } },
+    camelRun: { url: "https://camelrun.example", apiKey: "test-key" },
+    v2Tenant: { tenantId: "test", apiKey: "test-key", url: "https://camelrun.example/v2" },
   });
   // This fixture exercises template writes as the bot's manager, with a runtime brief identity.
-  await db.query("insert into bot_managers (bot, agent) values ($1, $2)", [bot, AGENT]);
+  await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, $2, $2)", [bot, AGENT]);
   await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state)
     values ($1,$1,$2,$3,$2,$1,$1 || '-answer','Template test','Template test','sent')`, [bot, AGENT, OWNER]);
   const unexpected = async (): Promise<never> => { throw new Error("Unexpected user input"); };

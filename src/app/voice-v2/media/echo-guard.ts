@@ -79,13 +79,6 @@ export function isBackchannel(text: string, extra: readonly string[] = []) {
   }
   return true;
 }
-export const BARGE_IN_LIMITS = Object.freeze({
-  minMs: { min: 0, max: 2_000 },
-  confirmMs: { min: 0, max: 5_000 },
-  resumeMs: { min: 500, max: 10_000 },
-  /** More backchannels a session may name. */
-  backchannels: 50,
-});
 
 /** Speech heard within this long (ms) of now counts as still talking. */
 const STILL_TALKING_MS = 300;

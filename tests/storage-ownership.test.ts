@@ -3,31 +3,31 @@ import assert from "node:assert/strict";
 import { Ownership } from "../src/storage/index.ts";
 import { testCluster, testDatabase } from "./storage-helpers.ts";
 
-test("one owner per actor lease: others are told who it is, route there, and take over on release or expiry", async () => {
+test("one owner per actor lease: others are told who it is and take over on release or expiry", async () => {
   const { node, kill } = await testCluster();
   const a = await node("http://a"), b = await node("http://b");
-  assert.equal(await a.ownership.route("actor:1"), "self");
+  assert.equal(await a.ownership.owner("actor:1"), undefined);
   const first = await a.ownership.acquire("actor:1");
   assert.ok("claim" in first && first.claim.epoch === 1);
-  assert.equal(await a.ownership.route("actor:1"), "self");
-  assert.deepEqual(await b.ownership.route("actor:1"), { node: "http://a" });
+  assert.equal(await a.ownership.owner("actor:1"), "http://a");
+  assert.equal(await b.ownership.owner("actor:1"), "http://a");
   const refused = await b.ownership.acquire("actor:1");
   assert.deepEqual(refused, { owner: "http://a" });
 
   // A release frees the lease at once.
   await a.ownership.release(first.claim);
-  assert.equal(await b.ownership.route("actor:1"), "self");
+  assert.equal(await b.ownership.owner("actor:1"), undefined);
   const second = await b.ownership.acquire("actor:1");
   assert.ok("claim" in second && second.claim.epoch === 2);
-  assert.deepEqual(await a.ownership.route("actor:1"), { node: "http://b" });
+  assert.equal(await a.ownership.owner("actor:1"), "http://b");
 
   // Expiry lets a live node take over under a higher epoch.
   await kill(b);
-  assert.equal(await a.ownership.route("actor:1"), "self");
+  assert.equal(await a.ownership.owner("actor:1"), undefined);
   const third = await a.ownership.acquire("actor:1");
   assert.ok("claim" in third && third.claim.epoch === 3);
   const c = await node("http://c");
-  assert.deepEqual(await c.ownership.route("actor:1"), { node: "http://a" });
+  assert.equal(await c.ownership.owner("actor:1"), "http://a");
 });
 
 test("a node that cannot renew its heartbeat fences itself and stops serving", async t => {

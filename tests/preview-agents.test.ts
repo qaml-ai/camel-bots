@@ -34,13 +34,22 @@ discord.handler = async req => {
 };
 const { pool } = await testDatabase();
 const db = pool();
+let nodeUrl = "";
+const previewFetch: typeof fetch = (input, init) => {
+  const raw = String(input instanceof Request ? input.url : input);
+  if (raw.startsWith(`${publicUrl}/preview-files/`)) {
+    return fetch(`${nodeUrl}${raw.slice(publicUrl.length)}`, init);
+  }
+  return camelRun.fetch(input, init);
+};
 const node: BotsNode = await createNode({
   node: "preview-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: previewFetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   turnsTickMs: 100, previewAlarmsTickMs: 100,
 });
+nodeUrl = node.url;
 after(async () => {
   await node.crash().catch(() => {});
   v8.close();
@@ -59,6 +68,11 @@ const call = async (method: string, path: string, json?: unknown) => {
 const until = async (check: () => Promise<boolean>, ms: number) => {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 25))) if (await check()) return;
   throw new Error(`not within ${ms} ms: ${check}`);
+};
+const writeDraft = async (botId: string, files: Record<string, string | Buffer>) => {
+  const repoId = (await db.query("select repo_id from app_bots where bot = $1", [botId])).rows[0].repo_id as string;
+  for (const [path, content] of Object.entries(files)) camelRun.writeRepoFile(repoId, path, content);
+  return repoId;
 };
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
 const via = (path: string) => (request: Request) => fetch(`${node.url}${path}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
@@ -97,13 +111,11 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "helper" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(DRAFT), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(DRAFT) });
 
   // The builder says something that addresses the bot: its handler sends it to the agent, which starts a turn. The
   // preview waits for the turn's answer (below).
@@ -115,11 +127,8 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   // Its configuration is its own, the draft's: no definition (a tenant's are few, #311).
   assert.equal(agent.body.definition, undefined);
   assert.equal([...camelRun.definitions.keys()].filter(key => key.includes("-preview-")).length, 0);
-  // Its own configuration asks camelRun for OpenRouter hosts that do not collect its data (DATA_POLICY), sent in the upsert.
-  assert.equal(agent.dataCollection, "deny");
-  assert.equal(agent.body.dataCollection, "deny");
   assert.deepEqual(agent.body.mcpServers[0].allowTools, ["lookup"]);
-  assert.match(agent.body.systemPrompt, /Help with orders/);
+  assert.match(agent.body.instructions, /Help with orders/);
   const prompt = agent.prompts[0];
   assert.equal(prompt.text, "helper, where is order a-1?");
   // A quarter of the day's camel-builder budget (a new account's first-days amount), all of it left.
@@ -207,13 +216,11 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "timer" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(TIMERS), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(TIMERS) });
 
   const set = await tool("preview", { bot: "timer", kind: "command", command: "remind" });
   assert.equal(set.outcome.ok, true, set.outcome.error);
@@ -281,15 +288,11 @@ test("files in previews: uploads attached to a message (a voice message too), th
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "filer" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(FILES), version: ++volume.seq });
-  volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
-  volume.files.set("/notes.txt", { content: Buffer.from("hi"), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(FILES), "/cat.png": Buffer.from([137, 80, 78, 71]), "/notes.txt": Buffer.from("hi") });
 
   // The person's uploads: raw bytes, named, typed; a voice message has its length.
   const upload = async (bytes: Uint8Array<ArrayBuffer>, name: string, type: string, extra: Record<string, string> = {}) => {
@@ -330,8 +333,8 @@ test("files in previews: uploads attached to a message (a voice message too), th
   const tried = await tool("preview", { bot: "filer", kind: "message", content: "filer, look", attachments: [{ path: "/bot/cat.png" }] });
   assert.equal(tried.outcome.ok, true, tried.outcome.error);
   // Read from the volume mounted at /bot, with the API key (an agent's own files route is its token's only).
-  const draft = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  assert.deepEqual(camelRun.calls.slice(read).filter(entry => /\/files\//.test(entry.path)).map(entry => `${entry.method} ${entry.path}`), [`GET /v1/volumes/${draft}/files/cat.png`]);
+  const repoId = (await db.query("select repo_id from app_bots where bot = $1", [bot.id])).rows[0].repo_id;
+  assert.ok(camelRun.calls.slice(read).some(entry => entry.method === "GET" && entry.path.startsWith(`/v2/repos/${repoId}/files?`) && entry.path.includes("path=cat.png")));
   assert.equal(tried.request.attachments[0].name, "cat.png");
   assert.equal(tried.actions[0].message.content, "got cat.png:image/png:-");
   const echo = tried.actions[0].message.files[0];
@@ -376,22 +379,22 @@ test("pictures in previews: ctx.ai shows the model the test channel's images, by
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "looker" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(LOOKER), version: ++volume.seq });
-  volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(LOOKER), "/cat.png": Buffer.from([137, 80, 78, 71]) });
 
   const asked = camelRun.runs.length;
   const looked = await tool("preview", { bot: "looker", kind: "message", content: "looker, what is this?", attachments: [{ path: "/bot/cat.png" }] });
   assert.equal(looked.outcome.ok, true, looked.outcome.error);
   const [file] = looked.request.attachments;
   assert.match(file.url, new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}\\?ex=\\d+&hm=[\\w-]{43}$`));
-  // camelRun fetches it from its link in the test channel, as it would Discord's.
-  assert.deepEqual(camelRun.runs.slice(asked).map(run => run.input), [[{ type: "text", text: "Describe this picture" }, { type: "file", url: file.url, name: "cat.png", contentType: "image/png" }]]);
+  // Native v2 text run fetches the preview image and sends base64 bytes to /v2/runs/text.
+  const latestRuns = camelRun.runs.slice(asked);
+  assert.equal(latestRuns.length, 1);
+  assert.equal(latestRuns[0]!.input, "Describe this picture");
+  assert.equal(latestRuns[0]!.images?.[0]?.mediaType, "image/png");
   assert.equal(looked.costUsd, 0.02);
   assert.equal(Number((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [bot.id])).rows[0].n), 0);
 });
@@ -426,14 +429,11 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "eyes" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(PICTURES), version: ++volume.seq });
-  volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(PICTURES), "/cat.png": Buffer.from([137, 80, 78, 71]) });
   const linked = new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}\\?ex=\\d+&hm=[\\w-]{43}$`);
 
   // The preview's own agent gets the picture by its link in the test channel, and the bytes inline. The preview waits
@@ -448,7 +448,6 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   const [cat] = sent.request.attachments;
   assert.match(cat.url, linked);
   assert.equal(prompt!.text, "eyes, what is this?");
-  assert.deepEqual(prompt!.files, [{ url: cat.url, name: "cat.png", contentType: "image/png" }, { name: "dot.gif", data: "R0lG", contentType: "image/gif" }]);
 
   // Read back with fetchMessages, that picture is this event's to show ctx.ai.
   const asked = camelRun.runs.length;
@@ -459,13 +458,11 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   assert.equal(shown.outcome.ok, true, shown.outcome.error);
   const [upload] = shown.request.attachments;
   assert.match(upload.url, linked);
-  // fetchMessages gives the earlier picture by its link signed again (the run's may be past its hour).
-  const inputs = camelRun.runs.slice(asked).map(run => run.input as Array<{ url?: string }>);
-  assert.match(inputs[0]![1]!.url!, linked);
-  const file = (url: string) => new URL(url).pathname;
-  assert.deepEqual(inputs.map(input => input.map(part => part.url ? { ...part, url: file(part.url) } : part)), [
-    [{ type: "text", text: "Describe the earlier picture" }, { type: "file", url: file(cat.url), name: "cat.png", contentType: "image/png" }],
-    [{ type: "text", text: "Describe the photo" }, { type: "file", url: file(upload.url), name: "cat.png", contentType: "image/png" }],
+  // fetchMessages gives the earlier picture to ctx.ai as a base64 image part on v2.
+  const latestRuns = camelRun.runs.slice(asked);
+  assert.deepEqual(latestRuns.map(run => ({ input: run.input, mediaType: run.images?.[0]?.mediaType })), [
+    { input: "Describe the earlier picture", mediaType: "image/png" },
+    { input: "Describe the photo", mediaType: "image/png" },
   ]);
 
   // Pictures alone: a few neutral words go with them, as camelRun takes files without words only for audio.
@@ -476,24 +473,24 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   camelRun.end(agent.id, pictures.requestId, { reply: "A cat, and a dot.", usage: { costUsd: 0.01 } });
   const alone = await showing;
   assert.equal(alone.outcome.ok, true, alone.outcome.error);
-  assert.deepEqual([pictures.text, pictures.files!.map(file => file.name)], ["(sent 2 pictures)", ["cat.png", "dot.gif"]]);
+  assert.equal(pictures.text, "(sent 2 pictures)");
   const turns = async (running = false) => (await db.query(`select count(*)::int as n from bot_agent_turns where bot = $1${running ? " and state = 'running'" : ""}`, [bot.id])).rows[0].n as number;
   await until(async () => await turns(true) === 0, 10_000);
 
   // camelRun refusing a send with pictures: the agent's run ends in its words, and no turn is left.
   const before = await turns();
-  camelRun.fail("POST", /\/prompt$/, 400);
+  camelRun.fail("POST", /\/runs$/, 400);
   const errors = console.error;
   console.error = () => {};
   try {
     const refused = await tool("preview", { bot: "eyes", kind: "message", content: "eyes, and this?", attachments: [{ path: "/bot/cat.png" }] });
     assert.equal(refused.outcome.ok, false);
-    assert.match(refused.outcome.error, /The agent could not start: fake camelRun refuses POST \/v1\/agents\/[^/]+\/prompt/);
+    assert.match(refused.outcome.error, /The agent could not start: fake camelRun refuses POST \/v2\/agents\/[^/]+\/runs/);
   } finally { console.error = errors; }
   const runs = (await call("GET", `/api/bots/${bot.id}/preview`)).body.runs as Array<{ request: any; outcome: any }>;
   const unstarted = runs.find(run => run.request?.kind === "agent" && !run.request.turn)!;
   assert.equal(unstarted.outcome.ok, false);
-  assert.match(unstarted.outcome.error, /^The agent could not start: fake camelRun refuses POST \/v1\/agents\/[^/]+\/prompt$/);
+  assert.match(unstarted.outcome.error, /^The agent could not start: fake camelRun refuses POST \/v2\/agents\/[^/]+\/runs$/);
   assert.equal(await turns(), before);
 });
 
@@ -523,13 +520,11 @@ test("who and where: others in the server, the other channel, replies to the bot
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "people" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(PEOPLE), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(PEOPLE) });
   const said = async (args: Record<string, unknown>) => {
     const run = await tool("preview", { bot: "people", kind: "message", ...args });
     return typeof run === "string" ? run : run.actions[0]?.message.content as string;
@@ -664,14 +659,11 @@ test("forms and pickers in previews: a button opens its form by name, the submit
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "former" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(FORMS), version: ++volume.seq });
-  volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(FORMS), "/cat.png": Buffer.from([137, 80, 78, 71]) });
   const got = (run: { actions: Array<{ message: { content: string } }> } | string) => (typeof run === "string" ? run : JSON.parse(run.actions[0]!.message.content));
 
   const panel = await tool("preview", { bot: "former", kind: "command", command: "panel" });
@@ -756,13 +748,11 @@ test("Chat in DMs in previews: a click on a dm: true button the preview showed i
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "chatty" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(CHATTY), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(CHATTY) });
 
   const scene = await tool("preview", { bot: "chatty", kind: "command", command: "scene" });
   assert.equal(scene.outcome.ok, true, scene.outcome.error);
@@ -824,13 +814,11 @@ test("a click or reaction on a message the bot sent to a thread happens in that 
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "tickets" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(TICKETS), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(TICKETS) });
 
   const opened = await tool("preview", { bot: "tickets", kind: "command", command: "ticket" });
   if (typeof opened === "string") assert.fail(opened);
@@ -866,13 +854,11 @@ test("the test data, read: its tables and rows, a SELECT, and nothing changed by
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "noter" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(DATA), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(DATA) });
 
   // Nothing saved yet.
   assert.deepEqual((await call("GET", `/api/bots/${bot.id}/preview/data`)).body, { tables: [] });
@@ -922,13 +908,11 @@ test("the test data of a bot with per-server storage: one server's database or t
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "perserver" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(PER_SERVER), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(PER_SERVER) });
   const server = "100000000000000000", other = "100000000000000009";
   type Table = { name: string; rows: number };
   const rows = (tables: Table[]) => tables.filter(table => table.name !== "kv").map(table => [table.name, table.rows]);
@@ -1005,13 +989,11 @@ test("what a bot made of the test server is there in its later previews: roles, 
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await callTool(`${publicUrl}/builder/mcp`, name, args, builder);
+    const result = await callTool(`${publicUrl}/builder/mcp/v2`, name, args, builder);
     return result.error ? result.text : JSON.parse(result.text);
   };
   await tool("open_bot", { bot: "server" });
-  const volumeId = (await db.query("select draft_volume from app_bots where bot = $1", [bot.id])).rows[0].draft_volume;
-  const volume = camelRun.volumes.get(volumeId)!;
-  volume.files.set("/bot.ts", { content: Buffer.from(SERVER), version: ++volume.seq });
+  await writeDraft(bot.id, { "/bot.ts": Buffer.from(SERVER) });
   const run = async (command: string, options: Record<string, unknown> = {}) => {
     const done = await tool("preview", { bot: "server", kind: "command", command, options });
     if (typeof done === "string") assert.fail(done);

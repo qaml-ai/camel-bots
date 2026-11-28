@@ -167,7 +167,7 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
 
   // camel-builder: set_bot_profile waits for the owner's approval, takes a picture file from its files, and says
   // what each server shows. Opened, the bot's draft is at /bot.
-  const tools = `${publicUrl}/builder/mcp`;
+  const tools = `${publicUrl}/builder/mcp/v2`;
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown> } = {}) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) } };
@@ -176,25 +176,25 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
         method: "POST", body: JSON.stringify(message),
         headers: {
           "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } })}`,
         },
       })
       : await camelRun.runtime.request(tools, message, identity);
-    const result = (await (await fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
+    const result = (await (await fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
     if (result.resultType === "input_required") return { asked: true, value: null as any };
     const text = (result.content[0] as { text: string }).text;
     return { asked: false, value: result.isError ? text : JSON.parse(text) };
   };
   assert.equal((await call("open_bot", { bot: "dice" })).asked, false);
-  const draft = (await db.query("select draft_volume from app_bots where bot = $1", [dice])).rows[0].draft_volume as string;
+  const repoId = (await db.query("select repo_id from app_bots where bot = $1", [dice])).rows[0].repo_id as string;
   const banner = Buffer.concat([Buffer.from("GIF89a"), randomBytes(40)]);
-  camelRun.volumes.get(draft)!.files.set("/banner.gif", { content: banner, version: 1 });
-  camelRun.volumes.get(draft)!.files.set("/notes.md", { content: Buffer.from("not an image"), version: 1 });
+  camelRun.writeRepoFile(repoId, "/banner.gif", banner);
+  camelRun.writeRepoFile(repoId, "/notes.md", "not an image");
   assert.equal((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1" })).asked, true);
   assert.match(String((await call("set_bot_profile", { bot: dice, banner: "/bot/banner.gif" }, { key: "p-1", approvedBy: { via: "api", from: USERS.bo.id } })).value), /needs the person's own approval/);
   assert.match(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/notes.md" }, { key: "p-2", approvedBy: { via: "api", from: USERS.ana.id } })).value), /a PNG, JPEG or GIF image/);
   // Too big a file: its limit as people say it, and where it's shrunk to fit (#174's words).
-  camelRun.volumes.get(draft)!.files.set("/huge.png", { content: Buffer.alloc(700 * 1024 + 1), version: 1 });
+  camelRun.writeRepoFile(repoId, "/huge.png", Buffer.alloc(700 * 1024 + 1));
   assert.equal(String((await call("set_bot_profile", { bot: dice, avatar: "/bot/huge.png" }, { key: "p-5", approvedBy: { via: "api", from: USERS.ana.id } })).value), `Error: That picture is over 700 KB. Upload it in [Picture](${publicUrl}/bots/${dice}?tab=settings&open=picture). The page shrinks it to fit.`);
   assert.ok(String((await call("set_bot_profile", { bot: dice, bio: "x".repeat(151) }, { key: "p-2b", approvedBy: { via: "api", from: USERS.ana.id } })).value)
     .endsWith(": " + `About me fits 150 characters, plus the line Camel adds at the end: "${MADE_WITH_LINE}". This one has 151: cut 1.`));

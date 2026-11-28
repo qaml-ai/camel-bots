@@ -18,6 +18,7 @@ import { botVoice, callVoice, DEFAULT_VOICE, type VoiceCharacter } from "../shar
 import { limitHit } from "../ops/limit-hits.ts";
 import type { VoiceV2 } from "./voice-v2/index.ts";
 import { localRecording } from "./voice-v2/service.ts";
+import type { AnalyticsSink } from "../analytics/index.ts";
 
 /** A voice call refused for its end user's credit: the owner's bots pool used, and no credits behind it. */
 const LISTEN_CREDIT_USED = "This bot's owner has used today's AI budget for their bots and has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
@@ -50,8 +51,8 @@ export interface VoiceOptions {
   fetch?: typeof globalThis.fetch;
   released?(bot: string): Promise<{ handlers?: string[]; manifest: { listen?: boolean; speak?: boolean; wakeWords?: string[]; recordVoice?: boolean } } | null>;
   realtimeAgent?(bot: string, guild: Snowflake): Promise<VoiceAgent>;
-  previewAgent?(bot: string, manifest: BotManifest, preview: { generation: number; code: "saved" | "draft" }): Promise<VoiceAgent>;
   credits?: EndUserCredits;
+  analytics?: AnalyticsSink;
 }
 
 type CallOptions = VoiceJoinOptions & { voiceFallback?: boolean; voiceName?: string; voiceProvider?: string; rejoined?: boolean };
@@ -73,10 +74,7 @@ export type VoiceAudio = { playing: { id: string; title: string | null; position
 export type VoiceCallView = { guild: Snowflake; channel: Snowflake; speaks: boolean; since: number };
 
 export type VoiceRequest =
-  | { op: "join"; v2?: boolean; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; since?: number; speak?: boolean; records?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
-  | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
-  | { op: "refresh"; app: Snowflake; guild: Snowflake; session: string }
-  | { op: "ended"; app: Snowflake; guild: Snowflake; session: string; voiceFailure?: boolean; dropped?: boolean };
+  { op: "join"; v2?: boolean; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; since?: number; speak?: boolean; records?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin };
 type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
 type RealtimeJoin = { agent: string | null; agentToken?: string; instructions: string; names?: string[]; voiceCharacter?: VoiceCharacter };
 
@@ -198,7 +196,7 @@ export class VoiceCalls {
       limitHit("ai_budget", bot, null);
       throw new HostError(LISTEN_CREDIT_USED);
     }
-    if (this.#options.credits?.isLocal) {
+    if (this.#options.credits) {
       const refused = await this.#options.credits.refusal(credit.subject, credit.bucket);
       if (refused) {
         await noteCreditRefusal(this.#options.db, bot, since, creditError(refused));
@@ -318,16 +316,8 @@ export class VoiceCalls {
     return this.#requireV2().audio(bot, guild, control);
   }
 
-  async startTest(_input: { bot: string; owner: string; name: string; options: VoiceJoinOptions; wakeWords: string[]; manifest: BotManifest; preview: { generation: number; code: "saved" | "draft" } }): Promise<{ session: string; url: string; expiresAt: number | string; speaks: boolean }> {
-    throw new HostError("Live voice tests aren't available yet: type what someone says");
-  }
-
-  async testSession(_session: string, _bot: string, _owner: string): Promise<{ options: VoiceJoinOptions; speaks: boolean } | null> {
-    return null;
-  }
-
   async previewVoice(input: { bot: string; owner: string; voice: string; text: string; signal?: AbortSignal }): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
-    if (this.#options.credits?.isLocal) {
+    if (this.#options.credits) {
       const refusal = await this.#options.credits.refusal(input.owner, BUILDER_BUCKET);
       if (refusal) {
         limitHit("builder_budget", input.bot, input.owner);
@@ -338,7 +328,7 @@ export class VoiceCalls {
       const out = await this.#camelRun.speech({
         text: input.text, voice: callVoice(input.voice), subject: input.owner, bucket: BUILDER_BUCKET, context: { bot: input.bot, preview: true },
       }, input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : undefined);
-      if (this.#options.credits?.isLocal) {
+      if (this.#options.credits) {
         const estimatedUsd = Math.max(0.0001, input.text.length * 0.000015);
         await this.#options.credits.debit(input.owner, BUILDER_BUCKET, estimatedUsd, `voice-preview:${crypto.randomUUID()}`, { call: "speech", bot: input.bot, preview: true }).catch(() => undefined);
       }
@@ -351,11 +341,6 @@ export class VoiceCalls {
         : status === 402 ? "Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)"
         : status === 400 && code !== "SPEECH_UNAVAILABLE" ? "camel couldn't say that line: try other words" : "The preview couldn't be made; try again");
     }
-  }
-
-  async endTest(session: string, bot: string, owner: string): Promise<{ ended: boolean }> {
-    const { rowCount } = await this.#options.db.query("update preview_voice_sessions set ended_at = now() where session = $1 and bot = $2 and owner = $3 and ended_at is null", [session, bot, owner]);
-    return { ended: !!rowCount };
   }
 
   async #toGateway(app: Snowflake, guild: Snowflake, request: VoiceRequest): Promise<unknown> {
@@ -379,7 +364,6 @@ export class VoiceCalls {
       const answered = await response.json() as VoiceAnswer;
       if (!("notHere" in answered)) return answer(answered);
     }
-    if (request.op !== "join") return answer(await this.handle(request, { local: false }));
     throw new HostError("camel's connection to Discord for that server is reconnecting; try again in a minute");
   }
 
@@ -387,11 +371,8 @@ export class VoiceCalls {
     const link = await this.#link(request.app, request.guild);
     if (!link && local) return { notHere: true };
     try {
-      if (request.op === "join") {
-        if (!this.v2) throw new HostError("This gateway node does not support voice v2");
-        return { ok: true, result: await this.v2.joinGateway(link!, request, noticeText(request.name, request.speak === true, request.records === true)) };
-      }
-      return { ok: true, result: { left: false } };
+      if (!this.v2) throw new HostError("This gateway node does not support voice v2");
+      return { ok: true, result: await this.v2.joinGateway(link!, request, noticeText(request.name, request.speak === true, request.records === true)) };
     } catch (error) {
       if (error instanceof HostError) return { ok: false, error: error.message };
       throw error;
@@ -529,7 +510,13 @@ export class VoiceCalls {
   }
 
   async #botLog(bot: string, level: "info" | "warn", message: string): Promise<void> {
-    await this.#options.db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, $2, $3, now())", [bot, level, message])
+    await this.#options.db.query<{ id: string | number; at: Date }>("insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, $2, $3, now()) returning id, at", [bot, level, message])
+      .then(result => {
+        const row = result?.rows?.[0];
+        if (this.#options.analytics && row) {
+          this.#options.analytics.recordBotLog({ id: row.id, bot, event_id: 0, level, message, at: row.at ?? new Date() });
+        }
+      })
       .catch(error => console.error(JSON.stringify({ type: "voice_log_failed", bot, error: (error as Error).message })));
   }
 
@@ -574,25 +561,14 @@ function answer(answered: VoiceAnswer): unknown {
 
 export function verifyWebhook(body: string, headers: Headers, secret: string, now = Date.now()): boolean {
   const v2Sig = headers.get("x-camelrun-signature");
-  if (v2Sig) {
-    const parts = Object.fromEntries(v2Sig.split(",").map(p => p.trim().split("=", 2)));
-    const ts = parts.t, sig = parts.v1;
-    if (!ts || !sig || !/^\d+$/.test(ts) || !/^[0-9a-f]{64}$/i.test(sig)) return false;
-    if (Math.abs(now / 1000 - Number(ts)) > 300) return false;
-    const expected = createHmac("sha256", secret).update(`${ts}.${body}`).digest();
-    const given = Buffer.from(sig, "hex");
-    return given.length === expected.length && timingSafeEqual(given, expected);
-  }
-  const id = headers.get("webhook-id"), timestamp = headers.get("webhook-timestamp"), signatures = headers.get("webhook-signature");
-  if (!id || !timestamp || !signatures || !/^\d+$/.test(timestamp)) return false;
-  if (Math.abs(now / 1000 - Number(timestamp)) > 300) return false;
-  const expected = createHmac("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64")).update(`${id}.${timestamp}.${body}`).digest();
-  return signatures.split(" ").some(entry => {
-    const [version, signature] = entry.split(",", 2);
-    if (version !== "v1" || !signature) return false;
-    const given = Buffer.from(signature, "base64");
-    return given.length === expected.length && timingSafeEqual(given, expected);
-  });
+  if (!v2Sig) return false;
+  const parts = Object.fromEntries(v2Sig.split(",").map(p => p.trim().split("=", 2)));
+  const ts = parts.t, sig = parts.v1;
+  if (!ts || !sig || !/^\d+$/.test(ts) || !/^[0-9a-f]{64}$/i.test(sig)) return false;
+  if (Math.abs(now / 1000 - Number(ts)) > 300) return false;
+  const expected = createHmac("sha256", secret).update(`${ts}.${body}`).digest();
+  const given = Buffer.from(sig, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 export function realtimePersona(input: { name: string; description: string | null; instructions: string | null; style?: string; agent: string | null; agentToken?: string | null; abilities?: string[]; wakeWords?: string[] }): RealtimeJoin {

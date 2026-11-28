@@ -68,7 +68,7 @@ test("uploads scan the redrawn bytes and keep moderation fields and other catego
   let calls = 0;
   w.state.moderate = async (url, init) => {
     calls++;
-    assert.equal(String(url), "https://camelrun.example/v1/moderations/images");
+    assert.equal(String(url), "https://camelrun.example/v2/moderations/images");
     assert.equal(new Headers(init?.headers).get("content-type"), "image/jpeg");
     assert.deepEqual(init?.body, new Uint8Array(w.bytes));
     return Response.json(moderation);

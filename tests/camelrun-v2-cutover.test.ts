@@ -195,7 +195,7 @@ test("VoiceService.joinGateway refuses call start when local end-user credits ar
   const bot = "b_voice_credit_test";
   await db.query("insert into users (id, name) values ($1, 'Voice Owner') on conflict do nothing", [owner]);
   await db.query("insert into discord_bots (bot, name) values ($1, 'VoiceBot') on conflict do nothing", [bot]);
-  await db.query("insert into app_bots (bot, owner, voice_v2) values ($1, $2, true) on conflict do nothing", [bot, owner]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2) on conflict do nothing", [bot, owner]);
 
   const credits = new EndUserCredits({
     db,

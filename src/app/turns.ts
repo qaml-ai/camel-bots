@@ -259,6 +259,79 @@ export class Turns {
     if (rows[0]) this.follow(rows[0] as TurnRow);
   }
 
+  /**
+   * Serverless/queue-friendly sweep: claim up to `limit` expired-lease turns (`running` or `ended`),
+   * deliver `ended` turns inline, and return `running` turn IDs for isolated queue consumers (`runOne`).
+   */
+  async claimSweep(limit = 40): Promise<{ running: string[]; delivered: number }> {
+    const { db, node } = this.options;
+    const { rows } = await db.query(
+      `update bot_agent_turns set lease_node = $1, lease_until = now() + $2 * interval '1 millisecond'
+       where id in (
+         select id from bot_agent_turns
+         where state in ('running', 'ended') and (lease_until is null or lease_until < now())
+         order by created_at limit $3 for update skip locked
+       )
+       returning *`,
+      [node, TURN_LIMITS.leaseMs, Math.max(1, Math.min(100, limit))],
+    );
+    const running: string[] = [];
+    let delivered = 0;
+    for (const row of rows as TurnRow[]) {
+      if (row.state === "running") {
+        running.push(row.id);
+      } else {
+        await this.deliver(row);
+        delivered++;
+      }
+    }
+    return { running, delivered };
+  }
+
+  /**
+   * Serverless/queue-friendly single-turn driver: claims/extends lease on `turnId`, streams it for up to
+   * `maxMs`, delivers its `agent` event if it finishes, and returns `"reschedule"` if it is still running.
+   */
+  async runOne(turnId: string, maxMs = 45_000): Promise<"done" | "reschedule" | "missing"> {
+    const { db, node } = this.options;
+    const { rows } = await db.query(
+      `update bot_agent_turns
+       set lease_node = $2, lease_until = now() + $3 * interval '1 millisecond'
+       where id = $1 and state in ('running', 'ended')
+       returning *`,
+      [turnId, node, Math.max(TURN_LIMITS.leaseMs, maxMs + 15_000)],
+    );
+    const row = rows[0] as TurnRow | undefined;
+    if (!row) return "missing";
+    if (row.state === "ended") {
+      await this.deliver(row);
+      return "done";
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(5_000, maxMs));
+    try {
+      await this.run(row, controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    const check = await db.query<{ state: string }>("select state from bot_agent_turns where id = $1", [turnId]);
+    const state = check.rows[0]?.state;
+    if (state === "running") {
+      await db.query(
+        "update bot_agent_turns set lease_until = now() + interval '15 seconds' where id = $1 and state = 'running'",
+        [turnId],
+      ).catch(() => {});
+      return "reschedule";
+    }
+    if (state === "ended") {
+      const endedRes = await db.query("select * from bot_agent_turns where id = $1 and state = 'ended'", [turnId]);
+      if (endedRes.rows[0]) await this.deliver(endedRes.rows[0] as TurnRow);
+    }
+    return "done";
+  }
+
   private follow(row: TurnRow) {
     if (this.stopped) return;
     const current = this.watching.get(row.id);
@@ -344,7 +417,7 @@ export class Turns {
     const folded = new TurnText(row.stream?.working);
     let cursor: string | null = null;
     let record: RequestRecord | undefined;
-    let checked = Date.now();
+    let checked = 0;
     const overdue = new Date(row.created_at).getTime() + TURN_LIMITS.overdueMs;
     try {
       while (!signal.aborted) {
@@ -358,18 +431,31 @@ export class Turns {
           if (record.state !== "running") break;
           continue;
         }
-        const polled = await camelRun.events(row.agent_id, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
-        cursor = polled.cursor;
         let responded = false;
-        for (const { data } of polled.events) {
-          if (data.type === "snapshot" && data.requestId === row.id) folded.snapshot(data.turn);
-          else if (data.type === "event" && data.event?.type === "file_presented" && (data.requestId === row.id || !data.requestId)) await stream.present(data.event.file, data.event.url);
-          else if (data.type === "event" && data.requestId === row.id) folded.take(data.event);
-          else if (data.type === "response" && data.id === row.id) responded = true;
+        let sawEvents = false;
+        try {
+          const polled = await camelRun.events(row.agent_id, cursor, 20, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+          cursor = polled.cursor;
+          sawEvents = polled.events.length > 0;
+          for (const { data } of polled.events) {
+            if (data.type === "snapshot" && data.requestId === row.id) folded.snapshot(data.turn);
+            else if (data.type === "event" && data.event?.type === "file_presented" && (data.requestId === row.id || !data.requestId)) await stream.present(data.event.file, data.event.url);
+            else if (data.type === "event" && data.requestId === row.id) folded.take(data.event);
+            else if (data.type === "response" && data.id === row.id) responded = true;
+          }
+          stream.show(folded.text, folded.status);
+        } catch (error) {
+          if (!signal.aborted && error instanceof CamelRunError && error.status === 502) {
+            // Stream closed early (e.g., agent deleted mid-turn): probe request state so 404 surfaces as agent_gone.
+            record = await camelRun.request(row.agent_id, row.id, 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+            if (record.state !== "running") break;
+          }
+          throw error;
         }
-        stream.show(folded.text, folded.status);
-        // The outcome is the request's record: asked for when the stream says it settled, and now and then anyway.
-        if (responded || Date.now() - checked > 120_000) {
+        // The outcome is the request's record: asked for when the stream says it settled, on initial connect or
+        // empty long-poll (so already-settled turns or serverless 45s `runOne` slices never miss completion),
+        // and periodically every 20s while streaming.
+        if (responded || !sawEvents || Date.now() - checked > 20_000) {
           checked = Date.now();
           record = await camelRun.request(row.agent_id, row.id, responded ? 10 : 0, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
           if (record.state !== "running") break;
@@ -434,7 +520,7 @@ export class Turns {
       return rows[0] as TurnRow;
     });
     if (!ended) return;
-    if (costUsd > 0 && this.options.credits?.isLocal) {
+    if (costUsd > 0 && this.options.credits) {
       const credit = row.preview ? { subject: row.preview.owner, bucket: BUILDER_BUCKET } : await botCredit(db, row.bot);
       await this.options.credits.debit(credit.subject, credit.bucket, costUsd, `turn:${row.id}`, { call: "response", agent: row.agent_id }).catch(error => {
         console.error(JSON.stringify({ type: "local_credit_debit_failed", bot: row.bot, turn: row.id, error: (error as Error).message }));

@@ -412,7 +412,7 @@ test("gateway leave racing a page save removes its row even when the binding is 
   await assert.rejects(store.replace(BOT, GUILD, USER, "commands", [command]), /no longer in this server/);
 });
 
-test("the app/server advisory lock serializes two nodes and releases even when work throws", async () => {
+test("the app/server lease lock serializes two nodes, takes over stale leases, avoids advisory locks, and releases on error", async () => {
   const { db, pool } = await fixture();
   const other = pool();
   let release!: () => void, entered!: () => void;
@@ -420,6 +420,9 @@ test("the app/server advisory lock serializes two nodes and releases even when w
   const started = new Promise<void>(resolve => { entered = resolve; });
   const order: string[] = [];
   const first = withServerCommandLock(db, APP, GUILD, async sql => {
+    // Verify zero session-level advisory locks are held while work() executes (virtualxid is null for session locks).
+    const { rows: [adv] } = await sql.query<{ n: number }>("select count(*)::int as n from pg_locks where locktype = 'advisory' and virtualxid is null");
+    assert.equal(adv.n, 0, "must hold zero Postgres advisory locks");
     // No transaction is held over the writer: a second query sees changes committed here immediately.
     await sql.query("update discord_bots set description = 'locked' where bot = $1", [BOT]);
     order.push("first"); entered(); await held; order.push("first done");
@@ -435,6 +438,19 @@ test("the app/server advisory lock serializes two nodes and releases even when w
   assert.deepEqual(order, ["first", "other server", "first done", "second"]);
   await assert.rejects(withServerCommandLock(db, APP, GUILD, async () => { throw new Error("Discord refused"); }), /Discord refused/);
   await withServerCommandLock(other, APP, GUILD, async () => {});
+
+  // Stale-lease takeover: an expired lease row from a crashed node is atomically replaced and cleaned up.
+  const key = JSON.stringify(["server_commands", APP, GUILD]);
+  await db.query("insert into server_command_locks (lock_key, owner, expires_at) values ($1, 'crashed-node', now() - interval '5 seconds')", [key]);
+  let tookOver = false;
+  await withServerCommandLock(other, APP, GUILD, async sql => {
+    const { rows: [row] } = await sql.query<{ owner: string }>("select owner from server_command_locks where lock_key = $1", [key]);
+    assert.ok(row && row.owner !== "crashed-node", "lease owner updated to active holder");
+    tookOver = true;
+  });
+  assert.equal(tookOver, true);
+  const { rows: remaining } = await db.query("select 1 from server_command_locks where lock_key = $1", [key]);
+  assert.equal(remaining.length, 0, "lease row deleted after release");
 });
 
 test("preview sets persist across runs only in their generation and server, then reset away", async () => {
@@ -587,21 +603,37 @@ test("own-app release finishes during a blocked page sync, and two workers use t
   const first = syncOwnGuildCommands(rest, APP, GUILD, directory);
   await started;
   const newest = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Newest" }]);
-  const other = new PgBotDirectory(pool());
+  const otherPool = pool();
+  let secondContended = 0;
+  const spiedOtherPool = new Proxy(otherPool, {
+    get(target, prop, receiver) {
+      if (prop === "query") {
+        return async (sql: string, params?: unknown[]) => {
+          const result = await target.query(sql as never, params as never);
+          if (typeof sql === "string" && sql.includes("insert into server_command_locks") && result.rows.length === 0) {
+            secondContended++;
+          }
+          return result;
+        };
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const other = new PgBotDirectory(spiedOtherPool);
   await releaseBot({ directory: other, apps, registrar: new CommandRegistrar({ directory: other, applicationId: "shared", rest }) },
     BOT, { commands: [{ name: "fixed", description: "Released" }] });
   const second = syncOwnGuildCommands(rest, APP, GUILD, other);
   void second.catch(() => {});
   try {
-    // Observe the actual waiter, so the assertion cannot pass merely because the second writer hadn't started.
+    // Observe the actual waiter contending on the active lease row, so the assertion cannot pass merely because the second writer hadn't started.
     const key = JSON.stringify(["server_commands", APP, GUILD]);
     const deadline = Date.now() + 5000;
-    while (!(await db.query(`select 1 from pg_locks where locktype = 'advisory' and not granted and objsubid = 1
-      and classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid
-      and objid = (hashtextextended($1, 0) & 4294967295)::oid`, [key])).rowCount) {
+    while (secondContended === 0) {
       assert.ok(Date.now() < deadline, "the second worker must wait on the first worker's app/server lock");
       await new Promise(resolve => setTimeout(resolve, 10));
     }
+    const { rows: [lease] } = await db.query<{ lock_key: string }>("select lock_key from server_command_locks where lock_key = $1 and expires_at > now()", [key]);
+    assert.ok(lease, "active lease row must exist in server_command_locks");
     assert.equal(writes, 1);
   } finally {
     release();

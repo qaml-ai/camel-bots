@@ -14,7 +14,7 @@ export const SCHEDULE_LIMITS = Object.freeze({
   /** `data`'s JSON, in bytes. */
   dataBytes: 4_096,
   /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
-  alarmLeaseMs: 30_000, alarmAttempts: 10,
+  alarmLeaseMs: 120_000, alarmAttempts: 10,
   /**
    * An alarm whose handler failed on the platform's side (`retry`) fires again after 2, 4, 8 and 16 minutes: 5 runs in
    * all over 30 minutes, then it is dropped. Counted in `attempts`, which counts claims: a claim whose lease lapsed
@@ -264,13 +264,16 @@ export class Schedules {
     const { events, waiting } = await transaction(this.db, async client => {
       // With the status of the bot's own app, if it has one.
       const { rows } = await client.query(`
-        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.guild, s.scope, s.fire_at, s.attempts, s.taken_at, a.status as app_status, b.paused
+        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.guild, s.guild_key, s.scope, s.fire_at, s.attempts, s.taken_at, a.status as app_status, b.paused
         from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app left join app_bots b on b.bot = s.bot
         where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
       const waiting: Array<{ bot: string; name: string; status: string }> = [];
+      const nextUpdates: Array<{ bot: string; name: string; guildKey: string; nextAt: Date }> = [];
+      const alarmUpdates: Array<{ bot: string; name: string; guildKey: string; claim: string; nextAt: Date }> = [];
       for (const row of rows) {
+        const guildKey = typeof row.guild_key === "string" ? row.guild_key : (row.guild ?? "");
         const base = { kind: "schedule", bot: row.bot, name: row.name, at: now.getTime(), firedAt: now.getTime(), guild: row.guild as string | null, channel: null, user: null, ...(row.data !== null ? { data: row.data } : {}) } as const;
         // Its own app can't be used (needs a new token, disabled, deleted): nothing could reach Discord, so nothing is
         // dispatched. A repeating schedule skips this time; an alarm waits, unclaimed and without using an attempt, and
@@ -279,17 +282,17 @@ export class Schedules {
         // A paused bot's alarm waits unclaimed for it to be resumed; its repeating schedules advance cleanly without
         // enqueueing into event_inbox (which would otherwise drop them as `event_dropped`).
         if (row.source === "alarm" && row.paused === true && !row.taken_at) {
-          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, new Date(now.getTime() + APP_WAIT_MS), row.guild]);
+          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: new Date(now.getTime() + APP_WAIT_MS) });
         } else if (row.source !== "alarm" && row.paused === true) {
           const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
-          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, next(schedule, now), row.guild]);
+          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: next(schedule, now) });
         } else if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
           const later = row.source === "alarm" ? new Date(now.getTime() + APP_WAIT_MS) : next(row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) }, now);
-          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, later, row.guild]);
+          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: later });
           waiting.push({ bot: row.bot, name: row.name, status: row.app_status });
         } else if (row.source !== "alarm") {
           const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
-          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, next(schedule, now), row.guild]);
+          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: next(schedule, now) });
           const scheduledAt = (row.next_at as Date).getTime();
           if (row.source === "manifest" && row.scope === "guild" && row.guild === null) {
             const { rows: guilds } = await client.query<{ guild: string }>(`
@@ -321,10 +324,38 @@ export class Schedules {
           console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
         } else {
           const claim = randomUUID();
-          await client.query("update bot_schedules set claim = $3, next_at = $4, attempts = attempts + 1 where bot = $1 and name = $2 and guild is not distinct from $5",
-            [row.bot, row.name, claim, new Date(now.getTime() + SCHEDULE_LIMITS.alarmLeaseMs), row.guild]);
+          alarmUpdates.push({ bot: row.bot, name: row.name, guildKey, claim, nextAt: new Date(now.getTime() + SCHEDULE_LIMITS.alarmLeaseMs) });
           events.push({ ...base, once: true, scheduledAt: (row.fire_at as Date).getTime(), claim });
         }
+      }
+      if (nextUpdates.length > 0) {
+        await client.query(
+          `update bot_schedules as s
+           set next_at = v.next_at
+           from unnest($1::text[], $2::text[], $3::text[], $4::timestamptz[]) as v(bot, name, guild_key, next_at)
+           where s.bot = v.bot and s.name = v.name and s.guild_key = v.guild_key`,
+          [
+            nextUpdates.map((u) => u.bot),
+            nextUpdates.map((u) => u.name),
+            nextUpdates.map((u) => u.guildKey),
+            nextUpdates.map((u) => u.nextAt),
+          ],
+        );
+      }
+      if (alarmUpdates.length > 0) {
+        await client.query(
+          `update bot_schedules as s
+           set claim = v.claim, next_at = v.next_at, attempts = s.attempts + 1
+           from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[]) as v(bot, name, guild_key, claim, next_at)
+           where s.bot = v.bot and s.name = v.name and s.guild_key = v.guild_key`,
+          [
+            alarmUpdates.map((u) => u.bot),
+            alarmUpdates.map((u) => u.name),
+            alarmUpdates.map((u) => u.guildKey),
+            alarmUpdates.map((u) => u.claim),
+            alarmUpdates.map((u) => u.nextAt),
+          ],
+        );
       }
       return { events, waiting };
     });
@@ -394,8 +425,16 @@ export class Schedules {
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
   async nextDueMs(): Promise<number | null> {
-    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules s where not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null)");
-    return rows[0].ms;
+    const { rows } = await this.db.query<{ ms: number }>(`
+      select greatest(0, extract(epoch from s.next_at - now()) * 1000)::float8 as ms
+      from bot_schedules s
+      where not exists (
+        select 1 from bot_schedule_pauses p
+        where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null
+      )
+      order by s.next_at asc
+      limit 1`);
+    return rows[0]?.ms ?? null;
   }
 }
 

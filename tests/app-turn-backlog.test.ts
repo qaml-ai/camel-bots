@@ -108,6 +108,7 @@ test("a retry of a delivery still running or waiting its turn joins that run: th
 
 test("concurrent owner events share one script load and one immutable version", { skip, timeout: 60_000 }, async () => {
   const { node, message } = await setup();
+  node.versions.clearCache();
   const get = node.versions.get.bind(node.versions), shared = node.versions.shared.bind(node.versions);
   let release!: () => void, arrived!: () => void, loads = 0, requests = 0;
   const held = new Promise<void>(resolve => { release = resolve; });

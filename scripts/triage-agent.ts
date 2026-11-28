@@ -22,6 +22,7 @@
 // servers as it saves one. The key is camelRun's API key of the tenant the app's nodes use, the same as their
 // CAMELRUN_API_KEY: the tool server answers agents of that tenant only. This script reads no other secret, and GitHub's
 // never leave the app.
+import { BUILDER_V2_RUNTIME, builderV2TenantFromEnv } from "../src/app/builder-v2.ts";
 import { setupTriage, triagePlan, TRIAGE_DAILY_USD, TRIAGE_RUN_USD } from "../src/ops/triage-agent.ts";
 
 const args = process.argv.slice(2);
@@ -31,8 +32,10 @@ const known = ["--apply", "--print", "--dry-run", "--remove-schedules", "--githu
 const unknown = args.filter((arg, index) => arg.startsWith("--") ? !known.includes(arg) : !["--public-url", "--camelrun-url", "--model"].includes(args[index - 1] ?? ""));
 if (unknown.length) { console.error(`Unknown argument ${unknown[0]}. See the top of scripts/triage-agent.ts.`); process.exit(2); }
 
+const v2Tenant = builderV2TenantFromEnv(process.env.BUILDER_V2_TENANT);
+const v2Origin = BUILDER_V2_RUNTIME.replace(/\/v2\/?$/, "");
 const publicUrl = value("--public-url") ?? "https://bots.camelai.com";
-const camelRunUrl = value("--camelrun-url") ?? process.env.CAMELRUN_URL ?? "https://run.camelai.com";
+const camelRunUrl = value("--camelrun-url") ?? process.env.CAMELRUN_URL ?? (v2Tenant ? v2Origin : "https://run.camelai.com");
 const model = value("--model");
 const apply = flag("--apply") && !flag("--print") && !flag("--dry-run");
 
@@ -54,8 +57,8 @@ if (!apply) {
 
 // A personal GitHub token was how this worked for a day: none is used now, and one in the environment is not sent anywhere.
 if (process.env.GITHUB_MCP_TOKEN) console.error("GITHUB_MCP_TOKEN is set and ignored: the agent's GitHub access needs no personal token any more. Unset it, and delete the token on GitHub if one was made.");
-const apiKey = process.env.CAMELRUN_API_KEY;
-if (!apiKey) { console.error("Set CAMELRUN_API_KEY (the app's camelRun API key) in the environment. Without --apply this prints the plan and calls nothing."); process.exit(2); }
+const apiKey = v2Tenant?.apiKey ?? process.env.CAMELRUN_API_KEY;
+if (!apiKey) { console.error("Set BUILDER_V2_TENANT or CAMELRUN_API_KEY in the environment. Without --apply this prints the plan and calls nothing."); process.exit(2); }
 try {
   const result = await setupTriage({ camelRun: { url: camelRunUrl, apiKey }, publicUrl, ...(model ? { model } : {}), removeSchedules: flag("--remove-schedules"),
     ...(flag("--no-github") ? { github: "remove" as const } : flag("--github") ? { github: "add" as const } : {}),

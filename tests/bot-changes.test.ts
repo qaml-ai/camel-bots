@@ -81,7 +81,7 @@ const ops = async (path: string) => {
 };
 
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
-const tools = `${publicUrl}/builder/mcp`;
+const tools = `${publicUrl}/builder/mcp/v2`;
 const builders = {} as Record<Who, Identity>;
 for (const who of Object.keys(USERS) as Who[]) {
   builders[who] = { subject: USERS[who].id, context: { builder: "user" }, agent: (await api(who, "POST", "/api/builder/session")).body.agentId };
@@ -89,12 +89,13 @@ for (const who of Object.keys(USERS) as Who[]) {
 let keys = 0;
 /** A tools/call as camelRun makes it, in run `run` (its request id). */
 const call = async (name: string, args: Record<string, unknown>, as: Identity, options: { run?: string } = {}) => {
+  const target = as.context.builder === "manager" ? `${publicUrl}/builder/mcp/v2/manager` : tools;
   const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": `k-${++keys}` } } };
-  const request = new Request(tools, {
+  const request = new Request(target, {
     method: "POST", body: JSON.stringify(message),
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: options.run ? { req: options.run } : {} })}` },
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(as, target, { claims: options.run ? { req: options.run } : {} })}` },
   });
-  const result = (await (await fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
+  const result = (await (await fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, value: result.isError || result._meta?.["camelrun/spawn"] ? text : JSON.parse(text) };
 };

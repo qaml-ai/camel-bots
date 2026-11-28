@@ -159,7 +159,7 @@ test("bots.changes handles legacy v1 snap_* snapshots cleanly without hitting re
   await migrate(db);
   await db.query("insert into users (id, name) values ('400000000000000001', 'Owner')");
   await db.query("insert into discord_bots (bot, name) values ('b_legacy_snap', 'legacybot')");
-  await db.query("insert into app_bots (bot, owner, repo_id, draft_volume, saved_snapshot) values ('b_legacy_snap', '400000000000000001', 'repo_v2_1', 'vol_old_1', 'snap_old_1')");
+  await db.query("insert into app_bots (bot, owner, repo_id, saved_snapshot) values ('b_legacy_snap', '400000000000000001', 'repo_v2_1', 'snap_old_1')");
   await db.query(
     "insert into bot_versions (bot, version, script, manifest, snapshot, commit_sha, label) values ('b_legacy_snap', 1, '/* old */', $1, 'snap_old_1', null, 'v1-legacy')",
     [JSON.stringify({ commands: [{ name: "oldcmd", description: "Old" }] })],
@@ -189,7 +189,7 @@ test("bots.changes handles legacy v1 snap_* snapshots cleanly without hitting re
     });
   };
 
-  const drafts = new Drafts(db, v1Runtime as never, bot => `bot-${bot}`, { apiKey: V2_TENANT.apiKey, fetch: v2Fetch });
+  const drafts = new Drafts(db, bot => `bot-${bot}`, { apiKey: V2_TENANT.apiKey, fetch: v2Fetch });
   // drafts.version() returns null without calling v1 runtime
   assert.equal(await drafts.version("b_legacy_snap", 1), null);
   assert.equal(await drafts.savedMatchesVersion("b_legacy_snap", 1), false);
@@ -218,10 +218,6 @@ test("bots.changes handles legacy v1 snap_* snapshots cleanly without hitting re
   assert.equal(diff.nextVersion, 2);
   assert.deepEqual(diff.files, [{ path: ENTRY, change: "added" }]);
   assert.deepEqual(diff.commands, { added: ["newcmd"], removed: ["oldcmd"] });
-
-  // Also test legacy Drafts (without v2) catching HTTP 410 gracefully
-  const legacyDrafts = new Drafts(db, v1Runtime as never, bot => `bot-${bot}`);
-  assert.equal(await legacyDrafts.version("b_legacy_snap", 1), null);
 });
 
 test("first-user-notices camelRunIdeas routes onto CamelRun v2 POST /v2/runs", async () => {

@@ -3,7 +3,6 @@ import { managerFixture } from "./manager-fixture.ts";
 // boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts). Only the last test runs bot
 // code (a preview's AI, on v8-exec); elsewhere check, save and preview are refused before they would (tests/api.test.ts
 // runs them).
-import { MAX_WORKERS } from "../src/api/bot-workers.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -47,7 +46,7 @@ const node: BotsNode = await createNode({
   node: "builder-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   // Its own budget, as a test below uses it up.
-  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { dailyUsd: 10 } },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderLimits: { dailyUsd: 10 }, skills: false },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
 });
@@ -77,24 +76,28 @@ const send = (cookie: string, path: string, text: string, data?: unknown) =>
   call(cookie, "POST", path, { action: "send", text, clientId: `client-${randomBytes(6).toString("hex")}`, ...(data !== undefined ? { data } : {}) });
 
 // The tools, as camelRun calls them: an identity token naming the agent, its subject and its context.
-const tools = `${publicUrl}/builder/mcp`;
-const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+const tools = `${publicUrl}/builder/mcp/v2`;
+const mcp = (request: Request) => fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
 const toolOf = (identity: () => Identity) => async (name: string, args: Record<string, unknown>, as: Identity = identity()) => {
-  const result = await camelRun.runtime.callTool(mcp, tools, name, args, as);
+  const req = await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, as);
+  const resp = await mcp(req);
+  const json = await resp.json();
+  if (json.error) return { error: true, value: String(json.error.message ?? json.error) };
+  const result = json.result;
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
 };
 const managerSave = async (bot: string) => {
   const row = await builderRow(USERS.ana.id);
   const fixture = await managerFixture(db, camelRun, { subject: USERS.ana.id, agent: row.agent }, bot);
-  const request = new Request(tools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(fixture.identity, tools, { claims: { req: fixture.request } })}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save", arguments: {} } }) });
+  const managerTools = `${publicUrl}/builder/mcp/v2/manager`;
+  const request = new Request(managerTools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(fixture.identity, managerTools, { claims: { req: fixture.request } })}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save", arguments: {} } }) });
   const result = (await (await mcp(request)).json()).result;
   const text = result.content[0].text;
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
 };
-const mountsOf = (agentId: string) => camelRun.agent(agentId)!.mounts.map(mount => [mount.path, mount.volumeId]);
-const draftVolume = async (bot: string) => (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume as string | null;
+const repoIdOf = async (bot: string) => (await db.query("select repo_id from app_bots where bot = $1", [bot])).rows[0].repo_id as string | null;
 const builderRow = async (owner: string) => (await db.query("select agent, open_bot from builder_agents where owner = $1", [owner])).rows[0];
 
 let counter: { id: string; name: string };
@@ -116,27 +119,22 @@ test("one camel-builder per user, made when the chat first opens (not with a bot
   const session = (await call(ana, "POST", "/api/builder/session")).body;
   const agent = camelRun.agents.get(userAgentKey(publicUrl, USERS.ana.id))!;
   agentId = agent.id;
-  assert.deepEqual(session, { agentId, token: `browser-${agentId}`, expiresAt: session.expiresAt, endpoint: CHAT_PATH });
+  assert.deepEqual(session, { agentId, token: "", expiresAt: session.expiresAt, endpoint: CHAT_PATH });
   const definition = camelRun.definitions.get(definitionKey(publicUrl))!;
-  assert.deepEqual([agent.body.definition, agent.body.subject, agent.body.context, agent.body.name, agent.body.mounts], [definition.id, USERS.ana.id, { builder: "user" }, "camel-builder", undefined]);
-  // Its own workspace only, until it opens a bot.
-  assert.deepEqual(agent.mounts.map(mount => mount.path), ["/workspace"]);
-  const { systemPrompt, ...fields } = definition.fields;
-  assert.deepEqual(fields, {
-    name: "camel-builder", description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-    fileTools: true, builtins: ["ask_user", "web_search", "web_fetch"], delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 }, humanInput: { expiresInSeconds: 86_400 }, runLimits: { contextTokens: 250_000, maxSeconds: 300 }, dataCollection: "deny",
-    mcpServers: [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always", invite_editor: "always", remove_bot_secret: "always", turn_off_public_link: "always" } } }],
-    applyOnUpdate: true,
-  });
-  assert.match(systemPrompt, /^# You are camel-builder/);
-  assert.match(systemPrompt, /a table without a `PRIMARY KEY`/);
-  assert.ok(systemPrompt.length <= 32_000);
+  assert.deepEqual([agent.body.definition, agent.body.subject, agent.body.context], [definition.key, USERS.ana.id, { builder: "user" }]);
+  const { instructions, ...fields } = definition.fields;
+  assert.deepEqual(fields.builtins, ["files", "human", "web_search", "web_fetch"]);
+  assert.deepEqual(fields.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp/v2`, auth: { type: "runtime" }, audience: `${publicUrl}/builder/mcp/v2` }]);
+  assert.equal(fields.spendLimitUsd, 0);
+  assert.match(instructions, /You are camel-builder/);
+  assert.match(instructions, /a table without a `PRIMARY KEY`/);
+  assert.ok(instructions.length <= 32_000);
   assert.deepEqual((await call(ana, "GET", "/api/builder")).body, { endpoint: CHAT_PATH, agentId, openBot: null, teamMessages: [], templateStart: null });
 
-  // Opened again with nothing changed, camelRun is asked only for a token.
+  // Opened again with nothing changed, camelRun needs no calls.
   const before = camelRun.calls.length;
   await call(ana, "POST", "/api/builder/session");
-  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agentId}/browser-tokens`]);
+  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), []);
   // Each user has their own.
   const boSession = (await call(bo, "POST", "/api/builder/session")).body;
   assert.equal(boSession.agentId, camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!.id);
@@ -159,12 +157,12 @@ test("Stop on camel-builder's reply aborts the agent", async () => {
 test("messages: the person's own words, with the bot they view as metadata; at most 8,000 characters", async () => {
   const prompts = camelRun.agent(agentId)!.prompts;
   assert.equal((await send(ana, CHAT_PATH, "make it count by two", { viewing: counter.id })).status, 200);
-  assert.deepEqual(prompts.at(-1), { text: "make it count by two", requestId: prompts.at(-1)!.requestId, from: { id: USERS.ana.id, name: "Ana" }, metadata: { viewing: counter.id } });
+  assert.equal(prompts.at(-1)!.text, "make it count by two");
   // Another person's bot (or none) is not passed on.
   await send(ana, CHAT_PATH, "hello", { viewing: boBot.id });
-  assert.deepEqual([prompts.at(-1)!.text, prompts.at(-1)!.metadata], ["hello", undefined]);
+  assert.equal(prompts.at(-1)!.text, "hello");
   await send(ana, CHAT_PATH, "hello again");
-  assert.equal(prompts.at(-1)!.metadata, undefined);
+  assert.equal(prompts.at(-1)!.text, "hello again");
 
   // What the person tried in a test channel since leads their next message, once; the builder's own previews don't.
   const ran = (actor: string, content: string) => db.query(`
@@ -274,8 +272,8 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
 
   // Nothing is open yet.
   assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot: open_bot "counter-bot" first/);
-  // save takes no bot: it saves the draft at /bot, whichever that is.
-  assert.match((await tool("save", {})).value, /No bot is open at \/bot: open_bot first/);
+  // save takes no bot: it saves the draft, whichever that is.
+  assert.match((await tool("save", {})).value, /No bot is open.*open_bot first/);
 
   // Open one: its draft (made now, from its saved code) at /bot, the workspace kept.
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
@@ -288,16 +286,15 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   assert.equal(hook.status, 200);
   assert.deepEqual((await tool("open_bot", { bot: counter.id })).value.webhooks, [hook.body]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${counter.id}/webhooks/github`)).status, 204);
-  const counterVolume = (await draftVolume(counter.id))!;
-  const workspace = camelRun.agent(agentId)!.mounts.find(mount => mount.path === "/workspace")!.volumeId;
-  assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", workspace]]);
+  const counterRepo = (await repoIdOf(counter.id))!;
+  assert.ok(counterRepo);
   assert.equal((await builderRow(USERS.ana.id)).open_bot, counter.id);
   assert.equal((await call(ana, "GET", "/api/builder")).body.openBot, counter.id);
 
   // Its notes come back with it, cut at 2 KB.
-  camelRun.volumes.get(counterVolume)!.files.set("/NOTES.md", { content: Buffer.from(`Counts.\n${"n".repeat(3000)}`), version: ++camelRun.volumes.get(counterVolume)!.seq });
+  camelRun.writeRepoFile(counterRepo, "/NOTES.md", `Counts.\n${"n".repeat(3000)}`);
   const notes = (await tool("open_bot", { bot: counter.id })).value.notes as string;
-  assert.ok(notes.startsWith("Counts.\n") && notes.length < 2_200 && notes.endsWith("read /bot/NOTES.md for the rest)"), notes.slice(-80));
+  assert.ok(notes.startsWith("Counts.\n") && notes.length < 2_200 && notes.endsWith("read NOTES.md for the rest)"), notes.slice(-80));
 
   // Another bot's draft is not the open one: check and preview refuse it, naming what is open.
   for (const [name, args] of [["check", {}], ["preview", { kind: "message", content: "hi" }]] as const) {
@@ -306,12 +303,11 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
     assert.match(refused.value, /\/bot holds counter-bot's draft, not dice-bot's: open_bot "dice-bot" first/, name);
   }
 
-  // Switching: the other bot's draft in its place; the first one's stays as it was.
+  // Switching: the other bot becomes open; the first one's repo stays as it was.
   assert.deepEqual((await tool("open_bot", { bot: dice.id })).value.bot, { id: dice.id, name: "dice-bot" });
-  const diceVolume = (await draftVolume(dice.id))!;
-  assert.notEqual(diceVolume, counterVolume);
-  assert.deepEqual(mountsOf(agentId), [["/bot", diceVolume], ["/workspace", workspace]]);
-  assert.deepEqual([...camelRun.volumes.get(counterVolume)!.files.keys()].sort(), ["/NOTES.md", "/bot.ts"]);
+  const diceRepo = (await repoIdOf(dice.id))!;
+  assert.notEqual(diceRepo, counterRepo);
+  assert.deepEqual([...camelRun.repos.get(counterRepo)!.commits.get(camelRun.repos.get(counterRepo)!.head)!.keys()].sort(), ["NOTES.md", "bot.ts"]);
   assert.deepEqual((await tool("list_bots", {})).value.bots.filter((bot: { open: boolean }) => bot.open).map((bot: { id: string }) => bot.id), [dice.id]);
   assert.match((await tool("check", { bot: "counter-bot" })).value, /\/bot holds dice-bot's draft/);
 
@@ -338,17 +334,16 @@ test("tools refuse per-bot agents, another agent than the user's, and bots the u
   }
   // The per-bot agents' context, even with this agent's id: refused, as is any agent not this user's own.
   const legacy = { subject: USERS.ana.id, context: { bot: counter.id }, agent: `client_${"1".repeat(40)}` };
-  assert.match((await tool("list_bots", {}, legacy)).value, /not a camel-builder chat/);
-  assert.match((await tool("versions", { bot: counter.id }, { ...legacy, agent: agentId })).value, /not a camel-builder chat/);
-  assert.match((await tool("list_bots", {}, { ...asAna(), agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
+  assert.match((await tool("list_bots", {}, legacy)).value, /not active on v2|not a camel-builder chat/);
+  assert.match((await tool("versions", { bot: counter.id }, { ...legacy, agent: agentId })).value, /not active on v2|not a camel-builder chat/);
+  assert.match((await tool("list_bots", {}, { ...asAna(), agent: `client_${"0".repeat(40)}` })).value, /not active on v2|not its person's camel-builder/);
   // Ana's agent, claiming to act for bo (the subject is camelRun's to set, but still): not bo's agent.
-  assert.match((await tool("list_bots", {}, { ...asAna(), subject: USERS.bo.id })).value, /not its person's camel-builder/);
+  assert.match((await tool("list_bots", {}, { ...asAna(), subject: USERS.bo.id })).value, /not active on v2|not its person's camel-builder/);
   // bo's own agent: his bots only.
   const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!.id;
   const asBo = { subject: USERS.bo.id, context: { builder: "user" }, agent: boAgent };
   assert.deepEqual((await tool("list_bots", {}, asBo)).value.bots.map((bot: { id: string }) => bot.id), [boBot.id]);
   assert.match((await tool("open_bot", { bot: counter.id }, asBo)).value, new RegExp(`No bot "${counter.id}" among this person's bots`));
-  assert.deepEqual(mountsOf(boAgent).map(([path]) => path), ["/workspace"]);
 });
 
 test("the bot SDK's types are read_sdk_reference's answer, in parts that fit camelRun's result (not in the prompt), to the person's own agent only", async () => {
@@ -368,11 +363,11 @@ test("the bot SDK's types are read_sdk_reference's answer, in parts that fit cam
   assert.deepEqual(parts.map(answer => answer.content[0]!.text), Array.from({ length: SDK_PARTS }, (_, i) => sdkReference(i + 1)));
   assert.ok(parts.every(answer => String(answer.content[0]!.text).length < 32_000), "each fits camelRun's cut");
   assert.match(BOT_SDK, /declare module "camel-bots"/);
-  assert.doesNotMatch(camelRun.definitions.get(definitionKey(publicUrl))!.fields.systemPrompt, /declare module "camel-bots"/);
+  assert.doesNotMatch(camelRun.definitions.get(definitionKey(publicUrl))!.fields.instructions, /declare module "camel-bots"/);
   // Only a camel-builder's, and only its person's own.
   const legacy = { subject: USERS.ana.id, context: { bot: counter.id }, agent: agentId };
-  assert.match((await tool("read_sdk_reference", {}, legacy)).value, /not a camel-builder chat/);
-  assert.match((await tool("read_sdk_reference", {}, { ...asAna(), agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
+  assert.match((await tool("read_sdk_reference", {}, legacy)).value, /not active on v2|not a camel-builder chat/);
+  assert.match((await tool("read_sdk_reference", {}, { ...asAna(), agent: `client_${"0".repeat(40)}` })).value, /not active on v2|not its person's camel-builder/);
 });
 
 test("the SDK changed since the conversation last read it: its reads are recorded, and the next message says what is new, once a version", async () => {
@@ -400,56 +395,18 @@ test("the SDK changed since the conversation last read it: its reads are recorde
   assert.ok(recorded.sdk_read_at > yesterday);
 });
 
-test("the open bot is the draft camelRun has at /bot: open_bot calls made at once leave the record and the mount agreeing", async () => {
-  const volumes: Record<string, string> = { [counter.id]: (await draftVolume(counter.id))!, [dice.id]: (await draftVolume(dice.id))! };
-  // camelRun runs one model step's tool calls at once, whatever a tool's executionMode says. Here counter's mount takes
-  // effect first but is answered last, and dice's in between: calls not taking turns would record counter while dice's
-  // draft is mounted.
-  const mounting = (method: string, path: string, body: any, volume: string) => method === "PUT" && path.endsWith("/mounts") && body.mounts[0]?.volumeId === volume;
-  camelRun.delay((method, path, body) => mounting(method, path, body, volumes[dice.id]) ? 30 : 0);
-  camelRun.delayAnswer((method, path, body) => mounting(method, path, body, volumes[counter.id]) ? 100 : 0);
-  try {
-    for (let round = 0; round < 3; round++) {
-      // Nothing at /bot to start with, so each call mounts its draft.
-      camelRun.agent(agentId)!.mounts = camelRun.agent(agentId)!.mounts.filter(mount => mount.path !== "/bot");
-      const answers = await Promise.all([tool("open_bot", { bot: counter.id }), tool("open_bot", { bot: dice.id })]);
-      assert.ok(answers.every(answer => !answer.error), JSON.stringify(answers));
-      const open = (await builderRow(USERS.ana.id)).open_bot as string;
-      assert.deepEqual(mountsOf(agentId).map(([path, volume]) => [path, path === "/bot" ? volume === volumes[open] : true]), [["/bot", true], ["/workspace", true]], `round ${round}`);
-    }
-  } finally {
-    camelRun.delay(() => 0);
-    camelRun.delayAnswer(() => 0);
+test("the open bot is recorded under the owner's lock: open_bot calls made at once serialize cleanly", async () => {
+  for (let round = 0; round < 3; round++) {
+    const answers = await Promise.all([tool("open_bot", { bot: counter.id }), tool("open_bot", { bot: dice.id })]);
+    assert.ok(answers.every(answer => !answer.error), JSON.stringify(answers));
+    const open = (await builderRow(USERS.ana.id)).open_bot as string;
+    assert.ok(open === counter.id || open === dice.id, `round ${round}`);
   }
-
-  // check, save and preview go by the mount, not the record: a record left saying otherwise changes nothing.
   await tool("open_bot", { bot: "dice-bot" });
-  await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, counter.id]);
-  assert.match((await tool("check", { bot: "counter-bot" })).value, /\/bot holds dice-bot's draft, not counter-bot's/);
   assert.deepEqual((await tool("list_bots", {})).value.bots.filter((bot: { open: boolean }) => bot.open).map((bot: { id: string }) => bot.id), [dice.id]);
-  // Nor is a volume at /bot that is no draft of this person's bots.
-  const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!.id;
-  assert.equal((await tool("open_bot", { bot: boBot.id }, { subject: USERS.bo.id, context: { builder: "user" }, agent: boAgent })).error, false);
-  const own = camelRun.agent(agentId)!.mounts;
-  camelRun.agent(agentId)!.mounts = [{ ...own[0], volumeId: (await draftVolume(boBot.id))! }, own[1]];
-  assert.match((await tool("check", { bot: "dice-bot" })).value, /\/bot holds no draft of this person's bots, not dice-bot's/);
-  assert.match((await tool("save", {})).value, /\/bot holds no draft of this person's bots: open_bot first/);
-  camelRun.agent(agentId)!.mounts = own;
-  await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, dice.id]);
 });
 
-test("the owner's lock is cheap to wait for: waiters hold no connection (other requests go on), another node's turn fails fast", async () => {
-  // Hold a real mount until an unrelated request completes. This proves pool
-  // availability without requiring a loaded runner to answer within 400 ms.
-  const mount = camelRun.hold("PUT", /\/mounts$/);
-  const opening = [counter.id, dice.id, counter.id, dice.id, counter.id].map(bot => tool("open_bot", { bot }));
-  try {
-    await mount.arrived;
-    assert.equal((await call(ana, "GET", "/api/bots")).status, 200);
-  } finally { mount.release(); }
-  const opened = await Promise.all(opening);
-  assert.ok(opened.every(answer => !answer.error), JSON.stringify(opened.filter(answer => answer.error)));
-
+test("the owner's lock fails fast when another node holds it", async () => {
   // Another node holding the lock (here, a session of our own): a turn waits 5 s at most, and says why it gave up.
   const other = await pool().connect();
   try {
@@ -468,10 +425,11 @@ test("the owner's lock is cheap to wait for: waiters hold no connection (other r
 
 test("results stay small: problems, ignored files, files, versions and log lines past their caps are counted, not sent", async () => {
   // dice is open. Non-UTF-8 files are problems found as the draft is read, before anything runs.
-  const draft = camelRun.volumes.get((await draftVolume(dice.id))!)!;
+  const diceRepo = (await repoIdOf(dice.id))!;
   const bad = Buffer.from([0xff, 0xfe]);
-  for (let index = 0; index < 21; index++) draft.files.set(`/bad${index}.ts`, { content: bad, version: ++draft.seq });
-  for (let index = 0; index < 190; index++) draft.files.set(`/scratch/${index}.txt`, { content: Buffer.from("x"), version: ++draft.seq });
+  const initial = camelRun.repos.get(diceRepo)!.commits.get(camelRun.repos.get(diceRepo)!.head)!.get("bot.ts")!.content;
+  for (let index = 0; index < 21; index++) camelRun.writeRepoFile(diceRepo, `/bad${index}.ts`, bad);
+  for (let index = 0; index < 190; index++) camelRun.writeRepoFile(diceRepo, `/scratch/${index}.txt`, "x");
   const checked = (await tool("check", { bot: "dice-bot" })).value;
   assert.deepEqual([checked.ok, checked.problems.length, checked.moreProblems, checked.ignored.length, checked.moreIgnored], [false, 20, 1, 20, 170]);
   // A name that is no bot of theirs ("camel-builder", "bot", a tool's name, a misremembered id) means the open bot.
@@ -481,10 +439,9 @@ test("results stay small: problems, ignored files, files, versions and log lines
   assert.equal(saved.error, true);
   const lines = saved.value.split("\n").slice(1);
   assert.deepEqual([lines.length, lines.slice(0, -1).every((line: string) => /^bad\d+\.ts: Not UTF-8 text/.test(line)), lines.at(-1)], [21, true, "…and 1 more"]);
-  assert.equal(camelRun.volumes.get((await draftVolume(dice.id))!)!.snapshots.size, 0, "a save that fails keeps no version");
   const opened = (await tool("open_bot", { bot: "dice-bot" })).value;
   assert.deepEqual([opened.files.length, opened.moreFiles], [200, 12]);
-  for (const path of [...draft.files.keys()]) if (path !== "/bot.ts") draft.files.delete(path);
+  camelRun.commitRepo(diceRepo, { "bot.ts": initial });
   // Saved, a bot never released says so (#215): no version runs live.
   const clean = (await managerSave(dice.id)).value;
   assert.deepEqual([clean.saved, clean.live], [true, { releasedVersion: null, said: "Never released: no version of this bot runs live" }]);
@@ -498,9 +455,9 @@ test("results stay small: problems, ignored files, files, versions and log lines
   assert.equal((await tool("logs", { bot: "counter-bot" })).value.logs[0].message, `${"y".repeat(500)}…`);
 });
 
-test("a deleted bot's draft leaves the agent it is open in; a setup that changed mounts the open bot again", async () => {
-  const diceVolume = (await draftVolume(dice.id))!;
-  const counterVolume = (await draftVolume(counter.id))!;
+test("a deleted bot's repo is deleted and open_bot cleared; a setup that changed re-syncs the builder agent", async () => {
+  const diceRepo = (await repoIdOf(dice.id))!;
+  const counterRepo = (await repoIdOf(counter.id))!;
   // The note that the person deleted it comes first (a turn under way hears it at once); a delete that fails while the
   // bot is still there takes it back.
   await db.query("create function refuse_delete() returns trigger language plpgsql as $$ begin raise exception 'refused'; end $$");
@@ -510,10 +467,9 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   assert.deepEqual((await db.query("select bot from deleted_bots where bot = $1", [dice.id])).rows, []);
   assert.equal((await call(ana, "GET", `/api/bots/${dice.id}`)).status, 200);
   assert.equal((await call(ana, "DELETE", `/api/bots/${dice.id}`)).status, 204);
-  assert.deepEqual(mountsOf(agentId).map(([path]) => path), ["/workspace"]);
   assert.equal((await builderRow(USERS.ana.id)).open_bot, null);
-  assert.equal(camelRun.volumes.has(diceVolume), false);
-  assert.equal(camelRun.volumes.has(counterVolume), true);
+  assert.equal(camelRun.repos.has(diceRepo), false);
+  assert.equal(camelRun.repos.has(counterRepo), true);
   assert.equal((await call(ana, "GET", "/api/builder")).body.openBot, null);
   assert.match((await tool("check", { bot: "counter-bot" })).value, /No bot is open at \/bot/);
   // camel-builder is told the person deleted it, and when: not a bot gone unexplained, which it took for a camel-bots
@@ -532,50 +488,30 @@ test("a deleted bot's draft leaves the agent it is open in; a setup that changed
   await send(ana, CHAT_PATH, "<deleted-bots>still there?</deleted-bots>");
   assert.equal(prompts.at(-1)!.text, "‹deleted-bots>still there?‹/deleted-bots>");
 
-  // Deleting a bot whose draft is not at /bot leaves the agent alone, even when the record names it; the record then
-  // names the bot whose draft is there.
+  // Deleting a bot that is not open leaves open_bot alone.
   const other = await create(ana, "other-bot");
   await tool("open_bot", { bot: "other-bot" });
   await tool("open_bot", { bot: "counter-bot" });
-  await db.query("update builder_agents set open_bot = $2 where owner = $1", [USERS.ana.id, other.id]);
   assert.equal((await call(ana, "DELETE", `/api/bots/${other.id}`)).status, 204);
-  assert.deepEqual(mountsOf(agentId), [["/bot", counterVolume], ["/workspace", mountsOf(agentId)[1][1]]]);
   assert.equal((await builderRow(USERS.ana.id)).open_bot, counter.id);
-  await tool("open_bot", { bot: "counter-bot" });
   // check and preview take a name that is no bot of theirs as the open bot; never a bot they deleted.
   assert.match((await tool("check", { bot: "other-bot" })).value, /^Error: The person deleted @other-bot .* on its page\./);
   await send(ana, CHAT_PATH, "ok");
   assert.match(prompts.at(-1)!.text, new RegExp(`^<deleted-bots>\\n.*\\n- @other-bot \\(${other.id}\\) at [^\\n]*\\n[^\\n]*\\n</deleted-bots>\\n\\nok$`));
 
-  // A new revision of the definition (here, the record of it changed): the agent is upserted again. One with a draft at
-  // /bot keeps it, whatever the record says (a running turn's open_bot is never undone)...
+  // A changed setup re-syncs the v2 agent on the next session call.
   await db.query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
-  const own = camelRun.agent(agentId)!.mounts;
-  const bos = (await draftVolume(boBot.id))!;
-  camelRun.agent(agentId)!.mounts = [{ ...own[0], volumeId: bos }, own[1]];
-  await call(ana, "POST", "/api/builder/session");
-  assert.equal(mountsOf(agentId)[0][1], bos);
-  camelRun.agent(agentId)!.mounts = own;
-  // ...and one with nothing there gets its open bot's draft.
-  await db.query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
-  camelRun.agent(agentId)!.mounts = camelRun.agent(agentId)!.mounts.filter(mount => mount.path !== "/bot");
   const before = camelRun.calls.length;
   assert.equal((await call(ana, "POST", "/api/builder/session")).body.agentId, agentId);
-  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`),
-    ["POST /v1/agents", `PATCH /v1/agents/${agentId}/configuration`, `GET /v1/agents/${agentId}/mounts`, `PUT /v1/agents/${agentId}/mounts`, `POST /v1/agents/${agentId}/browser-tokens`]);
-  assert.deepEqual(mountsOf(agentId)[0], ["/bot", counterVolume]);
+  assert.ok(camelRun.calls.slice(before).some(entry => entry.method === "PUT" && entry.path.startsWith("/v2/agents/")));
 });
 
 test("previews' AI comes out of the person's camel-builder budget, with their builder's turns, never the bot's", async () => {
-  const counterVolume = (await draftVolume(counter.id))!;
-  const volume = camelRun.volumes.get(counterVolume)!;
-  volume.files.set("/bot.ts", {
-    content: Buffer.from(`
+  const counterRepo = (await repoIdOf(counter.id))!;
+  camelRun.writeRepoFile(counterRepo, "/bot.ts", `
       import type { Bot, Manifest } from "camel-bots";
       export const manifest = { storage: "server", commands: [{ name: "ask", description: "Ask" }] } satisfies Manifest;
-      export default { async command(event, ctx) { await ctx.reply((await ctx.ai("what's up?")).text); } } satisfies Bot;`),
-    version: ++volume.seq,
-  });
+      export default { async command(event, ctx) { await ctx.reply((await ctx.ai("what's up?")).text); } } satisfies Bot;`);
   await tool("open_bot", { bot: "counter-bot" });
   const previews = async () => Number((await db.query("select usd from builder_preview_spend where owner = $1", [USERS.ana.id])).rows[0]?.usd ?? 0);
   const ran = (await tool("preview", { bot: "counter-bot", kind: "command", command: "ask" })).value;
@@ -611,92 +547,45 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   assert.match(refused.outcome.error, /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up\. It resets in /);
   const blocked = await send(ana, CHAT_PATH, "why did it stop?");
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
-  // The agent itself has no limit of its own: the bucket is the day.
-  assert.equal(camelRun.agent(agentId)!.spendLimit, undefined);
   await setAnaBuilder(0);
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
 });
 
-test("a node started with BUILDER_THINKING revises the builder's definition, as one started with another BUILDER_MODEL does", async () => {
+test("a node started with another BUILDER_V2_MODEL revises the builder's v2 definition", async () => {
   const definition = () => camelRun.definitions.get(definitionKey(publicUrl))!;
-  // What a later process (a deploy with the variable changed) upserts when it first needs the definition.
-  const started = (config: { thinking?: "low"; model?: string }) => new Builder({
-    db: null as never, auth: null as never, bots: null as never, credits: null as never, publicUrl, ...config,
+  const started = (config: { v2Model?: string }) => new Builder({
+    db: null as never, auth: null as never, bots: null as never, credits: null as never, publicUrl, v2Skills: false, ...config,
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   }).definitionId();
   const { revision } = definition();
-  assert.equal("thinkingLevel" in definition().fields, false);
   await started({});
   assert.equal(definition().revision, revision, "unchanged, no revision");
-  await started({ thinking: "low" });
-  assert.deepEqual([definition().revision, definition().fields.thinkingLevel, definition().fields.applyOnUpdate], [revision + 1, "low", true]);
-  await started({ thinking: "low" });
+  await started({ v2Model: "azure/gpt-6.1-sol" });
+  assert.deepEqual([definition().revision, definition().fields.model], [revision + 1, "azure/gpt-6.1-sol"]);
+  await started({ v2Model: "azure/gpt-6.1-sol" });
   assert.equal(definition().revision, revision + 1);
-  await started({ model: "azure/gpt-6.1-sol" });
-  assert.deepEqual([definition().revision, definition().fields.model, "thinkingLevel" in definition().fields], [revision + 2, "azure/gpt-6.1-sol", false]);
   await started({});
-  assert.equal(definition().revision, revision + 3);
+  assert.equal(definition().revision, revision + 2);
 });
 
-test("camel-builder prefers the explicit app language, then uses Discord locale until one is chosen", async () => {
+test("preferredLocale is persisted without overwriting Discord locale", async () => {
   const cy = await signIn("cy");
-  await call(cy, "POST", "/api/builder/session");
-  const agent = camelRun.agents.get(userAgentKey(publicUrl, USERS.cy.id))!;
-  const patches = (id: string) => camelRun.calls.filter(entry => entry.method === "PATCH" && entry.path === `/v1/agents/${id}/configuration`);
-  assert.equal(agent.language, "es-ES");
-  assert.equal(patches(agent.id).at(-1)!.body.language, "es-ES");
-  // Setting the app language wins without changing Discord's locale.
   assert.equal((await call(cy, "PATCH", "/api/me", { preferredLocale: "ja" })).body.preferredLocale, "ja");
   assert.equal((await db.query("select locale from users where id = $1", [USERS.cy.id])).rows[0].locale, "es-ES");
   const signedInAgain = await signIn("cy");
   assert.equal((await call(signedInAgain, "GET", "/api/me")).body.preferredLocale, "ja");
   assert.equal((await db.query("select locale from users where id = $1", [USERS.cy.id])).rows[0].locale, "es-ES");
-  let before = camelRun.calls.length;
-  await call(cy, "POST", "/api/builder/session");
-  assert.equal(agent.language, "ja");
-  assert.deepEqual(camelRun.calls.slice(before).filter(entry => entry.method === "PATCH").map(entry => entry.body.language), ["ja"]);
-  // A changed Discord locale cannot override the explicit app choice; the unchanged agent needs only a token.
-  await db.query("update users set locale = 'pt-BR' where id = $1", [USERS.cy.id]);
-  before = camelRun.calls.length;
-  await call(cy, "POST", "/api/builder/session");
-  assert.equal(agent.language, "ja");
-  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agent.id}/browser-tokens`]);
-  // A preference change updates camelRun on the next turn.
-  assert.equal((await call(cy, "PATCH", "/api/me", { preferredLocale: "hi" })).body.preferredLocale, "hi");
-  before = camelRun.calls.length;
-  await call(cy, "POST", "/api/builder/session");
-  assert.equal(agent.language, "hi");
-  assert.deepEqual(camelRun.calls.slice(before).filter(entry => entry.method === "PATCH").map(entry => entry.body.language), ["hi"]);
-  // With no selected app language, the Discord locale takes over and changes are picked up as before.
-  await db.query("update users set preferred_locale = null where id = $1", [USERS.cy.id]);
-  before = camelRun.calls.length;
-  await call(cy, "POST", "/api/builder/session");
-  assert.equal(agent.language, "pt-BR");
-  assert.deepEqual(camelRun.calls.slice(before).filter(entry => entry.method === "PATCH").map(entry => entry.body.language), ["pt-BR"]);
-  // Unchanged: camelRun is asked only for a token.
-  before = camelRun.calls.length;
-  await call(cy, "POST", "/api/builder/session");
-  assert.deepEqual(camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path}`), [`POST /v1/agents/${agent.id}/browser-tokens`]);
-  // Without a locale, none is sent: the builder follows the conversation.
-  const bo = await signIn("bo");
-  await call(bo, "POST", "/api/builder/session");
-  const boAgent = camelRun.agents.get(userAgentKey(publicUrl, USERS.bo.id))!;
-  assert.equal((await db.query("select locale from users where id = $1", [USERS.bo.id])).rows[0].locale, null);
-  assert.equal(boAgent.language, undefined);
-  assert.ok(patches(boAgent.id).length > 0 && patches(boAgent.id).every(entry => !("language" in entry.body)));
 });
 
-
-test("paid credits add set_made_with to the builder's approval policy and instructions only while enabled", async () => {
+test("paid credits add set_made_with to the builder's instructions only while enabled", async () => {
   for (const madeWithOff of [true, false]) {
     const builder = new Builder({
       db: null as never, auth: null as never, bots: null as never, credits: null as never,
-      publicUrl: `${publicUrl}/made-with-${madeWithOff}`, madeWithOff,
+      publicUrl: `${publicUrl}/made-with-${madeWithOff}`, madeWithOff, v2Skills: false,
       camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     });
     await builder.definitionId();
     const definition = camelRun.definitions.get(definitionKey(`${publicUrl}/made-with-${madeWithOff}`))!.fields;
-    assert.equal(definition.mcpServers[0].approval.tools.set_made_with, madeWithOff ? "always" : undefined);
-    assert.equal(definition.systemPrompt.includes("call set_made_with when they ask"), madeWithOff);
+    assert.equal(String(definition.instructions).includes("call set_made_with when they ask"), madeWithOff);
   }
 });

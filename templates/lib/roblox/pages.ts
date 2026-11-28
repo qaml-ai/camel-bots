@@ -6,7 +6,7 @@ import { TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
 import { addBind, getServer, listBinds, removeBind } from "./store.ts";
 import { bindText, givableRanks, refuseBind, unboundRanks } from "./binds.ts";
-import { groupIdFrom, mayConfigure, rankingAllowed, rankingKey, readGroup } from "./reads.ts";
+import { groupIdFrom, isRobloxBusy, mayConfigure, rankingAllowed, rankingKey, readGroup } from "./reads.ts";
 
 export const SETUP = "roblox:setup";
 /** A setup step's customId: `roblox:setup:<step>:<caller>`, and more parts after it when the step needs them. */
@@ -27,9 +27,17 @@ const back = (caller: string) => button(TEXT.pages.back, step("card", caller));
 export async function rolesPage(ctx: Ctx, core: RobloxCore, guild: string, caller: string, page: number): Promise<LayoutMessage> {
   const settings = await core.settings(guild);
   const verification = core.module("verification") !== null;
-  const group = await readGroup(ctx, core, guild, settings.group);
+  let group = null;
+  let groupBusy = false;
+  try {
+    group = await readGroup(ctx, core, guild, settings.group);
+  } catch (error) {
+    if (!isRobloxBusy(error)) throw error;
+    groupBusy = true;
+  }
   const binds = await listBinds(ctx, guild);
   const lines: string[] = [];
+  if (groupBusy) lines.push(TEXT.rolesGroupBusy);
   if (!verification && settings.linkedRole) lines.push(TEXT.everyoneGets(roleMention(settings.linkedRole)));
   const exact = (rank: number) => binds.filter(bind => bind.kind === "rank" && bind.group_id === settings.group && bind.min_rank === rank && bind.max_rank === rank);
   const ranks = group ? [...givableRanks(group.roles)].reverse() : [];
@@ -96,7 +104,14 @@ async function addKind(event: InteractionEvent, ctx: Ctx, core: RobloxCore, code
   if (kind === "rank") {
     const other = event.fields?.group?.trim();
     if (other) {
-      const id = groupIdFrom(other), found = id ? await ctx.roblox.group(id) : null;
+      const id = groupIdFrom(other);
+      let found = null;
+      try {
+        found = id ? await ctx.roblox.group(id) : null;
+      } catch (error) {
+        if (isRobloxBusy(error)) return void await ctx.reply(privately(TEXT.busy));
+        throw error;
+      }
       if (!found) return void await ctx.reply(privately(TEXT.noSuchGroup));
       group = found;
     }

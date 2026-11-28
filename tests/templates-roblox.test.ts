@@ -669,3 +669,124 @@ test("the sweep queues no checks for a server the bot was removed from", { skip,
     assert.ok(!jobs.includes(IDS.guildB), "nothing is queued for the server it left");
   } finally { rig.close(); }
 });
+
+test("setup, link, rank sync, and read-only /roblox status diagnostic (before and after sync)", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    // 1. Unlinked admin runs /roblox setup: gets Link Roblox + I've linked, then links and refreshes.
+    roblox.unlink(IDS.ada);
+    const step1Unlinked = await rig.command("roblox setup", {}, { user: ada });
+    assert.match(answer(step1Unlinked), /Link your Roblox account to pick from your groups/);
+    assert.match(JSON.stringify(lastMessage(step1Unlinked)), /roblox:setup:group:/);
+    const cardId = rig.lastMessageId(step1Unlinked);
+    roblox.link(IDS.ada, 10);
+    const step1Linked = await rig.click(`roblox:setup:group:${IDS.ada}`, { user: ada, messageId: cardId });
+    assert.match(answer(step1Linked), /Ace Military/);
+
+    // 2. Pick group 500: before any sync runs, /roblox status reports "never run" and makes zero writes.
+    const step2 = await rig.click(`roblox:setup:gsel:${IDS.ada}`, { user: ada, values: [String(GROUP)], messageId: cardId });
+    assert.match(answer(step2), /What is this server for\?/);
+
+    const beforeStatus = await rig.command("roblox status", { member: IDS.cy }, { user: ada });
+    const beforeText = answer(beforeStatus);
+    assert.match(beforeText, /Ace Military/);
+    assert.match(beforeText, /\*\*Last successful sync\*\* never run/i);
+    assert.match(beforeText, /no Roblox account linked yet/i);
+    assert.match(beforeText, /Rank changes \(optional\)/i);
+    assert.match(beforeText, /No Open Cloud key saved/i);
+    assert.equal(roblox.changes.length, 0);
+    assert.deepEqual(held(rig, IDS.bo), []);
+
+    // 3. Apply the military preset, bind Sergeant (50) -> ROLE.sergeant, then member links & verifies.
+    ok(await rig.click(`roblox:setup:military:${IDS.ada}`, { user: ada, messageId: cardId }));
+    bind(rig, { min_rank: 50, max_rank: 50, role_id: ROLE.sergeant });
+    setRoblox(rig, { linkedRole: ROLE.linked, logChannel: LOG });
+
+    const verifyBo = await rig.command("roblox verify", {}, { user: bo });
+    assert.match(answer(verifyBo), /You're verified/);
+    assert.deepEqual(held(rig, IDS.bo), [ROLE.linked, ROLE.sergeant]);
+
+    const afterStatus = await rig.command("roblox status", { member: IDS.bo }, { user: ada });
+    const afterText = answer(afterStatus);
+    assert.match(afterText, /\*\*Last successful sync\*\* <t:\d+:R>/);
+    assert.match(afterText, /bo\\?_rbx/);
+    assert.match(afterText, /\*\*Sergeant\*\* \(50\)/);
+    assert.match(JSON.stringify(lastMessage(afterStatus)), /https:\/\/www\.roblox\.com\/users\/20\/profile/);
+    assert.equal(roblox.changes.length, 0, "status diagnostic never performs rank writes");
+  } finally { rig.close(); }
+});
+
+test("read-only /roblox status distinguishes missing Manage Roles permission, role hierarchy, deleted roles, and Roblox outage", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    setup(rig);
+    bind(rig, { min_rank: 50, max_rank: 50, role_id: ROLE.sergeant });
+    // Add a deleted Discord role binding and a stale Roblox rank binding.
+    bind(rig, { min_rank: 77, max_rank: 77, role_id: "400000000000000099" });
+
+    // 1. Deleted role + stale rank detected in read-only diagnostic.
+    const badBindings = await rig.command("roblox status", {}, { user: ada });
+    const badText = answer(badBindings);
+    assert.match(badText, /Invalid role mapping.*no longer exist in this server/i);
+    assert.match(badText, /Invalid rank mapping.*77.*no longer exists/i);
+    assert.match(badText, /Next step:/i);
+
+    // 2. Missing Discord Manage Roles permission (refused on addRole during sync).
+    rig.execIn(IDS.guildA, "delete from roblox_binds where role_id = ?", "400000000000000099");
+    rig.refusals.set("addRole", "Missing Permissions (Manage Roles)");
+    const permFail = await rig.command("roblox verify", {}, { user: bo });
+    assert.match(answer(permFail), /Staff have been told/i);
+    const permStatus = await rig.command("roblox status", { member: IDS.bo }, { user: ada });
+    assert.match(answer(permStatus), /Missing Manage Roles permission/i);
+    assert.match(answer(permStatus), /\*\*Last successful sync\*\* never run/i);
+    rig.refusals.delete("addRole");
+
+    // 3. Role hierarchy issue: bot role sits below a real server role (ADA_ROLE = Moderator).
+    rig.execIn(IDS.guildA, "delete from core_problems where module = 'roblox'");
+    bind(rig, { min_rank: 60, max_rank: 60, role_id: ADA_ROLE });
+    rig.botRole = { id: "100000000000000001", name: "camelBot", position: 1 };
+    const hierStatus = await rig.command("roblox status", { member: IDS.bo }, { user: ada });
+    assert.match(answer(hierStatus), /Role hierarchy.*sit at or above/i);
+    rig.botRole = undefined;
+
+    // 4. Temporary Roblox outage on status check & setup card reports busy cleanly (never "None" or crash).
+    const origGroup = roblox.group.bind(roblox);
+    roblox.group = async () => { throw new Error("Roblox's rate limit for a group's roles is used up: try again in 45 s"); };
+    const busyStatus = await rig.command("roblox status", {}, { user: ada });
+    assert.match(answer(busyStatus), /temporarily rate-limited or unreachable/i);
+    assert.match(answer(busyStatus), /Wait a minute/i);
+    const busySetup = await rig.command("roblox setup", {}, { user: ada });
+    assert.match(answer(busySetup), /temporarily rate-limited or unreachable/i);
+    roblox.group = origGroup;
+  } finally { rig.close(); }
+});
+
+test("transient Roblox outage leaves existing roles unchanged, then healthy retry updates roles", { skip, timeout: 120_000 }, async () => {
+  const { rig, roblox } = await robloxBot();
+  try {
+    setup(rig);
+    bind(rig, { min_rank: 50, max_rank: 50, role_id: ROLE.sergeant });
+    bind(rig, { min_rank: 60, max_rank: 60, role_id: ROLE.staffSergeant });
+
+    // Initial healthy sync: Bo gets Verified + Sergeant (rank 50).
+    ok(await press(rig, bo));
+    assert.deepEqual(held(rig, IDS.bo), [ROLE.linked, ROLE.sergeant]);
+
+    // Roblox experiences a transient 503 / unexpected response outage during sync.
+    const origGroups = roblox.groups.bind(roblox);
+    roblox.groups = async () => { throw new Error("Roblox returned an unexpected response for a user's groups; try again in a minute"); };
+    const duringOutage = await rig.command("roblox update", { member: IDS.bo }, { user: ada });
+    assert.match(answer(duringOutage), /Roblox is busy right now/i);
+    // Crucial: roles are NOT stripped on transient outage!
+    assert.deepEqual(held(rig, IDS.bo), [ROLE.linked, ROLE.sergeant]);
+    assert.equal(person(rig, IDS.bo)!.main_rank, 50);
+
+    // Outage clears and Bo was promoted to Staff Sergeant (60) on Roblox: healthy retry updates cleanly.
+    roblox.groups = origGroups;
+    roblox.join(20, GROUP, 60);
+    const afterRecovery = ok(await rig.command("roblox update", { member: IDS.bo }, { user: ada }));
+    assert.match(answer(afterRecovery), /Updated/i);
+    assert.deepEqual(held(rig, IDS.bo), [ROLE.linked, ROLE.staffSergeant]);
+    assert.equal(person(rig, IDS.bo)!.main_rank, 60);
+  } finally { rig.close(); }
+});

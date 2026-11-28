@@ -1,6 +1,15 @@
 import { STORAGE_TOTALS_SQL } from "./storage-totals.ts";
 import { eventHourWindow, eventWindow } from "./event-sql.ts";
 import type { Db } from "../db.ts";
+import {
+  readClickHouseBotUsage24h,
+  readClickHouseDailyEventStats,
+  readClickHouseErrorHandlers,
+  readClickHouseEventKindDays,
+  readClickHouseEventKindHours,
+  readClickHouseRolling7d,
+  withClickHouseFallback,
+} from "../analytics/index.ts";
 import type { BotManifest } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, MEMBER_RETENTION_DAYS } from "./events.ts";
@@ -10,6 +19,7 @@ import { raisedText, safetyLimitsChanged, safetyLimitsFrom } from "../shared/saf
 import { listChanges, type BotChangeRow } from "../api/bot-changes.ts";
 import { DASHBOARDS_ANNOUNCEMENT } from "../shared/announcements.ts";
 import { isSnowflake } from "../discord/api.ts";
+import { getVersionBlobStore, loadVersionBlob } from "../app/version-blobs.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -90,12 +100,13 @@ export const SIGNUP_SOURCE_SQL = (u: string) => `coalesce(nullif(${u}.signup_ref
  * counted apart too), failed and heard ones.
  */
 export async function users(db: Db, limit = 100) {
-  const { rows } = await db.query(`
-    with events as (
-      select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
-        count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard
-      from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.at > now() - interval '24 hours' group by e.bot
-    ),
+  const mapRow = (row: Record<string, any>) => ({
+    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, lastSeenAt: iso(row.last_seen_at),
+    bannedAt: iso(row.banned_at), builderMessages: row.builder_messages as number, bots: row.bots as number, live: row.live as number, drafts: (row.bots - row.live) as number,
+    used24h: row.used_24h as number, quiet24h: row.quiet_24h as number, failed24h: row.failed_24h as number, heard24h: row.heard_24h as number,
+    apps: row.apps as Array<{ id: string; name: string; status: string; gateway: string | null }>,
+  });
+  const selectBody = `
     -- Every message to camel-builder, for good (builder_daily; ops_events' builder_send is kept 14 days).
     sends as (select owner, sum(messages)::int as n from builder_daily group by owner)
     select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, u.last_seen_at, u.banned_at,
@@ -110,13 +121,45 @@ export async function users(db: Db, limit = 100) {
         from discord_apps a where a.owner = u.id) as apps
     from users u left join sends s on s.owner = u.id
     order by coalesce(u.last_seen_at, u.created_at) desc
-    limit $1`, [limit]);
-  return rows.map(row => ({
-    id: row.id as string, name: row.name as string, signedUpAt: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, lastSeenAt: iso(row.last_seen_at),
-    bannedAt: iso(row.banned_at), builderMessages: row.builder_messages as number, bots: row.bots as number, live: row.live as number, drafts: (row.bots - row.live) as number,
-    used24h: row.used_24h as number, quiet24h: row.quiet_24h as number, failed24h: row.failed_24h as number, heard24h: row.heard_24h as number,
-    apps: row.apps as Array<{ id: string; name: string; status: string; gateway: string | null }>,
-  }));
+    limit $1`;
+
+  return withClickHouseFallback(
+    db,
+    "ops_users",
+    async ch => {
+      const usageByBot = await readClickHouseBotUsage24h(ch);
+      const bots: string[] = [];
+      const usedCounts: number[] = [];
+      const quietCounts: number[] = [];
+      const failedCounts: number[] = [];
+      const heardCounts: number[] = [];
+      for (const [bot, stats] of usageByBot) {
+        if (!stats.n && !stats.quiet && !stats.failed && !stats.heard) continue;
+        bots.push(bot);
+        usedCounts.push(stats.n);
+        quietCounts.push(stats.quiet);
+        failedCounts.push(stats.failed);
+        heardCounts.push(stats.heard);
+      }
+      const { rows } = await db.query(`
+        with events as (
+          select bot, n, quiet, failed, heard
+          from unnest($2::text[], $3::int[], $4::int[], $5::int[], $6::int[]) as t(bot, n, quiet, failed, heard)
+        ),
+        ${selectBody}`, [limit, bots, usedCounts, quietCounts, failedCounts, heardCounts]);
+      return rows.map(mapRow);
+    },
+    async () => {
+      const { rows } = await db.query(`
+        with events as (
+          select e.bot, count(*) filter (where u.usage in ('used', 'quiet'))::int as n, count(*) filter (where u.usage = 'quiet')::int as quiet,
+            count(*) filter (where u.usage = 'failed')::int as failed, count(*) filter (where u.usage = 'heard')::int as heard
+          from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.at > now() - interval '24 hours' group by e.bot
+        ),
+        ${selectBody}`, [limit]);
+      return rows.map(mapRow);
+    },
+  );
 }
 
 /** A manifest as names and settings only: no agent instructions, no schemas. */
@@ -216,12 +259,20 @@ export async function changes(db: Db, filter: { bot?: string | undefined; by?: s
 export async function errors(db: Db, seconds: number, text: (value: unknown, chars: number) => string = clip, bots?: string[]) {
   const since = [seconds];
   const [handlers, tools, turns, http, gateway, apps, dropped] = await Promise.all([
-    db.query(`
-      select e.bot, d.name, e.kind, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind,
-        count(*)::int as n, max(e.at) as last_at, (array_agg(e.error order by e.id desc))[1] as example
-      from bot_events e left join discord_bots d using (bot)
-      where not e.ok and e.at > now() - make_interval(secs => $1) and ($2::text[] is null or e.bot = any($2))
-      group by 1, 2, 3, 4, 5 order by n desc limit 30`, [seconds, bots ?? null]),
+    withClickHouseFallback(
+      db,
+      "ops_errors_handlers",
+      ch => readClickHouseErrorHandlers(ch, db, { seconds, ...(bots ? { bots } : {}), text }),
+      async () => {
+        const { rows } = await db.query(`
+          select e.bot, d.name, e.kind, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind,
+            count(*)::int as n, max(e.at) as last_at, (array_agg(e.error order by e.id desc))[1] as example
+          from bot_events e left join discord_bots d using (bot)
+          where not e.ok and e.at > now() - make_interval(secs => $1) and ($2::text[] is null or e.bot = any($2))
+          group by 1, 2, 3, 4, 5 order by n desc limit 30`, [seconds, bots ?? null]);
+        return rows.map(row => ({ bot: row.bot as string, name: row.name as string | null, kind: row.kind as string, reason: row.reason as string, errorKind: row.error_kind as string, count: row.n as number, lastAt: iso(row.last_at), example: row.example ? text(row.example, 200) : null }));
+      },
+    ),
     db.query(`
       select subject as tool, ${ERROR_KIND_SQL("detail->>'error'")} as error_kind, count(*)::int as n, count(distinct detail->>'owner')::int as users,
         max(at) as last_at, (array_agg(detail->>'error' order by id desc))[1] as example
@@ -248,7 +299,7 @@ export async function errors(db: Db, seconds: number, text: (value: unknown, cha
       where dropped is not null and done_at > now() - make_interval(secs => $1) group by 1 order by n desc`, since),
   ]);
   return {
-    handlers: handlers.rows.map(row => ({ bot: row.bot as string, name: row.name as string | null, kind: row.kind as string, reason: row.reason as string, errorKind: row.error_kind as string, count: row.n as number, lastAt: iso(row.last_at), example: row.example ? text(row.example, 200) : null })),
+    handlers,
     builderTools: tools.rows.map(row => ({ tool: row.tool as string, errorKind: row.error_kind as string, count: row.n as number, users: row.users as number, lastAt: iso(row.last_at), example: row.example ? text(row.example, 200) : null })),
     // refused: the model provider's safety filter blocked it (src/app/refusal.ts), not a failure of ours.
     builderTurns: turns.rows.map(row => ({ owner: row.owner as string, error: row.error ? text(row.error, 200) : null, refused: row.refusal === true || providerRefusal(row.error), at: iso(row.at) })),
@@ -573,75 +624,158 @@ const UTC_TODAY = "(now() at time zone 'utc')::date";
  * (user_days). "The last N days" of builder_daily and user_days are N UTC days, today included.
  */
 export async function dashboardUsers(db: Db, team: string[]) {
-  const { rows } = await db.query(`
-    with ${eventWindow("now() - interval '7 days'", true)}, week as (
-      select bot, sum(n) filter (where usage in ('used', 'quiet'))::int as n,
-        sum(n) filter (where usage = 'quiet')::int as quiet, sum(n) filter (where usage = 'failed')::int as failed,
-        sum(n) filter (where usage = 'heard')::int as heard, sum(n) filter (where usage = 'untracked')::int as untracked
-      from event_counts group by bot
-    ),
-    -- Aggregate the week once per owner; correlated sums rescan every bot for every account and metric.
-    owned as (
-      select b.owner, count(*)::int as bots, count(r.bot)::int as live_bots,
-        coalesce(sum(w.n), 0)::int as events_7d, coalesce(sum(w.quiet), 0)::int as quiet_7d,
-        coalesce(sum(w.failed), 0)::int as failed_7d, coalesce(sum(w.heard), 0)::int as heard_7d,
-        coalesce(sum(w.untracked), 0)::int as untracked_7d, max(last.at) as last_bot_event
-      from app_bots b left join week w using (bot) left join bot_releases r using (bot)
-      left join lateral (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) last on true
-      group by b.owner
-    ),
-    reached as (
-      select owner, count(*)::int as people from (
-        select b.owner, e.user_id from event_people e join app_bots b using (bot) group by b.owner, e.user_id
-      ) p group by owner
-    ),
-    builder as (
-      select owner, sum(messages)::int as total,
-        coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 7), 0)::int as d7,
-        coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 14), 0)::int as d14,
-        coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 30), 0)::int as d30,
-        to_char(min(day), 'YYYY-MM-DD') as first_day, to_char(max(day), 'YYYY-MM-DD') as last_day
-      from builder_daily group by owner
-    ),
-    active as (select owner, count(*)::int as days from user_days where day > ${UTC_TODAY} - 30 group by owner),
-    dms as (select owner, count(*)::int as n from builder_dm_turns group by owner),
-    versions as (select b.owner, min(v.created_at) as first_at, count(*)::int as n from bot_versions v join app_bots b using (bot) group by b.owner)
-    select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, ${TEAM_SQL("u.id")} as team, u.last_seen_at,
-      (select max(s.created_at) from sessions s where s.user_id = u.id) as last_signin,
-      coalesce(o.bots, 0) as bots, coalesce(o.live_bots, 0) as live_bots,
-      coalesce(o.events_7d, 0) as events_7d, coalesce(o.quiet_7d, 0) as quiet_7d,
-      coalesce(o.failed_7d, 0) as failed_7d, coalesce(o.heard_7d, 0) as heard_7d,
-      coalesce(o.untracked_7d, 0) as untracked_7d,
-      coalesce(p.people, 0) as people_reached_7d,
-      o.last_bot_event,
-      (select coalesce(json_agg(json_build_object('name', a.name, 'status', a.status) order by a.created_at), '[]') from discord_apps a where a.owner = u.id) as own_apps,
-      coalesce(dm.n, 0) as dm_turns, coalesce(bd.d14, 0) as builder_turns_14d,
-      coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
-      bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
-      ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published,
-      u.app_booted_at, u.country, u.locale, u.banned_at,
-      (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
-      -- A grant is deleted when it is revoked (or a refresh token is used twice): then its first message's day.
-      coalesce((select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots'),
-        (select min(d.day)::timestamptz from builder_daily d where d.owner = u.id and d.source = 'mcp')) as mcp_connected_at,
-      (select coalesce(array_agg(distinct d.source order by d.source), '{}') from builder_daily d where d.owner = u.id) as builder_sources
-    from users u left join owned o on o.owner = u.id left join reached p on p.owner = u.id left join builder bd on bd.owner = u.id left join active ac on ac.owner = u.id
-      left join dms dm on dm.owner = u.id left join versions ve on ve.owner = u.id
-    order by u.created_at desc`, [team]);
-  return rows.map(row => ({
-    id: row.id as string, name: row.name as string, joined: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, team: row.team as boolean,
-    last_signin: iso(row.last_signin), last_seen: iso(row.last_seen_at),
-    bots: row.bots as number, live_bots: row.live_bots as number, events_7d: row.events_7d as number, quiet_7d: row.quiet_7d as number,
-    failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number, untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, last_bot_event: iso(row.last_bot_event),
-    own_apps: row.own_apps as Array<{ name: string; status: string }>, dm_turns: row.dm_turns as number, builder_turns_14d: row.builder_turns_14d as number,
-    builder_messages_total: row.builder_messages_total as number, builder_messages_7d: row.builder_messages_7d as number,
-    builder_messages_30d: row.builder_messages_30d as number, first_builder_message_day: row.first_builder_message_day as string | null,
-    last_builder_message_day: row.last_builder_message_day as string | null, active_days_30d: row.active_days_30d as number,
-    first_live_at: iso(row.first_live_at), versions_published: row.versions_published as number,
-    terms_via: row.terms_via as string | null,
-    mcp_connected_at: iso(row.mcp_connected_at), app_booted_at: iso(row.app_booted_at), builder_sources: row.builder_sources as string[],
-    country: row.country as string | null, locale: row.locale as string | null, banned_at: iso(row.banned_at),
-  }));
+  return withClickHouseFallback(
+    db,
+    "ops_dashboard_users",
+    async ch => {
+      const [rolling, ownedBots, meta] = await Promise.all([
+        readClickHouseRolling7d(ch),
+        db.query<{ bot: string; owner: string; live: boolean }>(
+          "select b.bot, b.owner, r.bot is not null as live from app_bots b left join bot_releases r using (bot)",
+        ),
+        db.query(`
+          with builder as (
+            select owner, sum(messages)::int as total,
+              coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 7), 0)::int as d7,
+              coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 14), 0)::int as d14,
+              coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 30), 0)::int as d30,
+              to_char(min(day), 'YYYY-MM-DD') as first_day, to_char(max(day), 'YYYY-MM-DD') as last_day
+            from builder_daily group by owner
+          ),
+          active as (select owner, count(*)::int as days from user_days where day > ${UTC_TODAY} - 30 group by owner),
+          dms as (select owner, count(*)::int as n from builder_dm_turns group by owner),
+          versions as (select b.owner, min(v.created_at) as first_at, count(*)::int as n from bot_versions v join app_bots b using (bot) group by b.owner)
+          select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, ${TEAM_SQL("u.id")} as team, u.last_seen_at,
+            (select max(s.created_at) from sessions s where s.user_id = u.id) as last_signin,
+            (select coalesce(json_agg(json_build_object('name', a.name, 'status', a.status) order by a.created_at), '[]') from discord_apps a where a.owner = u.id) as own_apps,
+            coalesce(dm.n, 0) as dm_turns, coalesce(bd.d14, 0) as builder_turns_14d,
+            coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
+            bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
+            ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published,
+            u.app_booted_at, u.country, u.locale, u.banned_at,
+            (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
+            coalesce((select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots'),
+              (select min(d.day)::timestamptz from builder_daily d where d.owner = u.id and d.source = 'mcp')) as mcp_connected_at,
+            (select coalesce(array_agg(distinct d.source order by d.source), '{}') from builder_daily d where d.owner = u.id) as builder_sources
+          from users u left join builder bd on bd.owner = u.id left join active ac on ac.owner = u.id
+            left join dms dm on dm.owner = u.id left join versions ve on ve.owner = u.id
+          order by u.created_at desc`, [team]),
+      ]);
+      const byOwner = new Map<string, {
+        bots: number; live_bots: number; events_7d: number; quiet_7d: number; failed_7d: number; heard_7d: number; untracked_7d: number;
+        people: Set<string>; last_bot_event: Date | null;
+      }>();
+      for (const b of ownedBots.rows) {
+        let cur = byOwner.get(b.owner);
+        if (!cur) {
+          cur = { bots: 0, live_bots: 0, events_7d: 0, quiet_7d: 0, failed_7d: 0, heard_7d: 0, untracked_7d: 0, people: new Set(), last_bot_event: null };
+          byOwner.set(b.owner, cur);
+        }
+        cur.bots++;
+        if (b.live) cur.live_bots++;
+        const stats = rolling.counts.get(b.bot);
+        if (stats) {
+          cur.events_7d += stats.events;
+          cur.quiet_7d += stats.quiet;
+          cur.failed_7d += stats.failed;
+          cur.heard_7d += stats.heard;
+          cur.untracked_7d += stats.untracked;
+        }
+        const people = rolling.peopleByBot.get(b.bot);
+        if (people) for (const u of people) cur.people.add(u);
+        const last = rolling.lastEventByBot.get(b.bot);
+        if (last && (!cur.last_bot_event || last > cur.last_bot_event)) cur.last_bot_event = last;
+      }
+      return meta.rows.map(row => {
+        const o = byOwner.get(row.id as string);
+        return {
+          id: row.id as string, name: row.name as string, joined: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, team: row.team as boolean,
+          last_signin: iso(row.last_signin), last_seen: iso(row.last_seen_at),
+          bots: o?.bots ?? 0, live_bots: o?.live_bots ?? 0, events_7d: o?.events_7d ?? 0, quiet_7d: o?.quiet_7d ?? 0,
+          failed_7d: o?.failed_7d ?? 0, heard_7d: o?.heard_7d ?? 0, untracked_7d: o?.untracked_7d ?? 0, people_reached_7d: o?.people.size ?? 0, last_bot_event: iso(o?.last_bot_event),
+          own_apps: row.own_apps as Array<{ name: string; status: string }>, dm_turns: row.dm_turns as number, builder_turns_14d: row.builder_turns_14d as number,
+          builder_messages_total: row.builder_messages_total as number, builder_messages_7d: row.builder_messages_7d as number,
+          builder_messages_30d: row.builder_messages_30d as number, first_builder_message_day: row.first_builder_message_day as string | null,
+          last_builder_message_day: row.last_builder_message_day as string | null, active_days_30d: row.active_days_30d as number,
+          first_live_at: iso(row.first_live_at), versions_published: row.versions_published as number,
+          terms_via: row.terms_via as string | null,
+          mcp_connected_at: iso(row.mcp_connected_at), app_booted_at: iso(row.app_booted_at), builder_sources: row.builder_sources as string[],
+          country: row.country as string | null, locale: row.locale as string | null, banned_at: iso(row.banned_at),
+        };
+      });
+    },
+    async () => {
+      const { rows } = await db.query(`
+        with ${eventWindow("now() - interval '7 days'", true)}, week as (
+          select bot, sum(n) filter (where usage in ('used', 'quiet'))::int as n,
+            sum(n) filter (where usage = 'quiet')::int as quiet, sum(n) filter (where usage = 'failed')::int as failed,
+            sum(n) filter (where usage = 'heard')::int as heard, sum(n) filter (where usage = 'untracked')::int as untracked
+          from event_counts group by bot
+        ),
+        -- Aggregate the week once per owner; correlated sums rescan every bot for every account and metric.
+        owned as (
+          select b.owner, count(*)::int as bots, count(r.bot)::int as live_bots,
+            coalesce(sum(w.n), 0)::int as events_7d, coalesce(sum(w.quiet), 0)::int as quiet_7d,
+            coalesce(sum(w.failed), 0)::int as failed_7d, coalesce(sum(w.heard), 0)::int as heard_7d,
+            coalesce(sum(w.untracked), 0)::int as untracked_7d, max(last.at) as last_bot_event
+          from app_bots b left join week w using (bot) left join bot_releases r using (bot)
+          left join lateral (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) last on true
+          group by b.owner
+        ),
+        reached as (
+          select owner, count(*)::int as people from (
+            select b.owner, e.user_id from event_people e join app_bots b using (bot) group by b.owner, e.user_id
+          ) p group by owner
+        ),
+        builder as (
+          select owner, sum(messages)::int as total,
+            coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 7), 0)::int as d7,
+            coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 14), 0)::int as d14,
+            coalesce(sum(messages) filter (where day > ${UTC_TODAY} - 30), 0)::int as d30,
+            to_char(min(day), 'YYYY-MM-DD') as first_day, to_char(max(day), 'YYYY-MM-DD') as last_day
+          from builder_daily group by owner
+        ),
+        active as (select owner, count(*)::int as days from user_days where day > ${UTC_TODAY} - 30 group by owner),
+        dms as (select owner, count(*)::int as n from builder_dm_turns group by owner),
+        versions as (select b.owner, min(v.created_at) as first_at, count(*)::int as n from bot_versions v join app_bots b using (bot) group by b.owner)
+        select u.id, u.name, u.created_at, u.signup_ref, ${SIGNUP_SOURCE_SQL("u")} as source, ${TEAM_SQL("u.id")} as team, u.last_seen_at,
+          (select max(s.created_at) from sessions s where s.user_id = u.id) as last_signin,
+          coalesce(o.bots, 0) as bots, coalesce(o.live_bots, 0) as live_bots,
+          coalesce(o.events_7d, 0) as events_7d, coalesce(o.quiet_7d, 0) as quiet_7d,
+          coalesce(o.failed_7d, 0) as failed_7d, coalesce(o.heard_7d, 0) as heard_7d,
+          coalesce(o.untracked_7d, 0) as untracked_7d,
+          coalesce(p.people, 0) as people_reached_7d,
+          o.last_bot_event,
+          (select coalesce(json_agg(json_build_object('name', a.name, 'status', a.status) order by a.created_at), '[]') from discord_apps a where a.owner = u.id) as own_apps,
+          coalesce(dm.n, 0) as dm_turns, coalesce(bd.d14, 0) as builder_turns_14d,
+          coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
+          bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
+          ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published,
+          u.app_booted_at, u.country, u.locale, u.banned_at,
+          (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
+          -- A grant is deleted when it is revoked (or a refresh token is used twice): then its first message's day.
+          coalesce((select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots'),
+            (select min(d.day)::timestamptz from builder_daily d where d.owner = u.id and d.source = 'mcp')) as mcp_connected_at,
+          (select coalesce(array_agg(distinct d.source order by d.source), '{}') from builder_daily d where d.owner = u.id) as builder_sources
+        from users u left join owned o on o.owner = u.id left join reached p on p.owner = u.id left join builder bd on bd.owner = u.id left join active ac on ac.owner = u.id
+          left join dms dm on dm.owner = u.id left join versions ve on ve.owner = u.id
+        order by u.created_at desc`, [team]);
+      return rows.map(row => ({
+        id: row.id as string, name: row.name as string, joined: iso(row.created_at), ref: row.signup_ref as string | null, source: row.source as string, team: row.team as boolean,
+        last_signin: iso(row.last_signin), last_seen: iso(row.last_seen_at),
+        bots: row.bots as number, live_bots: row.live_bots as number, events_7d: row.events_7d as number, quiet_7d: row.quiet_7d as number,
+        failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number, untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, last_bot_event: iso(row.last_bot_event),
+        own_apps: row.own_apps as Array<{ name: string; status: string }>, dm_turns: row.dm_turns as number, builder_turns_14d: row.builder_turns_14d as number,
+        builder_messages_total: row.builder_messages_total as number, builder_messages_7d: row.builder_messages_7d as number,
+        builder_messages_30d: row.builder_messages_30d as number, first_builder_message_day: row.first_builder_message_day as string | null,
+        last_builder_message_day: row.last_builder_message_day as string | null, active_days_30d: row.active_days_30d as number,
+        first_live_at: iso(row.first_live_at), versions_published: row.versions_published as number,
+        terms_via: row.terms_via as string | null,
+        mcp_connected_at: iso(row.mcp_connected_at), app_booted_at: iso(row.app_booted_at), builder_sources: row.builder_sources as string[],
+        country: row.country as string | null, locale: row.locale as string | null, banned_at: iso(row.banned_at),
+      }));
+    },
+  );
 }
 
 /**
@@ -649,38 +783,76 @@ export async function dashboardUsers(db: Db, team: string[]) {
  * the people it reached other than its owner (people_reached_others_7d).
  */
 export async function dashboardBots(db: Db, team: string[]) {
-  const { rows } = await db.query(`
-    with ${eventWindow("now() - interval '7 days'", true)}, counts as (
-      select bot, sum(n) filter (where usage in ('used', 'quiet'))::int as n,
-        sum(n) filter (where usage = 'quiet')::int as quiet, sum(n) filter (where usage = 'failed')::int as failed,
-        sum(n) filter (where usage = 'heard')::int as heard, sum(n) filter (where usage = 'untracked')::int as untracked
-      from event_counts group by bot
-    ), people as (
-      select e.bot, count(*)::int as people,
-        count(*) filter (where e.user_id <> b.owner)::int as others
-      from (select bot, user_id from event_people group by bot, user_id) e
-      left join app_bots b using (bot) group by e.bot
-    ), week as (select * from counts full join people using (bot)), storage_totals as (${STORAGE_TOTALS_SQL})
-    select b.bot, d.name, b.owner, u.name as owner_name, ${TEAM_SQL("b.owner")} as team, b.created_at, b.paused, b.banned_at,
-      r.version as live_version, r.released_at, a.name as app_name,
-      (select count(*)::int from discord_bindings g where g.bot = b.bot) as servers,
-      coalesce(w.n, 0) as events_7d, coalesce(w.quiet, 0) as quiet_7d, coalesce(w.failed, 0) as failed_7d, coalesce(w.heard, 0) as heard_7d,
-      coalesce(w.untracked, 0) as untracked_7d,
-      coalesce(w.people, 0) as people_reached_7d, coalesce(w.others, 0) as people_reached_others_7d,
-      (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_event, sl.limits as safety_limits, sn.bytes as database_bytes
-    from app_bots b left join discord_bots d using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
-      left join discord_apps a on a.application_id = d.app left join week w using (bot) left join bot_safety_limits sl using (bot) left join storage_totals sn using (bot)
-    order by b.created_at desc`, [team]);
-  return rows.map(row => ({
-    id: row.bot as string, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: row.owner as string, team: row.team as boolean,
-    created: iso(row.created_at), live_version: row.live_version as number | null, published: iso(row.released_at),
-    runs_on: row.app_name ? `own app: ${row.app_name as string}` : "shared camel app", servers: row.servers as number,
-    events_7d: row.events_7d as number, quiet_7d: row.quiet_7d as number, failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number,
-    untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, people_reached_others_7d: row.people_reached_others_7d as number,
-    last_event: iso(row.last_event), paused: Boolean(row.paused), banned_at: iso(row.banned_at),
-    raised_safety_limits: row.safety_limits && safetyLimitsChanged(safetyLimitsFrom(row.safety_limits)) ? raisedText(safetyLimitsFrom(row.safety_limits)) : null,
-    database_mb: row.database_bytes === null ? null : Math.round(Number(row.database_bytes) / 104857.6) / 10,
-  }));
+  return withClickHouseFallback(
+    db,
+    "ops_dashboard_bots",
+    async ch => {
+      const [rolling, meta] = await Promise.all([
+        readClickHouseRolling7d(ch),
+        db.query(`
+          with storage_totals as (${STORAGE_TOTALS_SQL})
+          select b.bot, d.name, b.owner, u.name as owner_name, ${TEAM_SQL("b.owner")} as team, b.created_at, b.paused, b.banned_at,
+            r.version as live_version, r.released_at, a.name as app_name,
+            (select count(*)::int from discord_bindings g where g.bot = b.bot) as servers,
+            sl.limits as safety_limits, sn.bytes as database_bytes
+          from app_bots b left join discord_bots d using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
+            left join discord_apps a on a.application_id = d.app left join bot_safety_limits sl using (bot) left join storage_totals sn using (bot)
+          order by b.created_at desc`, [team]),
+      ]);
+      return meta.rows.map(row => {
+        const botId = row.bot as string;
+        const ownerId = row.owner as string;
+        const stats = rolling.counts.get(botId);
+        const people = rolling.peopleByBot.get(botId);
+        let others = 0;
+        if (people) for (const u of people) if (u !== ownerId) others++;
+        return {
+          id: botId, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: ownerId, team: row.team as boolean,
+          created: iso(row.created_at), live_version: row.live_version as number | null, published: iso(row.released_at),
+          runs_on: row.app_name ? `own app: ${row.app_name as string}` : "shared camel app", servers: row.servers as number,
+          events_7d: stats?.events ?? 0, quiet_7d: stats?.quiet ?? 0, failed_7d: stats?.failed ?? 0, heard_7d: stats?.heard ?? 0,
+          untracked_7d: stats?.untracked ?? 0, people_reached_7d: people?.size ?? 0, people_reached_others_7d: others,
+          last_event: iso(rolling.lastEventByBot.get(botId)), paused: Boolean(row.paused), banned_at: iso(row.banned_at),
+          raised_safety_limits: row.safety_limits && safetyLimitsChanged(safetyLimitsFrom(row.safety_limits)) ? raisedText(safetyLimitsFrom(row.safety_limits)) : null,
+          database_mb: row.database_bytes === null ? null : Math.round(Number(row.database_bytes) / 104857.6) / 10,
+        };
+      });
+    },
+    async () => {
+      const { rows } = await db.query(`
+        with ${eventWindow("now() - interval '7 days'", true)}, counts as (
+          select bot, sum(n) filter (where usage in ('used', 'quiet'))::int as n,
+            sum(n) filter (where usage = 'quiet')::int as quiet, sum(n) filter (where usage = 'failed')::int as failed,
+            sum(n) filter (where usage = 'heard')::int as heard, sum(n) filter (where usage = 'untracked')::int as untracked
+          from event_counts group by bot
+        ), people as (
+          select e.bot, count(*)::int as people,
+            count(*) filter (where e.user_id <> b.owner)::int as others
+          from (select bot, user_id from event_people group by bot, user_id) e
+          left join app_bots b using (bot) group by e.bot
+        ), week as (select * from counts full join people using (bot)), storage_totals as (${STORAGE_TOTALS_SQL})
+        select b.bot, d.name, b.owner, u.name as owner_name, ${TEAM_SQL("b.owner")} as team, b.created_at, b.paused, b.banned_at,
+          r.version as live_version, r.released_at, a.name as app_name,
+          (select count(*)::int from discord_bindings g where g.bot = b.bot) as servers,
+          coalesce(w.n, 0) as events_7d, coalesce(w.quiet, 0) as quiet_7d, coalesce(w.failed, 0) as failed_7d, coalesce(w.heard, 0) as heard_7d,
+          coalesce(w.untracked, 0) as untracked_7d,
+          coalesce(w.people, 0) as people_reached_7d, coalesce(w.others, 0) as people_reached_others_7d,
+          (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_event, sl.limits as safety_limits, sn.bytes as database_bytes
+        from app_bots b left join discord_bots d using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
+          left join discord_apps a on a.application_id = d.app left join week w using (bot) left join bot_safety_limits sl using (bot) left join storage_totals sn using (bot)
+        order by b.created_at desc`, [team]);
+      return rows.map(row => ({
+        id: row.bot as string, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: row.owner as string, team: row.team as boolean,
+        created: iso(row.created_at), live_version: row.live_version as number | null, published: iso(row.released_at),
+        runs_on: row.app_name ? `own app: ${row.app_name as string}` : "shared camel app", servers: row.servers as number,
+        events_7d: row.events_7d as number, quiet_7d: row.quiet_7d as number, failed_7d: row.failed_7d as number, heard_7d: row.heard_7d as number,
+        untracked_7d: row.untracked_7d as number, people_reached_7d: row.people_reached_7d as number, people_reached_others_7d: row.people_reached_others_7d as number,
+        last_event: iso(row.last_event), paused: Boolean(row.paused), banned_at: iso(row.banned_at),
+        raised_safety_limits: row.safety_limits && safetyLimitsChanged(safetyLimitsFrom(row.safety_limits)) ? raisedText(safetyLimitsFrom(row.safety_limits)) : null,
+        database_mb: row.database_bytes === null ? null : Math.round(Number(row.database_bytes) / 104857.6) / 10,
+      }));
+    },
+  );
 }
 
 /**
@@ -734,27 +906,94 @@ export async function signupsDaily(db: Db, team: string[], days: number) {
  * windows also read their first partial hour from raw events.
  */
 export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", count: number) {
-  // Days back in hours: a timestamptz's day arithmetic follows the session's time zone (DST), and UTC days have 24.
-  const since = by === "day" ? "date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))" : "now() - make_interval(hours => $2)";
-  const { rows } = await db.query(`
-    with ${by === "day" ? eventWindow(since) : eventHourWindow(since)}, counts as (
-      select ${by === "day" ? "c.day::timestamp at time zone 'UTC'" : "c.hour"} as hour, c.kind,
-        coalesce(${TEAM_SQL("b.owner")}, false) as team, c.usage, sum(c.n) as n
-      from ${by === "day" ? "event_counts" : "hour_counts"} c left join app_bots b using (bot) group by 1, 2, 3, 4
-    )
-    select hour, kind, team,
-      coalesce(sum(n) filter (where usage <> 'failed'), 0)::int as ok,
-      coalesce(sum(n) filter (where usage = 'failed'), 0)::int as failed,
-      coalesce(sum(n) filter (where usage = 'used'), 0)::int as used,
-      coalesce(sum(n) filter (where usage = 'quiet'), 0)::int as quiet,
-      coalesce(sum(n) filter (where usage = 'ai'), 0)::int as ai,
-      coalesce(sum(n) filter (where usage = 'heard'), 0)::int as heard,
-      coalesce(sum(n) filter (where usage = 'untracked'), 0)::int as untracked
-    from counts group by 1, 2, 3 order by 1, 2, 3`, [team, count]);
-  return rows.map(row => ({
-    hour: iso(row.hour), kind: row.kind as string, ok: row.ok as number, failed: row.failed as number, used: row.used as number, quiet: row.quiet as number,
-    ai: row.ai as number, heard: row.heard as number, untracked: row.untracked as number, team: row.team as boolean,
-  }));
+  return withClickHouseFallback(
+    db,
+    by === "day" ? "ops_events_daily" : "ops_events_hourly",
+    async ch => {
+      const [{ rows: teamRows }, rawRows, pgHistoryRes] = await Promise.all([
+        db.query<{ bot: string }>(`select bot from app_bots b where ${TEAM_SQL("b.owner")}`, [team]),
+        by === "day"
+          ? readClickHouseEventKindDays(ch, { days: count }).then(rows =>
+              rows.map(row => ({ hour: `${row.day}T00:00:00.000Z`, bot: row.bot, kind: row.kind, usage: row.usage, n: row.n })),
+            )
+          : readClickHouseEventKindHours(ch, { hours: count }),
+        by === "day"
+          ? db.query<{ hour: Date; bot: string; kind: string; usage: string; n: string | number }>(`
+              select (c.day::timestamp at time zone 'UTC') as hour, c.bot, c.kind, c.usage, c.n
+              from ops_event_counts c
+              join ops_event_days d on d.day = c.day
+              where d.through >= (d.day + 1)::timestamp at time zone 'UTC'
+                and c.day >= (now() at time zone 'UTC')::date - ($1::int - 1)`, [count]).catch(() => ({ rows: [] }))
+          : db.query<{ hour: Date; bot: string; kind: string; usage: string; n: string | number }>(`
+              select h.hour, h.bot, h.kind, h.usage, h.n
+              from ops_event_kind_hours h
+              join ops_event_kind_days d on d.day = h.day
+              where d.through >= (d.day + 1)::timestamp at time zone 'UTC'
+                and h.hour >= now() - make_interval(hours => $1::int)`, [count]).catch(() => ({ rows: [] })),
+      ]);
+      const pgCoveredBuckets = new Set<string>();
+      const pgRows = pgHistoryRes.rows.map(row => {
+        const hourIso = row.hour instanceof Date ? row.hour.toISOString() : new Date(row.hour).toISOString();
+        pgCoveredBuckets.add(hourIso);
+        return { hour: hourIso, bot: row.bot, kind: row.kind, usage: row.usage, n: Number(row.n) };
+      });
+      // Blend completed historical PG rollup buckets (pre-WAE) with live WAE buckets (post-cutover):
+      const mergedRows = [
+        ...pgRows,
+        ...rawRows.filter(row => !pgCoveredBuckets.has(row.hour)),
+      ];
+      const teamBots = new Set(teamRows.map(row => row.bot));
+      const grouped = new Map<string, {
+        hour: string; kind: string; ok: number; failed: number; used: number; quiet: number; ai: number; heard: number; untracked: number; team: boolean;
+      }>();
+      for (const row of mergedRows) {
+        if (!row.n) continue;
+        const isTeam = teamBots.has(row.bot);
+        const key = `${row.hour}\0${row.kind}\0${isTeam ? "1" : "0"}`;
+        let entry = grouped.get(key);
+        if (!entry) {
+          entry = { hour: row.hour, kind: row.kind, ok: 0, failed: 0, used: 0, quiet: 0, ai: 0, heard: 0, untracked: 0, team: isTeam };
+          grouped.set(key, entry);
+        }
+        if (row.usage === "failed") {
+          entry.failed += row.n;
+        } else {
+          entry.ok += row.n;
+          if (row.usage === "used") entry.used += row.n;
+          else if (row.usage === "quiet") entry.quiet += row.n;
+          else if (row.usage === "ai") entry.ai += row.n;
+          else if (row.usage === "heard") entry.heard += row.n;
+          else if (row.usage === "untracked") entry.untracked += row.n;
+        }
+      }
+      return [...grouped.values()].sort((a, b) =>
+        a.hour.localeCompare(b.hour) || a.kind.localeCompare(b.kind) || Number(a.team) - Number(b.team),
+      );
+    },
+    async () => {
+      // Days back in hours: a timestamptz's day arithmetic follows the session's time zone (DST), and UTC days have 24.
+      const since = by === "day" ? "date_trunc('day', now(), 'UTC') - make_interval(hours => 24 * ($2 - 1))" : "now() - make_interval(hours => $2)";
+      const { rows } = await db.query(`
+        with ${by === "day" ? eventWindow(since) : eventHourWindow(since)}, counts as (
+          select ${by === "day" ? "c.day::timestamp at time zone 'UTC'" : "c.hour"} as hour, c.kind,
+            coalesce(${TEAM_SQL("b.owner")}, false) as team, c.usage, sum(c.n) as n
+          from ${by === "day" ? "event_counts" : "hour_counts"} c left join app_bots b using (bot) group by 1, 2, 3, 4
+        )
+        select hour, kind, team,
+          coalesce(sum(n) filter (where usage <> 'failed'), 0)::int as ok,
+          coalesce(sum(n) filter (where usage = 'failed'), 0)::int as failed,
+          coalesce(sum(n) filter (where usage = 'used'), 0)::int as used,
+          coalesce(sum(n) filter (where usage = 'quiet'), 0)::int as quiet,
+          coalesce(sum(n) filter (where usage = 'ai'), 0)::int as ai,
+          coalesce(sum(n) filter (where usage = 'heard'), 0)::int as heard,
+          coalesce(sum(n) filter (where usage = 'untracked'), 0)::int as untracked
+        from counts group by 1, 2, 3 order by 1, 2, 3`, [team, count]);
+      return rows.map(row => ({
+        hour: iso(row.hour), kind: row.kind as string, ok: row.ok as number, failed: row.failed as number, used: row.used as number, quiet: row.quiet as number,
+        ai: row.ai as number, heard: row.heard as number, untracked: row.untracked as number, team: row.team as boolean,
+      }));
+    },
+  );
 }
 
 /**
@@ -772,66 +1011,168 @@ export async function eventsHourly(db: Db, team: string[], by: "hour" | "day", c
 export async function daily(db: Db, team: string[], days: number) {
   const first = `(${UTC_TODAY} - ($2::int - 1))`;
   const since = `(${first}::timestamp at time zone 'utc')`;
-  const { rows } = await db.query(`
-    with ${eventWindow(since, false, false)}, span as (select ${first} + n as day from generate_series(0, $2::int - 1) n),
-    team_bots as (select bot from app_bots b where ${TEAM_SQL("b.owner")}),
-    signups as (
-      select (u.created_at at time zone 'utc')::date as day, count(*)::int as n from users u
-      where u.created_at >= ${since} and not ${TEAM_SQL("u.id")} group by 1
-    ),
-    builders as (
-      select d.day, count(distinct d.owner)::int as owners, sum(d.messages)::int as messages from builder_daily d
-      where d.day >= ${first} and not ${TEAM_SQL("d.owner")} group by 1
-    ),
-    active as (select a.day, count(*)::int as n from user_days a where a.day >= ${first} and not ${TEAM_SQL("a.owner")} group by 1),
-    created as (
-      select (b.created_at at time zone 'utc')::date as day, count(*)::int as n from app_bots b
-      where b.created_at >= ${since} and not ${TEAM_SQL("b.owner")} group by 1
-    ),
-    first_live as (
-      select (f.at at time zone 'utc')::date as day, count(*)::int as n
-      from (select v.bot, min(v.created_at) as at from bot_versions v where v.bot not in (select bot from team_bots) group by v.bot) f
-      where f.at >= ${since} group by 1
-    ),
-    versions as (
-      select (v.created_at at time zone 'utc')::date as day, count(*)::int as n from bot_versions v
-      where v.created_at >= ${since} and v.bot not in (select bot from team_bots) group by 1
-    ), bot_counts as (
-      select day, bot, coalesce(sum(n) filter (where usage in ('used','quiet')),0) as n,
-        coalesce(sum(n) filter (where usage='failed'),0) as failed,
-        coalesce(sum(n) filter (where usage='quiet'),0) as quiet,
-        coalesce(sum(n) filter (where usage='heard'),0) as heard,
-        coalesce(sum(n) filter (where usage='ai'),0) as ai,
-        coalesce(sum(n) filter (where usage='untracked'),0) as untracked
-      from event_counts where bot not in (select bot from team_bots) group by day,bot
-    ), event_days as (
-      select day, sum(n)::int as events, sum(failed)::int as failed_events, sum(quiet)::int as quiet,
-        sum(heard)::int as heard, sum(ai)::int as ai, sum(untracked)::int as untracked_events,
-        count(*) filter (where n>0)::int as bots_active from bot_counts group by day
-    ), people_days as (
-      -- The covering (day, user_id, bot) index keeps each day's exact distinct set ordered and small.
-      select s.day, p.people_reached from span s cross join lateral (
-        select count(distinct user_id)::int as people_reached from event_people
-        where day = s.day and bot not in (select bot from team_bots)
-      ) p
-    )
-    select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
-      coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
-      coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, coalesce(ev.bots_active, 0) as bots_active, coalesce(ev.events, 0) as events, coalesce(ev.failed_events, 0) as failed_events,
-      -- Members are kept 30 days (forgetEventMembers): a day before that has no people reached to count.
-      case when s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' then null else coalesce(ep.people_reached, 0) end as people_reached,
-      coalesce(ev.quiet, 0) as quiet, coalesce(ev.heard, 0) as heard, coalesce(ev.ai, 0) as ai, coalesce(ev.untracked_events, 0) as untracked_events
-    from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
-      left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
-      left join event_days ev using(day) left join people_days ep using(day)
-    order by s.day`, [team, days]);
-  return rows.map(row => ({
-    day: row.day as string, signups: row.signups as number, builders_active: row.builders_active as number, builder_messages: row.builder_messages as number,
-    active_users: row.active_users as number, bots_created: row.bots_created as number, bots_first_live: row.bots_first_live as number,
-    versions_published: row.versions_published as number, bots_active: row.bots_active as number, events: row.events as number,
-    failed_events: row.failed_events as number, people_reached: row.people_reached as number | null, quiet: row.quiet as number, heard: row.heard as number,
-    ai: row.ai as number, untracked_events: row.untracked_events as number,
-  }));
+  return withClickHouseFallback(
+    db,
+    "ops_daily",
+    async ch => {
+      const [{ rows: teamRows }, { rows: baseRows }] = await Promise.all([
+        db.query<{ bot: string }>(`select bot from app_bots b where ${TEAM_SQL("b.owner")}`, [team]),
+        db.query(`
+          with span as (select ${first} + n as day from generate_series(0, $2::int - 1) n),
+          team_bots as (select bot from app_bots b where ${TEAM_SQL("b.owner")}),
+          signups as (
+            select (u.created_at at time zone 'utc')::date as day, count(*)::int as n from users u
+            where u.created_at >= ${since} and not ${TEAM_SQL("u.id")} group by 1
+          ),
+          builders as (
+            select d.day, count(distinct d.owner)::int as owners, sum(d.messages)::int as messages from builder_daily d
+            where d.day >= ${first} and not ${TEAM_SQL("d.owner")} group by 1
+          ),
+          active as (select a.day, count(*)::int as n from user_days a where a.day >= ${first} and not ${TEAM_SQL("a.owner")} group by 1),
+          created as (
+            select (b.created_at at time zone 'utc')::date as day, count(*)::int as n from app_bots b
+            where b.created_at >= ${since} and not ${TEAM_SQL("b.owner")} group by 1
+          ),
+          first_live as (
+            select (f.at at time zone 'utc')::date as day, count(*)::int as n
+            from (select v.bot, min(v.created_at) as at from bot_versions v where v.bot not in (select bot from team_bots) group by v.bot) f
+            where f.at >= ${since} group by 1
+          ),
+          versions as (
+            select (v.created_at at time zone 'utc')::date as day, count(*)::int as n from bot_versions v
+            where v.created_at >= ${since} and v.bot not in (select bot from team_bots) group by 1
+          ),
+          pg_done as (
+            select day from ops_event_days where day >= ${first} and through >= (day + 1)::timestamp at time zone 'utc'
+          ),
+          pg_bot_counts as (
+            select c.day, c.bot,
+              coalesce(sum(c.n) filter (where c.usage in ('used','quiet')), 0) as n,
+              coalesce(sum(c.n) filter (where c.usage = 'failed'), 0) as failed,
+              coalesce(sum(c.n) filter (where c.usage = 'quiet'), 0) as quiet,
+              coalesce(sum(c.n) filter (where c.usage = 'heard'), 0) as heard,
+              coalesce(sum(c.n) filter (where c.usage = 'ai'), 0) as ai,
+              coalesce(sum(c.n) filter (where c.usage = 'untracked'), 0) as untracked
+            from ops_event_counts c join pg_done d using (day)
+            where c.bot not in (select bot from team_bots) group by c.day, c.bot
+          ),
+          pg_event_days as (
+            select day, sum(n)::int as events, sum(failed)::int as failed_events, sum(quiet)::int as quiet,
+              sum(heard)::int as heard, sum(ai)::int as ai, sum(untracked)::int as untracked_events,
+              count(*) filter (where n > 0)::int as bots_active
+            from pg_bot_counts group by day
+          ),
+          pg_people_days as (
+            select d.day, p.people_reached from pg_done d cross join lateral (
+              select count(distinct user_id)::int as people_reached from ops_event_people
+              where day = d.day and bot not in (select bot from team_bots)
+            ) p
+          )
+          select to_char(s.day, 'YYYY-MM-DD') as day, now() as clock,
+            s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' as before_member_window,
+            coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
+            coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
+            coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published,
+            (pd.day is not null) as pg_rolled_up,
+            coalesce(pev.bots_active, 0) as pg_bots_active, coalesce(pev.events, 0) as pg_events,
+            coalesce(pev.failed_events, 0) as pg_failed_events, coalesce(pp.people_reached, 0) as pg_people_reached,
+            coalesce(pev.quiet, 0) as pg_quiet, coalesce(pev.heard, 0) as pg_heard,
+            coalesce(pev.ai, 0) as pg_ai, coalesce(pev.untracked_events, 0) as pg_untracked_events
+          from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
+            left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
+            left join pg_done pd using (day) left join pg_event_days pev using (day) left join pg_people_days pp using (day)
+          order by s.day`, [team, days]),
+      ]);
+      const now = (baseRows[0]?.clock as Date | undefined) ?? new Date();
+      const chStats = await readClickHouseDailyEventStats(ch, {
+        days,
+        memberRetentionDays: MEMBER_RETENTION_DAYS,
+        teamBots: teamRows.map(r => r.bot),
+        now,
+      });
+      return baseRows.map(row => {
+        const day = row.day as string;
+        const usePg = Boolean(row.pg_rolled_up);
+        const ev = usePg ? undefined : chStats.get(day);
+        return {
+          day,
+          signups: row.signups as number, builders_active: row.builders_active as number, builder_messages: row.builder_messages as number,
+          active_users: row.active_users as number, bots_created: row.bots_created as number, bots_first_live: row.bots_first_live as number,
+          versions_published: row.versions_published as number,
+          bots_active: usePg ? (row.pg_bots_active as number) : (ev?.bots_active ?? 0),
+          events: usePg ? (row.pg_events as number) : (ev?.events ?? 0),
+          failed_events: usePg ? (row.pg_failed_events as number) : (ev?.failed_events ?? 0),
+          people_reached: row.before_member_window ? null : (usePg ? (row.pg_people_reached as number) : (ev?.people_reached ?? 0)),
+          quiet: usePg ? (row.pg_quiet as number) : (ev?.quiet ?? 0),
+          heard: usePg ? (row.pg_heard as number) : (ev?.heard ?? 0),
+          ai: usePg ? (row.pg_ai as number) : (ev?.ai ?? 0),
+          untracked_events: usePg ? (row.pg_untracked_events as number) : (ev?.untracked_events ?? 0),
+        };
+      });
+    },
+    async () => {
+      const { rows } = await db.query(`
+        with ${eventWindow(since, false, false)}, span as (select ${first} + n as day from generate_series(0, $2::int - 1) n),
+        team_bots as (select bot from app_bots b where ${TEAM_SQL("b.owner")}),
+        signups as (
+          select (u.created_at at time zone 'utc')::date as day, count(*)::int as n from users u
+          where u.created_at >= ${since} and not ${TEAM_SQL("u.id")} group by 1
+        ),
+        builders as (
+          select d.day, count(distinct d.owner)::int as owners, sum(d.messages)::int as messages from builder_daily d
+          where d.day >= ${first} and not ${TEAM_SQL("d.owner")} group by 1
+        ),
+        active as (select a.day, count(*)::int as n from user_days a where a.day >= ${first} and not ${TEAM_SQL("a.owner")} group by 1),
+        created as (
+          select (b.created_at at time zone 'utc')::date as day, count(*)::int as n from app_bots b
+          where b.created_at >= ${since} and not ${TEAM_SQL("b.owner")} group by 1
+        ),
+        first_live as (
+          select (f.at at time zone 'utc')::date as day, count(*)::int as n
+          from (select v.bot, min(v.created_at) as at from bot_versions v where v.bot not in (select bot from team_bots) group by v.bot) f
+          where f.at >= ${since} group by 1
+        ),
+        versions as (
+          select (v.created_at at time zone 'utc')::date as day, count(*)::int as n from bot_versions v
+          where v.created_at >= ${since} and v.bot not in (select bot from team_bots) group by 1
+        ), bot_counts as (
+          select day, bot, coalesce(sum(n) filter (where usage in ('used','quiet')),0) as n,
+            coalesce(sum(n) filter (where usage='failed'),0) as failed,
+            coalesce(sum(n) filter (where usage='quiet'),0) as quiet,
+            coalesce(sum(n) filter (where usage='heard'),0) as heard,
+            coalesce(sum(n) filter (where usage='ai'),0) as ai,
+            coalesce(sum(n) filter (where usage='untracked'),0) as untracked
+          from event_counts where bot not in (select bot from team_bots) group by day,bot
+        ), event_days as (
+          select day, sum(n)::int as events, sum(failed)::int as failed_events, sum(quiet)::int as quiet,
+            sum(heard)::int as heard, sum(ai)::int as ai, sum(untracked)::int as untracked_events,
+            count(*) filter (where n>0)::int as bots_active from bot_counts group by day
+        ), people_days as (
+          -- The covering (day, user_id, bot) index keeps each day's exact distinct set ordered and small.
+          select s.day, p.people_reached from span s cross join lateral (
+            select count(distinct user_id)::int as people_reached from event_people
+            where day = s.day and bot not in (select bot from team_bots)
+          ) p
+        )
+        select to_char(s.day, 'YYYY-MM-DD') as day, coalesce(su.n, 0) as signups, coalesce(bu.owners, 0) as builders_active,
+          coalesce(bu.messages, 0) as builder_messages, coalesce(ac.n, 0) as active_users, coalesce(cr.n, 0) as bots_created,
+          coalesce(fl.n, 0) as bots_first_live, coalesce(ve.n, 0) as versions_published, coalesce(ev.bots_active, 0) as bots_active, coalesce(ev.events, 0) as events, coalesce(ev.failed_events, 0) as failed_events,
+          -- Members are kept 30 days (forgetEventMembers): a day before that has no people reached to count.
+          case when s.day::timestamp at time zone 'utc' < now() - interval '${MEMBER_RETENTION_DAYS} days' then null else coalesce(ep.people_reached, 0) end as people_reached,
+          coalesce(ev.quiet, 0) as quiet, coalesce(ev.heard, 0) as heard, coalesce(ev.ai, 0) as ai, coalesce(ev.untracked_events, 0) as untracked_events
+        from span s left join signups su using (day) left join builders bu using (day) left join active ac using (day)
+          left join created cr using (day) left join first_live fl using (day) left join versions ve using (day)
+          left join event_days ev using(day) left join people_days ep using(day)
+        order by s.day`, [team, days]);
+      return rows.map(row => ({
+        day: row.day as string, signups: row.signups as number, builders_active: row.builders_active as number, builder_messages: row.builder_messages as number,
+        active_users: row.active_users as number, bots_created: row.bots_created as number, bots_first_live: row.bots_first_live as number,
+        versions_published: row.versions_published as number, bots_active: row.bots_active as number, events: row.events as number,
+        failed_events: row.failed_events as number, people_reached: row.people_reached as number | null, quiet: row.quiet as number, heard: row.heard as number,
+        ai: row.ai as number, untracked_events: row.untracked_events as number,
+      }));
+    },
+  );
 }
 
 /**
@@ -1253,18 +1594,42 @@ export async function voice(db: Db, seconds: number) {
     from voice_turns where asked_at > now() - make_interval(secs => $1)`, [seconds]);
   // Released versions that listen, and the voice APIs their code and manifest use (realtime voice removed say,
   // converse, voiceReplies, speechEvents and followUpSeconds on 2026-10-19).
-  const { rows: uses } = await db.query(`
+  const { rows: uses } = await db.query<{
+    bot: string;
+    name: string | null;
+    speak: boolean;
+    speech: boolean;
+    blob_key: string | null;
+    script: string | null;
+    removed_keys: string[];
+  }>(`
     select r.bot, d.name, (v.manifest->>'speak') = 'true' as speak, 'speech' = any(coalesce(v.handlers, '{}')) as speech,
-      v.script ~ 'voice\\.say\\(' as say, v.script ~ 'voice\\.converse\\(' as converse, v.script ~ 'voice\\.stop\\(' as stop,
+      v.blob_key, v.script,
       array_remove(array[case when v.manifest ? 'voiceReplies' then 'voiceReplies' end, case when v.manifest ? 'speechEvents' then 'speechEvents' end,
         case when v.manifest ? 'followUpSeconds' then 'followUpSeconds' end], null) as removed_keys
     from bot_releases r join bot_versions v using (bot, version) left join discord_bots d on d.bot = r.bot
     where (v.manifest->>'listen') = 'true' order by r.released_at desc`);
+  const objects = getVersionBlobStore(db);
+  const listening = await Promise.all(uses.map(async row => {
+    const script = row.script != null || row.blob_key
+      ? (await loadVersionBlob(objects, row)).script
+      : "";
+    return {
+      bot: row.bot,
+      name: row.name,
+      speak: row.speak,
+      speech: row.speech,
+      say: /voice\.say\(/.test(script),
+      converse: /voice\.converse\(/.test(script),
+      stop: /voice\.stop\(/.test(script),
+      removedKeys: row.removed_keys,
+    };
+  }));
   const sum = (key: "live" | "calls" | "failed" | "minutes" | "speech_minutes" | "speech_events") => Math.round(rows.reduce((total, row) => total + row[key], 0) * 10) / 10;
   return {
     total: { bots: rows.length, live: sum("live"), calls: sum("calls"), failed: sum("failed"), minutes: sum("minutes"), speech_minutes: sum("speech_minutes"), speech_events: sum("speech_events"), answers: all.answers, latency_p50_ms: ms(all.p50), latency_p95_ms: ms(all.p95) },
     bots: rows,
-    listening: uses.map(row => ({ bot: row.bot as string, name: row.name as string | null, speak: row.speak as boolean, speech: row.speech as boolean, say: row.say as boolean, converse: row.converse as boolean, stop: row.stop as boolean, removedKeys: row.removed_keys as string[] })),
+    listening,
   };
 }
 

@@ -20,6 +20,13 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
       calls.push({ method: "GET", path, authorization: request.headers.get("authorization"), body: null });
       return new Response(new Uint8Array([137, 80, 78, 71]), { status: 200, headers: { "content-type": "image/png" } });
     }
+    if (request.method === "GET" && url.href === "https://cdn.discordapp.com/attachments/1/2/voice.ogg") {
+      return new Response(new Uint8Array([79, 103, 103, 83]), { status: 200, headers: { "content-type": "audio/ogg" } });
+    }
+    if (path === "/v2/transcriptions") {
+      calls.push({ method: request.method, path, authorization: request.headers.get("authorization"), body: null });
+      return Response.json({ text: "Hello from voice", language: "en", durationSeconds: 12, costUsd: 0.01 });
+    }
     const body = await request.json() as Record<string, unknown>;
     calls.push({ method: request.method, path, authorization: request.headers.get("authorization"), body });
     if (path === "/v2/runs/text") {
@@ -28,9 +35,6 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
       keys.push(key);
       if (nativeFailure) return Response.json({ error: { message: "served by another node" } }, { status: 503 });
       return Response.json({ text: '{"ok":true}', output: { ok: true }, usage: { costUsd: 0.25 }, error: null });
-    }
-    if (path === "/v1/transcriptions") {
-      return Response.json({ text: "Hello from voice", language: "en", durationSeconds: 12, costUsd: 0.01 });
     }
     return Response.json({ id: "run_fixture", status: "completed", text: "old", usage: { costUsd: 0.05 }, error: null });
   };
@@ -115,10 +119,10 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
     },
   });
 
-  // Audio transcript ctx.ai transcribes and routes the combined prompt to v2.
+  // Audio transcript ctx.ai transcribes via v2 and routes the combined prompt to v2.
   const beforeAudio = calls.length;
   await ai.run("bot", { prompt: "Summarize", audio: [{ url: "https://cdn.discordapp.com/attachments/1/2/voice.ogg", name: "voice.ogg" }] });
-  assert.equal(calls[beforeAudio].path, "/v1/transcriptions");
+  assert.equal(calls[beforeAudio].path, "/v2/transcriptions");
   assert.deepEqual(calls[beforeAudio + 1], {
     method: "POST", path: "/v2/runs/text", authorization: "Bearer native-key",
     body: {
@@ -134,9 +138,9 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
     body: { input: "other model", timeoutMs: 60000, model: "azure/gpt-6-luna" },
   });
 
-  // Disabled nativeTextApiKey stays on legacy /v1/runs.
-  await new CamelRunAi({ ...options, nativeTextApiKey: undefined }).run("bot", { prompt: "disabled" });
-  assert.deepEqual([calls.at(-1)!.path, calls.at(-1)!.authorization], ["/v1/runs", "Bearer legacy-key"]);
+  // Without nativeTextApiKey, calls still route to /v2/runs/text using apiKey.
+  await new CamelRunAi({ ...options, nativeTextApiKey: undefined }).run("bot", { prompt: "fallback key" });
+  assert.deepEqual([calls.at(-1)!.path, calls.at(-1)!.authorization], ["/v2/runs/text", "Bearer legacy-key"]);
 });
 
 test("ctx.ai retries on fallback model via v2 /v2/runs/text when primary fails with a retryable error", async () => {
@@ -208,4 +212,28 @@ test("ctx.ai bounds a native request and its response body by the original deadl
   await assert.rejects(ai.run("bot", { prompt: "slow" }, { deadline: Date.now() + 1_800 }), { message: AI_TOO_SLOW });
   assert.equal(sent, 1);
   assert.equal((await db.query("select count(*)::int as count from bot_ai_spend")).rows[0].count, 0);
+});
+
+test("ctx.ai uses Workers-compatible redirect: manual and rejects 3xx redirects", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await migrate(db);
+  const redirects: string[] = [];
+  const ai = new CamelRunAi({
+    db, url: "https://legacy.invalid", apiKey: "legacy-key", dailyUsd: 1, nativeTextApiKey: "native-key",
+    model: "azure/gpt-6.1-terra",
+    fetch: async (input, init) => {
+      const redirect = input instanceof Request ? input.redirect : init?.redirect;
+      redirects.push(String(redirect));
+      return new Response(null, { status: 302, headers: { location: "https://evil.invalid/" } });
+    },
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(ai.run("bot", { prompt: "redirect test" }), /AI request failed/);
+  } finally {
+    console.error = errors;
+  }
+  assert.deepEqual(redirects, ["manual"]);
 });

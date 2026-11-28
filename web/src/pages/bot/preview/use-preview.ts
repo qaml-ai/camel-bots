@@ -143,17 +143,6 @@ export function usePreview(botId: string, words: EntryWords) {
     remove: (messageId: string, place: PreviewPlace = {}) => run({ kind: "messageDeleted", messageId, ...place }),
     /** Something said in voice channel Lounge (a bot that listens), by whoever is picked. */
     say: (content: string, place: PreviewPlace = {}) => run({ kind: "speech", content, ...(place.as && place.as !== "pip" ? { as: place.as } : {}) }),
-    /** What a live voice test's call heard: a speech run here, as the others (its answer is said in the call). */
-    async heard(session: string, text: string, as?: "alex" | "sam"): Promise<PreviewRun | null> {
-      try {
-        const ran = await api.voiceTestHeard(botId, session, { text, ...(as ? { as } : {}) });
-        take(target, [ran]);
-        return ran;
-      } catch (error) {
-        toast.error(errorText(error));
-        return null;
-      }
-    },
     async reset() {
       try {
         await api.resetPreview(botId);

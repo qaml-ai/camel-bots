@@ -333,9 +333,14 @@ export class PresenceFeed {
     }, delayMs));
   }
 
-  stop(): void {
-    for (const timer of this.#pending.values()) clearTimeout(timer);
-    this.#pending.clear();
+  /** Cancels pending changes for one scope, or for the whole feed when no scope is supplied. */
+  stop(scope?: string): void {
+    const prefix = scope === undefined ? null : `${scope}:`;
+    for (const [id, timer] of this.#pending) {
+      if (prefix !== null && !id.startsWith(prefix)) continue;
+      clearTimeout(timer);
+      this.#pending.delete(id);
+    }
   }
 }
 

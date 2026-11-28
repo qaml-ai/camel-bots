@@ -131,7 +131,7 @@ test("public dashboards: shared servers, authorization, cached reads and fresh w
     let pageReads = 0, version = 100;
     const spy = t.mock.method(db, "query", ((sql: string, ...args: unknown[]) => {
       if (/\bpages\b/.test(sql)) {
-        assert.equal(sql, "select pages, manifest from bot_versions where bot = $1 and version = $2");
+        assert.equal(sql, "select pages, blob_key, (script is not null) as inline, manifest from bot_versions where bot = $1 and version = $2");
         assert.deepEqual(args[0], [BOT, version]);
         pageReads++;
       }

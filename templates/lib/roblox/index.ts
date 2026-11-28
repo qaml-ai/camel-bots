@@ -3,7 +3,7 @@
 // code), /… whois, staff rank changes in the group with an Open Cloud key, and a live game status post. README.md
 // says what to change where.
 import type { Command, CommandEvent, Ctx, InteractionEvent, MessageEvent, Modal } from "camel-bots";
-import { defineModule, escapeMarkdown, idParts, privately, userMention } from "../core/index.ts";
+import { defineModule, escapeMarkdown, idParts, privately, timestamp, userMention } from "../core/index.ts";
 import { COOLDOWN_MS, LEFT_KEPT_MS, NICKNAMES, PENDING_DAYS, RANKING, RANKS_KEPT_MS, CARD_MS, SYNC_ON_CHAT, TEXT, UNLINKED_RECHECK } from "./config.ts";
 import { SETTINGS, type RobloxCore } from "./settings.ts";
 import { MIGRATIONS, claimDue, countLinked, everyoneKept, expiredPending, getServer, listBinds, markLeft, setUpServers, tidy } from "./store.ts";
@@ -13,10 +13,11 @@ import { WHO, letInPress, whoisCommand } from "./whois.ts";
 import { RK, openCard, rankCommand, rankPress } from "./rankcard.ts";
 import { ALL, checkJob, everyoneClick, finishIfDone, scanTimer, staffAnswer, trickle, updateCommand } from "./everyone.ts";
 import { setupClick, setupCommand } from "./setup.ts";
+import { statusCommand } from "./diagnose.ts";
 import { BIND_DELETE, BIND_KIND, BIND_ROLE, SETUP, bindClick } from "./pages.ts";
 import { GAME_TIMER, gameCommand, gameTimer, postGame } from "./game.ts";
 import { LISTENERS, robloxApi } from "./seams.ts";
-import { groupName, logLine, noteKeys, staffPress } from "./reads.ts";
+import { groupName, lastSyncAt, logLine, noteKeys, staffPress } from "./reads.ts";
 import { settingsChanged } from "./changed.ts";
 import { dashboardUi } from "./dashboard.ts";
 // The seam other modules read (core.module("roblox")): core's Apis gets this shape when its registry has roblox.
@@ -29,6 +30,7 @@ const COMMANDS: Command[] = [
   { name: "whois", group: "roblox", description: "Who someone is on Roblox", ephemeral: true, options: [member, username] },
   { name: "game", group: "roblox", description: "The game's players and visits", ephemeral: true },
   { name: "update", group: "roblox", description: "Staff: update someone's Roblox roles", ephemeral: true, options: [{ name: "member", description: "Who (nobody: everyone)", type: "user" }] },
+  { name: "status", group: "roblox", description: "Staff: check Roblox setup, bindings and sync status", ephemeral: true, options: [member] },
   ...(RANKING ? [{
     name: "rank", group: "roblox", description: "Staff: change someone's rank in the Roblox group", ephemeral: true,
     options: [member, username, { name: "reason", description: "Shown in the rank log", type: "string" as const }],
@@ -127,6 +129,7 @@ export default defineModule({
     if (event.name === "whois") return whoisCommand(event, ctx, core);
     if (event.name === "game") return gameCommand(ctx, core, event.guild);
     if (event.name === "update") return updateCommand(event, ctx, core);
+    if (event.name === "status") return statusCommand(event, ctx, core);
     if (event.name === "rank") return rankCommand(event, ctx, core);
     if (event.name === "setup") return setupCommand(event, ctx, core);
   },
@@ -195,7 +198,12 @@ export default defineModule({
     if (!server.setup_at) return TEXT.notSetUp(core.command("setup"));
     const ranks = (await listBinds(ctx, guild)).filter(bind => bind.kind === "rank").length;
     const name = settings.group > 0 ? escapeMarkdown(await groupName(ctx, guild, settings.group)) : TEXT.noGroup;
-    return [TEXT.panelLine(name, ranks, await countLinked(ctx, guild)), server.everyone_last ? `-# ${server.everyone_last}` : ""].filter(Boolean).join("\n");
+    const lastSync = await lastSyncAt(ctx, guild);
+    return [
+      TEXT.panelLine(name, ranks, await countLinked(ctx, guild)),
+      `-# ${TEXT.stepLastSync(lastSync ? timestamp(lastSync, "R") : null)}`,
+      server.everyone_last ? `-# ${server.everyone_last}` : "",
+    ].filter(Boolean).join("\n");
   },
 
   on: LISTENERS,

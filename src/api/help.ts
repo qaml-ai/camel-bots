@@ -79,6 +79,8 @@ export interface HelpConfig {
   retryMs?: number[];
   /** How often `start` looks for unsent emails (60 s). */
   intervalMs?: number;
+  /** Optional durable delivery trigger (e.g. Cloudflare Queue enqueue) replacing fire-and-forget `void this.deliver()`. */
+  onDeliver?: () => Promise<void> | void;
 }
 
 /** A new request's id: HR- and 4 characters (HR-7KQ2). */
@@ -168,15 +170,27 @@ export class Help {
     if (!stored.sent.created) return this.again(stored);
     const { sent } = stored;
     console.log(JSON.stringify({ type: "help_request", report: sent.id, user: owner, topic: input.topic, blocking: input.blocking, bot: context.bot?.id ?? null, replyEmail: sent.replyEmail !== null }));
-    if (this.emailing) void this.deliver();
+    if (this.emailing) await this.triggerDeliver();
     else console.log(JSON.stringify({ type: "help_email_skipped", report: sent.id }));
     return sent;
   }
 
   /** A request sent again: its emails, if any is unsent (its node stopped before they went, say), go now. */
-  private again({ sent, unsent }: Replay): HelpSent {
-    if (unsent && this.emailing) void this.deliver();
+  private async again({ sent, unsent }: Replay): Promise<HelpSent> {
+    if (unsent && this.emailing) await this.triggerDeliver();
     return sent;
+  }
+
+  private async triggerDeliver(): Promise<void> {
+    if (this.config.onDeliver) {
+      try {
+        await this.config.onDeliver();
+        return;
+      } catch (error) {
+        console.error(JSON.stringify({ type: "help_email_enqueue_failed", error: scrub(error, 200) }));
+      }
+    }
+    void this.deliver();
   }
 
   /**
@@ -336,7 +350,7 @@ export class Help {
     const { db } = this.config;
     const [release, worker, counts] = await Promise.all([
       db.query("select version, released_at from bot_releases where bot = $1", [id]),
-      db.query("select agent from bot_workers where bot = $1", [id]),
+      db.query("select coalesce(v2_agent, agent) as agent from bot_managers where bot = $1", [id]),
       // As the operator API counts them (ops/queries.ts bot): used (quiet ones too) and failed.
       db.query(`
         select count(*) filter (where u.usage in ('used', 'quiet'))::int as used, count(*) filter (where u.usage = 'failed')::int as failed

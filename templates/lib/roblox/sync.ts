@@ -17,7 +17,7 @@ import { boundGroups, wantedFromBinds } from "./binds.ts";
 import { heldLogLine, holdFor } from "./requirements.ts";
 import { nicknameFor } from "./nickname.ts";
 import { applicationRank } from "./ranks.ts";
-import { groupName, isRobloxBusy, logLine, rankingBlocked, rankingKey } from "./reads.ts";
+import { groupName, isRobloxBusy, logLine, markCounter, rankingBlocked, rankingKey } from "./reads.ts";
 
 /**
  * Why a check runs: "staff" (an Update by staff) also takes the roles of someone kept by "Leave them until staff update";
@@ -148,6 +148,7 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   // 12. The row, then what others hear.
   Object.assign(person, { ranks: JSON.stringify(ranks), main_rank: main, checked_at: now, ...(nick ? { nick } : {}) });
   await savePerson(ctx, guild, person);
+  if (!held && !gated && roles.refused.length === 0 && !roles.slowed) await markCounter(ctx, guild, "last_sync_at");
   if (changed) {
     const line = before.roblox_id > 0 && before.roblox_name
       ? TEXT.logChanged(userMention(user), escapeMarkdown(before.roblox_name), escapeMarkdown(link.name))
@@ -245,7 +246,8 @@ export async function changeRoles(ctx: Ctx, core: RobloxCore, guild: string, use
       if (/unknown role|10011/i.test(said)) await core.problem(guild, `roblox-bind:${role}`, TEXT.problemBind(roleMention(role)));
       else {
         done.refused.push(role);
-        await core.problem(guild, "roblox-roles", TEXT.problemRoles(roleMention(role)));
+        const isPermOnly = /hasn't allowed|missing permissions|manage roles|50013/i.test(said) && !/above|higher|below|hierarchy/i.test(said);
+        await core.problem(guild, isPermOnly ? "roblox-perms" : "roblox-roles", isPermOnly ? TEXT.problemPerms : TEXT.problemRoles(roleMention(role)));
       }
     }
   }

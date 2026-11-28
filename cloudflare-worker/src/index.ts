@@ -1,0 +1,96 @@
+/**
+ * Entrypoint for `camel-bots-worker` — 100% container-free Cloudflare Workers + Durable Objects control plane.
+ *
+ * Exports:
+ * - `SharedGatewayDO`: persistent outbound Discord Gateway Durable Object (one DO per shared shard)
+ * - `AppGatewayPoolDO`: 16-pool sharded Durable Object for BYO Discord app Gateways
+ * - `default.fetch`: HTTP router (healthz, Discord Interactions, internal gateway dispatch/status,
+ *   voice service forwarding, webhooks, Ops API & MCP, full Web API & OAuth/MCP, agent tools, R2 pictures, SPA)
+ * - `default.scheduled`: 1-minute Cron Trigger reconciling Gateways and firing due bot schedules
+ */
+
+export { SharedGatewayDO } from "./gateway-do.ts";
+export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
+export {
+  RequestScope,
+  packScheduleQueueJobs,
+  runPool,
+  sendQueueBatches,
+  type QueueMessageBatchLike,
+  type QueueMessageLike,
+  type QueueProducerLike,
+  type QueueSendBatchItem,
+  type RunPoolOptions,
+  type ScheduleDispatchItem,
+  type WorkerQueueJob,
+} from "./request-scope.ts";
+export {
+  createWorkerVoice,
+  sendGatewayVoiceState,
+  type WorkerVoiceController,
+  type WorkerVoiceDeps,
+} from "./worker-voice.ts";
+export {
+  WorkerAesTokenVault,
+  WorkerInbox,
+  createEnvFetch,
+  createWorkerMailer,
+  createWorkerNode,
+  createWorkerVoiceProxy,
+  handleWorkerQueue,
+  handleWorkerRequest,
+  runWorkerScheduled,
+  wrapFetchForWorkers,
+  type DurableObjectIdLike,
+  type DurableObjectNamespaceLike,
+  type DurableObjectStubLike,
+  type HyperdriveLike,
+  type QueueBatchSummary,
+  type ScheduledTickSummary,
+  type WorkerEnv,
+  type WorkerExecutionContextLike,
+  type WorkerMailer,
+  type WorkerNode,
+  type WorkerNodeOptions,
+  type WorkerOutgoingMail,
+  type WorkerScheduledControllerLike,
+  type WorkerVoiceProxy,
+} from "./worker-node.ts";
+
+import {
+  handleWorkerQueue,
+  handleWorkerRequest,
+  runWorkerScheduled,
+  type WorkerEnv,
+  type WorkerExecutionContextLike,
+  type WorkerScheduledControllerLike,
+} from "./worker-node.ts";
+import type { QueueMessageBatchLike, WorkerQueueJob } from "./request-scope.ts";
+
+export default {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx: WorkerExecutionContextLike,
+  ): Promise<Response> {
+    return handleWorkerRequest(request, env, ctx);
+  },
+
+  async scheduled(
+    controller: WorkerScheduledControllerLike,
+    env: WorkerEnv,
+    ctx: WorkerExecutionContextLike,
+  ): Promise<void> {
+    const summary = await runWorkerScheduled(controller, env, ctx);
+    console.log(JSON.stringify({ type: "cf_worker_cron_tick", ...summary }));
+  },
+
+  async queue(
+    batch: QueueMessageBatchLike<WorkerQueueJob>,
+    env: WorkerEnv,
+    ctx: WorkerExecutionContextLike,
+  ): Promise<void> {
+    const summary = await handleWorkerQueue(batch, env, ctx);
+    console.log(JSON.stringify({ type: "cf_worker_queue_batch", ...summary }));
+  },
+};

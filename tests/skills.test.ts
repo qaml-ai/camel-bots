@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { managerDefinitionKey, managerKey, managerV2Instructions } from "../src/api/bot-managers.ts";
-import { BotWorkers, workerKey, workerV2Instructions } from "../src/api/bot-workers.ts";
+import { BotWorkers, healKey, workerDefinitionKey, workerV2Instructions } from "../src/api/bot-workers.ts";
 import { TOPICS } from "../src/api/guides.ts";
 import {
   BUILDER_SKILL_SLUGS,
@@ -19,7 +19,7 @@ import {
   syncCamelRunSkills,
   type CamelRunSkillSummary,
 } from "../src/api/skills.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_ON_IDLE, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, V2_COMPACT_ON_IDLE, V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { BOT_SDK } from "../src/runtime/typecheck.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -331,29 +331,36 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   const managerDef = defs.get(managerDefinitionKey(PUBLIC_URL));
   assert.deepEqual(builderDef.skills, [...BUILDER_SKILL_SLUGS]);
   assert.equal(builderDef.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
+  assert.deepEqual(builderDef.compactOnIdle, V2_COMPACT_ON_IDLE);
   assert.deepEqual(managerDef.skills, [...CODE_SKILL_SLUGS]);
   assert.equal(managerDef.skills.includes("camel-bots/builder-chat"), false);
   assert.equal(managerDef.compactThresholdTokens, MANAGER_V2_COMPACT_THRESHOLD_TOKENS);
+  assert.deepEqual(managerDef.compactOnIdle, MANAGER_V2_COMPACT_ON_IDLE);
   const builderPayload = agents.get(userAgentKey(PUBLIC_URL, OWNER));
   assert.equal(builderPayload.definition, definitionKey(PUBLIC_URL));
   assert.equal(builderPayload.skills, undefined);
   assert.equal(builderPayload.compactThresholdTokens, undefined);
+  assert.equal(builderPayload.compactOnIdle, undefined);
   const managerPayload = agents.get(managerKey(PUBLIC_URL, botId));
   assert.equal(managerPayload.definition, managerDefinitionKey(PUBLIC_URL));
   assert.equal(managerPayload.skills, undefined);
   assert.equal(managerPayload.compactThresholdTokens, undefined);
+  assert.equal(managerPayload.compactOnIdle, undefined);
 
-  // Worker v2 agent upsert also carries CODE_SKILL_SLUGS, compactThresholdTokens: 36_000, and lean instructions.
+  // Shadow heal worker v2 definition & agent upsert also carry CODE_SKILL_SLUGS, compactThresholdTokens, compactOnIdle, and lean instructions.
   const workers = new BotWorkers({
     db,
     publicUrl: PUBLIC_URL,
     v2Tenant: V2_TENANT,
     v2Fetch: fetchV2,
   });
-  await workers.ensure(OWNER, botId, { id: repoId });
-  const workerPayload = agents.get(workerKey(PUBLIC_URL, botId));
+  await workers.ensureHeal(botId, { id: repoId });
+  const workerDef = defs.get(workerDefinitionKey(PUBLIC_URL));
+  assert.deepEqual(workerDef.compactOnIdle, V2_COMPACT_ON_IDLE);
+  const workerPayload = agents.get(healKey(PUBLIC_URL, botId));
   assert.deepEqual(workerPayload.skills, [...CODE_SKILL_SLUGS]);
   assert.equal(workerPayload.compactThresholdTokens, V2_COMPACT_THRESHOLD_TOKENS);
+  assert.deepEqual(workerPayload.compactOnIdle, V2_COMPACT_ON_IDLE);
   assert.ok(Buffer.byteLength(workerV2Instructions(true, true)) <= 5_000);
   assert.match(workerV2Instructions(true, true), /offset.*limit/);
 

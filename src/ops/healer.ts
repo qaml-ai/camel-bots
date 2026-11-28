@@ -6,6 +6,8 @@ import type { BotHost, BotManifest, Json } from "../types.ts";
 import type { Ai } from "../app/ai.ts";
 import type { RequestRecord } from "../app/camelrun.ts";
 import { HEAL_SCHEMA_INSTRUCTIONS } from "../api/bot-workers.ts";
+import { getVersionBlobStore, loadVersionBlob } from "../app/version-blobs.ts";
+import type { ObjectStore } from "../storage/object-store.ts";
 import type { CodeExecutor } from "../runtime/index.ts";
 import { clip, opsEvent, redactSecrets } from "./events.ts";
 import { healCandidates, type HealCandidate } from "./heal.ts";
@@ -63,6 +65,8 @@ export interface HealerOptions {
   secrets?: (bot: string) => NonNullable<BotHost["secrets"]>;
   pool?: CodeExecutor;
   limits?: Partial<HealLimits>;
+  /** Object store for S3-offloaded `bot_versions` blobs (falls back to `getVersionBlobStore(db)`). */
+  objects?: ObjectStore;
   /** This node, in the attempts' events. */
   node?: string;
 }
@@ -234,8 +238,9 @@ export class Healer {
     const { db } = this.options;
     const limits = this.limits;
     const { bot, kind } = candidate;
-    const { rows: [live] } = await db.query("select script, manifest from bot_versions where bot = $1 and version = $2", [bot, candidate.version]);
+    const { rows: [live] } = await db.query("select script, blob_key, manifest from bot_versions where bot = $1 and version = $2", [bot, candidate.version]);
     if (!live) throw new Error(`no version ${candidate.version}`);
+    const liveBlob = await loadVersionBlob(this.options.objects ?? getVersionBlobStore(db), live);
     const sources = await this.options.sources(bot, candidate.version);
     if (!sources) throw new Error(`v${candidate.version}'s sources were not recorded`);
     const scratch = await this.options.scratch(bot, id, sources, candidate.version);
@@ -345,7 +350,7 @@ export class Healer {
         ...(this.options.fetch ? { fetch: (url, init) => this.options.fetch!(bot, url, init) } : {}),
         ...(this.options.secrets ? { secrets: this.options.secrets(bot) } : {}),
       });
-      const old = kept(await replay(live.script, live.manifest)), fixedRuns = kept(await replay(bundled.script, bundled.manifest));
+      const old = kept(await replay(liveBlob.script, live.manifest)), fixedRuns = kept(await replay(bundled.script, bundled.manifest));
       const failedIds = new Set(events.map(event => event.id)), successIds = new Set(successes.map(event => event.id));
       const results = {
         failedOld: old.filter(run => failedIds.has(run.event)), failedNew: fixedRuns.filter(run => failedIds.has(run.event)),

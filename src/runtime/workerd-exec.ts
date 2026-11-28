@@ -7,6 +7,7 @@ export const DEFAULT_WORKERD_CONNECT_TIMEOUT_MS = 10_000;
 export const DEFAULT_WORKERD_HTTP_TIMEOUT_MS = 45_000;
 export const DEFAULT_WORKERD_WS_CONNECT_ATTEMPTS = 4;
 export const DEFAULT_WORKERD_WS_RETRY_BASE_MS = 250;
+export const DEFAULT_WORKERD_WS_ABRUPT_CLOSE_RETRIES = 2;
 export const DEFAULT_WORKERD_HTTP_MAX_ATTEMPTS = 5;
 export const DEFAULT_WORKERD_HTTP_RETRY_BASE_MS = 200;
 
@@ -32,6 +33,8 @@ export interface WorkerdExecOptions extends WorkerdScopeOptions {
   maxConnectAttempts?: number;
   /** Base exponential backoff delay in ms between WebSocket connect retries (default: 250). */
   connectRetryBaseMs?: number;
+  /** Maximum retries on post-open abrupt 1006 close before any guest RPC or output event has been received (default: 2). */
+  maxAbruptCloseRetries?: number;
 }
 
 /** Parsed environment configuration for the self-hosted `workerd` runtime. */
@@ -249,6 +252,7 @@ export class WorkerdExec implements CodeExecutor {
   readonly connectTimeoutMs: number;
   readonly maxConnectAttempts: number;
   readonly connectRetryBaseMs: number;
+  readonly maxAbruptCloseRetries: number;
   running = 0;
 
   private readonly authToken: string | undefined;
@@ -266,6 +270,7 @@ export class WorkerdExec implements CodeExecutor {
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_WORKERD_CONNECT_TIMEOUT_MS;
     this.maxConnectAttempts = options.maxConnectAttempts ?? DEFAULT_WORKERD_WS_CONNECT_ATTEMPTS;
     this.connectRetryBaseMs = options.connectRetryBaseMs ?? DEFAULT_WORKERD_WS_RETRY_BASE_MS;
+    this.maxAbruptCloseRetries = options.maxAbruptCloseRetries ?? DEFAULT_WORKERD_WS_ABRUPT_CLOSE_RETRIES;
     if (!Number.isInteger(this.max) || this.max < 1) {
       throw new Error("Invalid workerd concurrency limit");
     }
@@ -277,6 +282,9 @@ export class WorkerdExec implements CodeExecutor {
     }
     if (!Number.isFinite(this.connectRetryBaseMs) || this.connectRetryBaseMs < 0) {
       throw new Error("Invalid workerd connectRetryBaseMs");
+    }
+    if (!Number.isInteger(this.maxAbruptCloseRetries) || this.maxAbruptCloseRetries < 0) {
+      throw new Error("Invalid workerd maxAbruptCloseRetries");
     }
     this.defaultScope = {
       ...(options.shard !== undefined ? { shard: options.shard } : {}),
@@ -329,6 +337,9 @@ export class WorkerdExec implements CodeExecutor {
     let released = false;
     let everOpened = false;
     let connectAttempt = 0;
+    let abruptCloseRetries = 0;
+    let receivedGuestActivity = false;
+    let initialExecute: WireMessage | undefined;
     let terminateTimer: ReturnType<typeof setTimeout> | undefined;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let startPerf: number | undefined;
@@ -468,6 +479,47 @@ export class WorkerdExec implements CodeExecutor {
         return true;
       };
 
+      const schedulePostOpenRetry = (reason: string): boolean => {
+        // Safe to replay ONLY when zero guest messages (host tool RPCs, streamed output events, or responses)
+        // have been received yet — guarantees zero duplicate Discord sends, AI calls, or external side effects.
+        if (
+          !everOpened
+          || receivedGuestActivity
+          || initialExecute === undefined
+          || ended
+          || closed
+          || this.poolClosed
+          || abruptCloseRetries >= this.maxAbruptCloseRetries
+        ) {
+          return false;
+        }
+        abruptCloseRetries++;
+        retryingThisSocket = true;
+        everOpened = false;
+        connectAttempt = 0;
+        if (socket === ws) socket = undefined;
+        try { ws.terminate(); } catch {}
+        if (!outbound.includes(initialExecute)) {
+          outbound.unshift(initialExecute);
+        }
+        const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
+        console.warn(JSON.stringify({
+          type: "workerd_exec_retry",
+          attempt: abruptCloseRetries,
+          ms,
+          shard: scope.shard ?? null,
+          reason: reason.slice(0, 120),
+        }));
+        const delayMs = Math.min(2_000, Math.round(this.connectRetryBaseMs * 2 ** (abruptCloseRetries - 1)));
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          connectSocket();
+        }, delayMs);
+        retryTimer.unref?.();
+        return true;
+      };
+
       ws.on("open", () => {
         if (retryingThisSocket) {
           shutdownSocket(ws);
@@ -505,6 +557,7 @@ export class WorkerdExec implements CodeExecutor {
           notifyClose("Workerd sandbox sent invalid JSON", true);
           return;
         }
+        receivedGuestActivity = true;
         if (
           !logged
           && executeRequestId !== undefined
@@ -515,11 +568,30 @@ export class WorkerdExec implements CodeExecutor {
         ) {
           logged = true;
           const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
+          const res = (parsed as { result?: unknown }).result;
+          const resObj = res && typeof res === "object" ? (res as Record<string, unknown>) : undefined;
+          const sqlStatsRaw = resObj?.sqlStats;
+          const sqlStats = sqlStatsRaw && typeof sqlStatsRaw === "object"
+            ? (sqlStatsRaw as Record<string, unknown>)
+            : undefined;
+          const cpuMs = typeof resObj?.cpuMs === "number" ? resObj.cpuMs : undefined;
+          const dbBytes = typeof resObj?.databaseSizeBytes === "number" ? resObj.databaseSizeBytes : undefined;
           console.log(JSON.stringify({
             type: "workerd_exec_done",
             ms,
             connectMs,
             shard: scope.shard ?? null,
+            ...(cpuMs !== undefined ? { cpuMs } : {}),
+            ...(dbBytes !== undefined ? { dbBytes } : {}),
+            ...(sqlStats
+              ? {
+                  sqlStmts: typeof sqlStats.stmts === "number" ? sqlStats.stmts : 0,
+                  sqlRowsRead: typeof sqlStats.rowsRead === "number" ? sqlStats.rowsRead : 0,
+                  sqlRowsWritten: typeof sqlStats.rowsWritten === "number" ? sqlStats.rowsWritten : 0,
+                  sqlDryRowsWritten: typeof sqlStats.dryRowsWritten === "number" ? sqlStats.dryRowsWritten : 0,
+                  sqlDeliveryRowsWritten: typeof sqlStats.deliveryRowsWritten === "number" ? sqlStats.deliveryRowsWritten : 0,
+                }
+              : {}),
           }));
         }
         deliver(parsed);
@@ -545,6 +617,9 @@ export class WorkerdExec implements CodeExecutor {
         if (!everOpened && isRetryableConnectError(error) && schedulePreOpenRetry()) {
           return;
         }
+        if (everOpened && isRetryableConnectError(error) && schedulePostOpenRetry(`error: ${error.message || "unknown"}`)) {
+          return;
+        }
         release();
         if (!ended) {
           notifyClose(`Workerd sandbox connection error (${error.message || "unknown"})`, true);
@@ -554,6 +629,9 @@ export class WorkerdExec implements CodeExecutor {
       ws.on("close", (code: number, reasonBuf: Buffer) => {
         clearTerminateTimer();
         if (retryingThisSocket) return;
+        if (code === 1006 && schedulePostOpenRetry("close 1006")) {
+          return;
+        }
         release();
         if (!ended) {
           const reasonText = reasonBuf.length ? reasonBuf.toString("utf8") : "";
@@ -578,6 +656,7 @@ export class WorkerdExec implements CodeExecutor {
         if (ended || closed) return;
         if (message.type === "request" && message.method === "execute") {
           executeRequestId = message.id;
+          initialExecute = message;
         }
         if (!socket || socket.readyState === WebSocket.CONNECTING) {
           outbound.push(message);
@@ -819,6 +898,99 @@ export class WorkerdClient {
       auth: true,
       body: request,
     });
+  }
+}
+
+/** Parse a comma-separated shard/bot routing list (`*` matches all shards). */
+export function parseWorkerdShardRoutes(raw: string | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!raw) return out;
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed) out.add(trimmed);
+  }
+  return out;
+}
+
+/** Return true if `shardId` (or its base bot ID) is selected by `routes`. */
+export function matchesWorkerdShardRoute(shardId: string | undefined, routes: ReadonlySet<string>): boolean {
+  if (routes.size === 0) return false;
+  if (routes.has("*")) return true;
+  if (!shardId) return false;
+  if (routes.has(shardId)) return true;
+  let botId = shardId;
+  if (botId.startsWith("preview:")) {
+    botId = botId.slice("preview:".length).split(":")[0] ?? botId;
+  }
+  const dashIdx = botId.indexOf("--");
+  if (dashIdx > 0) botId = botId.slice(0, dashIdx);
+  return routes.has(botId);
+}
+
+/**
+ * `WorkerdClient` proxy that routes per-shard calls matching `routes` to `secondary` (e.g. Cloudflare DOs)
+ * while leaving all other shards on `primary` (e.g. self-hosted AWS workerd).
+ */
+export function createRoutedWorkerdClient(
+  primary: WorkerdClient,
+  secondary: WorkerdClient,
+  routes: ReadonlySet<string>,
+): WorkerdClient {
+  const SHARD_METHODS = new Set(["shardInfo", "shardSql", "wipeShard", "shardMigrate", "shardExport", "shardImport"]);
+  return new Proxy(primary, {
+    get(target, prop, receiver) {
+      if (typeof prop === "string" && SHARD_METHODS.has(prop)) {
+        return (shardId: string, ...rest: unknown[]) => {
+          const chosen = matchesWorkerdShardRoute(shardId, routes) ? secondary : target;
+          return (chosen as unknown as Record<string, (...args: unknown[]) => unknown>)[prop]!(shardId, ...rest);
+        };
+      }
+      const val = Reflect.get(target, prop, receiver);
+      return typeof val === "function" ? val.bind(target) : val;
+    },
+  });
+}
+
+/**
+ * `CodeExecutor` wrapper that routes canary (or `*` all) shards to a secondary `WorkerdExec` (e.g. Cloudflare DOs)
+ * while keeping remaining shards on `primary`.
+ */
+export class RoutedWorkerdExec implements CodeExecutor {
+  readonly primary: WorkerdExec;
+  readonly secondary: WorkerdExec;
+  readonly routes: ReadonlySet<string>;
+
+  constructor(primary: WorkerdExec, secondary: WorkerdExec, routes: ReadonlySet<string>) {
+    this.primary = primary;
+    this.secondary = secondary;
+    this.routes = routes;
+  }
+
+  get running(): number {
+    return this.primary.running + this.secondary.running;
+  }
+
+  get queued(): number {
+    return this.primary.queued + this.secondary.queued;
+  }
+
+  open(): Guest {
+    return this.routes.has("*") ? this.secondary.open() : this.primary.open();
+  }
+
+  scoped(options: WorkerdScopeOptions): CodeExecutor {
+    const target = matchesWorkerdShardRoute(options.shard, this.routes) ? this.secondary : this.primary;
+    return target.scoped(options);
+  }
+
+  async client(): Promise<WorkerdClient> {
+    const [p, s] = await Promise.all([this.primary.client(), this.secondary.client()]);
+    return createRoutedWorkerdClient(p, s, this.routes);
+  }
+
+  close(): void {
+    this.primary.close();
+    this.secondary.close();
   }
 }
 

@@ -49,7 +49,7 @@ const me = await guardTenant(tenant, { expectedName: env.EVAL_TENANT });
 if (typeof me.balanceUsd === "number" && me.balanceUsd <= 0) throw new Error(`The eval tenant has no credits left (${me.balanceUsd} USD): camelRun tops it up`);
 const config = product.options.camelRun;
 const { builderPrompt: PROMPT, builderWeb: WEB, builderTemplates: TEMPLATES } = config;
-const MODEL = config.builderV2Model ?? config.builderModel ?? null;
+const MODEL = config.builderV2Model ?? null;
 const models = { builder: MODEL, manager: config.managerV2Model ?? MODEL, bot: config.botModel ?? null };
 const dailyUsd = builderDailyUsd ?? config.builderLimits.dailyUsd;
 const budget = { dailyUsd, freshUserDailyUsd: dailyUsd === FREE_TIER.builderDailyUsd ? FREE_TIER.firstDaysDailyUsd : dailyUsd,

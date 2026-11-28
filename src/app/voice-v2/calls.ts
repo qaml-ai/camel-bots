@@ -52,7 +52,7 @@ export class VoiceHost {
   async say(bot: string, guild: string | null, text: string, options: { interrupt?: boolean } = {}): Promise<{ queued: number }> {
     const call = await this.live(bot, guild, true);
     const { credit: { subject, bucket }, since } = await botCreditNow(this.service.db, bot);
-    if (this.service.deps.credits?.isLocal) {
+    if (this.service.deps.credits) {
       const refusal = await this.service.deps.credits.refusal(subject, bucket);
       if (refusal) {
         await noteCreditRefusal(this.service.db, bot, since, creditError(refusal));
@@ -61,7 +61,7 @@ export class VoiceHost {
       }
     }
     const { audio } = await this.service.deps.camelRun.speech({ text, voice: typeof call.options.voice === "object" ? callVoice(await savedVoice(this.service.db, bot)) : call.options.voice, subject, bucket, context: { bot } });
-    if (this.service.deps.credits?.isLocal) {
+    if (this.service.deps.credits) {
       const estimatedUsd = Math.max(0.0001, text.length * 0.000015);
       await this.service.deps.credits.debit(subject, bucket, estimatedUsd, `speech:${randomUUID()}`, { call: "speech", bot }).catch(() => undefined);
     }

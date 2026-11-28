@@ -69,6 +69,8 @@ test("a manager answer follows the builder's placement and its native run cannot
   const fetchRuntime: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
     if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
+    if (url.pathname.startsWith("/v2/definitions/")) return Response.json({ slug: url.pathname.split("/").at(-1) });
+    if (init?.method === "PUT" && url.pathname.startsWith("/v2/agents/")) return Response.json({ id: config.agentId });
     paths.push(`${init?.method} ${url.pathname}`);
     const bearer = new Headers(init?.headers).get("authorization");
     if (url.pathname === legacyPath + "/prompt") {
@@ -121,26 +123,15 @@ test("a manager answer follows the builder's placement and its native run cannot
     values ('test-app', $1, 'test-app', 'mybot', 'test', 'test', 'ready')`, [config.owner]);
   await db.query("insert into discord_bots (bot, name, app) values ($1, 'mybot', 'test-app')", [bot]);
   await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
-  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v1', $3)", [config.owner, legacy, config.agentId]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $3)", [config.owner, legacy, config.agentId]);
   const brief = async (id: string) => db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, output)
     values ($1, $2, 'manager-test', $3, $4, $1, $1 || '_answer', 'task', 'prompt', 'ended', '{"status":"completed"}')`, [id, bot, config.owner, legacy]);
-  await brief("mb_old");
-  assert.equal(await builder.managers.step("mb_old"), true);
-  await db.query("update manager_briefs set state = 'ended' where id = 'mb_old'"); // app ack lost before the route switched
-  await db.query("update builder_agents set runtime = 'v2'");
-  assert.equal(await builder.managers.step("mb_old"), true);
-  assert.equal(nativeRuns.size, 0);
-
   await brief("mb_migrated");
-  archiveAvailable = false;
-  assert.equal(await builder.managers.step("mb_migrated"), false);
-  assert.equal(nativeRuns.size, 0);
-  archiveAvailable = true;
   assert.equal(await builder.managers.step("mb_migrated"), false); // native ack lost after acceptance
   assert.equal(await builder.managers.step("mb_migrated"), true);
   assert.deepEqual([...nativeRuns.keys()], [delivered]);
   assert.equal(paths.filter(path => path === `POST ${nativePath}`).length, 2);
-  assert.equal(paths.filter(path => path === `POST ${legacyPath}/prompt`).length, 1);
+  assert.equal(paths.filter(path => path === `POST ${legacyPath}/prompt`).length, 0);
 
   // The signer supplies a native run ID. Only the bound native runtime's stored request key classifies its origin.
   const call = async (id: string) => {
@@ -161,7 +152,7 @@ test("a manager answer follows the builder's placement and its native run cannot
   assert.equal(renames, 1);
 
   await brief("mb_revoked");
-  revokeOnRead = true;
+  await db.query("update app_bots set owner = $1 where bot = $2", [other.owner, bot]);
   assert.equal(await builder.managers.step("mb_revoked"), true);
   assert.equal(noticeStatuses.get("mb_revoked_answer"), "stopped");
 
@@ -276,9 +267,9 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
     if (init?.method !== "POST") return runtime.fetch(input, init);
     calls.push(url.pathname);
     const inputBody = JSON.parse(String(init.body));
-    if (url.pathname === `/v1/agents/${legacyAgent}/prompt`) {
+    if (url.pathname === `/v2/agents/${legacyAgent}/runs`) {
       assert.equal(new Headers(init.headers).get("authorization"), "Bearer v1-key");
-      return Response.json({ id: inputBody.requestId, state: "running" });
+      return Response.json({ id: inputBody.idempotencyKey, status: "running" });
     }
     assert.equal(url.pathname, `/v2/agents/${config.agentId}/runs`);
     assert.equal(new Headers(init.headers).get("authorization"), "Bearer " + config.apiKey);
@@ -287,7 +278,7 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   const app = () => new Builder({
     db: { query: async (sql: string, [key]: string[]) => {
       if (sql.includes("select banned_at")) return { rows: [{ banned_at: null }] };
-      if (sql.includes("where agent = $1")) return { rows: key === legacyAgent && route.runtime === "v2" ? [route] : [] };
+      if (sql.includes("where (agent = $1 or v2_agent = $1)")) return { rows: key === legacyAgent && route.runtime === "v2" ? [route] : [] };
       assert.match(sql, /from builder_agents/);
       return { rows: key === config.owner ? [route] : [] };
     } } as never,
@@ -305,7 +296,7 @@ test("a prepared builder switches new turns to v2 under the same agent ID on eve
   assert.equal(await first.ensureAgent(config.owner), legacyAgent);
   assert.equal((await second.session(config.owner)).agentId, legacyAgent);
   assert.equal((await client.prompt(legacyAgent, { text: "Second", requestId: "second" })).id, "second");
-  assert.deepEqual(calls, [`/v1/agents/${legacyAgent}/prompt`, `/v2/agents/${config.agentId}/runs`]);
+  assert.deepEqual(calls, [`/v2/agents/${legacyAgent}/runs`, `/v2/agents/${config.agentId}/runs`]);
   const list = (agent: string) => runtime.request(toolsUrl, { jsonrpc: "2.0", id: 1, method: "tools/list" }, {
     subject: config.owner, agent, tenant: config.tenantId, context: { builder: "user" },
   }).then(request => second.toolServerV2(request));
@@ -361,7 +352,7 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
   };
   const app = () => new Builder({
     db: pool(), bots: {} as never, auth: {} as never, credits: {} as never,
-    publicUrl, model: "openrouter/meta/muse-ember", thinking: "high", v2Model: "azure/gpt-6.1-terra",
+    publicUrl, model: "openrouter/meta/muse-ember", v2Model: "azure/gpt-6.1-terra",
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchV2 },
     v2Tenant: { tenantId: config.tenantId, apiKey: config.apiKey },
   });
@@ -384,18 +375,18 @@ test("two app nodes use one ready v2 placement for a new builder, including afte
   assert.equal(setups, prepared);
 });
 
-test("removing a bot clears only that open draft from a migrated builder without touching its old agent mounts", async () => {
+test("removing a bot clears only that open draft from a migrated builder and deletes its CamelFS repo", async () => {
   const { pool } = await testDatabase();
   const db = pool();
   const legacyAgent = "client_v1";
   const current = "0000000000000001";
   const otherBot = "0000000000000002";
-  const currentVolume = "vol_" + "a".repeat(24);
-  const otherVolume = "vol_" + "b".repeat(24);
+  const currentRepo = "repo_" + "a".repeat(24);
+  const otherRepo = "repo_" + "b".repeat(24);
   const deleted: string[] = [];
   await db.query("insert into users (id, name) values ($1, 'Migrated owner')", [config.owner]);
-  await db.query("insert into app_bots (bot, owner, draft_volume) values ($1, $3, $4), ($2, $3, $5)",
-    [current, otherBot, config.owner, currentVolume, otherVolume]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $3, $4), ($2, $3, $5)",
+    [current, otherBot, config.owner, currentRepo, otherRepo]);
   await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent, open_bot) values ($1, $2, '', 'v2', $3, $4)",
     [config.owner, legacyAgent, config.agentId, current]);
   const builder = new Builder({
@@ -403,7 +394,7 @@ test("removing a bot clears only that open draft from a migrated builder without
     camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: async (input, init) => {
       const url = new URL(String(input));
       assert.equal(init?.method, "DELETE");
-      assert.match(url.pathname, /^\/v1\/volumes\/vol_[a-f0-9]{24}$/);
+      assert.match(url.pathname, /^\/v2\/repos\/repo_[a-f0-9]{24}$/);
       deleted.push(url.pathname.split("/").at(-1)!);
       return Response.json({ deleted: true });
     } },
@@ -414,7 +405,7 @@ test("removing a bot clears only that open draft from a migrated builder without
   assert.equal((await read()).open_bot, current);
   await builder.remove(current);
   assert.deepEqual(await read(), { agent: legacyAgent, v2_agent: config.agentId, runtime: "v2", open_bot: null });
-  assert.deepEqual(deleted, [otherVolume, currentVolume]);
+  assert.deepEqual(deleted, [otherRepo, currentRepo]);
 });
 
 test("the shared Camel Bots client routes builders to BuilderV2 and other agents over /v2/agents/:id/runs", async () => {
@@ -438,9 +429,9 @@ test("the shared Camel Bots client routes builders to BuilderV2 and other agents
   };
   const v2 = new BuilderV2(config, fetchV2);
   const v1: typeof fetch = async (input, init) => {
-    assert.equal(String(input), "https://v1.example/v1/agents/other/prompt");
+    assert.equal(String(input), "https://v1.example/v2/agents/other/runs");
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer v1-key");
-    return Response.json({ id: requestId, state: "running" });
+    return Response.json({ id: requestId, status: "running" });
   };
   const second = new BuilderV2(other, async (input, init) => {
     assert.equal(new Headers(init?.headers).get("authorization"), "Bearer " + other.apiKey);
@@ -702,12 +693,141 @@ function nativeStream(signal?: AbortSignal, genericAbort = false) {
   if (genericAbort) signal?.addEventListener("abort", () => stream.error(new Error("generic upstream abort")), { once: true });
   return {
     response: new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8" } }),
-    write(text: string) { stream.enqueue(streamEncoder.encode(text)); },
+    write(data: string | Uint8Array) { stream.enqueue(typeof data === "string" ? streamEncoder.encode(data) : data); },
     end() { stream.close(); },
     cancelled: () => cancelled,
     cancellation,
   };
 }
+
+test("the browser snapshot streams a coalesced replay in bounded batches under backpressure", async t => {
+  const stream = nativeStream();
+  const paths: string[] = [];
+  const lookups: string[] = [];
+  const v2 = new BuilderV2(config, async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("/runs/")) {
+      const runId = url.pathname.split("/").at(-1)!;
+      lookups.push(runId);
+      return Response.json({ id: runId, idempotencyKey: runId });
+    }
+    paths.push(url.pathname + url.search);
+    if (url.searchParams.get("after") === "latest") return Response.json({ events: [], nextAfter: 0 });
+    if (url.searchParams.get("follow") === "1") return stream.response;
+    assert.equal(url.pathname, "/v2/agents/" + config.agentId);
+    return Response.json({ activeRunId: null, lastRun: null });
+  });
+  const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1");
+  assert.equal(res.status, 200);
+  const reader = res.body!.getReader();
+  t.after(() => reader.cancel().catch(() => {}));
+  const decoder = new TextDecoder();
+  const eventIds = Array.from({ length: 140 }, (_, index) => index + 1);
+  stream.write(eventIds.map(seq => packet(nativeEvent(seq, "run_" + seq, "text_delta", { delta: "text " + seq }))).join(""));
+  stream.end();
+
+  assert.match(decoder.decode((await reader.read()).value), /event: ready[\s\S]*id: 0\ndata: {"type":"snapshot"}/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lookups.length, 0);
+  const first = decoder.decode((await reader.read()).value);
+  assert.match(first, /"type":"message_start"/);
+  assert.ok(lookups.length > 0 && lookups.length <= 64, `Projected ${lookups.length} runs in the first batch`);
+  const afterFirst = lookups.length;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lookups.length, afterFirst);
+
+  let text = first;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value);
+  }
+  assert.deepEqual([...text.matchAll(/^id: (\d+)$/gm)].map(match => Number(match[1])), eventIds);
+  assert.deepEqual(lookups, eventIds.map(seq => "run_" + seq));
+  const base = "/v2/agents/" + config.agentId;
+  assert.deepEqual(paths, [base + "/events?after=latest", base, base + "/events?after=0&follow=1"]);
+});
+
+test("the browser event stream preserves UTF-8 and CRLF across chunks", async () => {
+  const stream = nativeStream();
+  const v2 = new BuilderV2(config, async input => {
+    if (new URL(String(input)).searchParams.get("follow") === "1") return stream.response;
+    return Response.json({ id: "run_split", idempotencyKey: "req_split" });
+  });
+  const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1", { headers: { "last-event-id": "1" } });
+  const delta = "x".repeat(70 * 1024) + "café 🐪";
+  const frame = streamEncoder.encode((": connected\n\n" + packet(nativeEvent(2, "run_split", "text_delta", { delta }))).replaceAll("\n", "\r\n"));
+  const middle = frame.indexOf(0xf0) + 1;
+  stream.write(frame.subarray(0, middle));
+  stream.write(frame.subarray(middle, frame.byteLength - 1));
+  stream.write(frame.subarray(frame.byteLength - 1));
+  stream.write(": heartbeat\r\n\r\n");
+  stream.end();
+  const text = await res.text();
+  assert.match(text, /: connected\n\n[\s\S]*id: 2\ndata: /);
+  assert.ok(text.includes('"delta":' + JSON.stringify(delta)));
+  assert.match(text, /: heartbeat\n\n$/);
+});
+
+test("the browser event stream cancels an oversized unterminated native frame", async () => {
+  const fragment = new Uint8Array(1024 * 1024).fill(0x61);
+  let reads = 0, cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (++reads <= 9) controller.enqueue(fragment);
+      else controller.close();
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const v2 = new BuilderV2(config, async input => {
+    assert.equal(new URL(String(input)).searchParams.get("follow"), "1");
+    return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  });
+  const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1", { headers: { "last-event-id": "0" } });
+  const reader = res.body!.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), "event: ready\ndata: {}\n\n");
+  await assert.rejects(reader.read(), /returned an oversized event/);
+  assert.equal(reads, 9);
+  assert.equal(cancelled, true);
+});
+
+test("the browser snapshot bounds both state and active run response bodies", async t => {
+  for (const stage of ["state", "active run"] as const) await t.test(stage, async () => {
+    const fragment = new Uint8Array(1024 * 1024).fill(0x61);
+    let reads = 0;
+    let didCancel!: () => void;
+    const cancellation = new Promise<void>(resolve => { didCancel = resolve; });
+    const oversized = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++reads <= 20) controller.enqueue(fragment);
+        else controller.close();
+      },
+      cancel() { didCancel(); },
+    }, { highWaterMark: 0 }), {
+      headers: stage === "active run" ? { "content-length": String(20 * fragment.byteLength) } : {},
+    });
+    const v2 = new BuilderV2(config, async input => {
+      const url = new URL(String(input));
+      const base = "/v2/agents/" + config.agentId;
+      if (url.searchParams.get("after") === "latest") return Response.json({ events: [], nextAfter: 7 });
+      if (url.pathname === base) {
+        return stage === "state" ? oversized : Response.json({ activeRunId: "run_active", lastRun: null });
+      }
+      assert.equal(stage, "active run");
+      assert.equal(url.pathname, base + "/runs/run_active");
+      return oversized;
+    });
+    const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1");
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), {
+      error: "Builder v2 returned too much run data. Reload the chat to read its saved history.",
+      code: "builder_v2_event_stream",
+    });
+    await cancellation;
+    if (stage === "active run") assert.equal(reads, 0);
+    else assert.ok(reads >= 17 && reads < 20, `Read ${reads} fragments before cancellation`);
+  });
+});
 
 test("the app event proxy forwards a real idle heartbeat and resumes across two predecessors", { timeout: 25_000 }, async t => {
   const runId = "run_native";
@@ -1185,7 +1305,7 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
     data: { inputId: "in_bad" },
   };
   const encoder = new TextEncoder();
-  const makeFetch = (mode: "poll" | "sse-events" | "sse-disconnect"): typeof fetch => async (input) => {
+  const makeFetch = (mode: "poll" | "sse-events" | "sse-disconnect" | "sse-eof"): typeof fetch => async (input) => {
     const url = new URL(String(input));
     if (url.pathname.endsWith("/runs/run_flat")) {
       return Response.json({
@@ -1201,6 +1321,14 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
       return Response.json({ events: [], nextAfter: 0 });
     }
     if (url.pathname.endsWith("/events") && url.searchParams.get("follow") === "1") {
+      if (mode === "sse-eof") {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        });
+        return new Response(body, { headers: { "content-type": "text/event-stream" } });
+      }
       if (mode === "sse-disconnect") {
         const body = new ReadableStream<Uint8Array>({
           pull() {
@@ -1270,6 +1398,15 @@ test("BuilderV2 handles both flat and nested input_required events, ignores malf
   assert.equal(dropRes.status, 200);
   const dropText = await dropRes.text();
   assert.match(dropText, /event: ready/);
+
+  // 4. Clean upstream EOF (e.g. DO hibernation/eviction/deploy) also closes SSE cleanly without throwing.
+  const eofClient = new BuilderV2(config, makeFetch("sse-eof"));
+  const eofRes = await eofClient.chatFetch(`${BUILDER_V2_CHAT_ORIGIN}/v1/agents/${config.agentId}/events`, {
+    headers: { "last-event-id": "0" },
+  });
+  assert.equal(eofRes.status, 200);
+  const eofText = await eofRes.text();
+  assert.match(eofText, /event: ready/);
 });
 
 test("Builder state() does not 503 and POST chat self-heals a v2 row whose v2_agent is NULL", async () => {
@@ -1320,4 +1457,52 @@ test("Builder state() does not 503 and POST chat self-heals a v2 row whose v2_ag
   assert.equal(chatResponse.status, 200);
   const { rows: [repaired] } = await db.query("select runtime, agent, v2_agent from builder_agents where owner = $1", [config.owner]);
   assert.deepEqual(repaired, { runtime: "v2", agent: "legacy-null-v2", v2_agent: healedId });
+});
+
+test("BuilderV2.upload() lazily provisions a workspace repo when GET /agents/:id returns repoId: null", async () => {
+  const seen: string[] = [];
+  let writeRef: string | undefined;
+  let putReturnsRepo = true;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    seen.push(`${method} ${url.pathname}`);
+    if (method === "GET" && url.pathname === `/v2/agents/${config.agentId}`) {
+      return Response.json({ id: config.agentId, repoId: null, branch: "", activeRunId: null, lastRun: null });
+    }
+    if (method === "PUT" && url.pathname === `/v2/agents/${config.agentId}/repo`) {
+      return Response.json(putReturnsRepo ? { repoId: "repo_lazy_1" } : {});
+    }
+    if (method === "POST" && url.pathname === "/v2/repos/repo_lazy_1/write") {
+      writeRef = (JSON.parse(String(init?.body)) as { ref: string }).ref;
+      return Response.json({ commit: "sha_lazy_commit_1" });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  };
+
+  const client = new BuilderV2(config, fakeFetch);
+  const uploaded = await client.upload("uploads/discord", "photo.txt", new TextEncoder().encode("hello"), "text/plain");
+  assert.equal(uploaded.commit, "sha_lazy_commit_1");
+  assert.match(uploaded.path, /^\/workspace\/uploads\/discord\/[a-f0-9]{8}-photo\.txt$/);
+  assert.equal(writeRef, "refs/heads/main");
+  assert.deepEqual(seen, [
+    `GET /v2/agents/${config.agentId}`,
+    `PUT /v2/agents/${config.agentId}/repo`,
+    "POST /v2/repos/repo_lazy_1/write",
+  ]);
+
+  // Second upload reuses the cached repo without re-fetching agent state or re-provisioning.
+  seen.length = 0;
+  const second = await client.upload("uploads/discord", "second.txt", new TextEncoder().encode("world"), "text/plain");
+  assert.equal(second.commit, "sha_lazy_commit_1");
+  assert.deepEqual(seen, ["POST /v2/repos/repo_lazy_1/write"]);
+
+  // If PUT /agents/:id/repo still returns no repoId, throws 503 workspace_missing.
+  putReturnsRepo = false;
+  const broken = new BuilderV2(config, fakeFetch);
+  await assert.rejects(
+    broken.upload("uploads/discord", "fail.txt", new TextEncoder().encode("x"), "text/plain"),
+    (err: unknown) => (err as { status?: number; code?: string }).status === 503
+      && (err as { code?: string }).code === "workspace_missing",
+  );
 });

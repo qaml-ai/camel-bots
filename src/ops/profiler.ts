@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
-import type { Claim, Ownership } from "../storage/index.ts";
+import type { Claim, ObjectStore, Ownership } from "../storage/index.ts";
+import { getVersionBlobStore, loadVersionBlob } from "../app/version-blobs.ts";
 import { LEGACY_TEMPLATE_HASH, TEMPLATE_HASH } from "../api/bots.ts";
 import { containsToken } from "../discord/apps.ts";
 import { CamelRun, type CamelRunModel } from "../app/camelrun.ts";
@@ -419,7 +420,7 @@ interface Due {
  * id when it has none: versions never change) and its manifest, so no bundle is read but the due bots'. The model is
  * in it: a change of model (Azure's listed, or an OpenAI key added) profiles every bot again.
  */
-async function dueBots(db: Db, model: string, limit: number): Promise<Due[]> {
+async function dueBots(db: Db, model: string, limit: number, objects?: ObjectStore): Promise<Due[]> {
   const { rows } = await db.query(`
     with live as (
       select r.bot, r.version, r.released_at, v.source_hash,
@@ -434,12 +435,18 @@ async function dueBots(db: Db, model: string, limit: number): Promise<Due[]> {
       order by p.profiled_at nulls first, l.released_at limit $4
     )
     select due.bot, due.version, d.name, coalesce(d.description, '') as description, due.hash, due.source_hash = any($5::text[]) as starter, due.refused_before,
-      v.manifest, v.script
+      v.manifest, v.blob_key, v.script
     from due join bot_versions v using (bot, version) join discord_bots d using (bot) order by due.profiled_at nulls first, due.released_at`,
   [PROMPT_VERSION, model, PROFILER_LIMITS.settleMin, limit, [TEMPLATE_HASH, LEGACY_TEMPLATE_HASH]]);
-  return rows.map(row => ({
-    bot: row.bot, version: row.version, name: row.name, description: row.description, manifest: row.manifest, script: row.script ?? "",
-    hash: row.hash, starter: row.starter === true, refusedBefore: row.refused_before === true,
+  const blobStore = objects ?? getVersionBlobStore(db);
+  return Promise.all(rows.map(async row => {
+    const script = row.script != null || row.blob_key
+      ? (await loadVersionBlob(blobStore, row)).script
+      : "";
+    return {
+      bot: row.bot, version: row.version, name: row.name, description: row.description, manifest: row.manifest, script,
+      hash: row.hash, starter: row.starter === true, refusedBefore: row.refused_before === true,
+    };
   }));
 }
 
@@ -500,6 +507,8 @@ export interface ProfilerOptions extends ProfilerSettings {
   v2?: BuilderV2Tenant | { url?: string; apiKey: string };
   intervalMs?: number;
   perRound?: number;
+  /** Object store for S3-offloaded `bot_versions` blobs (falls back to `getVersionBlobStore(db)`). */
+  objects?: ObjectStore;
   /** The clock, in ms (tests move it). */
   now?: () => number;
 }
@@ -614,7 +623,7 @@ export class BotProfiler {
     await addSpend(db, month, 0, cap, new Date(this.now()).toISOString().slice(0, 10));
     let spent = (await profilerSpend(db, new Date(this.now()))).spent_usd;
     this.abort = new AbortController();
-    for (const due of await dueBots(db, model.id, this.options.perRound ?? PROFILER_LIMITS.perRound)) {
+    for (const due of await dueBots(db, model.id, this.options.perRound ?? PROFILER_LIMITS.perRound, this.options.objects)) {
       if (!this.holding()) { done.stopped = true; break; }
       const features = featuresOf(due.manifest, due.script);
       let outcome: Outcome;

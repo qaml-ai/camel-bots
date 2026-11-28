@@ -901,16 +901,6 @@ export const mockApi: Api = {
     find(id);
     return mockRuns.since(id, after, options);
   },
-  // Live voice tests need camelRun's browser calls: mock mode has none, and says so as the server does without them.
-  async startVoiceTest(id) {
-    await latency();
-    find(id);
-    throw new ApiError(409, "voice_test_unavailable", "Live voice tests aren't available yet: type what someone says");
-  },
-  async voiceTestHeard() {
-    throw new ApiError(404, "not_found", "That live call ended: start it again");
-  },
-  async endVoiceTest() {},
   // No camelRun here: a short chime, higher for each voice, stands for its line (the limits are the server's).
   async previewVoice(id, voice, text) {
     await latency();
@@ -1354,10 +1344,6 @@ export const mockApi: Api = {
   },
   async stopManagerBrief() {
     await latency();
-  },
-  // Mock mode's workers live in its chat only: there is no stream of their own to watch.
-  async workerToken() {
-    throw new Error("No worker streams in mock mode");
   },
   async tokenRequest(id) {
     await latency();

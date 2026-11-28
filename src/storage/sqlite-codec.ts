@@ -261,6 +261,93 @@ export function verifyShardStats(
   return mismatches.length === 0 ? { ok: true } : { ok: false, mismatches };
 }
 
+/** Encode a decoded SQLite value as a standards-compliant SQLite SQL literal. */
+function sqlLiteral(value: unknown): string {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "NULL";
+    return String(value);
+  }
+  if (typeof value === "boolean") return value ? "1" : "0";
+  if (value instanceof Uint8Array) {
+    let hex = "";
+    for (let i = 0; i < value.byteLength; i++) {
+      hex += value[i]!.toString(16).padStart(2, "0");
+    }
+    return `X'${hex}'`;
+  }
+  const str = String(value);
+  return `'${str.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Pure-JS logical SQL dump exporter for Cloudflare Workers (no `node:sqlite` / filesystem).
+ * Produces a valid SQLite `.sql` script (`sqlite3 bot.sqlite < bot.sql`) from `BotShardDO`'s
+ * paginated `/export` endpoint.
+ */
+export async function exportLogicalSqlDump(
+  client: WorkerdClient,
+  shardId: string,
+): Promise<Uint8Array> {
+  const lines: string[] = [
+    "-- camel-bots logical SQLite export",
+    "PRAGMA foreign_keys = OFF;",
+    "BEGIN TRANSACTION;",
+  ];
+  let schema: WorkerdShardSchema | undefined;
+  let cursor = null;
+  let first = true;
+
+  for (;;) {
+    const page = await client.shardExport(shardId, {
+      cursor,
+      includeSchema: first,
+      includeChecksums: false,
+    });
+    if (!page.ok) {
+      throw new Error(`BotShardDO export failed for ${shardId}`);
+    }
+    if (first) {
+      schema = page.schema;
+      if (!schema) throw new Error(`BotShardDO export for ${shardId} returned no schema`);
+      for (const tbl of schema.tables) {
+        if (isInternalSchemaName(tbl.name)) continue;
+        lines.push(`${tbl.sql.trim().replace(/;+$/, "")};`);
+      }
+      first = false;
+    }
+
+    for (const chunk of page.chunks) {
+      if (isInternalSchemaName(chunk.table) || chunk.columns.length === 0) continue;
+      const colList = chunk.columns.map(quoteIdent).join(", ");
+      const tblIdent = quoteIdent(chunk.table);
+      for (const row of chunk.rows) {
+        const vals = row.map((cell) => sqlLiteral(decodeWorkerdSqlValue(cell))).join(", ");
+        lines.push(`INSERT OR REPLACE INTO ${tblIdent} (${colList}) VALUES (${vals});`);
+      }
+    }
+
+    if (page.done || !page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+
+  if (schema) {
+    for (const idx of schema.indexes) {
+      if (!isInternalSchemaName(idx.name)) lines.push(`${idx.sql.trim().replace(/;+$/, "")};`);
+    }
+    for (const view of schema.views) {
+      if (!isInternalSchemaName(view.name)) lines.push(`${view.sql.trim().replace(/;+$/, "")};`);
+    }
+    for (const trig of schema.triggers) {
+      if (!isInternalSchemaName(trig.name)) lines.push(`${trig.sql.trim().replace(/;+$/, "")};`);
+    }
+  }
+
+  lines.push("COMMIT;", "PRAGMA foreign_keys = ON;", "");
+  return new TextEncoder().encode(lines.join("\n"));
+}
+
 /**
  * Reconstruct a consistent standalone SQLite file at `targetPath` from a `BotShardDO` shard via
  * paginated `/export`, verifying 100% SHA-256 + row-count parity on the reconstructed file.

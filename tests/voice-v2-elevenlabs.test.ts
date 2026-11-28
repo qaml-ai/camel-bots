@@ -10,6 +10,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { Shard } from "../src/discord/gateway.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { fakeCamelRunCalls } from "./voice-v2/fake-camelrun.ts";
 import { fakeDiscordVoice } from "./voice-v2/fake-discord-voice.ts";
 import { fakeElevenLabs } from "./voice-v2/fake-elevenlabs.ts";
 import { sleep, speechPacket, until } from "./voice-v2/voice-fakes.ts";
@@ -36,7 +37,7 @@ test("ElevenLabs v2 plays Discord audio, reports attributed transcripts and repl
   const ends: Array<{ id: string; body: any }> = [];
   await db.query("insert into discord_bots (bot, name) values ($1, 'Mochi')", [bot]);
   await db.query("insert into users (id, name) values ('owner', 'Owner')");
-  await db.query("insert into app_bots (bot, owner, voice_v2) values ($1, 'owner', true)", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, 'owner')", [bot]);
   await db.query("insert into discord_bindings (bot, guild) values ($1, $2)", [bot, guild]);
 
   const config = { url: "http://run.test", apiKey: "fixture", fetch: (async (input, init) => {
@@ -73,7 +74,7 @@ test("ElevenLabs v2 plays Discord audio, reports attributed transcripts and repl
     released: async () => ({ handlers: ["speech"], manifest: { listen: true, speak: true } }),
   };
   const v2 = createVoiceV2({ ...opts, camelRun: new CamelRun(config), objects: new MemoryObjectStore(),
-    outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
+    outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } }, elevenlabsEnabled: true });
   t.after(() => v2.close());
   const voice = new VoiceCalls({ ...opts, v2 });
   const shard = Object.create(Shard.prototype) as Shard;
@@ -133,9 +134,9 @@ test("ElevenLabs v2 plays Discord audio, reports attributed transcripts and repl
     const timestamp = String(Math.floor(Date.now() / 1000));
     const payload = JSON.stringify({ id: type, type, created: Number(timestamp),
       data: { session: id, provider: "elevenlabs", metadata, ...fields } });
-    const signature = createHmac("sha256", webhookKey).update(`${type}.${timestamp}.${payload}`).digest("base64");
+    const signature = createHmac("sha256", `whsec_${webhookKey.toString("base64")}`).update(`${timestamp}.${payload}`).digest("hex");
     const response = await voice.webhook(new Request("http://test/webhooks/camelrun", { method: "POST", body: payload,
-      headers: { "webhook-id": type, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` } }));
+      headers: { "x-camelrun-signature": `t=${timestamp},v1=${signature}` } }));
     assert.equal(response.status, 204);
   };
   await webhook("voice.utterance", { speakerId: speaker, text, startedAt, endedAt, seq: 1, reported: "client" });
@@ -177,4 +178,115 @@ test("ElevenLabs v2 plays Discord audio, reports attributed transcripts and repl
   assert.equal(creates.length, 2);
   assert.deepEqual(ends[1], { id: creates[1].id, body: { reason: "max_duration" } });
   assert.deepEqual(ops.at(-1), { op: 4, channel: null });
+});
+
+test("ElevenLabs bots route to OpenAI Realtime by default when elevenlabsEnabled is false", { timeout: 30_000 }, async t => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const run = await fakeCamelRunCalls(t);
+  const discord = await fakeDiscordVoice(t);
+  const fallbackBot = "mochi_fallback";
+  await db.query("insert into discord_bots (bot, name) values ($1, 'MochiFallback')", [fallbackBot]);
+  await db.query("insert into users (id, name) values ('owner_fb', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ($1, 'owner_fb')", [fallbackBot]);
+  await db.query("insert into discord_bindings (bot, guild) values ($1, $2)", [fallbackBot, guild]);
+
+  const user = { id: ana, username: "ana", global_name: "Ana" };
+  const rest: Link["rest"] = {
+    get: async <T>(path: string) => {
+      if (path === `/channels/${channel}`) return { id: channel, guild_id: guild, type: 2 } as T;
+      if (path === "/users/@me") throw new Error("Permission lookup unavailable in fixture");
+      return { user } as T;
+    },
+    post: async <T>() => ({} as T),
+  };
+  const opts: VoiceOptions = {
+    db, node: "voice-v2-fallback-test", internalSecret: "internal", sharedAppId: app, directory: new PgBotDirectory(db),
+    camelRun: run.config, restOf: async () => rest, webhookSecret: `whsec_${webhookKey.toString("base64")}`,
+    accept: async () => true,
+    realtimeAgent: async () => ({ agent: "client_fixture", instructions: null, abilities: [] }),
+    released: async () => ({ handlers: ["speech"], manifest: { listen: true, speak: true } }),
+  };
+  // Default: elevenlabsEnabled omitted (false)
+  const v2 = createVoiceV2({ ...opts, camelRun: new CamelRun(run.config), objects: new MemoryObjectStore(),
+    outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
+  t.after(() => v2.close());
+  const voice = new VoiceCalls({ ...opts, v2 });
+  const shard = Object.create(Shard.prototype) as Shard;
+  Object.defineProperty(shard, "live", { value: true });
+  shard.command = (_op, data) => {
+    const { channel_id } = data as { channel_id: string | null };
+    if (channel_id) {
+      queueMicrotask(() => {
+        voice.dispatch(app, "VOICE_STATE_UPDATE", { guild_id: guild, user_id: self, channel_id, session_id: "discord-fb-1" });
+        voice.dispatch(app, "VOICE_SERVER_UPDATE", { guild_id: guild, endpoint: discord.endpoint, token: "fixture-token" });
+      });
+    }
+    return true;
+  };
+  voice.attachShared({ gateway: () => ({ shards: [shard], shardFor: () => shard }), botUserId: async () => self, rest });
+  voice.dispatch(app, "GUILD_CREATE", { id: guild, voice_states: [{ user_id: ana, channel_id: channel, member: { user } }] });
+
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => logs.push(String(args[0]));
+  try {
+    await voice.join(fallbackBot, channel, { speak: true, options: { voice: { provider: "elevenlabs", id: voiceId }, language: "en" } });
+  } finally {
+    console.log = origLog;
+  }
+
+  const createCall = run.calls.find(c => c.path === "/v2/voice/calls");
+  assert.ok(createCall, "expected OpenAI createVoiceCall");
+  assert.equal(createCall.body.provider, "openai");
+  assert.equal(createCall.body.voice, "alloy");
+  assert.equal(typeof createCall.body.sdp, "string");
+
+  const fallbackEntry = logs.map(line => { try { return JSON.parse(line); } catch { return null; } })
+    .find(entry => entry?.type === "voice_v2_provider_fallback");
+  assert.deepEqual(fallbackEntry, {
+    type: "voice_v2_provider_fallback",
+    bot: fallbackBot,
+    from: "elevenlabs",
+    to: "openai",
+    voice: "alloy",
+  });
+
+  // voice_calls.options must store the effective OpenAI voice string (not the elevenlabs object).
+  const { rows: [callRow] } = await db.query<{ options: { voice: unknown } }>(
+    "select options from voice_calls where bot = $1 and guild = $2",
+    [fallbackBot, guild],
+  );
+  assert.equal(callRow?.options.voice, "alloy");
+
+  // Cleanly leaves as an OpenAI call.
+  await voice.leave(fallbackBot, guild);
+  assert.equal((await voice.list(fallbackBot)).length, 0);
+
+  // Also verify known OpenAI/bot voice id maps cleanly via callVoice() when routed from elevenlabs.
+  const run2 = await fakeCamelRunCalls(t);
+  const opts2: VoiceOptions = { ...opts, camelRun: run2.config };
+  const v2b = createVoiceV2({ ...opts2, camelRun: new CamelRun(run2.config), objects: new MemoryObjectStore(),
+    outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
+  t.after(() => v2b.close());
+  const voice2 = new VoiceCalls({ ...opts2, v2: v2b });
+  const shard2 = Object.create(Shard.prototype) as Shard;
+  Object.defineProperty(shard2, "live", { value: true });
+  shard2.command = (_op, data) => {
+    const { channel_id } = data as { channel_id: string | null };
+    if (channel_id) {
+      queueMicrotask(() => {
+        voice2.dispatch(app, "VOICE_STATE_UPDATE", { guild_id: guild, user_id: self, channel_id, session_id: "discord-fb-2" });
+        voice2.dispatch(app, "VOICE_SERVER_UPDATE", { guild_id: guild, endpoint: discord.endpoint, token: "fixture-token" });
+      });
+    }
+    return true;
+  };
+  voice2.attachShared({ gateway: () => ({ shards: [shard2], shardFor: () => shard2 }), botUserId: async () => self, rest });
+  voice2.dispatch(app, "GUILD_CREATE", { id: guild, voice_states: [{ user_id: ana, channel_id: channel, member: { user } }] });
+  await voice2.join(fallbackBot, channel, { speak: true, options: { voice: { provider: "elevenlabs", id: "aria" } } });
+  const createCall2 = run2.calls.find(c => c.path === "/v2/voice/calls");
+  assert.equal(createCall2?.body.provider, "openai");
+  assert.equal(createCall2?.body.voice, "coral");
+  await voice2.leave(fallbackBot, guild);
 });

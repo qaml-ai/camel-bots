@@ -1,4 +1,5 @@
 import { transaction, type Db, type Sql } from '../db.ts';
+import { isClickHouseReadsEnabled } from '../analytics/index.ts';
 import { USAGE_SQL } from './queries.ts';
 import { MEMBER_RETENTION_DAYS } from './events.ts';
 
@@ -15,8 +16,18 @@ export const lockEventDays = (sql: Pick<Sql, "query">) => sql.query("select pg_a
  * Every window (which days, the five minutes, which days' people) is worked out from one moment, `now`: the database's
  * clock as this starts, unless given (rollUpBots gives its own; tests give a fixed one). Read again for each, a
  * rollup running across UTC midnight would pick its days on one date and their people on the next.
+ *
+ * When `CLICKHOUSE_READS=true`, ClickHouse Materialized Views maintain `ops_event_hours`, `ops_event_days`,
+ * `ops_event_kind_hours`, and `ops_event_kind_days` natively in real time, so the heavy Postgres rollup grinding
+ * and `VACUUM (ANALYZE)` are skipped.
  */
-export async function rollUpEventDays(db: Db, options: { maxDays?: number; signal?: AbortSignal; now?: Date } = {}) {
+export async function rollUpEventDays(
+  db: Db,
+  options: { maxDays?: number; signal?: AbortSignal; now?: Date; clickhouseReads?: boolean } = {},
+) {
+  if (options.clickhouseReads ?? isClickHouseReadsEnabled(db)) {
+    return { refreshed: 0, maxDayMs: 0, skipped: true as const };
+  }
   const now = options.now ?? (await db.query<{ now: Date }>("select now() as now")).rows[0].now;
   const { rows: days } = await db.query<{ day: string; through: Date }>(`
     with clock as (select $2::timestamptz - interval '5 minutes' as stop),

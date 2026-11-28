@@ -3,18 +3,19 @@
 // private layout that edits in place. Its customIds carry whoever ran it (`roblox:setup:<step>:<caller>`), since staff
 // roles may not exist yet. Nothing changes in the server until a button says so.
 import type { CommandEvent, Ctx, GuildRole, InteractionEvent, LayoutComponent, LayoutMessage, RobloxGroup, RobloxRole, Row } from "camel-bots";
-import { COLORS, card, channelMention, errorText, escapeMarkdown, fitText, idParts, privately, roleMention } from "../core/index.ts";
+import { COLORS, card, channelMention, errorText, escapeMarkdown, fitText, idParts, privately, roleMention, timestamp } from "../core/index.ts";
 import { GROUP_ROLE_NAME, LINKED_ROLE_NAME, MAX_BINDS, NICKNAMES, PRESETS, RANKING, SUGGEST_AT, TEXT, matchKey, type Preset } from "./config.ts";
 import { nicknameTemplate, type RobloxCore, type Values } from "./settings.ts";
 import { addBind, getPerson, getServer, listBinds, parseRanks, updateServer, type Bind } from "./store.ts";
 import { dangerousMatch, givableRanks, matchByName, refuseBind, suggestRoles, unboundRanks } from "./binds.ts";
 import { nicknameFor } from "./nickname.ts";
-import { groupIdFrom, mayConfigure, rankingAllowed, rankingKey, readGroup, rolesBelowBot } from "./reads.ts";
+import { groupIdFrom, isRobloxBusy, lastSyncAt, mayConfigure, probeGroup, rankingAllowed, rankingKey, readGroup, rolesBelowBot } from "./reads.ts";
 import { checkMember } from "./sync.ts";
 import { memberCard, panelMessage, show } from "./views.ts";
 import { everyoneCard } from "./everyone.ts";
 import { button, gamePage, rankingPage, rolesPage, step } from "./pages.ts";
 import { pickGame, postGame } from "./game.ts";
+import { statusCard } from "./diagnose.ts";
 
 export async function setupCommand(event: CommandEvent, ctx: Ctx, core: RobloxCore): Promise<void> {
   const server = await getServer(ctx, event.guild!);
@@ -24,7 +25,16 @@ export async function setupCommand(event: CommandEvent, ctx: Ctx, core: RobloxCo
 /** Step 1: the runner's own groups (owners first, then by rank, 25 at most), a group's link, or no group. */
 async function groupStep(ctx: Ctx, caller: string): Promise<LayoutMessage> {
   const link = await ctx.roblox.linked(caller);
-  const groups = link ? (await ctx.roblox.groups(link.id)).sort((a, b) => b.role.rank - a.role.rank).slice(0, 25) : [];
+  let groups: Awaited<ReturnType<Ctx["roblox"]["groups"]>> = [];
+  let busy = false;
+  if (link) {
+    try {
+      groups = (await ctx.roblox.groups(link.id)).sort((a, b) => b.role.rank - a.role.rank).slice(0, 25);
+    } catch (error) {
+      if (!isRobloxBusy(error)) throw error;
+      busy = true;
+    }
+  }
   const rows: Row[] = [];
   if (groups.length) {
     rows.push({ type: "row", components: [{
@@ -33,8 +43,12 @@ async function groupStep(ctx: Ctx, caller: string): Promise<LayoutMessage> {
     }] });
   }
   const type = { ...button(TEXT.typeGroup, step("gtype", caller)), modal: "roblox-group" };
-  rows.push({ type: "row", components: link ? [type, button(TEXT.noGroup, step("gnone", caller))] : [{ type: "button", label: `${TEXT.linkButton} ↗`, style: "link", url: await ctx.roblox.linkUrl() }, type] });
-  return card({ title: TEXT.pickGroupTitle, text: groups.length ? TEXT.pickGroup : TEXT.pickGroupUnlinked, rows, ephemeral: true });
+  const none = button(TEXT.noGroup, step("gnone", caller));
+  rows.push({ type: "row", components: link
+    ? [type, none]
+    : [{ type: "button", label: `${TEXT.linkButton} ↗`, style: "link", url: await ctx.roblox.linkUrl() }, button(TEXT.iveLinked, step("group", caller), "primary"), type, none] });
+  const text = busy ? TEXT.setupGroupBusy : groups.length ? TEXT.pickGroup : TEXT.pickGroupUnlinked;
+  return card({ title: TEXT.pickGroupTitle, text, rows, ephemeral: true });
 }
 
 /** Step 2: what the server is for. Each preset is a section with its button. */
@@ -116,14 +130,28 @@ async function applyPreset(event: InteractionEvent, ctx: Ctx, core: RobloxCore, 
   const guild = event.guild!, caller = event.user.id, preset = PRESETS[key];
   const settings = await core.settings(guild);
   // Only roles the bot's own is above: the rest Discord refuses at the give, so they aren't matched or offered.
-  const roles = await rolesBelowBot(ctx, guild, await ctx.discord.listRoles(guild));
+  const allRoles = await ctx.discord.listRoles(guild).catch(() => null);
+  if (!allRoles) return void await ctx.reply(privately(TEXT.setupCreateRoleFailed));
+  const roles = await rolesBelowBot(ctx, guild, allRoles);
+  const aboveCount = allRoles.filter(r => !r.managed && r.id !== guild && !roles.some(b => b.id === r.id)).length;
   const verification = core.module("verification") !== null;
   let linkedRole: string | null = null;
   if (!verification) {
-    linkedRole = roles.some(role => role.id === settings.linkedRole) ? settings.linkedRole : await roleNamed(ctx, guild, roles, LINKED_ROLE_NAME, true);
+    try {
+      linkedRole = roles.some(role => role.id === settings.linkedRole) ? settings.linkedRole : await roleNamed(ctx, guild, roles, LINKED_ROLE_NAME, true);
+    } catch {
+      return void await ctx.reply(privately(TEXT.setupCreateRoleFailed));
+    }
     if (settings.linkedRole !== linkedRole) await core.setSetting(guild, "linkedRole", linkedRole);
   }
-  const group = await readGroup(ctx, core, guild, settings.group);
+  let group: RobloxGroup | null = null;
+  let groupBusy = false;
+  try {
+    group = await readGroup(ctx, core, guild, settings.group);
+  } catch (error) {
+    if (!isRobloxBusy(error)) throw error;
+    groupBusy = true;
+  }
   let plan: MatchPlan = { offered: [], refused: [], left: [] };
   const binds = await listBinds(ctx, guild);
   if (group) {
@@ -135,8 +163,12 @@ async function applyPreset(event: InteractionEvent, ctx: Ctx, core: RobloxCore, 
       plan = capped({ ...plan, offered: [...plan.offered, ...suggested.offered], refused: [...new Set([...plan.refused, ...suggested.refused])] }, binds);
     }
     if (preset.groupRole && !binds.some(bind => bind.kind === "group" && bind.group_id === group.id)) {
-      const role = await roleNamed(ctx, guild, roles, GROUP_ROLE_NAME, false);
-      await addBind(ctx, guild, { kind: "group", group_id: group.id, group_name: group.name, min_rank: 1, max_rank: 254, role_id: role, made: 1 }, caller);
+      try {
+        const role = await roleNamed(ctx, guild, roles, GROUP_ROLE_NAME, false);
+        await addBind(ctx, guild, { kind: "group", group_id: group.id, group_name: group.name, min_rank: 1, max_rank: 254, role_id: role, made: 1 }, caller);
+      } catch {
+        return void await ctx.reply(privately(TEXT.setupCreateRoleFailed));
+      }
     }
   }
   await core.setSetting(guild, "nickname", preset.nickname);
@@ -147,7 +179,12 @@ async function applyPreset(event: InteractionEvent, ctx: Ctx, core: RobloxCore, 
   await updateServer(ctx, guild, { setup_at: server.setup_at || Date.now(), setup_by: server.setup_by || caller, preset: key, suggest: JSON.stringify(plan.offered) });
   // The runner, checked as a test: a role Discord refuses shows here.
   const checked = await checkMember(ctx, core, guild, caller, "setup");
-  const note = [...checked.refused.map(role => TEXT.linkedRoleRefused(roleMention(role))), ...plan.refused].filter(Boolean).join("\n");
+  const note = [
+    ...checked.refused.map(role => TEXT.linkedRoleRefused(roleMention(role))),
+    ...plan.refused,
+    ...(group && aboveCount > 0 ? [TEXT.setupRolesAboveBot(aboveCount)] : []),
+    ...(groupBusy ? [TEXT.busy] : []),
+  ].filter(Boolean).join("\n");
   if (plan.offered.length && group) return show(event, ctx, matchesCard(plan, group, caller));
   if (preset.game && !preset.allRanks) return show(event, ctx, await gamePage(ctx, core, guild, caller));
   await show(event, ctx, await setupCard(ctx, core, guild, caller, note, preset.allRanks));
@@ -170,19 +207,31 @@ export async function setupCard(ctx: Ctx, core: RobloxCore, guild: string, calle
   const settings = await core.settings(guild);
   const server = await getServer(ctx, guild);
   const verification = core.module("verification") !== null;
-  const group = await readGroup(ctx, core, guild, settings.group).catch(() => null);
+  const groupProbe = await probeGroup(ctx, settings.group);
+  const group = groupProbe.state === "ok" ? groupProbe.group : null;
   const binds = await listBinds(ctx, guild);
+  const syncAt = await lastSyncAt(ctx, guild);
   const rows: Row[] = [];
   if (missing && group) {
     const ranks = givableRanks(group.roles), left = unboundRanks(group.roles, binds, group.id);
     note = [note, TEXT.matched(ranks.length - left.length, ranks.length, left.map(rank => escapeMarkdown(rank.name)))].filter(Boolean).join("\n");
     if (left.length) rows.push({ type: "row", components: [button(TEXT.makeRoles, step("make", caller), "primary"), button(TEXT.leaveThem, step("card", caller))] });
   }
+  const groupLine = groupProbe.state === "ok"
+    ? TEXT.stepGroup(escapeMarkdown(groupProbe.group.name), givableRanks(groupProbe.group.roles).length, groupProbe.group.roles.reduce((sum, role) => sum + (role.memberCount ?? 0), 0))
+    : groupProbe.state === "busy"
+    ? TEXT.stepGroupBusy(escapeMarkdown(server.group_name || `group ${settings.group}`), settings.group)
+    : groupProbe.state === "invalid"
+    ? TEXT.stepGroupInvalid(settings.group)
+    : TEXT.stepNoGroup;
+  const rankBindsCount = binds.filter(bind => bind.kind === "rank").length;
+  const otherBindsCount = binds.length - rankBindsCount;
   const lines = [
     note,
     TEXT.setupAbout,
-    group ? TEXT.stepGroup(escapeMarkdown(group.name), givableRanks(group.roles).length, group.roles.reduce((sum, role) => sum + (role.memberCount ?? 0), 0)) : TEXT.stepNoGroup,
-    TEXT.stepRoles(binds.filter(bind => bind.kind === "rank").length, !verification && settings.linkedRole ? roleMention(settings.linkedRole) : ""),
+    groupLine,
+    TEXT.stepRoles(rankBindsCount, !verification && settings.linkedRole ? roleMention(settings.linkedRole) : "", otherBindsCount),
+    TEXT.stepLastSync(syncAt ? timestamp(syncAt) : null),
     await nicknameStep(ctx, guild, caller, settings),
     verification ? TEXT.stepPanelVerification : server.panel_message ? TEXT.stepPanel(channelMention(server.panel_channel)) : TEXT.stepNoPanel,
     !RANKING ? TEXT.stepRankingOff : !rankingAllowed(ctx, guild) ? TEXT.stepRankingNotAllowed : rankingKey(ctx, settings) ? TEXT.stepKey(settings.keyName) : TEXT.stepNoKey,
@@ -194,7 +243,7 @@ export async function setupCard(ctx: Ctx, core: RobloxCore, guild: string, calle
   ] });
   rows.push({ type: "row", components: [
     ...(verification ? [] : [button(TEXT.postPanel, step("panel", caller), "primary")]),
-    button(TEXT.testOnMe, step("test", caller)), button(TEXT.everyoneButton, step("all", caller)),
+    button(TEXT.testOnMe, step("test", caller)), button(TEXT.checkSetup, step("status", caller)), button(TEXT.everyoneButton, step("all", caller)),
   ] });
   return card({ title: TEXT.setupTitle, text: lines.filter(Boolean).join("\n"), footer: TEXT.setupFooter, ephemeral: true, rows });
 }
@@ -252,6 +301,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Roblox
       if (name === "apps") await core.setSetting(guild, "rankFromApplications", !settings.rankFromApplications);
       return show(event, ctx, await rankingPage(ctx, core, guild, caller));
     case "panel": return postPanel(event, ctx, core);
+    case "status": return show(event, ctx, await statusCard(ctx, core, guild, caller, caller, true));
     case "test": {
       const checked = await checkMember(ctx, core, guild, caller, "press");
       return void await ctx.reply(await memberCard(ctx, core, guild, checked));
@@ -271,7 +321,15 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Roblox
 /** A group picked from the list, typed, or none: then step 2. */
 async function pickGroup(event: InteractionEvent, ctx: Ctx, core: RobloxCore, id: number | null): Promise<void> {
   const guild = event.guild!;
-  const group = id ? await ctx.roblox.group(id) : null;
+  let group: RobloxGroup | null = null;
+  if (id) {
+    try {
+      group = await ctx.roblox.group(id);
+    } catch (error) {
+      if (!isRobloxBusy(error)) throw error;
+      return void await ctx.reply(privately(TEXT.busy));
+    }
+  }
   if (id === null || (id > 0 && !group)) return void await ctx.reply(privately(TEXT.noSuchGroup));
   if (group) await updateServer(ctx, guild, { group_name: group.name });
   await core.setSetting(guild, "group", id);

@@ -22,7 +22,7 @@ if [[ $# -gt 0 ]]; then
     || { echo "No image $ECR_REPOSITORY:$tag in ECR" >&2; exit 1; }
 else
   tag=$(git -C "$repo" rev-parse --short=12 HEAD)
-  if [[ -n "$(git -C "$repo" status --porcelain -- src web migrations docs sandbox native package.json package-lock.json Dockerfile)" ]]; then
+  if [[ -n "$(git -C "$repo" status --porcelain -- src web migrations docs package.json package-lock.json Dockerfile)" ]]; then
     tag="$tag-dirty-$(date +%Y%m%d%H%M%S)"
   fi
 fi

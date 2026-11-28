@@ -31,7 +31,7 @@ export async function fakeCamelRunCalls(t: { after(fn: () => Promise<void> | voi
       calls.push({ method, path, body });
       return Response.json({ id: "vc_fixture" });
     }
-    if (path === "/v1/speech" && method === "POST") {
+    if ((path === "/v2/speech" || path === "/v1/speech") && method === "POST") {
       calls.push({ method, path, body });
       return new Response(readFileSync(new URL("./fixtures/audio/tone.wav", import.meta.url)), { headers: { "content-type": "audio/wav" } });
     }

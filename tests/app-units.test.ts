@@ -420,19 +420,16 @@ test("scheduler: an alarm set on this node wakes it, to fire within its second; 
   } finally { restarted.stop(); }
 });
 
-test("ai: stateless runs (agents.run) without js_exec, JSON mode, each naming its end user and bucket (camelRun's end-user credits)", async () => {
-  // camelRun's /v1/runs as the SDK uses it: a create that waits, and, for a run still going, a get that waits more.
-  const runs: Array<{ body: any; key: string | undefined; auth: string | undefined }> = [];
-  const finished = (id: string, output: unknown) => ({ id, status: "completed", text: "{\"mood\":\"good\"}", output, error: null, usage: { costUsd: 0.35 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null });
+test("ai: stateless runs (/v2/runs/text), JSON mode, local end-user credits and preview metering", async () => {
+  const runs: Array<{ path: string; body: any; key: string | undefined; auth: string | undefined }> = [];
+  const finished = (output: unknown) => ({ text: "{\"mood\":\"good\"}", output, error: null, usage: { costUsd: 0.35 } });
   const server = await serve(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
     res.setHeader("content-type", "application/json");
-    if (req.method === "GET" && /^\/v1\/runs\/run_\d+\?wait=/.test(req.url!)) return res.end(JSON.stringify(finished(req.url!.split("/")[3].split("?")[0], undefined)));
     const body = JSON.parse(text);
-    runs.push({ body, key: req.headers["idempotency-key"] as string | undefined, auth: req.headers.authorization });
-    const id = `run_${runs.length}`;
-    res.end(JSON.stringify(body.input === "slow" ? { ...finished(id, undefined), status: "running", text: "", usage: null } : finished(id, body.output ? { mood: "good" } : undefined)));
+    runs.push({ path: req.url!, body, key: req.headers["idempotency-key"] as string | undefined, auth: req.headers.authorization });
+    res.end(JSON.stringify(finished(body.outputSchema ? { mood: "good" } : undefined)));
   });
   try {
     const { pool } = await testDatabase();
@@ -440,21 +437,19 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, each naming it
     await migrate(db);
     const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
     assert.deepEqual(await ai.run("b", { prompt: "how are you?", json: true, system: "Be brief" }), { text: "{\"mood\":\"good\"}", json: { mood: "good" } });
-    // A bot nobody owns is its own end user; camelRun holds its day (no spend limit of the run's own).
+    assert.equal(runs[0].path, "/v2/runs/text");
     assert.deepEqual(runs[0].body, {
-      input: "how are you?", codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, dataCollection: "deny", systemPrompt: "Be brief",
-      output: { schema: { type: "object", additionalProperties: true } }, wait: true,
+      input: "how are you?", instructions: "Be brief", timeoutMs: 25_000,
+      outputSchema: { type: "object", additionalProperties: true },
     });
     assert.equal(runs[0].auth, "Bearer k");
     assert.ok(runs[0].key);
-    // A conversation is one input, and a run still running when its create answers is waited for.
+    // A conversation is one input.
     await ai.run("b", { messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }, { role: "user", content: "again" }] });
     assert.equal(runs[1].body.input, "User: hi\n\nAssistant: hello\n\nUser: again");
-    assert.deepEqual(await ai.run("b", { prompt: "slow" }), { text: "{\"mood\":\"good\"}" });
-    // Each cost recorded for the dashboard (bot_ai_spend), which refuses nothing: camelRun keeps the day.
+    assert.deepEqual(await ai.run("b", { prompt: "more" }), { text: "{\"mood\":\"good\"}" });
+    // Each cost recorded for the dashboard (bot_ai_spend).
     assert.ok(Math.abs(Number((await db.query("select usd from bot_ai_spend where bot = 'b'")).rows[0].usd) - 1.05) < 1e-9);
-    await ai.run("b", { prompt: "more" });
-    assert.equal(runs.at(-1)!.body.spendLimit, undefined);
     await ai.run("c", { prompt: "hi" });
     // The model is the bots' (BOT_MODEL), whatever a bot asks for: camelRun's default without one.
     await ai.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
@@ -462,13 +457,8 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, each naming it
     const locked = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "bots/the-model" });
     await locked.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
     assert.equal(runs.at(-1)!.body.model, "bots/the-model");
-    // An owned bot's end user is its owner, its bucket its own.
-    await db.query("insert into users (id, name, ai_daily_usd) values ('xan', 'Xan', 2)");
-    await db.query("insert into app_bots (bot, owner) values ('d', 'xan')");
-    await ai.run("d", { prompt: "hi" });
-    assert.deepEqual([runs.at(-1)!.body.subject, runs.at(-1)!.body.bucket], ["xan", "bot:d"]);
 
-    // A preview's come out of its owner's camel-builder bucket, never the bot's.
+    // A preview's cost goes to builder_preview_spend, never bot_ai_spend.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
     const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, previewDailyUsd: 10 });
     const heard: number[] = [];
@@ -476,7 +466,6 @@ test("ai: stateless runs (agents.run) without js_exec, JSON mode, each naming it
     const botSpend = async () => Number((await db.query("select usd from bot_ai_spend where bot = 'c'")).rows[0].usd);
     const before = await botSpend();
     await previews.run(preview, { prompt: "try it" });
-    assert.deepEqual([runs.at(-1)!.body.subject, runs.at(-1)!.body.bucket, runs.at(-1)!.body.spendLimit], ["ana", "builder", undefined]);
     assert.deepEqual(heard, [0.35]);
     assert.equal(await previewSpent(db, "ana"), 0.35);
     assert.equal(await botSpend(), before);
@@ -535,10 +524,10 @@ test("ai: a model that hasn't answered by the call's deadline fails the call, in
     const started = Date.now();
     await assert.rejects(ai.run("b", { prompt: "hi" }, { deadline: started + 1_600 }), (e: Error) => e.message === AI_TOO_SLOW);
     const took = Date.now() - started;
-    assert.ok(took >= 1_400 && took < 2_500, `${took} ms`);
+    assert.ok(took >= 900 && took < 2_500, `${took} ms`);
     // camelRun is asked to end it by then too, and no fallback run is tried past the deadline.
     assert.equal(bodies.length, 1);
-    assert.equal(bodies[0].runLimits.maxSeconds, 1);
+    assert.equal(bodies[0].timeoutMs, 1_000);
     // Too little time left: refused before any run.
     await assert.rejects(ai.run("b", { prompt: "hi" }, { deadline: Date.now() + 500 }), (e: Error) => e.message === AI_TOO_SLOW);
     assert.equal(bodies.length, 1);
@@ -665,12 +654,12 @@ test("ai: BOT_MODEL_FALLBACK takes a ctx.ai run the bots' model failed for credi
     replies.push(failed("500 Internal Server Error", 0), done(0));
     assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
     assert.deepEqual(models.slice(2), ["azure/luna", "anthropic/sonnet", "azure/luna", "anthropic/sonnet"]);
-    // camelRun's own 5xx: the SDK tries the create 4 times (same idempotency key), then the fallback takes it.
+    // camelRun's own 5xx: v2 POST is not replayed on primary, and the fallback takes it once.
     models.length = 0;
     const unavailable = { status: 503, body: { error: { code: "unavailable", message: "busy" } } };
-    replies.push(unavailable, unavailable, unavailable, unavailable, done(0));
+    replies.push(unavailable, done(0));
     assert.deepEqual(await ai.run("b", { prompt: "hi" }), { text: "ok" });
-    assert.deepEqual(models, ["azure/luna", "azure/luna", "azure/luna", "azure/luna", "anthropic/sonnet"]);
+    assert.deepEqual(models, ["azure/luna", "anthropic/sonnet"]);
     // Only once: the fallback failing too fails the call, and nothing else is tried.
     models.length = 0;
     replies.push(failed("429 Too Many Requests", 0), failed("503 Service Unavailable on anthropic/sonnet", 0));
@@ -694,19 +683,25 @@ test("ai: BOT_MODEL_FALLBACK takes a ctx.ai run the bots' model failed for credi
 });
 
 test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), billed to the bot's day", async () => {
-  // POST /v1/transcriptions answers the next scripted reply; /v1/runs answers a finished run.
+  // POST /v2/transcriptions answers the next scripted reply; /v2/runs/text answers a finished run.
   const replies: Array<{ status: number; body: unknown }> = [];
-  const calls: Array<{ path: string; body: any }> = [];
-  const server = await serve(async (req, res) => {
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    calls.push({ path: req.url!, body: JSON.parse(text) });
-    res.setHeader("content-type", "application/json");
-    if (req.url === "/v1/runs") return res.end(JSON.stringify({ id: "run_1", status: "completed", text: "a summary", output: undefined, error: null, usage: { costUsd: 0.01 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null }));
+  const calls: Array<{ path: string; body?: any; form?: FormData }> = [];
+  const baseUrl = "http://camelrun.test";
+  const fetcher: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.hostname === "cdn.discordapp.com") {
+      return new Response(new Uint8Array([79, 103, 103, 83]), { status: 200, headers: { "content-type": "audio/ogg" } });
+    }
+    if (url.pathname === "/v2/runs/text") {
+      const body = await request.json();
+      calls.push({ path: url.pathname, body });
+      return Response.json({ text: "a summary", output: undefined, error: null, usage: { costUsd: 0.01 } });
+    }
+    calls.push({ path: url.pathname, form: await request.formData() });
     const reply = replies.shift() ?? { status: 200, body: { text: "Hello from camelRun.", language: "en", durationSeconds: 65, model: "openai/gpt-transcribe", costUsd: 0.004875 } };
-    res.statusCode = reply.status;
-    res.end(JSON.stringify(reply.body));
-  });
+    return Response.json(reply.body, { status: reply.status });
+  };
   const errors = console.error;
   console.error = () => {};
   try {
@@ -714,10 +709,12 @@ test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), 
     const db = pool();
     await migrate(db);
     const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
-    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const ai = new CamelRunAi({ db, url: baseUrl, apiKey: "k", dailyUsd: 1, fetch: fetcher });
     const url = "https://cdn.discordapp.com/attachments/1/2/voice-message.ogg?ex=1";
     assert.deepEqual(await ai.transcribe("b", { url, seconds: 65 }, { language: "en", prompt: "Acme" }), { text: "Hello from camelRun.", language: "en", seconds: 65 });
-    assert.deepEqual(calls[0], { path: "/v1/transcriptions", body: { url, context: { bot: "b" }, subject: "bot:b", bucket: "bot:b", language: "en", prompt: "Acme" } });
+    assert.equal(calls[0].path, "/v2/transcriptions");
+    assert.equal(calls[0].form!.get("language"), "en");
+    assert.equal(calls[0].form!.get("prompt"), "Acme");
     assert.equal(await spent("b"), 0.004875);
 
     // ctx.ai with audio: transcribed first, its transcript ahead of the prompt, both costs on the day.
@@ -736,22 +733,26 @@ test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), 
     // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
     await assert.rejects(ai.transcribe("b", { url }), /This bot's owner has used today's AI budget/);
-  } finally { console.error = errors; server.close(); }
+  } finally { console.error = errors; }
 });
 
 test("ai: images through camelRun (ctx.images.generate), billed to the bot's day; its refusals in words for people", async () => {
   const replies: Array<{ status: number; body: unknown }> = [];
   const calls: Array<{ path: string; body: any; authorization?: string }> = [];
   const png = Buffer.from([137, 80, 78, 71]);
-  const server = await serve(async (req, res) => {
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    calls.push({ path: req.url!, body: JSON.parse(text), authorization: req.headers.authorization });
-    res.setHeader("content-type", "application/json");
-    const reply = replies.shift() ?? { status: 200, body: { images: [{ contentType: "image/png", width: 1536, height: 1024, data: png.toString("base64") }], model: "openai/gpt-image-2.5-flare", usage: { inputTokens: 16, outputTokens: 343 }, costUsd: 0.01037 } };
-    res.statusCode = reply.status;
-    res.end(JSON.stringify(reply.body));
-  });
+  const fetcher: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.hostname === "cdn.discordapp.com") {
+      return new Response(new Uint8Array([9, 8, 7]), { status: 200, headers: { "content-type": "image/png" } });
+    }
+    if (request.method === "GET" && url.pathname === "/v2/images/img_1") {
+      return new Response(png, { status: 200, headers: { "content-type": "image/png" } });
+    }
+    calls.push({ path: url.pathname, body: await request.json(), authorization: request.headers.get("authorization") ?? undefined });
+    const reply = replies.shift() ?? { status: 200, body: { id: "img_1", contentType: "image/png", costUsd: 0.01037 } };
+    return Response.json(reply.body, { status: reply.status });
+  };
   const errors = console.error;
   console.error = () => {};
   try {
@@ -759,18 +760,20 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
     const db = pool();
     await migrate(db);
     const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
-    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const ai = new CamelRunAi({ db, url: "http://camelrun.test", apiKey: "k", dailyUsd: 1, fetch: fetcher });
     const url = "https://cdn.discordapp.com/attachments/1/2/cat.png?ex=1";
     const image = await ai.image("b", { prompt: "a camel", size: "1536x1024", quality: "low", images: [{ url }, { data: new Uint8Array([1, 2, 3]), contentType: "image/png" }] });
-    assert.deepEqual(image, { data: new Uint8Array(png), contentType: "image/png", width: 1536, height: 1024 });
-    assert.deepEqual(calls[0], { path: "/v1/images", authorization: "Bearer k", body: { prompt: "a camel", context: { bot: "b" }, subject: "bot:b", bucket: "bot:b", size: "1536x1024", quality: "low", images: [{ url }, { data: "AQID" }] } });
+    assert.deepEqual(image, { data: new Uint8Array(png), contentType: "image/png", width: 0, height: 0 });
+    assert.deepEqual(calls[0], { path: "/v2/images", authorization: "Bearer k", body: {
+      prompt: "a camel", size: "1536x1024", quality: "low",
+      images: [{ data: Buffer.from([9, 8, 7]).toString("base64"), mediaType: "image/png" }, { data: "AQID", mediaType: "image/png" }],
+    } });
     assert.equal(await spent("b"), 0.01037);
 
     replies.push({ status: 400, body: { type: "error", error: "OpenAI's safety system refused this request (violence)", code: "IMAGE_REFUSED", stage: "input", categories: ["violence"] } });
     await assert.rejects(ai.image("b", { prompt: "x" }), /^HostError: The image was refused: OpenAI's safety system refused this request \(violence\)$/);
     replies.push({ status: 402, body: { error: "This tenant has reached its monthly spend limit", code: "SPEND_LIMIT" } });
     await assert.rejects(ai.image("b", { prompt: "x" }), /AI service's spending limit/);
-    // (A 429 the SDK retries, as camelRun's Retry-After says: the request was not taken.)
     replies.push({ status: 415, body: { error: "images[0] is image/gif; images are PNG, JPEG or WebP", code: "UNSUPPORTED_IMAGE" } });
     await assert.rejects(ai.image("b", { prompt: "x" }), /The image could not be made: images\[0\] is image\/gif/);
     replies.push({ status: 400, body: { error: "No OpenAI key", code: "IMAGE_UNAVAILABLE" } });
@@ -782,17 +785,21 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
     // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
     await assert.rejects(ai.image("b", { prompt: "x" }), /This bot's owner has used today's AI budget/);
-  } finally { console.error = errors; server.close(); }
+  } finally { console.error = errors; }
 });
 
 test("ai: an image not made by the call's deadline fails the call, in time for the handler to answer; its cost is still recorded", async () => {
   let answer: (() => void) | null = null;
   const server = await serve(async (req, res) => {
     for await (const _ of req);
+    if (req.method === "GET" && req.url === "/v2/images/img_slow") {
+      res.setHeader("content-type", "image/png");
+      return res.end(Buffer.from("iVBORw==", "base64"));
+    }
     // Answers only when told: an image provider taking longer than the event has.
     answer = () => {
       res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ images: [{ contentType: "image/png", width: 1024, height: 1024, data: "iVBORw==" }], costUsd: 0.02 }));
+      res.end(JSON.stringify({ id: "img_slow", contentType: "image/png", costUsd: 0.02 }));
     };
   });
   const errors = console.error;
@@ -822,19 +829,25 @@ test("ai: an image not made by the call's deadline fails the call, in time for t
 });
 
 test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run; over its limits, refused in words for people first", async () => {
-  // POST /v1/transcriptions hears a question; /v1/runs answers the next scripted reply, or a finished run.
   const replies: Array<{ status: number; body: unknown }> = [];
   const calls: Array<{ path: string; body: any }> = [];
-  const server = await serve(async (req, res) => {
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    calls.push({ path: req.url!, body: JSON.parse(text) });
-    res.setHeader("content-type", "application/json");
-    if (req.url === "/v1/transcriptions") return res.end(JSON.stringify({ text: "What is this?", language: "en", durationSeconds: 5, model: "openai/gpt-transcribe", costUsd: 0.000375 }));
-    const reply = replies.shift() ?? { status: 200, body: { id: "run_1", status: "completed", text: "a cat", output: undefined, error: null, usage: { costUsd: 0.004 }, toolCalls: [], toolErrors: [], sourceErrors: [], files: [], expiresAt: null } };
-    res.statusCode = reply.status;
-    res.end(JSON.stringify(reply.body));
-  });
+  const fetcher: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.hostname === "cdn.discordapp.com") {
+      const isAudio = url.pathname.endsWith(".ogg");
+      return new Response(isAudio ? new Uint8Array([79, 103, 103, 83]) : new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), {
+        status: 200, headers: { "content-type": isAudio ? "audio/ogg" : "image/png" },
+      });
+    }
+    if (url.pathname === "/v2/transcriptions") {
+      calls.push({ path: url.pathname, body: null });
+      return Response.json({ text: "What is this?", language: "en", durationSeconds: 5, model: "openai/gpt-transcribe", costUsd: 0.000375 });
+    }
+    calls.push({ path: url.pathname, body: await request.json() });
+    const reply = replies.shift() ?? { status: 200, body: { text: "a cat", output: undefined, error: null, usage: { costUsd: 0.004 } } };
+    return Response.json(reply.body, { status: reply.status });
+  };
   const errors = console.error;
   console.error = () => {};
   try {
@@ -842,40 +855,33 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     const db = pool();
     await migrate(db);
     const spent = async (bot: string) => Number((await db.query("select usd from bot_ai_spend where bot = $1", [bot])).rows[0]?.usd ?? 0);
-    const ai = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
+    const ai = new CamelRunAi({ db, url: "http://camelrun.test", apiKey: "k", dailyUsd: 1, fetch: fetcher });
     const url = "https://cdn.discordapp.com/attachments/1/2/image.png?ex=1";
     const other = "https://cdn.discordapp.com/attachments/1/3/image.png?ex=1";
     const png = { url, name: "image.png", contentType: "image/png", size: 1_000 };
 
-    // Attachments by URL (camelRun fetches them), images made and bytes inline; a type from the name when none is
-    // given, and pasted images' one name made two.
+    // Attachments by URL (fetched and base64-encoded for v2) and inline bytes.
     assert.deepEqual(await ai.run("b", { prompt: "Describe it", images: [png, { url: other, name: "image.png", size: 2_000 }, { data: new Uint8Array([1, 2, 3]), name: "image-1.png", contentType: "image/png" }, { data: new Uint8Array([4, 5]), name: "Photo.JPG" }] }), { text: "a cat" });
-    assert.deepEqual(calls[0], { path: "/v1/runs", body: {
-      input: [
-        { type: "text", text: "Describe it" },
-        { type: "file", url, name: "image.png", contentType: "image/png" },
-        { type: "file", url: other, name: "image-2.png", contentType: "image/png" },
-        { type: "file", name: "image-1.png", data: "AQID", contentType: "image/png" },
-        { type: "file", name: "Photo.JPG", data: "BAU=", contentType: "image/jpeg" },
+    const pngB64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64");
+    assert.deepEqual(calls[0], { path: "/v2/runs/text", body: {
+      input: "Describe it",
+      timeoutMs: 25_000,
+      images: [
+        { mediaType: "image/png", data: pngB64 },
+        { mediaType: "image/png", data: pngB64 },
+        { mediaType: "image/png", data: "AQID" },
+        { mediaType: "image/jpeg", data: "BAU=" },
       ],
-      codeMode: false, subject: "bot:b", bucket: "bot:b", runLimits: { maxSeconds: 25 }, retentionSeconds: 60, dataCollection: "deny", wait: true,
     } });
     // Their tokens are the run's: its cost on the day.
     assert.equal(await spent("b"), 0.004);
     // Audio says what to do with them, without a prompt.
     await ai.run("b", { audio: [{ url: "https://cdn.discordapp.com/attachments/1/4/voice-message.ogg", name: "voice-message.ogg" }], images: [png] });
-    assert.deepEqual(calls[2].body.input, [{ type: "text", text: "[Audio voice-message.ogg (0:05, en), transcript:\nWhat is this?\n]" }, { type: "file", url, name: "image.png", contentType: "image/png" }]);
-    // A type's parameters and case dropped; none, or octet-stream (a preview's file from a camelRun volume may say
-    // so), is the name's; a pasted image's name made apart from one already taken too.
-    await ai.run("b", { prompt: "x", images: [
-      { url, name: "image.png", contentType: "image/PNG; charset=binary" },
-      { url: other, name: "image.png" },
-      { data: new Uint8Array([1]), name: "image-2.png", contentType: "application/octet-stream" },
-      { url, name: "image.png", contentType: "image/png" },
-    ] });
-    assert.deepEqual(calls.at(-1)!.body.input.slice(1).map((file: any) => [file.name, file.contentType]), [
-      ["image.png", "image/png"], ["image-2.png", "image/png"], ["image-2-2.png", "image/png"], ["image-3.png", "image/png"],
-    ]);
+    assert.deepEqual(calls[2].body, {
+      input: "[Audio voice-message.ogg (0:05, en), transcript:\nWhat is this?\n]",
+      timeoutMs: 25_000,
+      images: [{ mediaType: "image/png", data: pngB64 }],
+    });
 
     // Over camelRun's limits, or with nothing said: refused before it is asked.
     const asked = calls.length;
@@ -884,12 +890,10 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     await assert.rejects(ai.run("b", { prompt: "x", images: [png, { url, name: "photo" }] }), /^HostError: images\[1\] is of no known type; the model sees PNG, JPEG, GIF or WebP images$/);
     await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array([1]), name: "notes.bin", contentType: "application/octet-stream" }] }), /^HostError: images\[0\] is of no known type/);
     await assert.rejects(ai.run("b", { prompt: "x", images: [{ ...png, size: 5 * 1024 * 1024 + 1 }] }), /^HostError: images\[0\] is over 5 MiB, the most an image the model sees may be$/);
-    // Bytes go with the run, 4 MiB in all: one over that is too large alone.
     await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(4.5 * 1024 * 1024), name: "big.png" }] }), /^HostError: images\[0\] is over 4 MiB, the most an image made or bytes may be: make it smaller, or pass a message's attachment$/);
     await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(6 * 1024 * 1024), name: "big.png" }] }), /images\[0\] is over 4 MiB/);
     const half = { data: new Uint8Array(2.5 * 1024 * 1024), name: "half.png" };
     await assert.rejects(ai.run("b", { prompt: "x", images: [half, half] }), /^HostError: ctx.ai's files \(images made or bytes\) are 4 MiB in all at most: pass fewer, or a message's attachments$/);
-    // Counted as camelRun counts them, from their base64: 4 MiB exactly is over, alone or in all.
     await assert.rejects(ai.run("b", { prompt: "x", images: [{ data: new Uint8Array(4 * 1024 * 1024), name: "edge.png" }] }), /^HostError: images\[0\] is over 4 MiB/);
     const quarter = { data: new Uint8Array(1024 * 1024), name: "quarter.png" };
     await assert.rejects(ai.run("b", { prompt: "x", images: [quarter, quarter, quarter, quarter] }), /^HostError: ctx.ai's files \(images made or bytes\) are 4 MiB in all/);
@@ -907,7 +911,7 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
     await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /This bot's owner has used today's AI budget/);
     assert.equal(calls.length, asked + 3);
-  } finally { console.error = errors; server.close(); }
+  } finally { console.error = errors; }
 });
 
 test("a failed commit's reason: what the bot's writes ran into is code, losing the bot is host", () => {

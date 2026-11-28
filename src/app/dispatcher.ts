@@ -46,6 +46,7 @@ import { INBOX_LIMITS } from "./inbox.ts";
 import { BotOrder, type Place } from "./bot-order.ts";
 import type { Webhooks } from "./webhooks.ts";
 import { Games } from "../games/status.ts";
+import type { AnalyticsSink } from "../analytics/index.ts";
 
 /** The rewards signal includes messages addressed by name or prefix. */
 export function eventChosen(event: BotEvent): boolean | null {
@@ -192,6 +193,8 @@ export interface DispatcherOptions {
   testServers?: TestServerCounter;
   /** People's DMs with the shared app (src/discord/dm-chat.ts): its bots' buttons there, and their name line's "can't read replies". */
   dmChat?: DmChat;
+  /** Optional ClickHouse dual-write sink (Phase 1A analytics). */
+  analytics?: AnalyticsSink;
   pool?: CodeExecutor;
   /** Where previews' files are kept, to show in the test channel; without it, only their names are. */
   previewFiles?: PreviewFiles;
@@ -689,12 +692,24 @@ export class Dispatcher {
   /** A consistent copy of a bot's live database (its shared one, with per-server storage). */
   async exportDatabase(bot: string): Promise<ArrayBuffer> {
     const database = await this.options.store.open(bot);
-    const dir = await mkdtemp(join(tmpdir(), "camel-bots-export-"));
     try {
-      await database.exportTo(join(dir, "bot.sqlite"));
-      const file = await readFile(join(dir, "bot.sqlite"));
-      return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
-    } finally { await rm(dir, { recursive: true, force: true }); }
+      const dir = await mkdtemp(join(tmpdir(), "camel-bots-export-"));
+      try {
+        await database.exportTo(join(dir, "bot.sqlite"));
+        const file = await readFile(join(dir, "bot.sqlite"));
+        return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    } catch (error) {
+      if (
+        typeof database.exportSqlDump === "function" &&
+        error instanceof Error &&
+        error.message.includes("unavailable in the pure Cloudflare Workers runtime")
+      ) {
+        const dump = await database.exportSqlDump();
+        return dump.buffer.slice(dump.byteOffset, dump.byteOffset + dump.byteLength) as ArrayBuffer;
+      }
+      throw error;
+    }
   }
 
   /** An event given up on without running: tell the user when it is an interaction waiting on "thinking…". */
@@ -872,10 +887,10 @@ export class Dispatcher {
     return this.runVersion(event, place, metadata, database);
   }
 
-  /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true` for workerd-backed shards. */
+  /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true`. */
   private executionPool(database: BotDatabaseLike, readOnly: boolean, delivery?: string): CodeExecutor | undefined {
     const pool = this.options.pool;
-    if (!pool || !database.isWorkerd) return pool;
+    if (!pool) return pool;
     const scopedPool = pool as CodeExecutor & { scoped?: (options: WorkerdScopeOptions) => CodeExecutor };
     if (typeof scopedPool.scoped !== "function") return pool;
     return scopedPool.scoped({
@@ -1695,8 +1710,20 @@ export class Dispatcher {
    * of that kind and name each UTC day. Events of a bot run one at a time, so the count is not raced.
    */
   private async record(version: BotVersion, event: BotEvent, outcome: EventOutcome, acted: boolean, worked: boolean) {
-    const { db, node } = this.options;
-    const { rows } = await db.query(`
+    const { db, node, analytics } = this.options;
+    const eventName = event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "page" || event.kind === "schedule" || event.kind === "webhook" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
+      : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
+      : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
+      // A presence event's: "offline", "online", or "status" (its custom status changed).
+      : event.kind === "presence" ? (event.presence.status === "offline" ? "offline" : event.presence.customStatus !== event.before.customStatus ? "status" : "online")
+      : event.kind === "twitch" ? `${event.action} ${event.streamer.login}`
+      // An ER:LC event's: how many log entries it brought.
+      : event.kind === "erlc" ? `${event.entries.length}` : null;
+    const userId = event.user?.id ?? null;
+    const userName = event.user?.name ?? null;
+    const guild = event.guild ?? null;
+    const userChose = eventChosen(event);
+    const { rows } = await db.query<{ id: string | number; at: Date }>(`
       with e as (
         insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked, user_chose)
         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $19) returning id, bot, kind, name, ok, at
@@ -1706,24 +1733,51 @@ export class Dispatcher {
         where not e.ok or (select count(*) from bot_event_payloads s where s.bot = e.bot and s.kind = e.kind and s.name is not distinct from e.name and s.ok
           and s.at >= (now() at time zone 'utc')::date at time zone 'utc') < $18
       )
-      select id from e`,
+      select id, at from e`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
-        // A command by its group and name (`giveaway create`): two groups may each have one of the same name.
-        event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "page" || event.kind === "schedule" || event.kind === "webhook" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
-          : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
-          : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
-          // A presence event's: "offline", "online", or "status" (its custom status changed).
-          : event.kind === "presence" ? (event.presence.status === "offline" ? "offline" : event.presence.customStatus !== event.before.customStatus ? "status" : "online")
-          : event.kind === "twitch" ? `${event.action} ${event.streamer.login}`
-          // An ER:LC event's: how many log entries it brought.
-          : event.kind === "erlc" ? `${event.entries.length}` : null, event.user?.id ?? null, event.user?.name ?? null, event.channel, acted, event.guild ?? null, worked,
-        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY, eventChosen(event)]);
+        eventName, userId, userName, event.channel, acted, guild, worked,
+        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY, userChose]);
+    const inserted = rows[0];
+    if (analytics && inserted) {
+      analytics.recordBotEvent({
+        id: inserted.id,
+        bot: event.bot,
+        version: version.version,
+        kind: event.kind,
+        name: eventName,
+        guild,
+        channel: event.channel,
+        user_id: userId,
+        user_name: userName,
+        ok: outcome.ok,
+        reason: outcome.reason ?? null,
+        wall_ms: outcome.wallMs,
+        cpu_ms: outcome.cpuMs ?? null,
+        error: outcome.error ?? null,
+        node,
+        acted,
+        worked,
+        user_chose: userChose,
+        at: inserted.at ?? new Date(),
+      });
+    }
     if (!outcome.logs.length) return;
-    const id = rows[0].id;
-    await db.query(`
+    const id = inserted.id;
+    const { rows: logRows } = await db.query<{ id: string | number; level: string; message: string; at: Date }>(`
       insert into bot_logs (bot, event_id, level, message, at)
-      select $1, $2, level, message, to_timestamp(at / 1000.0) from jsonb_to_recordset($3::jsonb) as l(level text, message text, at double precision)`,
+      select $1, $2, level, message, to_timestamp(at / 1000.0) from jsonb_to_recordset($3::jsonb) as l(level text, message text, at double precision)
+      returning id, level, message, at`,
       [event.bot, id, JSON.stringify(outcome.logs)]);
+    if (analytics && logRows.length) {
+      analytics.recordBotLogs(logRows.map(row => ({
+        id: row.id,
+        bot: event.bot,
+        event_id: id,
+        level: row.level,
+        message: row.message,
+        at: row.at,
+      })));
+    }
     const written = (this.untrimmed.get(event.bot) ?? LOGS_TRIM_EVERY) + outcome.logs.length;
     if (written < LOGS_TRIM_EVERY) { this.untrimmed.set(event.bot, written); return; }
     this.untrimmed.set(event.bot, 0);

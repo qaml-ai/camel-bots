@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, compactCheckResult, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BotManagers, MANAGER_V2_MAX_STEPS, managerDefinitionKey, managerKey } from "../src/api/bot-managers.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_ON_IDLE, MANAGER_V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
 import { BUILDER_BUCKET, EndUserCredits } from "../src/app/credits.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -190,7 +190,6 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     credits,
     publicUrl: PUBLIC_URL,
     v2Model: "azure/gpt-6.1-terra",
-    thinking: "high",
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
   });
@@ -215,6 +214,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.equal(definitionsUpserted[0]!.body.mcpServers[0].url, managerToolsUrl);
   assert.equal(definitionsUpserted[0]!.body.model, "azure/gpt-6.1-terra");
   assert.equal(definitionsUpserted[0]!.body.compactThresholdTokens, MANAGER_V2_COMPACT_THRESHOLD_TOKENS);
+  assert.deepEqual(definitionsUpserted[0]!.body.compactOnIdle, MANAGER_V2_COMPACT_ON_IDLE);
   assert.equal(definitionsUpserted[0]!.body.thinking, undefined);
   assert.equal(definitionsUpserted[0]!.body.thinkingLevel, undefined);
   assert.equal(definitionsUpserted[0]!.body.reasoning, undefined);
@@ -332,7 +332,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   // Deploy 1: model A, with paidCredits (includes creditsNote).
   const deploy1 = new Builder({
     db, bots: {} as never, auth: {} as never, credits: { options: { allowances: { builder: 2, "bot:*": 1 } } } as never,
-    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra", thinking: "high",
+    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,

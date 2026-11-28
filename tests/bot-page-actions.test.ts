@@ -63,7 +63,11 @@ test("the bot page actions use the owner's web services", async t => {
   const deps = { db, bots, publicUrl, publicLinks };
   const sharing = new Sharing(deps);
   const auth = new Auth({ db, publicUrl, sessionSecret: randomBytes(32).toString("hex"), clientId: "test", clientSecret: "test" });
-  const builder = new Builder({ ...deps, auth, credits: null as never, camelRun: { url: "https://run.example", apiKey: "test" } });
+  const builder = new Builder({
+    ...deps, auth, credits: null as never,
+    camelRun: { url: "https://run.example", apiKey: "test", fetch: async () => Response.json({ id: "run-1", idempotencyKey: "user-run", agentId: "builder-ada" }) },
+    v2Tenant: { tenantId: "test", apiKey: "test", url: "https://run.example/v2" },
+  });
 
   await db.query("insert into users (id, name, username) values ('ada', 'Ada', 'ada'), ('sam', 'Sam', 'sam'), ('leo', 'Leo', 'leo'), ('kai', 'Kai', 'kai')");
   await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot.id, owner]);
@@ -213,9 +217,9 @@ test("the bot page actions use the owner's web services", async t => {
 
   await t.test("taking over an unfinished remove_bot_secret call keeps a secret saved after approval", async () => {
     const key = "crashed-removal", name = "RETRY_KEY", at = Date.now() - 6 * 60_000;
-    await db.query("insert into builder_agents (owner, agent, setup) values ($1, $2, '')", [owner, caller.agent]);
-    const ctx = { ...context(key), identity: { user: owner, subject: owner, tenant: "test", agent: caller.agent,
-      context: { builder: "user" }, approval: { input: "remove-retry-key", by: { from: owner }, at } } };
+    await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)", [owner, caller.agent]);
+    const ctx = { ...context(key), identity: { user: owner, subject: owner, tenant: "test", agent: caller.agent, requestId: "run-1",
+      context: { builder: "user" }, approval: { input: "remove-retry-key", by: { id: owner }, at } } };
     const tool = builder.toolset().remove_bot_secret;
     const remove = async () => tool.execute({ bot: bot.id, name }, ctx);
     const before = await count("secret_removed");

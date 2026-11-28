@@ -7,7 +7,7 @@ import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { diffFiles, healDiffReason } from "../ops/heal-verdict.ts";
-import { transaction, type Db, type Sql } from "../db.ts";
+import { retrying, transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, ChannelInfo, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
@@ -15,9 +15,10 @@ import {
   DiscordHeldError, DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
-import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
+import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type Builds, type CodeExecutor } from "../runtime/index.ts";
+import type { BuildsLike } from "../runtime/build.ts";
 import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
-import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
+import { AgentRefusedError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_EVERYONE, PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
@@ -27,6 +28,7 @@ import { copyPermissions, previewCopySelection, type ServerCopy, type ServerCopi
 import { PreviewServer } from "../app/preview-server.ts";
 import { PREVIEW_FILE_LIMITS, type PreviewFile, type PreviewFiles } from "../app/preview-files.ts";
 import type { Versions } from "../app/versions.ts";
+import { deleteBotVersionBlobs, getVersionBlobStore, loadVersionBlob, loadVersionPages } from "../app/version-blobs.ts";
 import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from "../app/bot-secrets.ts";
 import { activityChecklist, appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
@@ -238,6 +240,8 @@ export interface BotsDeps {
   /** The app's REST client (its bot token): channels of guilds. */
   rest: DiscordRest;
   pool?: CodeExecutor;
+  /** Optional structural bundler/typechecker (e.g. pure-Workers `WorkerBuilds`, avoiding native `esbuild`/`child_process`). */
+  builds?: BuildsLike;
   /** Called after a bot is created, and before it is deleted (its draft leaves camel-builder, and its volume goes). */
   onCreate?(bot: string, owner: string): Promise<void>;
   onDelete?(bot: string): Promise<void>;
@@ -253,8 +257,8 @@ export interface BotsDeps {
   profiles?: ServerProfiles;
   /** The shared camel app's id: a grant link's for a bot on it (reach's voice). */
   sharedAppId?: string;
-  /** Voice (VOICE=on): live voice tests, the owner's browser as the call. */
-  voice?: Pick<VoiceCalls, "startTest" | "testSession" | "endTest" | "previewVoice" | "forgetRecordings">;
+  /** Voice (VOICE=on): Settings -> Voice previews and recording cleanup. */
+  voice?: Pick<VoiceCalls, "previewVoice" | "forgetRecordings">;
   /** First real users (src/api/first-users.ts): a bot's first go-live, kept as it's added to its first channel. */
   firstUsers?: Pick<import("./first-users.ts").FirstUsers, "wentLive">;
   /**
@@ -816,14 +820,14 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.banned_at, b.voice, b.voice_v2, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.banned_at, b.voice, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
         (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
           and ${LAST_USED_SQL("e")}) as uses_24h,
-        v.manifest as released_manifest, v.pages as released_pages, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
-        b.repo_id, v.commit_sha, ${dashboard ? `b.draft_volume, ${SMALL_ACTIVITY_GUILD} as small_guild,` : ""}
+        v.manifest as released_manifest, v.pages as released_pages, v.blob_key as released_blob_key, (v.script is not null) as released_inline, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
+        b.repo_id, v.commit_sha, ${dashboard ? `${SMALL_ACTIVITY_GUILD} as small_guild,` : ""}
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
@@ -851,6 +855,12 @@ export class Bots {
     const { rows: schedulePauses } = await this.deps.db.query(`select p.bot, p.guild, p.name, p.reason, p.failures, p.paused_at
       from bot_schedule_pauses p where p.bot = any($1) and p.resumed_at is null
       ${ownServers ? `and not ${otherServerSql("p.bot", "p.guild")}` : ""} order by p.paused_at, p.name`, [ids]);
+    const blobStore = this.deps.versions?.objects ?? getVersionBlobStore(this.deps.db);
+    await Promise.all(rows.map(async row => {
+      if (row.version !== null && !row.released_inline && row.released_blob_key && (dashboard || (row.app_id && row.released_manifest?.storage !== "server"))) {
+        row.released_pages = await loadVersionPages(blobStore, { blob_key: row.released_blob_key, inline: row.released_inline, pages: row.released_pages });
+      }
+    }));
     const dashboards = new Map<string, { live: PageTree[]; ui?: BotManifest["ui"]; draft: boolean | null; smallGuild: string | null }>();
     if (dashboard) {
       await Promise.all(rows.map(async row => {
@@ -859,9 +869,9 @@ export class Bots {
         const live = serverSettings ? pages : pages.filter(page => !isGeneratedPage(page));
         let draft: boolean | null = false;
         // One bot (open_bot, the setup tool) reads its draft's file names; a whole list keeps to what's live.
-        if (!live.length && only && (row.repo_id || row.draft_volume)) {
+        if (!live.length && only && row.repo_id) {
           try {
-            const listed = await this.deps.drafts.dashboardFiles(row.repo_id, row.draft_volume);
+            const listed = await this.deps.drafts.dashboardFiles(row.repo_id);
             draft = listed.hasPage;
           } catch (error) {
             // Unknown, not "no page": a hiccup must not tell camel-builder the bot needs one.
@@ -873,17 +883,15 @@ export class Bots {
       }));
     }
     const draftChangedByBot = new Map<string, boolean>();
-    if (this.deps.drafts?.hasV2) {
-      const repoRows = rows.filter(row => row.repo_id && row.commit_sha);
-      await Promise.all(repoRows.map(async row => {
-        try {
-          const changed = await this.deps.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
-          draftChangedByBot.set(row.bot, changed);
-        } catch {
-          // Transient CamelFS error falls back to saved_hash vs source_hash below.
-        }
-      }));
-    }
+    const repoRows = rows.filter(row => row.repo_id && row.commit_sha);
+    await Promise.all(repoRows.map(async row => {
+      try {
+        const changed = await this.deps.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
+        draftChangedByBot.set(row.bot, changed);
+      } catch {
+        // Transient CamelFS error falls back to saved_hash vs source_hash below.
+      }
+    }));
     return rows.map(row => ({
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
@@ -926,7 +934,6 @@ export class Bots {
       } : null,
       chatsInDms: row.chats_in_dms,
       // River and Daniel are the voices they sound the same as; one since dropped from the list is the default's.
-      ...(row.voice_v2 ? { voiceV2: true } : {}),
       voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
@@ -1343,7 +1350,7 @@ export class Bots {
    * uploaded picture (`picture`; null: its emoji again). `avatarColor` null: its emoji's own colour. Its picture is one
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
-  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string; voiceV2?: boolean }) {
+  async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
     // Its owner's or a collaborator's (a shared bot): a new name must be free among its owner's bots.
     const { owner } = await this.worked(user, bot);
     // A banned bot (src/app/bans.ts) stays off. Renames and pictures are still allowed.
@@ -1382,10 +1389,10 @@ export class Bots {
       update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null then true else coalesce($3, paused) end,
         avatar_color = case when $4 then $5 else avatar_color end,
         picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
-        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), voice_v2 = coalesce($11, voice_v2), updated_at = now()
+        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
       where bot = $1`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null, input.voiceV2 ?? null]);
+        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
     if (input.paused === false || input.resumeSchedule !== undefined) {
       await transaction(this.deps.db, async sql => {
         await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
@@ -1434,10 +1441,12 @@ export class Bots {
 
   /** A bot's public picture by its hash: an image of its server profile, or the picture uploaded for it in Camel. */
   async pictureFile(bot: string, hash: string): Promise<{ bytes: Buffer; type: string } | null> {
-    const profile = await this.profiles.picture(bot, hash);
-    if (profile) return profile;
-    const { rows } = await this.deps.db.query("select picture, picture_type from app_bots where bot = $1 and picture_hash = $2", [bot, hash]);
-    return rows[0] ? { bytes: rows[0].picture, type: rows[0].picture_type } : null;
+    return retrying(async () => {
+      const profile = await this.profiles.picture(bot, hash);
+      if (profile) return profile;
+      const { rows } = await this.deps.db.query("select picture, picture_type from app_bots where bot = $1 and picture_hash = $2", [bot, hash]);
+      return rows[0] ? { bytes: rows[0].picture, type: rows[0].picture_type } : null;
+    });
   }
 
   // Its profile in Discord's servers (src/discord/server-profiles.ts): on Camel's app every camel bot in a server is one
@@ -1532,6 +1541,7 @@ export class Bots {
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
+    await deleteBotVersionBlobs(this.deps.versions?.objects ?? getVersionBlobStore(this.deps.db), bot);
   }
 
   /**
@@ -1843,7 +1853,7 @@ export class Bots {
         : null;
 
     let files: Array<{ path: string; change: "added" | "changed" | "removed" }> | null = null;
-    if (this.deps.drafts?.hasV2 && liveRow?.repo_id && version !== null && liveCommit) {
+    if (liveRow?.repo_id && version !== null && liveCommit) {
       const repoId = liveRow.repo_id;
       try {
         const diff = await this.deps.drafts.diffRepo(repoId, { from: liveCommit, to: MAIN_REF, statOnly: true });
@@ -1975,7 +1985,7 @@ export class Bots {
       from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
       where b.bot = $1`, [bot]);
     if (!row || row.version === null) return { releasedVersion: null, savedIsLive: false };
-    if (this.deps.drafts?.hasV2 && row.repo_id && row.commit_sha) {
+    if (row.repo_id && row.commit_sha) {
       try {
         const changed = await this.deps.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
         return { releasedVersion: row.version, savedIsLive: !changed };
@@ -1989,7 +1999,8 @@ export class Bots {
     try {
       const files = sources ?? await this.saved(bot);
       const pool = this.deps.pool;
-      const bundled = await bundleBot(codeOf(files), ENTRY, pool ? { pool } : {});
+      const builds = this.deps.builds as unknown as Builds | undefined;
+      const bundled = await bundleBot(codeOf(files), ENTRY, { ...(pool ? { pool } : {}), ...(builds ? { builds } : {}) });
       const storageProblem = bot && await this.storageProblem(bot, bundled.manifest);
       if (storageProblem) return { ok: false, problems: [{ file: ENTRY, message: storageProblem }] };
       const compiled = compilePages(files, bundled.manifest);
@@ -1997,8 +2008,11 @@ export class Bots {
       if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings, built: bundled };
       return { ok: true, ...bundled, pages: compiled.pages, warnings };
     } catch (error) {
-      if (error instanceof BundleError) return { ok: false, problems: error.problems,
-        ...(/^(The bot does not load|The check took too long)(:|$)/.test(error.message) ? { transient: true as const } : {}) };
+      if (error instanceof BundleError || (error instanceof Error && error.name === "BundleError" && Array.isArray((error as { problems?: unknown }).problems))) {
+        const problems = (error as BundleError).problems;
+        return { ok: false, problems,
+          ...(/^(The bot does not load|The check took too long)(:|$)/.test(error.message) ? { transient: true as const } : {}) };
+      }
       throw error;
     }
   }
@@ -2057,9 +2071,11 @@ export class Bots {
   /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */
   private async types(sources: Record<string, string>): Promise<BundleError["problems"]> {
     try {
-      return await typecheck(sources);
+      return this.deps.builds ? await this.deps.builds.typecheck(sources) : await typecheck(sources);
     } catch (error) {
-      if (error instanceof BundleError) return error.problems;
+      if (error instanceof BundleError || (error instanceof Error && error.name === "BundleError" && Array.isArray((error as { problems?: unknown }).problems))) {
+        return (error as BundleError).problems;
+      }
       throw error;
     }
   }
@@ -2166,45 +2182,6 @@ export class Bots {
    * database, recorded in its test channel's transcript (preview_runs) as it starts and once it ends. Discord actions
    * are recorded, not sent. A draft that does not build is the run's outcome (reason "build").
    */
-  /**
-   * A live voice test of the saved code: a camelRun voice call the owner's browser is (its microphone in, the bot's
-   * voice out, over the socket at `url`), with a realtime brain as live: the persona and first agent of the saved code
-   * (a preview agent). What it hears comes back from the browser (voiceTestHeard), each a speech preview here (the
-   * transcript for its speech handler); `options` are ctx.voice.join's (voice, style, pauseMs…).
-   */
-  async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
-    await this.worked(user.id, bot);
-    if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
-    const bundled = await this.bundle(bot);
-    if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
-    if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true`");
-    const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
-    const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
-    const { previewGeneration } = await this.worked(user.id, bot);
-    try {
-      return await this.deps.voice.startTest({ bot, owner: user.id, name, options, wakeWords: bundled.manifest.wakeWords ?? [], manifest: bundled.manifest, preview: { generation: previewGeneration, code: "saved" } });
-    } catch (error) {
-      if (error instanceof HostError) throw new ApiError(409, "voice_test_unavailable", error.message);
-      throw error;
-    }
-  }
-
-  /**
-   * What the live test's call heard (camelRun's utterance, as the browser's socket gave it): a speech preview, the
-   * transcript its speech handler gets (the call's voice model answered it already). Nothing to run without one.
-   */
-  async voiceTestHeard(user: { id: string; name: string }, bot: string, session: string, heard: { text: string; as?: keyof typeof PREVIEW_PEOPLE }) {
-    if (!this.deps.voice || !await this.deps.voice.testSession(session, bot, user.id)) throw new ApiError(404, "not_found", "That live call ended: start it again");
-    const bundled = await this.bundle(bot);
-    if (bundled.ok && !bundled.handlers.includes("speech")) throw new ApiError(409, "no_speech_handler", "The saved code has no speech handler: what people say isn't the code's (its voice model answered)");
-    return this.preview(user, bot, { kind: "speech", content: heard.text, ...(heard.as ? { as: heard.as } : {}) });
-  }
-
-  async endVoiceTest(user: { id: string; name: string }, bot: string, session: string) {
-    await this.worked(user.id, bot);
-    return this.deps.voice ? this.deps.voice.endTest(session, bot, user.id) : { ended: false };
-  }
-
   /**
    * Hear one of the voices (Settings → Voice): `text` (else a line with the bot's name) in `voice`, made by camelRun now
    * and streamed back as WAV, kept nowhere. VOICE_PREVIEW_LIMITS.perHour a user, counted when asked (failed ones too).
@@ -3055,13 +3032,13 @@ export class Bots {
         pinnedRef = await pin(version);
         return {
           sourceHash: sourceHash(files), snapshot: pinnedRef,
-          ...(this.deps.drafts?.hasV2 ? { commitSha: pinnedRef } : {}),
+          commitSha: pinnedRef,
           handlers: bundled.handlers, pages: bundled.pages,
           ...(bundled.sourceMap ? { sourceMap: bundled.sourceMap } : {}),
           ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
         };
       })));
-    if (this.deps.drafts?.hasV2 && pinnedRef && (options.snapshot === undefined || options.snapshot === null || typeof options.snapshot === "string")) {
+    if (pinnedRef && (options.snapshot === undefined || options.snapshot === null || typeof options.snapshot === "string")) {
       await this.deps.db.query(
         "update app_bots set saved_snapshot = $2, saved_hash = $3, saved_at = now(), server_storage_required = server_storage_required or $4 where bot = $1",
         [bot, pinnedRef, sourceHash(files), bundled.manifest.storage === "server"],
@@ -3083,7 +3060,7 @@ export class Bots {
    * after building, then fenced by publish's compare-and-set (also used by heals).
    */
   async releaseSources(bot: string, files: Record<string, string>, options: {
-    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean; removed?: readonly string[];
+    user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean; removed?: readonly string[]; skipFastForward?: boolean;
     /** What bot_changes records (by default a template update's "released"), and a check of the built manifest before a version is made. */
     change?: { kind: BotChangeKind; detail: Record<string, unknown> }; checkManifest?: (manifest: BotManifest) => void;
   }) {
@@ -3110,9 +3087,11 @@ export class Bots {
     const record = () => recordChange(this.deps.db, bot, options.user, options.change?.kind ?? "released",
       { version: made.version, ...(options.change ? options.change.detail : { templateUpdate: true }) });
     const finalizeRefs = async () => {
-      if (this.deps.drafts?.hasV2 && made.commitSha) {
+      if (made.commitSha && typeof this.deps.drafts?.tagRelease === "function") {
         await this.deps.drafts.tagRelease(bot, made.version, made.commitSha);
-        await this.deps.drafts.fastForwardMain(bot, made.commitSha, base.source_ref);
+        if (!options.skipFastForward && typeof this.deps.drafts?.fastForwardMain === "function") {
+          await this.deps.drafts.fastForwardMain(bot, made.commitSha, base.source_ref);
+        }
       }
     };
     try { await this.publish(bot, made.version, options.expectedVersion); }
@@ -3141,8 +3120,11 @@ export class Bots {
     if (!recorded?.source_ref) throw new Error(`Version ${version}'s source was not recorded`);
     if (clean && !await clean()) return false;
     let restored: { seq: number; commit?: string };
-    if (this.deps.drafts.hasV2 && recorded.commit_sha && typeof this.deps.drafts.headCommit === "function"
+    if (recorded.commit_sha && typeof this.deps.drafts.headCommit === "function"
       && await this.deps.drafts.headCommit(bot) === recorded.commit_sha) {
+      restored = { seq: 0, commit: recorded.commit_sha };
+    } else if (recorded.commit_sha && recorded.saved_snapshot && typeof this.deps.drafts.fastForwardMain === "function"
+      && await this.deps.drafts.fastForwardMain(bot, recorded.commit_sha, recorded.saved_snapshot)) {
       restored = { seq: 0, commit: recorded.commit_sha };
     } else {
       restored = typeof this.deps.drafts.restoreRepo === "function"
@@ -3172,13 +3154,11 @@ export class Bots {
     try { await this.deps.release(bot, version, healBase); }
     catch (error) {
       if (error instanceof ManifestError) throw new ApiError(422, "manifest_invalid", error.message);
-      // camelRun's tenant is at its limit of agent definitions (issue #311): ours, said plainly, never "something went wrong".
-      if (error instanceof DefinitionLimitError) throw new ApiError(503, "agent_limit", error.message);
       // camelRun refused one of its agents (an unknown model): its words, for the owner and camel-builder.
       if (error instanceof AgentRefusedError) throw new ApiError(422, "agents_refused", error.message);
       throw error;
     }
-    if (this.deps.drafts?.hasV2 && typeof this.deps.drafts.tagRelease === "function") {
+    if (typeof this.deps.drafts.tagRelease === "function") {
       const { rows: [verRow] } = await this.deps.db.query<{ commit_sha: string | null; snapshot: string | null }>(
         "select commit_sha, snapshot from bot_versions where bot = $1 and version = $2", [bot, version]);
       const commit = verRow?.commit_sha ?? (verRow?.snapshot && !verRow.snapshot.startsWith("snap_") ? verRow.snapshot : null);
@@ -3246,7 +3226,7 @@ export class Bots {
         throw error;
       }
       console.error(JSON.stringify({ type: "rollback_publish_sync_failed", bot, version: copy.version, error: (error as Error).message }));
-      if (this.deps.drafts?.hasV2 && recorded.commit_sha && typeof this.deps.drafts.tagRelease === "function") {
+      if (recorded.commit_sha && typeof this.deps.drafts.tagRelease === "function") {
         await this.deps.drafts.tagRelease(bot, copy.version, recorded.commit_sha);
       }
     }
@@ -3295,7 +3275,7 @@ export class Bots {
     let briefId: string | undefined;
 
     const resolveRefOrCommit = async (repoId: string | null, refName: string | null, fallbackCommit: string | null) => {
-      if (this.deps.drafts?.hasV2 && repoId && refName) {
+      if (repoId && refName) {
         const repo = await this.deps.drafts.getRepo(bot).catch(() => null);
         const found = repo?.refs?.find(r => r.name === refName);
         if (found?.commit) return found.commit;
@@ -3310,9 +3290,7 @@ export class Bots {
         where b.bot = $1`, [bot]);
       if (!row?.version) throw new ApiError(409, "not_released", "This bot has no live version to reset the draft to.");
       targetVersion = row.version;
-      const fallback = this.deps.drafts?.hasV2
-        ? (row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null)
-        : (row.snapshot ?? row.commit_sha);
+      const fallback = row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null;
       targetCommit = await resolveRefOrCommit(row.repo_id, LIVE_REF, fallback);
       if (!targetCommit) throw new ApiError(409, "source_not_recorded", `Version ${row.version}'s source was not recorded, so the draft cannot be reset to it.`);
     } else if (target === "pre_brief") {
@@ -3331,9 +3309,7 @@ export class Bots {
       );
       if (!row) throw notFound(`No version ${target}`);
       targetVersion = row.version;
-      const fallback = this.deps.drafts?.hasV2
-        ? (row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null)
-        : (row.snapshot ?? row.commit_sha);
+      const fallback = row.commit_sha && !row.commit_sha.startsWith("snap_") ? row.commit_sha : row.snapshot && !row.snapshot.startsWith("snap_") ? row.snapshot : null;
       targetCommit = await resolveRefOrCommit(row.repo_id, versionRef(target), fallback);
       if (!targetCommit) throw new ApiError(409, "source_not_recorded", `Version ${target}'s source was not recorded, so the draft cannot be reset to it.`);
     }
@@ -3385,9 +3361,6 @@ export class Bots {
     bot: string,
     options: { from?: string; to?: string; path?: string; statOnly?: boolean; maxBytes?: number } = {},
   ): Promise<CamelFsDiffResponse> {
-    if (!this.deps.drafts?.hasV2) {
-      throw new ApiError(501, "diff_unavailable", "Draft diff requires a CamelFS repository.");
-    }
     const { rows: [row] } = await this.deps.db.query<{ repo_id: string | null; version: number | null; commit_sha: string | null; snapshot: string | null; saved_snapshot: string | null }>(`
       select b.repo_id, r.version, v.commit_sha, v.snapshot, b.saved_snapshot
       from app_bots b left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
@@ -3663,13 +3636,16 @@ export class Bots {
    * how people use it in a call (null: it doesn't listen).
    */
   async nextSteps(bot: string): Promise<{ needsChannel: boolean; voice: VoiceUse | null }> {
-    const { rows: [row] } = await this.deps.db.query<{ manifest: StepsManifest | null; script: string; handlers: string[] | null }>(
-      "select manifest, script, handlers from bot_versions where bot = $1 order by version desc limit 1", [bot]);
+    const { rows: [row] } = await this.deps.db.query<{ manifest: StepsManifest | null; script: string | null; blob_key: string | null; handlers: string[] | null }>(
+      "select manifest, script, blob_key, handlers from bot_versions where bot = $1 order by version desc limit 1", [bot]);
     const profile = await this.deps.admin.directory.bot(bot);
     if (!row || !profile) return { needsChannel: true, voice: null };
+    const script = row.script != null || row.blob_key
+      ? (await loadVersionBlob(this.deps.versions?.objects ?? getVersionBlobStore(this.deps.db), row)).script
+      : "";
     return {
       needsChannel: needsChannel(row.manifest, row.handlers),
-      voice: voiceUse({ name: profile.name, sharedApp: !profile.app }, row.manifest, row.script ?? "", row.handlers),
+      voice: voiceUse({ name: profile.name, sharedApp: !profile.app }, row.manifest, script, row.handlers),
     };
   }
 

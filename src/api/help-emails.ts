@@ -43,7 +43,7 @@ export interface HelpContext {
     servers: Array<{ name: string; channels: string[]; allChannels?: true }>;
     app: { id: string; name: string; status: string } | null;
     release: { version: number; at: string } | null;
-    /** Its camelRun agent (bot_workers). */
+    /** Its camelRun manager agent (bot_managers). */
     worker: string | null;
     last24h: { used: number; failed: number } | null;
     ops: { url: string; command: string };

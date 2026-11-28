@@ -54,7 +54,7 @@ test("public bot exposes only whether a released dashboard is available, never i
   let releasedPages: PageTree[] | null = member, pageReads = 0;
   const links = Object.assign(new PublicLinks({ publicUrl: origin, bots: {} as Bots, db: {
     query: async (sql: string, values: unknown[]) => {
-      assert.equal(sql, "select pages, manifest from bot_versions where bot = $1 and version = $2");
+      assert.equal(sql, "select pages, blob_key, (script is not null) as inline, manifest from bot_versions where bot = $1 and version = $2");
       assert.deepEqual(values, [bot, row.version]);
       pageReads++;
       return { rows: [{ pages: releasedPages, manifest: row.manifest }] };
@@ -98,7 +98,7 @@ test("About and shared availability share at most 500 releases, including concur
   let pageReads = 0, version = 1;
   const db = { query: async (sql: string) => {
     if (sql === "select version from bot_releases where bot = $1") return { rows: [{ version }] };
-    assert.equal(sql, "select pages, manifest from bot_versions where bot = $1 and version = $2");
+    assert.equal(sql, "select pages, blob_key, (script is not null) as inline, manifest from bot_versions where bot = $1 and version = $2");
     pageReads++;
     await new Promise(resolve => setImmediate(resolve));
     return { rows: [{ pages: null, manifest: {} }] };

@@ -801,36 +801,17 @@
       "version": 32,
       "kind": "normal",
       "files": [
-        "lib/applications/README.md",
-        "lib/applications/ai.ts",
-        "lib/applications/cleanup.ts",
-        "lib/applications/copy.ts",
-        "lib/applications/dashboard-reads.ts",
-        "lib/applications/decide.ts",
-        "lib/applications/discord.ts",
-        "lib/applications/end.ts",
-        "lib/applications/index.ts",
-        "lib/applications/pings.ts",
-        "lib/applications/problem-words.ts",
-        "lib/applications/records.ts",
-        "lib/applications/send.ts",
-        "lib/applications/setup.ts",
-        "lib/applications/store.ts",
-        "lib/applications/sweep.ts",
-        "lib/applications/thread.ts",
-        "lib/applications/views.ts",
-        "lib/applications/votes.ts",
-        "lib/helpdesk/README.md",
-        "lib/helpdesk/agent.ts",
-        "lib/helpdesk/answers.ts",
-        "lib/helpdesk/ask.ts",
-        "lib/helpdesk/config.ts",
-        "lib/helpdesk/index.ts",
-        "lib/helpdesk/staff.ts",
-        "lib/helpdesk/store.ts"
+        "lib/roblox/README.md",
+        "lib/roblox/config.ts",
+        "lib/roblox/diagnose.ts",
+        "lib/roblox/index.ts",
+        "lib/roblox/pages.ts",
+        "lib/roblox/reads.ts",
+        "lib/roblox/setup.ts",
+        "lib/roblox/sync.ts"
       ],
       "data": false,
-      "summary": "Help desk bots answer a member's corrected question when they fix a typo while the AI is still answering, take edited or deleted words off the help requests cards, and use the answer a member replied to, and applications bots no longer lose an applicant's next question or a review card when Discord is busy and name any old thread or review card Discord won't let them delete."
+      "summary": "Roblox bots add a read-only /roblox status diagnostic and setup check showing configured group, bindings, last successful sync, Discord permission or hierarchy blockers, and optional ranking key state, and harden setup and sync against transient Roblox outages without dropping roles."
     }
   ]
 }

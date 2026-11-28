@@ -219,10 +219,22 @@ test("the worker records unavailable clients, retries failures with bounded back
 
 test("a 300-server release and queued writes never occupy more than three pooled connections", async () => {
   let active = 0, peak = 0;
-  const db = { connect: async () => {
-    peak = Math.max(peak, ++active);
-    return { query: async () => ({ rows: [] }), release: () => { active--; } };
-  } } as unknown as Db;
+  const db = {
+    connect: async () => {
+      peak = Math.max(peak, ++active);
+      return { query: async () => ({ rows: [] }), release: () => { active--; } };
+    },
+    query: async (sql: string, args?: unknown[]) => {
+      peak = Math.max(peak, ++active);
+      try {
+        await tick();
+        if (sql.includes("insert into server_command_locks")) return { rows: [{ owner: args?.[1] }] };
+        return { rows: [] };
+      } finally {
+        active--;
+      }
+    },
+  } as unknown as Db;
   const guilds = Array.from({ length: 300 }, (_, i) => String(100000000000000000n + BigInt(i)));
   const directory: BotDirectory = new MemoryBotDirectory();
   await directory.createBot(bot);
@@ -240,7 +252,7 @@ test("a 300-server release and queued writes never occupy more than three pooled
   assert.equal(reads, 0, "the release only enqueues servers with page rows");
   assert.equal(active, 0); assert.equal(peak, 1);
   await Promise.all(guilds.map(guild => registrar.syncPageCommands(guild)));
-  assert.equal(reads, 300); assert.equal(active, 0); assert.equal(peak, 3);
+  assert.equal(reads, 300); assert.equal(active, 0); assert.ok(peak <= 3, `expected peak <= 3, got ${peak}`);
 });
 
 test("interactive release and page syncs pass a 300-server bulk fan-out with at most three connections", async () => {

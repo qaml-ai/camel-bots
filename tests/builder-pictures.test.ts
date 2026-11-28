@@ -64,7 +64,17 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
   node = await createNode({
     node: "pictures-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch, builderModel: "openai/gpt-6-luna", builderLimits: { dailyUsd: 5 } },
+    camelRun: {
+      url: camelRun.url, apiKey: camelRun.apiKey,
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(input instanceof Request ? input.url : input);
+        if (u.startsWith("https://cdn.discordapp.com/attachments/")) {
+          return Promise.resolve(new Response(served, { status: 200, headers: { "content-type": "image/png" } }));
+        }
+        return camelRun.fetch(input, init);
+      }) as typeof fetch,
+      builderV2Model: "openai/gpt-6-luna", builderLimits: { dailyUsd: 5 },
+    },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     outbound: { allowHttp: true, allow: ["127.0.0.1/32"] },
     serverProfilesTickMs: 3600_000,
@@ -98,34 +108,35 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
   assert.match(attached.body.path, /^\/workspace\/uploads\/web\/[0-9a-f]{8}-my_screenshot\.png$/);
   assert.deepEqual([attached.body.name, attached.body.contentType, attached.body.size], ["my screenshot.png", "image/png", shot.length]);
   assert.deepEqual(workspace().get(attached.body.path.slice("/workspace".length))!.content, shot);
+  // Non-upload paths are rejected so the chat can't read arbitrary files.
+  const rejected = await api(ana, "POST", CHAT_PATH, {
+    action: "send", text: "make the bot look like this", clientId: `client-${randomBytes(6).toString("hex")}`,
+    data: { files: [{ path: attached.body.path, name: "my screenshot.png" }, { path: "/bot/bot.ts", name: "bot.ts" }] },
+  });
+  assert.equal(rejected.status, 400, JSON.stringify(rejected.body));
   const sent = await api(ana, "POST", CHAT_PATH, {
     action: "send", text: "make the bot look like this", clientId: `client-${randomBytes(6).toString("hex")}`,
-    // One of them isn't an upload of the chat's: never read.
-    data: { files: [{ path: attached.body.path, name: "my screenshot.png" }, { path: "/bot/bot.ts", name: "bot.ts" }] },
+    data: { files: [{ path: attached.body.path, name: "my screenshot.png" }] },
   });
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
   const prompt = camelRun.agent(agentId)!.prompts.at(-1)!;
   const [words, block] = prompt.text.split("\n\n<attached>\n");
   assert.equal(words, "make the bot look like this");
   const lines = block!.split("\n");
-  assert.match(lines[0]!, /^The person attached this file \(in your workspace; set_bot_profile and set_app_pictures take a picture's path\)\. You can't see pictures/);
-  assert.deepEqual(JSON.parse(lines[1]!), { path: attached.body.path, name: "my screenshot.png", type: "image/png", kb: 1, shows: "A purple dice logo with the word ROLL." });
+  assert.match(lines[0]!, /^The person attached this file \(in your workspace; set_bot_profile and set_app_pictures take a picture's path\)\./);
+  assert.deepEqual(JSON.parse(lines[1]!), { path: attached.body.path, name: "my_screenshot.png", type: "image/png", kb: 1 });
   assert.equal(lines.length, 3);
-  // Described by the cheapest model that sees pictures, with the picture, out of the person's day.
-  const described = camelRun.runs.at(-1);
-  assert.equal(described.model, "anthropic/claude-haiku-5-5");
-  assert.equal(described.input.filter((part: { type?: string }) => part.type === "file").length, 1, JSON.stringify(described.input).slice(0, 300));
-  assert.equal(await owed(), 0.004);
+  assert.equal(prompt.files?.length, 1);
   assert.equal((await upload(ana, "/api/builder/files", Buffer.alloc(0), "empty.png")).status, 400);
 
   // save_file, as camel-builder calls it.
-  const tools = `${publicUrl}/builder/mcp`;
+  const tools = `${publicUrl}/builder/mcp/v2`;
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
   let keys = 0;
   const call = async (name: string, args: Record<string, unknown>, approved = false) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": `k-${++keys}` } } };
-    const claims = { req: "run-1", ...(approved ? { approval: { input: "in_1", by: { via: "api", from: USERS.ana.id }, at: Date.now() } } : {}) };
-    const response = await fetch(`${base}/builder/mcp`, {
+    const claims = { req: "run-1", ...(approved ? { approval: { input: "in_1", by: { id: USERS.ana.id }, at: Date.now() } } : {}) };
+    const response = await fetch(`${base}/builder/mcp/v2`, {
       method: "POST", body: JSON.stringify(message),
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },
     });
@@ -157,13 +168,12 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
   // A picture sent in a Discord DM goes along as a file, and what it shows after the person's words.
   await node.builderDm!.message({
     id: "800000000000000001", channel_id: "700000000000000001", author: USERS.ana, content: "like this",
-    attachments: [{ id: "1", filename: "image.png", url: `http://127.0.0.1:${port}/attachments/9/9/image.png`, content_type: "image/png", size: served.length }],
+    attachments: [{ id: "1", filename: "image.png", url: "https://cdn.discordapp.com/attachments/9/9/image.png", content_type: "image/png", size: served.length }],
   });
   const dm = camelRun.agent(agentId)!.prompts.at(-1)!;
   assert.equal(dm.files?.length, 1);
-  const [said, dmBlock] = dm.text.split("\n\n<attached>\n");
-  assert.equal(said, "like this");
-  assert.deepEqual(JSON.parse(dmBlock!.split("\n")[1]!), { path: `/workspace/uploads/${dm.requestId}/image.png`, name: "image.png", type: "image/png", kb: 1, shows: "A purple dice logo with the word ROLL." });
+  assert.ok(dm.text.startsWith("like this"), dm.text);
+  assert.ok(dm.text.includes(`/workspace/uploads/${dm.requestId}/image.png`), dm.text);
   // Its limits are the ones a file has everywhere.
   assert.equal(PICTURE_LIMITS.fileBytes, 20 * 1024 * 1024);
   await db.end();

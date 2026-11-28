@@ -1,7 +1,5 @@
 import { activeDmStops } from "../discord/dm-stops.ts";
 import { sendDmPauseAlert } from "./dm-pause-email.ts";
-import { backfillPages } from "./pages-backfill.ts";
-import type { Bots } from "../api/bots.ts";
 import { STORAGE_TOTALS_SQL } from "./storage-totals.ts";
 import type { Db } from "../db.ts";
 import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
@@ -10,7 +8,7 @@ import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
 import { pruneBotChanges } from "../api/bot-changes.ts";
-import { backfillBuilderHistory, rollUpBots, type BackfillResult } from "./activity.ts";
+import { rollUpBots } from "./activity.ts";
 import { pruneHealAttempts, prunePayloads } from "./heal.ts";
 import { pruneFetchHosts } from "./fetch-hosts.ts";
 import { failureSignature } from "./failure-signature.ts";
@@ -18,7 +16,7 @@ import { forgetCreateRunServers } from "../discord/bio-test.ts";
 import * as Q from "./queries.ts";
 import { SERVERS_REFRESH_MS, type ServersRefreshed } from "./servers.ts";
 import { refusedAtStart, type EndUserCredits } from "../app/credits.ts";
-import { backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
+import { backfillUsage, captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "./spend.ts";
 import { captureCreditDays } from "./money.ts";
 import type { RewardsSettings } from "../shared/rewards.ts";
 import type { ReferralSettings } from "./referrals-report.ts";
@@ -27,6 +25,17 @@ import { ADDRESS_INVALID_MAX, DISCORD_INVALID_LIMIT, DISCORD_INVALID_WINDOW_MIN,
 import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 import { DEFAULT_LIMITS } from "../storage/index.ts";
+import {
+  readClickHouseBotFailures,
+  readClickHouseBotsFailingWide,
+  readClickHouseDigestEventCounts24h,
+  readClickHouseMissingPermissions,
+  readClickHouseOtherChannelActivity,
+  readClickHouseSilentBotCandidates,
+  readClickHouseWallCpuEvents,
+  withClickHouseFallback,
+} from "../analytics/index.ts";
+import { prunePgBotEvents } from "./event-prune.ts";
 
 /**
  * The watcher (docs/operations/observability.md, "Alerts"): every few minutes, on whichever node holds the
@@ -55,8 +64,6 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   /** SMOKE_BOT can't be smoked (deleted, unpublished, no agents): deploys go ungated until it's changed. */
   smoke_skipped: "platform_fault",
   agent_turns: "platform_fault",
-  /** camelRun refusing bots' agent definitions at the tenant's limit (issue #311): publishing fails for everyone with agents. */
-  agent_definitions: "platform_fault",
   /** A node can't configure camelRun's end-user credits (it serves, and keeps trying). */
   end_user_credits: "platform_fault",
   inbox_backlog: "platform_fault",
@@ -395,7 +402,6 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
     ["smoke", () => smoke(db)],
     ["smoke_skipped", () => smokeSkipped(db)],
     ["agent_turns", () => agentTurns(db)],
-    ["agent_definitions", () => agentDefinitions(db)],
     ["end_user_credits", () => endUserCredits(db)],
     ["builder", () => builder(db)],
     ["http_5xx", () => http5xx(db)],
@@ -541,23 +547,6 @@ async function endUserCredits(db: Db): Promise<Finding[]> {
   }];
 }
 
-/**
- * camelRun refusing bots' agent definitions because the tenant has as many as it allows (src/app/agents.ts
- * DefinitionLimitError), in the last 6 hours: releases with agents (and their previews' first sends) fail until some go.
- * The fix: scripts/ops.ts definitions (--apply), or a higher limit in camelRun.
- */
-async function agentDefinitions(db: Db): Promise<Finding[]> {
-  const { rows: [row] } = await db.query(`
-    select count(*)::int as n, count(distinct subject)::int as bots, max(at) as last, (array_agg(detail->>'error' order by id desc))[1] as error
-    from ops_events where kind = 'agent_definition_limit' and at > now() - interval '6 hours'`);
-  if (!row?.n) return [];
-  return [{
-    key: "agent_definitions:limit", check: "agent_definitions", severity: "critical",
-    summary: `camelRun refused ${row.n} agent definition${row.n === 1 ? "" : "s"} at the tenant's limit in 6 h, on ${row.bots} bot${row.bots === 1 ? "" : "s"}: publishing bots with agents fails (scripts/ops.ts definitions --apply frees unused ones; camelRun: ${clip(String(row.error ?? ""), 120)})`,
-    detail: { refusals: row.n, bots: row.bots, last: (row.last as Date).toISOString() },
-  }];
-}
-
 /** Agent turns (bots' and previews') failing before they ran, across bots: camelRun refusing to run them. */
 async function agentTurns(db: Db): Promise<Finding[]> {
   const { windowMin, failures, rate } = THRESHOLDS.agentTurns;
@@ -573,15 +562,47 @@ async function agentTurns(db: Db): Promise<Finding[]> {
   }];
 }
 
-async function botFailures(db: Db): Promise<Finding[]> {
+export async function botFailures(db: Db): Promise<Finding[]> {
   const { windowMin, failures, rate } = THRESHOLDS.botFailures;
-  const { rows } = await db.query(`
-    select e.bot, d.name, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
-      count(*) filter (where not e.ok and e.reason = 'host')::int as host,
-      (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
-    from bot_events e left join discord_bots d using (bot)
-    where e.at > now() - make_interval(mins => $1) group by 1, 2
-    having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3`, [windowMin, failures, rate]);
+  const rows = await withClickHouseFallback(
+    db,
+    "bot_failures",
+    async ch => {
+      const chRows = await readClickHouseBotFailures(ch, { windowMin, failures, rate });
+      if (!chRows.length) return [];
+      const botIds = [...new Set(chRows.map(row => row.bot))];
+      const { rows: nameRows } = await db.query<{ bot: string; name: string }>(
+        "select bot, name from discord_bots where bot = any($1)",
+        [botIds],
+      );
+      const names = new Map(nameRows.map(row => [row.bot, row.name]));
+      return chRows.map(row => ({
+        bot: row.bot,
+        name: names.get(row.bot) ?? null,
+        n: row.n,
+        failed: row.failed,
+        host: row.host,
+        example: row.example,
+      }));
+    },
+    async () => {
+      const { rows } = await db.query<{
+        bot: string;
+        name: string | null;
+        n: number;
+        failed: number;
+        host: number;
+        example: string | null;
+      }>(`
+        select e.bot, d.name, count(*)::int as n, count(*) filter (where not e.ok)::int as failed,
+          count(*) filter (where not e.ok and e.reason = 'host')::int as host,
+          (array_agg(coalesce(e.error, e.reason) order by e.id desc) filter (where not e.ok))[1] as example
+        from bot_events e left join discord_bots d using (bot)
+        where e.at > now() - make_interval(mins => $1) group by 1, 2
+        having count(*) filter (where not e.ok) >= $2 and count(*) filter (where not e.ok)::float / count(*) > $3`, [windowMin, failures, rate]);
+      return rows;
+    },
+  );
   return rows.map(row => {
     // Mostly the runtime's own failures (reason host), not the handler's: ours.
     const host = row.host * 2 > row.failed;
@@ -607,28 +628,74 @@ async function botFailures(db: Db): Promise<Finding[]> {
  */
 const OWN_REFUSALS = /camel ended the bot's last call in that voice channel because/;
 
-async function botsFailingWide(db: Db): Promise<Finding[]> {
+export async function botsFailingWide(db: Db): Promise<Finding[]> {
   const { windowMin, baselineFromMin, baselineToMin, bots, owners, rate, botFailures } = THRESHOLDS.platformWide;
-  const { rows } = await db.query(`
-    with before as (
-      select bot from bot_events
-      where at > now() - make_interval(mins => $4) and at <= now() - make_interval(mins => $5)
-      group by bot
-      having count(*) filter (where not ok) >= $2 and count(*) filter (where not ok)::float / count(*) > $3
-    ), recent as (
-      select bot, ok, reason, error, count(*)::int as n, max(id) as last_id from bot_events e
-      where at > now() - make_interval(mins => $1) and not exists (select 1 from before where before.bot = e.bot)
-      group by bot, ok, reason, error
-    )
-    select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, sum(e.n)::int as n,
-      sum(e.n) filter (where not e.ok)::int as failed,
-      coalesce(sum(e.n) filter (where not e.ok and e.reason <> 'code'), 0)::int as noncode,
-      (array_agg(coalesce(e.error, e.reason) order by e.last_id desc) filter (where not e.ok))[1] as example,
-      jsonb_agg(jsonb_build_object('error', e.error, 'n', e.n) order by e.last_id desc) filter (where not e.ok) as errors
-    from recent e left join discord_bots d using (bot) left join app_bots b using (bot)
-    group by 1, 2, 3
-    having sum(e.n) filter (where not e.ok) >= $2 and (sum(e.n) filter (where not e.ok))::float / sum(e.n) > $3
-    order by failed desc`, [windowMin, botFailures, rate, baselineFromMin, baselineToMin]);
+  const rows = await withClickHouseFallback(
+    db,
+    "bots_failing_wide",
+    async ch => {
+      const chRows = await readClickHouseBotsFailingWide(ch, {
+        windowMin,
+        baselineFromMin,
+        baselineToMin,
+        botFailures,
+        rate,
+      });
+      if (!chRows.length) return [];
+      const botIds = [...new Set(chRows.map(row => row.bot))];
+      const { rows: metaRows } = await db.query<{ bot: string; name: string | null; owner: string }>(`
+        select x.bot, d.name, coalesce(b.owner, 'bot:' || x.bot) as owner
+        from unnest($1::text[]) as x(bot)
+        left join discord_bots d on d.bot = x.bot
+        left join app_bots b on b.bot = x.bot`, [botIds]);
+      const meta = new Map(metaRows.map(row => [row.bot, row]));
+      return chRows.map(row => {
+        const info = meta.get(row.bot);
+        return {
+          bot: row.bot,
+          name: info?.name ?? null,
+          owner: info?.owner ?? `bot:${row.bot}`,
+          n: row.n,
+          failed: row.failed,
+          noncode: row.noncode,
+          example: row.example,
+          errors: row.errors,
+        };
+      });
+    },
+    async () => {
+      const { rows } = await db.query<{
+        bot: string;
+        name: string | null;
+        owner: string;
+        n: number;
+        failed: number;
+        noncode: number;
+        example: string | null;
+        errors: Array<{ error: string | null; n: number }>;
+      }>(`
+        with before as (
+          select bot from bot_events
+          where at > now() - make_interval(mins => $4) and at <= now() - make_interval(mins => $5)
+          group by bot
+          having count(*) filter (where not ok) >= $2 and count(*) filter (where not ok)::float / count(*) > $3
+        ), recent as (
+          select bot, ok, reason, error, count(*)::int as n, max(id) as last_id from bot_events e
+          where at > now() - make_interval(mins => $1) and not exists (select 1 from before where before.bot = e.bot)
+          group by bot, ok, reason, error
+        )
+        select e.bot, d.name, coalesce(b.owner, 'bot:' || e.bot) as owner, sum(e.n)::int as n,
+          sum(e.n) filter (where not e.ok)::int as failed,
+          coalesce(sum(e.n) filter (where not e.ok and e.reason <> 'code'), 0)::int as noncode,
+          (array_agg(coalesce(e.error, e.reason) order by e.last_id desc) filter (where not e.ok))[1] as example,
+          jsonb_agg(jsonb_build_object('error', e.error, 'n', e.n) order by e.last_id desc) filter (where not e.ok) as errors
+        from recent e left join discord_bots d using (bot) left join app_bots b using (bot)
+        group by 1, 2, 3
+        having sum(e.n) filter (where not e.ok) >= $2 and (sum(e.n) filter (where not e.ok))::float / sum(e.n) > $3
+        order by failed desc`, [windowMin, botFailures, rate, baselineFromMin, baselineToMin]);
+      return rows;
+    },
+  );
   const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     const counts = new Map<string, number>();
@@ -823,12 +890,46 @@ async function raisedSafetyLimits(db: Db): Promise<Finding[]> {
  * channel, and a channel it can't view sends it no messages either, while slash commands work. An own-app bot's page
  * names the channel and what to allow (src/discord/reach.ts).
  */
-async function missingPermissions(db: Db): Promise<Finding[]> {
+export async function missingPermissions(db: Db): Promise<Finding[]> {
   const { windowMin, failures } = THRESHOLDS.missingPermissions;
-  const { rows } = await db.query(`
-    select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels, array_agg(distinct e.channel) filter (where e.channel is not null) as channel_ids from bot_events e join discord_bots d using (bot)
-    where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%'
-    group by 1, 2 having count(*) >= $2`, [windowMin, failures]);
+  const rows = await withClickHouseFallback(
+    db,
+    "missing_permissions",
+    async ch => {
+      const chRows = await readClickHouseMissingPermissions(ch, { windowMin, failures });
+      if (!chRows.length) return [];
+      const botIds = [...new Set(chRows.map(row => row.bot))];
+      const { rows: nameRows } = await db.query<{ bot: string; name: string }>(
+        "select bot, name from discord_bots where bot = any($1)",
+        [botIds],
+      );
+      const names = new Map(nameRows.map(row => [row.bot, row.name]));
+      // Match PG `join discord_bots` inner-join semantics: exclude bots missing from discord_bots.
+      return chRows.flatMap(row => {
+        if (!names.has(row.bot)) return [];
+        return [{
+          bot: row.bot,
+          name: names.get(row.bot)!,
+          n: row.n,
+          channels: row.channels,
+          channel_ids: row.channel_ids,
+        }];
+      });
+    },
+    async () => {
+      const { rows } = await db.query<{
+        bot: string;
+        name: string;
+        n: number;
+        channels: number;
+        channel_ids: string[] | null;
+      }>(`
+        select e.bot, d.name, count(*)::int as n, count(distinct e.channel)::int as channels, array_agg(distinct e.channel) filter (where e.channel is not null) as channel_ids from bot_events e join discord_bots d using (bot)
+        where e.at > now() - make_interval(mins => $1) and not e.ok and e.error like '%(50013) Missing Permissions%'
+        group by 1, 2 having count(*) >= $2`, [windowMin, failures]);
+      return rows;
+    },
+  );
   return rows.map(row => ({
     key: `missing_permissions:${row.bot}`, check: "missing_permissions", severity: "warn" as const,
     summary: `@${row.name}: ${row.n} sends refused for Missing Permissions in ${row.channels} channel${row.channels === 1 ? "" : "s"} (in ${windowMin} min)`,
@@ -844,118 +945,206 @@ async function missingPermissions(db: Db): Promise<Finding[]> {
  * no finding: its other bots are quiet too, and its nights are in the lull. Nor does an own app that has left every
  * server its bot is added to (app_guilds): nothing reaches it there, and that is its owner's doing.
  */
-async function silentBots(db: Db): Promise<Finding[]> {
+export async function silentBots(db: Db): Promise<Finding[]> {
   const { perDay, quietHours, activeGapFactor, gapFactor } = THRESHOLDS.silentBot;
-  // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
-  // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
-  // Phase 1: find steady silent candidates using (bot, at) index probes to eliminate non-7-day bots before scanning
-  // the 7-day event window, and only run the server-activity lookup in Phase 2 when relevant bots exist.
-  const { rows: relevant } = await db.query<{ bot: string; name: string; last_at: Date; n: number; lull_s: number }>(`
-    with eligible as materialized (
-      select r.bot, d.name,
-        coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
-      from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
-        left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
-      where not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
-        -- Under its own app, the app still in one of its servers: one removed from them all (its owner kicked it, or
-        -- replaced it with another app) hears nothing there by their doing, and has its owner notice (app_not_in_server).
-        and (d.app is null or exists (
-          select 1 from discord_bindings g where g.bot = d.bot
-            and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))),
-    candidates as materialized (
-      select el.bot, el.name, el.no_msg, last_ev.at as last_at
-      from eligible el
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = el.bot and e.at > now() - interval '9 days'
-        order by e.at desc limit 1) last_ev
-      where not el.no_msg and last_ev.at < now() - make_interval(hours => $2)
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days')
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days')
-      union all
-      select el.bot, el.name, el.no_msg, last_ev.at as last_at
-      from eligible el
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = el.bot and e.at > now() - interval '9 days' and e.kind <> 'message'
-        order by e.at desc limit 1) last_ev
-      where el.no_msg and last_ev.at < now() - make_interval(hours => $2)
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days' and e.kind <> 'message')
-        and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days' and e.kind <> 'message')),
-    week_raw as (
-      select c.bot, c.last_at, e.at from candidates c
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at) e
-      where not c.no_msg
-      union all
-      select c.bot, c.last_at, e.at from candidates c
-      cross join lateral (
-        select e.at from bot_events e
-        where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at and e.kind <> 'message') e
-      where c.no_msg),
-    week as (
-      select bot, floor(extract(epoch from last_at - at) / 86400)::int as day,
-        at - lag(at) over (partition by bot order by at) as gap
-      from week_raw),
-    days as (select bot, day, count(*)::int as n, coalesce(max(gap), interval '0') as lull from week group by 1, 2),
-    steady as (
-      select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
-      from days group by bot having count(*) filter (where n >= $1) = 7)
-    select c.bot, c.name, c.last_at, s.n, s.lull_s
-    from candidates c join steady s using (bot)
-    where extract(epoch from now() - c.last_at) >= greatest($2 * 3600, $3 * s.lull_s)`, [perDay, quietHours, activeGapFactor]);
-  if (!relevant.length) return [];
+  const formatFindings = (
+    relevant: Array<{ bot: string; name: string; last_at: Date; n: number; lull_s: number }>,
+    activityOf: Map<string, { owner_active: boolean; server_active: boolean }>,
+    now: number,
+  ): Finding[] => {
+    const findings: Finding[] = [];
+    for (const row of relevant) {
+      const act = activityOf.get(row.bot);
+      const serverActive = act?.server_active ?? false;
+      const ownerActive = act?.owner_active ?? false;
+      const quietMs = now - (row.last_at as Date).getTime();
+      const lullMs = Number(row.lull_s) * 1000;
+      const needMs = Math.max(quietHours * 3600_000, (serverActive ? activeGapFactor : gapFactor) * lullMs);
+      if (quietMs < needMs) continue;
+      const hours = (ms: number) => `${Math.round(ms / 360_000) / 10} h`;
+      findings.push({
+        key: `silent_bot:${row.bot}`, check: "silent_bot", severity: "warn",
+        summary: `@${row.name}: no events for ${hours(quietMs)} (${Math.round(row.n / 7)} a day the week before, longest daily lull about ${hours(lullMs)})${serverActive ? "; other bots in its servers had events meanwhile" : ""}`,
+        detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive, ownerActive },
+      });
+    }
+    return findings;
+  };
 
-  // Phase 2: only for the few steady silent bots, check owner activity and peer-bot activity in their servers.
-  const now = Date.now();
-  const minSince = new Date(Math.min(...relevant.map(r => Math.max(r.last_at.getTime(), now - 24 * 3600_000))));
-  const { rows: activity } = await db.query<{ bot: string; owner_active: boolean; server_active: boolean }>(`
-    with target as materialized (
-      select t.bot, t.last_at, greatest(t.last_at, now() - interval '24 hours') as since
-      from unnest($1::text[], $2::timestamptz[]) as t(bot, last_at)
-    ),
-    relevant_guilds as materialized (
-      select t.bot, t.since, g.guild
-      from target t join discord_bindings g on g.bot = t.bot
-    ),
-    relevant_channels as materialized (
-      select distinct ch.channel, ch.guild from bot_channels ch where ch.guild in (select guild from relevant_guilds)
-    ),
-    other_activity as materialized (
-      select o.bot, rc.guild, max(o.at) as max_at
-      from bot_events o join relevant_channels rc on rc.channel = o.channel
-      where o.at > $3::timestamptz
-        and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
-      group by o.bot, rc.guild
-    )
-    select t.bot,
-      exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = t.bot
-        and (u.last_seen_at > now() - interval '72 hours'
-          or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
-      exists (
-        select 1 from relevant_guilds rg join other_activity oa on oa.guild = rg.guild and oa.bot <> rg.bot and oa.max_at > rg.since
-        where rg.bot = t.bot) as server_active
-    from target t`, [relevant.map(r => r.bot), relevant.map(r => r.last_at), minSince]);
-  const activityOf = new Map(activity.map(row => [row.bot, row]));
+  return withClickHouseFallback(
+    db,
+    "silent_bots",
+    async ch => {
+      // Phase 1 (metadata in PG, 7-day activity scan in ClickHouse):
+      const { rows: eligible } = await db.query<{ bot: string; name: string; no_msg: boolean }>(`
+        select r.bot, d.name,
+          coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
+        from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
+          left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
+        where not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+          and (d.app is null or exists (
+            select 1 from discord_bindings g where g.bot = d.bot
+              and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))`);
+      if (!eligible.length) return [];
+      const namesByBot = new Map(eligible.map(e => [e.bot, e.name]));
+      const chCandidates = await readClickHouseSilentBotCandidates(ch, eligible, { perDay, quietHours, activeGapFactor });
+      if (!chCandidates.length) return [];
+      const relevant = chCandidates.map(c => ({ ...c, name: namesByBot.get(c.bot) ?? c.bot }));
 
-  const findings: Finding[] = [];
-  for (const row of relevant) {
-    const act = activityOf.get(row.bot);
-    const serverActive = act?.server_active ?? false;
-    const ownerActive = act?.owner_active ?? false;
-    const quietMs = now - (row.last_at as Date).getTime();
-    const lullMs = Number(row.lull_s) * 1000;
-    const needMs = Math.max(quietHours * 3600_000, (serverActive ? activeGapFactor : gapFactor) * lullMs);
-    if (quietMs < needMs) continue;
-    const hours = (ms: number) => `${Math.round(ms / 360_000) / 10} h`;
-    findings.push({
-      key: `silent_bot:${row.bot}`, check: "silent_bot", severity: "warn",
-      summary: `@${row.name}: no events for ${hours(quietMs)} (${Math.round(row.n / 7)} a day the week before, longest daily lull about ${hours(lullMs)})${serverActive ? "; other bots in its servers had events meanwhile" : ""}`,
-      detail: { bot: row.bot, eventsWeekBefore: row.n, lastEventAt: (row.last_at as Date).toISOString(), usualLullHours: Math.round(lullMs / 360_000) / 10, serverActive, ownerActive },
-    });
-  }
-  return findings;
+      // Phase 2: owner activity and guild/channel mapping from PG; peer-bot activity from ClickHouse.
+      const now = Date.now();
+      const sinceByBot = new Map(relevant.map(r => [r.bot, Math.max(r.last_at.getTime(), now - 24 * 3600_000)]));
+      const minSince = new Date(Math.min(...sinceByBot.values()));
+      const botIds = relevant.map(r => r.bot);
+      const [{ rows: ownerRows }, { rows: bindingRows }] = await Promise.all([
+        db.query<{ bot: string; owner_active: boolean }>(`
+          select t.bot,
+            exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = t.bot
+              and (u.last_seen_at > now() - interval '72 hours'
+                or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active
+          from unnest($1::text[]) as t(bot)`, [botIds]),
+        db.query<{ bot: string; guild: string }>(
+          "select bot, guild from discord_bindings where bot = any($1)",
+          [botIds],
+        ),
+      ]);
+      const guilds = [...new Set(bindingRows.map(r => r.guild))];
+      const { rows: channelRows } = guilds.length
+        ? await db.query<{ channel: string; guild: string }>(
+            "select distinct channel, guild from bot_channels where guild = any($1)",
+            [guilds],
+          )
+        : { rows: [] as Array<{ channel: string; guild: string }> };
+      const guildByChannel = new Map(channelRows.map(r => [r.channel, r.guild]));
+      const otherAct = channelRows.length
+        ? await readClickHouseOtherChannelActivity(ch, [...guildByChannel.keys()], minSince)
+        : [];
+
+      const guildOtherActivity = new Map<string, Array<{ bot: string; maxAtMs: number }>>();
+      for (const act of otherAct) {
+        const guild = guildByChannel.get(act.channel);
+        if (!guild) continue;
+        let list = guildOtherActivity.get(guild);
+        if (!list) { list = []; guildOtherActivity.set(guild, list); }
+        list.push({ bot: act.bot, maxAtMs: act.max_at.getTime() });
+      }
+      const guildsByBot = new Map<string, string[]>();
+      for (const row of bindingRows) {
+        let list = guildsByBot.get(row.bot);
+        if (!list) { list = []; guildsByBot.set(row.bot, list); }
+        list.push(row.guild);
+      }
+      const ownerActiveByBot = new Map(ownerRows.map(r => [r.bot, r.owner_active]));
+      const activityOf = new Map<string, { owner_active: boolean; server_active: boolean }>();
+      for (const row of relevant) {
+        const sinceMs = sinceByBot.get(row.bot)!;
+        const botGuilds = guildsByBot.get(row.bot) ?? [];
+        const serverActive = botGuilds.some(guild =>
+          (guildOtherActivity.get(guild) ?? []).some(oa => oa.bot !== row.bot && oa.maxAtMs > sinceMs),
+        );
+        activityOf.set(row.bot, {
+          owner_active: ownerActiveByBot.get(row.bot) ?? false,
+          server_active: serverActive,
+        });
+      }
+      return formatFindings(relevant, activityOf, now);
+    },
+    async () => {
+      // A bot whose released code has no message handler gets no messages any more (src/discord/messages.ts): the ones it
+      // ran for nothing before don't count, or it would look gone quiet the week it stopped getting them.
+      // Phase 1: find steady silent candidates using (bot, at) index probes to eliminate non-7-day bots before scanning
+      // the 7-day event window, and only run the server-activity lookup in Phase 2 when relevant bots exist.
+      const { rows: relevant } = await db.query<{ bot: string; name: string; last_at: Date; n: number; lull_s: number }>(`
+        with eligible as materialized (
+          select r.bot, d.name,
+            coalesce(v.handlers is not null and not ('message' = any (v.handlers)), false) as no_msg
+          from bot_releases r left join bot_versions v using (bot, version) join discord_bots d using (bot)
+            left join app_bots b using (bot) left join discord_apps a on a.application_id = d.app
+          where not coalesce(b.paused, false) and (d.app is null or (a.status = 'ready' and a.gateway_state = 'connected'))
+            -- Under its own app, the app still in one of its servers: one removed from them all (its owner kicked it, or
+            -- replaced it with another app) hears nothing there by their doing, and has its owner notice (app_not_in_server).
+            and (d.app is null or exists (
+              select 1 from discord_bindings g where g.bot = d.bot
+                and not exists (select 1 from app_guilds ag where ag.app = d.app and ag.guild = g.guild and not ag.installed)))),
+        candidates as materialized (
+          select el.bot, el.name, el.no_msg, last_ev.at as last_at
+          from eligible el
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = el.bot and e.at > now() - interval '9 days'
+            order by e.at desc limit 1) last_ev
+          where not el.no_msg and last_ev.at < now() - make_interval(hours => $2)
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days')
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days')
+          union all
+          select el.bot, el.name, el.no_msg, last_ev.at as last_at
+          from eligible el
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = el.bot and e.at > now() - interval '9 days' and e.kind <> 'message'
+            order by e.at desc limit 1) last_ev
+          where el.no_msg and last_ev.at < now() - make_interval(hours => $2)
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '7 days' and e.at <= last_ev.at - interval '6 days' and e.kind <> 'message')
+            and exists (select 1 from bot_events e where e.bot = el.bot and e.at > last_ev.at - interval '4 days' and e.at <= last_ev.at - interval '3 days' and e.kind <> 'message')),
+        week_raw as (
+          select c.bot, c.last_at, e.at from candidates c
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at) e
+          where not c.no_msg
+          union all
+          select c.bot, c.last_at, e.at from candidates c
+          cross join lateral (
+            select e.at from bot_events e
+            where e.bot = c.bot and e.at > c.last_at - interval '7 days' and e.at <= c.last_at and e.kind <> 'message') e
+          where c.no_msg),
+        week as (
+          select bot, floor(extract(epoch from last_at - at) / 86400)::int as day,
+            at - lag(at) over (partition by bot order by at) as gap
+          from week_raw),
+        days as (select bot, day, count(*)::int as n, coalesce(max(gap), interval '0') as lull from week group by 1, 2),
+        steady as (
+          select bot, sum(n)::int as n, percentile_cont(0.5) within group (order by extract(epoch from lull)) as lull_s
+          from days group by bot having count(*) filter (where n >= $1) = 7)
+        select c.bot, c.name, c.last_at, s.n, s.lull_s
+        from candidates c join steady s using (bot)
+        where extract(epoch from now() - c.last_at) >= greatest($2 * 3600, $3 * s.lull_s)`, [perDay, quietHours, activeGapFactor]);
+      if (!relevant.length) return [];
+
+      // Phase 2: only for the few steady silent bots, check owner activity and peer-bot activity in their servers.
+      const now = Date.now();
+      const minSince = new Date(Math.min(...relevant.map(r => Math.max(r.last_at.getTime(), now - 24 * 3600_000))));
+      const { rows: activity } = await db.query<{ bot: string; owner_active: boolean; server_active: boolean }>(`
+        with target as materialized (
+          select t.bot, t.last_at, greatest(t.last_at, now() - interval '24 hours') as since
+          from unnest($1::text[], $2::timestamptz[]) as t(bot, last_at)
+        ),
+        relevant_guilds as materialized (
+          select t.bot, t.since, g.guild
+          from target t join discord_bindings g on g.bot = t.bot
+        ),
+        relevant_channels as materialized (
+          select distinct ch.channel, ch.guild from bot_channels ch where ch.guild in (select guild from relevant_guilds)
+        ),
+        other_activity as materialized (
+          select o.bot, rc.guild, max(o.at) as max_at
+          from bot_events o join relevant_channels rc on rc.channel = o.channel
+          where o.at > $3::timestamptz
+            and o.kind in ('message', 'command', 'interaction', 'reaction', 'member')
+          group by o.bot, rc.guild
+        )
+        select t.bot,
+          exists (select 1 from app_bots b join users u on u.id = b.owner where b.bot = t.bot
+            and (u.last_seen_at > now() - interval '72 hours'
+              or exists (select 1 from builder_sends bs where bs.source <> 'heal' and bs.owner = b.owner and bs.at > now() - interval '72 hours'))) as owner_active,
+          exists (
+            select 1 from relevant_guilds rg join other_activity oa on oa.guild = rg.guild and oa.bot <> rg.bot and oa.max_at > rg.since
+            where rg.bot = t.bot) as server_active
+        from target t`, [relevant.map(r => r.bot), relevant.map(r => r.last_at), minSince]);
+      const activityOf = new Map(activity.map(row => [row.bot, row]));
+      return formatFindings(relevant, activityOf, now);
+    },
+  );
 }
 
 async function ownApps(db: Db): Promise<Finding[]> {
@@ -1398,6 +1587,21 @@ const CREDIT_TURN_SQL = `detail->>'error' ~ '^(This end user|This agent has reac
  */
 export async function payingPersonLimited(db: Db): Promise<Finding[]> {
   const { windowMin } = THRESHOLDS.payingLimited;
+  const wallCpu = await withClickHouseFallback(
+    db,
+    "paying_person_limited",
+    ch => readClickHouseWallCpuEvents(ch, { windowMin }),
+    async () => null,
+  );
+  const botEventsBranch = wallCpu !== null
+    ? `union all select b.owner, e.reason, e.at
+       from unnest($2::text[], $3::text[], $4::timestamptz[]) as e(bot, reason, at) join app_bots b using (bot), day
+       where e.at > day.recent`
+    : `union all select b.owner, e.reason, e.at from bot_events e join app_bots b using (bot), day
+       where e.at > day.recent and not e.ok and e.reason in ('wall', 'cpu')`;
+  const params = wallCpu !== null
+    ? [windowMin, wallCpu.map(e => e.bot), wallCpu.map(e => e.reason), wallCpu.map(e => e.at)]
+    : [windowMin];
   const { rows } = await db.query(`
     with day as (select date_trunc('day', now() at time zone 'utc') at time zone 'utc' as start, now() - make_interval(mins => $1) as recent),
     paying as (${PAYING_SQL}),
@@ -1410,12 +1614,11 @@ export async function payingPersonLimited(db: Db): Promise<Finding[]> {
       where e.kind = 'voice_session_refused' and e.at >= day.start
       union all select b.owner, 'moderation_breaker', m.tripped_at from moderation_breakers m join app_bots b using (bot), day
       where m.tripped_at >= day.start
-      union all select b.owner, e.reason, e.at from bot_events e join app_bots b using (bot), day
-      where e.at > day.recent and not e.ok and e.reason in ('wall', 'cpu')
+      ${botEventsBranch}
     )
     select h.owner, u.name, h.signal, count(*)::int as hits, max(h.at) as last_at, p.since
     from hits h join paying p using (owner) left join users u on u.id = h.owner, day
-    where h.at >= p.since group by 1, 2, 3, p.since, day.recent having max(h.at) > day.recent order by 1, 3`, [windowMin]);
+    where h.at >= p.since group by 1, 2, 3, p.since, day.recent having max(h.at) > day.recent order by 1, 3`, params);
   const today = new Date().toISOString().slice(0, 10);
   return rows.map(row => ({
     key: `paying_person_limited:${row.owner}:${row.signal}:${today}`, check: "paying_person_limited", severity: "critical", once: true, hits: row.hits as number,
@@ -1727,7 +1930,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
   const now = options.now ?? new Date();
   const since = options.since ?? new Date(now.getTime() - 86_400_000);
   const day = 86400;
-  const [signups, errors, limitsLine, totals, found, reportRows, turnErrors] = await Promise.all([
+  const [signups, errors, limitsLine, metaTotals, eventTotals, found, reportRows, turnErrors] = await Promise.all([
     Q.signups(db, day), Q.errors(db, day),
     // A line of the digest: never why there is none.
     limitsYesterday(db, now).catch(error => {
@@ -1738,15 +1941,27 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
       select (select count(*)::int from users) as users,
         (select count(*)::int from users where last_seen_at > now() - interval '24 hours') as active,
         (select count(*)::int from bot_releases) as live_bots,
-        (select count(*)::int from bot_events where at > now() - interval '24 hours') as events,
-        (select count(*)::int from bot_events where at > now() - interval '24 hours' and not ok) as failed,
-        -- Use and chatter apart (Q.USAGE_SQL): the failure rate stays over every event.
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} in ('used', 'quiet')) as used,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'quiet') as quiet,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'ai') as ai,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'heard') as heard,
-        (select count(*)::int from bot_events e where e.at > now() - interval '24 hours' and ${Q.USAGE_SQL("e")} = 'untracked') as untracked,
         (select count(*)::int from ops_events where kind = 'builder_send' and at > now() - interval '24 hours') as builder_sends`),
+    withClickHouseFallback(
+      db,
+      "watcher_digest_events_24h",
+      ch => readClickHouseDigestEventCounts24h(ch),
+      async () => {
+        const { rows: [row] } = await db.query<{
+          events: number; failed: number; used: number; quiet: number; ai: number; heard: number; untracked: number;
+        }>(`
+          select count(*)::int as events,
+            count(*) filter (where not e.ok)::int as failed,
+            -- Use and chatter apart (Q.USAGE_SQL): the failure rate stays over every event.
+            count(*) filter (where ${Q.USAGE_SQL("e")} in ('used', 'quiet'))::int as used,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'quiet')::int as quiet,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'ai')::int as ai,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'heard')::int as heard,
+            count(*) filter (where ${Q.USAGE_SQL("e")} = 'untracked')::int as untracked
+          from bot_events e where e.at > now() - interval '24 hours'`);
+        return row;
+      },
+    ),
     db.query(`
       select "check", class, summary, detail, opened_at, resolved_at, hits from ops_findings
       where state <> 'waiting_on_owner' and (opened_at > $1 or resolved_at is null or resolved_at > $1) order by opened_at desc limit 2000`, [since]),
@@ -1760,7 +1975,7 @@ export async function digest(db: Db, options: DigestOptions = {}): Promise<{ sub
   ]);
   const turnCounts = { failed: 0, blocked: 0 };
   for (const row of turnErrors.rows) turnCounts[turnRefused({ refusal: row.refusal === true, error: row.error }) ? "blocked" : "failed"] += row.n;
-  const t = totals.rows[0];
+  const t = { ...metaTotals.rows[0], ...eventTotals };
   const [spend, servers, reached] = await Promise.all([external<{ month: string; spentUsd: number; capUsd: number }>(db, "camelrun_spend"), external<{ count: number; verified?: boolean | null }>(db, "guild_count"), Q.reachableUsers(db)]);
   const { funnel } = signups;
 
@@ -1837,10 +2052,8 @@ export interface WatcherOptions {
   ownership: Ownership;
   mail?: WatcherMail;
   camelRun?: CamelRun;
-  /** Saved file lists from camelRun, for the once-ever page backfill. */
-  bots?: Pick<Bots, "files">;
   publicUrl?: string;
-  /** This node, in the backfill's claim and event. */
+  /** This node, in ops events. */
   node?: string;
   /** How often it checks (5 minutes). */
   intervalMs?: number;
@@ -1879,12 +2092,6 @@ export class OpsWatcher {
   private refreshing?: Promise<boolean>;
   private prunedAt = 0;
   private forgotAt = 0;
-  /**
-   * The backfills from camelRun, in turn: saved pages, builder_daily's (backfillBuilderHistory), then camel-builder's spend
-   * (backfillBuilderSpend). The one running, and how many are over on this node.
-   */
-  private backfill?: Promise<void>;
-  private backfilled = 0;
   /** camel-builder's spend limits read before they reset (captureBuilderSpend): a round's reads, under way. */
   private capturing?: Promise<void>;
   /** Bots' lives and days in use (rollUpBots): a round's rollup, under way. */
@@ -1907,8 +2114,7 @@ export class OpsWatcher {
   }
 
   /**
-   * Stop both timers, and the backfill and a servers refresh under way at their next request (`settled` waits for both,
-   * so the backfill saves its progress and lets its claim go before the pool closes).
+   * Stop both timers, and any background work under way at its next request (`settled` waits for them).
    */
   stop() {
     clearInterval(this.timer);
@@ -1918,9 +2124,9 @@ export class OpsWatcher {
     this.stopping.abort();
   }
 
-  /** Once a servers refresh, the backfill, the spend reads and the bot rollup under way are done (stopped, after `stop`). */
+  /** Once a servers refresh, the spend reads, the bot rollup and healing under way are done (stopped, after `stop`). */
   async settled(): Promise<void> {
-    await Promise.all([this.refreshing, this.backfill, this.capturing, this.rolling, this.healing]);
+    await Promise.all([this.refreshing, this.capturing, this.rolling, this.healing]);
   }
 
   /**
@@ -1955,7 +2161,6 @@ export class OpsWatcher {
     }
     const pauseSent = this.options.mail && await sendDmPauseAlert(db, this.options.mail);
     if (this.options.external) await refreshExternal(db, this.options.external);
-    this.startBackfill();
     this.startSpendCapture();
     this.startBotRollup();
     this.startHeal();
@@ -1969,6 +2174,10 @@ export class OpsWatcher {
       console.error(JSON.stringify({ type: "ops_digest_failed", error: (error as Error).message }));
       return false;
     });
+    // Bounded Postgres bot_events retention pruner (Phase 1B): opt-in via PG_BOT_EVENTS_RETENTION_DAYS >= 7
+    // with ClickHouse reachability & freshness guards; deletes at most 20,000 rows per 5-minute watcher tick.
+    await prunePgBotEvents(db, { signal: this.stopping.signal })
+      .catch(error => console.error(JSON.stringify({ type: "pg_bot_events_prune_failed", error: clip(error, 200) })));
     if (Date.now() - this.prunedAt > 3600_000) {
       this.prunedAt = Date.now();
       await pruneFetchHosts(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_prune_failed", error: (error as Error).message })));
@@ -1994,30 +2203,6 @@ export class OpsWatcher {
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };
-  }
-
-  /**
-   * Once ever, by the lease holder: saved pages, builder_daily's days before capture, then camel-builder's spend before
-   * it was read (src/ops/spend.ts), from camelRun. In the background (one bot or person a second), never holding up the
-   * checks. Each is over once it is done, here or before; asked again next round while people are left to try again,
-   * while another node runs it (which may die), and after a failure.
-   */
-  private startBackfill() {
-    const { camelRun, db, bots } = this.options;
-    if (!camelRun || this.backfill) return;
-    const options = { signal: this.stopping.signal, node: this.options.node ?? null };
-    const passes: Array<[failed: string, run: () => Promise<Pick<BackfillResult, "state">>]> = [
-      ["builder_backfill_failed", () => backfillBuilderHistory(db, camelRun, options)],
-      ["builder_spend_backfill_failed", () => backfillBuilderSpend(db, camelRun, options)],
-    ];
-    if (bots) passes.unshift(["bot_pages_backfill_failed", () => backfillPages(db, bots, options)]);
-    const next = passes[this.backfilled];
-    if (!next) return;
-    const [failed, run] = next;
-    this.backfill = run()
-      .then(result => { if (result.state === "ran" || result.state === "done") this.backfilled++; })
-      .catch(error => console.error(JSON.stringify({ type: failed, error: (error as Error).message })))
-      .finally(() => { this.backfill = undefined; });
   }
 
   /**

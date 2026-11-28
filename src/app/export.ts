@@ -29,23 +29,38 @@ export class ExportTooLarge extends Error {
  * Too much to send (ExportTooLarge) is said before anything is: by the databases' last snapshots' sizes, which is what
  * is known without reading them. One that grew past the limit since stops the stream instead (the download fails).
  */
-export async function exportBotData(source: ExportSource, db: { query: pg.Pool["query"] }, bot: string, options: { maxBytes?: number } = {}): Promise<{ data: ArrayBuffer | ReadableStream<Uint8Array>; zip: boolean }> {
+const LOGICAL_SQL_DUMP_PREFIX = new TextEncoder().encode("-- camel-bots logical SQLite export\n");
+
+export function isLogicalSqlDump(buf: ArrayBuffer | Uint8Array): boolean {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (bytes.byteLength < LOGICAL_SQL_DUMP_PREFIX.byteLength) return false;
+  for (let i = 0; i < LOGICAL_SQL_DUMP_PREFIX.byteLength; i++) {
+    if (bytes[i] !== LOGICAL_SQL_DUMP_PREFIX[i]) return false;
+  }
+  return true;
+}
+
+export async function exportBotData(source: ExportSource, db: { query: pg.Pool["query"] }, bot: string, options: { maxBytes?: number } = {}): Promise<{ data: ArrayBuffer | ReadableStream<Uint8Array>; zip: boolean; sql?: boolean }> {
   const maxBytes = options.maxBytes ?? EXPORT_MAX_BYTES;
   const servers = await source.serverDatabases(bot);
   if (!servers.length) {
     const { rows } = await db.query("select v.manifest ->> 'storage' as storage from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1", [bot]);
-    if (rows[0]?.storage !== "server") return { data: await source.exportDatabase(bot), zip: false };
+    if (rows[0]?.storage !== "server") {
+      const data = await source.exportDatabase(bot);
+      return { data, zip: false, sql: isLogicalSqlDump(data) };
+    }
   }
   const { rows: [known] } = await db.query("select coalesce(sum(bytes), 0)::float8 as bytes from bot_snapshots where bot = any($1::text[])", [[bot, ...servers.map(guild => `${bot}--g${guild}`)]]);
   if (Number(known.bytes) > maxBytes) throw new ExportTooLarge(maxBytes);
   // The shared database is read before the answer starts, so not being able to read the bot's data at all is an error
   // as before, not a broken download.
   const shared = new Uint8Array(await source.exportDatabase(bot));
+  const ext = isLogicalSqlDump(shared) ? "sql" : "sqlite";
   async function* files() {
-    yield { path: "shared.sqlite", content: shared };
+    yield { path: `shared.${ext}`, content: shared };
     for (const guild of servers) {
       const data = await source.exportServerDatabase(bot, guild);
-      if (data) yield { path: `servers/${guild}.sqlite`, content: new Uint8Array(data) };
+      if (data) yield { path: `servers/${guild}.${isLogicalSqlDump(data) ? "sql" : "sqlite"}`, content: new Uint8Array(data) };
     }
   }
   // The archive holds the time of the export.

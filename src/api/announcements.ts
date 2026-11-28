@@ -1,8 +1,9 @@
 import { CREATOR_OFFER_SQL } from "../app/creator-sql.ts";
 import type { Db } from "../db.ts";
 import { opsEvent } from "../ops/events.ts";
-import { PAGES_BACKFILL_DONE_KEY } from "../ops/pages-backfill.ts";
 import { announcementRunning, announcementsFor, isWindowAnnouncement, type Announcement, type AnnouncementAction } from "../shared/announcements.ts";
+
+export const PAGES_BACKFILL_DONE_KEY = "bot_pages_backfill_done";
 
 /**
  * Announcements (src/shared/announcements.ts) on the server: who gets each now (/api/me's `announcements`), and what the

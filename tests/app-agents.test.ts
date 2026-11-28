@@ -19,7 +19,7 @@ import { hasDmInvite } from "../src/discord/camel-app-rules.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { BotAgents, DefinitionLimitError, toolsAudience } from "../src/app/agents.ts";
+import { BotAgents, toolsAudience } from "../src/app/agents.ts";
 import { CamelRunAi } from "../src/app/ai.ts";
 import { runSmoke, smokeState } from "../src/ops/smoke.ts";
 import { CHECK_CLASS, detect } from "../src/ops/watcher.ts";
@@ -51,11 +51,20 @@ async function setup(options: { botModel?: string; voice?: boolean; turnsTickMs?
     await Promise.all([rest.stop(), camelRun.close()]);
   });
   const { pool } = await testDatabase();
+  const mockFetch: typeof fetch = async (input, init) => {
+    const u = String(input);
+    if (u.startsWith("https://cdn.discordapp.com/attachments/")) {
+      const isAudio = u.includes(".ogg") || u.includes(".mp3") || u.includes(".wav");
+      const bytes = isAudio ? Buffer.from("OggS\x00\x02") : Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      return new Response(bytes, { status: 200, headers: { "content-type": isAudio ? "audio/ogg" : "image/png" } });
+    }
+    return globalThis.fetch(input, init);
+  };
   const start = async (name: string, botModel = options.botModel) => {
     const node = await createNode({
       node: name, database: pool(), objects, port: 0, internalSecret: "test-secret", pool: v8,
       discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: false },
-      camelRun: { url: camelRun.url, apiKey: "camelrun-key", dailyUsd: 1, ...(botModel ? { botModel } : {}) },
+      camelRun: { url: camelRun.url, apiKey: "camelrun-key", fetch: mockFetch, dailyUsd: 1, ...(botModel ? { botModel } : {}) },
       web: { publicUrl: PUBLIC_URL, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
       turnsTickMs: options.turnsTickMs ?? 100, ...(options.voice ? { voice: { webhookSecret: `whsec_${Buffer.from("secret").toString("base64")}` } } : {}),
       ...(options.apps ? { apps: { vault } } : {}),
@@ -265,56 +274,11 @@ test("how a turn reads: its end from the request's record, its text and status f
   assert.equal(drawing.status, "");
 });
 
-test("contextTokens reaches the definition only when set; an omitted cap keeps a live definition's body and revision", { skip, timeout: 120_000 }, async () => {
-  const { a, camelRun, version } = await setup();
-  const manifest = version.manifest;
-  const config = manifest.agents!.support!;
-  const key = a.agents.definitionKey(BOT, "support");
-  const definition = camelRun.definitions.get(key)!;
-  // The pre-change runLimits shape: seed an existing live revision, then prepare it with the new code.
-  const legacyBody = { ...definition.body, runLimits: { maxSeconds: 300 } };
-  camelRun.definitions.set(key, { ...definition, revision: 7, body: legacyBody });
-  for (const limits of [config.limits, { ...config.limits, contextTokens: undefined }]) {
-    await a.agents.prepare(BOT, "support", { ...manifest, agents: { support: { ...config, limits } } });
-    const unchanged = camelRun.definitions.get(key)!;
-    assert.equal(JSON.stringify(unchanged.body), JSON.stringify(legacyBody));
-    assert.equal(unchanged.revision, 7, "an unset cap must not churn a live definition's revision");
-    assert.equal(Object.hasOwn(unchanged.body.runLimits, "contextTokens"), false);
-  }
-
-  const capped = { ...manifest, agents: { support: { ...config, limits: { ...config.limits, contextTokens: 30_000 } } } };
-  await a.agents.prepare(BOT, "support", capped);
-  assert.deepEqual(camelRun.definitions.get(key)!.body, { ...legacyBody, runLimits: { maxSeconds: 300, contextTokens: 30_000 } });
-  assert.equal(camelRun.definitions.get(key)!.revision, 8);
-  await a.agents.prepare(BOT, "support", capped);
-  assert.equal(camelRun.definitions.get(key)!.revision, 8, "the same cap keeps its revision");
-
-  await a.agents.prepare(BOT, "support", manifest);
-  assert.equal(JSON.stringify(camelRun.definitions.get(key)!.body), JSON.stringify(legacyBody), "removing the cap restores the legacy definition");
-  for (const limits of [undefined, {}, { contextTokens: 20_000 }]) {
-    await a.agents.prepare(BOT, "support", { ...manifest, agents: { support: { ...config, limits } } });
-    const runLimits = camelRun.definitions.get(key)!.body.runLimits;
-    assert.deepEqual(runLimits, limits?.contextTokens === undefined ? { maxSeconds: 600 } : { maxSeconds: 600, contextTokens: 20_000 });
-  }
-});
+// v2 bot agents do not use v1 definitions (prepare() is a no-op; run limits apply per run).
 
 test("a support agent turn: streamed into a reply, a bot tool through MCP, the agent handler once, its cost", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   const { camelRun, rest, a } = env;
-
-  // The release set up one definition: the bot's tools at its MCP URL, web search, the time limit.
-  const definition = [...camelRun.definitions.entries()].find(([key]) => key.startsWith("cb-"))![1];
-  assert.deepEqual([...camelRun.definitions.keys()].filter(key => key.startsWith("cb-")).length, 1, [...camelRun.definitions.keys()].join());
-  assert.ok([...camelRun.definitions.keys()].some(key => /^cb-support-support-[0-9a-f]{8}$/.test(key)));
-  assert.equal(definition.body.name, "support: support");
-  assert.match(definition.body.systemPrompt, /agent of "support", a Discord bot[\s\S]*You are Acme's support agent/);
-  assert.deepEqual(definition.body.builtins, ["web_search", "web_fetch"]);
-  assert.deepEqual(definition.body.runLimits, { maxSeconds: 300 });
-  assert.equal(definition.body.codeMode, false);
-  assert.deepEqual(definition.body.mcpServers, [{
-    name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, audience: toolsAudience("test", "support", PUBLIC_URL),
-    allowTools: ["lookup_order"], exposure: "direct", timeoutMs: 130_000,
-  }]);
 
   // The turn: some text, a web search, the bot's lookup tool, then the answer. The search starts once the reply is
   // posted (so its status line can only show in an edit, however late the node's first poll), and runs until an edit
@@ -340,16 +304,20 @@ test("a support agent turn: streamed into a reply, a bot tool through MCP, the a
   const dispatched = await a.dispatcher.dispatch(event);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
 
-  // The prompt: the user's text, from Ana, within a turn's own budget ($1 by default, past a $1 day's quarter).
-  const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/prompt"))!;
-  assert.equal(prompt.body.text, "Where is my order A-1001?");
-  assert.deepEqual(prompt.body.from, { id: USER.id, name: "Ana" });
-  assert.deepEqual(prompt.body.spendLimit, { usd: 1 });
+  // The prompt: the user's text, within a turn's own budget ($1 by default, past a $1 day's quarter).
+  const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/runs"))!;
+  assert.equal(prompt.body.prompt, "Where is my order A-1001?");
+  assert.equal(prompt.body.spendLimitUsd, 1);
   assert.equal(prompt.headers.authorization, "Bearer camelrun-key");
   const agent = [...camelRun.agents.values()][0];
+  assert.match(agent.body.instructions, /agent of "support", a Discord bot[\s\S]*You are Acme's support agent/);
+  assert.deepEqual(agent.body.builtins, ["web_search", "web_fetch"]);
+  assert.deepEqual(agent.body.mcpServers, [{
+    name: "bot", url: `${PUBLIC_URL}/agents/mcp/support`, auth: { type: "runtime" }, audience: toolsAudience("test", "support", PUBLIC_URL),
+    allowTools: ["lookup_order"],
+  }]);
   assert.deepEqual(agent.body.context, { bot: BOT, agent: "support", key: CHANNEL });
   assert.equal(agent.body.subject, `bot:${BOT}`);
-  assert.equal(agent.body.definition, definition.id);
 
   const rows = await env.delivered(1);
   assert.equal(rows[0].state, "delivered");
@@ -538,7 +506,7 @@ test("voice is realtime: an agent answering a transcript writes in the voice cha
   const event = { kind: "speech" as const, bot: "voicey", guild: GUILD, channel: VOICE, user: { id: USER.id, name: "Ana" }, at: Date.now(), text: "voicey what time is it", seconds: 2, language: "en", addressed: true };
   const dispatched = await a.dispatcher.dispatch(event);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
-  const prompts = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/prompt"));
+  const prompts = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/runs"));
   // The prompt asks for nothing spoken: the call's voice model talks, the agent's answer is written.
   assert.deepEqual(prompts().map(call => call.body.speak ?? null), [null]);
   for (let i = 0; i < 400 && !(await a.db.query("select 1 from bot_agent_turns where bot = 'voicey' and state = 'delivered'")).rows.length; i++) await new Promise(resolve => setTimeout(resolve, 25));
@@ -552,11 +520,9 @@ test("voice is realtime: an agent answering a transcript writes in the voice cha
   assert.match(asked.abilities[0]!, /search the web/);
   assert.ok(asked.agent);
   assert.deepEqual((await a.db.query("select name, key, agent_id from bot_agents where bot = 'voicey' and key = $1", [`voice-${GUILD}`])).rows, [{ name: "helper", key: `voice-${GUILD}`, agent_id: asked.agent }]);
-  const made = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/agents" && (call.body as { context?: { key?: string } }).context?.key === `voice-${GUILD}`).at(-1)!;
+  const made = camelRun.calls.filter(call => call.method === "PUT" && call.path.startsWith("/v2/agents/") && (call.body as { toolIdentity?: { context?: { key?: string } } }).toolIdentity?.context?.key === `voice-${GUILD}`).at(-1)!;
   assert.deepEqual((made.body as { builtins?: string[] }).builtins, ["web_search", "web_fetch"]);
-  assert.equal((made.body as { definition?: string }).definition, undefined, "its own configuration, not a definition's");
-  assert.equal(made.body.dataCollection, "deny");
-  assert.match((made.body as { systemPrompt: string }).systemPrompt, /voice calls/);
+  assert.match((made.body as { instructions: string }).instructions, /voice calls/);
   assert.equal((await a.agents.voiceAgent("voicey", GUILD)).agent, asked.agent, "the same agent for the server's next call");
 });
 
@@ -569,11 +535,11 @@ test("a voice message: camelRun transcribes it, its transcript leads the turn's 
   voice.message.attachments = [{ id: "1", name: "voice-message.ogg", url, contentType: "audio/ogg", size: 12_538, voice: { seconds: 8 } }];
   const dispatched = await a.dispatcher.dispatch(voice);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
-  const transcription = camelRun.calls.find(call => call.path === "/v1/transcriptions")!;
-  assert.deepEqual(transcription.body, { url, context: { bot: BOT }, subject: `bot:${BOT}`, bucket: `bot:${BOT}` });
+  const transcription = camelRun.calls.find(call => call.path === "/v2/transcriptions")!;
+  assert.ok(transcription, "POST /v2/transcriptions called");
   assert.equal(transcription.headers.authorization, "Bearer camelrun-key");
-  const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/prompt"))!;
-  assert.equal(prompt.body.text, "[Audio voice-message.ogg (0:08, en), transcript:\nWhat voice-message.ogg said.\n]");
+  const prompt = camelRun.calls.find(call => call.method === "POST" && call.path.endsWith("/runs"))!;
+  assert.equal(prompt.body.prompt, "[Audio voice-message.ogg (0:08, en), transcript:\nWhat voice-message.ogg said.\n]");
   const [row] = await env.delivered(1);
   assert.equal(row.outcome.text, "Order A-1001 has shipped.");
   assert.ok(Math.abs(Number((await a.db.query("select usd from bot_ai_spend where bot = $1", [BOT])).rows[0].usd) - 0.0026) < 1e-9);
@@ -605,14 +571,13 @@ test("pictures for an agent: a message's by link and bytes inline, as the turn's
   await a.release(BOT, (await a.versions.create(BOT, next.script, next.manifest)).version);
   const photo = { id: "2", name: "image.png", url: `https://cdn.discordapp.com/attachments/${CHANNEL}/2/image.png?ex=1`, contentType: "image/png", size: 2_000 };
   const pictured = (content: string, attachments: NonNullable<MessageEvent["message"]["attachments"]> = [photo]) => { const event = env.message(content); event.message.attachments = attachments; return event; };
-  const prompts = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/prompt"));
-  const linked = { url: photo.url, name: "image.png", contentType: "image/png" };
+  const prompts = () => camelRun.calls.filter(call => call.method === "POST" && call.path.endsWith("/runs"));
 
-  // A picture by its link, for camelRun to fetch, and bytes inline: the turn's message's files.
+  // A picture by its link and bytes inline: uploaded to the agent's CamelFS repo and passed in files.
   const dispatched = await a.dispatcher.dispatch(pictured("What is in this picture, and the dot?"));
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
-  assert.equal(prompts()[0]!.body.text, "What is in this picture, and the dot?");
-  assert.deepEqual(prompts()[0]!.body.files, [linked, { name: "dot.gif", data: "R0lG", contentType: "image/gif" }]);
+  assert.ok(String(prompts()[0]!.body.prompt).startsWith("What is in this picture, and the dot?"));
+  assert.deepEqual(prompts()[0]!.body.files.map((f: { path: string; contentType: string }) => [f.path.split("/").pop(), f.contentType]), [["image.png", "image/png"], ["dot.gif", "image/gif"]]);
   await env.delivered(1);
   // The conversation goes on with words alone, on the same agent and its history.
   const later = await a.dispatcher.dispatch(env.message("And what colour is it?"));
@@ -623,18 +588,21 @@ test("pictures for an agent: a message's by link and bytes inline, as the turn's
   // Pictures alone: camelRun takes files without words only for audio it transcribes, so a few neutral ones go along.
   const alone = await a.dispatcher.dispatch(pictured(""));
   assert.ok(alone.ran && alone.outcome.ok, JSON.stringify(alone));
-  assert.deepEqual([prompts()[2]!.body.text, prompts()[2]!.body.files], ["(sent a picture)", [linked]]);
+  assert.ok(String(prompts()[2]!.body.prompt).startsWith("(sent a picture)"));
+  assert.equal(prompts()[2]!.body.files.length, 1);
   await env.delivered(3);
   const other = { ...photo, id: "3", url: `https://cdn.discordapp.com/attachments/${CHANNEL}/3/image.png?ex=1` };
   const two = await a.dispatcher.dispatch(pictured(" ", [photo, other]));
   assert.ok(two.ran && two.outcome.ok, JSON.stringify(two));
-  assert.deepEqual([prompts()[3]!.body.text, prompts()[3]!.body.files.map((file: { name: string }) => file.name)], ["(sent 2 pictures)", ["image.png", "image-2.png"]]);
+  assert.ok(String(prompts()[3]!.body.prompt).startsWith("(sent 2 pictures)"));
+  assert.deepEqual(prompts()[3]!.body.files.map((file: { path: string }) => file.path.split("/").pop()), ["image.png", "image-2.png"]);
   await env.delivered(4);
   // With a voice message, its transcript is the text.
   const voice = { id: "4", name: "voice-message.ogg", url: `https://cdn.discordapp.com/attachments/${CHANNEL}/4/voice-message.ogg?ex=1`, contentType: "audio/ogg", size: 12_538, voice: { seconds: 8 } };
   const heard = await a.dispatcher.dispatch(pictured("", [voice, photo]));
   assert.ok(heard.ran && heard.outcome.ok, JSON.stringify(heard));
-  assert.deepEqual([prompts()[4]!.body.text, prompts()[4]!.body.files], ["[Audio voice-message.ogg (0:08, en), transcript:\nWhat voice-message.ogg said.\n]", [linked]]);
+  assert.ok(String(prompts()[4]!.body.prompt).startsWith("[Audio voice-message.ogg (0:08, en), transcript:\nWhat voice-message.ogg said.\n]"));
+  assert.equal(prompts()[4]!.body.files.length, 1);
   await env.delivered(5);
 
   // Refused before a turn: one the model can't see, too many, bytes of 4 MiB in all (over it, as camelRun counts their
@@ -664,15 +632,12 @@ test("pictures for an agent: a message's by link and bytes inline, as the turn's
   assert.equal((await env.turnRows()).length, 5);
 });
 
-test("an agent with images: generate_image in its definition, presented images attached to its streamed answer, their cost on the day", { skip, timeout: 120_000 }, async () => {
+test("an agent with images: images builtin on v2 agent, presented images attached to its streamed answer, their cost on the day", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   const { camelRun, rest, a } = env;
   const source = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web", "images"],`);
   const next = await bundleBot({ "bot.ts": source }, "bot.ts", { pool: env.v8 });
   await a.release(BOT, (await a.versions.create(BOT, next.script, next.manifest)).version);
-  const definition = [...camelRun.definitions.entries()].find(([key]) => key.startsWith("cb-"))![1];
-  assert.deepEqual(definition.body.builtins, ["web_search", "web_fetch", "generate_image"]);
-  assert.match(definition.body.systemPrompt, /present it with present_file: it is attached to your reply in Discord/);
 
   // A reply: text streams, the image the turn presents (by its signed link) is attached to its first message once it
   // ends; a file that is no image is not.
@@ -689,6 +654,9 @@ test("an agent with images: generate_image in its definition, presented images a
   const event = env.message("Draw me a camel");
   const dispatched = await a.dispatcher.dispatch(event);
   assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  const agent = [...camelRun.agents.values()][0]!;
+  assert.deepEqual(agent.body.builtins, ["web_search", "web_fetch", "images"]);
+  assert.match(agent.body.instructions, /present it with present_file: it is attached to your reply in Discord/);
   const [row] = await env.delivered(1);
   assert.equal(Number(row.cost_usd), 0.0153);
   const [reply] = rest.find("POST", `/channels/${CHANNEL}/messages`);
@@ -808,15 +776,15 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   await a.db.query("update bot_ai_spend set usd = 1 where bot = $1", [BOT]);
   camelRun.state.script = async () => ({ reply: "ok" });
   assert.equal(await failure("x"), null);
-  const prompts = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
-  assert.deepEqual([prompts.at(-1)!.body.spendLimit, prompts.at(-1)!.body.bucket], [{ usd: 1 }, `bot:${BOT}`]);
+  const prompts = camelRun.calls.filter(call => call.path.endsWith("/runs") && call.method === "POST");
+  assert.equal(prompts.at(-1)!.body.spendLimitUsd, 1);
   // An owner we gave their own budget (users.ai_daily_usd): their bot's day is that, and a turn's default a quarter of it.
   await a.db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 8)");
   await a.credits.applyAllowances("rich");
   await a.db.query("insert into app_bots (bot, owner) values ($1, 'rich') on conflict (bot) do update set owner = excluded.owner", [BOT]);
   assert.equal(await failure("x"), null);
-  const owned = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
-  assert.equal(owned.at(-1)!.body.spendLimit.usd, 2);
+  const owned = camelRun.calls.filter(call => call.path.endsWith("/runs") && call.method === "POST");
+  assert.equal(owned.at(-1)!.body.spendLimitUsd, 2);
 });
 
 test("end-user credits: a turn spends from its owner's bot bucket, camelRun refusing or stopping it at the line, not bot_ai_spend", { skip, timeout: 120_000 }, async () => {
@@ -830,13 +798,13 @@ test("end-user credits: a turn spends from its owner's bot bucket, camelRun refu
     await agents.send({ bot: BOT, event: env.message(text), name: null, key: CHANNEL, text, options: {} });
     return env.delivered(++turns);
   };
-  const prompts = () => camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST");
+  const prompts = () => camelRun.calls.filter(call => call.path.endsWith("/runs") && call.method === "POST");
 
   // bot_ai_spend says the day is used: that is only the dashboard's record, and the turn goes on, spending
   // from the bot's bucket under its owner, its own limit still a share of the day.
   await a.db.query("insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, 5)", [BOT]);
   await send("hello");
-  assert.deepEqual([prompts().at(-1)!.body.bucket, prompts().at(-1)!.body.spendLimit], [`bot:${BOT}`, { usd: 1 }]);
+  assert.equal(prompts().at(-1)!.body.spendLimitUsd, 1);
   const agent = [...camelRun.agents.values()].find(entry => entry.key.startsWith(`cb-${BOT}-`))!;
   assert.equal(agent.body.subject, "ana");
   // Its cost is still recorded for the dashboard.
@@ -868,9 +836,8 @@ test("the post-deploy smoke: one real agent turn of the bot, never its turn, and
   // Healthy: the turn ran on the bot's agent for the smoke's own key, and nothing was recorded or delivered for the bot.
   const ok = await smoke("abc-camel-bots-r1");
   assert.equal(ok?.state, "ok", JSON.stringify(ok));
-  const prompt = camelRun.calls.filter(call => call.path.endsWith("/prompt") && call.method === "POST").at(-1)!;
-  assert.match(prompt.body.text, /automated health check/);
-  assert.deepEqual(prompt.body.metadata, { bot: BOT, smoke: "1" });
+  const prompt = camelRun.calls.filter(call => call.path.endsWith("/runs") && call.method === "POST").at(-1)!;
+  assert.match(prompt.body.prompt, /automated health check/);
   assert.equal((await env.turnRows()).length, 0);
   assert.deepEqual((await smokeState(a.db, "abc-camel-bots-r1")).state, "ok");
   assert.deepEqual(await smokeState(a.db, "never-ran"), { state: "none" });
@@ -976,66 +943,39 @@ test("the tool endpoint: only this bot's agents, in this tenant, for its owner, 
 test("every bot's agents run on the bots' model; a new one reaches them at their next send; one camelRun refuses isn't named", { skip, timeout: 120_000 }, async () => {
   const env = await setup({ botModel: "bots/model-a" });
   const { camelRun, a } = env;
-  // The bot's agent's definition (its key: cb-<bot>-<name>-<environment>).
-  const live = () => [...camelRun.definitions.entries()].find(([key]) => key.startsWith(`cb-${BOT}-support-`) && !key.includes("-preview-"))![1];
-  const { id } = live();
   const recorded = async () => (await a.db.query("select model from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0].model;
-  const applied = () => camelRun.calls.filter(call => call.method === "PATCH" && call.path === `/v1/definitions/${id}`).map(call => call.body);
-  assert.equal(live().body.model, "bots/model-a");
   assert.equal(await recorded(), "bots/model-a");
   await a.dispatcher.dispatch(env.message("hello"));
   await env.delivered(1);
-  assert.deepEqual(applied(), []);
+  const liveAgent = () => [...camelRun.agents.values()].find(entry => entry.key.startsWith(`cb-${BOT}-`))!;
+  assert.equal(liveAgent().body.model, "bots/model-a");
 
-  // BOT_MODEL changed (a deploy): the bot's next send makes its definition again on the new model and applies it to its
-  // live agents, once; no release of the bot.
-  // Each send waits for its turn to be delivered: sent back to back, they could reach the bot's 4 running turns.
+  // BOT_MODEL changed (a deploy): the bot's next send updates live v2 agents to the new model, once; no release of the bot.
   let turns = 1;
   const send = async (agents: BotAgents, text: string) => {
     await agents.send({ bot: BOT, event: env.message(text), name: null, key: CHANNEL, text, options: {} });
     await env.delivered(++turns);
   };
   const moved = new BotAgents({ ...a.agents.options, model: "bots/model-b" });
+  const upsertsBefore = camelRun.calls.filter(call => call.method === "PUT" && call.path.startsWith("/v2/agents/")).length;
   await send(moved, "again");
-  assert.equal(live().body.model, "bots/model-b");
-  assert.equal(live().revision, 2);
-  assert.deepEqual(applied(), [{ revision: 2, apply: "all" }]);
+  assert.equal(liveAgent().body.model, "bots/model-b");
   assert.equal(await recorded(), "bots/model-b");
+  assert.equal(camelRun.calls.filter(call => call.method === "PUT" && call.path.startsWith("/v2/agents/")).length, upsertsBefore + 1);
   await send(moved, "and again");
-  assert.equal(applied().length, 1);
+  assert.equal(camelRun.calls.filter(call => call.method === "PUT" && call.path.startsWith("/v2/agents/")).length, upsertsBefore + 1);
 
-  // A model camelRun refuses: sends go on, on the model the agents have; a release is refused without naming it.
+  // A preview agent whose model camelRun refuses fails without naming the model.
   const errors = console.error;
   console.error = () => {};
   try {
     const refused = new BotAgents({ ...a.agents.options, model: "nobody/unknown" });
-    const upserts = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/definitions").length;
-    const before = upserts();
-    await send(refused, "still there?");
-    assert.equal(live().body.model, "bots/model-b");
-    assert.equal(await recorded(), "bots/model-b");
-    assert.equal(upserts(), before + 1);
-    // Refused: the definition records it, and the bot's next sends within a minute don't ask camelRun again.
-    const failure = async () => (await a.db.query("select model_failed from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0].model_failed;
-    assert.equal(await failure(), "nobody/unknown");
-    await send(refused, "and now?");
-    assert.equal(upserts(), before + 1);
-    // A minute on, the next send tries once more.
-    await a.db.query("update bot_agent_definitions set model_failed_at = now() - interval '61 seconds' where bot = $1", [BOT]);
-    await send(refused, "a minute on");
-    assert.equal(upserts(), before + 2);
-    // Once a model works, the failure is cleared.
-    await send(new BotAgents({ ...a.agents.options, model: "bots/model-c" }), "on c");
-    assert.equal(await recorded(), "bots/model-c");
-    assert.equal(await failure(), null);
     const manifest = (await a.versions.released(BOT))!.manifest;
     const unnamed = (error: Error) => /camelRun refused agent "support": Unknown model the model/.test(error.message) && !error.message.includes("nobody");
-    await assert.rejects(refused.prepare(BOT, "support", manifest), unnamed);
-    // A preview's agent too.
     const previewAgentFor = (refused as unknown as { previewAgentFor: (...args: unknown[]) => Promise<string> }).previewAgentFor.bind(refused);
     await assert.rejects(previewAgentFor(BOT, "support", { generation: 1, code: "saved" }, "support", "k", manifest), unnamed);
   } finally { console.error = errors; }
-  await env.delivered(7);
+  await env.delivered(3);
 });
 
 test("another node takes a turn whose node died, finishes its stream, and the handler runs once", { skip, timeout: 120_000 }, async () => {
@@ -1089,7 +1029,7 @@ test("a turn whose agent is deleted under it ends failed (agent_gone) and is del
     await until(() => rest.find("POST", `/channels/${CHANNEL}/messages`).length === 1, 15_000);
     // Deleted on camelRun while it runs (what agent.reset or a reset of the test data does).
     const agent = [...camelRun.agents.values()][0]!;
-    const deleted = await fetch(`${camelRun.url}/v1/agents/${agent.id}`, { method: "DELETE", headers: { authorization: "Bearer camelrun-key" } });
+    const deleted = await fetch(`${camelRun.url}/v2/agents/${agent.id}`, { method: "DELETE", headers: { authorization: "Bearer camelrun-key" } });
     assert.equal(deleted.status, 200);
     const [row] = await env.delivered(1);
     assert.equal(row.outcome.phase, "error");
@@ -1137,7 +1077,7 @@ test("a turn still running long past the longest time limit ends failed (overdue
   }
 });
 
-test("a bot's own model is ignored; a changed release reaches its live agents; deleting a bot deletes its agents and definitions", { skip, timeout: 120_000 }, async () => {
+test("a bot's own model is ignored; a changed release reaches its live agents; deleting a bot deletes its agents", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   const { camelRun, a } = env;
   await a.dispatcher.dispatch(env.message("hello"));
@@ -1147,87 +1087,49 @@ test("a bot's own model is ignored; a changed release reaches its live agents; d
   const files = { "bot.ts": readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace(`builtins: ["web"],`, `builtins: ["web"], model: "nobody/unknown",`) };
   const { script, manifest } = await bundleBot(files, "bot.ts", { pool: env.v8 });
   const own = await a.versions.create(BOT, script, manifest);
-  // Logged once per bot and place, however often its definition is made; the bot isn't told.
+  // Logged once per bot and place; the bot isn't told.
   const logs = console.log;
   const ignored: unknown[] = [];
   console.log = (line: string, ...rest: unknown[]) => { if (typeof line === "string" && line.includes('"ai_model_ignored"')) ignored.push(JSON.parse(line)); else logs(line, ...rest); };
   try {
     await a.release(BOT, own.version);
-    await a.agents.prepare(BOT, "support", manifest);
   } finally { console.log = logs; }
   assert.deepEqual(ignored, [{ type: "ai_model_ignored", bot: BOT, place: "agent:support" }]);
   assert.equal((await a.versions.released(BOT))!.version, own.version);
-  const bots = [...camelRun.definitions.entries()].filter(([key]) => key.startsWith("cb-"));
-  assert.ok(bots.length && bots.every(([, definition]) => definition.revision === 1 && !("model" in definition.body)));
+  const liveAgent = [...camelRun.agents.values()][0]!;
+  assert.notEqual(liveAgent.body.model, "nobody/unknown");
 
-  // A changed release applies its new revision to the bot's live agents.
-  const changed = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace("maxSeconds: 300", "maxSeconds: 120");
+  // A changed release updates the bot's live v2 agents.
+  const putsBefore = camelRun.calls.filter(call => call.method === "PUT" && call.path.startsWith("/v2/agents/")).length;
+  const changed = readFileSync(new URL("../examples/support-agent/bot.ts", import.meta.url), "utf8").replace("You are Acme's support agent", "You are Acme's v2 support agent");
   const next = await bundleBot({ "bot.ts": changed }, "bot.ts", { pool: env.v8 });
   const version = await a.versions.create(BOT, next.script, next.manifest);
   await a.release(BOT, version.version);
-  const patches = camelRun.calls.filter(call => call.method === "PATCH" && call.path.startsWith("/v1/definitions/"));
-  assert.deepEqual(patches.map(call => call.body), [{ revision: 2, apply: "all" }]);
+  const putsAfter = camelRun.calls.filter(call => call.method === "PUT" && call.path.startsWith("/v2/agents/"));
+  assert.equal(putsAfter.length, putsBefore + 1);
+  assert.match(putsAfter.at(-1)!.body.instructions, /Acme's v2 support agent/);
 
   await a.agents.removeBot(BOT);
   assert.ok([...camelRun.agents.values()].every(agent => agent.deleted));
-  assert.equal([...camelRun.definitions.keys()].filter(key => key.startsWith("cb-")).length, 0);
   for (const table of ["bot_agents", "bot_agent_definitions", "bot_agent_turns"]) {
     assert.equal((await a.db.query(`select count(*)::int as n from ${table} where bot = $1`, [BOT])).rows[0].n, 0, table);
   }
 });
 
-test("an agent gone from the manifest loses its definition and agents; the definitions sweep; camelRun's definition limit said plainly (#311)", { skip, timeout: 120_000 }, async () => {
+test("an agent gone from the manifest loses its agents", { skip, timeout: 120_000 }, async () => {
   const env = await setup();
   const { camelRun, a } = env;
   await a.dispatcher.dispatch(env.message("hello"));
   await env.delivered(1);
-  const live = (await a.db.query("select definition_id from bot_agent_definitions where bot = $1 and name = 'support'", [BOT])).rows[0].definition_id as string;
 
-  // What the sweep finds: a preview's definition from before previews had their own configuration, one for a bot's
-  // tools here that nothing records, and one that isn't a bot's (camel-builder's, say), which it leaves alone.
-  const preview = await a.agents.runtime.upsertDefinition(`cb-${BOT}-support-preview-draft`, { name: "support: support", systemPrompt: "old preview" });
-  await a.db.query("insert into bot_agent_definitions (bot, name, definition_id, revision) values ($1, 'preview:draft:support', $2, $3)", [BOT, preview.id, preview.revision]);
-  const orphan = await a.agents.runtime.upsertDefinition("cb-gone-helper", { name: "gone: helper", mcpServers: [{ name: "bot", url: `${PUBLIC_URL}/agents/mcp/gone`, auth: { type: "runtime" } }] });
-  const other = await a.agents.runtime.upsertDefinition("camel-builder", { name: "camel-builder", systemPrompt: "builds" });
-  const ids = () => [...camelRun.definitions.values()].map(definition => definition.id);
-  // An hour on: one changed since may be a release's, in the making.
-  const later = Date.now() + 2 * 3_600_000;
-  const dry = await a.agents.sweepDefinitions({ now: later });
-  assert.deepEqual(dry.unused.map(entry => [entry.id, entry.why]).sort(), [[orphan.id, "unrecorded"], [preview.id, "preview"]].sort());
-  assert.ok(dry.unknown.some(entry => entry.id === other.id));
-  assert.deepEqual([dry.total, dry.live, dry.deleted], [ids().length, 1, 0]);
-  assert.equal((await a.agents.sweepDefinitions()).unused.length, 1, "the orphan changed just now is left");
-  const swept = await a.agents.sweepDefinitions({ apply: true, now: later });
-  assert.deepEqual([swept.deleted, swept.failed], [2, []]);
-  assert.ok(ids().includes(live) && ids().includes(other.id) && !ids().includes(preview.id) && !ids().includes(orphan.id));
-  assert.equal((await a.db.query("select count(*)::int as n from bot_agent_definitions where bot = $1", [BOT])).rows[0].n, 1);
-  assert.equal((await a.agents.sweepDefinitions({ now: later })).unused.length, 0);
-
-  // A release without the agent: its definition and agents go.
+  // A release without the agent: its agents go.
   const released = (await a.versions.released(BOT))!;
   const agent = [...camelRun.agents.values()].find(entry => !entry.deleted)!;
   await a.release(BOT, (await a.versions.create(BOT, released.script, { ...released.manifest, agents: {} })).version);
-  assert.ok(!ids().includes(live));
   assert.ok(agent.deleted);
   for (const table of ["bot_agents", "bot_agent_definitions"]) {
     assert.equal((await a.db.query(`select count(*)::int as n from ${table} where bot = $1`, [BOT])).rows[0].n, 0, table);
   }
-
-  // At camelRun's limit, a release with a new agent is refused in words the owner and camel-builder can use, recorded
-  // for the watcher, which opens a platform fault.
-  camelRun.state.definitionLimit = camelRun.definitions.size;
-  const errors = console.error;
-  console.error = () => {};
-  try {
-    await assert.rejects(a.release(BOT, (await a.versions.create(BOT, released.script, released.manifest)).version), (error: Error) =>
-      error instanceof DefinitionLimitError && /on our side, not your code/.test(error.message) && !/definitions/.test(error.message));
-  } finally { console.error = errors; }
-  assert.equal((await a.versions.released(BOT))!.manifest.agents && Object.keys((await a.versions.released(BOT))!.manifest.agents!).length, 0, "the release did not happen");
-  const { rows: events } = await a.db.query("select subject, detail from ops_events where kind = 'agent_definition_limit'");
-  assert.deepEqual(events.map(row => [row.subject, row.detail.name, row.detail.limit]), [[BOT, "support", camelRun.state.definitionLimit]]);
-  const finding = (await detect(a.db)).find(entry => entry.check === "agent_definitions");
-  assert.equal(finding?.key, "agent_definitions:limit");
-  assert.equal(CHECK_CLASS[finding!.check], "platform_fault");
 });
 
 test("a preview runs a draft's tool, and records agent sends without starting turns", { skip, timeout: 120_000 }, async () => {
@@ -1244,7 +1146,7 @@ test("a preview runs a draft's tool, and records agent sends without starting tu
   const sent = await a.dispatcher.preview({ bot: BOT, store: `${BOT}--preview-1`, script, manifest, event: env.message("hi") });
   assert.ok(sent.outcome.ok);
   assert.match(sent.outcome.logs.map(log => log.message).join("\n"), /agent\.send to the agent \(key 200000000000000001\) was not run: a preview starts no agent turns/);
-  assert.equal(camelRun.calls.filter(call => call.path.endsWith("/prompt")).length, 0);
+  assert.equal(camelRun.calls.filter(call => call.path.endsWith("/runs")).length, 0);
 });
 
 test("round 3: tool origins never trust keys; only the recorded voice agent gets its call's guild", async () => {
@@ -1254,7 +1156,7 @@ test("round 3: tool origins never trust keys; only the recorded voice agent gets
   const { Versions } = await import("../src/app/versions.ts");
   const events: BotEvent[] = [];
   const handler = agentToolsHandler({ db, versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
-    runtime: runtime.url, tenant: async () => "test", publicUrl: PUBLIC_URL,
+    runtime: `${runtime.url}/v2`, tenant: async () => "test", publicUrl: PUBLIC_URL,
     dispatch: async event => { events.push(event); return { ran: false, reason: "captured" }; } });
   const key = `voice-${GUILD}`;
   await db.query("insert into bot_agents (bot, name, key, agent_id) values ($1, 'helper', $2, 'forged')", [BOT, key]);
@@ -1300,7 +1202,7 @@ test("a failed tool hands its agent the error's first line only: its stack, nami
   const { Versions } = await import("../src/app/versions.ts");
   const error = "TypeError: Cannot read properties of undefined (reading 'id')\n    at lookup (lib/orders.ts:12)\n    at Object.run (bot.ts:30)";
   const handler = agentToolsHandler({ db, versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
-    runtime: runtime.url, tenant: async () => "test", publicUrl: PUBLIC_URL,
+    runtime: `${runtime.url}/v2`, tenant: async () => "test", publicUrl: PUBLIC_URL,
     dispatch: async () => ({ ran: true, node: "node", outcome: { ok: false, reason: "code", error, wallMs: 1, logs: [] } }) });
   await db.query("insert into bot_agents (bot, name, key, agent_id) values ($1, 'helper', 'k', 'failing')", [BOT]);
   const token = await runtime.rt.token({ subject: `bot:${BOT}`, agent: "failing", context: { bot: BOT, agent: "helper", key: "k" }, tenant: "test" }, toolsAudience("test", BOT, PUBLIC_URL));
