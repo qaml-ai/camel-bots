@@ -783,7 +783,14 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     const storage = new MockDurableObjectStorage();
     const sockets: MockWebSocket[] = [];
     let clock = 1_700_000_000_000;
-    const make = (ctx: MockDurableObjectState) => new SharedGatewayDO(ctx, { DISCORD_TOKEN: "camel-token" }, {
+    const reported: Array<{ url: string; secret: string | null; body: unknown }> = [];
+    const worker: FetcherLike = {
+      async fetch(input, init) {
+        reported.push({ url: String(input), secret: new Headers(init?.headers).get("x-internal-secret"), body: JSON.parse(String(init?.body)) });
+        return new Response(JSON.stringify({ ok: true }));
+      },
+    };
+    const make = (ctx: MockDurableObjectState) => new SharedGatewayDO(ctx, { DISCORD_TOKEN: "camel-token", INTERNAL_SECRET: "sec", DISPATCH_SERVICE: worker }, {
       useInternalTimers: false,
       jitter: false,
       now: () => clock,
@@ -813,6 +820,12 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     assert.notEqual(first.controller.status().state, "fatal");
     assert.equal(first.controller.status().refusedIntents, Intents.GUILD_MEMBERS);
     assert.deepEqual(errors, [{ type: "cf_shared_gateway_intent_refused", shardId: 0, from: SHARED_INTENTS, to: EDGE_INTENTS }]);
+    // The Worker records it as the Node gateway did (an ops event, gateway_fatal), which the watcher raises.
+    assert.deepEqual(reported, [{
+      url: "https://internal/_internal/gateway/app-status",
+      secret: "sec",
+      body: { event: "shared_intent_refused", shardId: 0, from: SHARED_INTENTS, to: EDGE_INTENTS },
+    }]);
     await first.controller.onAlarm();
     assert.equal(identified(sockets[1]!), EDGE_INTENTS);
     sockets[1]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "sess-edge", resume_gateway_url: "wss://resume.discord.gg", user: { id: "1" } } });
@@ -898,12 +911,17 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     socket.receive({ op: GatewayOp.DISPATCH, s: 3, t: "THREAD_MEMBERS_UPDATE", d: { id: "11", guild_id: "1" } });
     socket.receive({ op: GatewayOp.DISPATCH, s: 4, t: "THREAD_LIST_SYNC", d: { guild_id: "1", channel_ids: ["10"], threads: [{ id: "12", type: 12, parent_id: "10", ...heavy }], members: [{ id: "12", user_id: "2" }] } });
     socket.receive({ op: GatewayOp.DISPATCH, s: 5, t: "THREAD_DELETE", d: { id: "11", type: 11, parent_id: "10", guild_id: "1" } });
+    // A new session's GUILD_CREATE: its open threads stay, cut the same way, so the Worker needn't look them up.
+    socket.receive({ op: GatewayOp.DISPATCH, s: 6, t: "GUILD_CREATE", d: { ...guildPayload(), threads: [{ id: "14", type: 11, parent_id: "10", ...heavy }, {}] } });
     await ctx.flush();
-    assert.deepEqual(dispatches.map((envelope) => [envelope.type, envelope.data]), [
+    assert.deepEqual(dispatches.slice(0, 3).map((envelope) => [envelope.type, envelope.data]), [
       ["THREAD_CREATE", { id: "11", type: 11, parent_id: "10", guild_id: "1" }],
       ["THREAD_LIST_SYNC", { guild_id: "1", threads: [{ id: "12", type: 12, parent_id: "10" }] }],
       ["THREAD_DELETE", { id: "11", type: 11, parent_id: "10", guild_id: "1" }],
     ]);
+    assert.equal(dispatches[3]?.type, "GUILD_CREATE");
+    assert.deepEqual((dispatches[3]?.data as { threads?: unknown }).threads, [{ id: "14", type: 11, parent_id: "10" }]);
+    assert.equal(JSON.stringify(dispatches[3]).length < 1_000, true);
   });
 });
 

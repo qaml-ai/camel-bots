@@ -117,6 +117,64 @@ test("a camelBot bot hears messages in threads under its channel: from THREAD_CR
   assert.equal(heard("mochi1").length, 2);
 });
 
+test("a new session's GUILD_CREATE teaches the open threads, so their messages need no lookup", { skip }, async () => {
+  await setUp();
+  events.length = 0;
+  const open = "250000000000000004";
+  await dispatch({
+    type: "GUILD_CREATE",
+    // As the gateway Durable Object forwards it (trimGatewayEnvelope): channels and open threads, cut.
+    data: { id: GUILD, name: "Camel HQ", channels: [{ id: BOUND, type: 0 }], threads: [{ id: open, type: 11, parent_id: BOUND }] },
+  });
+  await dispatch({ type: "MESSAGE_CREATE", data: message(open, "in an open thread") });
+  assert.deepEqual(heard("mochi1").map((event) => [event.channel, event.parent]), [[open, BOUND]]);
+  assert.equal(fake.requests.length, 0);
+});
+
+test("routing gives a slow or rate-limited Discord one short try: the lookup counts as unknown", { skip }, async () => {
+  await setUp();
+  events.length = 0;
+  // Slower than ROUTING_LOOKUP_MS (2.5 s), within a default client's 10 s attempt.
+  const slow = "250000000000000005";
+  fake.handler = () => ({ delayMs: 6_000, body: { id: slow, type: 11, parent_id: BOUND, guild_id: GUILD } });
+  const started = Date.now();
+  await dispatch({ type: "MESSAGE_CREATE", data: message(slow, "Discord is slow") });
+  assert.ok(Date.now() - started < 5_000, `routing held its slot ${Date.now() - started} ms`);
+  assert.equal(heard("mochi1").length, 0);
+
+  // A 429 fails at once, not after Discord's wait and three more tries.
+  fake.requests.length = 0;
+  const limited = "250000000000000006";
+  fake.handler = () => ({ status: 429, headers: { "retry-after": "0.2" }, body: { message: "You are being rate limited.", retry_after: 0.2, global: false } });
+  await dispatch({ type: "MESSAGE_CREATE", data: message(limited, "Discord is busy") });
+  assert.deepEqual(fake.requests.map((request) => request.path), [`/channels/${limited}`]);
+  assert.equal(heard("mochi1").length, 0);
+
+  // A message in the bound channel itself asks Discord nothing.
+  fake.requests.length = 0;
+  await dispatch({ type: "MESSAGE_CREATE", data: message(BOUND, "in the channel") });
+  assert.deepEqual(heard("mochi1").map((event) => event.channel), [BOUND]);
+  assert.equal(fake.requests.length, 0);
+});
+
+test("a refused intent on camelBot's gateway is recorded as the Node gateway's ops event", { skip }, async () => {
+  const res = await handleWorkerRequest(
+    new Request("https://bots.camelai.com/_internal/gateway/app-status", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-secret": "gw-routing" },
+      body: JSON.stringify({ event: "shared_intent_refused", shardId: 0, from: 38535, to: 38533 }),
+    }),
+    env,
+    undefined,
+    { db: pg!.db },
+  );
+  assert.equal(res.status, 200);
+  const { rows } = await pg!.db.query<{ kind: string; subject: string; detail: unknown }>(
+    "select kind, subject, detail from ops_events where kind = 'gateway_fatal' order by id desc limit 1",
+  );
+  assert.deepEqual(rows, [{ kind: "gateway_fatal", subject: "shared", detail: { code: 4014, shard: 0, intents: 38535, to: 38533 } }]);
+});
+
 test("a mention of a camelBot bot's role addresses it, as a mention of camelBot does", { skip }, async () => {
   await setUp();
   events.length = 0;

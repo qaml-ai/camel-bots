@@ -286,6 +286,13 @@ export interface SharedGatewayStatus {
   alarmScheduledAt: number | null;
 }
 
+export interface SharedIntentRefusal {
+  shardId: number;
+  /** The intents asked for, and those the shard asks for now. */
+  from: number;
+  to: number;
+}
+
 export interface SharedGatewayControllerOptions {
   storage: DurableObjectStorageLike;
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -307,6 +314,8 @@ export interface SharedGatewayControllerOptions {
   now?: () => number;
   createWebSocket?: WebSocketFactory;
   onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
+  /** Discord refused an intent (4014) and the shard connects without it: the Worker records an ops event. */
+  onIntentRefused?: (refusal: SharedIntentRefusal) => void | Promise<void>;
   dispatchConcurrency?: number;
   maxQueuedDispatches?: number;
   onError?: (error: unknown) => void;
@@ -351,6 +360,7 @@ export class SharedGatewayController {
   readonly #createWebSocket: WebSocketFactory;
   readonly #dispatchQueue?: BoundedDispatchQueue;
   readonly #onError: (error: unknown) => void;
+  readonly #onIntentRefused?: (refusal: SharedIntentRefusal) => void | Promise<void>;
   readonly #watchdogIntervalMs: number;
   readonly #handshakeTimeoutMs: number;
   readonly #reconnectBaseMs: number;
@@ -409,6 +419,7 @@ export class SharedGatewayController {
     this.#now = options.now ?? (() => Date.now());
     this.#createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
     this.#onError = options.onError ?? ((err) => console.error(JSON.stringify({ type: "cf_shared_gateway_error", shardId: this.#shardId, error: err instanceof Error ? err.message : String(err) })));
+    this.#onIntentRefused = options.onIntentRefused;
     if (options.onDispatch) {
       this.#dispatchQueue = new BoundedDispatchQueue({
         dispatch: options.onDispatch,
@@ -956,6 +967,8 @@ export class SharedGatewayController {
         this.#refused = { intents: (this.#refused?.intents ?? 0) | (from & ~to), at: this.#now() };
         console.error(JSON.stringify({ type: "cf_shared_gateway_intent_refused", shardId: this.#shardId, from, to }));
         this.#track(this.#storage.put(STORAGE_KEYS.REFUSED_INTENTS, this.#refused));
+        const report = this.#onIntentRefused;
+        if (report) this.#track(Promise.resolve().then(() => report({ shardId: this.#shardId, from, to })));
         this.#track(this.#clearSession());
         this.#scheduleReconnect(0);
         return;
@@ -1078,8 +1091,9 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
 ]);
 
 /**
- * Keeps the guild and channel fields used by dispatch. The allowlist excludes heavy arrays such as
- * members, presences, roles, emojis, stickers, threads, stage instances, scheduled events, and sounds.
+ * Keeps the guild and channel fields used by dispatch, and a GUILD_CREATE's active threads as id, type and parent (the
+ * Worker's ThreadMap reads them, so a new session's open threads need no lookup). The allowlist excludes heavy arrays
+ * such as members, presences, roles, emojis, stickers, stage instances, scheduled events, and sounds.
  */
 export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
   if (envelope.type.startsWith("THREAD_")) return trimThreadEnvelope(envelope);
@@ -1095,6 +1109,11 @@ export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayD
         ...(c.name === HIDDEN_CHANNEL_NAME ? { name: c.name } : {}),
       }))
     : undefined;
+  const threads = envelope.type === "GUILD_CREATE" && Array.isArray(d.threads)
+    ? (d.threads as Array<Record<string, unknown>>)
+        .filter((t) => typeof t.id === "string" && typeof t.parent_id === "string")
+        .map((t) => ({ id: t.id, type: t.type, parent_id: t.parent_id }))
+    : [];
   return {
     ...envelope,
     data: {
@@ -1108,6 +1127,7 @@ export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayD
       owner_id: d.owner_id,
       joined_at: d.joined_at,
       ...(channels ? { channels } : {}),
+      ...(threads.length ? { threads } : {}),
     },
   };
 }
@@ -1242,6 +1262,29 @@ export function createDispatchForwarder(
   };
 }
 
+/**
+ * Tells the Worker a shard's intent was refused (`/_internal/gateway/app-status`, `shared_intent_refused`), over
+ * DISPATCH_SERVICE or the HTTP endpoint, as the app pools report theirs.
+ */
+export function createSharedStatusReporter(
+  env: { INTERNAL_SECRET?: string; WORKER_ORIGIN?: string; DISPATCH_SERVICE?: FetcherLike },
+  fetchImpl: typeof fetch = fetch,
+): (refusal: SharedIntentRefusal) => Promise<void> {
+  return async (refusal) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    const body = JSON.stringify({ event: "shared_intent_refused", ...refusal });
+    const res = env.DISPATCH_SERVICE
+      ? await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", { method: "POST", headers, body })
+      : env.WORKER_ORIGIN
+        ? await fetchImpl(`${env.WORKER_ORIGIN.replace(/\/+$/, "")}/_internal/gateway/app-status`, { method: "POST", headers, body })
+        : null;
+    if (!res) return;
+    await res.arrayBuffer().catch(() => {});
+    if (!res.ok) throw new Error(`The Worker rejected shared_intent_refused (${res.status})`);
+  };
+}
+
 function parseShardIdFromName(name?: string): number {
   if (!name) return 0;
   const match = name.match(/shared-shard-(\d+)$/);
@@ -1288,6 +1331,7 @@ export class SharedGatewayDO {
       intents: options?.intents ?? (Number.isInteger(parsedIntents) ? parsedIntents : SHARED_INTENTS),
       gatewayUrl: options?.gatewayUrl ?? env.DISCORD_GATEWAY_URL ?? DEFAULT_GATEWAY_URL,
       onDispatch: options?.onDispatch ?? createDispatchForwarder(env),
+      onIntentRefused: options?.onIntentRefused ?? createSharedStatusReporter(env),
       ...options,
     });
   }

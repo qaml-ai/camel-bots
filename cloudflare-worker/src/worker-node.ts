@@ -1090,9 +1090,29 @@ export function isolateBotRoles(rest?: DiscordRest): BotRoles {
 }
 
 /**
- * A bring-your-own app's REST client for routing its gateway events, made (its token read and opened) only when a route
- * asks Discord something: a thread's parent it doesn't know, or a mentioned role's bot. Its bot may be in servers the
- * shared app isn't, so the shared token would be refused there. Once per request.
+ * How long routing may wait on Discord to look a channel or role up. A dispatch holds one of its gateway's few forward
+ * slots (gateway-do.ts BoundedDispatchQueue) while it routes, and the queue drops the oldest waiting events when they
+ * are full, so a slow or rate-limited Discord fails the lookup rather than the slots: no retries, and a lookup that
+ * fails counts as unknown (threads.ts, bot-roles.ts).
+ */
+export const ROUTING_LOOKUP_MS = 2_500;
+
+/** The REST client of routing's lookups: ROUTING_LOOKUP_MS for each, all waits included, and no retries. */
+export function routingLookupRest(token: string, baseUrl?: string): DiscordRest {
+  return new DiscordRest({
+    token,
+    ...(baseUrl ? { baseUrl } : {}),
+    timeoutMs: ROUTING_LOOKUP_MS,
+    deadlineMs: ROUTING_LOOKUP_MS,
+    maxRetries: 0,
+  });
+}
+
+/**
+ * A bring-your-own app's REST client for routing its gateway events (routingLookupRest's, with the app's token), made
+ * (its token read and opened) only when a route asks Discord something: a thread's parent it doesn't know, or a
+ * mentioned role's bot. Its bot may be in servers the shared app isn't, so the shared token would be refused there.
+ * Once per request.
  */
 class LazyAppRest extends DiscordRest {
   readonly #open: () => Promise<DiscordRest>;
@@ -1321,9 +1341,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(env.DISCORD_API_BASE ? { baseUrl: env.DISCORD_API_BASE } : {}),
     });
 
-  // Fed by the gateway dispatches this isolate handles (handleGatewayDispatch); a channel it hasn't seen is looked up.
-  const threads = isolateThreads(effectiveRest);
-  const botRoles = isolateBotRoles(effectiveRest);
+  // Fed by the gateway dispatches this isolate handles (handleGatewayDispatch); a channel or role it hasn't seen is
+  // looked up within ROUTING_LOOKUP_MS. Hosts and personas look threads up with their own clients (they pass them).
+  const lookupRest = routingLookupRest(env.DISCORD_TOKEN ?? "unconfigured", env.DISCORD_API_BASE);
+  const threads = isolateThreads(lookupRest);
+  const botRoles = isolateBotRoles(lookupRest);
 
   // Safe product settings parsing (never throws on optional production vars in tests).
   let paidSkus = null as ReturnType<typeof parseCreditSkus>;
@@ -3270,7 +3292,7 @@ async function handleGatewayDispatch(
           // The app's own token for what routing asks Discord (an unknown thread, a role): read only if it asks.
           const apps = node.apps;
           const appRest = apps
-            ? new LazyAppRest(async () => (await apps.client(appId)).rest, node.env.DISCORD_API_BASE)
+            ? new LazyAppRest(async () => routingLookupRest((await apps.client(appId)).token, node.env.DISCORD_API_BASE), node.env.DISCORD_API_BASE)
             : undefined;
           if (type === "MESSAGE_CREATE") {
             const rawMsg = data as RawMessage;
@@ -3724,7 +3746,18 @@ export async function handleWorkerRequest(
           generation?: number;
           detail?: string;
           refusedIntent?: string;
+          shardId?: number;
+          from?: number;
+          to?: number;
         } | null;
+        // camelBot's gateway asked for an intent Discord refused (4014) and connected without it (gateway-do.ts): the
+        // ops event the Node gateway recorded, which the watcher raises as critical (gateway:shared).
+        if (body?.event === "shared_intent_refused") {
+          if (node.db) {
+            await opsEvent(node.db, "gateway_fatal", "shared", { code: 4014, shard: body.shardId ?? null, intents: body.from ?? null, to: body.to ?? null }, WORKER_NODE_NAME);
+          }
+          return jsonResponse({ ok: true });
+        }
         if (!body || !body.applicationId) {
           return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
         }
