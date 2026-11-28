@@ -83,6 +83,8 @@ const USERS = {
   // A card click's background work (they agree in the test).
   cv: { id: "300000000000000042", username: "cv", global_name: "Cv", avatar: null },
   wk: { id: "300000000000000043", username: "wk", global_name: "Wk", avatar: null },
+  wl: { id: "300000000000000044", username: "wl", global_name: "Wl", avatar: null },
+  wm: { id: "300000000000000045", username: "wm", global_name: "Wm", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -96,9 +98,10 @@ const DMS: Record<Who, string> = {
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
   cw: "700000000000000041", cv: "700000000000000042", wk: "700000000000000043",
+  wl: "700000000000000044", wm: "700000000000000045",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw", "wk"];
+const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw", "wk", "wl", "wm"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -2346,6 +2349,33 @@ test("a queue job's turn keeps its lease while it drains", async () => {
   } finally {
     camelRun.end(agentOf("wk")!.id, prompt.requestId, { reply: "Done." });
     await (draining ?? job.stop());
+  }
+});
+
+test("a turn whose run camelRun no longer has ends without a post", async () => {
+  const id = `dm_${randomBytes(12).toString("hex")}`;
+  await db.query(`insert into builder_dm_turns (id, owner, agent, channel, request, state, lease_node, lease_until)
+    values ($1, $2, 'agt_gone', $3, $1, 'running', 'gone-node', now() - interval '1 minute')`, [id, USERS.wl.id, DMS.wl]);
+  await eventually(async () => (await turnOf(id)).state === "ended", 5000);
+  assert.equal((await turnOf(id)).lease_node, null);
+  assert.equal(posts("wl").length, 0);
+});
+
+test("a running turn untouched for a day ends at the next tick, without a post", async () => {
+  dm("wm", "build a long one");
+  const prompt = await prompted("wm", "build a long one");
+  try {
+    await eventually(async () => (await turnOf(prompt.requestId)).lease_node === "dm-a");
+    const before = posts("wm").length;
+    const beforeEdits = edits("wm").length;
+    await db.query(`update builder_dm_turns set lease_node = 'gone-node', lease_until = now() - interval '1 minute',
+      updated_at = now() - interval '27 hours' where id = $1`, [prompt.requestId]);
+    await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 5000);
+    assert.equal((await turnOf(prompt.requestId)).lease_node, null);
+    assert.equal(posts("wm").length, before);
+    assert.equal(edits("wm").length, beforeEdits);
+  } finally {
+    camelRun.end(agentOf("wm")!.id, prompt.requestId, { reply: "Done." });
   }
 });
 
