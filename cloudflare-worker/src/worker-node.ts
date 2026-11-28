@@ -85,6 +85,7 @@ import {
   moderationLimiter,
   pingLimiter,
   releaseBot,
+  sharedIntents,
   type BotMessageOptions,
   type BuilderVia,
   type RawMessage,
@@ -4159,6 +4160,8 @@ export interface ScheduledTickSummary {
   schedulesTriggered: number;
   /** Repeating schedules' due times the cron's claims passed over (src/app/schedules.ts SkippedTicks): lag, when not 0. */
   schedulesSkipped?: number;
+  /** Shared shards whose intents differed from the camel app's flags, configured and identifying again this tick. */
+  sharedIntentsChanged?: number;
   inboxSwept?: number;
   feedsTicked?: boolean;
   managersSwept?: boolean;
@@ -4217,6 +4220,23 @@ export async function claimScheduleWave(
   });
   await schedules.recordSkipped(skipped, options.claimer);
   return { claimed: total, skipped };
+}
+
+/**
+ * The camel app's flags (GET /applications/@me), or null when they could not be read. `sharedIntents` turns them into the
+ * shared gateway's intents: Message Content and Server Members only while Discord lets the app have them (asking without
+ * closes the gateway with 4014). Read each cron tick, one request; unread, this tick changes no shard's intents, so a
+ * failed read never makes a shard identify again.
+ */
+export async function readSharedAppFlags(node: Pick<WorkerNode, "rest">): Promise<number | null> {
+  if (!node.rest) return null;
+  try {
+    const app = await node.rest.get<{ flags?: number }>("/applications/@me");
+    return app.flags ?? 0;
+  } catch (error) {
+    console.error(JSON.stringify({ type: "app_flags_unread", error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
 }
 
 interface DueScheduleRow {
@@ -4328,24 +4348,49 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 1. Wake / ensure every SharedGatewayDO shard is running.
+    // 1. Wake / ensure every SharedGatewayDO shard is running, with the camel app's intents (sharedIntents, as
+    //    src/app/node.ts asked on Node): the DO's own default is the edge's, without Server Members, which lost every
+    //    shared-app bot's member joins and leaves from the Workers cutover (11-26). `/start` answers the shard's
+    //    intents; a shard whose differ is configured and identifies again, since a RESUME keeps the intents the
+    //    session was made with. Unread flags change nothing.
     if (env.SHARED_GATEWAY) {
+      const flags = await readSharedAppFlags(node);
+      const intents = flags === null ? null : sharedIntents(flags, env.SHARED_PRESENCE === "on");
       await Promise.all(
         Array.from({ length: sharedShardCount }, async (_, shardId) => {
           const name = `shared-shard-${shardId}`;
           try {
             const stub = env.SHARED_GATEWAY!.get(env.SHARED_GATEWAY!.idFromName(name));
-            const res = await stub.fetch("https://gateway.internal/start", {
+            const start = (config: Record<string, unknown>) => stub.fetch("https://gateway.internal/start", {
               method: "POST",
               headers,
               body: JSON.stringify({
                 shardId,
                 totalShards: sharedShardCount,
                 ...(env.DISCORD_GATEWAY_URL ? { gatewayUrl: env.DISCORD_GATEWAY_URL } : {}),
+                ...config,
               }),
             });
-            if (res.ok) summary.sharedShardsWoken++;
-            else summary.errors.push(`${name}: HTTP ${res.status}`);
+            const res = await start({});
+            if (!res.ok) {
+              summary.errors.push(`${name}: HTTP ${res.status}`);
+              return;
+            }
+            summary.sharedShardsWoken++;
+            const answer = (await res.json().catch(() => null)) as { status?: { intents?: unknown } } | null;
+            const current = answer?.status?.intents;
+            if (intents === null || typeof current !== "number" || current === intents) return;
+            console.log(JSON.stringify({ type: "cf_shared_gateway_intents_changed", shard: name, from: current, to: intents, flags }));
+            summary.sharedIntentsChanged = (summary.sharedIntentsChanged ?? 0) + 1;
+            const configured = await start({ intents });
+            await configured.arrayBuffer().catch(() => {});
+            if (!configured.ok) {
+              summary.errors.push(`${name}: intents HTTP ${configured.status}`);
+              return;
+            }
+            const reconnected = await stub.fetch("https://gateway.internal/reconnect", { method: "POST", headers, body: JSON.stringify({ fresh: true }) });
+            await reconnected.arrayBuffer().catch(() => {});
+            if (!reconnected.ok) summary.errors.push(`${name}: reconnect HTTP ${reconnected.status}`);
           } catch (error) {
             summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
           }

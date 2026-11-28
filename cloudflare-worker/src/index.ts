@@ -40,6 +40,7 @@ export {
   claimScheduleWave,
   handleWorkerQueue,
   handleWorkerRequest,
+  readSharedAppFlags,
   runWorkerScheduled,
   scheduleDispatchItem,
   wrapFetchForWorkers,
