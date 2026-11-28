@@ -2179,9 +2179,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     camel = (interaction, track) => {
       const create = dmBuilder && createCommand({
         create: (user, channel, idea, guild, locale) => dmBuilder.create(user, channel, idea, guild, locale, (delivery) => {
-          // This request's BuilderDm doesn't follow turns (it isn't started): a queue tick follows the idea's, as for `cb:`.
-          const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
-          const work = delivery.then(() => q?.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {}));
+          // A queue tick follows the idea's turn, as for `cb:`.
+          const work = tickAfter(env, dmBuilder, delivery);
           if (track) track(work);
           else void work;
         }),
@@ -2189,6 +2188,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       return createCamelHandler({
         subcommands: create ? [create, ...subcommands] : subcommands,
         rest: effectiveRest,
+        // Under Discord's 3 s with room for a cold isolate.
+        budgetMs: 1500,
         ...(track ? { onBackground: track } : {}),
       })(interaction);
     };
@@ -2619,6 +2620,16 @@ async function handleHealthz(request: Request, node: WorkerNode): Promise<Respon
   );
 }
 
+/**
+ * Once `work` that may have started or answered a camel-builder turn is done (/camel create's idea, a `cb:` click):
+ * this invocation's BuilderDm, never started, follows no turns, so its leases are let go (under its own name: only this
+ * invocation's turns), and a queue tick takes them over at once instead of after their 60 s lease.
+ */
+function tickAfter(env: WorkerEnv, builderDm: BuilderDm, work: Promise<unknown>): Promise<unknown> {
+  const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+  return work.then(() => builderDm.stop()).then(() => q?.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 })).catch(() => {});
+}
+
 async function handleSharedInteractions(
   request: Request,
   node: WorkerNode,
@@ -2679,11 +2690,11 @@ async function handleSharedInteractions(
             data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL },
           });
         }
-        const q = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
-        // The click goes on after its acknowledgement, in this request's scope. This request's BuilderDm doesn't follow
-        // turns (it isn't started): once the click is done, a queue tick follows any it started or answered.
-        return node.builderDm.component(interaction, (work) => {
-          const followed = work.then(() => q?.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {}));
+        const builderDm = node.builderDm;
+        // The click goes on after its acknowledgement, in this request's scope; once it's done, a queue tick follows any
+        // turn it started or answered.
+        return builderDm.component(interaction, (work) => {
+          const followed = tickAfter(node.env, builderDm, work);
           if (track) track(followed);
           else void followed;
         });

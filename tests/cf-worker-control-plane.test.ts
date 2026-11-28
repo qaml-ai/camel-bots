@@ -377,7 +377,12 @@ describe("Cloudflare Workers pure control plane", () => {
       let open!: () => void;
       const gate = new Promise<void>((resolve) => (open = resolve));
       let clicking = false;
-      const base = makeMockDb(() => ({ rows: [] }));
+      /** Whose leases on builder_dm_turns were let go (BuilderDm.stop), in order. */
+      const released: string[] = [];
+      const base = makeMockDb((sql, params) => {
+        if (sql.startsWith("update builder_dm_turns set lease_until = now() where lease_node = $1")) released.push(String(params?.[0]));
+        return { rows: [] };
+      });
       // The click's agent lookup waits at the gate: the click is under way until it opens.
       const db = {
         ...base,
@@ -390,7 +395,7 @@ describe("Cloudflare Workers pure control plane", () => {
         },
       } as unknown as Db;
       const followUps = () => fake.find("POST", `/webhooks/${app}/${token}`);
-      const queued: Array<{ kind: string; followUps: number }> = [];
+      const queued: Array<{ kind: string; followUps: number; released: number }> = [];
       const env: WorkerEnv = {
         DISCORD_PUBLIC_KEY: kp.publicKeyHex,
         DISCORD_APPLICATION_ID: app,
@@ -399,7 +404,7 @@ describe("Cloudflare Workers pure control plane", () => {
         CAMELRUN_API_KEY: "cr_test_key",
         SLOW_QUEUE: {
           async send(body) {
-            queued.push({ kind: (body as { kind: string }).kind, followUps: followUps().length });
+            queued.push({ kind: (body as { kind: string }).kind, followUps: followUps().length, released: released.length });
           },
           async sendBatch() {},
         },
@@ -428,17 +433,19 @@ describe("Cloudflare Workers pure control plane", () => {
       for (let i = 0; i < 200 && !clicking; i++) await new Promise((resolve) => setTimeout(resolve, 5));
       assert.equal(clicking, true);
       await new Promise((resolve) => setTimeout(resolve, 50));
-      // Under way: no tick yet, and the request isn't done (its database stays open).
-      assert.deepEqual(queued, []);
+      // Under way: no tick yet, no lease let go, and the request isn't done (its database stays open).
+      assert.deepEqual([queued, released], [[], []]);
       assert.equal(drained, false);
       open();
       await Promise.all(promises);
-      // The click finished (its private answer posted) before the tick was queued.
+      // The click finished (its private answer posted), then this invocation's own leases were let go (its own name,
+      // so the tick takes its turns at once and no other invocation's), then the tick was queued.
       assert.deepEqual(
         followUps().map((post) => post.body.content),
         ["This isn't yours to answer."],
       );
-      assert.deepEqual(queued, [{ kind: "builder_dm_tick", followUps: 1 }]);
+      assert.deepEqual(queued, [{ kind: "builder_dm_tick", followUps: 1, released: 1 }]);
+      assert.match(released[0]!, /^cf-worker:[0-9a-f-]{36}$/);
     } finally {
       await fake.stop();
     }
