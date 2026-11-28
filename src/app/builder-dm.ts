@@ -1612,18 +1612,23 @@ export class BuilderDm {
     this.timer.unref();
   }
 
+  /** Renew the turns this node follows and stop following any it lost. */
+  private async renew(ms: number) {
+    const { db, node } = this.options;
+    const mine = [...this.following.keys()];
+    if (!mine.length) return;
+    const { rows } = await db.query(`
+      update builder_dm_turns set lease_until = now() + $3 * interval '1 millisecond'
+      where id = any($1) and lease_node = $2 and state <> 'ended' returning id`, [mine, node, ms]);
+    const kept = new Set(rows.map(entry => entry.id));
+    for (const id of mine) if (!kept.has(id)) this.following.get(id)?.controller.abort();
+  }
+
   /** Renew this node's leases, take over live turns whose lease ran out, and end turns that waited too long. */
   async tick() {
     const { db, node } = this.options;
     try {
-      const mine = [...this.following.keys()];
-      if (mine.length) {
-        const { rows } = await db.query(`
-          update builder_dm_turns set lease_until = now() + $3 * interval '1 millisecond'
-          where id = any($1) and lease_node = $2 and state <> 'ended' returning id`, [mine, node, BUILDER_DM_LIMITS.leaseMs]);
-        const kept = new Set(rows.map(entry => entry.id));
-        for (const id of mine) if (!kept.has(id)) this.following.get(id)?.controller.abort();
-      }
+      await this.renew(BUILDER_DM_LIMITS.leaseMs);
       await db.query(`
         update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
         where state in ('waiting', 'queued') and created_at < now() - $1 * interval '1 millisecond'`, [BUILDER_DM_LIMITS.waitMs]);
@@ -2190,6 +2195,10 @@ export class BuilderDm {
    * Designed for stateless Cloudflare Workers Queue invocations.
    */
   async drainFor(maxMs: number): Promise<{ active: number }> {
+    // Held for the whole wait, as Turns.runOne holds its turn: in a Worker job no tick renews them (send took part of the
+    // lease before watch), and a lease that ran out while it waits is taken over, the turn then followed twice.
+    await this.renew(Math.max(BUILDER_DM_LIMITS.leaseMs, maxMs + 15_000))
+      .catch(error => console.error(JSON.stringify({ type: "builder_dm_renew_failed", error: (error as Error).message })));
     const pending = [...this.following.values()].map(entry => entry.done);
     if (pending.length) {
       await Promise.race([

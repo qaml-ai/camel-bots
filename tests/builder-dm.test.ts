@@ -82,6 +82,7 @@ const USERS = {
   cw: { id: "300000000000000041", username: "cw", global_name: "Cw", avatar: null },
   // A card click's background work (they agree in the test).
   cv: { id: "300000000000000042", username: "cv", global_name: "Cv", avatar: null },
+  wk: { id: "300000000000000043", username: "wk", global_name: "Wk", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -94,10 +95,10 @@ const DMS: Record<Who, string> = {
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
-  cw: "700000000000000041", cv: "700000000000000042",
+  cw: "700000000000000041", cv: "700000000000000042", wk: "700000000000000043",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw"];
+const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw", "wk"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -2326,6 +2327,25 @@ test("during a stop incoming builder DMs spend no AI, hold nothing for Terms and
     assert.equal(log.mock.calls.filter(call => String(call.arguments[0]).includes('"type":"builder_dm_skipped"')).length, 1);
   } finally {
     await resumeDmStop(node.db);
+  }
+});
+
+test("a queue job's turn keeps its lease while it drains", async () => {
+  const options = (node.builderDm as unknown as { options: ConstructorParameters<typeof BuilderDm>[0] }).options;
+  const job = new BuilderDm({ ...options, node: "dm-job", tickMs: 600_000, gatherMs: 0 });
+  job.start();
+  await job.receive({ id: snowflake(), channel_id: DMS.wk, author: USERS.wk, content: "a slow send" }, { via: "typed" });
+  const prompt = await prompted("wk", "a slow send");
+  let draining;
+  try {
+    assert.equal((await turnOf(prompt.requestId)).lease_node, "dm-job");
+    await db.query("update builder_dm_turns set lease_until = now() + interval '1 second' where id = $1", [prompt.requestId]);
+    draining = job.drainFor(4000);
+    await new Promise(resolve => setTimeout(resolve, 1600));
+    assert.equal((await turnOf(prompt.requestId)).lease_node, "dm-job");
+  } finally {
+    camelRun.end(agentOf("wk")!.id, prompt.requestId, { reply: "Done." });
+    await (draining ?? job.stop());
   }
 });
 
