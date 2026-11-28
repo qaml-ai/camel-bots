@@ -9,7 +9,6 @@ import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { OpsCreator } from "../api/schemas.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
-import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
@@ -32,6 +31,7 @@ import type { Bans } from "../app/bans.ts";
 import { givenSteps, type MigrationRepair } from "../app/migration-repair.ts";
 import { validateSourcePatch, type SourceRepair } from "../app/source-repair.ts";
 import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
+import type { Builder } from "../api/builder.ts";
 import type { WorkerdBotStore } from "../storage/workerd-store.ts";
 
 /**
@@ -80,8 +80,6 @@ export interface OpsApiConfig {
   rewardSettings?: RewardsSettings;
   creators?: Creators;
   referrals?: import("../app/referrals.ts").Referrals;
-  /** For `definitions`: the camelRun definitions sweep (src/app/agents.ts sweepDefinitions). */
-  definitions?: (apply: boolean) => Promise<DefinitionsSweep>;
   /** For `code`: a bot's files as the owner's API reads them (src/ops/bot-code.ts). */
   code?: BotFiles;
   /** For `prompt_categories`: the category graph of what people ask for (src/ops/prompt-categories.ts). */
@@ -94,6 +92,8 @@ export interface OpsApiConfig {
   sourceRepair?: SourceRepair;
   /** For `storage`: workerd BotShardDO storage status, canary migration, and batch sweep. */
   storage?: WorkerdBotStore;
+  /** For `builder-v1`: legacy v1 builder history audit and S3->v2 restore. */
+  builder?: Builder;
 }
 
 /** The most a person's own daily bots pool may be: a guard against a typo ($200 for $20), not a policy. */
@@ -243,8 +243,104 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       }
       return json({ error: "Use GET /ops/storage/status" }, 405);
     }
-    if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
+    if (command === "builder-v1") {
+      if (rest.length === 1 && rest[0] === "audit" && request.method === "GET") {
+        const onlyLegacy = url.searchParams.get("onlyLegacy") !== "0";
+        const { rows } = await db.query<{
+          owner: string;
+          name: string | null;
+          agent: string;
+          runtime: string;
+          v2_agent: string | null;
+          setup: string | null;
+          total_messages: number;
+          last_day: string | null;
+          updated_at: Date | null;
+        }>(`
+          select b.owner, u.name, b.agent, b.runtime, b.v2_agent, b.setup,
+            coalesce(d.total_messages, 0)::int as total_messages,
+            to_char(d.last_day, 'YYYY-MM-DD') as last_day,
+            b.updated_at
+          from builder_agents b
+          left join users u on u.id = b.owner
+          left join (
+            select owner, sum(messages) as total_messages, max(day) as last_day
+            from builder_daily group by owner
+          ) d on d.owner = b.owner
+          ${onlyLegacy ? "where b.agent like 'client_%'" : ""}
+          order by d.last_day desc nulls last, coalesce(d.total_messages, 0) desc, b.owner asc
+        `);
+        return json({
+          count: rows.length,
+          rows: rows.map(r => ({
+            owner: r.owner,
+            name: r.name,
+            agent: r.agent,
+            runtime: r.runtime,
+            v2Agent: r.v2_agent,
+            setup: r.setup,
+            totalMessages: r.total_messages,
+            lastDay: r.last_day,
+            updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
+          })),
+        });
+      }
+      if (rest.length === 1 && rest[0] === "restore" && request.method === "POST") {
+        if (!config.builder) return json({ error: "builder is not enabled on this node" }, 503);
+        const body = await request.json().catch(() => null) as {
+          mode?: unknown;
+          owner?: unknown;
+          owners?: unknown;
+          suffix?: unknown;
+          force?: unknown;
+          targetAgentId?: unknown;
+          setup?: unknown;
+          messages?: unknown;
+          append?: unknown;
+          compaction?: unknown;
+          appendFromAgentId?: unknown;
+        } | null;
+        if (!body || typeof body !== "object") return json({ error: "JSON body required" }, 400);
+        try {
+          if (body.mode === "check") {
+            if (!Array.isArray(body.owners) || body.owners.length > 50 || body.owners.some(o => typeof o !== "string")) {
+              return json({ error: "owners must be an array of up to 50 strings" }, 400);
+            }
+            return json({ results: await config.builder.checkV1HistoryStatus(body.owners) });
+          }
+          if (body.mode === "init") {
+            if (typeof body.owner !== "string" || !body.owner.trim()) return json({ error: "owner is required" }, 400);
+            return json(await config.builder.initV1HistoryRestore(body.owner.trim(), {
+              ...(typeof body.suffix === "string" ? { suffix: body.suffix } : {}),
+              ...(body.force === true ? { force: true } : {}),
+            }));
+          }
+          if (body.mode === "chunk") {
+            if (typeof body.targetAgentId !== "string" || !body.targetAgentId.trim()) return json({ error: "targetAgentId is required" }, 400);
+            if (body.messages !== undefined && !Array.isArray(body.messages)) return json({ error: "messages must be an array" }, 400);
+            return json(await config.builder.importV1HistoryChunk(body.targetAgentId.trim(), {
+              messages: body.messages as unknown[] | undefined,
+              append: Boolean(body.append),
+              compaction: body.compaction ?? null,
+              appendFromAgentId: typeof body.appendFromAgentId === "string" ? body.appendFromAgentId : null,
+            }));
+          }
+          if (body.mode === "commit") {
+            if (typeof body.owner !== "string" || !body.owner.trim()) return json({ error: "owner is required" }, 400);
+            if (typeof body.targetAgentId !== "string" || !body.targetAgentId.trim()) return json({ error: "targetAgentId is required" }, 400);
+            if (typeof body.setup !== "string" || !body.setup.trim()) return json({ error: "setup is required" }, 400);
+            return json(await config.builder.commitV1HistoryRestore(body.owner.trim(), body.targetAgentId.trim(), body.setup.trim(), {
+              appendFromAgentId: typeof body.appendFromAgentId === "string" ? body.appendFromAgentId : null,
+            }));
+          }
+          return json({ error: "mode must be init, chunk, or commit" }, 400);
+        } catch (error) {
+          return json({ error: clip(error) }, error instanceof ApiError ? error.status : 500);
+        }
+      }
+      return json({ error: "Use GET /ops/builder-v1/audit or POST /ops/builder-v1/restore" }, 405);
+    }
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause and /ops/dms/resume" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -359,7 +455,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST repair/sources", "POST dms/pause", "POST dms/resume", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST repair/sources", "POST dms/pause", "POST dms/resume"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -503,22 +599,6 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     } catch (error) {
       if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
       console.error(JSON.stringify({ type: "ops_api_failed", command: "repair/sources", error: (error as Error).message }));
-      return json({ error: clip(error) }, 500);
-    }
-  }
-
-  /**
-   * GET /ops/definitions: camelRun's definitions for the tenant, which are in use, and which nothing uses (issue #311);
-   * POST deletes those. Recorded (ops_events `definitions_swept`).
-   */
-  async function definitions(apply: boolean): Promise<Response> {
-    if (!config.definitions) return json({ error: "agents are off on this node" }, 404);
-    try {
-      const swept = await config.definitions(apply);
-      if (apply) await opsEvent(db, "definitions_swept", null, { total: swept.total, deleted: swept.deleted, failed: swept.failed.length }, config.node ?? null);
-      return json(swept);
-    } catch (error) {
-      console.error(JSON.stringify({ type: "ops_api_failed", command: "definitions", error: (error as Error).message }));
       return json({ error: clip(error) }, 500);
     }
   }

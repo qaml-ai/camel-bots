@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, compactCheckResult, definitionKey, userAgentKey } from "../src/api/builder.ts";
-import { BotManagers, managerDefinitionKey, managerKey } from "../src/api/bot-managers.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
+import { BotManagers, MANAGER_V2_MAX_STEPS, managerDefinitionKey, managerKey } from "../src/api/bot-managers.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_ON_IDLE, MANAGER_V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
 import { BUILDER_BUCKET, EndUserCredits } from "../src/app/credits.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -190,7 +190,6 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
     credits,
     publicUrl: PUBLIC_URL,
     v2Model: "azure/gpt-6.1-terra",
-    thinking: "high",
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
   });
@@ -214,6 +213,8 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.deepEqual(definitionsUpserted[0]!.body.builtins, ["files", "human", "web_search", "web_fetch"]);
   assert.equal(definitionsUpserted[0]!.body.mcpServers[0].url, managerToolsUrl);
   assert.equal(definitionsUpserted[0]!.body.model, "azure/gpt-6.1-terra");
+  assert.equal(definitionsUpserted[0]!.body.compactThresholdTokens, MANAGER_V2_COMPACT_THRESHOLD_TOKENS);
+  assert.deepEqual(definitionsUpserted[0]!.body.compactOnIdle, MANAGER_V2_COMPACT_ON_IDLE);
   assert.equal(definitionsUpserted[0]!.body.thinking, undefined);
   assert.equal(definitionsUpserted[0]!.body.thinkingLevel, undefined);
   assert.equal(definitionsUpserted[0]!.body.reasoning, undefined);
@@ -226,9 +227,10 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   const { rows: [mgrRow] } = await db.query("select agent, v2_agent from bot_managers where bot = $1", [botId]);
   assert.deepEqual(mgrRow, { agent: managerAgentId, v2_agent: managerAgentId });
 
-  // Verified run started with whileRunning: "queue" and spendLimitUsd capped to local credit allowance ($1.50).
+  // Verified run started with whileRunning: "queue", explicit maxSteps, and spendLimitUsd capped to local credit allowance ($1.50).
   assert.equal(runsStarted.length, 1);
   assert.equal(runsStarted[0]!.body.whileRunning, "queue");
+  assert.equal(runsStarted[0]!.body.maxSteps, MANAGER_V2_MAX_STEPS);
   assert.equal(runsStarted[0]!.body.spendLimitUsd, 1.5);
   assert.equal(runsStarted[0]!.body.actor, OWNER);
 
@@ -271,6 +273,7 @@ test("BotManagers provisions 1 v2 agent per bot bound to CamelFS repoId, enforce
   assert.equal(noticesReceived.length, 1);
   const parsedNotice = readManagerAnswer(noticesReceived[0]!.prompt);
   assert.equal(parsedNotice?.summary, "Added /ping command");
+  assert.equal(parsedNotice?.botId, botId);
 
   // Local credits debited $0.12 -> remaining is $1.38.
   const remAfter = await credits.remaining(OWNER, BUILDER_BUCKET);
@@ -329,7 +332,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   // Deploy 1: model A, with paidCredits (includes creditsNote).
   const deploy1 = new Builder({
     db, bots: {} as never, auth: {} as never, credits: { options: { allowances: { builder: 2, "bot:*": 1 } } } as never,
-    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra", thinking: "high",
+    publicUrl: PUBLIC_URL, v2Model: "azure/gpt-6.1-terra",
     paidCredits: { applicationId: "123456789012345678" } as never,
     camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
     v2Tenant: V2_TENANT,
@@ -517,4 +520,186 @@ test("bot__check strips compiled JSX page ASTs (root/tree) while preserving page
   assert.equal("root" in payload.pages[0], false);
   assert.equal(payload.manifest.pages[0].id, "overview");
   assert.equal("tree" in payload.manifest.pages[0], false);
+});
+
+test("mid-queue bot rename resolves manager tools by immutable bot ID, tags <bot-manager> with renamedFrom, and surfaces web renames/releases in Builder.lead()", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const botId = "b_rename_mgr_1";
+  const repoId = "repo_rename_1";
+  const managerAgentId = "agt_mgr_rename_1";
+  const builderAgentId = "agt_builder_rename_1";
+  const managerToolsUrl = PUBLIC_URL + BUILDER_V2_MANAGER_TOOLS_PATH;
+
+  await db.query("insert into users (id, name) values ($1, 'Rename Owner')", [OWNER]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'testzzz')", [botId]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, $3)", [botId, OWNER, repoId]);
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)", [OWNER, builderAgentId]);
+
+  let runStatus: "running" | "completed" = "running";
+  let lastKey = "";
+  const notices: string[] = [];
+  const fetchV2: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (method === "PUT" && url.pathname.startsWith("/v2/definitions/")) return Response.json({ slug: "camel-bot-manager" });
+    if (method === "PUT" && url.pathname.startsWith("/v2/agents/")) return Response.json({ id: managerAgentId, repoId });
+    if (method === "POST" && url.pathname === `/v2/agents/${managerAgentId}/runs`) {
+      lastKey = body.idempotencyKey;
+      return Response.json({
+        id: "run_rename_1", agentId: managerAgentId, actor: OWNER, idempotencyKey: lastKey,
+        startedAt: Date.now(), status: "queued", text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    if (method === "GET" && url.pathname === `/v2/agents/${managerAgentId}/runs/${encodeURIComponent(lastKey)}`) {
+      return Response.json({
+        id: "run_rename_1", agentId: managerAgentId, actor: OWNER, idempotencyKey: lastKey,
+        startedAt: Date.now() - 1000, status: runStatus, text: "",
+        output: runStatus === "completed" ? { summary: "Fixed handler", saved: true, checks: "passed", questions: [], objective: "Done" } : null,
+        batchedInto: null, inputs: [], usage: { costUsd: 0.05, outputTokens: 250 }, error: null,
+      });
+    }
+    if (method === "POST" && url.pathname === `/v2/agents/${builderAgentId}/runs`) {
+      notices.push(body.prompt);
+      return Response.json({
+        id: "run_notice_rename", agentId: builderAgentId, actor: body.actor, idempotencyKey: body.idempotencyKey,
+        startedAt: Date.now(), status: "queued", text: "", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error: null,
+      });
+    }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}`) {
+      return Response.json({ repoId, name: "testzzz", lineage: "lin_r", defaultRef: "refs/heads/main", commit: "sha_r1", refs: [{ name: "refs/heads/main", commit: "sha_r1", tree: "tree_r1", updatedAt: Date.now() }] });
+    }
+    if (method === "GET" && url.pathname === `/v2/repos/${repoId}/read-all`) {
+      return Response.json({ commit: "sha_r1", files: [{ path: "bot.ts", size: 20, mode: 0o644, hash: "h1", binary: false, content: "export const manifest = {};", base64: null }] });
+    }
+    assert.fail(`Unexpected fetch: ${method} ${url.pathname}`);
+  };
+
+  const builder = new Builder({
+    db,
+    bots: {
+      list: async () => [],
+      untoldDeleted: async () => [],
+      runs: { news: async () => null },
+      check: async () => ({ ok: true, problems: [], handlers: [], manifest: { name: "xgen-production" } }),
+    } as never,
+    auth: { signupContextRead: async () => {} } as never,
+    credits: {} as never,
+    publicUrl: PUBLIC_URL,
+    camelRun: { url: "https://run.example", apiKey: "unused", fetch: fetchV2 },
+    v2Tenant: V2_TENANT,
+  });
+
+  const sent = await builder.managers.send({
+    bot: { id: botId, name: "testzzz" }, owner: OWNER, person: { id: OWNER, name: "Rename Owner" },
+    builderAgent: builderAgentId, builderRequest: "req_r1", task: "Fix handler", words: null, callKey: "call_rename_1",
+  });
+
+  // Rename the bot mid-queue on the website (`testzzz` -> `xgen-production`) and record a web release.
+  await db.query("update discord_bots set name = 'xgen-production' where bot = $1", [botId]);
+  await db.query(
+    "insert into bot_changes (bot, person, via, kind, detail) values ($1, $2, 'web', 'renamed', $3)",
+    [botId, OWNER, JSON.stringify({ name: { from: "testzzz", to: "xgen-production" } })],
+  );
+  await db.query(
+    "insert into bot_changes (bot, person, via, kind, detail) values ($1, $2, 'web', 'released', $3)",
+    [botId, OWNER, JSON.stringify({ version: 2 })],
+  );
+
+  // Manager passes pre-rename name `"testzzz"` -> still resolves to immutable `actor.bot`!
+  const mgrToken = await runtime.token(
+    { subject: OWNER, agent: managerAgentId, tenant: V2_TENANT.tenantId, context: { builder: "manager", bot: botId } },
+    managerToolsUrl,
+    { claims: { req: "run_rename_1" } },
+  );
+  const checkRes = await builder.managerToolServerV2(new Request(managerToolsUrl, {
+    method: "POST",
+    headers: { authorization: `Bearer ${mgrToken}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "check", arguments: { bot: "testzzz" } } }),
+  }));
+  assert.equal(checkRes.status, 200);
+  const checkJson = await checkRes.json();
+  assert.equal(checkJson.result.isError, undefined, JSON.stringify(checkJson));
+
+  // Complete brief -> <bot-manager> notice carries immutable botId + renamedFrom: "testzzz".
+  runStatus = "completed";
+  assert.equal(await builder.managers.step(sent.brief.id, 0), true);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0]!, /renamed from @testzzz/);
+  const parsed = readManagerAnswer(notices[0]!);
+  assert.equal(parsed?.bot, "xgen-production");
+  assert.equal(parsed?.botId, botId);
+  assert.equal(parsed?.renamedFrom, "testzzz");
+
+  // Builder.lead() surfaces <renamed-bots> and <web-releases> once, then never repeats them.
+  const firstLead = await builder.lead(OWNER, "status?");
+  assert.match(firstLead.text ?? "", /<renamed-bots>[\s\S]*@testzzz -> @xgen-production[\s\S]*<\/renamed-bots>/);
+  assert.match(firstLead.text ?? "", /<web-releases>[\s\S]*version 2 published via web by Rename Owner[\s\S]*<\/web-releases>/);
+  const secondLead = await builder.lead(OWNER, "status again?");
+  assert.doesNotMatch(secondLead.text ?? "", /<renamed-bots>|<web-releases>/);
+});
+
+test("BotManagers.step() settlement race settles credits, logs, and dispatches only on the winning ECS node", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const botId = "b_race_1";
+  const managerAgentId = "agt_race_1";
+  const builderAgentId = "agt_builder_race_1";
+
+  await db.query("insert into users (id, name) values ($1, 'Race Owner')", [OWNER]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'racebot')", [botId]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, 'repo_race')", [botId, OWNER]);
+  await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, $2, $2)", [botId, managerAgentId]);
+  await db.query(
+    `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, status)
+     values ('mb_race_1', $1, $2, $3, $4, 'mb_race_1', 'mb_race_1_answer', 'task', 'prompt', 'sent', 'running')`,
+    [botId, managerAgentId, OWNER, builderAgentId],
+  );
+
+  let settleCalls = 0;
+  let dispatchCalls = 0;
+  let deliverCalls = 0;
+  let reads = 0;
+  let releaseBarrier!: () => void;
+  const bothReadSent = new Promise<void>(resolve => { releaseBarrier = resolve; });
+  const fetchV2: typeof fetch = async () => {
+    // Hold until both ECS nodes have read state = 'sent' and entered readV2Run concurrently.
+    if (++reads >= 2) releaseBarrier();
+    await bothReadSent;
+    return Response.json({
+      id: "run_race_1", agentId: managerAgentId, actor: OWNER, idempotencyKey: "mb_race_1",
+      startedAt: Date.now() - 500, status: "completed", text: "",
+      output: { summary: "Done", saved: true, checks: "passed", questions: [], objective: "Obj" },
+      batchedInto: null, inputs: [], usage: { costUsd: 0.1, outputTokens: 500 }, error: null,
+    });
+  };
+
+  const makeManager = () => {
+    const m = new BotManagers({
+      db,
+      publicUrl: PUBLIC_URL,
+      v2ApiKey: "k",
+      v2Fetch: fetchV2,
+      ensureRepo: async () => "repo_race",
+      sendNotice: async () => { deliverCalls++; },
+      credits: {
+        isLocal: true,
+        settleV2Run: async () => { settleCalls++; },
+      } as never,
+    });
+    m.dispatch = async () => { dispatchCalls++; };
+    return m;
+  };
+
+  const nodeA = makeManager();
+  const nodeB = makeManager();
+  const [resA, resB] = await Promise.all([nodeA.step("mb_race_1", 0), nodeB.step("mb_race_1", 0)]);
+  assert.equal(resA, true);
+  assert.equal(resB, true);
+  assert.equal(settleCalls, 1, "credits must be settled exactly once across racing nodes");
+  assert.equal(dispatchCalls, 1, "dispatch must run only on the winning node");
+  assert.equal(deliverCalls, 1, "deliver must run only on the winning node");
 });

@@ -5,7 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { AiCallStats, CamelRunAi } from "../src/app/ai.ts";
-import { botCredit } from "../src/app/credits.ts";
+import { EndUserCredits, botCredit } from "../src/app/credits.ts";
 import { idleHeld } from "../src/app/voice.ts";
 import { classOf, detect, refreshExternal, type Finding } from "../src/ops/watcher.ts";
 import { fakeCamelRun } from "./camelrun.ts";
@@ -44,10 +44,12 @@ test("ctx.ai failing across bots, from each node's minute counts; a few failures
 
 test("ctx.ai's counts: answers and failures of ours counted; a budget used or the bot's own request isn't a failure", async () => {
   const stats = new AiCallStats();
-  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, stats });
+  const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 10 });
+  await credits.configure();
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, credits, stats });
   camelRun.settings.runCostUsd = 0;
   await ai.run(BOTS[0], { prompt: "hi" });
-  camelRun.down("POST", /^\/v1\/runs$/, 500);
+  camelRun.down("POST", /^\/v2\/runs\/text$/, 500);
   const errors = console.error;
   console.error = () => {};
   try {
@@ -55,12 +57,11 @@ test("ctx.ai's counts: answers and failures of ours counted; a budget used or th
     camelRun.heal();
     // The bot's own mistake: never sent.
     await assert.rejects(ai.run(BOTS[1], { prompt: "", images: [{ url: "https://x.example/a.png" }] }), /images\[0\]/);
-    // Its day used: camelRun's end-user credit refuses it.
+    // Its day used: local end-user credits refuse it.
     const { subject, bucket } = await botCredit(db, BOTS[2]);
-    Object.assign(camelRun.credits.settings, { enabled: true, sharedAllowances: { "bot:*": 1_000_000 } });
-    camelRun.endUser(subject).spent[bucket] = 1_000_000;
+    await credits.debit(subject, bucket, 1, "exhaust-for-test");
     await assert.rejects(ai.run(BOTS[2], { prompt: "hi" }), /This bot's owner has used today's AI budget/);
-  } finally { console.error = errors; camelRun.credits.settings.enabled = false; }
+  } finally { console.error = errors; }
   const taken = stats.take();
   assert.deepEqual(taken, { ok: 1, failed: 1, bots: [BOTS[1]], kinds: { refused_500: 1 } });
   assert.equal(stats.take(), null, "zero again");

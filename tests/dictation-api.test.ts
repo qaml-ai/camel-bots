@@ -36,7 +36,7 @@ test("dictation: signed in only, on the platform, up to a recording's limit, and
   const asked: FormData[] = [];
   let answer: { status: number; body: unknown } = { status: 200, body: { text: SAID, language: "en", durationSeconds: 3, model: "openai/gpt-transcribe", costUsd: 0.000225 } };
   const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
-    if (!String(url).endsWith("/v1/transcriptions")) return camelRun.fetch(url as string, init);
+    if (!String(url).endsWith("/v2/transcriptions")) return camelRun.fetch(url as string, init);
     asked.push(await new Request(url, init).formData());
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
   }) as typeof fetch;

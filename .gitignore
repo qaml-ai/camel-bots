@@ -6,6 +6,11 @@ data/
 sandbox/v8-exec/target/
 .env*
 web/node_modules/
+cloudflare-worker/node_modules/
+cloudflare-worker/.wrangler/
+cloudflare-worker/dist/
+voice-worker/node_modules/
+voice-worker/.wrangler/
 web/test-results/
 web/playwright-report/
 email-preview/

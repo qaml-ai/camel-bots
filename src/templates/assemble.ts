@@ -82,6 +82,36 @@ export interface Added {
 /** templates/ in this checkout (and in the image: Dockerfile copies it). */
 export const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.url));
 
+/** In-memory template bundle for diskless runtimes (Cloudflare Workers), hydrated once per isolate from R2. */
+export interface BundledTemplates {
+  catalog: CatalogEntry[];
+  files: Record<string, Record<string, string>>;
+  coreVersion: number;
+  facts?: Record<string, ModuleFacts>;
+}
+
+let bundledTemplates: BundledTemplates | null = null;
+
+/** Register a pre-packed template bundle for pure-Workers runtimes without local `templates/` disk files. */
+export function registerBundledTemplates(bundle: BundledTemplates | null): void {
+  bundledTemplates = bundle;
+}
+
+/** Whether a bundled template archive is currently loaded in isolate memory. */
+export function hasBundledTemplates(): boolean {
+  return bundledTemplates !== null;
+}
+
+function useBundled(dir: string): BundledTemplates | null {
+  if (dir !== TEMPLATES || !bundledTemplates) return null;
+  try {
+    if (existsSync(posix.join(dir, "catalog"))) return null;
+  } catch {
+    // Diskless runtime where fs.existsSync may throw or return false.
+  }
+  return bundledTemplates;
+}
+
 export const BOT_FILE = /\.(m?[tj]s|json|md)$/;
 
 /** A module's dashboard page under templates/lib/<id>/: the one .tsx a module may have, at its top level. */
@@ -127,6 +157,8 @@ export function botPath(id: string, within: string): string | null {
 
 /** templates/catalog/<id>.json, one entry a file (each template owns its own), sorted by id. */
 export function readCatalog(dir = TEMPLATES): CatalogEntry[] {
+  const bundled = useBundled(dir);
+  if (bundled) return bundled.catalog.map(entry => ({ ...entry, needs: [...entry.needs], ...(entry.modules ? { modules: [...entry.modules] } : {}) }));
   const folder = posix.join(dir, "catalog");
   return readdirSync(folder).filter(name => name.endsWith(".json")).sort()
     .map(name => JSON.parse(readFileSync(posix.join(folder, name), "utf8")) as CatalogEntry);
@@ -140,6 +172,8 @@ export const offeredCatalog = (dir = TEMPLATES): CatalogEntry[] => readCatalog(d
 
 /** A template's files as a bot has them, by path: lib/<id>/…, and its page (page.tsx) as ui/<id>.tsx. */
 export function templateFiles(id: string, dir = TEMPLATES): Record<string, string> {
+  const bundled = useBundled(dir);
+  if (bundled) return { ...(bundled.files[id] ?? {}) };
   const root = posix.join(dir, "lib", id);
   const files: Record<string, string> = {};
   const walk = (at: string) => {
@@ -201,6 +235,8 @@ export function coreVersion(versionTs: string | undefined): number | null {
 
 /** The templates' lib/core version. */
 export function templatesCoreVersion(dir = TEMPLATES): number {
+  const bundled = useBundled(dir);
+  if (bundled) return bundled.coreVersion;
   return coreVersion(readFileSync(posix.join(dir, "lib", "core", "version.ts"), "utf8")) ?? 1;
 }
 
@@ -371,6 +407,8 @@ export const templateIndex = (id: string, dir = TEMPLATES): Promise<Record<strin
 
 /** A module's own facts, from its default export (template code runs nothing at load but defineModule). */
 export async function moduleFacts(id: string, dir = TEMPLATES): Promise<ModuleFacts | null> {
+  const bundled = useBundled(dir);
+  if (bundled) return bundled.facts?.[id] ?? null;
   try {
     const module = (await templateIndex(id, dir)).default as {
       title: string; description?: string; settings?: Record<string, { label: string }>; manifest?: { commands?: Array<{ name: string; group?: string }> };

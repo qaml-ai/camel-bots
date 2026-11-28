@@ -1,8 +1,30 @@
 import { lockPublicBot, publicStorageProblem } from "../discord/public-consent.ts";
 import type pg from "pg";
 import { transaction } from "../db.ts";
+import { ApiError } from "../api/http.ts";
 import { isGeneratedPage } from "../api/pages.ts";
+import type { ObjectStore } from "../storage/object-store.ts";
 import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
+import {
+  deleteVersionBlobKey,
+  encodeVersionBlob,
+  getVersionBlobStore,
+  loadVersionBlob,
+  loadVersionPages,
+  putVersionBlob,
+  versionBlobKey,
+} from "./version-blobs.ts";
+
+export const DEFAULT_VERSION_CACHE_BYTES = 128 * 1024 * 1024;
+export const DEFAULT_VERSION_CACHE_ENTRIES = 1_024;
+
+export interface VersionsOptions {
+  maxBytes?: number;
+  maxEntries?: number;
+  objects?: ObjectStore;
+  /** When true (with `objects` configured), omit inline `script`, `source_map`, and `pages` in Postgres. */
+  s3Only?: boolean;
+}
 
 /**
  * At a release: a shared bot's briefs (manager_briefs, src/api/bot-managers.ts) whose saved code this version is the
@@ -63,12 +85,55 @@ export function readsOthersServer(version: BotVersion): boolean {
  */
 export class Versions {
   private readonly db: pg.Pool;
+  readonly objects?: ObjectStore;
+  private readonly s3Only: boolean;
   // Immutable bundles are shared to bound heap use during raids; the release pointer is always read fresh.
   private readonly bundles = new Map<string, { value: BotVersion; bytes: number }>();
   private readonly loading = new Map<string, Promise<BotVersion | null>>();
   private bytes = 0;
   private readonly maxBytes: number;
-  constructor(db: pg.Pool, maxBytes = 64 * 1024 * 1024) { this.db = db; this.maxBytes = maxBytes; }
+  private readonly maxEntries: number;
+  constructor(db: pg.Pool, maxBytesOrOptions: number | VersionsOptions = {}) {
+    this.db = db;
+    if (typeof maxBytesOrOptions === "number") {
+      this.maxBytes = maxBytesOrOptions;
+      this.maxEntries = DEFAULT_VERSION_CACHE_ENTRIES;
+      this.objects = undefined;
+      this.s3Only = false;
+    } else {
+      this.maxBytes = maxBytesOrOptions.maxBytes ?? DEFAULT_VERSION_CACHE_BYTES;
+      this.maxEntries = maxBytesOrOptions.maxEntries ?? DEFAULT_VERSION_CACHE_ENTRIES;
+      this.objects = maxBytesOrOptions.objects;
+      this.s3Only = Boolean(maxBytesOrOptions.s3Only && maxBytesOrOptions.objects);
+    }
+  }
+
+  private blobStore(): ObjectStore | undefined {
+    return this.objects ?? getVersionBlobStore(this.db);
+  }
+
+  private cacheBundle(value: BotVersion, alreadyFrozen = false): void {
+    const key = `${value.bot}/${value.version}`;
+    const cachedValue = alreadyFrozen ? value : structuredClone(value);
+    if (!alreadyFrozen) freeze(cachedValue);
+    // The source map counts twice: its text, and the runs it is parsed to once an error is mapped, which live as long
+    // as this object (src/runtime/source-map.ts: 12 bytes a run, about what a run takes as UTF-16 text).
+    const bytes = 2 * (cachedValue.script.length + 2 * (cachedValue.sourceMap?.length ?? 0) + JSON.stringify(cachedValue.manifest).length + (cachedValue.pages ? JSON.stringify(cachedValue.pages).length : 0));
+    const existing = this.bundles.get(key);
+    if (existing) {
+      this.bundles.delete(key);
+      this.bytes -= existing.bytes;
+    }
+    if (bytes <= this.maxBytes && this.maxEntries > 0) {
+      while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= this.maxEntries)) {
+        const [oldest, entry] = this.bundles.entries().next().value!;
+        this.bundles.delete(oldest);
+        this.bytes -= entry.bytes;
+      }
+      this.bundles.set(key, { value: cachedValue, bytes });
+      this.bytes += bytes;
+    }
+  }
 
   /** Routing reads fresh every event, including other-server presence; only immutable bundles are cached. */
   async releasedMetadata(bot: string): Promise<VersionMetadata | null> {
@@ -103,18 +168,7 @@ export class Versions {
     const load = this.get(bot, version).then(value => {
       if (!value) return null;
       freeze(value);
-      // The source map counts twice: its text, and the runs it is parsed to once an error is mapped, which live as long
-      // as this object (src/runtime/source-map.ts: 12 bytes a run, about what a run takes as UTF-16 text).
-      const bytes = 2 * (value.script.length + 2 * (value.sourceMap?.length ?? 0) + JSON.stringify(value.manifest).length + (value.pages ? JSON.stringify(value.pages).length : 0));
-      if (bytes <= this.maxBytes) {
-        while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= 256)) {
-          const [oldest, entry] = this.bundles.entries().next().value!;
-          this.bundles.delete(oldest);
-          this.bytes -= entry.bytes;
-        }
-        this.bundles.set(key, { value, bytes });
-        this.bytes += bytes;
-      }
+      this.cacheBundle(value, true);
       return value;
     }).finally(() => this.loading.delete(key));
     this.loading.set(key, load);
@@ -127,33 +181,88 @@ export class Versions {
    */
   async create(bot: string, script: string, manifest: BotManifest,
     source: VersionSource | ((version: number) => Promise<VersionSource>) = {}): Promise<BotVersion> {
-    // Source preparation may call camelRun. Do it with no checked-out connection, and retry it with the
+    // Source preparation (and S3 blob upload) happens with no checked-out connection, and retries with the
     // actual number if another publisher wins. The source callback must reuse its snapshot on retries.
+    let encodedBlob: { version: number; key: string; bytes: Uint8Array; sourceMap?: string; pages?: BotVersion["pages"] } | undefined;
+    const cleanupIfUnreferenced = async (version: number, key: string) => {
+      if (!this.objects) return;
+      try {
+        const { rowCount } = await this.db.query(
+          "select 1 from bot_versions where bot = $1 and version = $2 and blob_key = $3",
+          [bot, version, key],
+        );
+        if (!rowCount) await deleteVersionBlobKey(this.objects, key);
+      } catch {
+        // Best-effort cleanup only; never mask the publish result or error.
+      }
+    };
     for (let attempt = 0; attempt < 5; attempt++) {
       const version = (await this.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const from = typeof source === "function" ? await source(version) : source;
+      let blobKey: string | null = null;
+      if (this.objects) {
+        const targetKey = versionBlobKey(bot, version);
+        const samePayload = encodedBlob !== undefined
+          && encodedBlob.sourceMap === from.sourceMap
+          && encodedBlob.pages === from.pages;
+        const bytes = samePayload
+          ? encodedBlob!.bytes
+          : encodeVersionBlob({ script, sourceMap: from.sourceMap, pages: from.pages });
+        if (!encodedBlob || encodedBlob.key !== targetKey || !samePayload) {
+          const previous = encodedBlob && encodedBlob.key !== targetKey
+            ? { version: encodedBlob.version, key: encodedBlob.key }
+            : undefined;
+          await putVersionBlob(this.objects, bot, version, { script, sourceMap: from.sourceMap, pages: from.pages }, bytes);
+          encodedBlob = { version, key: targetKey, bytes, sourceMap: from.sourceMap, pages: from.pages };
+          if (previous) void cleanupIfUnreferenced(previous.version, previous.key);
+        }
+        blobKey = targetKey;
+      }
+      const writeInline = !this.s3Only || !blobKey;
       try {
         const made = await transaction(this.db, async sql => {
           await sql.query("select pg_advisory_xact_lock(hashtext('bot-versions:' || coalesce(current_schema(), '')), hashtext($1))", [bot]);
           const next = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
           if (next !== version) return null;
           const { rows } = await sql.query(`
-            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, commit_sha, released_by, rolled_back_from, handlers, parent_version, label, pages, source_map)
-            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (select version from bot_releases where bot = $1), $11, $12, $13)
+            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, commit_sha, released_by, rolled_back_from, handlers, parent_version, label, pages, source_map, blob_key)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, (select version from bot_releases where bot = $1), $11, $12, $13, $14)
             returning extract(epoch from created_at) * 1000 as created_at`,
-            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.commitSha ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null, from.sourceMap ?? null]);
+            [
+              bot,
+              version,
+              writeInline ? script : null,
+              JSON.stringify(manifest),
+              from.sourceHash ?? null,
+              from.snapshot ?? null,
+              from.commitSha ?? null,
+              from.releasedBy ?? null,
+              from.rolledBackFrom ?? null,
+              from.handlers ?? null,
+              from.label ?? null,
+              writeInline && from.pages ? JSON.stringify(from.pages) : null,
+              writeInline ? (from.sourceMap ?? null) : null,
+              blobKey,
+            ]);
           if (from.pages?.some(page => !isGeneratedPage(page))) {
             await sql.query("update app_bots set page_made_at = coalesce(page_made_at, now()) where bot = $1", [bot]);
           }
           return { bot, version, script, ...(from.sourceMap ? { sourceMap: from.sourceMap } : {}), manifest, ...(from.pages ? { pages: from.pages } : {}), ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
         });
-        if (made) return made;
+        if (made) {
+          this.cacheBundle(made);
+          return made;
+        }
       } catch (error) {
         const conflict = error as { code?: string; constraint?: string };
-        if (conflict.code !== "23505" || conflict.constraint !== "bot_versions_pkey" || attempt === 4) throw error;
+        if (conflict.code !== "23505" || conflict.constraint !== "bot_versions_pkey") {
+          if (encodedBlob) void cleanupIfUnreferenced(encodedBlob.version, encodedBlob.key);
+          throw error;
+        }
       }
     }
-    throw new Error("The bot's version changed during all five publish attempts. Try publishing again.");
+    if (encodedBlob) void cleanupIfUnreferenced(encodedBlob.version, encodedBlob.key);
+    throw new ApiError(409, "version_conflict", "The bot's version changed during all five publish attempts. Try publishing again.");
   }
 
   /**
@@ -199,9 +308,11 @@ export class Versions {
   /** A version as the runtime runs it: its script with its source map, which stays on the server (BotVersion.sourceMap). */
   async get(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db): Promise<BotVersion | null> {
     const { rows } = await client.query(`
-      select version, script, source_map, manifest, pages, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
+      select version, blob_key, script, source_map, manifest, pages, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
     const row = rows[0];
-    return row ? { bot, version: row.version, script: row.script, ...(row.source_map ? { sourceMap: row.source_map } : {}), manifest: row.manifest, ...(row.pages ? { pages: row.pages } : {}), ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
+    if (!row) return null;
+    const blob = await loadVersionBlob(this.blobStore(), row);
+    return { bot, version: row.version, script: blob.script, ...(blob.sourceMap ? { sourceMap: blob.sourceMap } : {}), manifest: row.manifest, ...(blob.pages ? { pages: blob.pages } : {}), ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) };
   }
 
   /** The version the bot runs, or null when it has none released. */
@@ -223,10 +334,18 @@ export class Versions {
 
   /** Page checks need the released trees and manifest; live dispatch loads its own shared script. */
   async releasedPage(bot: string): Promise<Pick<BotVersion, "version" | "manifest" | "pages"> | null> {
-    const { rows } = await this.db.query(`select v.version, v.manifest, v.pages from bot_releases r
+    const { rows } = await this.db.query(`select v.version, v.manifest, v.pages, v.blob_key from bot_releases r
       join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
     const row = rows[0];
-    return row ? { version: row.version, manifest: row.manifest, ...(row.pages ? { pages: row.pages } : {}) } : null;
+    if (!row) return null;
+    const pages = await loadVersionPages(this.blobStore(), row);
+    return { version: row.version, manifest: row.manifest, ...(pages ? { pages } : {}) };
+  }
+
+  /** Clear the in-memory bundle LRU cache (used by tests exercising cold-cache loading). */
+  clearCache(): void {
+    this.bundles.clear();
+    this.bytes = 0;
   }
 }
 

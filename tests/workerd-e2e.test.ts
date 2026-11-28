@@ -758,22 +758,48 @@ const mainWorker :Workerd.Worker = (
     assert.deepEqual(roRes.results?.[1]?.rows, []);
 
     // Release slow event -> commits item 2 + del-slow-1 atomically and prunes expired-del
-    releaseFetch();
-    const slowOut = await slowPromise;
+    const origLog = console.log;
+    const execLogs: Record<string, unknown>[] = [];
+    console.log = (...args: unknown[]) => {
+      if (typeof args[0] === "string") {
+        try {
+          const parsed = JSON.parse(args[0]) as Record<string, unknown>;
+          if (parsed?.type === "workerd_exec_done") execLogs.push(parsed);
+        } catch {}
+      }
+      origLog(...args);
+    };
+    let slowOut: Awaited<typeof slowPromise>;
+    try {
+      releaseFetch();
+      slowOut = await slowPromise;
+    } finally {
+      console.log = origLog;
+    }
     assert.equal(slowOut.ok, true, slowOut.error);
     assert.equal(slowOut.sqlWrote, true);
     assert.equal(slowOut.deliveryRecorded, true);
+    const slowLog = execLogs.find((l) => l.shard === shardId);
+    assert.ok(slowLog, "expected workerd_exec_done log with SQL metering");
+    assert.ok(typeof slowLog.sqlStmts === "number" && slowLog.sqlStmts >= 1, `sqlStmts=${slowLog.sqlStmts}`);
+    assert.ok(typeof slowLog.sqlRowsWritten === "number" && slowLog.sqlRowsWritten >= 1, `sqlRowsWritten=${slowLog.sqlRowsWritten}`);
+    assert.ok(typeof slowLog.sqlDryRowsWritten === "number" && slowLog.sqlDryRowsWritten >= 1, `sqlDryRowsWritten=${slowLog.sqlDryRowsWritten}`);
+    assert.ok(typeof slowLog.sqlDeliveryRowsWritten === "number" && slowLog.sqlDeliveryRowsWritten >= 2, `sqlDeliveryRowsWritten=${slowLog.sqlDeliveryRowsWritten}`);
+    assert.ok(typeof slowLog.sqlRowsRead === "number" && slowLog.sqlRowsRead >= 0, `sqlRowsRead=${slowLog.sqlRowsRead}`);
 
     const afterSlow = await client.shardSql(
       shardId,
       [
         { sql: "SELECT id, body FROM items ORDER BY id", kind: "query" },
         { sql: "SELECT id FROM _camel_deliveries ORDER BY id", kind: "query" },
+        { sql: "EXPLAIN QUERY PLAN SELECT rowid FROM _camel_deliveries WHERE at < ? LIMIT 250", params: [0], kind: "query" },
       ],
       true,
     );
     assert.deepEqual(afterSlow.results?.[0]?.rows, [{ id: 1, body: "committed" }, { id: 2, body: "uncommitted-yet" }]);
     assert.deepEqual(afterSlow.results?.[1]?.rows, [{ id: "del-slow-1" }], "atomic delivery recorded and expired pruned");
+    const planText = JSON.stringify(afterSlow.results?.[2]?.rows ?? []);
+    assert.match(planText, /_camel_deliveries_at/, `delivery prune must use _camel_deliveries_at index, got: ${planText}`);
 
     // A handler with zero SQL writes still atomically records its delivery and reports sqlWrote=undefined
     const noopOut = await runEvent({

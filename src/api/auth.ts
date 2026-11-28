@@ -254,7 +254,7 @@ export class Auth {
   private encrypt(value: unknown) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const data = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
+    const data = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
     return [iv, cipher.getAuthTag(), data].map(part => part.toString("base64")).join(".");
   }
 

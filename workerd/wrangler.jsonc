@@ -2,6 +2,10 @@
   "name": "camel-bots-workerd",
   "main": "src/index.ts",
   "compatibility_date": "2026-04-01",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
   "durable_objects": {
     "bindings": [
       { "name": "BOT_SHARD_DO", "class_name": "BotShardDO" }
@@ -12,5 +16,23 @@
       "tag": "v1",
       "new_sqlite_classes": ["BotShardDO"]
     }
-  ]
+  ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "BOT_EVENTS_AE",
+      "dataset": "camel_bots_events"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "SHARD_ARCHIVE_R2",
+      "bucket_name": "camel-bots-blobs"
+    }
+  ],
+  "vars": {
+    "WORKERD_DIRECT_WRITES": "1",
+    "WORKERD_DAILY_MAX_ROWS_WRITTEN": "50000",
+    "WORKERD_DAILY_MAX_ROWS_READ": "25000000",
+    "WORKERD_EVENT_MAX_ROWS_READ": "500000"
+  }
 }

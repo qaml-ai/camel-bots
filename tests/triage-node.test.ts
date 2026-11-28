@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { createNode, type BotsNode, type NodeConfig } from "../src/app/index.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+import { V2_COMPACT_ON_IDLE } from "../src/app/camelrun.ts";
 import { GITHUB_TOKEN_PATH, DIGEST_TEXT, RECONCILE_TEXT, TICK_CODE, TRIAGE_INSTRUCTIONS, TRIAGE_PATH, setupTriage, triageAudience, triageKey, triagePlan } from "../src/ops/triage-agent.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -132,7 +133,8 @@ test("the script: one definition, one agent, three schedules, however often it r
   assert.equal(definition.systemPrompt, TRIAGE_INSTRUCTIONS);
   assert.deepEqual({ model: definition.model, fileTools: definition.fileTools, builtins: definition.builtins, runLimits: definition.runLimits }, { model: "anthropic/claude-sonnet-5-5", fileTools: false, builtins: [], runLimits: { maxResponses: 40, maxSeconds: 600 } });
   assert.deepEqual(definition.mcpServers, [{ name: "triage", url: "https://script.triage.example/ops/triage/mcp", auth: { type: "runtime" }, audience: `urn:camelrun:test:${key}`, exposure: "both", timeoutMs: 60_000 }]);
-  assert.doesNotMatch(JSON.stringify({ ...definition, systemPrompt: "", instructions: "" }), /token|bearer|secret|headers/i, "camelRun is given no credential");
+  assert.deepEqual(definition.compactOnIdle, V2_COMPACT_ON_IDLE);
+  assert.doesNotMatch(JSON.stringify({ ...definition, systemPrompt: "", instructions: "", compactOnIdle: undefined }), /token|bearer|secret|headers/i, "camelRun is given no credential");
   const agent = camelRun.agents.get(key)!;
   assert.deepEqual({ definition: agent.body.definition, subject: agent.body.subject, context: agent.body.context, spendLimit: agent.body.spendLimit, runLimits: agent.body.runLimits },
     { definition: first.definition.id, subject: "camel-triage", context: { triage: "agent" }, spendLimit: { usd: 100 }, runLimits: { maxResponses: 40, maxSeconds: 600 } });
@@ -213,6 +215,7 @@ test("the script as an update: the agent production has (revision 1, the first s
   assert.deepEqual({ id: updated.agent.id, created: updated.agent.created, spend: updated.agent.spendLimit }, { id: agent.id, created: false, spend: "kept" });
   assert.deepEqual(made.spendLimit, { usd: 100, spent: 3.1 }, "today's spend is not forgotten");
   assert.equal(camelRun.definitions.get(key)!.fields.systemPrompt, TRIAGE_INSTRUCTIONS);
+  assert.deepEqual(camelRun.definitions.get(key)!.fields.compactOnIdle, V2_COMPACT_ON_IDLE);
   assert.equal(camelRun.definitions.get(key)!.fields.applyOnUpdate, true, "camelRun applies the new revision to the live agent");
   // The tick is the same code and is kept; the two prompts name tools that changed, so they are made anew.
   assert.deepEqual(updated.schedules.map(entry => [entry.name, entry.did]), [["tick", "kept"], ["reconcile", "created"], ["digest", "created"], ["RECONCILE", "removed"], ["DIGEST", "removed"]]);

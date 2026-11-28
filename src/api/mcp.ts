@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { AgentInput } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
-import { resumeId } from "./builder.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, led, type Builder } from "./builder.ts";
@@ -165,6 +164,8 @@ function failureReason(record: { outcome?: { error?: unknown; result?: { error?:
 }
 
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
+
+const cachedMcpInputSchemas = new WeakMap<z.ZodType, Record<string, unknown>>();
 
 export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, bots, builder, camelRun, publicUrl, paidCredits } = config;
@@ -377,23 +378,19 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
    * The files a run presented (present_file: its result's `presented`), each with a link the person can open for a day.
    * The web chat and DMs show them; an MCP client got only the reply, which said a file was there (#349).
    */
-  const presentedFiles = async (agent: string, result: unknown): Promise<{ files?: Array<Record<string, unknown>> }> => {
+  const presentedFiles = async (_agent: string, result: unknown): Promise<{ files?: Array<Record<string, unknown>> }> => {
     const list = (result as { presented?: unknown } | null | undefined)?.presented;
     const files = (Array.isArray(list) ? list : []).filter((file): file is Record<string, unknown> => typeof file?.path === "string").slice(0, PRESENTED_FILES);
     if (!files.length) return {};
     return {
-      files: await Promise.all(files.map(async file => {
+      files: files.map(file => {
         const path = file.path as string;
-        const link = await camelRun.link(agent, path, PRESENTED_LINK_SECONDS).catch(error => {
-          console.error(JSON.stringify({ type: "mcp_file_link_failed", agent, error: (error as Error).message }));
-          return null;
-        });
         return {
           name: path.split("/").pop(), ...(typeof file.contentType === "string" ? { contentType: file.contentType } : {}), ...(typeof file.size === "number" ? { size: file.size } : {}),
           ...(typeof file.caption === "string" && file.caption ? { caption: file.caption } : {}),
-          ...(link ? { url: link.url, ...(link.expiresAt ? { expiresAt: new Date(link.expiresAt).toISOString() } : {}) } : { note: `Its link couldn't be made: it is in camel-builder's chat at ${origin}` }),
+          note: `It is in camel-builder's chat at ${origin}`,
         };
-      })),
+      }),
     };
   };
 
@@ -424,19 +421,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         const pending = [];
         for (const input of all) if (!await builder.declineUnknownBot(owner.id, input)) pending.push(input);
         if (all.length && !pending.length) {
-          // The run that resumes it, once camelRun has made it (a moment after the answer).
+          // The run that resumes it, once camelRun has resumed it (a moment after the answer).
           for (let tries = 0; tries < 20 && deadline - Date.now() > 1000; tries++) {
-            const next = await builder.v2ForAgent(agent) ? current : resumeId(current);
-            const resumed = await camelRun.requestOrNull(agent, next);
-            if (resumed && (next !== current || resumed.status !== "input_required")) { current = resumed.id; break; }
+            const resumed = await camelRun.requestOrNull(agent, current);
+            if (resumed && resumed.status !== "input_required") { current = resumed.id; break; }
             await new Promise(resolve => setTimeout(resolve, 250));
           }
           continue;
         }
         if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), ...await presentedFiles(agent, record.outcome?.result), asks: await Promise.all(pending.map(input => asked(owner, input))) };
-        const next = await builder.v2ForAgent(agent) ? current : resumeId(current);
-        const resumed = await camelRun.requestOrNull(agent, next);
-        if (resumed && (next !== current || resumed.status !== "input_required")) { current = resumed.id; continue; }
+        const resumed = await camelRun.requestOrNull(agent, current);
+        if (resumed && resumed.status !== "input_required") { current = resumed.id; continue; }
         return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
       }
       // With paid credits on, a turn camelRun's end-user credit stopped (as it started, or mid-way): what it wrote, then
@@ -489,7 +484,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   };
 
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
-  const send = async (owner: Owner, raw: string) => {
+  const send = async (owner: Owner, raw: string, botName?: string) => {
     // A bot token never goes to the model (it keeps what it's sent).
     if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
     let agent = await builder.ensureAgent(owner.id);
@@ -502,13 +497,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     const secrets = masked.hidden.length ? secretsHiddenNotice(masked.hidden, "this ChatGPT conversation") : null;
     if (secrets) console.error(JSON.stringify({ type: "builder_secret_hidden", owner: owner.id, via: "mcp", kinds: masked.hidden }));
     // A plain reply while camel-builder waits on its question answers the question, as in DMs.
+    // Match against the raw message BEFORE prepending `@bot` so pick_test_server / choice forms match cleanly.
     const answering = await answer(owner, agent, text);
     if (answering) return { agent, requestId: answering, team: [] as TeamMessage[], secrets };
+    const messageText = botName && !new RegExp(`@${botName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)
+      ? `@${botName} ${text}`
+      : text;
     const requestId = `mcp_${randomBytes(12).toString("hex")}`;
-    const lead = await builder.lead(owner.id, text);
+    const lead = await builder.lead(owner.id, messageText);
     const prompt = async (to: string) => {
       await builder.assertCurrentRuntime(owner.id, to);
-      return camelRun.prompt(to, { text: led(lead, ownWords(text)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
+      return camelRun.prompt(to, { text: led(lead, ownWords(messageText)), requestId, from: { id: owner.id, name: owner.name }, metadata: { via: "app" } });
     };
     try {
       try { await prompt(agent); }
@@ -539,11 +538,26 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   /** Answer camel-builder's pending question with `text` when it fits every question; the turn it resumes, or null. */
   const answer = async (owner: Owner, agent: string, text: string): Promise<string | null> => {
     const pending = await builder.pendingInputs(agent);
+    const trimmed = text.trim();
+    const stripped = trimmed.replace(/^@[a-z0-9_-]+\s+/i, "").trim();
+    const candidates = stripped && stripped !== trimmed ? [trimmed, stripped] : [trimmed];
     const question = pending.find(input => input.kind === "question");
     if (!question) {
       const input = pending.find(input => choiceForm(input));
       const form = input && choiceForm(input);
-      const option = form?.options.find(option => option.title.trim().toLowerCase() === text.trim().toLowerCase());
+      let option: { value: string; title: string } | undefined;
+      if (form) {
+        for (const candidate of candidates) {
+          const norm = candidate.replace(/\s+/g, " ").toLowerCase();
+          option = form.options.find(entry => entry.title.trim().replace(/\s+/g, " ").toLowerCase() === norm)
+            ?? form.options.find(entry => entry.value.trim().toLowerCase() === norm);
+          if (!option && /^\d+$/.test(candidate)) {
+            const index = Number(candidate);
+            if (index >= 1 && index <= form.options.length) option = form.options[index - 1];
+          }
+          if (option) break;
+        }
+      }
       if (!input || !form || !option) return null;
       try { await builder.answerInput(agent, input.id, { action: "accept", content: { [form.field]: option.value } }, { id: owner.id, name: owner.name }); }
       catch (error) {
@@ -556,9 +570,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     if (!question || !questions.length) return null;
     const answers: Record<string, string | string[]> = {};
     for (const entry of questions) {
-      const label = entry.options.find(option => option.label.toLowerCase() === text.trim().toLowerCase())?.label;
+      const label = candidates.map(c => entry.options.find(option => option.label.toLowerCase() === c.toLowerCase())?.label).find(Boolean);
       if (!label && entry.allowOther === false) return null;
-      const value = label ?? clip(text.trim(), 2_000);
+      const value = label ?? clip(trimmed, 2_000);
       answers[entry.question] = entry.multiSelect ? [value] : value;
     }
     try { await builder.answerInput(agent, question.id, { action: "accept", content: { answers } }, { id: owner.id, name: owner.name }); }
@@ -625,8 +639,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   };
 
   /** Start a turn (or answer camel-builder's question) and follow it a while. */
-  const turn = async (owner: Owner, text: string) => {
-    const { agent, requestId, team, secrets } = await send(owner, text);
+  const turn = async (owner: Owner, text: string, botName?: string) => {
+    const { agent, requestId, team, secrets } = await send(owner, text, botName);
     console.log(JSON.stringify({ type: "mcp_builder_turn", owner: owner.id, request: requestId }));
     await turns.started(owner, agent, requestId);
     const followed = await follow(owner, agent, requestId, Date.now() + turnWaitMs);
@@ -692,12 +706,8 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async run(owner, args) {
-      let text = args.message;
-      if (args.bot) {
-        const bot = await botOf(owner, args.bot);
-        if (!new RegExp(`@${bot.name}\\b`, "i").test(text)) text = `@${bot.name} ${text}`;
-      }
-      return { structured: { builder: await turn(owner, text) } };
+      const botName = args.bot ? (await botOf(owner, args.bot)).name : undefined;
+      return { structured: { builder: await turn(owner, args.message, botName) } };
     },
   });
 
@@ -825,9 +835,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     start: startFirstBuild,
   };
   oauth.firstBuild = firstBuild;
+  const toInputSchema = (schema: z.ZodType): Record<string, unknown> => {
+    let cached = cachedMcpInputSchemas.get(schema);
+    if (!cached) {
+      cached = (({ $schema: _, ...rest }) => rest)(z.toJSONSchema(schema, { io: "input" }) as Record<string, unknown>);
+      cachedMcpInputSchemas.set(schema, cached);
+    }
+    return cached;
+  };
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
-    inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),
+    inputSchema: toInputSchema(tool.input),
     annotations: { title: tool.title, ...tool.annotations },
     _meta: {
       "openai/toolInvocation/invoking": tool.invoking, "openai/toolInvocation/invoked": tool.invoked,
@@ -974,9 +992,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     const { rows: [user] } = await db.query("select id, name from users where id = $1", [principal.owner]);
     if (!user) return reply({ error: "invalid_token", error_description: "The account no longer exists" }, 401);
     const owner = { id: user.id as string, name: user.name as string, client: clip(principal.client, CLIENT_CHARS) };
-    void sweep().catch(error => console.error(JSON.stringify({ type: "mcp_turn_sweep_failed", error: (error as Error).message })));
+    const sweepDone = sweep().catch(error => console.error(JSON.stringify({ type: "mcp_turn_sweep_failed", error: (error as Error).message })));
     const messages = Array.isArray(body) ? body : [body];
-    const answers = (await Promise.all(messages.map(message => answerMessage(owner, message)))).filter(answer => answer !== null);
+    const [rawAnswers] = await Promise.all([Promise.all(messages.map(message => answerMessage(owner, message))), sweepDone]);
+    const answers = rawAnswers.filter(answer => answer !== null);
     if (!answers.length) return reply(null, 202);
     return reply(Array.isArray(body) ? answers : answers[0]);
   };

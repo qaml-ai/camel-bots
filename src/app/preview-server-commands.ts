@@ -2,7 +2,7 @@ import { mergeServerCommands, serverCommand } from "../discord/commands.ts";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
-import { chargeServerCommandChange, cleanServerCommandText, checkServerCommands, checkServerFormRemoval, checkServerForms, refuseServerCommandChanges, SERVER_COMMAND_LIMITS, type ServerCommandSet } from "../discord/server-commands.ts";
+import { chargeServerCommandChange, cleanServerCommandText, checkServerCommands, checkServerFormRemoval, checkServerForms, nextServerCommandRevision, refuseServerCommandChanges, SERVER_COMMAND_LIMITS, type ServerCommandSet } from "../discord/server-commands.ts";
 
 export type PreviewCommandWriter = (guild: string, kind: "commands" | "forms", value: unknown) => Promise<ServerCommandSet & { changed: boolean }>;
 
@@ -40,9 +40,9 @@ export class PreviewServerCommands {
   constructor(db: Db) { this.db = db; }
 
   async read(bot: string, generation: number, guild: string): Promise<ServerCommandSet & { revision: number }> {
-    return (await this.db.query<ServerCommandSet & { revision: number }>(
-      "select commands, forms, revision from preview_server_commands where bot_id = $1 and generation = $2 and guild_id = $3", [bot, generation, guild])).rows[0]
-      ?? { commands: [], forms: {}, revision: 0 };
+    const row = (await this.db.query<ServerCommandSet & { revision: string | number }>(
+      "select commands, forms, revision from preview_server_commands where bot_id = $1 and generation = $2 and guild_id = $3", [bot, generation, guild])).rows[0];
+    return row ? { ...row, revision: Number(row.revision) } : { commands: [], forms: {}, revision: 0 };
   }
 
   writer(bot: string, generation: number, manifest: Pick<BotManifest, "commands" | "modals">): PreviewCommandWriter {
@@ -52,9 +52,12 @@ export class PreviewServerCommands {
         ?? { commands: [], forms: {} };
       const result = previewCommandChange(before, kind, value, manifest, bot);
       if (result.changed) await chargeServerCommandChange(sql, bot, `preview:${guild}`);
-      if (result.changed) await sql.query(`insert into preview_server_commands (bot_id, generation, guild_id, commands, forms) values ($1, $2, $3, $4, $5)
-        on conflict (bot_id, generation, guild_id) do update set commands = excluded.commands, forms = excluded.forms,
-          revision = nextval('bot_server_commands_revision')`, [bot, generation, guild, JSON.stringify(result.commands), JSON.stringify(result.forms)]);
+      if (result.changed) {
+        const rev = nextServerCommandRevision();
+        await sql.query(`insert into preview_server_commands (bot_id, generation, guild_id, commands, forms, revision) values ($1, $2, $3, $4, $5, $6::bigint)
+          on conflict (bot_id, generation, guild_id) do update set commands = excluded.commands, forms = excluded.forms,
+            revision = greatest(coalesce(preview_server_commands.revision, 0) + 1, $6::bigint)`, [bot, generation, guild, JSON.stringify(result.commands), JSON.stringify(result.forms), rev]);
+      }
       return result;
     });
   }

@@ -124,11 +124,6 @@ export const UTTERANCE_LIMITS = Object.freeze({
   padMs: 200,
 });
 
-/** A packet's level (dBFS, the RMS of its decoded samples); -Infinity for digital silence or a packet that does not decode. */
-export function packetLevel(decoder: Opus, packet: Uint8Array): number {
-  const pcm = decoded(decoder, packet);
-  return pcm ? pcmLevel(pcm) : -Infinity;
-}
 /** A packet decoded (16-bit PCM at the decoder's rate), or undefined when it does not decode. */
 function decoded(decoder: Opus, packet: Uint8Array): Buffer | undefined {
   try { return decoder.decode(packet); } catch { return undefined; }

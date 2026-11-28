@@ -257,7 +257,6 @@ export const Bot = z.object({
   })).describe("Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"),
   app: BotApp.nullable().describe("The bot's own Discord app, or null under the shared camel app"),
   chatsInDms: z.boolean().describe("People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"),
-  voiceV2: z.boolean().optional().describe("Use the v2 voice service for Discord calls"),
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
   voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
   madeWith: MadeWith.optional().describe("Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list"),
@@ -370,7 +369,6 @@ export const UpdateBot = z.object({
   resumeSchedule: z.string().min(1).max(64).optional().describe("Resume this automatically paused schedule; its other schedules and events keep running"),
   avatarColor: avatarColor.nullable().optional().describe("The colour behind its emoji; null: its emoji's own"),
   picture: botPicture.nullable().optional().describe("Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again"),
-  voiceV2: z.boolean().optional().describe("Use the v2 voice service for Discord calls"),
   voice: botVoice.optional().describe("The voice it speaks in, in voice calls"),
 }).meta({ id: "UpdateBot" });
 
@@ -524,24 +522,13 @@ export const PreviewServerEvent = z.object({
   kind: z.enum(["picker_opened", "picker_add_clicked"]).describe("The test channel's server picker opened, or its Add bot link was clicked"),
 }).meta({ id: "PreviewServerEvent" });
 export const SetPreviewServer = z.object({ guild: snowflake.nullable().describe("null: the made-up server") }).meta({ id: "SetPreviewServer" });
-export const VoiceTestRequest = z.object({
-  voice: z.union([z.string().max(32), VoiceCharacterSchema]).optional(), style: z.string().max(1000).optional(), bargeIn: z.boolean().optional(),
-  pauseMs: z.number().int().min(200).max(5000).optional(), language: z.string().max(16).optional(), vocabulary: z.array(z.string().max(100)).max(50).optional(),
-}).meta({ id: "VoiceTestRequest" });
-export const VoiceTest = z.object({
-  session: z.string(), url: z.string().describe("The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live when it talks"),
-  expiresAt: z.union([z.number(), z.string()]).describe("When the token stops letting a socket in"), speaks: z.boolean().describe("Whether the bot talks (its manifest's speak): a realtime brain; else it only transcribes"),
-}).meta({ id: "VoiceTest" });
-export const VoiceTestHeard = z.object({
-  text: z.string().min(1).max(2000).describe("What the call heard, as camelRun's utterance gave it"),
-  as: z.enum(["alex", "sam"]).optional().describe("Who said it, when not the person"),
-}).meta({ id: "VoiceTestHeard" });
 export const ManifestSummary = z.object({ commands: z.array(z.string()), schedules: z.array(z.string()) });
 export const Version = z.object({
   version: z.number().int(), label: z.string().nullable().describe("Its label (\"1.1\", \"2.0-beta\"), shown beside its number; null without one"),
   createdAt: z.string().describe("ISO 8601"),
   released: z.boolean().describe("Whether it is the version the bot runs now"), manifest: ManifestSummary,
   releasedBy: z.object({ id: z.string(), name: z.string() }).nullable().describe("Who released it; null when unknown (released before this was recorded)"),
+  via: z.enum(["web", "camel-builder", "manager", "mcp", "discord"]).optional().describe("How it was released (web, camel-builder, mcp, discord); absent when unknown"),
   hasSources: z.boolean().describe("Whether its source was recorded: its files can be read, downloaded and rolled back to"),
   rolledBackFrom: z.number().int().nullable().describe("The version a rollback copied into this one"),
   warnings: z.array(z.string()).optional().describe("On a release: what it accepted but ignores (a model the bot names: camel chooses the model)"),

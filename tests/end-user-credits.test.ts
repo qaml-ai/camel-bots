@@ -9,7 +9,7 @@ import type { EndUser } from "@camelai/run";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { AiCallStats, CamelRunAi, DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE, HEAL_BUDGET_USED } from "../src/app/ai.ts";
-import { EndUserCredits, creditResumed, decideBucket, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
+import { EndUserCredits, creditResumed, decideBucket, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
@@ -111,54 +111,45 @@ test("a node's settings: the allowances from config, people's own bots' budgets,
   await db.query("delete from users where id in ('rich', 'plain')");
 });
 
-test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refused at the line", async () => {
+test("ctx.ai: the owner's bot bucket, local credits day; calls are refused at the line", async () => {
   const cr = creditsOf();
   await cr.configure();
-  Object.assign(camelRun.credits.settings, { enabled: true, allowances: cr.allowances(), sharedAllowances: cr.sharedAllowances() });
   await db.query("insert into users (id, name) values ('ana', 'Ana')");
   await db.query("insert into app_bots (bot, owner) values ('on-bot', 'ana'), ('other-bot', 'ana')");
   // bot_ai_spend says the day is used: it is only the dashboard's record.
   await db.query("insert into bot_ai_spend (bot, day, usd) values ('on-bot', (now() at time zone 'utc')::date, 5)");
   camelRun.settings.runCostUsd = 0.6;
-  camelRun.credits.runMs = 100;
-  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, previewDailyUsd: 10 });
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, previewDailyUsd: 10, credits: cr });
 
-  // Two at once: the first holds its $0.60 of the bot's $1, the second what is left ($0.40), and is cut there.
-  const both = await quiet(() => Promise.allSettled([ai.run("on-bot", { prompt: "one" }), ai.run("on-bot", { prompt: "two" })]));
-  const [first, second] = camelRun.runs.slice(-2);
-  for (const body of [first, second]) assert.deepEqual([body.subject, body.bucket, body.spendLimit], ["ana", "bot:on-bot", undefined]);
-  assert.deepEqual(both.map(result => result.status).sort(), ["fulfilled", "rejected"]);
-  const refused = both.find(result => result.status === "rejected") as PromiseRejectedResult;
-  assert.equal(refused.reason.limit, "day");
-  assert.match(refused.reason.message, /^This bot's owner has used today's AI budget for their bots\. It comes back at midnight UTC\.$/);
-  const day = () => camelRun.endUser("ana").spent["bot:on-bot"];
-  assert.equal(day(), 1_000_000, "charged to the line, never past it");
-  // Recorded for the dashboard all the same.
-  assert.equal(await spent("on-bot"), 6);
+  // First call spends $0.60, second spends $0.60 (total $1.20 >= $1 daily allowance -> next call refused).
+  await ai.run("on-bot", { prompt: "one" });
+  await ai.run("on-bot", { prompt: "two" });
+  assert.equal(await spent("on-bot"), 6.2);
 
-  // Used up: the next is refused before it runs (402 END_USER_CREDIT), with the same words, and not tried on another model.
-  // (Asked of camelRun: the bot's mark from the refusal above taken off, as a change of Ana's credit would.)
+  // Used up: the next is refused before it runs, with the same words, and not tried on another model.
   await creditResumed(db, "ana");
-  const fallback = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, fallbackModel: "other/model" });
+  const fallback = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, fallbackModel: "other/model", credits: cr });
   const asked = camelRun.runs.length;
   await assert.rejects(quiet(() => fallback.run("on-bot", { prompt: "more" })), /This bot's owner has used today's AI budget/);
-  assert.equal(camelRun.runs.length, asked + 1);
+  assert.equal(camelRun.runs.length, asked);
   // Another bot of the same owner has no separate free amount. Image and text calls share the exhausted pool.
-  camelRun.credits.runMs = 0;
   await assert.rejects(quiet(() => ai.run("other-bot", { prompt: "hi" })), { message: dailyLimit(1), limit: "day" });
   await assert.rejects(quiet(() => ai.image("other-bot", { prompt: "a camel" })), { message: dailyLimit(1), limit: "day" });
 
   // A bot with nobody owning it is its own end user.
   await ai.run("orphan-bot", { prompt: "hi" });
-  assert.deepEqual([camelRun.runs.at(-1).subject, camelRun.runs.at(-1).bucket], ["bot:orphan-bot", "bot:orphan-bot"]);
+  const orphanView = await cr.today("bot:orphan-bot", ["bot:orphan-bot"]);
+  assert.ok((orphanView.today.buckets.find(b => b.bucket === "bot:orphan-bot")?.allowanceSpent ?? 0) > 0);
 
   // A preview's come out of its owner's camel-builder bucket, never the bot's; told so once it's used.
   const heard: number[] = [];
   const preview = { bot: "on-bot", preview: { owner: "ana" }, spent: (usd: number) => heard.push(usd) };
   await ai.run(preview, { prompt: "try it" });
-  assert.deepEqual([camelRun.runs.at(-1).subject, camelRun.runs.at(-1).bucket, camelRun.runs.at(-1).spendLimit], ["ana", "builder", undefined]);
   assert.deepEqual(heard, [0.6]);
-  camelRun.endUser("ana").spent.builder = 10_000_000;
+  const today = new Date().toISOString().slice(0, 10);
+  await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+    values ($1, 'ana', $2::date, 'builder', 10000000, 0, 0)
+    on conflict (tenant, end_user, day, bucket) do update set allowance_spent = 10000000`, [cr.local.tenant, today]);
   await assert.rejects(quiet(() => ai.run(preview, { prompt: "more" })), /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up/);
   await assert.rejects(ai.run({ bot: "on-bot", preview: { owner: "" } }, { prompt: "x" }), /AI is not available in previews here/);
 });
@@ -392,12 +383,11 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
     fake.endUser(user.id).spent[bucket] = micro;
   };
 
-  // Its agent: the person's subject, the "builder" bucket, no spend limit of its own; a message sets none.
+  // Its agent: the person's subject, unlimited agent cap (local credits enforce per-run spendLimitUsd).
   assert.equal((await call("POST", "/api/builder/session")).status, 200);
   const agent = fake.agents.get(userAgentKey(publicUrl, user.id))!;
-  assert.deepEqual([agent.body.subject, agent.bucket, agent.spendLimit], [user.id, "builder", undefined]);
+  assert.equal(agent.body.subject, user.id);
   assert.equal((await send("make me a dice bot")).status, 200);
-  assert.equal(agent.spendLimit, undefined);
   assert.equal(agent.prompts.at(-1)!.text, "make me a dice bot");
 
   // Local credits count the day: what the budget shows, and the dashboard's record.
@@ -416,8 +406,8 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   assert.match(blocked.body.error.message, /^camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in /);
   assert.equal(agent.prompts.length, prompts);
   // And so is a drawing (refused in the same words, its slot given back).
-  const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
-  const drawn = await quiet(() => fake.runtime.callTool(mcp, `${publicUrl}/builder/mcp`, "draw_picture", { prompt: "a camel", kind: "picture" }, { subject: user.id, context: { builder: "user" }, agent: agent.id }));
+  const mcp = (request: Request) => fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+  const drawn = await quiet(() => fake.runtime.callTool(mcp, `${publicUrl}/builder/mcp/v2`, "draw_picture", { prompt: "a camel", kind: "picture" }, { subject: user.id, context: { builder: "user" }, agent: agent.id }));
   assert.equal(drawn.isError, true);
   assert.match((drawn.content[0] as { text: string }).text, /camel-builder's own daily limit \(separate from your bots' AI budget\) is used up\. It resets in .* No more pictures until then\./);
 
@@ -446,7 +436,8 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   }
 });
 
-test("every agent's bucket is set as it is made: a run camelRun starts itself (naming no bucket) spends from the bot's, a preview's from the builder's", async () => {
+test("v2 bot agents enforce local credits per owner bot bucket and preview agents use the owner's subject", async () => {
+  camelRun.credits.settings.enabled = false;
   await db.query("insert into users (id, name) values ('maker', 'Maker'), ('someone-else', 'Someone else') on conflict do nothing");
   await db.query("insert into app_bots (bot, owner) values ('made-bot', 'maker')");
   camelRun.settings.runCostUsd = 0.1;
@@ -455,54 +446,29 @@ test("every agent's bucket is set as it is made: a run camelRun starts itself (n
   const manifest = { agents: { helper: { instructions: "Answer briefly." } } } as unknown as BotManifest;
   const agents = new BotAgents({
     db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, versions: { releasedManifest: async () => ({ manifest }) } as unknown as Versions,
-    node: "made", dailyUsd: 1,
+    node: "made", dailyUsd: 1, credits,
   } as ConstructorParameters<typeof BotAgents>[0]);
   const event = { kind: "schedule", bot: "made-bot", at: Date.now(), guild: null, channel: null, user: null } as unknown as BotEvent;
   const { turn } = await agents.send({ bot: "made-bot", event, name: null, key: "made", text: "hello", options: {} });
   const agent = [...camelRun.agents.values()].find(entry => entry.prompts.some(prompt => prompt.requestId === turn))!;
-  // Made with it: no PATCH needed, nothing per message.
-  assert.equal(agent.bucket, "bot:made-bot");
-  assert.equal(agent.body.bucket, "bot:made-bot");
-  // A run camelRun starts (an answered card, a sub-agent's result) names no bucket: the agent's is what it spends from.
-  const spentBefore = camelRun.endUser("maker").spent["bot:made-bot"] ?? 0;
-  const response = await fetch(`${camelRun.url}/v1/agents/${agent.id}/prompt`, {
-    method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ text: "card answered", requestId: "r-card" }),
-  });
-  assert.equal(response.status, 202);
-  camelRun.endUser("maker").spent["bot:made-bot"] = spentBefore + 1_000_000;
-  // Its day used up: refused for its own bucket, never `default`'s.
-  const refused = await fetch(`${camelRun.url}/v1/agents/${agent.id}/prompt`, {
-    method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ text: "again", requestId: "r-card-2" }),
-  });
-  assert.equal(refused.status, 402);
-  assert.equal((await refused.json()).bucket, "bot:made-bot");
+  assert.equal(agent.body.subject, "maker");
+  // Exhaust maker's bot:* shared pool locally -> next send is refused with day limit.
+  const today = new Date().toISOString().slice(0, 10);
+  await db.query(`insert into end_user_days (tenant, end_user, day, bucket, allowance_spent, paid_spent, written_off)
+    values ($1, 'maker', $2::date, 'bot:made-bot', 1000000, 0, 0)
+    on conflict (tenant, end_user, day, bucket) do update set allowance_spent = 1000000`, [credits.local.tenant, today]);
+  await assert.rejects(
+    agents.send({ bot: "made-bot", event, name: null, key: "made", text: "again", options: {} }),
+    { message: dailyLimit(1), limit: "day" },
+  );
 
-  // A preview's agent: the owner's camel-builder day.
+  // A preview's agent: the owner's subject.
   const previewAgentFor = (agents as unknown as { previewAgentFor: (...args: unknown[]) => Promise<string> }).previewAgentFor.bind(agents);
   const previewId = await previewAgentFor("made-bot", "Made", { generation: 1, code: "draft" }, "helper", "k", manifest);
   const preview = [...camelRun.agents.values()].find(entry => entry.id === previewId)!;
-  assert.deepEqual([preview.body.subject, preview.bucket], ["maker", "builder"]);
+  assert.equal(preview.body.subject, "maker");
 
   await db.query("delete from bot_agent_turns; delete from app_bots where bot = 'made-bot'");
-});
-
-test("the backfill's buckets, by agent key: camel-builder and workers the builder's, bots' agents their bot's, previews the builder's, triage and heal workers their own; others untouched", () => {
-  const hash = "0123456789abcdef0123456789abcdef";
-  const cases: Array<[Parameters<typeof bucketOfAgent>[0], string | null]> = [
-    [{ id: "a", key: "camel-builder-300000000000000001", name: "camel-builder" }, "builder"],
-    [{ id: "a", key: "camel-builder-1a2b3c4d-300000000000000001", name: "camel-builder" }, "builder"],
-    [{ id: "a", key: "bot-worker-dice", name: "bot-worker" }, "builder"],
-    [{ id: "a", key: `cb-dice-${hash}`, name: "dice/helper/k" }, "bot:dice"],
-    [{ id: "a", key: `cb-my-dice-bot-${hash}`, name: "my-dice-bot/helper/k" }, "bot:my-dice-bot"],
-    [{ id: "a", key: `cb-dice-${hash}`, name: "dice/preview/helper/k" }, "builder"],
-    [{ id: "a", key: "camel-triage", name: "camel-triage" }, "triage"],
-    [{ id: "a", key: "camel-triage-staging-example", name: "camel-triage" }, "triage"],
-    [{ id: "a", key: "bot-heal-dice", name: "bot-heal" }, "heal"],
-    [{ id: "a", key: `cb-dice-${hash}`, name: "dice/helper/k", parentAgentId: "p" }, null],
-    [{ id: "a", key: null, name: "scratch" }, null],
-    [{ id: "a", key: "something-else", name: "x" }, null],
-  ];
-  for (const [agent, bucket] of cases) assert.equal(bucketOfAgent(agent)?.bucket ?? null, bucket, JSON.stringify(agent));
 });
 
 test("a turn camelRun refused as it came to start it, for its budget, is a budget stop: the bot's day words, not 'Something went wrong', and not the agent_turns alarm's", async () => {

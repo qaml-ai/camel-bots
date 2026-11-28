@@ -1114,7 +1114,7 @@ test("security 12: live page builds neither read nor carry a script", async () =
   assert.equal(build.pages?.length, 10);
   assert.ok(build.manifest.ui?.methods?.save);
   assert.equal(h.queries.length, 1, "the page and release pointer are read together");
-  assert.match(h.queries[0]!, /select v.version, v.manifest, v.pages from bot_releases/);
+  assert.match(h.queries[0]!, /select v\.version, v\.manifest, v\.pages(?:, v\.blob_key)? from bot_releases/);
   assert.doesNotMatch(h.queries[0]!, /\bscript\b|\*/);
 });
 

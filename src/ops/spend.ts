@@ -1,7 +1,5 @@
-import { agentNotice } from "@camelai/run";
 import type { Db } from "../db.ts";
-import type { CamelRun, UsageDay } from "../app/camelrun.ts";
-import { runHistoryPass, type BackfillOptions, type BackfillResult, type HistoryPass } from "./activity.ts";
+import type { UsageDay } from "../app/camelrun.ts";
 import { clip } from "./events.ts";
 import { TEAM_SQL, USAGE_SQL } from "./queries.ts";
 import { previewSpent } from "../app/ai.ts";
@@ -213,68 +211,8 @@ export async function backfillUsage(db: Db, read: (days: number) => Promise<Usag
   return true;
 }
 
-// --- Backfill: camel-builder's days before they were read, from its history ---
-
-/** ops_state's key for the spend backfill (runHistoryPass): its progress and claim, `done` once over. */
+/** ops_state's key for the completed historical spend backfill (still read by spendReport). */
 export const SPEND_BACKFILL_KEY = "builder_spend_backfill";
-
-/**
- * What a history message cost: a model response's (`usage.cost.total`), or what a worker's notification says it spent
- * (`usage.costUsd`, with its sub-agents' and images'): camelRun rolls a worker's spend into camel-builder's limit then.
- * Compactions and transcribed audio aren't in the history, so a day rebuilt from it can read a little low.
- */
-export function historyCost(message: any): number {
-  if (message?.role === "assistant") {
-    const total = message.usage?.cost?.total;
-    return typeof total === "number" && Number.isFinite(total) && total > 0 ? total : 0;
-  }
-  const notice = agentNotice(message);
-  if (notice?.kind !== "notification" || !notice.usage) return 0;
-  const usage = notice.usage as Record<string, unknown>;
-  const usd = ["costUsd", "subagentCostUsd", "imageCostUsd"].reduce((sum, key) => sum + (typeof usage[key] === "number" && Number.isFinite(usage[key]) ? Number(usage[key]) : 0), 0);
-  return usd > 0 ? usd : 0;
-}
-
-/**
- * camel-builder's spend per UTC day rebuilt from each person's history (source 'history', on the agent read), for the
- * days before their counter was read: each priced message by the UTC day of its timestamp, kept for days before their
- * agent's current limit's day (that day is its counter's, read by the watcher) and before today, and for a day closed
- * with no reading ('unread', which it replaces); never over a day read already.
- */
-export const SPEND_PASS: HistoryPass = {
-  key: SPEND_BACKFILL_KEY,
-  name: "builder_spend_backfill",
-  count(message) {
-    const usd = historyCost(message);
-    if (!(usd > 0) || typeof message?.timestamp !== "number" || !Number.isFinite(message.timestamp)) return null;
-    return { day: new Date(message.timestamp).toISOString().slice(0, 10), amount: usd };
-  },
-  async write(db, owner, agent, perDay) {
-    if (!perDay.size) return { days: 0, messages: 0, usd: 0 };
-    const days = [...perDay.keys()];
-    // Before their current limit's day (its counter's), or a day closed with no reading at all; and never today.
-    const { rows } = await db.query(`
-      insert into builder_spend_daily (owner, day, agent, usd, source, closed)
-      select $1, kept.day, $4, kept.usd, 'history', true from unnest($2::date[], $3::numeric[]) as kept (day, usd)
-      where kept.day < ${UTC_TODAY} and (kept.day < coalesce((select a.spend_day from builder_agents a where a.owner = $1), ${UTC_TODAY})
-        or exists (select 1 from builder_spend_daily s where s.owner = $1 and s.day = kept.day and s.source = 'unread'))
-      on conflict (owner, day, agent) do update set usd = excluded.usd, source = 'history', updated_at = now()
-      where builder_spend_daily.source = 'unread'
-      returning to_char(day, 'YYYY-MM-DD') as day`, [owner, days, days.map(day => micro(perDay.get(day)!.amount)), agent]);
-    const kept = rows.map(row => perDay.get(row.day as string)!);
-    return { days: kept.length, messages: kept.reduce((sum, day) => sum + day.n, 0), usd: kept.reduce((sum, day) => sum + day.amount, 0) };
-  },
-};
-
-/**
- * Once ever, by the watcher's lease holder after builder_daily's backfill: camel-builder's spend for the days before it
- * was read as it went, rebuilt from each person's history in camelRun (SPEND_PASS), the way backfillBuilderHistory goes
- * (claimed, a person at a time, resumable after a drain, a failing person tried again and given up on after 5 tries).
- * Limits: an agent made again (forgetAgent) has only its own history; a deleted account's spend went with it.
- */
-export function backfillBuilderSpend(db: Db, camelRun: Pick<CamelRun, "history">, options: BackfillOptions = {}): Promise<BackfillResult> {
-  return runHistoryPass(db, camelRun, SPEND_PASS, options);
-}
 
 // --- The tool: spend per day by what it went to, who and what drove it, and the month against the cap ---
 

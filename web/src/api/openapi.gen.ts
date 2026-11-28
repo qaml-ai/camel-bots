@@ -1536,57 +1536,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/bots/{id}/preview/voice": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Start a live voice test of the saved code (a bot with listen): a camelRun voice call the browser joins over `url`'s socket; 409 voice_test_unavailable where camelRun can't hold one */
-        post: operations["postApiBotsBy_idPreviewVoice"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/bots/{id}/preview/voice/{session}/heard": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** What the live test's call heard (camelRun's utterance from the socket): a speech preview, the transcript its speech handler gets (the call's voice model answered it already) */
-        post: operations["postApiBotsBy_idPreviewVoiceBy_sessionHeard"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/bots/{id}/preview/voice/{session}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** End a live voice test */
-        delete: operations["deleteApiBotsBy_idPreviewVoiceBy_session"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/bots/{id}/voice/preview": {
         parameters: {
             query?: never;
@@ -3077,8 +3026,6 @@ export interface components {
             app: components["schemas"]["BotApp"] | null;
             /** @description People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app */
             chatsInDms: boolean;
-            /** @description Use the v2 voice service for Discord calls */
-            voiceV2?: boolean;
             /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, roger, will, brian, george, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
             voice: string;
             /** @description The released manifest voice character, overriding the saved Voice setting */
@@ -3338,8 +3285,6 @@ export interface components {
             avatarColor?: string | null;
             /** @description Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again */
             picture?: string | null;
-            /** @description Use the v2 voice service for Discord calls */
-            voiceV2?: boolean;
             /** @description The voice it speaks in, in voice calls */
             voice?: string;
         };
@@ -3857,40 +3802,6 @@ export interface components {
             /** @description null: the made-up server */
             guild: string | null;
         };
-        VoiceTestRequest: {
-            voice?: string | {
-                /** @enum {string} */
-                provider?: "openai" | "gemini" | "grok" | "elevenlabs";
-                id: string;
-                name?: string;
-                publicOwnerId?: string;
-                /** Format: uri */
-                previewUrl?: string;
-            };
-            style?: string;
-            bargeIn?: boolean;
-            pauseMs?: number;
-            language?: string;
-            vocabulary?: string[];
-        };
-        VoiceTest: {
-            session: string;
-            /** @description The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live when it talks */
-            url: string;
-            /** @description When the token stops letting a socket in */
-            expiresAt: number | string;
-            /** @description Whether the bot talks (its manifest's speak): a realtime brain; else it only transcribes */
-            speaks: boolean;
-        };
-        VoiceTestHeard: {
-            /** @description What the call heard, as camelRun's utterance gave it */
-            text: string;
-            /**
-             * @description Who said it, when not the person
-             * @enum {string}
-             */
-            as?: "alex" | "sam";
-        };
         Version: {
             version: number;
             /** @description Its label ("1.1", "2.0-beta"), shown beside its number; null without one */
@@ -3908,6 +3819,11 @@ export interface components {
                 id: string;
                 name: string;
             } | null;
+            /**
+             * @description How it was released (web, camel-builder, mcp, discord); absent when unknown
+             * @enum {string}
+             */
+            via?: "web" | "camel-builder" | "manager" | "mcp" | "discord";
             /** @description Whether its source was recorded: its files can be read, downloaded and rolled back to */
             hasSources: boolean;
             /** @description The version a rollback copied into this one */
@@ -8835,109 +8751,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewFile"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    postApiBotsBy_idPreviewVoice: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VoiceTestRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VoiceTest"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    postApiBotsBy_idPreviewVoiceBy_sessionHeard: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                session: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VoiceTestHeard"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PreviewRun"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    deleteApiBotsBy_idPreviewVoiceBy_session: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-                session: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description An error */

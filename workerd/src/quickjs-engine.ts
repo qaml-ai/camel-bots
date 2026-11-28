@@ -79,6 +79,19 @@ export interface ReturnedMeta {
   truncated: boolean;
 }
 
+export interface SqlExecStats {
+  /** Number of handler SQL statements executed (excluding readOnlyNoop). */
+  stmts: number;
+  /** Total SQLite rowsRead metered across all statements in this execution (handler + dry-runs + commit + delivery). */
+  rowsRead: number;
+  /** SQLite rowsWritten by committed handler statements (1x execution, excluding dry-runs and _camel_deliveries). */
+  rowsWritten: number;
+  /** SQLite rowsWritten inside rolled-back dry-run/replay transactions (NativeSqlSession.runDry overhead). */
+  dryRowsWritten: number;
+  /** SQLite rowsWritten by _camel_deliveries dedup (CREATE/INSERT/DELETE). */
+  deliveryRowsWritten: number;
+}
+
 export interface ExecuteResult {
   output: string[];
   truncated: boolean;
@@ -90,6 +103,8 @@ export interface ExecuteResult {
   deliveryRecorded?: boolean;
   /** Post-event SQLite database size in bytes reported by `BotShardDO` when native SQL ran. */
   databaseSizeBytes?: number;
+  /** Per-execution DO SQLite row metering reported by `BotShardDO` when native SQL ran. */
+  sqlStats?: SqlExecStats;
 }
 
 export type WireMessage =

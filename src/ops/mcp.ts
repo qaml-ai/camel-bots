@@ -861,6 +861,8 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
   return tools;
 }
 
+const cachedOpsInputSchemas = new WeakMap<z.ZodType, Record<string, unknown>>();
+
 export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, team } = config;
   const tools = [...opsTools(db, team, { dmStops: true, triage: config.triage, journey: config.journey, referrals: config.referrals, rewards: config.rewards }), ...(config.code ? [botCodeTool(db, config.code, config.node)] : []), botChangesTool(db)];
@@ -902,11 +904,18 @@ export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promis
     });
   }
   if (config.support) tools.push(...supportTools(db, config.support, team, config.supportUsers ?? [], config.node));
-  const toolList = tools.map(tool => ({
-    name: tool.name, title: tool.title, description: tool.description,
-    inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),
-    annotations: { title: tool.title, ...(tool.annotations ?? READ) },
-  }));
+  const toolList = tools.map(tool => {
+    let cached = cachedOpsInputSchemas.get(tool.input);
+    if (!cached) {
+      cached = (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>);
+      cachedOpsInputSchemas.set(tool.input, cached);
+    }
+    return {
+      name: tool.name, title: tool.title, description: tool.description,
+      inputSchema: cached,
+      annotations: { title: tool.title, ...(tool.annotations ?? READ) },
+    };
+  });
 
   const call = async (user: string, name: string, args: unknown) => {
     const tool = tools.find(entry => entry.name === name);

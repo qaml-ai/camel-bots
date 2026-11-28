@@ -5,8 +5,6 @@ export function createVoiceV2(deps: Dependencies) {
   const service = new VoiceService(deps);
   const host = new VoiceHost(service);
   return Object.assign(host, {
-    handles: service.handles.bind(service),
-    owns: service.owns.bind(service),
     webhook: service.webhook.bind(service),
     dispatch: service.dispatch.bind(service),
     handle: service.handle.bind(service),

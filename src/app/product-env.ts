@@ -1,5 +1,5 @@
 // main.ts and the builder eval build the node's product settings here so an eval runs what production runs.
-import { builderTemplates, builderThinking as thinkingLevel, builderWeb } from "../api/builder.ts";
+import { builderTemplates, builderWeb } from "../api/builder.ts";
 import { promptMode } from "../api/guides.ts";
 import { camelRunSkillsEnabled } from "../api/skills.ts";
 import { templateStartsMode } from "../api/template-starts.ts";
@@ -18,18 +18,19 @@ export type ProductOptions = ReturnType<typeof productOptionsFromEnv>;
 
 export function productOptionsFromEnv(env: Record<string, string | undefined>) {
   const gptCostMultiplier = parseGptCostMultiplier(env.GPT_CREDIT_MULTIPLIER, DEFAULT_GPT_COST_MULTIPLIER);
-  const builderThinking = thinkingLevel(env.BUILDER_THINKING);
   const builderPrompt = promptMode(env.BUILDER_PROMPT);
-  // camelRun's end-user credits keep camel-builder's and the bots' daily budgets, always (src/app/credits.ts). The old
-  // END_USER_CREDITS switch is gone: "on" (what production had) is ignored, and anything else stops the node, since it no
-  // longer turns anything off. The rollback is camelRun's (docs/operations/staged-rollouts.md).
-  if (env.END_USER_CREDITS && env.END_USER_CREDITS !== "on") throw new Error(`END_USER_CREDITS=${JSON.stringify(env.END_USER_CREDITS)} does nothing now: end-user credits are always on. To turn camelRun's metering off, see docs/operations/staged-rollouts.md ("Rolling back credits"); else unset it`);
-  if (env.END_USER_CREDITS_OWNERS) throw new Error("END_USER_CREDITS_OWNERS does nothing now: end-user credits are on for everyone. Unset it");
   // VOICE: `on`, bots with `listen` join voice channels and hear speech (src/app/voice.ts), with camelRun's voice.* webhooks
   // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
   if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
   const webhookSecret = env.CAMELRUN_WEBHOOK_SECRET;
   if (env.VOICE === "on" && !webhookSecret) throw new Error(`Set CAMELRUN_WEBHOOK_SECRET (see the README's "Run locally")`);
+  // VOICE_ELEVENLABS: opt-in to ElevenLabs voice provider (`on` or `true`). Off by default so ElevenLabs bots route to
+  // OpenAI Realtime (Azure credits).
+  const voiceElevenlabsRaw = env.VOICE_ELEVENLABS?.trim().toLowerCase();
+  if (voiceElevenlabsRaw && !["on", "true", "off", "false"].includes(voiceElevenlabsRaw)) {
+    throw new Error(`VOICE_ELEVENLABS is "on", "true", "off", "false" or unset, not ${JSON.stringify(env.VOICE_ELEVENLABS)}`);
+  }
+  const voiceElevenlabsEnabled = voiceElevenlabsRaw === "on" || voiceElevenlabsRaw === "true";
   // SHARED_PRESENCE: `on` once Discord granted the camel app its Presence intent (docs/operations/data-handling.md):
   // shared-app bots with `presence` read and hear members' presences. Off unless `on`: asking for an intent Discord
   // hasn't granted closes the gateway (4014), so it stays off until then.
@@ -72,11 +73,9 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
       decideDailyUsd: Number(env.DECIDE_DAILY_USD ?? 0.25),
       ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}),
       ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}),
-      ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}),
       ...(env.BUILDER_V2_MODEL ? { builderV2Model: env.BUILDER_V2_MODEL } : {}),
       ...(env.MANAGER_V2_MODEL ? { managerV2Model: env.MANAGER_V2_MODEL } : {}),
       ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}),
-      ...(builderThinking ? { builderThinking } : {}),
       builderPrompt,
       builderWeb: builderWeb(env.BUILDER_WEB),
       builderTemplates: builderTemplates(env.BUILDER_TEMPLATES),
@@ -93,7 +92,7 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
     // camel's Roblox OAuth app for the link page (src/api/roblox-link.ts): both or neither. Without it the page links by
     // a code in the person's Roblox profile only (docs/operations/roblox.md).
     ...(env.ROBLOX_CLIENT_ID && env.ROBLOX_CLIENT_SECRET ? { roblox: { oauth: { clientId: env.ROBLOX_CLIENT_ID, clientSecret: env.ROBLOX_CLIENT_SECRET } } } : {}),
-    ...(env.VOICE === "on" && webhookSecret ? { voice: { webhookSecret } } : {}),
+    ...(env.VOICE === "on" && webhookSecret ? { voice: { webhookSecret, ...(voiceElevenlabsEnabled ? { elevenlabsEnabled: true } : {}) } } : {}),
     publicLinks,
     templateStarts: startsMode,
     referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },

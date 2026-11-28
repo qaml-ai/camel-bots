@@ -138,7 +138,7 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   // camel-builder: set_bot_profile's picture is the bot's in Camel too, and update_bot's emoji replaces it, but only
   // while the bot has no look in Discord: there its emoji is drawn by the web app, so camel-builder leaves it to the
   // person (and won't take the picture away there either). Its picture stays one.
-  const tools = `${publicUrl}/builder/mcp`;
+  const tools = `${publicUrl}/builder/mcp/v2`;
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; approvedBy?: Record<string, unknown> } = {}) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) } };
@@ -147,11 +147,11 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
         method: "POST", body: JSON.stringify(message),
         headers: {
           "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } })}`,
         },
       })
       : await camelRun.runtime.request(tools, message, identity);
-    const result = (await (await fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
+    const result = (await (await fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
     const text = (result.content[0] as { text: string }).text;
     return result.isError ? text : JSON.parse(text);
   };
@@ -161,8 +161,8 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
   assert.deepEqual([(await listed(dice)).picture, (await listed(dice)).avatarColor], [null, null]);
   // A picture from its files: its look's and its picture in Camel.
   await call("open_bot", { bot: "dice" });
-  const draft = (await db.query("select draft_volume from app_bots where bot = $1", [dice])).rows[0].draft_volume as string;
-  camelRun.volumes.get(draft)!.files.set("/face.png", { content: PNG, version: 1 });
+  const repoId = (await db.query("select repo_id from app_bots where bot = $1", [dice])).rows[0].repo_id as string;
+  camelRun.writeRepoFile(repoId, "/face.png", PNG);
   await call("set_bot_profile", { bot: dice, avatar: "/bot/face.png" }, { key: "s-1", approvedBy: { via: "api", from: USERS.ana.id } });
   const picture = (await listed(dice)).picture!;
   assert.deepEqual(Buffer.from(await (await fetch(`${base}${picture}`)).arrayBuffer()), PNG);

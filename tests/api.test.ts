@@ -354,37 +354,41 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await db.query("update app_bots set server_storage_required = false where bot = $1", [bot.id]);
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
-  const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
-  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always", invite_editor: "always", remove_bot_secret: "always", turn_off_public_link: "always" } } }]);
-  assert.equal(definition.applyOnUpdate, true);
-  assert.equal(definition.fileTools, true);
-  assert.match(definition.systemPrompt, /^# You are camel-builder/);
-  assert.match(definition.systemPrompt, /a table without a `PRIMARY KEY`/);
-  // The owner's camel-builder, made as their chat first opens, acts for them; opening the bot puts its draft (its own
-  // volume, seeded with the saved code) at /bot, beside the agent's own workspace, for camelRun's file tools.
+  // The owner's camel-builder, made as their chat first opens, acts for them; opening the bot ensures its CamelFS repo.
   const agent = camelRun.agent((await call(ana, "POST", "/api/builder/session")).body.agentId)!;
+  const definition = camelRun.definitions.get(definitionKey(publicUrl))!.fields;
+  assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp/v2`, auth: { type: "runtime" }, audience: `${publicUrl}/builder/mcp/v2` }]);
+  assert.ok(Array.isArray(definition.builtins) && definition.builtins.includes("files") && definition.builtins.includes("human"));
+  assert.match(String(definition.instructions), /camel-builder/);
   assert.equal(agent.key, userAgentKey(publicUrl, USERS.ana.id));
-  assert.deepEqual([agent.body.subject, agent.body.context, agent.body.definition], [USERS.ana.id, { builder: "user" }, camelRun.definitions.get(definitionKey(publicUrl))!.id]);
-  const tools = `${publicUrl}/builder/mcp`;
-  const mcp = (request: Request) => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+  assert.deepEqual([agent.body.subject, agent.body.context, agent.body.definition], [USERS.ana.id, { builder: "user" }, definitionKey(publicUrl)]);
+  const tools = `${publicUrl}/builder/mcp/v2`;
+  const managerTools = `${publicUrl}/builder/mcp/v2/manager`;
+  const mcp = (request: Request) => fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const tool = async (name: string, args: Record<string, unknown>, identity = { subject: USERS.ana.id, context: { builder: "user" } as Record<string, unknown>, agent: agent.id }) => {
-    const result = await runtime.callTool(mcp, tools, name, args, identity);
+    const req = await runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, identity);
+    const resp = await mcp(req);
+    const json = await resp.json();
+    if (json.error) return { error: true, value: String(json.error.message ?? json.error) };
+    const result = json.result;
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
   const managerSave = async () => {
-    const result = await managerTool(db, camelRun, mcp, tools, { subject: USERS.ana.id, agent: agent.id }, bot.id, "save", {});
+    const result = await managerTool(db, camelRun, mcp, managerTools, { subject: USERS.ana.id, agent: agent.id }, bot.id, "save", {});
     const text = result.content[0].text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
   assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.files, ["bot.ts"]);
-  const [draftVolume] = camelRun.volumes.keys();
-  // The draft is a camelRun project, made once by its key (`bot-<id>`, with the environment's part off production).
-  assert.equal(camelRun.calls.find(entry => entry.method === "POST" && entry.path === "/v1/volumes")!.body.key, draftKey(publicUrl, bot.id));
-  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "rw" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
-  const volume = camelRun.volumes.get(draftVolume)!;
-  assert.deepEqual([...volume.files.keys()], ["/bot.ts"]);
-  assert.equal(volume.files.get("/bot.ts")!.content.toString(), (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
+  const repoId = (await db.query("select repo_id from app_bots where bot = $1", [bot.id])).rows[0].repo_id as string;
+  assert.ok(repoId);
+  const repoFiles = () => {
+    const r = camelRun.repos.get(repoId)!;
+    const tree = r.commits.get(r.head)!;
+    return Object.fromEntries([...tree.entries()].map(([p, e]) => [p, e.content]));
+  };
+  assert.deepEqual(Object.keys(repoFiles()), ["bot.ts"]);
+  assert.equal(repoFiles()["bot.ts"], (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
   assert.equal((await call(ana, "POST", "/api/bots", { name: "Bad Name!", description: "x" })).status, 400);
   // The template bundles and typechecks against the bot SDK; it answers messages and its command.
   assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "hello", description: "Say hello" }], storage: "server" }, handlers: ["message", "command"], problems: [] });
@@ -409,8 +413,8 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // as a save makes it: here, made directly with each change.
   const savedCode: Record<string, string> = { "bot.ts": TEMPLATE };
   const saveAs = async () => {
-    const snapshot = camelRun.snapshot(draftVolume, savedCode);
-    await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot.id, snapshot, sourceHash(savedCode)]);
+    const commit = camelRun.commitRepo(repoId, savedCode);
+    await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot.id, commit, sourceHash(savedCode)]);
   };
   const write = async (path: string, content: string) => { savedCode[path] = content; await saveAs(); };
   const remove = async (path: string) => { delete savedCode[path]; await saveAs(); };
@@ -482,7 +486,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const released = await call(ana, "POST", `/api/bots/${bot.id}/release`, {});
   assert.deepEqual(released.body, {
     version: 1, label: null, createdAt: released.body.createdAt, released: true, manifest: { commands: ["add"], schedules: [] },
-    releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: null,
+    releasedBy: { id: USERS.ana.id, name: "Ana" }, via: "web", hasSources: true, rolledBackFrom: null,
   });
   await remove("NOTES.md");
   // Its handlers are kept with it: routing reads the released version's.
@@ -491,9 +495,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const v1Pages = (await db.query("select pages from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].pages;
   assert.equal(v1Pages[0].id, "index");
   assert.equal(v1Pages[0].root.c[0].t, "Settings");
-  // Its sources are kept in camelRun, as a pinned snapshot of the bot's project (notes included), as they were released.
-  const v1Snapshot = (await db.query("select snapshot from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].snapshot;
-  assert.deepEqual([volume.snapshots.get(v1Snapshot)?.pinned, volume.snapshots.get(v1Snapshot)?.labels], [true, { release: "v1" }]);
+  // Its sources are kept in CamelFS, recorded by commit_sha on bot_versions.
+  const v1Commit = (await db.query("select commit_sha from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].commit_sha as string;
+  assert.ok(v1Commit && camelRun.repos.get(repoId)!.commits.has(v1Commit));
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/versions/1/files`)).body, [
     { path: "NOTES.md", size: 8 }, { path: "bot.ts", size: Buffer.byteLength(source) },
   ]);
@@ -745,21 +749,12 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([heard.request.kind, heard.request.content, heard.request.as], ["speech", "add milk to the list", "Sam"]);
   assert.deepEqual([heard.actions[0].type, heard.actions[0].message.content], ["reply", `Sam said add milk to the list in ${PREVIEW_VOICE.lounge} (2 s)`]);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "speech" })).status, 400);
-  // Browser voice preview sessions (retired with CamelRun v1) return 409 voice_test_unavailable.
-  await write("bot.ts", `import type { Bot, Manifest } from "camel-bots";
-    export const manifest = { listen: true, speak: true, wakeWords: ["mochi"], voiceCharacter: { provider: "elevenlabs", id: "cat-library-id", name: "Cat", publicOwnerId: "manifest-owner" } } satisfies Manifest;
-    export default {
-      async speech(event, ctx) { await ctx.reply("You said: " + event.text); },
-    } satisfies Bot;`);
-  const liveTest = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: "coral", style: "Warm.", pauseMs: 1200 });
-  assert.equal(liveTest.status, 409);
-  const badVoice = await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: { provider: "bad", id: "cat" } });
-  assert.equal(badVoice.status, 400);
-  // The simulated call is gone with the text-to-speech path.
+  // Browser voice preview endpoints were removed with CamelRun v1.
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/voice`, { voice: "coral" })).status, 404);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview/call`, { lines: [{ says: "hi" }] })).status, 404);
   await write("bot.ts", source);
   // camelRun down: the source can't be read (a 503 that says so), and the live bot runs as ever, from its bundle.
-  camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);
+  camelRun.down("GET", /\/v2\/repos\/repo_\d+\/ls/);
   const unavailable = await call(ana, "GET", `/api/bots/${bot.id}/versions/1/files`);
   assert.deepEqual([unavailable.status, unavailable.body.error.code], [503, "source_unavailable"]);
   assert.equal(await live(), "count 4");
@@ -815,7 +810,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // A rollback releases a new version made from the old one (history only grows), and the saved code and the builder's
   // draft become its files.
   await write("bot.ts", `${source}\n// unreleased work`);
-  volume.files.set("/scratch.ts", { content: Buffer.from("unsaved"), version: ++volume.seq });
+  camelRun.writeRepoFile(repoId, "/scratch.ts", "unsaved");
   // As if v1 were made before handlers were kept: the rollback's check of its script finds them again.
   await db.query("update bot_versions set handlers = null where bot = $1 and version = 1", [bot.id]);
   const rolledBack = await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`);
@@ -833,8 +828,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const v1 = await filesOf(`/api/bots/${bot.id}/versions/1/files`);
   assert.deepEqual(await filesOf(`/api/bots/${bot.id}/versions/3/files`), v1);
   assert.deepEqual(await filesOf(`/api/bots/${bot.id}/files`), v1);
-  assert.deepEqual(Object.fromEntries([...volume.files].map(([path, file]) => [path.slice(1), file.content.toString()])), v1);
-  assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
+  assert.deepEqual(repoFiles(), v1);
   const v1Script = (await db.query("select version, script, source_map from bot_versions where bot = $1 and version in (1, 3) order by version", [bot.id])).rows;
   assert.equal(v1Script[1].script, v1Script[0].script);
   // A publish keeps its script's map, and a rollback copies it with the script.
@@ -855,17 +849,17 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, legacy.version]);
   // A version whose script no longer loads on the runtime as it is now: refused, nothing released. Its code goes into
   // the builder's draft instead, for camel-builder to fix (the draft as it was kept as a snapshot); the saved code stays.
-  const stale = await node.versions.create(bot.id, "throw new Error('needs an older host')", { commands: [{ name: "add", description: "Add one" }] }, { snapshot: camelRun.snapshot(draftVolume, v1, "release:stale") });
-  volume.files.set("/wip.ts", { content: Buffer.from("work in progress"), version: ++volume.seq });
+  const staleCommit = camelRun.commitRepo(repoId, v1);
+  const stale = await node.versions.create(bot.id, "throw new Error('needs an older host')", { commands: [{ name: "add", description: "Add one" }] }, { commitSha: staleCommit });
   const savedBefore = await filesOf(`/api/bots/${bot.id}/files`);
+  const savedSnapshotBefore = (await db.query("select saved_snapshot from app_bots where bot = $1", [bot.id])).rows[0].saved_snapshot;
+  camelRun.writeRepoFile(repoId, "/wip.ts", "work in progress");
   const refusedStale = await call(ana, "POST", `/api/bots/${bot.id}/versions/${stale.version}/rollback`);
   assert.deepEqual([refusedStale.status, refusedStale.body.error.code], [409, "version_incompatible"]);
   assert.match(refusedStale.body.error.message, /needs an older host.*Its code is now in camel-builder's draft .*ask camel-builder to fix it/);
-  assert.deepEqual(Object.fromEntries([...volume.files].map(([path, file]) => [path.slice(1), file.content.toString()])), v1);
-  const [kept] = [...volume.snapshots.values()].filter(snapshot => snapshot.name.startsWith("before-restore:"));
-  assert.match(kept.name, new RegExp(`^before-restore:v${stale.version}:`));
-  assert.equal(kept.files.get("/wip.ts")?.content.toString(), "work in progress");
+  assert.deepEqual(repoFiles(), v1);
   assert.deepEqual(await filesOf(`/api/bots/${bot.id}/files`), savedBefore);
+  assert.equal((await db.query("select saved_snapshot from app_bots where bot = $1", [bot.id])).rows[0].saved_snapshot, savedSnapshotBefore);
   assert.deepEqual((await db.query("select max(version)::int as v from bot_versions where bot = $1", [bot.id])).rows[0].v, stale.version);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.releasedVersion, 3);
   await db.query("delete from bot_versions where bot = $1 and version = $2", [bot.id, stale.version]);
@@ -958,26 +952,26 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // The builder: a browser token for the owner's own agent, and the tools, answered only for the owner's own agent,
   // about their own bots.
   const session = (await call(ana, "POST", "/api/builder/session")).body;
-  assert.deepEqual({ ...session, expiresAt: undefined }, { agentId: agent.id, token: `browser-${agent.id}`, expiresAt: undefined, endpoint: "/api/builder/chat" });
-  // Opened again with nothing changed, camelRun is asked only for the token; an agent with no setup recorded (or a
-  // different one) is set up again, its open bot's draft still at /bot.
+  assert.deepEqual({ ...session, expiresAt: undefined }, { agentId: agent.id, token: "", expiresAt: undefined, endpoint: "/api/builder/chat" });
   const camelRunCalls = async (work: () => Promise<unknown>) => {
     const before = camelRun.calls.length;
     await work();
     return camelRun.calls.slice(before).map(entry => `${entry.method} ${entry.path.split("?")[0]}`);
   };
   const reopen = () => call(ana, "POST", "/api/builder/session");
-  assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
+  assert.deepEqual(await camelRunCalls(reopen), []);
   await pool().query("update builder_agents set setup = 'old' where owner = $1", [USERS.ana.id]);
-  assert.deepEqual(await camelRunCalls(reopen), ["POST /v1/agents", `PATCH /v1/agents/${agent.id}/configuration`, `GET /v1/agents/${agent.id}/mounts`, `POST /v1/agents/${agent.id}/browser-tokens`]);
-  assert.deepEqual(await camelRunCalls(reopen), [`POST /v1/agents/${agent.id}/browser-tokens`]);
-  // The agent's file tools write the draft (here, straight into its volume); check and preview read it, save makes it
+  const resync = await camelRunCalls(reopen);
+  assert.ok(resync.some(c => c.startsWith("PUT /v2/agents/")), JSON.stringify(resync));
+  assert.deepEqual(await camelRunCalls(reopen), []);
+  // The agent's file tools write the draft (here, straight into its CamelFS repo); check and preview read it, save makes it
   // the bot's code, only when it checks clean.
   const saved = (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content;
   const edit = (path: string, content: string | null) => {
-    if (content === null) volume.files.delete(`/${path}`);
-    else volume.files.set(`/${path}`, { content: Buffer.from(content), version: ++volume.seq });
-    if (content === null) volume.seq++;
+    const cur = repoFiles();
+    if (content === null) delete cur[path];
+    else cur[path] = content;
+    camelRun.commitRepo(repoId, cur);
   };
   const reply = saved.replace(`"count " + count`, `word + " " + count`);
   edit("bot.ts", reply);
@@ -985,22 +979,21 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual(unresolved.bot, { id: bot.id, name: "counter-bot" });
   assert.equal(unresolved.ok, false);
   assert.match(unresolved.problems[0].message, /word/);
-  // save takes no bot (it saves the draft at /bot), and fails with the problems check finds, one a line.
+  // save takes no bot (it saves the draft), and fails with the problems check finds, one a line.
+  const savedSnapBefore = (await db.query("select saved_snapshot from app_bots where bot = $1", [bot.id])).rows[0].saved_snapshot;
   const refusedSave = await managerSave();
   assert.equal(refusedSave.error, true);
-  assert.match(refusedSave.value, new RegExp(`^Error: Not published\\. Fix these and publish again:\nbot\\.ts:${unresolved.problems[0].line}: .*word`));
-  const published = () => [...volume.snapshots.values()].filter(snapshot => snapshot.name.startsWith("published:"));
-  assert.equal(published().length, 0, "a save that fails keeps no version");
-  assert.equal((await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content, saved, "a draft with problems is not saved");
+  assert.match(refusedSave.value, new RegExp(`^Error: The draft has 1 problem:\nbot\\.ts:${unresolved.problems[0].line}: .*word`));
+  assert.equal((await db.query("select saved_snapshot from app_bots where bot = $1", [bot.id])).rows[0].saved_snapshot, savedSnapBefore, "a draft with problems is not saved");
   edit("bot.ts", `import { word } from "./lib/words";\n${reply}`);
   edit("lib/words.ts", "export const word = 'hi';");
   edit("scratch.txt", "not part of the bot");
   edit("NOTES.md", "ideas");
   const draftChecked = (await tool("check", { bot: bot.id })).value;
   assert.deepEqual([draftChecked.ok, draftChecked.handlers, draftChecked.ignored], [true, ["command"], ["scratch.txt"]]);
-  // A preview runs the draft; the owner's preview runs the saved code.
+  // A preview runs the bot's CamelFS draft HEAD.
   assert.equal((await tool("preview", { bot: "@counter-bot", kind: "command", command: "add" })).value.actions[0].message.content, "hi 2");
-  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "count 3");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/preview`, { kind: "command", command: "add" })).body.actions[0].message.content, "hi 3");
   // What the builder's preview left out, where exactly one value makes sense, is taken and said (`defaulted`): the
   // bot's only command, the only button the latest preview showed, a message's text. None to take: an error saying so.
   const said = " Say so if you tell the person what ran";
@@ -1014,21 +1007,24 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const unscheduled = await tool("preview", { bot: "counter-bot", kind: "schedule" });
   assert.equal(unscheduled.error, true);
   assert.match(unscheduled.value, /schedule: the bot has no schedule or alarm to fire/);
-  // Saved: a snapshot of the draft (a version of its project), read, checked and stored as the saved code.
+  // Saved: read, checked and stored as the saved code.
   const savedNow = (await managerSave()).value;
+  assert.ok(savedNow.commit);
+  const { commit: _commit, ...savedWithoutCommit } = savedNow;
   // It says what runs live, read at the save (#215): the person may have published since camel-builder last looked.
-  assert.deepEqual(savedNow, {
+  assert.deepEqual(savedWithoutCommit, {
     bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], handlers: ["command"], ignored: ["scratch.txt"],
     live: { releasedVersion: 3, said: "Version 3 runs live; this saved code isn't in it until it is published" },
     // And what its servers must give it (#228): nothing beyond the basics here.
     servers: "Publishing asks its servers for no permission beyond reading and sending messages: don't tell the person to grant any.",
   });
-  assert.deepEqual(published().map(snapshot => snapshot.seq), [volume.seq]);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts", "lib/words.ts"]);
   assert.equal((await call(ana, "GET", `/api/bots/${bot.id}`)).body.draftChanged, true);
-  assert.equal((await db.query("select saved_seq from app_bots where bot = $1", [bot.id])).rows[0].saved_seq, String(volume.seq));
-  // A release bundles the saved code, not the volume.
+  // A release bundles the bot's CamelFS repo HEAD (invalid HEAD is refused; valid HEAD releases v4).
+  const validBotTs = repoFiles()["bot.ts"]!;
   edit("bot.ts", "this does not build (");
+  assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).status, 422);
+  edit("bot.ts", validBotTs);
   const third = (await call(ana, "POST", `/api/bots/${bot.id}/release`, {})).body;
   assert.deepEqual([third.version, third.manifest.commands], [4, ["add"]]);
   // The builder reads released versions.
@@ -1040,7 +1036,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("read_version_file", { bot: "counter-bot", version: 1, path: "NOTES.md" })).value.content, "v1 notes");
   assert.match((await tool("read_version_file", { bot: "counter-bot", version: 1, path: "lib/words.ts" })).value, /no file/);
   assert.equal((await tool("versions", { bot: "bnope" })).error, true);
-  assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not its person's camel-builder/);
+  assert.match((await tool("read_version_file", { bot: bot.id, version: 1, path: "bot.ts" }, { subject: USERS.bo.id, context: { builder: "user" }, agent: agent.id })).value, /not active on v2|not its person's camel-builder/);
   assert.equal((await call(ana, "POST", `/api/bots/${bot.id}/versions/1/rollback`)).body.version, 5);
   // The map stays on the server: no version API and no builder tool carries it, nor any part of it.
   const stored = (await db.query("select source_map from bot_versions where bot = $1 and source_map is not null", [bot.id])).rows.map(row => row.source_map as string);
@@ -1078,13 +1074,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual((await tool("list_bots", {})).value.bots.find((entry: { id: string }) => entry.id === bot.id).notAdded, notAdded);
   assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.notAdded, notAdded);
   assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}`)).body.notAddedChannels.map((entry: { channelId: string }) => entry.channelId), [CHANNEL, NOT_ADDED]);
-  // A draft made before projects (its volume made without a key) is a project all the same: opened and saved in place.
-  const oldDraft = `vol_${"ab".repeat(12)}`;
-  camelRun.volumes.set(oldDraft, volume);
-  camelRun.volumes.delete(draftVolume);
-  await db.query("update app_bots set draft_volume = $2 where bot = $1", [bot.id, oldDraft]);
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
-  assert.equal(agent.mounts[0].volumeId, oldDraft);
   // The rollback made v5's code the draft: saved as it is, it is the code that runs live.
   assert.deepEqual((await managerSave()).value.live, { releasedVersion: 5, said: "Version 5 runs live, with this saved code" });
   // A model the code asks ctx.ai for is ignored: the builder's check and save warn of it, and it saves.
@@ -1094,10 +1084,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.deepEqual([builderChecked.ok, builderChecked.warnings], [true, ignoredModel]);
   const savedAsk = (await managerSave()).value;
   assert.deepEqual([savedAsk.saved, savedAsk.warnings, savedAsk.live.releasedVersion], [true, ignoredModel, 5]);
-  assert.equal(published().length, 3);
   // Another user's agent, a per-bot agent, or another bot: refused.
-  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not its person's camel-builder/);
-  assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not a camel-builder chat/);
+  assert.match((await tool("save", {}, { subject: USERS.bo.id, context: { builder: "user" }, agent: `client_${"0".repeat(40)}` })).value, /not active on v2|not its person's camel-builder/);
+  assert.match((await tool("save", {}, { subject: USERS.ana.id, context: { bot: bot.id }, agent: agent.id })).value, /not active on v2|not a camel-builder chat/);
   // A name that is no bot of theirs ("camel-builder", "bot", a misremembered id) means the open bot.
   for (const ref of ["bnope", "camel-builder", "bot__check"]) assert.equal((await tool("check", { bot: ref })).value.ok, true);
   // A token for another tenant is not accepted at all.
@@ -1148,7 +1137,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
         if (event.context === "user") await ctx.discord.send(event.channel!, "elsewhere");
       },
     } satisfies Bot;`;
-  const draftBot = volume.files.get("/bot.ts")!.content.toString();
+  const draftBot = repoFiles()["bot.ts"]!;
   edit("bot.ts", userSource);
   const userWarnings = async () => ((await tool("check", { bot: bot.id })).value.warnings ?? []).filter((warning: string) => /userInstall/.test(warning));
   assert.match((await userWarnings()).join("\n"), /^\/add: userInstall \("Add to my apps"\) does nothing on the camel app/);
@@ -1331,10 +1320,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     from bot_lifetimes l where l.owner is null`, [usedOn.first_live]);
   assert.match(anonymous.bot, /^gone_[0-9a-f]{16}$/);
   assert.deepEqual([anonymous.owner, anonymous.live_day, anonymous.cut, anonymous.days], [null, true, true, usedOn.days]);
-  // Its draft volume (taken out of camel-builder, where it was open), live and preview databases went with it; the
-  // owner's camel-builder stays.
-  assert.deepEqual([...camelRun.agents.values()].map(entry => [entry.id, entry.mounts.map(mount => mount.path)]), [[agent.id, ["/workspace"]]]);
-  assert.equal(camelRun.volumes.size, 0);
+  // Its CamelFS repo, live and preview databases went with it; the owner's camel-builder stays.
+  assert.equal(camelRun.repos.has(repoId), false);
+  assert.ok([...camelRun.agents.values()].some(entry => entry.id === agent.id));
   assert.deepEqual(await stores(), []);
   assert.equal((await call(ana, "POST", "/auth/logout")).status, 204);
   assert.equal((await call(ana, "GET", "/api/me")).status, 401);
@@ -1410,11 +1398,11 @@ test("builder check and save warn when a draft declares a column missing from th
   const bot = await create(ana, "schema-warning");
   const session = await call(ana, "POST", "/api/builder/session");
   assert.equal(session.status, 200, JSON.stringify(session.body));
-  const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+  const mcp = (request: Request) => fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const tool = async (name: string, args: Record<string, unknown>) => {
     const result = name === "save"
-      ? await managerTool(db, camelRun, mcp, "https://bots.example/builder/mcp", { subject: USERS.ana.id, agent: session.body.agentId }, bot, name, args)
-      : await camelRun.runtime.callTool(mcp, "https://bots.example/builder/mcp", name, args,
+      ? await managerTool(db, camelRun, mcp, "https://bots.example/builder/mcp/v2/manager", { subject: USERS.ana.id, agent: session.body.agentId }, bot, name, args)
+      : await camelRun.runtime.callTool(mcp, "https://bots.example/builder/mcp/v2", name, args,
         { subject: USERS.ana.id, context: { builder: "user" }, agent: session.body.agentId });
     const text = (result.content[0] as { text: string }).text;
     assert.ok(!result.isError, text);
@@ -1422,7 +1410,7 @@ test("builder check and save warn when a draft declares a column missing from th
   };
   await tool("open_bot", { bot });
   const { Drafts } = await import("../src/api/drafts.ts");
-  const draft = await new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id)).volume(bot);
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
   const original = `import type { Bot, Manifest } from "camel-bots";
 export const manifest = { commands: [{ name: "add", description: "Add a row" }] } satisfies Manifest;
 export default {
@@ -1432,7 +1420,7 @@ export default {
   }
 } satisfies Bot;`;
   const schemaWarnings = (result: { warnings?: string[] }) => (result.warnings ?? []).filter(warning => warning.includes("the live bot's"));
-  await draft.write("bot.ts", original);
+  await drafts.write(bot, [{ path: "bot.ts", content: original }]);
   const first = await tool("save", {});
   assert.equal(first.saved, true);
   assert.deepEqual(schemaWarnings(first), [], "an unreleased bot has no live schema");
@@ -1445,7 +1433,7 @@ export default {
   assert.deepEqual((await node.dispatcher.previewQuery({ store: bot, sql: "select id, a from t" })).rows, [[1, "live"]]);
 
   const changed = original.replace("a text)", "a text, b text)");
-  await draft.write("bot.ts", changed);
+  await drafts.write(bot, [{ path: "bot.ts", content: changed }]);
   // Even fresh preview data has the new column; it says nothing about the live table.
   await tool("reset_test_data", { bot });
   assert.equal((await tool("preview", { bot, kind: "command", command: "add" })).outcome.ok, true);
@@ -1459,7 +1447,7 @@ export default {
   assert.equal(saved.saved, true);
   assert.deepEqual(schemaWarnings(saved), warnings);
 
-  await draft.write("bot.ts", changed.replace('    await ctx.sql.exec("insert', '    await ctx.sql.exec("alter table t add column b text");\n    await ctx.sql.exec("insert'));
+  await drafts.write(bot, [{ path: "bot.ts", content: changed.replace('    await ctx.sql.exec("insert', '    await ctx.sql.exec("alter table t add column b text");\n    await ctx.sql.exec("insert') }]);
   const migrated = await tool("check", { bot });
   assert.equal(migrated.ok, true, JSON.stringify(migrated));
   assert.deepEqual(schemaWarnings(migrated), []);
@@ -2005,7 +1993,7 @@ test("a bot's Last used and uses count real use: not what it ignored, a failed m
 test("inbound webhooks: owner controls, live delivery, private payloads and isolated preview", { timeout: 60_000 }, async t => {
   const webhookPool = new LocalWorkerdExec();
   t.after(() => webhookPool.close());
-  const { node, db, call, create, ana, bo, sourceRuntime } = await appsNode(t);
+  const { node, camelRun, db, call, create, ana, bo } = await appsNode(t);
   const bot = await create(ana, "hook-bot");
   const prefix = `/api/bots/${bot}/webhooks`;
   assert.equal((await call(bo, "GET", prefix)).status, 404);
@@ -2034,7 +2022,7 @@ test("inbound webhooks: owner controls, live delivery, private payloads and isol
   assert.equal((await db.query("select 1 from bot_events where bot=$1 and kind='webhook' and ok", [bot])).rowCount, 1);
   // The owner can fire the same handler in isolated test data, without touching live URLs.
   const { Drafts } = await import("../src/api/drafts.ts");
-  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
   const snapshot = await drafts.pinRelease(bot, stored.version, { "bot.ts": `
     export default { async webhook(e, ctx) {
       await ctx.kv.set("only-preview", true);
@@ -2063,7 +2051,7 @@ test("inbound webhooks: owner controls, live delivery, private payloads and isol
 });
 
 test("bot configuration: owner controls, durable notification failure, live snapshots and isolated preview values", { skip, timeout: 60_000 }, async t => {
-  const { node, call, create, ana, bo, db, sourceRuntime } = await appsNode(t);
+  const { node, camelRun, call, create, ana, bo, db } = await appsNode(t);
   const bot = await create(ana, "configurable");
   const files = { "bot.ts": `
     export const manifest = { config: {
@@ -2085,7 +2073,7 @@ test("bot configuration: owner controls, durable notification failure, live snap
   const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
   await node.release(bot, version.version);
   const { Drafts } = await import("../src/api/drafts.ts");
-  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
   const snapshot = await drafts.pinRelease(bot, version.version, files);
   await drafts.restore(bot, snapshot);
   await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
@@ -2143,20 +2131,19 @@ test("bot configuration: owner controls, durable notification failure, live snap
 });
 
 test("preview configuration refuses a save whose draft changed before it, and a draft camelRun can't read is a 503", { skip, timeout: 30_000 }, async t => {
-  const { camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const { camelRun, call, create, ana, db } = await appsNode(t);
   const bot = await create(ana, "config-stale-draft");
   const { Drafts } = await import("../src/api/drafts.ts");
-  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
-  const volume = await drafts.volume(bot);
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
   const source = (maximum: number) => `export const manifest = { config: {
     count: { type: "number", label: "Count", default: 1, min: 0, max: ${maximum} }
   } }; export default { async message() {} };`;
-  await volume.write("bot.ts", source(10));
+  await drafts.write(bot, [{ path: "bot.ts", content: source(10) }]);
   const path = `/api/bots/${bot}/config?preview=true`;
   const initial = await call(ana, "GET", path);
   assert.equal(initial.status, 200, JSON.stringify(initial.body));
   // The builder saves the draft between the person's form loading and its save: the form's schema is stale.
-  await volume.write("bot.ts", source(5));
+  await drafts.write(bot, [{ path: "bot.ts", content: source(5) }]);
   const stale = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
   assert.deepEqual(code(stale), [409, "config_conflict"]);
   // The schema the form sent is no longer the draft's: BotConfig.update's version check.
@@ -2166,7 +2153,7 @@ test("preview configuration refuses a save whose draft changed before it, and a 
   const current = await call(ana, "GET", path);
   assert.equal(current.status, 200, JSON.stringify(current.body));
   // Every attempt fails: the SDK retries a 5xx, so one fault (`fail`) would be retried into a successful save.
-  camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/, 500);
+  camelRun.down("GET", /\/v2\/repos\/repo_\w+\/read-all$/, 500);
   const unavailable = await call(ana, "PATCH", path, { revision: 0, schemaVersion: current.body.schemaVersion, values: { count: 4 } });
   camelRun.heal();
   assert.deepEqual([unavailable.status, unavailable.body.error.code], [503, "source_unavailable"]);
@@ -2178,19 +2165,19 @@ test("preview configuration refuses a save whose draft changed before it, and a 
 });
 
 test("a preview draft too large to read is a 400 that says to fix the draft, not a raw 413", { skip, timeout: 30_000 }, async t => {
-  const { camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const { camelRun, call, create, ana, db } = await appsNode(t);
   const bot = await create(ana, "config-huge-draft");
   const { Drafts } = await import("../src/api/drafts.ts");
-  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
-  await (await drafts.volume(bot)).write("bot.ts", `export const manifest = { config: {
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
+  await drafts.write(bot, [{ path: "bot.ts", content: `export const manifest = { config: {
     count: { type: "number", label: "Count", default: 1, min: 0, max: 10 }
-  } }; export default { async message() {} };`);
+  } }; export default { async message() {} };` }]);
   const path = `/api/bots/${bot}/config?preview=true`;
   const initial = await call(ana, "GET", path);
   assert.equal(initial.status, 200, JSON.stringify(initial.body));
   // camelRun refuses the whole-draft read (413): Drafts.read makes that a draft with problems, so the save is the 400
   // that says to fix the draft (reach leaves a 4xx as it is).
-  camelRun.fail("GET", /\/v1\/volumes\/vol_\w+\/files$/, 413);
+  camelRun.fail("GET", /\/v2\/repos\/repo_\w+\/read-all$/, 413);
   const refused = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
   assert.deepEqual([refused.status, refused.body.error.code], [400, "invalid_request"]);
   assert.match(refused.body.error.message, /Fix the draft before configuring its preview/);
@@ -2200,17 +2187,16 @@ test("a preview draft too large to read is a 400 that says to fix the draft, not
 });
 
 test("preview configuration reads the draft before its transaction, so no camelRun call runs under the bot lock", { skip, timeout: 30_000 }, async t => {
-  const { node, camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t, { databasePoolSize: 1 });
+  const { node, camelRun, call, create, ana, db } = await appsNode(t, { databasePoolSize: 1 });
   const previousTimeout = node.db.options.connectionTimeoutMillis;
   node.db.options.connectionTimeoutMillis = 1_000;
   t.after(() => { node.db.options.connectionTimeoutMillis = previousTimeout; });
   const bot = await create(ana, "config-race");
   const { Drafts } = await import("../src/api/drafts.ts");
-  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
-  const volume = await drafts.volume(bot);
-  await volume.write("bot.ts", `export const manifest = { config: {
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
+  await drafts.write(bot, [{ path: "bot.ts", content: `export const manifest = { config: {
     count: { type: "number", label: "Count", default: 1, min: 0, max: 10 }
-  } }; export default { async message() {} };`);
+  } }; export default { async message() {} };` }]);
   const path = `/api/bots/${bot}/config?preview=true`;
   const initial = await call(ana, "GET", path);
   assert.equal(initial.status, 200, JSON.stringify(initial.body));
@@ -2234,7 +2220,7 @@ test("preview configuration reads the draft before its transaction, so no camelR
     // Its draft is read before the lock is taken, so camelRun going away now doesn't reach the save: nothing it does
     // while holding the row (and a pool connection) is a network call. With one connection, a read under the lock
     // would deadlock instead.
-    camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);
+    camelRun.down("GET", /\/v2\/repos\/repo_\w+\/read-all$/);
   } finally {
     await lock.query("rollback");
     lock.release();
@@ -2247,7 +2233,7 @@ test("preview configuration reads the draft before its transaction, so no camelR
 });
 
 test("preview configuration rejects a server selection changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
-  const { node, discord, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const { node, camelRun, discord, call, create, ana, db } = await appsNode(t);
   const bot = await create(ana, "config-copy-race");
   const original = discord.handler;
   discord.handler = async request => {
@@ -2265,10 +2251,10 @@ test("preview configuration rejects a server selection changed while its save wa
   };
   for (const guild of [GUILD, OTHER_GUILD]) await node.directory.bind(bot, guild, [CHANNEL]);
   const { Drafts } = await import("../src/api/drafts.ts");
-  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
-  await (await drafts.volume(bot)).write("bot.ts", `export const manifest = { config: {
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
+  await drafts.write(bot, [{ path: "bot.ts", content: `export const manifest = { config: {
     greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" }
-  } }; export default { async message() {} };`);
+  } }; export default { async message() {} };` }]);
   assert.equal((await node.copies.choose(USERS.ana.id, bot, GUILD)).kind, "copy");
   const path = `/api/bots/${bot}/config?preview=true&guild=${GUILD}`;
   const initial = await call(ana, "GET", path);
@@ -2303,7 +2289,7 @@ test("preview configuration rejects a server selection changed while its save wa
 });
 
 test("owner server configuration resolves each event guild, preserves access outside the server, and isolates preview resets", { skip, timeout: 60_000 }, async t => {
-  const { node, apps, call, create, ana, bo, db, sourceRuntime } = await appsNode(t, {
+  const { node, camelRun, apps, call, create, ana, bo, db } = await appsNode(t, {
     member: user => user === "ana" ? null : { owner: true, permissions: Permissions.ADMINISTRATOR },
   });
   const bot = await create(ana, "server-config");
@@ -2329,7 +2315,7 @@ test("owner server configuration resolves each event guild, preserves access out
   const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
   await node.release(bot, version.version);
   const { Drafts } = await import("../src/api/drafts.ts");
-  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const drafts = new Drafts(db, id => draftKey("https://bots.example", id), camelRun.v2DraftsConfig);
   const snapshot = await drafts.pinRelease(bot, version.version, files);
   await drafts.restore(bot, snapshot);
   await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);

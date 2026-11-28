@@ -334,7 +334,7 @@ export default {
 `.trim();
 
 async function makeBotsHarness(db: any, cfs: ReturnType<typeof createFakeCamelFsV2>) {
-  const drafts = new Drafts(db, {} as never, bot => `bot-${bot}`, { url: cfs.url, apiKey: cfs.apiKey, fetch: cfs.fetcher });
+  const drafts = new Drafts(db, bot => `bot-${bot}`, { url: cfs.url, apiKey: cfs.apiKey, fetch: cfs.fetcher });
   const versions = new Versions(db);
   const bots = new Bots({
     db,
@@ -700,7 +700,7 @@ test("HTTP POST /api/bots/:id/draft/reset and GET /api/bots/:id/diff work end-to
   assert.equal(diffJson.summary.modified, 1);
   assert.equal(diffJson.files[0].path, "bot.ts");
 
-  // POST /api/bots/:id/draft/reset blocked with 409 when manager is busy
+  // POST /api/bots/:id/draft/reset and POST /api/bots/:id/release blocked with 409 when manager is busy
   busy = true;
   const busyRes = await api(new Request(`https://bots.example/api/bots/${bot}/draft/reset`, {
     method: "POST",
@@ -709,6 +709,13 @@ test("HTTP POST /api/bots/:id/draft/reset and GET /api/bots/:id/diff work end-to
   }));
   assert.equal(busyRes?.status, 409);
   assert.equal((await busyRes!.json()).error.code, "manager_busy");
+  const busyReleaseRes = await api(new Request(`https://bots.example/api/bots/${bot}/release`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-requested-with": "camel-bots", origin: "https://bots.example" },
+    body: JSON.stringify({}),
+  }));
+  assert.equal(busyReleaseRes?.status, 409);
+  assert.equal((await busyReleaseRes!.json()).error.code, "manager_busy");
 
   // POST /api/bots/:id/draft/reset succeeds once manager is idle
   busy = false;

@@ -5,8 +5,25 @@
 
 import { setTimeout as pause } from "node:timers/promises";
 import type { EndUser } from "@camelai/run";
-import { BUILDER_V2_RUNTIME, V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, type BuilderV2, type BuilderV2Tenant, type V2AgentUpsert, type V2Run } from "./builder-v2.ts";
-export { V2_COMPACT_THRESHOLD_TOKENS, type V2AgentUpsert };
+import {
+  BUILDER_V2_RUNTIME,
+  MANAGER_V2_COMPACT_ON_IDLE,
+  V2_COMPACT_ON_IDLE,
+  V2_COMPACT_THRESHOLD_TOKENS,
+  v2RecordFromRun,
+  type BuilderV2,
+  type BuilderV2Tenant,
+  type V2AgentUpsert,
+  type V2CompactOnIdle,
+  type V2Run,
+} from "./builder-v2.ts";
+export {
+  MANAGER_V2_COMPACT_ON_IDLE,
+  V2_COMPACT_ON_IDLE,
+  V2_COMPACT_THRESHOLD_TOKENS,
+  type V2AgentUpsert,
+  type V2CompactOnIdle,
+};
 import { encodeSkillSlug, type CamelRunSkillInput, type CamelRunSkillSummary } from "../api/skills.ts";
 
 /** Usage sums for an end user (served by LocalEndUserCredits in Postgres). Micro-USD. */
@@ -74,7 +91,7 @@ export interface RunResult {
   stopped?: string;
   reason?: string;
   limit?: "end_user" | "run" | "agent" | "tenant" | "credit";
-  usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number } | null;
+  usage?: { costUsd?: number; subagentCostUsd?: number; imageCostUsd?: number; inputTokens?: number; outputTokens?: number } | null;
   output?: unknown;
 }
 
@@ -121,10 +138,13 @@ function projectV2Message(row: {
 
 export class CamelRun {
   private readonly config: CamelRunConfig;
+  private readonly runKeys = new Map<string, string>();
   constructor(config: CamelRunConfig) { this.config = config; }
 
-  private get useV2(): boolean {
-    return !!this.config.v2;
+  private rememberRun(runId: string | undefined, requestId: string) {
+    if (!runId) return;
+    this.runKeys.set(runId, requestId);
+    if (this.runKeys.size > 1024) this.runKeys.delete(this.runKeys.keys().next().value!);
   }
 
   private get v2Origin(): string {
@@ -163,12 +183,12 @@ export class CamelRun {
     return body as T;
   }
 
-  /** Scan redrawn image bytes (`POST /v2/moderations/images` when v2 is configured). */
+  /** Scan redrawn image bytes (`POST /v2/moderations/images`). */
   moderateImage(bytes: Uint8Array, contentType: "image/jpeg" | "image/png", signal: AbortSignal): Promise<unknown> {
-    return this.call<unknown>("POST", this.useV2 ? "/v2/moderations/images" : "/v1/moderations/images", { bytes, headers: { "content-type": contentType }, signal });
+    return this.call<unknown>("POST", "/v2/moderations/images", { bytes, headers: { "content-type": contentType }, signal });
   }
 
-  /** Start a run (`POST /v2/agents/:id/runs` when v2 is configured). */
+  /** Start a run (`POST /v2/agents/:id/runs`). */
   async prompt(agentId: string, input: {
     text: string; requestId: string; from?: { id: string; name: string }; spendLimit?: { usd: number }; metadata?: Record<string, string>;
     bucket?: string;
@@ -176,12 +196,6 @@ export class CamelRun {
   }, signal?: AbortSignal) {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.prompt(input, signal);
-    if (!this.useV2) {
-      const files = input.files?.map(file => "data" in file ? { ...file, data: Buffer.from(file.data).toString("base64") } : file);
-      return (await this.call<RequestRecord>("POST", `/v1/agents/${encodeURIComponent(agentId)}/prompt`, {
-        body: { ...input, ...(files ? { files } : {}) }, ...(signal ? { signal } : {}),
-      }))!;
-    }
     const run = await this.call<V2Run>("POST", `/v2/agents/${encodeURIComponent(agentId)}/runs`, {
       body: {
         prompt: input.text,
@@ -193,40 +207,36 @@ export class CamelRun {
       },
       ...(signal ? { signal } : {}),
     });
+    this.rememberRun(run?.id, input.requestId);
     return v2RecordFromRun(run!, input.requestId);
   }
 
-  /** Fresh provider voice catalog (`GET /v2/voices/search` when v2 is configured). */
+  /** Fresh provider voice catalog (`GET /v2/voices/search`). */
   async searchVoices(input: { provider: VoiceProvider; q?: string; category?: string; limit?: number }): Promise<{ voices: LibraryVoice[] }> {
     const query = new URLSearchParams({ provider: input.provider, q: input.q ?? "", limit: String(input.limit ?? 10), ...(input.category ? { category: input.category } : {}) });
-    return (await this.call<{ voices: LibraryVoice[] }>("GET", `${this.useV2 ? "/v2" : "/v1"}/voices/search?${query}`, { signal: AbortSignal.timeout(20_000) }))!;
+    return (await this.call<{ voices: LibraryVoice[] }>("GET", `/v2/voices/search?${query}`, { signal: AbortSignal.timeout(20_000) }))!;
   }
 
-  /** The tenant the API key belongs to (`GET /v2/me` when v2 is configured). */
+  /** The tenant the API key belongs to (`GET /v2/me`). */
   async tenant(signal?: AbortSignal): Promise<string> {
-    const me = (await this.call<{ tenant?: string; tenantId?: string }>("GET", this.useV2 ? "/v2/me" : "/v1/me", { ...(signal ? { signal } : {}) }))!;
+    const me = (await this.call<{ tenant?: string; tenantId?: string }>("GET", "/v2/me", { ...(signal ? { signal } : {}) }))!;
     return me.tenant ?? me.tenantId!;
   }
 
-  /** The id of the agent made with `key`, or null when there is none (`GET /v2/agents/:key` when v2 is configured). */
+  /** The id of the agent made with `key`, or null when there is none (`GET /v2/agents/:key`). */
   async agentId(key: string, signal?: AbortSignal): Promise<string | null> {
-    const path = this.useV2 ? `/v2/agents/${encodeURIComponent(key)}` : `/v1/agents/${encodeURIComponent(key)}/credentials`;
-    return (await this.call<{ id: string }>("GET", path, { ok404: true, ...(signal ? { signal } : {}) }))?.id ?? null;
+    return (await this.call<{ id: string }>("GET", `/v2/agents/${encodeURIComponent(key)}`, { ok404: true, ...(signal ? { signal } : {}) }))?.id ?? null;
   }
 
-  /** The definition slug/id of the agent, or null (`GET /v2/agents/:id` when v2 is configured). */
+  /** The definition slug/id of the agent, or null (`GET /v2/agents/:id`). */
   async agentDefinition(agentId: string, signal?: AbortSignal): Promise<string | null> {
-    const agent = await this.call<{ definition?: string | { id?: string } | null }>("GET", `${this.useV2 ? "/v2" : "/v1"}/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
+    const agent = await this.call<{ definition?: string | { id?: string } | null }>("GET", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
     if (!agent?.definition) return null;
     return typeof agent.definition === "string" ? agent.definition : agent.definition.id ?? null;
   }
 
-  /** Set the agent's spend limit (`PATCH /v2/agents/:id/spend-limit` when v2 is configured). */
+  /** Set the agent's spend limit (`PATCH /v2/agents/:id/spend-limit`). */
   async setSpendLimit(agentId: string, usd: number, signal?: AbortSignal): Promise<void> {
-    if (!this.useV2) {
-      await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body: { spendLimit: { usd } }, ...(signal ? { signal } : {}) });
-      return;
-    }
     const current = await this.call<{ spendLimitUsd?: number }>("GET", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
     if (!current) return;
     await this.call("PATCH", `/v2/agents/${encodeURIComponent(agentId)}/spend-limit`, {
@@ -235,27 +245,10 @@ export class CamelRun {
     });
   }
 
-  /** Update an agent's configuration (`PATCH /v2/agents/:id/spend-limit` when v2 is configured). */
-  async configure(agentId: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<void> {
-    if (!this.useV2) {
-      await this.call("PATCH", `/v1/agents/${encodeURIComponent(agentId)}/configuration`, { body, ...(signal ? { signal } : {}) });
-      return;
-    }
-    const limit = body.spendLimit as { usd?: number } | null | undefined;
-    if (limit !== undefined) {
-      await this.setSpendLimit(agentId, limit === null ? 0 : Number(limit.usd ?? 0), signal);
-    }
-  }
-
   /** A request's record, waiting up to `wait` seconds for a running one to settle. */
   async request(agentId: string, requestId: string, wait = 0, signal?: AbortSignal): Promise<RequestRecord> {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) return builder.request(requestId, wait, signal);
-    if (!this.useV2) {
-      return (await this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}${wait ? `?wait=${wait}` : ""}`, {
-        ...(signal ? { signal } : {}),
-      }))!;
-    }
     const deadline = Date.now() + wait * 1000;
     for (;;) {
       const run = (await this.call<V2Run>("GET", `/v2/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}?by=idempotency-key`, {
@@ -277,9 +270,6 @@ export class CamelRun {
         throw error;
       }
     }
-    if (!this.useV2) {
-      return this.call<RequestRecord>("GET", `/v1/agents/${encodeURIComponent(agentId)}/requests/${encodeURIComponent(requestId)}`, { ok404: true, ...(signal ? { signal } : {}) });
-    }
     const run = await this.call<V2Run>("GET", `/v2/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}?by=idempotency-key`, {
       ok404: true, ...(signal ? { signal } : {}),
     });
@@ -287,77 +277,51 @@ export class CamelRun {
   }
 
   /** The agent's events after `cursor`. */
-  async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
+  async events(agentId: string, cursor: string | null, wait: number, signal?: AbortSignal, _options: { subagents?: boolean } = {}): Promise<{ cursor: string | null; events: EventFrame[] }> {
     const builder = await this.config.builderV2?.(agentId);
-    if (builder) return builder.events(cursor, wait, signal);
-    if (!this.useV2) {
-      const answer = await this.call<{ cursor?: string | number | null; events?: Array<{ id?: string | number; data: unknown }> }>("GET", `/v1/agents/${encodeURIComponent(agentId)}/events?poll=1&wait=${wait}${options.subagents ? "&subagents=1" : ""}`, {
-        headers: cursor ? { "last-event-id": cursor } : {},
-        ...(signal ? { signal } : {}),
-      });
-      const events = (answer?.events ?? []).map(event => {
-        let data = event.data as any;
-        if (typeof data === "string") { try { data = JSON.parse(data); } catch { data = {}; } }
-        return { id: String(event.id ?? ""), data: (data ?? {}) as Record<string, any> };
-      });
-      return { cursor: answer?.cursor !== undefined && answer?.cursor !== null ? String(answer.cursor) : cursor, events };
-    }
-    const after = cursor ?? "latest";
+    if (builder) return builder.events(cursor, wait, signal, { replayTail: true });
+    const after = cursor ?? "0";
+    const query = new URLSearchParams({ after, ...(wait > 0 ? { wait: String(wait) } : {}) });
     const page = await this.call<{ nextAfter?: number; events?: Array<{ seq?: number; type?: string; data?: Record<string, unknown>; runId?: string | null }> }>(
-      "GET", `/v2/agents/${encodeURIComponent(agentId)}/events?after=${encodeURIComponent(after)}`, {
+      "GET", `/v2/agents/${encodeURIComponent(agentId)}/events?${query}`, {
         ...(signal ? { signal } : {}),
       },
     );
-    const events = (page?.events ?? []).map(event => ({
-      id: String(event.seq ?? ""),
-      data: { type: event.type, runId: event.runId, ...(event.data ?? {}) } as Record<string, any>,
-    }));
+    const events: EventFrame[] = [];
+    for (const event of page?.events ?? []) {
+      const id = String(event.seq ?? "");
+      const rawRunId = typeof event.runId === "string" ? event.runId : undefined;
+      const requestId = rawRunId ? (this.runKeys.get(rawRunId) ?? rawRunId) : undefined;
+      const d = (event.data ?? {}) as Record<string, any>;
+      switch (event.type) {
+        case "text_delta":
+          events.push({ id, data: { type: "event", requestId, event: { type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: String(d.delta ?? "") } } } });
+          break;
+        case "tool_call_start":
+          events.push({ id, data: { type: "event", requestId, event: { type: "tool_execution_start", toolCallId: d.callId, toolName: d.name, args: d.args } } });
+          break;
+        case "tool_call_end":
+          events.push({ id, data: { type: "event", requestId, event: { type: "tool_execution_end", toolCallId: d.callId, toolName: d.name, isError: !d.ok } } });
+          break;
+        case "file_presented":
+          events.push({ id, data: { type: "event", requestId, event: { type: "file_presented", file: d.file, url: d.url } } });
+          break;
+        case "run_completed":
+        case "run_failed":
+        case "run_cancelled":
+          events.push({ id, data: { type: "response", id: requestId } });
+          break;
+        default:
+          events.push({ id, data: { type: event.type, runId: event.runId, requestId, ...d } });
+      }
+    }
     return { cursor: page?.nextAfter !== undefined ? String(page.nextAfter) : cursor, events };
   }
 
-  /** Signed file links are not used in CamelRun v2 (files are read directly from CamelFS repos). */
-  async link(agentId: string, path: string, expiresInSeconds: number): Promise<{ url: string; expiresAt: number | null } | null> {
-    if (this.useV2) return null;
-    const signFor = agentFilePath(path);
-    if (!signFor) return null;
-    const link = await this.call<{ url?: unknown; expiresAt?: unknown }>("POST", `/v1/agents/${encodeURIComponent(agentId)}/links`, { body: { path: signFor, expiresIn: expiresInSeconds }, ok404: true, signal: AbortSignal.timeout(15_000) });
-    if (typeof link?.url !== "string") return null;
-    return { url: new URL(link.url, this.config.url).toString(), expiresAt: typeof link.expiresAt === "number" ? link.expiresAt : null };
-  }
-
-  /** Download a file from the agent's CamelFS repository (`GET /v2/repos/:repoId/files` when v2 is configured). */
+  /** Download a file from the agent's CamelFS repository (`GET /v2/repos/:repoId/files`). */
   async download(agentId: string, file: { url?: string; path: string }, maxBytes: number): Promise<Uint8Array> {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) return (await builder.read(file.path, maxBytes)).data;
-    if (!this.useV2) {
-      const doFetch = this.config.fetch ?? fetch;
-      const agent = `/v1/agents/${encodeURIComponent(agentId)}`;
-      const signFor = agentFilePath(file.path);
-      const tries: Array<() => Promise<Response>> = [
-        ...(file.url ? [() => doFetch(new URL(file.url!, this.config.url), { signal: AbortSignal.timeout(30_000) })] : []),
-        ...(signFor ? [async () => {
-          const signed = await doFetch(new URL(`${agent}/links`, this.config.url), {
-            method: "POST", headers: { authorization: `Bearer ${this.config.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ path: signFor }),
-            redirect: "manual", signal: AbortSignal.timeout(15_000),
-          });
-          const link = signed.ok ? await signed.json().catch(() => null) as { url?: unknown } | null : null;
-          if (typeof link?.url !== "string") return signed;
-          return doFetch(new URL(link.url, this.config.url), { signal: AbortSignal.timeout(30_000) });
-        }] : []),
-      ];
-      if (!tries.length) throw new CamelRunError(400, `${file.path.slice(0, 200)}: not a file of the agent's (under /workspace or /bot)`);
-      let response: Response | null = null;
-      for (const attempt of tries) {
-        response = await attempt().catch(() => null);
-        if (response?.ok) break;
-        await response?.body?.cancel().catch(() => {});
-      }
-      if (!response?.ok) throw new CamelRunError(response?.status ?? 502, `camelRun answered ${response?.status ?? "nothing"} for a presented file`);
-      if (Number(response.headers.get("content-length") ?? 0) > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
-      const data = new Uint8Array(await response.arrayBuffer());
-      if (data.byteLength > maxBytes) throw new Error(`the file is over ${maxBytes} bytes`);
-      return data;
-    }
     const valid = agentFilePath(file.path);
     if (!valid) throw new CamelRunError(400, `${file.path.slice(0, 200)}: not a file of the agent's (under /workspace or /bot)`);
     const state = await this.call<{ repoId?: string | null; branch?: string }>("GET", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true });
@@ -371,7 +335,7 @@ export class CamelRun {
     return data;
   }
 
-  /** A page of the agent's history (`GET /v2/agents/:id/history` when v2 is configured, or BuilderV2 when routed). */
+  /** A page of the agent's history (`GET /v2/agents/:id/history`, or BuilderV2 when routed). */
   async history(agentId: string, limit: number, signal?: AbortSignal, before?: number, after?: number): Promise<{ entries: Array<{ index: number; message: any }>; next: number | null; nextAfter?: number; total?: number; truncated?: true } | null> {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) {
@@ -382,21 +346,6 @@ export class CamelRun {
         return { entries, next: page.next, nextAfter };
       }
       return builder.history(before !== undefined ? String(before) : "latest", limit, signal);
-    }
-    if (!this.useV2) {
-      const page = await this.call<{ entries?: Array<{ index: number; message: any }>; next?: number | null; nextAfter?: number; total?: number; truncated?: true }>(
-        "GET", `/v1/agents/${encodeURIComponent(agentId)}/history?limit=${limit}${before !== undefined ? `&before=${before}` : ""}${after !== undefined ? `&after=${after}` : ""}`, {
-          ok404: true, ...(signal ? { signal } : {}),
-        },
-      );
-      if (!page) return null;
-      return {
-        entries: page.entries ?? [],
-        next: page.next ?? null,
-        ...(page.nextAfter !== undefined ? { nextAfter: page.nextAfter } : {}),
-        ...(page.total !== undefined ? { total: page.total } : {}),
-        ...(page.truncated ? { truncated: true as const } : {}),
-      };
     }
     const params = new URLSearchParams({ limit: String(limit) });
     if (before !== undefined) params.set("before", String(before));
@@ -433,39 +382,39 @@ export class CamelRun {
     };
   }
 
-  /** The tenant's AI spend per UTC day, model and kind (`GET /v2/usage` when v2 is configured). */
+  /** The tenant's AI spend per UTC day, model and kind (`GET /v2/usage`). */
   async usage(days: number): Promise<UsageDay[]> {
     const count = Math.min(365, Math.max(1, Math.floor(days)));
-    const usage = await this.call<{ days?: UsageDay[] }>("GET", `${this.useV2 ? "/v2" : "/v1"}/usage?days=${count}`, { signal: AbortSignal.timeout(count > 31 ? 120_000 : 40_000) });
+    const usage = await this.call<{ days?: UsageDay[] }>("GET", `/v2/usage?days=${count}`, { signal: AbortSignal.timeout(count > 31 ? 120_000 : 40_000) });
     return usage?.days ?? [];
   }
 
-  /** The tenant's agents busy now and concurrency limit (`GET /v2/billing` when v2 is configured). */
+  /** The tenant's agents busy now and concurrency limit (`GET /v2/billing`). */
   async busyAgents(): Promise<{ busy: number; limit: number | null }> {
-    const billing = await this.call<{ busyAgents?: { busy?: number; limit?: number | null } }>("GET", this.useV2 ? "/v2/billing" : "/v1/billing", { signal: AbortSignal.timeout(40_000) });
+    const billing = await this.call<{ busyAgents?: { busy?: number; limit?: number | null } }>("GET", "/v2/billing", { signal: AbortSignal.timeout(40_000) });
     const { busy, limit } = billing?.busyAgents ?? {};
     if (typeof busy !== "number" || (typeof limit !== "number" && limit !== null)) throw new Error("camelRun's billing has no busyAgents");
     return { busy, limit };
   }
 
-  /** The catalog's models this tenant has a key for (`GET /v2/models?available=true` when v2 is configured). */
+  /** The catalog's models this tenant has a key for (`GET /v2/models?available=true`). */
   async models(signal?: AbortSignal): Promise<CamelRunModel[]> {
-    const res = await this.call<CamelRunModel[] | { models?: CamelRunModel[] }>("GET", `${this.useV2 ? "/v2" : "/v1"}/models?available=true`, signal ? { signal } : {});
+    const res = await this.call<CamelRunModel[] | { models?: CamelRunModel[] }>("GET", "/v2/models?available=true", signal ? { signal } : {});
     return Array.isArray(res) ? res : Array.isArray(res?.models) ? res.models : [];
   }
 
-  /** Stop the agent's running turn and queued runs (`POST /v2/agents/:id/abort` when v2 is configured). */
+  /** Stop the agent's running turn and queued runs (`POST /v2/agents/:id/abort`). */
   async abort(agentId: string) {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) { await builder.abort(); return; }
-    await this.call("POST", `${this.useV2 ? "/v2" : "/v1"}/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
+    await this.call("POST", `/v2/agents/${encodeURIComponent(agentId)}/abort`, { body: {}, ok404: true });
   }
 
-  /** Delete the agent (`DELETE /v2/agents/:id` when v2 is configured). */
+  /** Delete the agent (`DELETE /v2/agents/:id`). */
   async deleteAgent(agentId: string) {
     const builder = await this.config.builderV2?.(agentId);
     if (builder) { await builder.delete(); return; }
-    await this.call("DELETE", `${this.useV2 ? "/v2" : "/v1"}/agents/${encodeURIComponent(agentId)}`, { ok404: true });
+    await this.call("DELETE", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true });
   }
 
   /** Upsert a CamelRun v2 agent (`PUT /v2/agents/:key`), including optional `skills` slugs/globs. */
@@ -503,13 +452,13 @@ export class CamelRun {
     return { ok: res?.ok ?? true, deleted: res?.deleted ?? false };
   }
 
-  /** Speech synthesis (`POST /v2/speech` when v2 is configured). */
+  /** Speech synthesis (`POST /v2/speech`). */
   async speech(body: SpeechRequest, signal?: AbortSignal): Promise<{ audio: ReadableStream<Uint8Array>; contentType: string }> {
     const voice = typeof body.voice === "string" ? body.voice : body.voice?.id;
-    const response = await (this.config.fetch ?? fetch)(new URL(this.useV2 ? "/v2/speech" : "/v1/speech", this.v2Origin), {
+    const response = await (this.config.fetch ?? fetch)(new URL("/v2/speech", this.v2Origin), {
       method: "POST",
       headers: { authorization: `Bearer ${this.v2ApiKey}`, "content-type": "application/json" },
-      body: JSON.stringify(this.useV2 ? { format: "wav", ...body, input: body.text, ...(voice ? { voice } : {}) } : { format: "wav", ...body }),
+      body: JSON.stringify({ format: "wav", ...body, input: body.text, ...(voice ? { voice } : {}) }),
       signal: signal ?? AbortSignal.timeout(30_000),
     });
     if (!response.ok || !response.body) {
@@ -527,48 +476,24 @@ export class CamelRun {
     return { audio: response.body, contentType: response.headers.get("content-type") || "audio/wav" };
   }
 
-  private voiceV2Base() {
-    return { url: `${this.v2Origin}/v2`, apiKey: this.v2ApiKey };
-  }
-
-  private async voiceV2Call<T>(method: string, path: string, options: { body?: unknown; signal?: AbortSignal; ok404?: boolean } = {}): Promise<T | null> {
-    const { url, apiKey } = this.voiceV2Base();
-    const response = await (this.config.fetch ?? fetch)(`${url}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${apiKey}`, ...(options.body !== undefined ? { "content-type": "application/json" } : {}) },
-      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-      signal: options.signal ?? AbortSignal.timeout(40_000),
-    });
-    if (response.status === 404 && options.ok404) return null;
-    const text = await response.text();
-    let body: any = null;
-    try { body = text ? JSON.parse(text) : null; } catch {}
-    if (!response.ok) {
-      const errObj = body?.error && typeof body.error === "object" ? body.error : null;
-      throw new CamelRunError(response.status, String(errObj?.message ?? body?.error ?? body?.message ?? `camelRun answered ${response.status}`).slice(0, 500),
-        typeof errObj?.code === "string" ? errObj.code : typeof body?.code === "string" ? body.code : undefined, retryAfter(response.headers.get("retry-after")));
-    }
-    return body as T;
-  }
-
   async createVoiceCall(body: Record<string, unknown>): Promise<VoiceCallSession> {
-    return (await this.voiceV2Call<VoiceCallSession>("POST", "/voice/calls", { body }))!;
+    return (await this.call<VoiceCallSession>("POST", "/v2/voice/calls", { body }))!;
   }
 
   async getVoiceCall(id: string): Promise<VoiceCallSession | null> {
-    return this.voiceV2Call<VoiceCallSession>("GET", `/voice/calls/${encodeURIComponent(id)}`, { ok404: true });
+    return this.call<VoiceCallSession>("GET", `/v2/voice/calls/${encodeURIComponent(id)}`, { ok404: true });
   }
 
   async updateVoiceCall(id: string, body: Record<string, unknown>): Promise<VoiceCallSession> {
-    return (await this.voiceV2Call<VoiceCallSession>("PATCH", `/voice/calls/${encodeURIComponent(id)}`, { body }))!;
+    return (await this.call<VoiceCallSession>("PATCH", `/v2/voice/calls/${encodeURIComponent(id)}`, { body }))!;
   }
 
   async endVoiceCall(id: string, reason: string): Promise<VoiceCallSession | null> {
-    return this.voiceV2Call<VoiceCallSession>("POST", `/voice/calls/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true });
+    return this.call<VoiceCallSession>("POST", `/v2/voice/calls/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true });
   }
 
   async voiceTranscript(id: string, body: { speaker: string; text: string; startedAt?: number; endedAt?: number }): Promise<void> {
-    await this.voiceV2Call("POST", `/voice/calls/${encodeURIComponent(id)}/transcript`, { body, ok404: true });
+    await this.call("POST", `/v2/voice/calls/${encodeURIComponent(id)}/transcript`, { body, ok404: true });
   }
 }
 

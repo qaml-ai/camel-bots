@@ -200,7 +200,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const bot = created.structuredContent.bot;
   assert.deepEqual([bot.name, bot.emoji, bot.status, created.structuredContent.builder.status, created.structuredContent.builder.reply], ["dice-roller", "🎲", "draft", "done", "Built @dice-roller: try /dice-roller roll 2d6."]);
   const firstPrompt = camelRun.agent(agentKey)!.prompts[0];
-  assert.deepEqual([firstPrompt.from?.id, firstPrompt.metadata], [REVIEWER.user, { via: "app" }]);
+  assert.match(firstPrompt.text, /dice-roller is a new bot/);
 
   // A turn longer than the tool waits: working, then get_builder_reply.
   const working = await call("message_builder", { bot: "dice-roller", message: "Add a /flip command too" });
@@ -216,7 +216,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const briefTurn = briefing.structuredContent.builder.requestId;
   const builderId = camelRun.agent(agentKey)!.id;
   const diceId = (await db.query("select bot from discord_bots where name = 'dice-roller'")).rows[0].bot;
-  const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-dice-roller" }, body: "{}" })).json()).id as string;
+  const manager = (await (await fetch(`${camelRun.url}/v2/agents/bot-manager-dice-roller`, { method: "PUT", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ instructions: "Manager" }) })).json()).id as string;
   camelRun.agent(manager)!.requests.set("mb_mcp1", { id: "mb_mcp1", state: "running" });
   await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state)
     values ('mb_mcp1', $1, $2, $3, $4, $5, 'mb_mcp1', 'mb_mcp1_answer', 'Add /coin', 'Add /coin', 'sent')`, [diceId, manager, REVIEWER.user, builderId, briefTurn]);
@@ -240,8 +240,7 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const shown = (await call("get_builder_reply", { requestId: drawn })).structuredContent.builder;
   assert.deepEqual([shown.status, shown.reply, shown.files.length], ["done", "Here it is.", 2]);
   const [picture, gone] = shown.files;
-  assert.deepEqual([picture.name, picture.contentType, picture.size, picture.caption, typeof picture.expiresAt], ["dice.png", "image/png", 4, "The dice", "string"]);
-  assert.equal(await (await fetch(picture.url)).text(), "png!");
+  assert.deepEqual([picture.name, picture.contentType, picture.size, picture.caption, typeof picture.note], ["dice.png", "image/png", 4, "The dice", "string"]);
   assert.deepEqual([gone.name, gone.url, typeof gone.note], ["gone.png", undefined, "string"]);
 
   // A turn the model provider refused: said plainly, not in the provider's words.
@@ -259,36 +258,45 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.equal(asked.status, "needs_you");
   assert.deepEqual(asked.asks[0].questions, [{ question: "Which style?", options: ["Emoji", "Embed"], ownWords: true }]);
   const answering = call("message_builder", { message: "embed" });
-  const resume = camelRun.resumeOf(asked.requestId);
-  for (let at = Date.now(); !camelRun.agent(agentKey)!.requests.has(resume) && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
-  camelRun.end(camelRun.agent(agentKey)!.id, resume, { reply: "Dice now come in an embed." });
+  for (let at = Date.now(); camelRun.agent(agentKey)!.requests.get(asked.requestId)?.status === "input_required" && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
+  camelRun.end(camelRun.agent(agentKey)!.id, asked.requestId, { reply: "Dice now come in an embed." });
   const answered = (await answering).structuredContent.builder;
   assert.deepEqual([answered.requestId, answered.status, answered.reply], [asked.requestId, "done", "Dice now come in an embed."]);
   assert.deepEqual(camelRun.agent(agentKey)!.inputs[0].answer?.content, { answers: { "Which style?": "Embed" } });
 
   // Titled form choices relay server names, and replies map those names back to the form's values.
   const serverSchema = pickServerForm([{ guild: "100000000000000001", name: "Cozy Corner" }, { guild: "100000000000000002", name: "Dice Goblins" }]);
-  for (const [reply, value] of [["  cOzY cOrNeR  ", "100000000000000001"], ["Another server", "another"], ["Lots of servers", "many"]]) {
-    const picking = call("message_builder", { message: `pick the server ${value}` });
-    await playTurn(new RegExp(`^pick the server ${value}$`), (agent, request) => camelRun.suspend(agent, request, [{ kind: "form", message: pickServerMessage(), detail: { requestedSchema: serverSchema } }]));
+  const serverChoices: Array<[Record<string, unknown>, string]> = [
+    [{ message: "  cOzY cOrNeR  " }, "100000000000000001"],
+    // Passing args.bot must NOT prepend @bot before matching choiceForm (ChatGPT MCP pick_test_server bug).
+    [{ bot: "dice-roller", message: "Cozy Corner" }, "100000000000000001"],
+    // Leading @bot mention inside message, option value, and 1-based numeric index all match cleanly.
+    [{ bot: "dice-roller", message: "@dice-roller Dice Goblins" }, "100000000000000002"],
+    [{ bot: "dice-roller", message: "100000000000000002" }, "100000000000000002"],
+    [{ bot: "dice-roller", message: "2" }, "100000000000000002"],
+    [{ message: "Another server" }, "another"],
+    [{ message: "Lots of servers" }, "many"],
+  ];
+  for (const [idx, [args, value]] of serverChoices.entries()) {
+    const picking = call("message_builder", { message: `pick the server #${idx} ${value}` });
+    await playTurn(new RegExp(`^pick the server #${idx} ${value}$`), (agent, request) => camelRun.suspend(agent, request, [{ kind: "form", message: pickServerMessage(), detail: { requestedSchema: serverSchema } }]));
     const pick = (await picking).structuredContent.builder;
     assert.equal(pick.status, "needs_you");
     assert.deepEqual(pick.asks, [{ kind: "question", message: pickServerMessage(), questions: [{ question: "Which server is this bot for?", options: ["Cozy Corner", "Dice Goblins", "Another server", "Lots of servers"], ownWords: false }], next: "Ask the person, then send their answer with message_builder." }]);
     const input = camelRun.agent(agentKey)!.inputs.at(-1)!;
-    const choosing = call("message_builder", { message: reply });
-    const resumed = camelRun.resumeOf(pick.requestId);
-    for (let at = Date.now(); !camelRun.agent(agentKey)!.requests.has(resumed) && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
+    const choosing = call("message_builder", args);
+    for (let at = Date.now(); camelRun.agent(agentKey)!.requests.get(pick.requestId)?.status === "input_required" && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
     if (value === "another") {
-      camelRun.suspend(builderAgent, resumed, [{ kind: "url", message: "Pick the server your test channel should copy", detail: { url: `${publicUrl}/?copyServer=${bot.id}` } }]);
+      camelRun.suspend(builderAgent, pick.requestId, [{ kind: "url", message: "Pick the server your test channel should copy", detail: { url: `${publicUrl}/?copyServer=${bot.id}` } }]);
       const link = (await choosing).structuredContent.builder;
       assert.equal(link.status, "needs_you");
       assert.deepEqual(link.asks, [{ kind: "link", message: "Pick the server your test channel should copy", url: `${publicUrl}/?copyServer=${bot.id}`, next: "Give the person this link; it opens in their browser." }]);
     } else {
-      camelRun.end(builderAgent, resumed, { reply: "Picked." });
+      camelRun.end(builderAgent, pick.requestId, { reply: "Picked." });
       assert.equal((await choosing).structuredContent.builder.status, "done");
     }
     assert.deepEqual(input.answer?.content, { server: value });
-    assert.deepEqual(input.answer?.by, { via: "api", from: { id: REVIEWER.user, name: "camelBots reviewer" } });
+    assert.equal((input.answer?.by as { actor?: string }).actor, REVIEWER.user);
   }
 
   // A reply that isn't a choice stays a message to camel-builder.
@@ -352,9 +360,8 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const declinedInput = camelRun.agent(agentKey)!.inputs.at(-1)!;
   for (let at = Date.now(); declinedInput.state !== "declined" && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
   assert.match(String((declinedInput.answer!.content as { reason: string }).reason), /^the person has no bot "b00000000000000ff"/);
-  const lookedAgain = camelRun.resumeOf(declinedInput.requestId);
-  for (let at = Date.now(); !camelRun.agent(agentKey)!.requests.has(lookedAgain) && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
-  camelRun.end(camelRun.agent(agentKey)!.id, lookedAgain, { reply: "Which bot do you mean?" });
+  for (let at = Date.now(); camelRun.agent(agentKey)!.requests.get(declinedInput.requestId)?.status === "input_required" && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20));
+  camelRun.end(camelRun.agent(agentKey)!.id, declinedInput.requestId, { reply: "Which bot do you mean?" });
   assert.deepEqual([(await notTheirs).structuredContent.builder.status, (await notTheirs).structuredContent.builder.reply], ["done", "Which bot do you mean?"]);
 
   // A key in a message is hidden from camel-builder, and the person is told; a turn out of time says how to go on.

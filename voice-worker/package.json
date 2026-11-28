@@ -1,0 +1,29 @@
+{
+  "name": "camel-bots-voice-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types --disable-warning=ExperimentalWarning server.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit --target ES2023 --module NodeNext --moduleResolution NodeNext --allowImportingTsExtensions --strict --skipLibCheck --types node server.ts",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "dependencies": {
+    "@discordjs/voice": "0.19.2",
+    "@snazzah/davey": "0.1.12",
+    "minimp3-wasm": "0.1.0",
+    "opusscript": "0.1.1",
+    "werift": "0.27.0",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261123.1",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0",
+    "wrangler": "^4.168.0"
+  }
+}

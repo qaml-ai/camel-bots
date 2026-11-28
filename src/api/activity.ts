@@ -23,6 +23,7 @@ import { ApiError, badRequest, body, tooMany } from "./http.ts";
 import { clientIp } from "./oauth.ts";
 import { PageGuard, PageSummary, PageView, type PageRoutes } from "./page-routes.ts";
 import { hasPageAt, releasedPageAvailability } from "./pages.ts";
+import { getVersionBlobStore, loadVersionPages } from "../app/version-blobs.ts";
 import { managesGuild } from "./signup-context.ts";
 
 const snowflake = z.string().regex(SNOWFLAKE);
@@ -397,9 +398,10 @@ export class Activities {
       avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color, rights };
     if (version === null) return { bot: null, mine: rights === "owner" ? bot : null };
     if (rights === "owner") {
-      const { rows: [release] } = await db.query<{ pages: PageTree[] | null; manifest: BotManifest }>(
-        "select pages, manifest from bot_versions where bot = $1 and version = $2", [row.id, version]);
-      if (!release || !hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "owner")) return { bot: null, mine: bot };
+      const { rows: [release] } = await db.query<{ pages: PageTree[] | null; blob_key: string | null; inline: boolean; manifest: BotManifest }>(
+        "select pages, blob_key, (script is not null) as inline, manifest from bot_versions where bot = $1 and version = $2", [row.id, version]);
+      const pages = release ? await loadVersionPages(getVersionBlobStore(db), release) : null;
+      if (!release || !hasPageAt(pages, release.manifest.ui, release.manifest.config, "owner")) return { bot: null, mine: bot };
     } else if (!(closed && rights === "manager") && !(await releasedPageAvailability(db, row.id, version))[rights]) return { bot: null, mine: null };
     return { bot, mine: null };
   }

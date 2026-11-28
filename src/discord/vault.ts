@@ -90,8 +90,41 @@ export class KmsTokenVault implements TokenVault {
   }
 }
 
-/** The vault the environment configures: KMS with `TOKEN_KMS_KEY_ID`, else AES with `TOKEN_ENCRYPTION_KEY`, else none (BYO apps are off). */
+/**
+ * Dual-read migration vault: seals all new ciphertexts with `primary` (AES-256-GCM `aes:`), while still opening both
+ * `aes:` (via `primary`) and legacy `kms:` (via `fallback`) during a live zero-downtime migration off AWS KMS.
+ */
+export class CompositeTokenVault implements TokenVault {
+  readonly #primary: LocalTokenVault;
+  readonly #fallback: KmsTokenVault;
+
+  constructor(primary: LocalTokenVault, fallback: KmsTokenVault) {
+    this.#primary = primary;
+    this.#fallback = fallback;
+  }
+
+  seal(applicationId: string, token: string): Promise<string> {
+    return this.#primary.seal(applicationId, token);
+  }
+
+  open(applicationId: string, sealed: string): Promise<string> {
+    if (sealed.startsWith(AES_PREFIX)) return this.#primary.open(applicationId, sealed);
+    if (sealed.startsWith(KMS_PREFIX)) return this.#fallback.open(applicationId, sealed);
+    return Promise.reject(new VaultError(`application ${applicationId}'s token was sealed by another kind of vault`));
+  }
+}
+
+/**
+ * The vault the environment configures:
+ * - Both `TOKEN_ENCRYPTION_KEY` and `TOKEN_KMS_KEY_ID`: `CompositeTokenVault` (seals AES, opens both AES and KMS)
+ * - Only `TOKEN_KMS_KEY_ID`: `KmsTokenVault`
+ * - Only `TOKEN_ENCRYPTION_KEY`: `LocalTokenVault` (pure AES-256-GCM, zero AWS dependency)
+ * - Neither: none (BYO apps are off).
+ */
 export function vaultFromEnv(env: Record<string, string | undefined>): TokenVault | undefined {
+  if (env.TOKEN_ENCRYPTION_KEY && env.TOKEN_KMS_KEY_ID) {
+    return new CompositeTokenVault(new LocalTokenVault(env.TOKEN_ENCRYPTION_KEY), new KmsTokenVault({ keyId: env.TOKEN_KMS_KEY_ID }));
+  }
   if (env.TOKEN_KMS_KEY_ID) return new KmsTokenVault({ keyId: env.TOKEN_KMS_KEY_ID });
   if (env.TOKEN_ENCRYPTION_KEY) return new LocalTokenVault(env.TOKEN_ENCRYPTION_KEY);
   return undefined;

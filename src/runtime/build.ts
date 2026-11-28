@@ -31,6 +31,17 @@ export const BUILD_LIMITS = Object.freeze({ wallMs: 30_000, memoryMb: 512 });
 
 export type Problem = { file?: string; line?: number; message: string };
 
+/**
+ * Structural contract for bot bundling and typechecking, satisfied by both
+ * Node `Builds` (esbuild + worker process) and pure-Workers `WorkerBuilds`.
+ */
+export interface BuildsLike {
+  bundle(sources: Record<string, string>, entry: string): Promise<string>;
+  bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }>;
+  typecheck(sources: Record<string, string>, limit?: number): Promise<Problem[]>;
+  close?(): Promise<void>;
+}
+
 /** What is wrong with a bot's files, each problem with its file and line where known. */
 export class BundleError extends Error {
   readonly problems: Problem[];
@@ -171,6 +182,7 @@ export class Builds {
    * or a limit. No source map: for a size (src/templates/fit.ts, draft.ts), where none would be kept.
    */
   async bundle(sources: Record<string, string>, entry: string): Promise<string> {
+    if (defaultBuildsOverride && this === builds) return defaultBuildsOverride.bundle(sources, entry);
     return (await this.esbuild(sources, entry, false)).script;
   }
 
@@ -181,6 +193,7 @@ export class Builds {
    * kept beside the version and never given to bot code; the script doesn't name it.
    */
   async bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }> {
+    if (defaultBuildsOverride && this === builds) return defaultBuildsOverride.bundleMapped(sources, entry);
     const { script, sourceMap } = await this.esbuild(sources, entry, true);
     return { script, sourceMap: sourceMap! };
   }
@@ -217,6 +230,7 @@ export class Builds {
 
   /** What the compiler says of the bot's TypeScript files, by file and line (at most `limit`), or a BundleError on a limit. */
   async typecheck(sources: Record<string, string>, limit = 20): Promise<Problem[]> {
+    if (defaultBuildsOverride && this === builds) return defaultBuildsOverride.typecheck(sources, limit);
     checkSize(sources);
     const { key, files, bytes } = typecheckKey(sources, limit);
     const cached = this.cache.get(key);
@@ -401,6 +415,13 @@ function workerArgv() {
 function hold(worker: ChildProcess, held: boolean) {
   const handles = [worker, worker.channel, worker.stderr] as Array<{ ref?(): void; unref?(): void } | null | undefined>;
   for (const handle of handles) held ? handle?.ref?.() : handle?.unref?.();
+}
+
+let defaultBuildsOverride: BuildsLike | null = null;
+
+/** Register a pure-JS `BuildsLike` override (e.g. `WorkerBuilds` on Cloudflare Workers) for the process `builds` singleton. */
+export function registerDefaultBuilds(override: BuildsLike | null): void {
+  defaultBuildsOverride = override;
 }
 
 /** The process's builds. */

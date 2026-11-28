@@ -31,8 +31,11 @@ only: camel caches it and shares Roblox's limits between bots).
 ## Commands (group `roblox`)
 
 `verify` (your account, or the link card), `whois [member] [username]`, `game` (anyone, private); `update [member]`
-(staff: one member, or Update everyone), `rank [member] [username] [reason]` (staff and Can change ranks; with
-`RANKING`), `setup` (Manage Server). A bot of this module alone has them without the group (`/verify`).
+(staff: one member, or Update everyone), `status [member]` (staff: read-only diagnostic showing configured group,
+bindings, Discord Manage Roles permission and role hierarchy, last successful sync or "never run", optional ranking
+credentials state, profile link for manual review, and next step when blocked), `rank [member] [username] [reason]`
+(staff and Can change ranks; with `RANKING`), `setup` (Manage Server). A bot of this module alone has them without the
+group (`/verify`).
 
 `/… update` and whois's **Update roles** and **Let in anyway** and Update everyone check `core.isStaff`; a button
 also accepts the Discord permissions the click carries (Administrator, Manage Server, Manage Messages, Kick, Ban,

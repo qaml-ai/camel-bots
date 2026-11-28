@@ -38,7 +38,7 @@ import type pg from "pg";
 import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, MADE_WITH_LINE, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, isAccountBanned, led, resumeId, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, isAccountBanned, led, type Builder } from "../api/builder.ts";
 import { ACCOUNT_BANNED, accountBanned } from "./bans.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
 import { unboundSecret } from "../shared/secret-hosts.ts";
@@ -147,8 +147,6 @@ export const SEND_AGAIN = "-# Please send your message again.";
 export const CREATE_CARD_ABOVE = "Check the card in this DM to get started.";
 /** Where an account /camel create makes came from (users.signup_ref): the ops dashboard says "/camel create". */
 export const CAMEL_CREATE_REF = "camel-create";
-
-export { resumeId };
 
 /**
  * The approved tools, as their cards ask. Their buttons are the web chat card's (web/src/lib/approval.ts): `yes` takes
@@ -1673,7 +1671,6 @@ export class BuilderDm {
       save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(next), this.options.node]); },
       // The images camel-builder presents (one it drew, say): attached to its answer once the run ends, before its cards.
       download: (image, maxBytes) => this.options.camelRun.download(turn.agent, image, maxBytes),
-      fileLink: async path => (await this.options.camelRun.link(turn.agent, path, 86_400))?.url ?? null,
       messages: BUILDER_DM_LIMITS.answerMessages,
       cut: `-# (cut short: the whole answer is in the web chat, ${this.options.publicUrl})`,
     });
@@ -1821,10 +1818,8 @@ export class BuilderDm {
           await this.save(turn);
           return;
         }
-        const next = await this.options.builder.v2ForAgent(turn.agent) ? turn.request : resumeId(turn.request);
-        const resumed = await camelRun.requestOrNull(turn.agent, next, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
-        if (resumed && (next !== turn.request || resumed.status !== "input_required")) {
-          turn.request = next;
+        const resumed = await camelRun.requestOrNull(turn.agent, turn.request, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
+        if (resumed && resumed.status !== "input_required") {
           turn.state = "running";
           turn.stream = null;
           begin();
@@ -1903,8 +1898,6 @@ export class BuilderDm {
         if (!await pause()) return false;
         continue;
       }
-      if (!worker.manager) await this.options.builder.workerEnded(worker.agent)
-        .catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", agent: worker.agent, error: (error as Error).message })));
       worker.endedAt = failedAt ?? Date.now();
       // Only while this node holds the turn.
       await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);

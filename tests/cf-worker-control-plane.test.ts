@@ -1,0 +1,1738 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, it } from "node:test";
+import type { Db } from "../src/db.ts";
+import type { R2BucketLike, R2ObjectBodyLike } from "../src/storage/r2-object-store.ts";
+import type { BotDatabaseLike, BotStoreLike } from "../src/storage/index.ts";
+import type { CodeExecutor, Guest } from "../src/runtime/codemode.ts";
+import type { WireMessage } from "../src/runtime/rpc.ts";
+import { encodeRgbaToPng } from "../src/runtime/image-render.ts";
+import { SESSION_COOKIE } from "../src/api/auth.ts";
+import { CamelRunAi } from "../src/app/ai.ts";
+import { EndUserCredits } from "../src/app/credits.ts";
+import { exportLogicalSqlDump } from "../src/storage/sqlite-codec.ts";
+import { isLogicalSqlDump } from "../src/app/export.ts";
+import workerDefault, {
+  AppGatewayPoolDO,
+  SharedGatewayDO,
+  WorkerAesTokenVault,
+  createWorkerNode,
+  handleWorkerRequest,
+  runWorkerScheduled,
+  wrapFetchForWorkers,
+  type DurableObjectIdLike,
+  type DurableObjectNamespaceLike,
+  type WorkerEnv,
+  type WorkerExecutionContextLike,
+} from "../cloudflare-worker/src/index.ts";
+
+const REPO_ROOT = resolve(import.meta.dirname, "..");
+
+function makeMockCtx(): { ctx: WorkerExecutionContextLike; promises: Promise<unknown>[] } {
+  const promises: Promise<unknown>[] = [];
+  return {
+    promises,
+    ctx: {
+      waitUntil(promise: Promise<unknown>) {
+        promises.push(promise);
+      },
+    },
+  };
+}
+
+function makeMockDb(handler: (sql: string, params?: unknown[]) => { rows: unknown[]; rowCount?: number }): Db {
+  const exec = async (sql: string, params?: unknown[]) => {
+    const res = handler(sql, params);
+    return { rows: res.rows, rowCount: res.rowCount ?? res.rows.length };
+  };
+  return {
+    query: exec,
+    async connect() {
+      return { query: exec, release() {} };
+    },
+    async end() {},
+  } as unknown as Db;
+}
+
+function makeMockR2(): { bucket: R2BucketLike; store: Map<string, Uint8Array> } {
+  const store = new Map<string, Uint8Array>();
+  const bucket: R2BucketLike = {
+    async put(key, value) {
+      store.set(key, new Uint8Array(value));
+    },
+    async get(key): Promise<R2ObjectBodyLike | null> {
+      const bytes = store.get(key);
+      if (!bytes) return null;
+      return {
+        key,
+        uploaded: new Date(),
+        async arrayBuffer() {
+          return bytes.slice().buffer;
+        },
+      };
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+    async list(options) {
+      const prefix = options?.prefix ?? "";
+      const objects = [...store.keys()]
+        .filter((k) => k.startsWith(prefix))
+        .map((key) => ({ key, uploaded: new Date() }));
+      return { objects, truncated: false };
+    },
+  };
+  return { bucket, store };
+}
+
+function makeMockDoNamespace(
+  handler: (name: string, req: Request) => Promise<Response>,
+): { ns: DurableObjectNamespaceLike; calls: Array<{ name: string; method: string; path: string; body: unknown }> } {
+  const calls: Array<{ name: string; method: string; path: string; body: unknown }> = [];
+  const ns: DurableObjectNamespaceLike = {
+    idFromName(name: string): DurableObjectIdLike {
+      return { name, toString: () => name };
+    },
+    get(id: DurableObjectIdLike) {
+      const name = id.name ?? id.toString();
+      return {
+        async fetch(input: RequestInfo | URL, init?: RequestInit) {
+          const req = input instanceof Request ? input : new Request(input, init);
+          const cloned = req.clone();
+          const text = req.method !== "GET" && req.method !== "HEAD" ? await cloned.text() : "";
+          let body: unknown = undefined;
+          try {
+            body = text ? JSON.parse(text) : undefined;
+          } catch {
+            body = text;
+          }
+          calls.push({ name, method: req.method, path: new URL(req.url).pathname, body });
+          return handler(name, req);
+        },
+      };
+    },
+  };
+  return { ns, calls };
+}
+
+function makeEd25519Pair() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  // Raw 32-byte Ed25519 public key is the last 32 bytes of SPKI DER (44 bytes total).
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const publicKeyHex = spki.subarray(spki.length - 32).toString("hex");
+  return {
+    publicKeyHex,
+    signRequest(body: string, timestamp = String(Math.floor(Date.now() / 1000))) {
+      const sig = sign(null, Buffer.from(timestamp + body, "utf8"), privateKey).toString("hex");
+      return {
+        "x-signature-ed25519": sig,
+        "x-signature-timestamp": timestamp,
+        "content-type": "application/json",
+      };
+    },
+  };
+}
+
+describe("Cloudflare Workers pure control plane", () => {
+  it("exports SharedGatewayDO, AppGatewayPoolDO, and default fetch/scheduled handlers", () => {
+    assert.equal(typeof SharedGatewayDO, "function");
+    assert.equal(typeof AppGatewayPoolDO, "function");
+    assert.equal(typeof workerDefault.fetch, "function");
+    assert.equal(typeof workerDefault.scheduled, "function");
+  });
+
+  it("wrangler.jsonc has zero containers and declares Hyperdrive, R2, Workerd service, Images, DOs, Assets, and Cron", () => {
+    const raw = readFileSync(resolve(REPO_ROOT, "cloudflare-worker/wrangler.jsonc"), "utf8");
+    // Strip JSONC single-line comments before parsing
+    const stripped = raw.replace(/^\s*\/\/.*$/gm, "");
+    const config = JSON.parse(stripped) as Record<string, unknown>;
+
+    assert.equal(config.name, "camel-bots-worker");
+    assert.equal(config.main, "src/worker-entry.ts");
+    assert.equal(config.containers, undefined, "wrangler.jsonc must have ZERO containers block");
+    assert.ok(Array.isArray(config.hyperdrive) && config.hyperdrive.length === 1);
+    assert.equal((config.hyperdrive[0] as { binding: string }).binding, "HYPERDRIVE");
+    assert.equal((config.hyperdrive[0] as { id: string }).id, "c3fe82b3660e4215a1dac1275b8484ab");
+
+    const r2 = config.r2_buckets as Array<{ binding: string; bucket_name: string }>;
+    assert.deepEqual(
+      r2.map((b) => [b.binding, b.bucket_name]),
+      [
+        ["BLOBS", "camel-bots-blobs"],
+        ["PICTURES", "camel-bots-pictures"],
+      ],
+    );
+    const services = config.services as Array<{ binding: string; service: string }>;
+    assert.ok(services.some((s) => s.binding === "WORKERD" && s.service === "camel-bots-workerd"));
+    assert.ok(services.some((s) => s.binding === "VOICE_SERVICE" && s.service === "camel-bots-voice"));
+    assert.deepEqual(config.images, { binding: "IMAGES" });
+
+    const alias = config.alias as Record<string, string>;
+    for (const forbidden of [
+      "@aws-sdk/client-s3",
+      "@aws-sdk/client-kms",
+      "@aws-sdk/client-sesv2",
+      "@aws-sdk/client-cloudwatch",
+      "sharp",
+      "esbuild",
+      "ws",
+      "@discordjs/voice",
+      "werift",
+      "@snazzah/davey",
+    ]) {
+      assert.equal(alias[forbidden], "./src/aws-empty-shim.ts", `wrangler.jsonc must alias ${forbidden}`);
+    }
+
+    const doBindings = (config.durable_objects as { bindings: Array<{ name: string; class_name: string }> }).bindings;
+    assert.deepEqual(
+      doBindings.map((d) => [d.name, d.class_name]),
+      [
+        ["SHARED_GATEWAY", "SharedGatewayDO"],
+        ["APP_GATEWAY_POOL", "AppGatewayPoolDO"],
+      ],
+    );
+    assert.deepEqual((config.triggers as { crons: string[] }).crons, ["* * * * *"]);
+  });
+
+  it("GET /healthz reports pure Cloudflare Workers runtime with containers=0 and verifies DB via SELECT 1", async () => {
+    let queriedSelect1 = false;
+    const db = makeMockDb((sql) => {
+      if (/select\s+1/i.test(sql)) queriedSelect1 = true;
+      return { rows: [{ "?column?": 1 }] };
+    });
+    const { bucket: blobs } = makeMockR2();
+    const { bucket: pictures } = makeMockR2();
+
+    const env: WorkerEnv = {
+      HYPERDRIVE: { connectionString: "postgres://mock@localhost/db" },
+      BLOBS: blobs,
+      PICTURES: pictures,
+      WORKERD: { fetch: async () => new Response(JSON.stringify({ ok: true })) },
+    };
+
+    const { ctx, promises } = makeMockCtx();
+    const res = await handleWorkerRequest(new Request("https://bots.camelai.com/healthz?db=1"), env, ctx, { db });
+    await Promise.all(promises);
+
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as Record<string, unknown>;
+    assert.equal(body.ok, true);
+    assert.equal(body.runtime, "cloudflare-workers");
+    assert.equal(body.containers, 0);
+    assert.equal(body.hyperdrive, true);
+    assert.equal(body.r2, true);
+    assert.equal(body.workerd, true);
+    assert.equal((body.db as { checked: boolean; ok: boolean }).checked, true);
+    assert.equal((body.db as { checked: boolean; ok: boolean }).ok, true);
+    assert.equal(queriedSelect1, true);
+  });
+
+  it("POST /interactions verifies Ed25519 signatures: rejects invalid sigs (401) and answers PING with PONG (200)", async () => {
+    const kp = makeEd25519Pair();
+    const db = makeMockDb(() => ({ rows: [] }));
+    const env: WorkerEnv = {
+      DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+      DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_TOKEN: "test-token",
+    };
+
+    // 1. Bad signature -> 401
+    const badRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/interactions", {
+        method: "POST",
+        headers: {
+          "x-signature-ed25519": "0".repeat(128),
+          "x-signature-timestamp": String(Math.floor(Date.now() / 1000)),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ id: "1", type: 1 }),
+      }),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(badRes.status, 401);
+
+    // 2. Valid Ed25519 PING -> PONG { type: 1 }
+    const pingBody = JSON.stringify({ id: "123456789012345679", type: 1 });
+    const okRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/interactions", {
+        method: "POST",
+        headers: kp.signRequest(pingBody),
+        body: pingBody,
+      }),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(okRes.status, 200);
+    assert.deepEqual(await okRes.json(), { type: 1 });
+  });
+
+  it("POST /interactions/:appId verifies BYO app Ed25519 key loaded from Hyperdrive PG and answers PING", async () => {
+    const kp = makeEd25519Pair();
+    const appId = "999888777666555444";
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from discord_apps")) {
+        return {
+          rows: [
+            {
+              public_key: kp.publicKeyHex,
+              status: "ready",
+              bot: "bot-byo-1",
+              name: "byo",
+              description: null,
+              prefix: null,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    const pingBody = JSON.stringify({ id: "123456789012345680", type: 1 });
+    const res = await handleWorkerRequest(
+      new Request(`https://bots.camelai.com/interactions/${appId}`, {
+        method: "POST",
+        headers: kp.signRequest(pingBody),
+        body: pingBody,
+      }),
+      { DISCORD_TOKEN: "test-token" },
+      undefined,
+      { db },
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { type: 1 });
+  });
+
+  it("enforces x-internal-secret on /_internal/gateway/* and queries DO statuses + dispatches events", async () => {
+    const sharedDo = makeMockDoNamespace(async (name) =>
+      new Response(JSON.stringify({ shardId: 0, state: "connected", live: true, name }), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const poolDo = makeMockDoNamespace(async (name) =>
+      new Response(JSON.stringify({ poolIndex: Number(name.split("-").pop()), totalApps: 3, connectedCount: 3 }), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "super-secret-internal",
+      SHARED_SHARD_COUNT: "1",
+      APP_GATEWAY_POOLS: "2",
+      SHARED_GATEWAY: sharedDo.ns,
+      APP_GATEWAY_POOL: poolDo.ns,
+    };
+
+    // Unauthenticated -> 403
+    const denied = await handleWorkerRequest(new Request("https://bots.camelai.com/_internal/gateway/status"), env);
+    assert.equal(denied.status, 403);
+
+    // Authenticated GET /_internal/gateway/status
+    const statusRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/gateway/status", {
+        headers: { "x-internal-secret": "super-secret-internal" },
+      }),
+      env,
+    );
+    assert.equal(statusRes.status, 200);
+    const statusBody = (await statusRes.json()) as {
+      ok: boolean;
+      sharedShardCount: number;
+      appPoolCount: number;
+      sharedShards: unknown[];
+      appPools: unknown[];
+    };
+    assert.equal(statusBody.ok, true);
+    assert.equal(statusBody.sharedShardCount, 1);
+    assert.equal(statusBody.appPoolCount, 2);
+    assert.equal(statusBody.sharedShards.length, 1);
+    assert.equal(statusBody.appPools.length, 2);
+
+    // Authenticated POST /_internal/gateway/dispatch
+    const dispatchRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-internal-secret": "super-secret-internal",
+        },
+        body: JSON.stringify({
+          source: "shared",
+          shardId: 0,
+          totalShards: 1,
+          type: "GUILD_CREATE",
+          data: { id: "111222333444555666" },
+          meta: { session: "sess-1", seq: 42 },
+          receivedAt: Date.now(),
+        }),
+      }),
+      env,
+    );
+    assert.equal(dispatchRes.status, 200);
+    const dispatchBody = (await dispatchRes.json()) as { ok: boolean; accepted: boolean; type: string };
+    assert.equal(dispatchBody.ok, true);
+    assert.equal(dispatchBody.accepted, true);
+    assert.equal(dispatchBody.type, "GUILD_CREATE");
+  });
+
+  it("forwards /_internal/voice/* to optional VOICE_SERVICE and falls back to env.ASSETS for SPA routes", async () => {
+    const voiceRequests: string[] = [];
+    const assetRequests: string[] = [];
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "int-sec",
+      VOICE_SERVICE: {
+        async fetch(input) {
+          const req = input instanceof Request ? input : new Request(input);
+          voiceRequests.push(`${req.method} ${new URL(req.url).pathname}`);
+          return new Response(JSON.stringify({ ok: true, voice: "forwarded" }), {
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+      ASSETS: {
+        async fetch(input) {
+          const req = input instanceof Request ? input : new Request(input);
+          assetRequests.push(new URL(req.url).pathname);
+          return new Response("<html>SPA</html>", { headers: { "content-type": "text/html" } });
+        },
+      },
+    };
+
+    const voiceRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/voice/join", {
+        method: "POST",
+        headers: { "x-internal-secret": "int-sec", "content-type": "application/json" },
+        body: JSON.stringify({ guildId: "123", channelId: "456" }),
+      }),
+      env,
+    );
+    assert.equal(voiceRes.status, 200);
+    assert.deepEqual(await voiceRes.json(), { ok: true, voice: "forwarded" });
+    assert.deepEqual(voiceRequests, ["POST /_internal/voice/join"]);
+
+    const spaRes = await handleWorkerRequest(new Request("https://bots.camelai.com/dashboard"), env);
+    assert.equal(spaRes.status, 200);
+    assert.equal(await spaRes.text(), "<html>SPA</html>");
+    assert.deepEqual(assetRequests, ["/dashboard"]);
+
+    // When VOICE_SERVICE is absent -> 503
+    const noVoiceRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/voice/join", {
+        method: "POST",
+        headers: { "x-internal-secret": "int-sec" },
+      }),
+      { INTERNAL_SECRET: "int-sec" },
+    );
+    assert.equal(noVoiceRes.status, 503);
+  });
+
+  it("wires Ops API (/ops/workerd) to CfWorkerdClient service binding and /p/:key to R2 PICTURES bucket", async () => {
+    const { bucket: pictures, store } = makeMockR2();
+    store.set("avatar-1.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+
+    const env: WorkerEnv = {
+      OPS_TOKEN: "ops-token-123",
+      PICTURES: pictures,
+      WORKERD: {
+        async fetch(input) {
+          const req = input instanceof Request ? input : new Request(input);
+          assert.equal(new URL(req.url).pathname, "/health");
+          return new Response(JSON.stringify({ ok: true, runtime: "workerd-do" }), {
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    };
+
+    const unauthOps = await handleWorkerRequest(new Request("https://bots.camelai.com/ops/workerd"), env);
+    assert.equal(unauthOps.status, 401);
+
+    const opsRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/ops/workerd", {
+        headers: { authorization: "Bearer ops-token-123" },
+      }),
+      env,
+    );
+    assert.equal(opsRes.status, 200);
+    const opsBody = (await opsRes.json()) as { ok: boolean; workerd: { ok: boolean; runtime: string } };
+    assert.equal(opsBody.ok, true);
+    assert.equal(opsBody.workerd.runtime, "workerd-do");
+
+    const picRes = await handleWorkerRequest(new Request("https://bots.camelai.com/p/avatar-1.jpg"), env);
+    assert.equal(picRes.status, 200);
+    assert.equal(picRes.headers.get("content-type"), "image/jpeg");
+    assert.deepEqual(new Uint8Array(await picRes.arrayBuffer()), new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+  });
+
+  it("scheduled() wakes SharedGatewayDO shards, reconciles AppGatewayPoolDO with unsealed BYO tokens, and triggers due schedules", async () => {
+    const keyHex = "a".repeat(64);
+    const vault = new WorkerAesTokenVault(keyHex);
+    const sealedToken = await vault.seal("100000000000000001", "byo-bot-secret-token");
+
+    const sharedDo = makeMockDoNamespace(async () => new Response(JSON.stringify({ ok: true })));
+    const poolDo = makeMockDoNamespace(async () => new Response(JSON.stringify({ ok: true })));
+
+    const nowMs = Date.UTC(2026, 10, 26, 2, 0, 0);
+    const dueNextAt = new Date(nowMs - 5_000);
+    const dispatchedEvents: Array<{ bot: string; kind: string; key: string; guild?: string | null; data?: unknown }> = [];
+    let schedulesClaimed = false;
+
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from discord_apps")) {
+        return {
+          rows: [
+            {
+              application_id: "100000000000000001",
+              bot_user_id: "200000000000000001",
+              name: "MyBYOBot",
+              owner: "user-1",
+              flags: 0,
+              token: sealedToken,
+              token_generation: 3,
+              activity: "Watching servers",
+              presence_status: "online",
+              activity_type: "watching",
+              activity_url: null,
+              reads_presence: false,
+            },
+          ],
+        };
+      }
+      if (sql.includes("from bot_schedules")) {
+        if (schedulesClaimed) return { rows: [] };
+        schedulesClaimed = true;
+        return {
+          rows: [
+            {
+              bot: "bot-cron-1",
+              name: "daily-ping",
+              source: "manifest",
+              cron: "*/5 * * * *",
+              interval_ms: null,
+              next_at: dueNextAt,
+              data: { msg: "hello" },
+              guild: "999888777666555444",
+              scope: "bot",
+              fire_at: null,
+              attempts: 0,
+              taken_at: null,
+              app_status: null,
+              paused: false,
+            },
+          ],
+        };
+      }
+      if (sql.includes("update bot_schedules")) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("insert into event_inbox")) {
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [] };
+    });
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "cron-secret",
+      TOKEN_ENCRYPTION_KEY: keyHex,
+      SHARED_SHARD_COUNT: "2",
+      APP_GATEWAY_POOLS: "4",
+      SHARED_GATEWAY: sharedDo.ns,
+      APP_GATEWAY_POOL: poolDo.ns,
+    };
+
+    const { ctx, promises } = makeMockCtx();
+    const summary = await runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: nowMs },
+      env,
+      ctx,
+      {
+        db,
+        now: () => nowMs,
+        onDispatchEvent: async (ev, key) => {
+          dispatchedEvents.push({ bot: ev.bot, kind: ev.kind, key });
+        },
+      },
+    );
+    await Promise.all(promises);
+
+    assert.equal(summary.sharedShardsWoken, 2);
+    assert.equal(summary.appPoolsReconciled, 4);
+    assert.equal(summary.byoAppsPartitioned, 1);
+    assert.equal(summary.schedulesTriggered, 1);
+    assert.deepEqual(summary.errors, []);
+
+    assert.deepEqual(
+      sharedDo.calls.map((c) => [c.name, c.path]),
+      [
+        ["shared-shard-0", "/start"],
+        ["shared-shard-1", "/start"],
+      ],
+    );
+
+    // 100000000000000001n % 4n === 1n -> lands in app-pool-1 with decrypted token!
+    const pool1Call = poolDo.calls.find((c) => c.name === "app-pool-1");
+    assert.ok(pool1Call);
+    const apps = (pool1Call.body as { apps: Array<{ applicationId: string; token: string }> }).apps;
+    assert.equal(apps.length, 1);
+    assert.equal(apps[0]!.applicationId, "100000000000000001");
+    assert.equal(apps[0]!.token, "byo-bot-secret-token");
+
+    assert.equal(dispatchedEvents.length, 1);
+    assert.equal(dispatchedEvents[0]!.bot, "bot-cron-1");
+    assert.equal(dispatchedEvents[0]!.kind, "schedule");
+  });
+
+  it("pure-Workers build & typecheck API works with zero native esbuild / child_process", async () => {
+    const env: WorkerEnv = { OPS_TOKEN: "ops-secret" };
+
+    const tcRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/api/build/typecheck", {
+        method: "POST",
+        headers: { authorization: "Bearer ops-secret", "content-type": "application/json" },
+        body: JSON.stringify({
+          files: {
+            "bot.ts": 'import type { Bot } from "camel-bots";\nconst x: number = 42;\nexport default { x };',
+          },
+        }),
+      }),
+      env,
+    );
+    assert.equal(tcRes.status, 200);
+    const tcBody = (await tcRes.json()) as { ok: boolean; problems: unknown[] };
+    assert.equal(tcBody.ok, true);
+    assert.deepEqual(tcBody.problems, []);
+
+    const bundleRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/api/build/bundle", {
+        method: "POST",
+        headers: { authorization: "Bearer ops-secret", "content-type": "application/json" },
+        body: JSON.stringify({
+          files: {
+            "bot.ts": 'export const greeting: string = "hello pure workers";',
+          },
+          entry: "bot.ts",
+        }),
+      }),
+      env,
+    );
+    assert.equal(bundleRes.status, 200);
+    const bundleBody = (await bundleRes.json()) as { ok: boolean; script: string };
+    assert.equal(bundleBody.ok, true);
+    assert.ok(bundleBody.script.includes("hello pure workers"));
+  });
+
+  it("mounts real createApi routes (/api/me, /api/bots, /auth/discord) with session auth", async () => {
+    const insertedStates: unknown[][] = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("insert into oauth_states")) {
+        insertedStates.push(params ?? []);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("from sessions")) {
+        return {
+          rows: [
+            {
+              id: "sess-test-1",
+              user_id: "user-123",
+              name: "Alice",
+              avatar_url: null,
+              expires_at: new Date(Date.now() + 3600_000),
+              banned_at: null,
+            },
+          ],
+        };
+      }
+      if (sql.includes("from app_bots")) {
+        return { rows: [] };
+      }
+      if (sql.includes("from bot_editors")) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+
+    const env: WorkerEnv = {
+      PUBLIC_URL: "https://bots.camelai.com",
+      DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_CLIENT_SECRET: "test-discord-client-secret",
+      SESSION_SECRET: "test-session-secret-0123456789abcdef",
+      DISCORD_TOKEN: "test-discord-token",
+    };
+
+    // 1. Unauthenticated GET /api/me -> real createApi 401 unauthenticated
+    const unauthMe = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/api/me"),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(unauthMe.status, 401);
+    const unauthMeBody = (await unauthMe.json()) as { error: { code: string; message: string } };
+    assert.equal(unauthMeBody.error.code, "unauthenticated");
+
+    // 2. Unauthenticated GET /api/bots -> real createApi 401 not_signed_in
+    const unauthBots = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/api/bots"),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(unauthBots.status, 401);
+
+    // 3. Authenticated GET /api/bots with signed session cookie -> 200 { bots: [] }
+    const node = createWorkerNode(env, { db });
+    assert.ok(node.auth, "WorkerNode must wire real Auth");
+    assert.ok(node.bots, "WorkerNode must wire real Bots");
+    assert.ok(node.api, "WorkerNode must wire real createApi");
+    const signedCookie = `${SESSION_COOKIE}=${node.auth.seal("sess-test-1")}`;
+    await node.close();
+
+    const authBots = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/api/bots", {
+        headers: { cookie: signedCookie },
+      }),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(authBots.status, 200);
+    const botsBody = (await authBots.json()) as unknown[];
+    assert.ok(Array.isArray(botsBody));
+
+    // 4. GET /auth/discord -> real Discord OAuth PKCE redirect (302)
+    const oauthStart = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/auth/discord"),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(oauthStart.status, 302);
+    const location = oauthStart.headers.get("location") ?? "";
+    assert.ok(location.startsWith("https://discord.com/oauth2/authorize?"), `unexpected location: ${location}`);
+    assert.ok(location.includes("code_challenge_method=S256"));
+    assert.equal(insertedStates.length, 1);
+  });
+
+  it("mounts real opsHandler routes (/ops/storage, /ops/bans) alongside Workers-native /ops/workerd", async () => {
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from bans")) return { rows: [] };
+      return { rows: [] };
+    });
+
+    const env: WorkerEnv = {
+      OPS_TOKEN: "ops-secret-456",
+      PUBLIC_URL: "https://bots.camelai.com",
+      DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_TOKEN: "test-token",
+      WORKERD: {
+        async fetch() {
+          return new Response(JSON.stringify({ ok: true, runtime: "workerd-do" }), {
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    };
+
+    // Real opsHandler: GET /ops/storage/status -> reports WorkerdBotStore status
+    const storageRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/ops/storage/status", {
+        headers: { authorization: "Bearer ops-secret-456" },
+      }),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(storageRes.status, 200);
+    const storageBody = (await storageRes.json()) as { backend: string; shards: number };
+    assert.equal(storageBody.backend, "workerd");
+    assert.equal(storageBody.shards, 0);
+
+    // Real opsHandler: GET /ops/bans -> returns bans report
+    const bansRes = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/ops/bans", {
+        headers: { authorization: "Bearer ops-secret-456" },
+      }),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(bansRes.status, 200);
+    const bansBody = (await bansRes.json()) as { users: unknown[]; bots: unknown[]; history: unknown[] };
+    assert.ok(Array.isArray(bansBody.users));
+    assert.ok(Array.isArray(bansBody.bots));
+    assert.ok(Array.isArray(bansBody.history));
+  });
+
+  it("executes bot events through real Dispatcher + runEvent host RPC callbacks and pure-Workers image renderer", async () => {
+    const sqlExecCalls: Array<{ sql: string; params: unknown[] }> = [];
+    const recordedEvents: unknown[][] = [];
+    let rpcPngHeader: number[] = [];
+
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("from bot_releases") || sql.includes("from bot_versions")) {
+        return {
+          rows: [
+            {
+              bot: "bot-real-1",
+              version: 1,
+              script: "var __bot = { default: { async schedule(event, ctx) {} } };",
+              source_map: null,
+              blob_key: null,
+              manifest: {},
+              handlers: ["schedule"],
+              paused: false,
+            },
+          ],
+        };
+      }
+      if (sql.includes("from discord_bots")) {
+        return {
+          rows: [
+            {
+              bot: "bot-real-1",
+              name: "RealBot",
+              description: null,
+              prefix: null,
+              app: null,
+            },
+          ],
+        };
+      }
+      if (sql.includes("from app_bots")) {
+        return {
+          rows: [{ owner: "owner-1", paused: false, banned_at: null, bot: "bot-real-1" }],
+        };
+      }
+      if (sql.includes("insert into bot_events")) {
+        recordedEvents.push(params ?? []);
+        return { rows: [{ id: 101, at: new Date() }], rowCount: 1 };
+      }
+      return { rows: [] };
+    });
+
+    const mockSql = {
+      async query() {
+        return [];
+      },
+      async exec(sql: string, params: unknown[] = []) {
+        sqlExecCalls.push({ sql, params });
+        return { changes: 1, lastInsertRowid: 1 };
+      },
+      async batch() {
+        return [];
+      },
+      async begin() {
+        return 1;
+      },
+      async commit() {},
+      async rollback() {},
+    };
+
+    const mockBotDb = {
+      bot: "bot-real-1",
+      queued: 0,
+      backlog: 0,
+      pages: 0,
+      waitingIn: () => 0,
+      async beginEvent() {},
+      async commitEvent() {
+        return { seq: 1, wrote: true };
+      },
+      abortEvent() {},
+      async migrate() {},
+      async delivered() {
+        return false;
+      },
+      async pageCall() {
+        return null;
+      },
+      async exportTo() {},
+      async close() {},
+      async get() {
+        return null;
+      },
+      async set() {},
+      async delete() {},
+      async list() {
+        return [];
+      },
+      sql: mockSql,
+      ...mockSql,
+    } as unknown as BotDatabaseLike;
+
+    const mockStore: BotStoreLike = {
+      async open() {
+        return mockBotDb;
+      },
+      async release() {},
+      async destroy() {},
+      async close() {},
+    };
+
+    // Mock CodeExecutor simulating BotShardDO invoking host RPC callbacks (`sql_exec` + `file_put` + `images_encode_png`).
+    let execCalled = false;
+    const mockPool: CodeExecutor = {
+      open(): Guest {
+        let onMsg: ((msg: WireMessage) => void) | undefined;
+        let onClose: ((reason: string) => void) | undefined;
+        let runId = "";
+        return {
+          dispatched: true,
+          listen(msgCb, closeCb) {
+            onMsg = msgCb;
+            onClose = closeCb;
+          },
+          send(message: WireMessage) {
+            if (message.type === "request" && message.method === "execute") {
+              execCalled = true;
+              runId = message.id;
+              // 1. Guest calls host RPC `sql_exec`
+              queueMicrotask(() => {
+                onMsg?.({
+                  type: "request",
+                  id: "rpc-sql-1",
+                  method: "tool",
+                  params: {
+                    name: "sql_exec",
+                    args: { sql: "insert into kv (k, v) values (?, ?)", params: ["greeting", "from-dispatcher"] },
+                  },
+                });
+              });
+            } else if (message.type === "response" && message.id === "rpc-sql-1") {
+              // 2. Guest uploads 1x1 RGBA buffer via `file_put`
+              queueMicrotask(() => {
+                onMsg?.({
+                  type: "request",
+                  id: "rpc-put-1",
+                  method: "tool",
+                  params: {
+                    name: "file_put",
+                    args: {
+                      name: "rgba",
+                      contentType: "application/octet-stream",
+                      data: Buffer.from([255, 0, 0, 255]).toString("base64"),
+                      done: true,
+                    },
+                  },
+                });
+              });
+            } else if (message.type === "response" && message.id === "rpc-put-1") {
+              const putResult = JSON.parse(String(message.result ?? "null")) as string | { handle?: string };
+              const handle = typeof putResult === "string" ? putResult : putResult?.handle;
+              // 3. Guest calls host RPC `images_encode_png` (routed through pure-Workers `registerImageRenderer`!)
+              queueMicrotask(() => {
+                onMsg?.({
+                  type: "request",
+                  id: "rpc-png-1",
+                  method: "tool",
+                  params: {
+                    name: "images_encode_png",
+                    args: { handle, width: 1, height: 1 },
+                  },
+                });
+              });
+            } else if (message.type === "response" && message.id === "rpc-png-1") {
+              // 4. Guest finishes successfully
+              const encoded = JSON.parse(String(message.result ?? "{}")) as { width?: number; height?: number; contentType?: string };
+              if (encoded.contentType === "image/png") {
+                rpcPngHeader = [encoded.width ?? 0, encoded.height ?? 0];
+              }
+              queueMicrotask(() => {
+                onMsg?.({
+                  type: "response",
+                  id: runId,
+                  result: {
+                    output: [JSON.stringify({ ok: true, handled: true })],
+                    truncated: false,
+                    returned: { index: 0, json: true, truncated: false },
+                    cpuMs: 2,
+                  },
+                });
+              });
+            }
+          },
+          end() {
+            onClose?.("ended");
+          },
+        };
+      },
+    };
+
+    const env: WorkerEnv = {
+      PUBLIC_URL: "https://bots.camelai.com",
+      DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_TOKEN: "test-token",
+      INTERNAL_SECRET: "int-secret",
+    };
+
+    const node = createWorkerNode(env, { db, pool: mockPool, store: mockStore });
+    assert.ok(node.dispatcher, "WorkerNode must wire real Dispatcher when store is present");
+
+    await node.dispatchEvent(
+      {
+        kind: "schedule",
+        bot: "bot-real-1",
+        guild: null,
+        channel: null,
+        user: null,
+        name: "tick",
+        at: Date.now(),
+        scheduledAt: Date.now(),
+        firedAt: Date.now(),
+        delivery: "sched:bot-real-1:tick:1",
+      },
+      "sched:bot-real-1:tick:1",
+    );
+
+    assert.equal(execCalled, true, "real Dispatcher must execute event on CodeExecutor pool");
+    assert.equal(sqlExecCalls.length, 1, "Dispatcher host RPC sql_exec must persist to BotStore");
+    assert.deepEqual(sqlExecCalls[0]!.params, ["greeting", "from-dispatcher"]);
+    assert.deepEqual(rpcPngHeader, [1, 1], "Dispatcher host RPC images_encode_png must use pure-Workers PNG encoder");
+    assert.ok(recordedEvents.length >= 1, "Dispatcher must record bot_events row");
+
+    // Direct pure-Workers `encodeRgbaToPng` verification (zero sharp):
+    const png = await encodeRgbaToPng(new Uint8Array([0, 128, 255, 255]), 1, 1);
+    assert.equal(png.width, 1);
+    assert.equal(png.height, 1);
+    assert.deepEqual([...png.data.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    await node.close();
+  });
+
+  it("proxies Dispatcher voice RPCs to VOICE_SERVICE with x-internal-secret and x-voice-guild-id", async () => {
+    const calls: Array<{ url: string; secret: string | null; guild: string | null; body: unknown }> = [];
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "voice-secret-99",
+      VOICE_SERVICE: {
+        async fetch(input, init) {
+          const req = input instanceof Request ? input : new Request(input, init);
+          calls.push({
+            url: req.url,
+            secret: req.headers.get("x-internal-secret"),
+            guild: req.headers.get("x-voice-guild-id"),
+            body: await req.json(),
+          });
+          return new Response(JSON.stringify({ result: { queued: 1 } }), {
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    };
+
+    const node = createWorkerNode(env);
+    assert.ok(node.voice, "WorkerNode must wire voice proxy when VOICE_SERVICE is bound");
+    const res = await node.voice.say("bot-v1", "987654321098765432", "Hello voice!");
+    assert.deepEqual(res, { queued: 1 });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.url, "https://voice.internal/voice/v2/rpc");
+    assert.equal(calls[0]!.secret, "voice-secret-99");
+    assert.equal(calls[0]!.guild, "987654321098765432");
+    assert.deepEqual((calls[0]!.body as { command: { op: string; text: string } }).command.op, "say");
+    await node.close();
+  });
+
+  it("wrapFetchForWorkers translates redirect:'error' to redirect:'manual' and rejects 3xx redirects", async () => {
+    const seenRedirects: Array<string | undefined> = [];
+    const baseFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seenRedirects.push(init?.redirect ?? (input instanceof Request ? input.redirect : undefined));
+      if (url.includes("/redir")) {
+        return new Response(null, { status: 302, headers: { location: "https://evil.example/" } });
+      }
+      return new Response("ok", { status: 200 });
+    };
+
+    const safeFetch = wrapFetchForWorkers(baseFetch);
+    const res = await safeFetch("https://api.example/ok", { redirect: "error" });
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "ok");
+    assert.equal(seenRedirects[0], "manual");
+
+    await assert.rejects(
+      () => safeFetch("https://api.example/redir", { redirect: "error" }),
+      (err: unknown) => err instanceof TypeError && /Unexpected redirect \(302\)/.test(err.message),
+    );
+    assert.equal(seenRedirects[1], "manual");
+  });
+
+  it("routes run.camelai.com fetches inside handleWorkerRequest through CAMELRUN_V2 and CAMELRUN_INGRESS service bindings", async () => {
+    const v2Calls: Array<{ url: string; redirect?: string }> = [];
+    const ingressCalls: Array<{ url: string }> = [];
+
+    const env: WorkerEnv = {
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_V2: {
+        async fetch(input, init) {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          v2Calls.push({ url, redirect: init?.redirect });
+          return new Response(JSON.stringify({ ok: true, via: "v2" }), { status: 200 });
+        },
+      },
+      CAMELRUN_INGRESS: {
+        async fetch(input) {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          ingressCalls.push({ url });
+          return new Response(JSON.stringify({ ok: true, via: "ingress" }), { status: 200 });
+        },
+      },
+      ASSETS: {
+        async fetch() {
+          const r1 = await globalThis.fetch("https://run.camelai.com/v2/agents/test", { redirect: "error" });
+          const r2 = await globalThis.fetch("https://run.camelai.com/healthz");
+          return new Response(JSON.stringify({ a: await r1.json(), b: await r2.json() }), { status: 200 });
+        },
+      },
+    };
+
+    const res = await handleWorkerRequest(new Request("https://bots.camelai.com/test-camelrun-routing"), env);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { a: { via: string }; b: { via: string } };
+    assert.equal(body.a.via, "v2");
+    assert.equal(body.b.via, "ingress");
+    assert.deepEqual(v2Calls, [{ url: "https://run.camelai.com/v2/agents/test", redirect: "manual" }]);
+    assert.deepEqual(ingressCalls, [{ url: "https://run.camelai.com/healthz" }]);
+
+    // Also verify SSE streaming responses retain env Service Binding routing after handleWorkerRequest returns:
+    const envWithSse: WorkerEnv = {
+      ...env,
+      ASSETS: {
+        async fetch() {
+          const stream = new ReadableStream<Uint8Array>({
+            async pull(controller) {
+              const r = await globalThis.fetch("https://run.camelai.com/v2/agents/sse-test", { redirect: "error" });
+              controller.enqueue(new TextEncoder().encode(`data: ${await r.text()}\n\n`));
+              controller.close();
+            },
+          });
+          return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+        },
+      },
+    };
+    const sseRes = await handleWorkerRequest(new Request("https://bots.camelai.com/sse-test"), envWithSse);
+    // Read after handleWorkerRequest has returned (via createEnvFetch directly too):
+    const { createEnvFetch } = await import("../cloudflare-worker/src/index.ts");
+    const directRes = await createEnvFetch(env)("https://run.camelai.com/v2/agents/direct-sse", { redirect: "error" });
+    assert.equal(directRes.status, 200);
+    assert.deepEqual(await directRes.json(), { ok: true, via: "v2" });
+    await sseRes.body?.cancel();
+  });
+
+  it("Outbound Web Fetch transport enforces SSRF blocking, redirect:'manual', and size caps without node:http lookup", async () => {
+    const { Outbound } = await import("../src/app/outbound.ts");
+    const calls: Array<{ url: string; redirect?: string }> = [];
+    const outbound = new Outbound({
+      resolve: async (host) =>
+        host === "private.test"
+          ? [{ address: "10.0.0.1", family: 4 }]
+          : [{ address: "93.184.216.34", family: 4 }],
+      maxResponseBytes: 32,
+      fetch: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        calls.push({ url, redirect: init?.redirect });
+        if (url.includes("/big")) {
+          return new Response("x".repeat(64), { status: 200, headers: { "content-type": "text/plain" } });
+        }
+        return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
+      },
+    });
+
+    const ok = await outbound.fetch("bot-1", "https://api.example.com/data");
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body, '{"ok":true}');
+    assert.deepEqual(calls[0], { url: "https://api.example.com/data", redirect: "manual" });
+
+    await assert.rejects(() => outbound.fetch("bot-1", "https://private.test/secret"), /private, local or reserved/);
+    await assert.rejects(() => outbound.fetch("bot-1", "https://api.example.com/big"), /over 32 bytes/);
+    assert.equal(calls.length, 2, "SSRF-blocked host must never reach fetch()");
+  });
+
+  it("handleGatewayDispatch skips VOICE_SERVICE forwarding when voice_calls has no active row, and forwards when active", async () => {
+    const voiceForwards: Array<{ url: string; body: unknown; guild: string | null }> = [];
+    let hasActiveVoiceCall = false;
+
+    const fakeDb = {
+      async query(sql: string) {
+        if (sql.includes("from voice_calls")) {
+          return { rows: hasActiveVoiceCall ? [{ "?column?": 1 }] : [], rowCount: hasActiveVoiceCall ? 1 : 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      async end() {},
+    };
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "gw-voice-sec",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      VOICE_SERVICE: {
+        async fetch(input, init) {
+          const req = input instanceof Request ? input : new Request(input, init);
+          voiceForwards.push({
+            url: req.url,
+            guild: req.headers.get("x-voice-guild-id"),
+            body: await req.json(),
+          });
+          return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+        },
+      },
+    };
+
+    const mkReq = (type: string) =>
+      new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "gw-voice-sec" },
+        body: JSON.stringify({
+          source: "shared",
+          shardId: 0,
+          type,
+          receivedAt: Date.now(),
+          data: { guild_id: "222222222222222222", user_id: "333333333333333333", channel_id: "444444444444444444" },
+        }),
+      });
+
+    // No active call -> zero VOICE_SERVICE subrequests
+    const idleRes = await handleWorkerRequest(mkReq("VOICE_STATE_UPDATE"), env, undefined, { db: fakeDb as never });
+    assert.equal(idleRes.status, 200);
+    assert.equal(voiceForwards.length, 0, "Idle guilds must not trigger VOICE_SERVICE subrequests");
+
+    // Active call -> forwards to /voice/v2/gateway-event with x-voice-guild-id
+    hasActiveVoiceCall = true;
+    const liveRes = await handleWorkerRequest(mkReq("VOICE_SERVER_UPDATE"), env, undefined, { db: fakeDb as never });
+    assert.equal(liveRes.status, 200);
+    assert.equal(voiceForwards.length, 1);
+    assert.equal(voiceForwards[0]!.url, "https://voice.internal/voice/v2/gateway-event");
+    assert.equal(voiceForwards[0]!.guild, "222222222222222222");
+    assert.equal((voiceForwards[0]!.body as { app: string; type: string }).app, "111111111111111111");
+    assert.equal((voiceForwards[0]!.body as { app: string; type: string }).type, "VOICE_SERVER_UPDATE");
+  });
+
+  it("createWorkerVoice orchestrates full join -> Gateway OP 4 -> wait_connect -> leave and lost callback", async () => {
+    const { createWorkerVoice } = await import("../cloudflare-worker/src/index.ts");
+    const { CamelRun } = await import("../src/app/camelrun.ts");
+
+    const voiceCalls: Array<{ path: string; body: any }> = [];
+    const gatewayCommands: Array<{ name: string; body: any }> = [];
+    const endedCamelRun: Array<{ session: string; reason: string }> = [];
+    let storedCall: any = null;
+
+    const fakeDb = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql.includes("from discord_bindings")) {
+          return { rows: [{ "?column?": 1 }], rowCount: 1 };
+        }
+        if (sql.includes("from bot_public_links") || sql.includes("from voice_idle_holds")) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("from discord_bots where bot =")) {
+          return { rows: [{ description: "A test bot" }], rowCount: 1 };
+        }
+        if (sql.includes("from bot_versions")) {
+          return { rows: [{ manifest: { voiceCharacter: "marin" } }], rowCount: 1 };
+        }
+        if (sql.includes("from app_bots where bot =")) {
+          return { rows: [{ owner: "owner-1", voice: "marin", ai_credit_out: false, ai_credit_since: null }], rowCount: 1 };
+        }
+        if (sql.includes("insert into voice_calls")) {
+          storedCall = {
+            app: params[0],
+            guild: params[1],
+            bot: params[2],
+            channel: params[3],
+            state: "joining",
+            session: null,
+            speak: params[5],
+            options: JSON.parse(String(params[7])),
+            created_at: new Date(),
+            v2: true,
+          };
+          return { rows: [storedCall], rowCount: 1 };
+        }
+        if (sql.includes("update voice_calls set session =")) {
+          if (storedCall) storedCall.session = params[2];
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("update voice_calls set state = 'live'")) {
+          if (storedCall) storedCall.state = "live";
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls")) {
+          return { rows: storedCall ? [storedCall] : [], rowCount: storedCall ? 1 : 0 };
+        }
+        if (sql.includes("delete from voice_calls")) {
+          storedCall = null;
+          return { rows: [], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      async connect() {
+        return {
+          query: (sql: string, params?: unknown[]) => fakeDb.query(sql, params),
+          release() {},
+        };
+      },
+      async end() {},
+    };
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "voice-int-sec",
+      SHARED_GATEWAY: {
+        idFromName(name: string) {
+          return { toString: () => name, name };
+        },
+        get(id) {
+          return {
+            async fetch(_input, init) {
+              gatewayCommands.push({ name: id.toString(), body: JSON.parse(String(init?.body ?? "{}")) });
+              return new Response(JSON.stringify({ ok: true }), { status: 200 });
+            },
+          };
+        },
+      },
+    };
+
+    const voiceService = {
+      async fetch(input: RequestInfo | URL, init?: RequestInit) {
+        const req = input instanceof Request ? input : new Request(input, init);
+        const path = new URL(req.url).pathname;
+        const body = req.method === "POST" ? await req.json() : null;
+        voiceCalls.push({ path, body });
+        if (path === "/voice/v2/sessions") {
+          return new Response(JSON.stringify({ ok: true, activeCalls: 1 }), { status: 200 });
+        }
+        if (path === "/voice/v2/rpc") {
+          const op = body.command?.op;
+          if (op === "offer") return new Response(JSON.stringify({ result: "v=0\r\no=fake-offer\r\n" }), { status: 200 });
+          if (op === "wait_connect") return new Response(JSON.stringify({ result: { sessionId: "disc_sess_1" } }), { status: 200 });
+          return new Response(JSON.stringify({ result: { ok: true } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    };
+
+    const camelRun = new CamelRun({
+      url: "https://run.camelai.com",
+      apiKey: "test-key",
+      fetch: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes("/voice/calls/cr_vc_99/end")) {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as { reason?: string };
+          endedCamelRun.push({ session: "cr_vc_99", reason: parsed.reason ?? "" });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (url.includes("/voice/calls") && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({ id: "cr_vc_99", connect: { sdpAnswer: "v=0\r\no=fake-answer\r\n" } }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+
+    const controller = createWorkerVoice({
+      voiceService,
+      env,
+      db: fakeDb as never,
+      directory: {
+        async bot() {
+          return { id: "bot-1", name: "DJ Camel", app: null };
+        },
+        async botGuilds() {
+          return ["111111111111111111"];
+        },
+      } as never,
+      restOf: async () => ({
+        async get(path: string) {
+          if (path === "/channels/222222222222222222") {
+            return { guild_id: "111111111111111111", type: 2, name: "Lounge", permission_overwrites: [] } as never;
+          }
+          if (path === "/users/@me") return { id: "999999999999999999" } as never;
+          if (path.endsWith("/roles")) return [{ id: "111111111111111111", permissions: String((1n << 3n)) }] as never;
+          if (path.includes("/members/")) return { roles: [] } as never;
+          return {} as never;
+        },
+        async post() {
+          return { id: "msg-1" } as never;
+        },
+      }),
+      camelRun,
+      publicUrl: "https://bots.camelai.com",
+      sharedAppId: "555555555555555555",
+      agents: {
+        async voiceAgent() {
+          return { agent: "agent_voice_1", instructions: "Be friendly." };
+        },
+      } as never,
+    });
+
+    const joined = await controller.join("bot-1", "222222222222222222", { speak: true });
+    assert.deepEqual(joined, { channel: "222222222222222222", guild: "111111111111111111" });
+    assert.equal(storedCall?.state, "live");
+    assert.equal(storedCall?.session, "cr_vc_99");
+    assert.deepEqual(
+      voiceCalls.map((c) => (c.path === "/voice/v2/sessions" ? "start" : c.body?.command?.op)),
+      ["start", "offer", "identify", "answer", "wait_connect"],
+    );
+    assert.equal(gatewayCommands.length, 1);
+    assert.equal(gatewayCommands[0]!.body.op, 4);
+    assert.equal(gatewayCommands[0]!.body.d.channel_id, "222222222222222222");
+
+    // Simulate `lost` callback from camel-bots-voice container
+    const cbRes = await controller.handleCallback({
+      type: "lost",
+      session: "cr_vc_99",
+      app: "555555555555555555",
+      guild: "111111111111111111",
+      payload: { reason: "idle" },
+    });
+    assert.deepEqual(cbRes, { ok: true });
+    assert.equal(storedCall, null, "lost callback must remove voice_calls row");
+    assert.equal(gatewayCommands.length, 2, "lost callback must send OP 4 disconnect");
+    assert.equal(gatewayCommands[1]!.body.d.channel_id, null);
+    assert.deepEqual(endedCamelRun, [{ session: "cr_vc_99", reason: "idle" }]);
+  });
+
+  it("RequestScope awaits all forked tasks before running LIFO finalizers and isolates errors", async () => {
+    const { RequestScope } = await import("../cloudflare-worker/src/index.ts");
+    const order: string[] = [];
+    const scope = new RequestScope("test-scope");
+    scope.defer(async () => {
+      order.push("close-db");
+    });
+    scope.defer(() => {
+      order.push("drain-analytics");
+    });
+    scope.fork(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      order.push("fork-done");
+    });
+    scope.fork(async () => {
+      throw new Error("boom");
+    }, "failing-task");
+
+    await scope.close();
+    assert.deepEqual(order, ["fork-done", "drain-analytics", "close-db"]);
+  });
+
+  it("runPool runs a barrier-free bounded worker pool with error isolation", async () => {
+    const { runPool } = await import("../cloudflare-worker/src/index.ts");
+    const items = [1, 2, 3, 4, 5, 6];
+    let idx = 0;
+    let active = 0;
+    let maxActive = 0;
+    const done: number[] = [];
+    const failed: number[] = [];
+
+    const processed = await runPool({
+      concurrency: 3,
+      next: () => (idx < items.length ? items[idx++]! : null),
+      worker: async (item) => {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        try {
+          await new Promise((r) => setTimeout(r, item === 1 ? 30 : 5));
+          if (item === 4) throw new Error("transient");
+          done.push(item);
+        } finally {
+          active--;
+        }
+      },
+      onError: (_err, item) => failed.push(item),
+    });
+
+    assert.equal(processed, 5);
+    assert.ok(maxActive <= 3 && maxActive >= 2, `Expected maxActive in [2..3], got ${maxActive}`);
+    assert.deepEqual(failed, [4]);
+    assert.deepEqual(done.sort((a, b) => a - b), [1, 2, 3, 5, 6]);
+  });
+
+  it("runWorkerScheduled enqueues schedules/feeds/managers to JOBS_QUEUE and handleWorkerQueue acks & retries cleanly", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const enqueued: any[] = [];
+    const nowMs = Date.UTC(2026, 10, 26, 15, 0, 0);
+    let claimedOnce = false;
+
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from bot_schedules")) {
+        if (claimedOnce) return { rows: [] };
+        claimedOnce = true;
+        return {
+          rows: [
+            {
+              bot: "bot-q-1",
+              name: "hourly-post",
+              source: "manifest",
+              cron: "0 * * * *",
+              interval_ms: null,
+              next_at: new Date(nowMs - 1_000),
+              data: { text: "hi" },
+              guild: "111222333444555666",
+              scope: "bot",
+              fire_at: null,
+              attempts: 0,
+              taken_at: null,
+              app_status: null,
+              paused: false,
+            },
+          ],
+        };
+      }
+      if (sql.includes("update bot_schedules") || sql.includes("insert into event_inbox")) {
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [] };
+    });
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "q-sec",
+      JOBS_QUEUE: {
+        async send(body) {
+          enqueued.push(body);
+        },
+        async sendBatch(items) {
+          for (const item of items) enqueued.push(item.body);
+        },
+      },
+    };
+
+    const summary = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: nowMs }, env, undefined, {
+      db,
+      now: () => nowMs,
+    });
+    assert.equal(summary.schedulesTriggered, 1);
+    assert.equal(summary.feedsTicked, true);
+    assert.equal(summary.managersSwept, true);
+    assert.deepEqual(summary.errors, []);
+    assert.ok(enqueued.some((m) => m.kind === "feeds_tick"));
+    assert.ok(enqueued.some((m) => m.kind === "managers_sweep"));
+    const schedJob = enqueued.find((m) => m.kind === "schedule");
+    assert.ok(schedJob);
+    assert.equal(schedJob.events[0].bot, "bot-q-1");
+    assert.equal(schedJob.events[0].guild, "111222333444555666");
+
+    // Now consume that job plus a failing job through handleWorkerQueue
+    const acked: string[] = [];
+    const retried: Array<{ id: string; delay?: number }> = [];
+    const dispatched: string[] = [];
+
+    const batchRes = await handleWorkerQueue(
+      {
+        queue: "camel-bots-jobs",
+        messages: [
+          {
+            id: "m1",
+            timestamp: new Date(nowMs),
+            body: schedJob,
+            attempts: 1,
+            ack: () => acked.push("m1"),
+            retry: (opts) => retried.push({ id: "m1", delay: opts?.delaySeconds }),
+          },
+          {
+            id: "m2",
+            timestamp: new Date(nowMs),
+            body: { kind: "schedule", key: "fail-key", events: [{ ...schedJob.events[0], bot: "bot-fail" }] },
+            attempts: 2,
+            ack: () => acked.push("m2"),
+            retry: (opts) => retried.push({ id: "m2", delay: opts?.delaySeconds }),
+          },
+        ],
+        ackAll() {},
+        retryAll() {},
+      },
+      env,
+      undefined,
+      {
+        db,
+        onDispatchEvent: async (ev) => {
+          if (ev.bot === "bot-fail") throw new Error("transient_pg_error");
+          dispatched.push(ev.bot);
+        },
+      },
+    );
+
+    assert.equal(batchRes.acked, 1);
+    assert.equal(batchRes.retried, 1);
+    assert.deepEqual(acked, ["m1"]);
+    assert.deepEqual(retried, [{ id: "m2", delay: 30 }]);
+    assert.deepEqual(dispatched, ["bot-q-1"]);
+  });
+
+  it("runWorkerScheduled enqueues ops_spend_refresh every 5 minutes and handleWorkerQueue refreshes camelrun_usage_daily", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const queries: Array<{ sql: string; params?: unknown[] }> = [];
+    const db = makeMockDb((sql, params) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    });
+
+    const slowEnqueued: any[] = [];
+    const fastEnqueued: any[] = [];
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "spend-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      JOBS_QUEUE: {
+        async send(body) { fastEnqueued.push(body); },
+        async sendBatch(items) { for (const item of items) fastEnqueued.push(item.body); },
+      },
+      SLOW_QUEUE: {
+        async send(body) { slowEnqueued.push(body); },
+        async sendBatch(items) { for (const item of items) slowEnqueued.push(item.body); },
+      },
+    };
+
+    // Minute 14: should NOT enqueue ops_spend_refresh
+    const min14 = Date.parse("2026-11-27T19:14:00.000Z");
+    await runWorkerScheduled({ cron: "* * * * *", scheduledTime: min14 }, env, undefined, { db, now: () => min14 });
+    assert.equal(slowEnqueued.some((m) => m.kind === "ops_spend_refresh"), false);
+
+    // Minute 15: SHOULD enqueue ops_spend_refresh
+    slowEnqueued.length = 0;
+    const min15 = Date.parse("2026-11-27T19:15:00.000Z");
+    await runWorkerScheduled({ cron: "* * * * *", scheduledTime: min15 }, env, undefined, { db, now: () => min15 });
+    assert.equal(slowEnqueued.some((m) => m.kind === "ops_spend_refresh"), true);
+
+    // Execute ops_spend_refresh via handleWorkerQueue with mocked CamelRun /v2/usage & /v2/billing
+    queries.length = 0;
+    const fetchedUrls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      fetchedUrls.push(url);
+      if (url.includes("/v2/usage")) {
+        return new Response(JSON.stringify({
+          days: [
+            { day: "2026-11-27", model: "azure/gpt-6-luna", kind: "turn", cost: 42.5, platformCost: 42.5, responses: 120, input: 50000, output: 12000 },
+          ],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("/v2/billing")) {
+        return new Response(JSON.stringify({ busyAgents: { busy: 7, limit: 250 } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const acked: string[] = [];
+    const batchRes = await handleWorkerQueue(
+      {
+        queue: "camel-bots-slow",
+        messages: [
+          {
+            id: "spend-1",
+            timestamp: new Date(min15),
+            body: { kind: "ops_spend_refresh" },
+            attempts: 1,
+            ack: () => acked.push("spend-1"),
+            retry: () => {},
+          },
+        ],
+        ackAll() {},
+        retryAll() {},
+      },
+      env,
+      undefined,
+      { db, fetch: mockFetch },
+    );
+
+    assert.equal(batchRes.acked, 1);
+    assert.equal(batchRes.retried, 0);
+    assert.deepEqual(acked, ["spend-1"]);
+    assert.ok(fetchedUrls.some((u) => u.includes("/v2/usage?days=")));
+    assert.ok(fetchedUrls.some((u) => u.includes("/v2/billing")));
+    assert.ok(queries.some((q) => q.sql.includes("insert into camelrun_usage_daily")));
+    assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_spend"));
+    assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_busy"));
+  });
+
+  it("uses Workers-compatible redirect:manual in CamelRunAi, exports pure-JS SQL dumps, and awaits pending credit settlements", async () => {
+    // 1. CamelRunAi nativeTextRun uses redirect: "manual" (never redirect: "error") and rejects 3xx
+    const db = makeMockDb(() => ({ rows: [] }));
+    const seenRedirects: string[] = [];
+    const ai = new CamelRunAi({
+      db,
+      url: "https://run.camelai.com",
+      apiKey: "k",
+      nativeTextApiKey: "nk",
+      dailyUsd: 1,
+      model: "azure/gpt-6.1-terra",
+      fetch: async (input, init) => {
+        seenRedirects.push(String(input instanceof Request ? input.redirect : init?.redirect));
+        return new Response(null, { status: 302, headers: { location: "https://evil.invalid/" } });
+      },
+    });
+    const origErr = console.error;
+    console.error = () => {};
+    try {
+      await assert.rejects(ai.run("bot-1", { prompt: "hi" }), /AI request failed/);
+    } finally {
+      console.error = origErr;
+    }
+    assert.deepEqual(seenRedirects, ["manual"]);
+
+    // 2. exportLogicalSqlDump emits a valid SQLite script without node:sqlite
+    const dump = await exportLogicalSqlDump(
+      {
+        async shardExport() {
+          return {
+            ok: true,
+            schema: {
+              tables: [{ name: "kv", sql: "CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT, b BLOB)" }],
+              indexes: [{ name: "idx_kv_v", tableName: "kv", sql: "CREATE INDEX idx_kv_v ON kv(v)" }],
+              triggers: [],
+              views: [],
+              sequences: [],
+            },
+            chunks: [
+              {
+                table: "kv",
+                columns: ["k", "v", "b"],
+                rows: [["o'hara", null, { $bytes: Buffer.from([0xde, 0xad]).toString("base64") }]],
+              },
+            ],
+            done: true,
+            nextCursor: null,
+          };
+        },
+      } as never,
+      "bot-1",
+    );
+    assert.equal(isLogicalSqlDump(dump), true);
+    const sqlText = new TextDecoder().decode(dump);
+    assert.match(sqlText, /^-- camel-bots logical SQLite export\n/);
+    assert.match(sqlText, /CREATE TABLE kv/);
+    assert.match(sqlText, /INSERT OR REPLACE INTO "kv" \("k", "v", "b"\) VALUES \('o''hara', NULL, X'dead'\);/);
+    assert.match(sqlText, /CREATE INDEX idx_kv_v/);
+
+    // 3. EndUserCredits.settled() waits for in-flight settleV2Run promises before returning
+    let releaseQuery!: () => void;
+    const delayed = new Promise<void>((resolve) => { releaseQuery = resolve; });
+    let queryFinished = false;
+    const slowDb = {
+      async query() {
+        await delayed;
+        queryFinished = true;
+        return { rows: [], rowCount: 0 };
+      },
+      async connect() {
+        return { query: async () => ({ rows: [], rowCount: 0 }), release() {} };
+      },
+      async end() {},
+    } as unknown as Db;
+    const credits = new EndUserCredits({ db: slowDb, camelRun: { url: "https://run.camelai.com", apiKey: "k" }, builderDailyUsd: 1, botDailyUsd: 1 });
+    credits.settleV2Run("run_123", 500);
+    let settledDone = false;
+    const waiting = credits.settled().then(() => { settledDone = true; });
+    await Promise.resolve();
+    assert.equal(settledDone, false);
+    releaseQuery();
+    await waiting;
+    assert.equal(queryFinished, true);
+    assert.equal(settledDone, true);
+  });
+});

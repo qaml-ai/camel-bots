@@ -77,6 +77,12 @@ variable "database_use_proxy" {
   default     = false
 }
 
+variable "bot_versions_s3_only" {
+  description = "When true, new bot_versions rows store script/source_map/pages only in S3 (blob_key) and leave the inline Postgres columns NULL. Enable only after all running tasks understand blob_key."
+  type        = bool
+  default     = false
+}
+
 # --- Snapshots bucket (s3.tf) ---
 
 variable "noncurrent_version_days" {
@@ -182,32 +188,21 @@ variable "app_env" {
     BUILDER_V2_MODEL      = "azure/gpt-6-luna"
     MANAGER_V2_MODEL      = "azure/gpt-6.1-terra"
     GPT_CREDIT_MULTIPLIER = "0.2"
-    BUILDER_MODEL         = "openrouter/meta/muse-ember"
     BUILDER_PROMPT        = "lean"
-    BUILDER_THINKING      = "high"
-    VOICE              = "on"
+    VOICE                 = "on"
     HEAL_MODE          = "on"
     TEMPLATE_STARTS    = "ab"
     REFERRALS          = "on"
-    SMOKE_BOT          = "b38b998981b759286"
-    CREDIT_SKUS        = "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534"
+    SMOKE_BOT               = "b38b998981b759286"
+    CREDIT_SKUS             = "pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534"
+    CF_ANALYTICS_INGEST_URL = "https://camel-bots-workerd.miguel-85b.workers.dev/v1/analytics/ingest"
+    CF_WORKERD_URL          = "https://camel-bots-workerd.miguel-85b.workers.dev"
+    CF_WORKERD_SHARDS       = "b38b998981b759286"
   }
 }
 
 variable "builder_v2_new" {
-  description = "Create new builders on the configured v2 tenant. Existing builders use their stored placement."
-  type        = bool
-  default     = false
-}
-
-variable "bot_ai_v2_text" {
-  description = "Send eligible live bot text AI calls to the shared native v2 tenant."
-  type        = bool
-  default     = false
-}
-
-variable "bot_agents_v2" {
-  description = "Provision new bot, preview, and voice agents directly on the shared native v2 tenant."
+  description = "Deprecated no-op (all builders now run on v2; kept declared until removed from prod.tfvars)."
   type        = bool
   default     = false
 }

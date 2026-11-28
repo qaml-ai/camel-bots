@@ -1,5 +1,6 @@
 import type { BotManifest } from "../types.ts";
 import type { Db } from "../db.ts";
+import { getVersionBlobStore, loadVersionPages } from "../app/version-blobs.ts";
 import { MAX_PAGE_PROBLEMS, MORE_PROBLEMS, PAGE_REFUSAL_BUDGET, checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
 import { isServerField, type ConfigSchema } from "../shared/bot-config.ts";
 import type { BotUi } from "../shared/bot-ui.ts";
@@ -23,12 +24,16 @@ export async function releasedPageAvailability(db: Db, bot: string, version: num
   const key = JSON.stringify([bot, version]);
   const cached = cache.get(key);
   if (cached) return cached;
-  const pending = db.query<{ pages: PageTree[] | null; manifest: BotManifest }>(
-    "select pages, manifest from bot_versions where bot = $1 and version = $2", [bot, version],
-  ).then(({ rows: [release] }) => ({
-    member: !!release && hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "member"),
-    manager: !!release && hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "guildAdmin"),
-  }));
+  const pending = db.query<{ pages: PageTree[] | null; blob_key: string | null; inline: boolean; manifest: BotManifest }>(
+    "select pages, blob_key, (script is not null) as inline, manifest from bot_versions where bot = $1 and version = $2", [bot, version],
+  ).then(async ({ rows: [release] }) => {
+    if (!release) return { member: false, manager: false };
+    const pages = await loadVersionPages(getVersionBlobStore(db), release);
+    return {
+      member: hasPageAt(pages, release.manifest.ui, release.manifest.config, "member"),
+      manager: hasPageAt(pages, release.manifest.ui, release.manifest.config, "guildAdmin"),
+    };
+  });
   cache.set(key, pending);
   if (cache.size > 500) cache.delete(cache.keys().next().value!);
   try { return await pending; }

@@ -399,40 +399,22 @@ export type Person = { cookie: string; user: string };
 export interface Setup { bot: { id: string; name: string }; app: FakeAppLike | null; setupUrl: string; version: number | null; completed?: boolean }
 
 /**
- * Save `files` as a bot's code the way camel-builder's save does. On CamelFS repos (v2, the eval's node), as
- * Builder.saveHead: written to the repo, read back, checked (Bots.checkDraft) and stored at that commit (Bots.saveDraft).
- * On a legacy draft volume: written, then published as a snapshot, checked and stored. `bots`: the node's Bots.
+ * Save `files` as a bot's code the way camel-builder's save does (CamelFS repos, as Builder.saveHead):
+ * written to the repo, read back, checked (Bots.checkDraft) and stored at that commit (Bots.saveDraft).
  */
 export function draftSaver(bots: () => any) {
   return async (bot: { id: string; name: string }, files: Readonly<Record<string, string>>, by: string) => {
     const api = bots();
     if (!api) throw new Error("draftSaver: the node's Bots were not reached yet");
     const drafts = api.deps.drafts;
-    if (drafts.hasV2) {
-      const wrote = await drafts.write(bot.id, Object.entries(files).map(([path, content]) => ({ path, content, version: 0 })), { message: "Eval setup" });
-      if (wrote.changed.length) throw new Error(`draftSaver: ${wrote.changed.join(", ")} changed while being written`);
-      const draft = await drafts.read(bot.id);
-      const checked = await api.checkDraft(draft, bot.id);
-      if (checked.problems?.length) throw new Error(`draftSaver: ${checked.problems.map((problem: any) => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}`);
-      const commit = draft.commit ?? wrote.commit ?? await drafts.headCommit(bot.id) ?? "";
-      const saved = await api.saveDraft(bot.id, draft.files, { id: commit, commit }, by);
-      if (!saved?.saved) throw new Error("draftSaver: the save changed nothing");
-      return;
-    }
-    const { DraftProject, draftOf } = await import("../src/api/drafts.ts");
-    const { versions } = await drafts.readVersions(bot.id);
-    const wrote = await drafts.write(bot.id, Object.entries(files).map(([path, content]) => ({ path, content, version: versions[path] ?? 0 })));
+    const wrote = await drafts.write(bot.id, Object.entries(files).map(([path, content]) => ({ path, content })), { message: "Eval setup" });
     if (wrote.changed.length) throw new Error(`draftSaver: ${wrote.changed.join(", ")} changed while being written`);
-    const published = await new DraftProject(await drafts.volume(bot.id), bot).publish<any, any>({
-      validate: async (read: any[]) => {
-        const draft = draftOf(read);
-        const checked = await api.checkDraft(draft, bot.id);
-        return { problems: (checked.problems ?? []).map((problem: any) => ({ ...(problem.file ? { path: problem.file } : {}), ...(problem.line ? { line: problem.line } : {}), message: problem.message })), data: draft };
-      },
-      store: async (_files: unknown, version: any, { checked }: { checked?: any }) => api.saveDraft(bot.id, checked.files, version, by),
-    });
-    if (!published.ok) throw new Error(`draftSaver: ${published.problems.map((problem: any) => `${problem.path ? `${problem.path}: ` : ""}${problem.message}`).join("; ")}`);
-    if (!published.stored?.saved) throw new Error("draftSaver: the save changed nothing");
+    const draft = await drafts.read(bot.id);
+    const checked = await api.checkDraft(draft, bot.id);
+    if (checked.problems?.length) throw new Error(`draftSaver: ${checked.problems.map((problem: any) => `${problem.file ? `${problem.file}: ` : ""}${problem.message}`).join("; ")}`);
+    const commit = draft.commit ?? wrote.commit ?? await drafts.headCommit(bot.id) ?? "";
+    const saved = await api.saveDraft(bot.id, draft.files, { id: commit, commit }, by);
+    if (!saved?.saved) throw new Error("draftSaver: the save changed nothing");
   };
 }
 
@@ -444,8 +426,10 @@ async function asked<T = any>(env: SetupEnv, person: Person, method: string, pat
 
 /** The released version's pages (bot_versions.pages): what the Activity shows. */
 async function livePages(env: SetupEnv, bot: string): Promise<Array<{ id: string; access?: string; activity?: boolean }>> {
-  const { rows: [row] } = await env.db.query("select v.pages from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1", [bot]);
-  return (row?.pages ?? []) as any[];
+  const { rows: [row] } = await env.db.query("select v.pages, v.blob_key, (v.script is not null) as inline from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1", [bot]);
+  if (!row) return [];
+  const { getVersionBlobStore, loadVersionPages } = await import("../src/app/version-blobs.ts");
+  return ((await loadVersionPages(getVersionBlobStore(env.db), row)) ?? []) as any[];
 }
 
 /** A bot of the person's, saved with `files`, and released when `release` (a live page). On `app` when given. */

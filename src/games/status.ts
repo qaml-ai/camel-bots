@@ -1,6 +1,5 @@
 import { lookup, resolveSrv } from "node:dns/promises";
 import { isIP, createConnection } from "node:net";
-import { createSocket } from "node:dgram";
 import { request } from "node:http";
 import { randomBytes } from "node:crypto";
 import { HostError } from "../discord/index.ts";
@@ -8,6 +7,26 @@ import { Outbound } from "../app/outbound.ts";
 import { MAX_BYTES, SourcePackets, bedrockRequest, minecraftRequest, parseBedrock, parseFivem, parseMinecraft, parseSource, parseSourcePlayers } from "./protocols.ts";
 import type { GameKind, GameQuery, GameStatus } from "../types.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+
+type DgramModule = typeof import("node:dgram");
+const UDP_UNAVAILABLE_ERROR = "UDP game server queries are not available in this runtime";
+let dgramModulePromise: Promise<DgramModule> | undefined;
+
+async function loadDgram(): Promise<DgramModule> {
+  if (!dgramModulePromise) {
+    // Computed specifier keeps Workers bundlers from failing on top-level/static `node:dgram`.
+    const specifier = "node:" + "dgram";
+    dgramModulePromise = (import(specifier) as Promise<DgramModule>).catch(() => {
+      dgramModulePromise = undefined;
+      throw new HostError(UDP_UNAVAILABLE_ERROR);
+    });
+  }
+  const mod = await dgramModulePromise;
+  if (typeof mod?.createSocket !== "function") {
+    throw new HostError(UDP_UNAVAILABLE_ERROR);
+  }
+  return mod;
+}
 
 export const GAME_LIMITS = Object.freeze({ timeoutMs: 3000, cacheMs: 45_000, cacheEntries: 1024, botPerMinute: 60, ownerPerMinute: 300, globalPerMinute: 1000, queriesPerMinute: 300, concurrent: 32 });
 const PORTS: Record<GameKind, number> = { minecraft: 25565, bedrock: 19132, source: 27015, fivem: 30120 };
@@ -163,10 +182,21 @@ export class Games {
       socket.once("close", () => reject(new Error("Minecraft connection closed")));
     });
   }
-  private udp(target: Target, payload: Buffer, signal: AbortSignal, source: boolean): Promise<Buffer> {
+  private async udp(target: Target, payload: Buffer, signal: AbortSignal, source: boolean): Promise<Buffer> {
     this.check(target.address); signal.throwIfAborted();
+    const { createSocket } = await loadDgram();
+    signal.throwIfAborted();
+    let socket: ReturnType<DgramModule["createSocket"]>;
+    try {
+      socket = createSocket(target.family === 6 ? "udp6" : "udp4");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/not implemented|unenv|not available/i.test(msg)) {
+        throw new HostError(UDP_UNAVAILABLE_ERROR);
+      }
+      throw error;
+    }
     return new Promise((resolve, reject) => {
-      const socket = createSocket(target.family === 6 ? "udp6" : "udp4");
       let done = false, challenged = false, bytes = 0;
       let packets = new SourcePackets();
       const finish = (error?: unknown, value?: Buffer) => {

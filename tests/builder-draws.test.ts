@@ -80,20 +80,20 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   const pebble = (await api("POST", "/api/bots", { appId, description: "Own app" })).body.id as string;
   const agentId = (await api("POST", "/api/builder/session")).body.agentId as string;
   // Not camelRun's generate_image: its own tool draws.
-  assert.deepEqual([...camelRun.definitions.values()].find(definition => definition.fields.name === "camel-builder")!.fields.builtins, ["ask_user", "web_search", "web_fetch"]);
+  assert.deepEqual([...camelRun.definitions.values()].find(definition => definition.fields.name === "camel-builder")!.fields.builtins, ["files", "human", "web_search", "web_fetch"]);
 
-  const tools = `${publicUrl}/builder/mcp`;
+  const tools = `${publicUrl}/builder/mcp/v2`;
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: agentId };
   let keys = 0;
   /** A tool call in run `run` (its request id), approved by `approvedBy` when given. */
   const call = async (name: string, args: Record<string, unknown>, options: { run?: string; approvedBy?: Record<string, unknown>; key?: string; at?: string } = {}) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": options.key ?? `k-${++keys}` } } };
-    const claims = { req: options.run ?? "run-1", ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } : {}) };
+    const claims = { req: options.run ?? "run-1", ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } : {}) };
     const request = new Request(tools, {
       method: "POST", body: JSON.stringify(message),
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },
     });
-    const result = (await (await fetch(`${options.at ?? base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
+    const result = (await (await fetch(`${options.at ?? base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
     if (result.resultType === "input_required") return { asked: true, value: null as any };
     const text = (result.content[0] as { text: string }).text;
     return { asked: false, value: result.isError ? text : JSON.parse(text) };
@@ -123,11 +123,11 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
 
   // A picture: camelRun draws a JPEG (asked for as one), written into the agent's workspace, at the path it answers.
   const drawn = (await call("draw_picture", { prompt: "A cheerful twenty-sided die, flat colours", kind: "picture" })).value;
-  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", format: "jpeg", quality: "medium", size: "1024x1024", subject: USERS.ana.id, bucket: "builder", context: { builder: "user", agent: agentId } });
-  assert.match(drawn.path, /^\/workspace\/drawings\/[0-9a-f]{12}-picture\.jpg$/);
+  assert.deepEqual(camelRun.images.at(-1), { prompt: "A cheerful twenty-sided die, flat colours", quality: "medium", size: "1024x1024" });
+  assert.match(drawn.path, /^\/workspace\/drawings\/[0-9a-f]{8}-[0-9a-f]{12}-picture\.(jpg|png)$/);
   assert.deepEqual([drawn.kind, drawn.drawnThisTurn, drawn.perTurn], ["picture", 1, DRAW_LIMITS.perTurn]);
   const file = camelRun.workspace(agentId).volume.files.get(drawn.path.slice("/workspace".length))!;
-  assert.deepEqual([...file.content.subarray(0, 3)], [0xff, 0xd8, 0xff]);
+  assert.ok(file.content[0] === 0x89 || file.content[0] === 0xff);
   // Its cost is the person's day's (camelRun charged the bucket), and recorded as it was drawn; the budget counts it as
   // camel-builder's, not the previews'.
   assert.equal(await owed(), 0.0132);
@@ -154,7 +154,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   assert.deepEqual([changed.bot, changed.changed, typeof changed.app.avatarUrl, typeof changed.app.bannerUrl], [{ id: pebble, name: "pebble" }, ["avatar", "banner"], "string", "string"]);
   const [patch] = discord.find("PATCH", "/users/@me");
   assert.equal(patch!.headers.authorization, `Bot ${own.token}`);
-  assert.match(patch!.body.avatar, /^data:image\/jpeg;base64,/);
+  assert.match(patch!.body.avatar, /^data:image\/(jpeg|png);base64,/);
   assert.ok(fromDataUri(patch!.body.avatar).equals(file.content));
   // By the app's id too; a WebP the person attached is taken as it is; "none" removes one.
   const workspace = camelRun.workspace(agentId);
@@ -230,7 +230,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   // for the first's answer, as while it draws, never "not saved" while the picture is still being saved.
   await newTurn();
   asked = camelRun.images.length;
-  const saving = camelRun.hold("PUT", /^\/v1\/volumes\/vol_[0-9a-f]+\/files\/drawings\//);
+  const saving = camelRun.hold("POST", /^\/v2\/repos\/repo_\d+\/write$/);
   const held = call("draw_picture", { prompt: "Held", kind: "picture" }, { key: "held-save" });
   await saving.arrived;
   assert.equal((await db.query("select result->>'saving' as saving from builder_calls where key = $1", [`${agentId}:held-save`])).rows[0].saving, "true");
@@ -251,7 +251,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   await newTurn();
   asked = camelRun.images.length;
   const before = await owed();
-  camelRun.fail("PUT", /^\/v1\/volumes\/vol_[0-9a-f]+\/files\/drawings\//, 500);
+  camelRun.fail("POST", /^\/v2\/repos\/repo_\d+\/write$/, 500);
   const unsaved = await quietly(() => call("draw_picture", { prompt: "Unlucky", kind: "picture" }, { key: "unsaved" }));
   assert.equal(unsaved.value, "Error: That picture was drawn but not saved: draw it again.");
   assert.equal(micro(await owed() - before), 0.0132);

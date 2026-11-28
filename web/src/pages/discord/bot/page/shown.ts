@@ -26,9 +26,6 @@ export function conditionOf(node: PageNode): { prop: PageProp; unless: boolean }
   return null;
 }
 
-/** Whether a part says when it shows (`when` or `unless`), so it may not show. */
-export const isConditional = (node: PageNode) => conditionOf(node) !== null;
-
 /** Whether a resolved `when` (or `unless`) value shows its part. */
 export const conditionShows = (unless: boolean, value: unknown) => isSomething(value) !== unless;
 

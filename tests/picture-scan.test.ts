@@ -14,7 +14,7 @@ test("moderateImage posts raw PNG/JPEG bytes with the configured bearer key, fet
     let calls = 0;
     const camelRun = client(async (url, init) => {
       calls++;
-      assert.equal(String(url), "https://camelrun.example/v1/moderations/images");
+      assert.equal(String(url), "https://camelrun.example/v2/moderations/images");
       assert.equal(init?.method, "POST");
       assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-picture-key");
       assert.equal(new Headers(init?.headers).get("content-type"), type);

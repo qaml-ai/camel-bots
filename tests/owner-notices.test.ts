@@ -334,12 +334,10 @@ test("/ops/template-updates requires the token and shows turning on updates with
   files["lib/core/panel.ts"] = readFileSync(new URL("fixtures/templates-v1/lib/core/panel.ts.txt", import.meta.url), "utf8");
   await db.query("insert into discord_bots (bot, name) values ($1, 'dry-run')", [bot]);
   await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, USERS.ana.id]);
-  const drafts = new Drafts(db, new Agents({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }).runtime, bot => draftKey(publicUrl, bot));
-  const volume = await drafts.volume(bot);
-  const snapshot = camelRun.snapshot(volume.id, files);
-  const seq = await drafts.restore(bot, snapshot);
-  await db.query("update app_bots set saved_hash = $2, saved_snapshot = $3, saved_seq = $4 where bot = $1", [bot, sourceHash(files), snapshot, seq]);
-  const version = await node.versions.create(bot, "export default {}", { commands: [] }, { sourceHash: sourceHash(files), snapshot });
+  const drafts = new Drafts(db, bot => draftKey(publicUrl, bot), camelRun.v2DraftsConfig);
+  const { commit } = await drafts.write(bot, Object.entries(files).map(([path, content]) => ({ path, content })));
+  await db.query("update app_bots set saved_hash = $2, saved_snapshot = $3, saved_seq = 0 where bot = $1", [bot, sourceHash(files), commit]);
+  const version = await node.versions.create(bot, "export default {}", { commands: [] }, { sourceHash: sourceHash(files), snapshot: commit, commitSha: commit });
   await node.versions.release(bot, version.version);
   try {
     const counts = async () => (await db.query("select (select count(*) from template_updates) as updates, (select count(*) from bot_versions) as versions")).rows[0];

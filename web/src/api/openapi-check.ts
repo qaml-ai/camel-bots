@@ -8,7 +8,7 @@ import type { AppPage } from "@shared/app-start";
 import type {
   creatorMeSchema, creatorCodeCheckSchema, creditsTodaySchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
   activitySchema, botHistorySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
-  templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverBotsSchema, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
+  templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, ProfilePatch, serverBotsSchema, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
 
 /**
@@ -45,7 +45,6 @@ export type Contract = [
   Check<Fits<S["CheckResult"], z.input<typeof checkSchema>>>,
   Check<Fits<S["PreviewRun"], z.input<typeof previewRunSchema>>>,
   Check<Fits<S["PreviewRuns"], z.input<typeof previewRunsSchema>>>,
-  Check<Fits<S["VoiceTest"], z.input<typeof voiceTestSchema>>>,
   Check<Fits<S["PreviewSchedule"], z.input<typeof previewScheduleSchema>>>,
   Check<Fits<S["PreviewServer"], z.input<typeof previewServerSchema>>>,
   Check<Fits<{ guild: string | null }, S["SetPreviewServer"]>>,
@@ -93,7 +92,6 @@ export type Contract = [
   Check<Fits<{ appId: string | null }, S["SetBotApp"]>>,
   Check<Fits<{ shown: boolean }, S["SetMadeWith"]>>,
   Check<Fits<PreviewRequest, S["PreviewRequest"]>>,
-  Check<Fits<VoiceTestOptions, S["VoiceTestRequest"]>>,
   Check<Fits<NewBot, S["CreateBot"]>>,
   Check<Fits<BotPatch, S["UpdateBot"]>>,
   Check<Fits<SafetyLimits, S["SafetyLimitsInput"]>>,
