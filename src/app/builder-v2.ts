@@ -834,9 +834,10 @@ export class BuilderV2 {
       },
     }];
     // For server-side turn/DM watchers (`replayTail`), replay bounded tail events of the active/latest run
-    // so early events emitted before the first poll (e.g. `file_presented`) are never dropped.
+    // so early events (e.g. `file_presented`) are never dropped. Events can land between the `latest`
+    // read and the state read, even when `latest` returned zero.
     let replayedEnd = false;
-    if (replayTail && latestSeq > 0 && targetRunId) {
+    if (replayTail && targetRunId) {
       const tail = await this.eventPage(String(Math.max(0, latestSeq - 200)), signal);
       cursor = String(Math.max(latestSeq, tail.nextAfter));
       const mine = tail.events.filter(event => event.runId === targetRunId);

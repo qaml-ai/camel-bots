@@ -681,6 +681,40 @@ const nativeEvent = (seq: number, runId: string, type: string, data: Record<stri
 const packet = (event: ReturnType<typeof nativeEvent>) =>
   "id: " + event.seq + "\nevent: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n";
 
+test("the first event poll replays a run that finishes after an empty latest page", async () => {
+  const runId = "run_publish";
+  const requestId = "cm_publish";
+  const run = {
+    id: runId, idempotencyKey: requestId, startedAt: 1000, status: "completed",
+    text: "Published", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 },
+  };
+  const agentPath = `/v2/agents/${config.agentId}`;
+  const tool = { callId: "call_publish", name: "bot__publish_bot" };
+  const v2 = new BuilderV2(config, async input => {
+    const url = new URL(String(input));
+    if (url.pathname === agentPath) return Response.json({ activeRunId: null, lastRun: run });
+    if (url.pathname === agentPath + "/runs/" + runId) return Response.json(run);
+    assert.equal(url.pathname, agentPath + "/events");
+    const after = url.searchParams.get("after");
+    if (after === "latest") return Response.json({ events: [], nextAfter: 0 });
+    assert.equal(after, "0");
+    return Response.json({ nextAfter: 3, events: [
+      nativeEvent(1, runId, "tool_call_start", tool),
+      nativeEvent(2, runId, "tool_call_end", { ...tool, ok: true }),
+      nativeEvent(3, runId, "run_completed"),
+    ] });
+  });
+
+  const { cursor, events } = await v2.events(null, 0, undefined, { replayTail: true });
+  assert.deepEqual(events.filter(({ data }) => data.type !== "snapshot").map(({ data }) =>
+    data.type === "event" ? [data.event.type, data.requestId] : [data.type, data.id]), [
+    ["tool_execution_start", requestId],
+    ["tool_execution_end", requestId],
+    ["response", requestId],
+  ]);
+  assert.equal(cursor, "3");
+});
+
 function nativeStream(signal?: AbortSignal, genericAbort = false) {
   let stream!: ReadableStreamDefaultController<Uint8Array>;
   let cancelled = false;
