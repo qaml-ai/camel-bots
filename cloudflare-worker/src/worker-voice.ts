@@ -985,12 +985,14 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
 
       if (type === "lost") {
         const reason = typeof payload.reason === "string" ? payload.reason : "error";
-        if (call) {
+        // The row is matched by session or by server: a late callback for a call that has since given the server to
+        // another must not bill, disconnect or hold that one. Its own session still ends; its webhook settles it with
+        // the right bot.
+        if (call && call.session !== session) {
+          await camelRun.endVoiceCall(session, reason).catch(() => {});
+        } else if (call) {
           await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
-          // The row is matched by session or by server: a late callback for a call that has since given the server to
-          // another must not bill that one. Its own session still ends; its webhook settles it with the right bot.
-          if (call.session === session) await endAndSettle({ ...call, session }, reason);
-          else await camelRun.endVoiceCall(session, reason).catch(() => {});
+          await endAndSettle({ ...call, session }, reason);
           await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
           if (reason === "empty" || reason === "idle") {
             await db

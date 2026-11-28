@@ -191,3 +191,24 @@ test("a late lost callback for an earlier call doesn't bill the call that took t
   const { rows } = await w.db.query("select 1 from voice_session_spend where session = 'vc_old'");
   assert.equal(rows.length, 0);
 });
+
+test("a late lost callback for an earlier call leaves the newer call's row and connection alone; its own lost ends it", async () => {
+  const w = await world();
+  await w.db.query("insert into users (id, name) values ('owner-2', 'Other owner')");
+  await w.db.query("insert into app_bots (bot, owner) values ('other', 'owner-2')");
+  await w.liveCall("vc_new", "other");
+  const calls = async () => (await w.db.query("select session from voice_calls where app = $1 and guild = $2", [app, guild])).rows;
+  const holds = async () => (await w.db.query("select bot, reason from voice_idle_holds where guild = $1", [guild])).rows;
+  const leaves = () => w.gateway.filter(command => command.d?.guild_id === guild && command.d.channel_id === null).length;
+
+  await w.voice.handleCallback({ type: "lost", session: "vc_old", app, guild, payload: { reason: "idle" } });
+  assert.deepEqual(w.ended, [{ session: "vc_old", reason: "idle" }], "the earlier call still ends on camelRun");
+  assert.deepEqual(await calls(), [{ session: "vc_new" }], "the newer call's row stays");
+  assert.equal(leaves(), 0, "the bot stays in the newer call's channel");
+  assert.deepEqual(await holds(), [], "no idle hold on the newer call's bot");
+
+  await w.voice.handleCallback({ type: "lost", session: "vc_new", app, guild, payload: { reason: "idle" } });
+  assert.deepEqual(await calls(), [], "the call's own lost callback ends it");
+  assert.equal(leaves(), 1);
+  assert.deepEqual(await holds(), [{ bot: "other", reason: "idle" }]);
+});
