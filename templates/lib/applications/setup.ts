@@ -2,9 +2,10 @@
 // makes the rest take two minutes. With no review channel set, the bot makes a private #staff-applications that only
 // the reviewers see (MAKE_REVIEW_CHANNEL). Whoever ran it goes on the ping list, and reviews until roles are picked.
 import type { ChannelPermissions, CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
-import { COLORS, channelMention, errorText, fitText, isBusy, type GeneralKey, type Timer } from "../core/index.ts";
+import { COLORS, channelMention, errorText, fitText, type GeneralKey, type Timer } from "../core/index.ts";
 import { roleRefusal } from "./builder.ts";
 import { MAKE_REVIEW_CHANNEL } from "./config.ts";
+import { discordWait } from "./discord.ts";
 import { COPY } from "./copy.ts";
 import { keepPanel, panelMessage, panelVersion, refreshPanels } from "./panel.ts";
 import { refuse, type Actor, type Result } from "./reviewers.ts";
@@ -110,9 +111,10 @@ export async function syncReviewChannel(ctx: Ctx, core: AppsCore, guild: string,
       had = options.before ? before.filter(role => seeing.some(entry => entry.role === role))
         : seeing.filter(entry => !entry.deny.length && GRANT.allow!.every(permission => entry.allow.includes(permission))).map(entry => entry.role);
     } catch (error) {
-      if (isBusy(error)) {
+      const wait = discordWait(error);
+      if (wait) {
         await ctx.kv.set(key, union(before, wanted));
-        throw error;
+        throw wait;
       }
       if (channelGone(error)) return forgetReviewChannel(ctx, core, guild);
       had = [...before];
@@ -127,7 +129,8 @@ export async function syncReviewChannel(ctx: Ctx, core: AppsCore, guild: string,
       await ctx.discord.setPermissions(made, { role }, access);
       return true;
     } catch (error) {
-      if (isBusy(error)) throw error;
+      const wait = discordWait(error);
+      if (wait) throw wait;
       if (channelGone(error)) return "gone";
       if (roleGone(error)) return !access;
       core.log(`review channel: ${errorText(error)}`);
@@ -157,7 +160,7 @@ export async function recheckReviewChannel(ctx: Ctx, core: AppsCore, guild: stri
   try {
     await syncReviewChannel(ctx, core, guild, { full: true });
   } catch (error) {
-    if (!isBusy(error)) throw error;
+    if (!discordWait(error)) throw error;
     await core.timers.set({ guild, kind: "sync", key: guild, when: 60_000 });
     const made = (await getState(ctx, guild)).made_channel;
     const had = (await ctx.kv.get<string[]>(reviewRolesKey(guild))) ?? [], wanted = await whoReviews(core, guild);
@@ -184,7 +187,7 @@ async function setupCard(ctx: Ctx, core: AppsCore, guild: string, user: string, 
   const where = channel ? (notes.made ? COPY.reviewMade(channel) : COPY.reviewSet(channel)) : notes.failed ? COPY.reviewNotMade(notes.failed) : COPY.reviewNone;
   const noReviewers = !settings.reviewerRoles.length && !(await core.staffRoles(guild)).length;
   // Read after a pick may have changed Discord: a busy Discord here must not undo it, so the card then doesn't say it.
-  const owner = noReviewers && (await ctx.discord.getServer(guild).then(found => found.owner, error => { if (isBusy(error)) return null; throw error; })) === user;
+  const owner = noReviewers && (await ctx.discord.getServer(guild).then(found => found.owner, error => { if (discordWait(error)) return null; throw error; })) === user;
   const at = positionId ? `:${positionId}` : "";
   return box(COLORS.brand, [
     text(`## ${COPY.panelUp}`),
@@ -239,7 +242,7 @@ export async function settingsChanged(guild: string, changed: readonly (keyof Ap
   if (changed.includes("reviewChannel")) await postMissingCards(ctx, core, guild);
   if (changed.some(key => key === "reviewerRoles" || key === "core.staffRoles" || key === "reviewChannel")) {
     await syncReviewChannel(ctx, core, guild, before ? { before } : {}).catch(async error => {
-      if (!isBusy(error)) throw error;
+      if (!discordWait(error)) throw error;
       await core.timers.set({ guild, kind: "sync", key: guild, when: 60_000 });
     });
   }

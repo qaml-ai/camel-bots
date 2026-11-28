@@ -193,6 +193,13 @@ export default {
   module: "applications",
   async seed(rig: TemplateRig) {
     const made = await seedApplications(rig);
+    // Discord refused to cut down #19's card. Resume the last try at deleting it in the delete lane.
+    const { review_channel: channel, review_message_id: message } = appRow(rig, 19);
+    rig.exec("insert into core_queue (module,guild,kind,lane,data,tries,not_before) values ('applications',?,'drop-card','delete',?,2,0)",
+      G, JSON.stringify({ number: 19, channel, message }));
+    rig.exec("insert or replace into core_timers (module,guild,kind,key,due) values ('core','','queue','drain',0)");
+    rig.refusals.set(`delete:${message}`, "Missing Permissions");
+    try { ok(await rig.schedule("core:timer")); } finally { rig.refusals.delete(`delete:${message}`); }
     rig.botRole = { id: "100000000000000010", name: "camel", position: 1 };
     return made;
   },

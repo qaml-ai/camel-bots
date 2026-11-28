@@ -142,20 +142,39 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   `discord.send` has no reply reference, so both omit the question text. An edit or deletion erases the stored
   words and the bot's stored answer. An edit leaves a finished public reply as posted, including when someone rates
   it, asks for staff or thanks the bot. If a staff answer can't be posted, the page reports that it couldn't reach
-  the asker. For a queued or active question, an edit changes the placeholder to “You changed your message, so
-  ask again and I'll look.” A deletion removes the placeholder. Both discard the turn's result.
-  Erasure updates the question and its Discord reply without calling camelRun.
+  the asker. A member can correct a public question up to twice while it is queued or being written. The first
+  correction can also replace a written answer still waiting on Discord. The bot checks the new words against
+  the notes and uses the same placeholder.
+  The timer checks the current help channels, mention settings and quiet-channel rules. A correction that fails
+  those gates or its last retry gets the changed-message notice. For an addressed thread, the timer uses the
+  parent from the original message, saved in the pending question's `prompt` JSON. Older rows without a parent
+  use the thread's own id and the current mention settings. A verdict that keeps no question clears the words
+  and replaces the placeholder with its reply, or deletes it if it has nothing to say. A missing placeholder is
+  replaced in the same channel. If Discord is busy, the bot retries the edit and counts the check once.
+  Each correction counts towards the usual limits. Once the question has gone to staff, has a card, claim,
+  Check on them mark or staff answer, or has used both corrections, an edit during a turn changes the placeholder
+  to “You changed your message, so ask again and I'll look.” A newer edit also gets that notice while a
+  correction's reply is waiting on Discord. A repeated or older edit leaves the waiting reply alone.
+  Later edits keep the notice, including while Discord is busy posting it.
+  Deleting the question removes it.
+  Erasure invalidates the old attempt and schedules its reset. A separate timer asks the corrected question.
   Each new question starts a fresh AI conversation keyed by its server and Discord message or interaction id.
   A rolled-back send can leave a turn running. Its result is discarded and its own key is reset.
   If a queued follow-up rolls back after the AI accepts its turn, the asker may see their own words posted back
   to them in the channel where they asked.
   Ratings, thanks, handoffs and staff replies act on the original question's row.
-  The page says “They edited their message.” and links to Discord. Each erased question stands on its own in
-  Couldn't answer. If the message also supplied a synced note, that note follows its source's edits as usual.
+  For an erased question the page says “They edited their message.” and links to Discord. Each erased question
+  that still needs an answer stands on its own in Couldn't answer. If the message also supplied a synced note,
+  that note follows its source's edits as usual.
 - A deletion or an edit with no words removes the question and the bot's finished reply. If a mark or open request still
   needs follow-up, staff keep the row, its claim and “They deleted their message.” An answer still mentions the
-  asker. The row goes once they are answered, or once both the mark and open request are cleared. A card already
-  in Discord can show the old words until it is drawn again.
+  asker. The row goes once they are answered, or once both the mark and open request are cleared. Every posted
+  help request and “I couldn't answer” card is redrawn on an edit or deletion that erases the words. It shows
+  the notice and drops the answer. A closed card keeps its done look. Discord being busy delays a redraw by
+  30 seconds, including when the row has already gone. Older cards use the configured help requests channel
+  because their rows only recorded the message id. If Discord refuses the redraw, staff can delete the old card.
+  Cards of questions erased before version 33 keep their old words until staff delete them.
+  New cards keep their channel and staff action receipts by card kind. The message IDs stay in the original cards list.
 - Answer and Teach on the page start with an empty note title. Staff type a title when saving a note.
   Both Discord Teach forms require a title. A help request card's Answer with Save ticked and
   an empty title sends the answer and tells staff that the note was skipped.
@@ -166,11 +185,19 @@ Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers g
   posted before that form opens the old one, whose empty title is refused the same way. Private asks have their
   own conversation keys. For “Earlier, they asked”, the check and the answer read the member's stored wording
   from the last 30 minutes in the same channel or thread. A public ask uses a public question and a private ask
-  uses a private one. An explicit reply selects the matching recent question first. A reply rating an older answer
-  still rates that answer. A queued turn rechecks its source before sending. The bot checks again at completion,
-  on timeout, on a delayed after-check and before delivering a delayed answer. If the source was erased, the
+  uses a private one. A reply to a question's recorded `answer_id` uses that question at any age if it was
+  public, belongs to the same person in that channel or thread, and still has its words. If it fails those
+  checks, or the reply is to its changed-message notice (`changed_reply`), the reply gets no earlier wording.
+  Replies to other messages, including a member's post, an unrecorded “Sorry…” or a separate staff answer, use
+  the ordinary 30-minute window. A reply rating an older answer still rates that answer. A queued turn
+  rechecks its source before sending. The bot checks again at completion,
+  on timeout, on a delayed after-check and before delivering a delayed answer. If the source was erased or corrected, the
   intact follow-up keeps its placeholder and gets one fresh turn with its own words. A turn from before source
-  tracking whose context cannot be checked also discards its draft.
+  tracking whose context cannot be checked also discards its draft. The pending prompt keeps the matched reply's
+  target ID and loses it with the words on an edit or deletion, even under earlier versions. For a corrected reply or an
+  addressed question whose reply status is unknown, the bot looks up the reference on the asker's original Discord
+  message. If that lookup fails, the correction uses just the corrected words. All earlier wording comes from the
+  help desk's own rows.
 - Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
   Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
   doesn't show every channel. Otherwise refused in the page's words, before anything is read. A help channel saved
@@ -274,11 +301,17 @@ done, dismissed or erased. A quiet turn, a refusal, or a turn that produces no a
 At the key cap the bot quotes a strong note when it has one, or gives the busy reply. A refused send may have
 allocated a key and gets cleanup too. The timer retries a refused
 reset. Erased words may stay in camelRun until the reset. Older idle timers still clean up member conversations.
+With 16 turns running and 50 questions queued, one attempt each uses up to 66 keys. With both corrections
+and slow resets those questions can use 198 keys, or 396 if every wording also needs a fresh turn after losing
+its earlier context. Character's 900 and voice's one bring the one-attempt example to 967, leaving 33 keys.
+The bot can fill all 1,000 before cleanup. A corrected turn's key includes its Discord message id, edit time and
+a fresh suffix so that a rolled-back send cannot answer a replay.
 Other timers include
-`late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
-answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
-answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an
-answer or a tell was posted: `<question>-<message>`), `import` (a long import going on), `weekly` (Mondays 10:00
+`reask` (the notes check for corrected words), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
+answer's last edit or delete Discord was too busy for), `rating` (redraw an earlier answer rated by a correction
+when Discord was busy), `drain` (the waiting line), `card` (a help request or "couldn't
+answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a busy card edit after an erase, an
+answer or a tell: `<question>-<message>`), `import` (a long import going on), `weekly` (Mondays 10:00
 in the server's time zone). Add a column with a new migration at the end of `MIGRATIONS`.
 
 ## For other modules

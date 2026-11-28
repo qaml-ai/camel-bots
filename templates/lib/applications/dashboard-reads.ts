@@ -8,7 +8,7 @@ import { panelMessage } from "./panel.ts";
 import { PRESET_NAMES } from "./positions.ts";
 import { canReviewAny, isOpen, isSent, reviewState } from "./reviewers.ts";
 import { SETTINGS, type AppsCore, type AppsSettings } from "./settings.ts";
-import { ROLES_BACK, pageWords } from "./problem-words.ts";
+import { ANSWERS_LEFT, ROLES_BACK, pageWords } from "./problem-words.ts";
 import { changedSince, defaultPositions, getApp, listAnswers, listPanels, listPositions, type App, type Facts, type Note, type Notes, type Outcome, type Position, type Vote } from "./store.ts";
 import { createdAt, safe } from "./views.ts";
 
@@ -109,14 +109,14 @@ export async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: App
   // The module's own problems in the page's words: who the bot couldn't give a role to, and the thread it couldn't open.
   const [failed] = problems.some(p => p.purpose === "roles") ? await ctx.sql.query<{ user_name: string }>(
     "select user_name from applications_apps where guild_id = ? and status = 'accepted' and failed_roles != '[]' order by decided_at desc limit 1", guild) : [];
-  // The review channel's line and the roles-back line: their words with names, kept when they were raised (no Discord
-  // read here, ruling 67).
-  const kept = problems.some(p => p.purpose === "review-access" || p.purpose === ROLES_BACK) ? await pageWords(ctx, guild) : {};
+  // The page words with names or application numbers are kept when the problem is raised.
+  const kept = problems.some(p => p.purpose === "review-access" || p.purpose === ROLES_BACK || p.purpose === ANSWERS_LEFT) ? await pageWords(ctx, guild) : {};
   // A post's problem by its kind, never Discord's or the host's words.
   const words = (p: { purpose: string; kind: string; text: string }) => p.purpose === "roles" ? PAGE.problem.roles(clean(failed?.user_name ?? "") || PAGE.someone, /^I couldn't take /.test(p.text))
     : p.purpose === "thread" ? PAGE.problem.thread
     : p.purpose === "review-access" ? kept[p.purpose] ?? PAGE.problem.reviewAccess("", "")
     : p.purpose === ROLES_BACK ? kept[p.purpose] ?? PAGE.problem.reopenRoles(PAGE.someone, "", "", "")
+    : p.purpose === ANSWERS_LEFT ? kept[p.purpose] ?? PAGE.problem.answersLeft([], true)
     : PAGE.problem.post(p.kind, p.purpose);
   return { waiting: open.reduce((n, r) => n + r.waiting, 0), ...(interview ? { waiting_hint: PAGE.inInterview(interview) } : {}),
     ...(Number.isFinite(oldest) ? { oldest_ms: round(now - oldest) } : {}),

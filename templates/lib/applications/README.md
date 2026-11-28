@@ -29,9 +29,18 @@ answer one question at a time in a private thread, and hear the result there. Re
 - **Apply** checks who may apply (`eligibility.ts`), then opens a private thread in the panel's channel. Questions come
   one at a time (`thread.ts`). Answers save as they go. Before Send, any answer changes by replying to its question,
   pressing another choice, editing the message (read back at the check card and at Send: `reread.ts`), or Change an
-  answer on the check card.
+  answer on the check card. If Discord is busy, the step timer checks the draft again in 30 seconds. It posts a
+  missing intro first, then the question or check card the draft needs. The intro's message ID lives under
+  `intro` in `question_messages`. An empty string means the intro met a busy Discord. Older drafts and drafts whose intro
+  was refused have no such key. A check card being replaced stays until the new one is posted.
 - **Send** (`send.ts`) posts the review card (`views.ts`) in the review channel, pinging the ping list and the Ping a
-  role setting; AI notes (`ai.ts`) are read onto it. One reminder comes after Remind reviewers after (`pings.ts`).
+  role setting. AI notes (`ai.ts`) are read onto it. A rate limit or camel's backlog retries the post in 30 seconds.
+  After a timeout, connection error or Discord 5xx, staff can use Post the review cards. The attempted review
+  channel with no message ID tells older timers to skip that application. Post them again resumes a batch at the refused
+  card after a rate limit. After one uncertain post it tries the next card. After two in a row it leaves the rest
+  for staff. If the thread's Sent! message was busy,
+  its own timer posts it with Withdraw while the application is still waiting or in interview and has no sent message ID. A busy edit queues one update
+  per application. It reads the latest decision when it runs. One reminder comes after Remind reviewers after (`pings.ts`).
 - **Accept, Deny, Interview, Reopen, Give role** (`decide.ts`). Votes, notes, Full answers, Join thread (`votes.ts`).
   Accepted threads are archived; denied ones locked too (`LOCK_DENIED`, `LOCK_ACCEPTED`).
   - Reopen keeps each role it gave (`given_roles`) and took (`taken_roles`) on record until Discord changed it back.
@@ -42,10 +51,33 @@ answer one question at a time in a private thread, and hear the result there. Re
     member off it (and out of the kept words, even after a Recheck cleared the line); Recheck says it isn't retried.
 - **Ending early** (`end.ts`): Cancel, Withdraw, running out of Time to finish (one nudge a day before). Answers go at
   once, the thread a minute later through the queue.
-- **Keeping** (`sweep.ts`): answers, AI notes, votes, notes and threads go Keep answers for (90 days) after a decision,
-  and the card is cut down. Rows go a year after a decision (`RECORD_DAYS`); at Keep answers for's maximum the row
-  takes its answers and card with it. Cancelled and expired ones after 30 days (`ENDED_DAYS`). Stale panels are
+- **Keeping** (`sweep.ts`). Keep answers for defaults to 90 days after a decision. The bot removes its stored answers,
+  AI notes, votes and notes, queues the thread for deletion and cuts the answers from the review card. Rows go a year
+  after a decision (`RECORD_DAYS`). At Keep answers for's maximum the row takes its answers and card with it.
+  Cancelled and expired ones go after 30 days (`ENDED_DAYS`). Stale panels are
   re-rendered daily.
+- **Discord copies** (`cleanup.ts`). Delete their records queues both the thread and the review card for deletion.
+  A busy Discord waits. If Discord refuses to cut down a card, the bot tries deleting it. After three refused
+  attempts, /settings and Needs fixing show the affected application numbers. Let the bot see the channels and
+  give it Manage Threads in the threads' parent channels. Recheck in /settings queues each listed item that
+  has no job pending, including ones whose application row is gone. Staff can also delete the copies themselves and press Recheck. The warning clears
+  when all refused copies have been cleaned up or Discord says they're gone. Recheck holds up to 200 items per
+  server in `applications:left:<guild>`. When full, an ordinary refusal moves the oldest item to
+  `applications:cleanup-wait:<guild>:left:<address>`. A late refusal from the catch-up waits there too.
+  The line counts distinct numbered applications across both lists, shows the first three numbers and how many
+  more, and mentions older copies with no number. A later sweep puts waiting items back on Recheck and retries them.
+
+- **Version 33 catch-up**. The hourly sweep retries every card cut-down and thread delete earlier versions may have
+  lost, using the IDs on old records. Most already succeeded in Discord. If a card is now unreachable, its
+  application appears on the leftovers line even if the card was already cut down. Each sweep queues at most
+  200 applications in total across the servers it visits, including work resumed by a timer. With empty leftovers
+  lists, 1,000 applications in one bot database take five hourly sweeps to queue.
+  Each application can add a card edit and a thread delete. A refused edit can add a card delete.
+  The shared lanes run up to 30 edits and 50 deletes a minute.
+  `applications:cleanup-v33:<guild>` holds the cursor and becomes `true` once the old applications were queued.
+  A full leftovers list pauses this work for that server. If a record expires before its turn,
+  `applications:cleanup-wait:<guild>:<number>` keeps its Discord addresses for a later sweep.
+  For a record already gone at the update, the bot needs IDs left on a job or the Recheck list.
 
 The message handler reads every message in the bot's channels only to find answers in its own threads: one indexed
 query (`appInThread`), and almost every message ends there. Answers in a thread aren't addressed to the bot, so the
@@ -166,7 +198,8 @@ emoji goes out only as one the emoji Field takes.
   at channel?`, from `core.problems`: the text says "the channel", and the page shows `channel` by name; the module's
   own `roles` and `thread` problems in `PAGE.problem`'s words, the roles one naming who was last accepted without
   their role, and every post problem by its `kind`, never Discord's or the host's words; `review-access` and
-  `roles-back` in the words kept when they were raised, names included, `problem-words.ts`). No Discord read.
+  `roles-back` in the words kept when they were raised, names included, and `answers-left` with the old application
+  numbers, `problem-words.ts`). No Discord read.
 - `applications_list`: `view` (waiting, history), `page` (1,000 at most), `limit` (25 at most), `q`, `position`, `show`
   (open, waiting, interview), `order` (oldest, newest), `outcome` (all, open, accepted, denied, withdrawn), `when` (all,
   30d, 90d, year). `rows`, `total`, `positions` (the Position filter's choices). A row:

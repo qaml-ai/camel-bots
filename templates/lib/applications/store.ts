@@ -131,8 +131,8 @@ export interface App {
   step: number;
   /** A question being changed from the check card, or -1. */
   changing: number;
-  /** Every question message posted in the thread: message id → question index (replies and old buttons find theirs). */
-  question_messages: Record<string, number>;
+  /** Question message id → index. The reserved intro key holds its message id, or "" while missing. */
+  question_messages: Record<string, number | string>;
   /** A held non-answer: which question, and what was said. */
   held: { i: number; text: string } | null;
   told_waiting: number; thread_id: string; check_message_id: string; sent_message_id: string;
@@ -228,8 +228,8 @@ export async function waitingApps(ctx: Ctx, guild: string): Promise<App[]> {
 }
 
 /** Waiting applications with no review card, oldest first: what Post the cards again posts. */
-export async function cardless(ctx: Ctx, guild: string): Promise<App[]> {
-  return (await ctx.sql.query("select * from applications_apps where guild_id = ? and status in ('waiting', 'interview') and review_message_id = '' order by number limit 100", guild)).map(toApp);
+export async function cardless(ctx: Ctx, guild: string, from = 0): Promise<App[]> {
+  return (await ctx.sql.query("select * from applications_apps where guild_id = ? and number >= ? and status in ('waiting', 'interview') and review_message_id = '' order by number limit 100", guild, from)).map(toApp);
 }
 
 export async function countDrafts(ctx: Ctx, guild: string): Promise<number> {

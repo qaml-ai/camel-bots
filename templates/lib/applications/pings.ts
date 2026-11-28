@@ -38,12 +38,12 @@ export async function pingsClick(event: InteractionEvent, ctx: Ctx, core: AppsCo
 /** The one reminder (`remind` timer), under the card, while it still waits. */
 export async function remindTimer(timer: Timer, ctx: Ctx, core: AppsCore): Promise<void> {
   const app = await getApp(ctx, timer.guild, Number(timer.key));
-  if (app?.status !== "waiting" || app.reminded || !app.review_channel) return;
+  if (app?.status !== "waiting" || app.reminded || !app.review_message_id || !app.review_channel) return;
   await saveApp(ctx, app, { reminded: 1 });
   const settings = await core.settings(app.guild_id);
   const position = (await listPositions(ctx, app.guild_id)).find(found => found.id === app.position_id);
   const pinged = await pingTargets(ctx, core, app.guild_id, position?.reviewerRoles ?? [], settings);
-  const card = app.review_message_id ? [row(linkButton(messageLink(app.guild_id, app.review_channel, app.review_message_id), COPY.openIt))] : [];
+  const card = [row(linkButton(messageLink(app.guild_id, app.review_channel, app.review_message_id), COPY.openIt))];
   await core.post({ guild: app.guild_id, channel: app.review_channel, purpose: "remind" }, {
     content: COPY.reminder(safe(app.user_name), safe(app.position_name), inWords(timer.due - (app.sent_at ?? timer.due)), mentionsOf(pinged)), components: card,
   });

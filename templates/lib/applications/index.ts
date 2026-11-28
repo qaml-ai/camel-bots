@@ -8,18 +8,20 @@ import { applyClick } from "./apply.ts";
 import { builderClick, canBuild, positionsCommand } from "./builder.ts";
 import { COPY } from "./copy.ts";
 import { ROLES_BACK } from "./problems.ts";
+import { ANSWERS_LEFT } from "./problem-words.ts";
+import { cardJob, dropJob, recheckLeft } from "./cleanup.ts";
 import { decide, giveRoleAgain, interview, reopen } from "./decide.ts";
-import { cancelClick, cancelYes, draftTimer, dropJob, dropTimer, kept, withdrawClick, withdrawYes } from "./end.ts";
+import { cancelClick, cancelYes, draftTimer, dropTimer, kept, withdrawClick, withdrawYes } from "./end.ts";
 import { dashboardUi } from "./dashboard.ts";
 import { pingsClick, remindTimer } from "./pings.ts";
 import { recordsClick, recordsCommand, statusCommand } from "./records.ts";
-import { postMissingCards, sendClick } from "./send.ts";
+import { postCardTimer, postMissingCards, sendClick, sentTimer } from "./send.ts";
 import { SETTINGS, type AppsCore } from "./settings.ts";
 import { postPanel, recheckReviewChannel, settingsChanged, setupPick, syncTimer } from "./setup.ts";
 import { KIND_NAMES } from "./positions.ts";
 import { MIGRATIONS, appInThread, saveApp } from "./store.ts";
-import { cardJob, sweep } from "./sweep.ts";
-import { changeSelect, draftMessage, keepClick, pickClick, skipClick } from "./thread.ts";
+import { catchUp, sweep } from "./sweep.ts";
+import { changeSelect, draftMessage, keepClick, pickClick, skipClick, stepTimer } from "./thread.ts";
 import { fullClick, joinClick, noteSubmit, voteClick } from "./votes.ts";
 
 const COMMANDS: Command[] = [
@@ -141,8 +143,13 @@ export default defineModule({
   },
 
   async timer(timer, ctx, core) {
+    // Older continuations didn't save the remaining batch. The next hourly sweep picks up their cursors.
+    if (timer.kind === "catch-up" && typeof timer.data === "number") return catchUp(ctx, core, timer.guild, timer.data);
     if (timer.kind === "notes") return notesTimer(timer, ctx, core);
     if (timer.kind === "draft") return draftTimer(timer, ctx, core);
+    if (timer.kind === "step") return stepTimer(timer, ctx, core);
+    if (timer.kind === "sent") return sentTimer(timer, ctx, core);
+    if (timer.kind === "post-card") return postCardTimer(timer, ctx, core);
     if (timer.kind === "remind") return remindTimer(timer, ctx, core);
     if (timer.kind === "drop") return dropTimer(timer, core);
     if (timer.kind === "sync") return syncTimer(timer, ctx, core);
@@ -161,6 +168,7 @@ export default defineModule({
     if (purpose === "review") return COPY.postedAgain(await postMissingCards(ctx, core, guild));
     if (purpose === "review-access") return recheckReviewChannel(ctx, core, guild);
     if (purpose === ROLES_BACK) return COPY.rolesBackRecheck;
+    if (purpose === ANSWERS_LEFT) return recheckLeft(ctx, core, guild);
   },
 
   async panelText(guild, ctx, core) {

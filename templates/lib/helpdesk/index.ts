@@ -5,7 +5,7 @@ import { defineModule, idParts, pageOf, privately } from "../core/index.ts";
 import { ADDRESSED_ONLY, LIMITS, ROLE_PINGS } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, questionBy, readState, setStaffDown, utcDay } from "./store.ts";
-import { askCommand, asked, onMessage } from "./ask.ts";
+import { askCommand, asked, onMessage, reaskEdited, reaskTimer } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
 import { answerClick, eraseQuestion, questionsDeleted, ticketOpened } from "./answers.ts";
 import { cardClick, cardTimer, redrawTimer, settingsChanged, staffPress, weeklySummary, workQuestion } from "./staff.ts";
@@ -120,6 +120,7 @@ export default defineModule({
 
   timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : timer.kind === "card" ? cardTimer(timer, ctx, core)
     : timer.kind === "redraw" ? redrawTimer(timer, ctx, core)
+    : timer.kind === "reask" ? reaskTimer(timer, ctx, core)
     : timer.kind === "import" ? importTimer(timer, ctx, core) : agentTimer(timer, ctx, core)),
 
   // A ticket opened from Ask the staff's button: the question it carries is with the staff now.
@@ -130,7 +131,9 @@ export default defineModule({
     const { id, content } = event.message;
     const row = await questionBy(ctx, event.guild, "message_id", id);
     const question = row?.channel_id === event.channel;
-    if (row && question) await eraseQuestion(ctx, core, event.guild, row, !asked(content, true));
+    if (row && question && !(await reaskEdited(event, ctx, core, row, content))) {
+      await eraseQuestion(ctx, core, event.guild, row, asked(content, true) ? false : "empty edit");
+    }
     await syncEdited(event, ctx, core, question);
   },
 

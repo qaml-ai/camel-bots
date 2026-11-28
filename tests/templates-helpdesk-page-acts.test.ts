@@ -510,10 +510,17 @@ for (const storage of ["bot", "server"] as const) {
       ok(run);
       assert.deepEqual([posted(run), replied(run), snapshot(rig)], [[], PAGE.refusal.answering, before]);
     }
+    rig.refusals.set(`edit:${row.answer_id}`, "You are being rate limited.");
     const erased = await editQuestion(rig, row.message_id, "Read https://example.test/private");
     ok(erased);
     const q = questions(rig)[0]!;
     assert.deepEqual([q.text, q.norm, q.answer, q.answer_id, q.status], ["", "", "", "", "unknown"]);
+    const notices = () => rig.query("select key from core_timers where guild = ? and kind = 'show'", guild);
+    assert.deepEqual(notices(), [{ key: String(row.id) }]);
+    const removed = await messageEvent(rig, { kind: "messageDeleted", user: null, messages: [row.message_id] });
+    ok(removed);
+    assert.ok(removed.actions.some(a => a.type === "delete" && a.messageId === row.answer_id));
+    assert.deepEqual(notices(), [], "deletion superseded the busy notice");
     assert.ok(!q.prompt.includes(row.text));
     assert.doesNotMatch(JSON.stringify([q, erased.agentSends]), /example\.test/);
   });

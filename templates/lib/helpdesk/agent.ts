@@ -2,11 +2,11 @@
 // (ctx.ai there would hold every other event of the bot for seconds). Code puts the notes in the turn's text; when the
 // turn ends, the after-check (one ctx.decide) judges that everything it says is in those notes, then code cleans it and
 // edits the placeholder into the answer. When the bot's turn slots are full, public questions wait in line.
-import type { AgentConfig, AgentEvent, Attachment, Ctx } from "camel-bots";
+import type { AgentConfig, AgentEvent, Attachment, ContentMessage, Ctx } from "camel-bots";
 import { isDayBudget, errorText, escapeMarkdown, fitText, isBusy, type Timer } from "../core/index.ts";
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { agentKey, askedPrivately, bumpDay, bumpNotes, cancelTurnTimers, erasedLine, forgetQuestion, getNote, getQuestion, idList, notesById, oldestWaiting,
+import { agentKey, askedPrivately, bumpDay, bumpNotes, cancelTurnTimers, contextIntact, discordBusy, erasedLine, forgetQuestion, getNote, getQuestion, idList, notesById, oldestWaiting,
   queuedEarlier, readState, turnState, turnTimerKey, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
 import { answerMessage, refreshAnswer, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
@@ -56,7 +56,7 @@ export function turnText(input: TurnInput): { text: string; ids: number[] } {
   return { text: [...head, ...(blocks.length ? blocks : ["(none)"]), ...tail].join("\n"), ids };
 }
 
-export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number }
+export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number; earlierEdits?: number; replyTo?: string; parent?: string }
 
 /** The daily limit field, with camel's words as a fallback on older platforms. */
 export const isBudget = (error: unknown) => isDayBudget(error, /^(?=[\s\S]*(?:budget|allowance))(?=[\s\S]*(?:today|daily|used|spent|run out|midnight))/i);
@@ -74,7 +74,9 @@ export async function pauseAi(ctx: Ctx): Promise<void> {
  */
 export async function sendTurn(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id" | "user_id" | "user_name" | "status">, prompt: Prompt, privateAsk = false): Promise<"sent" | "waiting" | "full" | "keysFull" | "budget" | "failed"> {
   const { key, images, earlierId } = prompt;
-  const saved = JSON.stringify({ key, earlierId, ...(images.length ? { images } : {}) });
+  const saved = JSON.stringify({
+    key, earlierId, earlierEdits: prompt.earlierEdits, replyTo: prompt.replyTo, parent: prompt.parent, ...(images.length ? { images } : {}),
+  });
   const late = { guild, kind: "late", key: turnTimerKey(row.id, key) };
   const forget = { guild, kind: "forget", key };
   await core.timers.set({ ...late, when: LIMITS.lateMs, data: key });
@@ -162,6 +164,25 @@ async function afterCheck(ctx: Ctx, question: string, notes: readonly Note[], an
 /** A note shown as the staff wrote it, as an answer's text. */
 export const quoteText = (note: Note) => `**${escapeMarkdown(note.title)}**\n${withoutRoleMentions(note.body)}`;
 
+/** A timer has no event message to reply to. If its placeholder is gone, send in the question's channel. */
+export async function replacePlaceholder(ctx: Ctx, channel: string, id: string, message: ContentMessage): Promise<string> {
+  if (id) {
+    try {
+      await ctx.discord.edit(id, message, channel);
+      return id;
+    } catch (error) {
+      if (!/\b10008\b|unknown message/i.test(errorText(error))) throw error;
+    }
+  }
+  return (await ctx.discord.send(channel, message)).id;
+}
+
+async function showReply(ctx: Ctx, guild: string, row: Question, message: ContentMessage): Promise<void> {
+  if (!row.edits) return ctx.discord.edit(row.answer_id, message, row.channel_id);
+  const id = await replacePlaceholder(ctx, row.channel_id, row.answer_id, message);
+  if (id !== row.answer_id) await updateQuestion(ctx, guild, row.id, { answer_id: id });
+}
+
 /**
  * A question with no written answer to show: `failed` (an error, a turn that never ended), `stopped` (the after-check
  * found it unsupported) or `refused` (it said it doesn't know). The first two show the before-check's best note as
@@ -190,34 +211,39 @@ async function endWithout(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
   await forgetQuestion(ctx, core, guild, row);
   if (note) await bumpNotes(ctx, guild, [note.id], "uses");
   await bumpDay(ctx, guild, note ? { quoted: 1, unsure: why === "stopped" ? 1 : 0 } : { [status]: 1 });
-  if (row.mode !== "private" && row.answer_id) {
+  if (row.mode !== "private" && (row.answer_id || (row.edits && !quiet))) {
     await tidy(ctx, core, guild, row, quiet ? { message: row.answer_id, channel: row.channel_id } : null,
-      quiet ? ctx.discord.delete(row.answer_id, row.channel_id) : ctx.discord.edit(row.answer_id, answerMessage(guild, shown, note ? [note] : [], way), row.channel_id));
+      quiet ? ctx.discord.delete(row.answer_id, row.channel_id) : showReply(ctx, guild, row, answerMessage(guild, shown, note ? [note] : [], way)));
   }
   if (!note && unknown && settings.unknownToStaff === "each") await postCard(ctx, core, guild, row.id, "unanswered", settings);
   return note ? `${shown.answer}\n${COPY.quoted}` : shown.answer;
 }
 
 type Placeholder = { message: string; channel: string; changed?: boolean };
+type FixedReply = { notice: ContentMessage; edits: number };
 
 /**
  * The last Discord step of an answer. Discord too busy for it is no reason to undo the row: a `show` timer retries.
  * A placeholder can outlive its question, so its edit or deletion keeps the target in the timer.
  */
-async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, target: Placeholder | null, step: Promise<unknown>): Promise<void> {
-  await step.catch(async error => {
-    if (isBusy(error)) await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, ...(target ? { data: target } : {}) });
+async function tidy(ctx: Ctx, core: HelpdeskCore, guild: string, row: Pick<Question, "id">, target: Placeholder | FixedReply | null, step: Promise<unknown>): Promise<boolean> {
+  return step.then(() => true, async error => {
+    if (discordBusy(error)) await core.timers.set({ guild, kind: "show", key: String(row.id), when: 30_000, ...(target ? { data: target } : {}) });
     else console.warn(`[helpdesk] answer ${row.id} not shown: ${errorText(error)}`);
+    return false;
   });
 }
 
-function clearReply(ctx: Ctx, target: Placeholder) {
-  return target.changed ? ctx.discord.edit(target.message, COPY.changedWhileAnswering, target.channel) : ctx.discord.delete(target.message, target.channel);
+async function clearReply(ctx: Ctx, core: HelpdeskCore, guild: string, id: number, target: Placeholder): Promise<void> {
+  const step = target.changed ? ctx.discord.edit(target.message, COPY.changedWhileAnswering, target.channel) : ctx.discord.delete(target.message, target.channel);
+  const delivered = await tidy(ctx, core, guild, { id }, target, step);
+  // Only the delivered, fixed notice may be kept here. A refused edit can leave different words on Discord.
+  if (delivered && target.changed) await updateQuestion(ctx, guild, id, { changed_reply: target.message });
 }
 
 export async function eraseReply(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, changed: boolean): Promise<void> {
   const target = { message: row.answer_id, channel: row.channel_id, changed };
-  await tidy(ctx, core, guild, row, target, clearReply(ctx, target));
+  await clearReply(ctx, core, guild, row.id, target);
 }
 
 /** A question whose turn won't come (an error, the line full): the best note as written, or "I couldn't write…". */
@@ -247,19 +273,22 @@ export async function onAgentEnd(event: AgentEvent, ctx: Ctx, core: HelpdeskCore
   await drain(ctx, core);
 }
 
+function retryKey(guild: string, message: string, key: string): string {
+  return key.startsWith("hd-edit-") ? key.replace("hd-edit-", "hd-redo-") : agentKey(guild, message, "retry");
+}
+
 /** Check even after the context window expires. An intact public follow-up gets one fresh turn on its own words. */
 async function dropIfContextErased(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, key: string): Promise<boolean> {
-  const { earlierId, images } = turnState(row.prompt);
+  const { earlierId, earlierEdits = 0, images, parent } = turnState(row.prompt);
   if (earlierId === 0) return false;
-  const source = earlierId ? await getQuestion(ctx, guild, earlierId) : null;
-  if (source?.text && !erasedLine(source)) return false;
+  if (earlierId && await contextIntact(ctx, guild, row, earlierId, earlierEdits)) return false;
   // The old key still contains the erased context even if its reset is delayed. The retry never uses that key.
   await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
   await cancelTurnTimers(ctx, guild, row);
-  if (row.message_id && row.text && row.answer_id && !askedPrivately(row)) {
+  if (row.message_id && row.text && (row.answer_id || row.edits) && !askedPrivately(row)) {
     const [line] = await ctx.sql.query<{ n: number }>("select count(*) as n from helpdesk_questions where status = 'waiting'");
     if (line!.n < LIMITS.waiting) {
-      const prompt = JSON.stringify({ key: agentKey(guild, row.message_id, "retry"), earlierId: 0, images });
+      const prompt = JSON.stringify({ key: retryKey(guild, row.message_id, key), earlierId: 0, images, parent });
       await updateQuestion(ctx, guild, row.id, { status: "waiting", prompt, answer: "" });
       await core.timers.set({ guild: "", kind: "drain", key: "line", when: 0, sooner: true });
       return true;
@@ -303,12 +332,12 @@ async function showAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Ques
 async function publishAnswer(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, answer: string, notes: Note[]): Promise<void> {
   const ids = notes.map(note => note.id), key = turnState(row.prompt).key!;
   const shown = { ...row, status: "answered", answer, notes: JSON.stringify(ids) };
-  if (row.mode !== "private" && row.answer_id) {
+  if (row.mode !== "private" && (row.answer_id || row.edits)) {
     const way = staffWay(core, await core.settings(guild), await readState(ctx, guild));
     try {
-      await ctx.discord.edit(row.answer_id, answerMessage(guild, shown, notes, way), row.channel_id);
+      await showReply(ctx, guild, row, answerMessage(guild, shown, notes, way));
     } catch (error) {
-      if (isBusy(error)) {
+      if (discordBusy(error)) {
         await core.timers.set({ guild, kind: "show", key: turnTimerKey(row.id, key), when: 30_000, data: { key, answer, ids } });
         return;
       }
@@ -328,7 +357,15 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
   // Older queued rows contain a prebuilt prompt with a copy of the earlier question. Rebuild those too.
   const queued = turnState(next.prompt);
   const guild = next.guild_id;
-  const earlier = await queuedEarlier(ctx, next, queued.earlierId);
+  const source = await queuedEarlier(ctx, next, queued);
+  const earlier = source && source.edits === (queued.earlierEdits ?? 0) ? source.text : null;
+  let key = queued.key ?? agentKey(guild, next.message_id, "message");
+  if (queued.key && queued.earlierId && !earlier) {
+    // A rolled-back drain may already have sent the earlier wording under this key.
+    await core.timers.set({ guild, kind: "forget", key, when: 0, sooner: true });
+    key = retryKey(guild, next.message_id, key);
+    await updateQuestion(ctx, guild, next.id, { prompt: JSON.stringify({ key, earlierId: 0, images: queued.images, parent: queued.parent }) });
+  }
   const notes = await notesById(ctx, guild, idList(next.notes));
   const { text, ids } = turnText({
     server: (await readState(ctx, guild))?.server_name || COPY.thisServer, topic: (await core.settings(guild)).topic,
@@ -336,13 +373,32 @@ export async function drain(ctx: Ctx, core: HelpdeskCore): Promise<string> {
     earlier, private: false,
   });
   if (next.notes !== JSON.stringify(ids)) await updateQuestion(ctx, guild, next.id, { notes: JSON.stringify(ids) });
-  const key = queued.key ?? agentKey(guild, next.message_id, "message");
-  const sent = await sendTurn(ctx, core, guild, next, { key, text, images: queued.images ?? [], earlierId: earlier ? queued.earlierId! : 0 });
+  const sent = await sendTurn(ctx, core, guild, next, {
+    key, text, images: queued.images ?? [], parent: queued.parent, earlierId: earlier ? queued.earlierId! : 0,
+    earlierEdits: earlier ? source!.edits : undefined, replyTo: earlier ? queued.replyTo : undefined,
+  });
+  if (sent === "sent" && next.edits) {
+    // The send has already gone out. A busy placeholder edit must not replay it.
+    await showLooking(ctx, core, guild, next, key, COPY.looking);
+  }
   if (sent !== "sent" && sent !== "waiting") await fallback(ctx, core, guild, next.id, sent);
   return sent;
 }
 
-/** The agent's timers: `late` (a turn that never ended), `recheck` (an answer waiting to be judged), `show` (an answer's last step Discord was too busy for), `forget` (a conversation idle 30 minutes), `drain` (the line). */
+export async function showLooking(ctx: Ctx, core: HelpdeskCore, guild: string, row: Question, key: string, content: string): Promise<void> {
+  try {
+    await showReply(ctx, guild, row, { content, components: [] });
+  } catch (error) {
+    if (!discordBusy(error)) return void console.warn(`[helpdesk] placeholder not edited: ${errorText(error)}`);
+    await core.timers.set({ guild, kind: "show", key: turnTimerKey(row.id, key), when: 30_000, data: { looking: key } });
+  }
+}
+
+/**
+ * Agent timers include `late` (a turn that never ended), `recheck` (an answer waiting to be judged),
+ * `show` (a reply waiting on Discord), `rating` (redraw an earlier answer rated by a correction),
+ * `forget` (a conversation idle for 30 minutes) and `drain` (the waiting line).
+ */
 export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (timer.kind === "forget") {
     let { key } = timer;
@@ -371,11 +427,38 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
     }
     return;
   }
+  if (timer.kind === "rating") {
+    const row = await getQuestion(ctx, timer.guild, Number(timer.key));
+    if (row?.rating && row.status !== "removed" && !erasedLine(row)) {
+      const way = staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild));
+      await refreshAnswer(ctx, timer.guild, row, way, core);
+    }
+    return;
+  }
   if (timer.kind === "show") {
-    // An answer's last step Discord was too busy for: the row says what it shows. Busy again, core runs this once more.
-    const target = timer.data as Placeholder | { key: string; answer: string; ids: number[] } | null;
-    if (target && "message" in target) return void (await clearReply(ctx, target).catch(unlessBusy("placeholder not updated")));
-    const shown = await getQuestion(ctx, timer.guild, Number.parseInt(timer.key, 10));
+    // Retry delivery against the current question. A later edit or a finished turn supersedes its Looking line.
+    const target = timer.data as Placeholder | FixedReply | { looking: string } | { key: string; answer: string; ids: number[] } | null;
+    const id = Number.parseInt(timer.key, 10);
+    const shown = await getQuestion(ctx, timer.guild, id);
+    if (target && "looking" in target) {
+      if (shown && (shown.status === "answering" || shown.status === "waiting") && turnState(shown.prompt).key === target.looking) {
+        await showLooking(ctx, core, timer.guild, shown, target.looking, shown.status === "waiting" ? COPY.lookingQueued : COPY.looking);
+      }
+      return;
+    }
+    if (target && "notice" in target) {
+      if (shown?.status === "removed" && shown.prompt === "edited" && shown.edits === target.edits) {
+        await tidy(ctx, core, timer.guild, shown, target, showReply(ctx, timer.guild, shown, target.notice));
+      }
+      return;
+    }
+    if (target && "message" in target) {
+      if (target.changed) {
+        if (!shown || shown.prompt === "deleted") target.changed = false;
+        else if (shown.prompt !== "edited") return;
+      }
+      return clearReply(ctx, core, timer.guild, id, target);
+    }
     if (target) {
       if (shown?.status === "answering" && turnState(shown.prompt).key === target.key && !(await dropIfContextErased(ctx, core, timer.guild, shown, target.key))) {
         await publishAnswer(ctx, core, timer.guild, shown, target.answer, await notesById(ctx, timer.guild, target.ids));
@@ -389,7 +472,12 @@ export async function agentTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Pr
       }
       return;
     }
-    if (shown) await refreshAnswer(ctx, timer.guild, shown, staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild)));
+    if (!shown || (shown.edits && shown.status === "removed")) return;
+    const way = staffWay(core, await core.settings(timer.guild), await readState(ctx, timer.guild));
+    if (shown.edits && shown.answer && !erasedLine(shown) && shown.mode !== "private") {
+      const message = answerMessage(timer.guild, shown, await notesById(ctx, timer.guild, idList(shown.notes)), way);
+      await tidy(ctx, core, timer.guild, shown, null, showReply(ctx, timer.guild, shown, message));
+    } else await refreshAnswer(ctx, timer.guild, shown, way);
     return;
   }
   if (timer.kind === "recheck") {

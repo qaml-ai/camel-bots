@@ -48,7 +48,10 @@ Every change to files copied from `templates/lib/` needs a new release, includin
 1. Change the template files.
 2. Add the next version to `changelog.json` (one higher, newest last), `kind` (`safety` or `normal`), the changed or
    added files as bot paths (`lib/...`, and a module's page as `ui/<id>.tsx`), and one plain sentence for bot owners.
-   Set `data` to true if the fix changes a bot's data or tables; such fixes must never be automatic updates.
+   Set `data` to true if the fix changes a bot's stored data in a way the update path can't run or undo: rewriting,
+   moving or deleting rows, renaming or dropping a column or table, or a backfill. Such fixes must never be automatic
+   updates. A new column with a constant default, added by a new migration, is `data: false`: core adds it at the
+   bot's next event, and older code ignores it after an undo.
 3. Run `npm run templates:released -- --current` to record the exact file hashes in `released.json`, and the modules'
    page handlers in `released-ui.json`.
 
