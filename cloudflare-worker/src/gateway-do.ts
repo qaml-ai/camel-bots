@@ -63,6 +63,15 @@ export const EDGE_INTENTS =
   Intents.GUILD_VOICE_STATES |
   Intents.GUILD_MODERATION;
 
+/**
+ * The shared camel app's intents: the edge's and Server Members, as the Node gateway asked for while the camel app's
+ * flags had it (src/discord/apps.ts `sharedIntents`), so its bots hear members join and leave. No presences (the Node
+ * gateway asked for them only with SHARED_PRESENCE). A 4014 drops the refused intent for INTENT_RETRY_MS, not the shard.
+ */
+export const SHARED_INTENTS = EDGE_INTENTS | Intents.GUILD_MEMBERS;
+/** How long the shared gateway goes without an intent Discord refused (4014) before a new session asks for it again. */
+export const INTENT_RETRY_MS = 24 * 60 * 60_000;
+
 export const AppFlags = {
   GATEWAY_PRESENCE: 1 << 12,
   GATEWAY_PRESENCE_LIMITED: 1 << 13,
@@ -226,7 +235,13 @@ export interface GatewayDispatchEnvelope {
 export interface PersistedShardConfig {
   shardId: number;
   totalShards: number;
-  intents: number;
+  /** Intents a /start named; without them, the controller's (SHARED_INTENTS, or DISCORD_INTENTS). */
+  requestedIntents?: number;
+  /**
+   * Written by every start until 2026-11-28, named or not (so it kept EDGE_INTENTS after the default changed). Read only
+   * as the intents a session from then was made with.
+   */
+  intents?: number;
   gatewayUrl: string;
   presence?: Presence | null;
 }
@@ -250,7 +265,13 @@ export interface SharedGatewayStatus {
   resumeGatewayUrl: string | null;
   seq: number | null;
   botUserId: string | null;
+  /** What a new session asks for: `requestedIntents` without `refusedIntents`. */
   intents: number;
+  requestedIntents: number;
+  /** Intents Discord refused (4014) in the last INTENT_RETRY_MS, left out until then. */
+  refusedIntents: number;
+  /** What the current session was made with (it keeps them: other intents take a new session). */
+  sessionIntents: number | null;
   heartbeatIntervalMs: number | null;
   acked: boolean;
   latencyMs: number | null;
@@ -297,6 +318,8 @@ const STORAGE_KEYS = {
   SEQ: "seq",
   CONFIG: "shard_config",
   PRESENCE: "presence",
+  SESSION_INTENTS: "session_intents",
+  REFUSED_INTENTS: "refused_intents",
 } as const;
 
 export function buildGatewayUrl(baseUrl: string): string {
@@ -340,6 +363,13 @@ export class SharedGatewayController {
   #totalShards: number;
   #token: string;
   #intents: number;
+  /** Whether a /start named `#intents` (kept in the config, so a restart asks for them too). */
+  #intentsNamed = false;
+  /** Intents Discord refused (4014), and when: left out of new sessions for INTENT_RETRY_MS. */
+  #refused: { intents: number; at: number } | null = null;
+  /** The intents the session was made with (READY), and those the last IDENTIFY asked for. */
+  #sessionIntents: number | null = null;
+  #identifiedIntents: number | null = null;
   #gatewayUrl: string;
   #presence: Presence | null;
   #presenceUnsent = false;
@@ -404,7 +434,7 @@ export class SharedGatewayController {
     this.#shardId = options.shardId ?? 0;
     this.#totalShards = options.totalShards ?? 1;
     this.#token = options.token ?? "";
-    this.#intents = options.intents ?? EDGE_INTENTS;
+    this.#intents = options.intents ?? SHARED_INTENTS;
     this.#gatewayUrl = options.gatewayUrl ?? DEFAULT_GATEWAY_URL;
     this.#presence = options.presence ?? null;
   }
@@ -413,12 +443,14 @@ export class SharedGatewayController {
   async load(): Promise<void> {
     if (this.#loaded) return;
     this.#loaded = true;
-    const [sessionId, resumeUrl, seq, savedConfig, savedPresence] = await Promise.all([
+    const [sessionId, resumeUrl, seq, savedConfig, savedPresence, sessionIntents, refused] = await Promise.all([
       this.#storage.get<string>(STORAGE_KEYS.SESSION_ID),
       this.#storage.get<string>(STORAGE_KEYS.RESUME_URL),
       this.#storage.get<number>(STORAGE_KEYS.SEQ),
       this.#storage.get<PersistedShardConfig>(STORAGE_KEYS.CONFIG),
       this.#storage.get<Presence | null>(STORAGE_KEYS.PRESENCE),
+      this.#storage.get<number>(STORAGE_KEYS.SESSION_INTENTS),
+      this.#storage.get<{ intents: number; at: number }>(STORAGE_KEYS.REFUSED_INTENTS),
     ]);
     if (typeof sessionId === "string" && sessionId.length > 0) this.#sessionId = sessionId;
     if (typeof resumeUrl === "string" && resumeUrl.length > 0) this.#resumeGatewayUrl = resumeUrl;
@@ -429,9 +461,16 @@ export class SharedGatewayController {
     if (savedConfig) {
       if (this.#shardId === 0 && savedConfig.shardId !== 0) this.#shardId = savedConfig.shardId;
       if (this.#totalShards === 1 && savedConfig.totalShards !== 1) this.#totalShards = savedConfig.totalShards;
-      if (savedConfig.intents) this.#intents = savedConfig.intents;
+      if (typeof savedConfig.requestedIntents === "number") {
+        this.#intents = savedConfig.requestedIntents;
+        this.#intentsNamed = true;
+      }
       if (savedConfig.gatewayUrl) this.#gatewayUrl = savedConfig.gatewayUrl;
     }
+    // A session saved before session_intents was made with the intents its start wrote into the config.
+    const madeWith = typeof sessionIntents === "number" ? sessionIntents : savedConfig?.intents;
+    if (this.#sessionId !== null && typeof madeWith === "number") this.#sessionIntents = madeWith;
+    if (typeof refused?.intents === "number" && typeof refused.at === "number") this.#refused = refused;
     if (savedPresence !== undefined && this.#presence === null) {
       this.#presence = savedPresence;
     }
@@ -452,13 +491,16 @@ export class SharedGatewayController {
       if (config.shardId !== undefined) this.#shardId = config.shardId;
       if (config.totalShards !== undefined) this.#totalShards = config.totalShards;
       if (config.token !== undefined) this.#token = config.token;
-      if (config.intents !== undefined) this.#intents = config.intents;
+      if (config.intents !== undefined) {
+        this.#intents = config.intents;
+        this.#intentsNamed = true;
+      }
       if (config.gatewayUrl !== undefined) this.#gatewayUrl = config.gatewayUrl;
       if (config.presence !== undefined) this.#presence = config.presence;
       await this.#storage.put<PersistedShardConfig>(STORAGE_KEYS.CONFIG, {
         shardId: this.#shardId,
         totalShards: this.#totalShards,
-        intents: this.#intents,
+        ...(this.#intentsNamed ? { requestedIntents: this.#intents } : {}),
         gatewayUrl: this.#gatewayUrl,
         presence: this.#presence,
       });
@@ -469,6 +511,9 @@ export class SharedGatewayController {
     await this.#armWatchdogAlarm();
     if (!this.#ws || (this.#ws.readyState !== WS_OPEN && this.#ws.readyState !== WS_CONNECTING)) {
       this.connect();
+    } else if (this.#sessionIntents !== null && this.#sessionIntents !== this.#effectiveIntents()) {
+      // A live session made with other intents than these (a /start that named new ones) keeps them: a new one.
+      this.#reconnect(false, 0);
     }
   }
 
@@ -485,6 +530,7 @@ export class SharedGatewayController {
     this.#nextReconnectAt = null;
 
     const resuming = this.#canResume();
+    if (!resuming) this.#beforeNewSession();
     const base = (resuming && this.#resumeGatewayUrl) || this.#gatewayUrl;
     const url = buildGatewayUrl(base);
 
@@ -648,7 +694,10 @@ export class SharedGatewayController {
       resumeGatewayUrl: this.#resumeGatewayUrl,
       seq: this.#seq,
       botUserId: this.#botUserId,
-      intents: this.#intents,
+      intents: this.#effectiveIntents(),
+      requestedIntents: this.#intents,
+      refusedIntents: this.#refused?.intents ?? 0,
+      sessionIntents: this.#sessionIntents,
       heartbeatIntervalMs: this.#heartbeatIntervalMs,
       acked: this.#acked,
       latencyMs: this.#latencyMs,
@@ -664,8 +713,33 @@ export class SharedGatewayController {
     };
   }
 
+  #effectiveIntents(): number {
+    return this.#intents & ~(this.#refused?.intents ?? 0);
+  }
+
+  /** A session resumes only with the intents it was made with (unknown for one saved without them: it tries). */
   #canResume(): boolean {
-    return this.#sessionId !== null && this.#seq !== null;
+    return this.#sessionId !== null && this.#seq !== null &&
+      (this.#sessionIntents === null || this.#sessionIntents === this.#effectiveIntents());
+  }
+
+  /**
+   * Before an IDENTIFY: an intent Discord refused INTENT_RETRY_MS ago is asked for again, and a saved session that
+   * can't resume with these intents is let go, so nothing waits on it.
+   */
+  #beforeNewSession(): void {
+    if (this.#refused && this.#now() - this.#refused.at >= INTENT_RETRY_MS) {
+      this.#refused = null;
+      this.#track(this.#storage.delete(STORAGE_KEYS.REFUSED_INTENTS));
+    }
+    if (this.#sessionId === null) return;
+    console.log(JSON.stringify({
+      type: "cf_shared_gateway_new_session",
+      shardId: this.#shardId,
+      sessionIntents: this.#sessionIntents,
+      intents: this.#effectiveIntents(),
+    }));
+    this.#track(this.#clearSession());
   }
 
   #send(payload: GatewayPayload): void {
@@ -736,6 +810,7 @@ export class SharedGatewayController {
           if (typeof d.session_id === "string") this.#sessionId = d.session_id;
           if (typeof d.resume_gateway_url === "string") this.#resumeGatewayUrl = d.resume_gateway_url;
           if (typeof d.user?.id === "string") this.#botUserId = d.user.id;
+          this.#sessionIntents = this.#identifiedIntents ?? this.#effectiveIntents();
           this.#live = true;
           this.#state = "connected";
           this.#handshakeStartedAt = null;
@@ -787,11 +862,12 @@ export class SharedGatewayController {
 
     this.#state = "identifying";
     this.#presenceUnsent = false;
+    this.#identifiedIntents = this.#effectiveIntents();
     this.#send({
       op: GatewayOp.IDENTIFY,
       d: {
         token: this.#token,
-        intents: this.#intents,
+        intents: this.#identifiedIntents,
         properties: { os: "cloudflare-workers", browser: "camel-bots", device: "camel-bots" },
         shard: [this.#shardId, this.#totalShards],
         ...(this.#presence ? { presence: presencePayload(this.#presence) } : {}),
@@ -870,6 +946,21 @@ export class SharedGatewayController {
       this.#state = "stopped";
       return;
     }
+    // 4014: Discord refused a privileged intent (it doesn't say which). As the Node gateway did, connect again without
+    // the newest one asked for (withoutRefusedIntent), so bots keep hearing mentions, DMs and reactions; each refusal
+    // asks for fewer, so this ends, and only an empty choice is fatal.
+    if (code === 4014) {
+      const from = this.#effectiveIntents();
+      const to = withoutRefusedIntent(from);
+      if (to !== from) {
+        this.#refused = { intents: (this.#refused?.intents ?? 0) | (from & ~to), at: this.#now() };
+        console.error(JSON.stringify({ type: "cf_shared_gateway_intent_refused", shardId: this.#shardId, from, to }));
+        this.#track(this.#storage.put(STORAGE_KEYS.REFUSED_INTENTS, this.#refused));
+        this.#track(this.#clearSession());
+        this.#scheduleReconnect(0);
+        return;
+      }
+    }
     if (FATAL_CLOSE_CODES.has(code)) {
       this.#state = "fatal";
       this.#track(this.#clearSession());
@@ -913,6 +1004,7 @@ export class SharedGatewayController {
       this.#persistedSeq = this.#seq;
       writes.push(this.#storage.put(STORAGE_KEYS.SEQ, this.#seq));
     }
+    if (this.#sessionIntents !== null) writes.push(this.#storage.put(STORAGE_KEYS.SESSION_INTENTS, this.#sessionIntents));
     await Promise.all(writes);
   }
 
@@ -921,7 +1013,8 @@ export class SharedGatewayController {
     this.#resumeGatewayUrl = null;
     this.#seq = null;
     this.#persistedSeq = null;
-    await this.#storage.delete([STORAGE_KEYS.SESSION_ID, STORAGE_KEYS.RESUME_URL, STORAGE_KEYS.SEQ]);
+    this.#sessionIntents = null;
+    await this.#storage.delete([STORAGE_KEYS.SESSION_ID, STORAGE_KEYS.RESUME_URL, STORAGE_KEYS.SEQ, STORAGE_KEYS.SESSION_INTENTS]);
   }
 
   async #armWatchdogAlarm(): Promise<void> {
@@ -966,6 +1059,11 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
   "GUILD_DELETE",
   "CHANNEL_CREATE",
   "CHANNEL_UPDATE",
+  // Threads' parents, for the Worker's ThreadMap (src/discord/threads.ts): a bot bound to a channel hears its threads.
+  "THREAD_CREATE",
+  "THREAD_UPDATE",
+  "THREAD_DELETE",
+  "THREAD_LIST_SYNC",
   "VOICE_STATE_UPDATE",
   "VOICE_SERVER_UPDATE",
   "GUILD_AUDIT_LOG_ENTRY_CREATE",
@@ -984,6 +1082,7 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
  * members, presences, roles, emojis, stickers, threads, stage instances, scheduled events, and sounds.
  */
 export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+  if (envelope.type.startsWith("THREAD_")) return trimThreadEnvelope(envelope);
   if ((envelope.type !== "GUILD_CREATE" && envelope.type !== "GUILD_UPDATE") || !envelope.data || typeof envelope.data !== "object") {
     return envelope;
   }
@@ -1011,6 +1110,17 @@ export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayD
       ...(channels ? { channels } : {}),
     },
   };
+}
+
+/** A thread event, cut to what ThreadMap reads: each thread's id, type and parent (a THREAD_LIST_SYNC's many). */
+export function trimThreadEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+  if (!envelope.data || typeof envelope.data !== "object") return envelope;
+  const d = envelope.data as Record<string, unknown>;
+  const thread = (t: Record<string, unknown>) => ({ id: t.id, type: t.type, parent_id: t.parent_id });
+  const data = envelope.type === "THREAD_LIST_SYNC"
+    ? { guild_id: d.guild_id, threads: Array.isArray(d.threads) ? (d.threads as Array<Record<string, unknown>>).map(thread) : [] }
+    : { ...thread(d), guild_id: d.guild_id };
+  return { ...envelope, data };
 }
 
 export interface GatewayDispatchQueueStats {
@@ -1167,7 +1277,7 @@ export class SharedGatewayDO {
     this.#env = env;
 
     const parsedTotal = env.DISCORD_TOTAL_SHARDS ? Number(env.DISCORD_TOTAL_SHARDS) : 1;
-    const parsedIntents = env.DISCORD_INTENTS ? Number(env.DISCORD_INTENTS) : EDGE_INTENTS;
+    const parsedIntents = env.DISCORD_INTENTS ? Number(env.DISCORD_INTENTS) : SHARED_INTENTS;
 
     this.controller = new SharedGatewayController({
       storage: ctx.storage,
@@ -1175,7 +1285,7 @@ export class SharedGatewayDO {
       shardId: options?.shardId ?? parseShardIdFromName(ctx.id?.name),
       totalShards: options?.totalShards ?? (Number.isInteger(parsedTotal) && parsedTotal >= 1 ? parsedTotal : 1),
       token: options?.token ?? env.DISCORD_TOKEN ?? "",
-      intents: options?.intents ?? (Number.isInteger(parsedIntents) ? parsedIntents : EDGE_INTENTS),
+      intents: options?.intents ?? (Number.isInteger(parsedIntents) ? parsedIntents : SHARED_INTENTS),
       gatewayUrl: options?.gatewayUrl ?? env.DISCORD_GATEWAY_URL ?? DEFAULT_GATEWAY_URL,
       onDispatch: options?.onDispatch ?? createDispatchForwarder(env),
       ...options,

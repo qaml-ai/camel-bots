@@ -28,7 +28,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createPool, transaction, type Db } from "../../src/db.ts";
 import { R2ObjectStore, type R2BucketLike } from "../../src/storage/r2-object-store.ts";
 import { Ownership, WorkerdBotStore, type BotStoreLike } from "../../src/storage/index.ts";
@@ -53,6 +53,7 @@ import { opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/event
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
   ASK_PREFIX,
+  BotRoles,
   CommandRegistrar,
   DM_PREFIX,
   DiscordApps,
@@ -84,6 +85,7 @@ import {
   releaseBot,
   type BuilderVia,
   type RawMessage,
+  type RequestOptions,
   type TokenVault,
 } from "../../src/discord/index.ts";
 import { AppDmStops } from "../../src/discord/dm-stops.ts";
@@ -993,6 +995,9 @@ export interface WorkerNode {
   readonly directory?: PgBotDirectory;
   readonly versions?: Versions;
   readonly rest?: DiscordRest;
+  /** Threads' parents and roles' bots, over the isolate's (isolateThreads, isolateBotRoles), with the shared token. */
+  readonly threads: ThreadMap;
+  readonly botRoles: BotRoles;
   readonly voice?: WorkerVoiceProxy;
   readonly voiceController?: WorkerVoiceController;
   readonly dispatcher?: Dispatcher;
@@ -1063,6 +1068,60 @@ export interface OpsSpendRefreshResult {
 const sharedBuilds = new WorkerBuilds();
 registerDefaultBuilds(sharedBuilds);
 const presenceBudget = new PresenceBudget();
+
+/**
+ * What this isolate's gateway dispatches and lookups taught it: which channels are threads and their parents
+ * (threads.ts), and whose bot each role is (bot-roles.ts). Plain data, kept across requests: each request makes its own
+ * ThreadMap and BotRoles over it, so no request waits on another's in-flight lookup. Smaller than the Node process's
+ * (200,000 and 100,000), for an isolate's 128 MB.
+ */
+const isolateThreadParents = new Map<string, string | null>();
+const isolateRoleOwners = new Map<string, string | null>();
+const ISOLATE_MAP_MAX = 20_000;
+
+/** A request's ThreadMap over the isolate's: `rest` looks an unknown channel up. */
+export function isolateThreads(rest?: DiscordRest): ThreadMap {
+  return new ThreadMap({ ...(rest ? { rest } : {}), parents: isolateThreadParents, max: ISOLATE_MAP_MAX });
+}
+
+/** A request's BotRoles over the isolate's: `rest` looks an unknown role up (none: only what is known counts). */
+export function isolateBotRoles(rest?: DiscordRest): BotRoles {
+  return new BotRoles({ ...(rest ? { rest } : {}), owners: isolateRoleOwners, max: ISOLATE_MAP_MAX });
+}
+
+/**
+ * A bring-your-own app's REST client for routing its gateway events, made (its token read and opened) only when a route
+ * asks Discord something: a thread's parent it doesn't know, or a mentioned role's bot. Its bot may be in servers the
+ * shared app isn't, so the shared token would be refused there. Once per request.
+ */
+class LazyAppRest extends DiscordRest {
+  readonly #open: () => Promise<DiscordRest>;
+  #client: Promise<DiscordRest> | null = null;
+
+  constructor(open: () => Promise<DiscordRest>, baseUrl?: string) {
+    super({ token: "", ...(baseUrl ? { baseUrl } : {}) });
+    this.#open = open;
+  }
+
+  override request<T = unknown>(method: string, path: string, options?: RequestOptions): Promise<T> {
+    this.#client ??= this.#open();
+    return this.#client.then((rest) => rest.request<T>(method, path, options));
+  }
+}
+
+/**
+ * The inbox key of a gateway event without an id of its own (a reaction, a member joining, an audit entry): where it
+ * came from, its type, and its session and sequence number, the same when a resumed session replays it. Discord numbers
+ * each new session from 1, so a key without the session took one the last session used (kept 23 hours), and the event
+ * was skipped as seen. Without a session or sequence (never, from Discord), a key of its own. As the Node gateway's
+ * `dispatchKey` (src/discord/gateway.ts).
+ */
+export function gatewayDedupKey(envelope: Pick<GatewayDispatchEnvelope, "source" | "applicationId" | "shardId" | "type" | "meta">): string {
+  const from = `gw:${envelope.source}:${envelope.applicationId ?? envelope.shardId}:${envelope.type}`;
+  const session = envelope.meta?.session;
+  const seq = envelope.meta?.seq;
+  return session && typeof seq === "number" ? `${from}:${session}:${seq}` : `${from}:${randomUUID()}`;
+}
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 
@@ -1262,6 +1321,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(env.DISCORD_API_BASE ? { baseUrl: env.DISCORD_API_BASE } : {}),
     });
 
+  // Fed by the gateway dispatches this isolate handles (handleGatewayDispatch); a channel it hasn't seen is looked up.
+  const threads = isolateThreads(effectiveRest);
+  const botRoles = isolateBotRoles(effectiveRest);
+
   // Safe product settings parsing (never throws on optional production vars in tests).
   let paidSkus = null as ReturnType<typeof parseCreditSkus>;
   try {
@@ -1436,7 +1499,6 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       bioTest: bioTestFromEnv(env.BIO_TEST),
       ...(paidOn ? { madeWithOff: true } : {}),
     });
-    const threads = new ThreadMap({ rest: effectiveRest });
     secrets = vault ? new BotSecrets({ db, vault }) : undefined;
     personas =
       vault && sharedAppId
@@ -2622,6 +2684,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     directory,
     versions,
     rest,
+    threads,
+    botRoles,
     voice,
     voiceController,
     dispatcher,
@@ -2987,7 +3051,9 @@ async function handleGatewayDispatch(
     return jsonResponse({ ok: false, error: "invalid_dispatch_envelope" }, 400);
   }
 
-  const dedupKey = `gw:${envelope.source}:${envelope.applicationId ?? envelope.shardId}:${envelope.type}:${envelope.meta?.seq ?? envelope.receivedAt}`;
+  const dedupKey = gatewayDedupKey(envelope);
+  // Channel and thread events (and a GUILD_CREATE's channels) teach the isolate's ThreadMap, before anything routes.
+  node.threads.observe(envelope.type, envelope.data);
 
   // Forward voice gateway signaling events to VOICE_SERVICE container ONLY when an active/joining
   // `voice_calls` row exists for (app, guild) — keeps idle voice containers at $0 and avoids wasted subrequests —
@@ -3122,15 +3188,15 @@ async function handleGatewayDispatch(
           }
         } else {
           const [msgs, boosts] = await Promise.all([
-            routeMessage(node.directory, appUserId, rawMsg),
+            routeMessage(node.directory, appUserId, rawMsg, node.threads, { roles: node.botRoles }),
             routeBoost(node.directory, rawMsg),
           ]);
           routedEvents = [...msgs, ...boosts];
         }
       } else if ((type === "MESSAGE_REACTION_ADD" || type === "MESSAGE_REACTION_REMOVE") && appUserId) {
-        routedEvents = await routeReaction(node.directory, appUserId, REACTION_TYPES[type], data as RawReaction);
+        routedEvents = await routeReaction(node.directory, appUserId, REACTION_TYPES[type], data as RawReaction, node.threads);
       } else if ((type === "MESSAGE_UPDATE" || type === "MESSAGE_DELETE" || type === "MESSAGE_DELETE_BULK") && appUserId) {
-        routedEvents = await routeMessageChange(node.directory, appUserId, type, data as RawMessageUpdate | RawMessageDelete);
+        routedEvents = await routeMessageChange(node.directory, appUserId, type, data as RawMessageUpdate | RawMessageDelete, node.threads);
       } else if ((type === "GUILD_MEMBER_ADD" || type === "GUILD_MEMBER_REMOVE") && appUserId) {
         routedEvents = await routeMember(node.directory, appUserId, MEMBER_TYPES[type], data as RawMemberEvent);
       } else if (type === "VOICE_STATE_UPDATE" && appUserId) {
@@ -3201,11 +3267,16 @@ async function handleGatewayDispatch(
         ]);
         const appRow = appRowRes.rows[0];
         if (appBot && appRow) {
+          // The app's own token for what routing asks Discord (an unknown thread, a role): read only if it asks.
+          const apps = node.apps;
+          const appRest = apps
+            ? new LazyAppRest(async () => (await apps.client(appId)).rest, node.env.DISCORD_API_BASE)
+            : undefined;
           if (type === "MESSAGE_CREATE") {
             const rawMsg = data as RawMessage;
             messageDedupKey = `app:${appId}:MESSAGE_CREATE:${rawMsg.id}`;
             const [msgs, boosts] = await Promise.all([
-              routeAppMessage(node.directory, appBot, appRow.bot_user_id, rawMsg, undefined, undefined, appRow.name),
+              routeAppMessage(node.directory, appBot, appRow.bot_user_id, rawMsg, node.threads, appRest, appRow.name, { roles: isolateBotRoles(appRest) }),
               routeAppBoost(node.directory, appBot, rawMsg),
             ]);
             const filteredMsgs =
@@ -3220,6 +3291,8 @@ async function handleGatewayDispatch(
               appRow.bot_user_id,
               REACTION_TYPES[type as keyof typeof REACTION_TYPES],
               data as RawReaction,
+              node.threads,
+              appRest,
             );
           } else if (type in MESSAGE_CHANGE_TYPES) {
             routedEvents = await routeAppMessageChange(
@@ -3228,6 +3301,8 @@ async function handleGatewayDispatch(
               appRow.bot_user_id,
               type as keyof typeof MESSAGE_CHANGE_TYPES,
               data as RawMessageUpdate | RawMessageDelete,
+              node.threads,
+              appRest,
             );
           } else if (type in MEMBER_TYPES) {
             routedEvents = await routeAppMember(

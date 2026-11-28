@@ -23,12 +23,17 @@ export class ThreadMap {
   readonly #rest: DiscordRest | null;
   readonly #max: number;
   /** channel → its parent when it is a thread, or null when it is not one. */
-  readonly #parents = new Map<Snowflake, Snowflake | null>();
+  readonly #parents: Map<Snowflake, Snowflake | null>;
   readonly #lookups = new Map<Snowflake, Promise<Snowflake | null>>();
 
-  constructor(options: { rest?: DiscordRest; max?: number } = {}) {
+  /**
+   * `parents`: what is known, when it outlives this map. A Cloudflare Worker makes a map per request over its isolate's
+   * (cloudflare-worker/src/worker-node.ts), so no request waits on another's lookup.
+   */
+  constructor(options: { rest?: DiscordRest; max?: number; parents?: Map<Snowflake, Snowflake | null> } = {}) {
     this.#rest = options.rest ?? null;
     this.#max = options.max ?? 200_000;
+    this.#parents = options.parents ?? new Map();
   }
 
   get size(): number {
