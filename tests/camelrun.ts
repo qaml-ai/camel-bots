@@ -441,6 +441,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
     if (d?.type === "response") {
       if (d.status === "input_required") return null;
       const resObj = d.outcome?.result as Record<string, any> | undefined;
+      if (d.status === "cancelled") return { seq: ev.id, runId, type: "run_cancelled", data: { runId, code: resObj?.code }, createdAt: now };
       const errMsg = d.outcome?.error ?? resObj?.error;
       const stopped = resObj?.stopped;
       if (d.status === "failed" || errMsg || stopped === "turn_limit" || stopped === "spend_limit") {
@@ -529,6 +530,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
       if (rec && rec.status === "input_required") {
         rec.state = "completed";
         rec.status = "cancelled";
+        rec.outcome = { result: { code: "superseded", error: "Superseded by a new message" } };
       }
       settle(agent, input);
     }
@@ -1213,7 +1215,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
         const stopped = result?.stopped;
         const status = record.state === "running" ? "running"
           : record.status === "input_required" ? "input_required"
-            : result?.code === "aborted" ? "cancelled"
+            : record.status === "cancelled" || result?.code === "aborted" ? "cancelled"
               : record.status === "failed" || errMsg || stopped === "turn_limit" || stopped === "spend_limit" ? "failed" : "completed";
         const pendingInputs = agent.inputs.filter(i => i.requestId === record.id && i.state === "pending").map(v2InputView);
         const errCode = result?.code ?? (stopped === "spend_limit" ? (result?.limit === "end_user" ? "end_user_credit" : "spend_limit") : stopped === "turn_limit" ? "turn_limit" : "error");
