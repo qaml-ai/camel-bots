@@ -28,7 +28,8 @@ import {
 import { channelPermissions, type RawOverwrite, type RawRole } from "../../src/discord/reach.ts";
 import { lockPublicBot, publicServers, requirePublicCapability } from "../../src/discord/public-consent.ts";
 import type { BotEvent, BotManifest, HandlerName, Snowflake, VoiceAudioState, VoiceRecording } from "../../src/types.ts";
-import { CamelRun, CamelRunError } from "../../src/app/camelrun.ts";
+import { CamelRun, CamelRunError, type VoiceCallSession } from "../../src/app/camelrun.ts";
+import { recordVoiceTurnSpend, resolveVoiceEndReason, settleVoiceSession } from "../../src/app/voice-v2/spend.ts";
 import {
   BUILDER_BUCKET,
   botCreditNow,
@@ -442,12 +443,33 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     return { deleted: true };
   };
 
+  // Billing is `src/app/voice-v2/spend.ts`, the same as the Node deploy's: each turn once, then the rest of the total.
+  const spend = { db, credits, camelRun };
+  const providerOf = (call: Pick<VoiceCallRow, "options">): "openai" | "elevenlabs" => {
+    const voice = call.options?.voice;
+    return typeof voice === "object" && voice !== null && voice.provider === "elevenlabs" ? "elevenlabs" : "openai";
+  };
+
+  /** End the call on camelRun and settle what it answers (the webhook settles it too; settling twice charges once). */
+  const endAndSettle = async (call: VoiceCallRow & { session: string }, reason: string): Promise<void> => {
+    const ended: VoiceCallSession | null = await camelRun.endVoiceCall(call.session, reason).catch(() => null);
+    if (!ended || typeof ended !== "object") return;
+    await settleVoiceSession(spend, {
+      bot: call.bot, guild: call.guild, session: call.session, provider: providerOf(call),
+      reason: resolveVoiceEndReason(reason, ended.reason), costUsd: Number(ended.costUsd ?? 0),
+      startedAt: ended.startedAt ?? new Date(call.created_at).getTime(), endedAt: ended.endedAt ?? Date.now(),
+      turns: ended.turns ?? 0, audioSeconds: ended.audioSeconds ?? 0,
+    }).catch((error) => {
+      console.error(JSON.stringify({ type: "voice_v2_settle_failed", bot: call.bot, guild: call.guild, session: call.session, error: (error as Error).message }));
+    });
+  };
+
   const leave = async (bot: string, guild: string | null): Promise<{ left: boolean }> => {
     const call = await findCall(bot, guild, true);
     if (!call) return { left: false };
     if (call.session) {
       await voiceRpc(call, { op: "leave", reason: "requested" }).catch(() => {});
-      await camelRun.endVoiceCall(call.session, "requested").catch(() => {});
+      await endAndSettle({ ...call, session: call.session }, "requested");
     }
     await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
     await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]);
@@ -965,7 +987,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         const reason = typeof payload.reason === "string" ? payload.reason : "error";
         if (call) {
           await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
-          await camelRun.endVoiceCall(session, reason).catch(() => {});
+          await endAndSettle({ ...call, session }, reason);
           await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
           if (reason === "empty" || reason === "idle") {
             await db
@@ -1059,18 +1081,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
                 ? data.context.bot
                 : null;
           const costUsd = Number(data?.cost?.usd ?? 0);
-          if (botId && costUsd > 0 && credits) {
-            const { credit } = await botCreditNow(db, botId).catch(() => ({ credit: null }));
-            if (credit) {
-              await credits
-                .debit(credit.subject, credit.bucket, costUsd, `voice:${session}:${event.id ?? randomUUID()}`, {
-                  call: "voice_v2",
-                  bot: botId,
-                  session,
-                })
-                .catch(() => {});
-            }
-          }
+          // Counted in voice_session_spend, so the end debits only what the turns didn't; ends the call at no credit.
+          if (botId && costUsd > 0) await recordVoiceTurnSpend(spend, botId, session, costUsd, event.id ?? randomUUID());
         } else if (event?.type === "voice.session.ended") {
           const { rows: [call] } = await db
             .query<VoiceCallRow>(
@@ -1080,17 +1092,21 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             .catch(() => ({ rows: [] as VoiceCallRow[] }));
           const botId = call?.bot ?? (typeof data?.metadata?.botId === "string" ? data.metadata.botId : null);
           const costUsd = Number(data?.cost?.usd ?? data?.costUsd ?? 0);
-          if (botId && costUsd > 0 && credits) {
-            const { credit } = await botCreditNow(db, botId).catch(() => ({ credit: null }));
-            if (credit) {
-              await credits
-                .debit(credit.subject, credit.bucket, costUsd, `voice_end:${session}`, {
-                  call: "voice_v2_end",
-                  bot: botId,
-                  session,
-                })
-                .catch(() => {});
-            }
+          if (botId) {
+            // The call's total, less what its turns were charged: the rest, once.
+            const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+            await settleVoiceSession(spend, {
+              bot: botId,
+              guild: call?.guild ?? (typeof data?.metadata?.guild === "string" ? data.metadata.guild : null),
+              session,
+              provider: data?.provider === "elevenlabs" ? "elevenlabs" : "openai",
+              reason: String(data?.reason ?? "error"),
+              costUsd,
+              startedAt: number(data?.startedAt),
+              endedAt: number(data?.endedAt) ?? Date.now(),
+              turns: number(data?.turns),
+              audioSeconds: number(data?.audioSeconds),
+            });
           }
           if (call) {
             await voiceRpc(call, { op: "leave", reason: "ended", ended: true }).catch(() => {});
