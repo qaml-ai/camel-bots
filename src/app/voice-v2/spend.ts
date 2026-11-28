@@ -44,7 +44,7 @@ export interface VoiceSessionEnd {
 }
 
 export interface VoiceTurnSpendResult {
-  /** False when the call's total was already settled (its turns add nothing after) or the amount was not positive. */
+  /** False when this event was counted before, the call's total was already settled (its turns add nothing after), or the amount was not positive. */
   applied: boolean;
   /** The owner has no credit left: the caller ends the call (`budget`). */
   refused: boolean;
@@ -80,6 +80,13 @@ async function settlementFailed(deps: VoiceSpendDeps, step: "debit" | "record", 
 export async function recordVoiceTurnSpend(deps: VoiceSpendDeps, bot: string, session: string, turnUsd: number, eventId: string): Promise<VoiceTurnSpendResult> {
   if (!(turnUsd > 0) || !Number.isFinite(turnUsd)) return { applied: false, refused: false };
   const applied = await transaction(deps.db, async sql => {
+    // Once per event: a turn delivered again (camelRun retrying a webhook) must not count again, or the end would
+    // charge that much less than the call cost (the ledger below takes it once by its key either way).
+    const { rowCount } = await sql.query(
+      "insert into voice_turn_events (event_id, session, bot) values ($1, $2, $3) on conflict (event_id) do nothing",
+      [eventId, session, bot],
+    );
+    if (!rowCount) return false;
     await sql.query(
       "insert into voice_session_spend (session, bot, counted_usd) values ($1, $2, 0) on conflict (session) do nothing",
       [session, bot],

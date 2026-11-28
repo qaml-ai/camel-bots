@@ -11,8 +11,9 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createWorkerVoice } from "../cloudflare-worker/src/worker-voice.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
-import { EndUserCredits } from "../src/app/credits.ts";
+import { botCredit, EndUserCredits } from "../src/app/credits.ts";
 import { voice } from "../src/ops/queries.ts";
+import { voiceDoubleCharges } from "../src/ops/voice-refund-c1.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -242,4 +243,63 @@ test("a late lost callback for an earlier call leaves the newer call in that ser
   assert.deepEqual(await rows(), [], "the call's own lost callback ends it");
   assert.equal(leaves(), 1);
   assert.deepEqual(await holds(), [{ bot, reason: "idle" }]);
+});
+
+test("a turn delivered twice before a call's end counts once on the books too, so the end charges exactly the rest", async () => {
+  const session = "vc_settle_dup_turn_then_end";
+  assert.equal(await webhook(turn(session, "evt_dup_2", 0.03)), 204);
+  assert.equal(await webhook(turn(session, "evt_dup_2", 0.03)), 204);
+  assert.deepEqual(await spend(session), { counted_usd: 0.03, total_usd: null }, "the second delivery is not counted");
+  const before = await botDay(bot);
+  assert.equal(await webhook(end(session, "evt_end_dup", { costUsd: 0.1 })), 204);
+  assert.deepEqual((await ledger(session, ["evt_dup_2"])).map(row => [row.key, row.usd]), [["voice_turn:evt_dup_2", 0.03], [`voice:${session}:100000`, 0.07]]);
+  assert.equal(await charged(session, ["evt_dup_2"]), 0.1);
+  assert.deepEqual(await spend(session), { counted_usd: 0.1, total_usd: 0.1 });
+  assert.equal(Math.round((await botDay(bot) - before) * 1e6) / 1e6, 0.07);
+  assert.deepEqual((await db.query("select count(*)::int as n from voice_turn_events where session = $1", [session])).rows[0].n, 1);
+});
+
+test("a call that spanned the deploy (turns charged by the old Worker, settled by the new code) charges its total once more and is found by the refund's reconciliation", async () => {
+  const session = "vc_settle_spans_deploy";
+  // The old Worker: every turn charged under voice:<session>:<event id>, nothing on voice_session_spend.
+  const credit = await botCredit(db, bot);
+  await credits.debit(credit.subject, credit.bucket, 0.1, `voice:${session}:evt_old_1`, { call: "voice_v2", bot, session });
+  await credits.debit(credit.subject, credit.bucket, 0.15, `voice:${session}:evt_old_2`, { call: "voice_v2", bot, session });
+  // The fix settles its end: counted is 0, so the whole total is charged (the last double charge for such a call).
+  assert.equal(await webhook(end(session, "evt_end_span", { costUsd: 0.25 })), 204);
+  assert.deepEqual((await ledger(session)).map(row => [row.key, row.usd]), [
+    [`voice:${session}:evt_old_1`, 0.1], [`voice:${session}:evt_old_2`, 0.15], [`voice:${session}:250000`, 0.25],
+  ]);
+  assert.deepEqual(await spend(session), { counted_usd: 0.25, total_usd: 0.25 });
+
+  // The refund sees exactly this call, with both copies, and none of the calls the fixed code settled on its own.
+  const owners = await voiceDoubleCharges(db, "2000-01-01 00:00+00");
+  assert.deepEqual(owners.map(owner => [owner.owner, owner.sessions.map(s => s.session)]), [[credit.subject, [session]]]);
+  const [found] = owners[0]!.sessions;
+  assert.deepEqual([found!.turnDebits, found!.costTurns, found!.costEnd, found!.paidTurns, found!.paidEnd, found!.allowanceTurns, found!.allowanceEnd, found!.refund],
+    [2, 250_000, 250_000, 0, 0, 250_000, 250_000, 0], "within the free allowance: nothing paid, nothing to grant");
+  assert.deepEqual([owners[0]!.over, owners[0]!.allowance, owners[0]!.refund, owners[0]!.refunded], [250_000, 250_000, 0, null]);
+});
+
+test("the refund's reconciliation gives back the paid part of whichever copy took more, once per owner", async () => {
+  // Pauper's $10 a day is gone (the budget test): every charge now draws paid credits, and there are none, so the ledger
+  // writes it off; grant $1 so the end's copy is the one that takes paid credit.
+  const credit = await botCredit(db, "broke");
+  await credits.grant(credit.subject, { amount: 1_000_000, key: "fixture:pauper-dollar", reference: "test" });
+  const session = "vc_refund_paid_end";
+  // The old Worker's turn copy, when the free pool still had room for it (fake the day's ledger: an allowance-covered turn).
+  await db.query(
+    `insert into end_user_ledger (tenant, end_user, kind, amount, raw, allowance, written_off, bucket, idempotency_key, reference, description, metadata, balance_after, created_at)
+     values ('camel-bots', $1, 'usage', 0, 300000, 300000, 0, $2, $3, null, null, '{}', 1000000, $4)`,
+    [credit.subject, credit.bucket, `voice:${session}:evt_old_a`, Date.now() - 1000]);
+  // The old Worker's end copy, drawing paid credit (the real ledger: $0.30 of the granted dollar).
+  await credits.debit(credit.subject, credit.bucket, 0.3, `voice_end:${session}`, { call: "voice_v2_end", bot: "broke", session });
+  const [owner] = (await voiceDoubleCharges(db, "2000-01-01 00:00+00")).filter(o => o.owner === credit.subject);
+  const [found] = owner!.sessions;
+  assert.deepEqual([found!.paidTurns, found!.paidEnd, found!.refund], [0, 300_000, 300_000], "the end's copy took the paid credit: that is the refund");
+  assert.deepEqual([owner!.refund, owner!.refunded], [300_000, null]);
+
+  await credits.grant(credit.subject, { amount: owner!.refund, key: `voice-c1-refund:${credit.subject}`, reference: "Refund fixture" });
+  const [after] = (await voiceDoubleCharges(db, "2000-01-01 00:00+00")).filter(o => o.owner === credit.subject);
+  assert.equal(after!.refunded, 300_000, "a posted refund shows, so a second run grants nothing");
 });
