@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CamelRun, CamelRunError } from "../src/app/camelrun.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
+import type { Db } from "../src/db.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
@@ -189,6 +190,30 @@ test("every command answers metadata, never tokens, secrets, sessions or message
   assert.equal(bodies.health.nodes[0].node, "ops-node");
   assert.equal((await ops("bots/nobody")).status, 404);
   assert.equal((await ops("errors?since=forever")).status, 400);
+});
+
+test("/ops/errors takes hours, with since taking precedence and a one-hour default", async () => {
+  const windows: number[] = [];
+  const db = { async query(_sql: string, [seconds]: [number]) {
+    windows.push(seconds);
+    return { rows: [] };
+  } } as unknown as Db;
+  const handler = opsHandler({ db, token: TOKEN });
+  const get = (query: string) => handler(new Request(`http://x/ops/errors${query}`, { headers: { authorization: `Bearer ${TOKEN}` } }));
+  for (const [query, seconds] of [["?hours=24", 86_400], ["?since=2h&hours=24", 7_200], ["?since=2h&hours=abc", 7_200],
+    ["?hours=720", 2_592_000], ["", 3_600]] as const) {
+    windows.length = 0;
+    assert.equal((await get(query))?.status, 200, query);
+    assert.deepEqual([...new Set(windows)], [seconds], query);
+  }
+  windows.length = 0;
+  for (const hours of ["0", "abc", "1.5", "721"]) {
+    const response = await get(`?hours=${hours}`);
+    assert.equal(response?.status, 400, hours);
+    assert.deepEqual(await response?.json(), { error: "hours must be an integer from 1 to 720" });
+  }
+  assert.equal((await get("?since=forever&hours=24"))?.status, 400);
+  assert.deepEqual(windows, []);
 });
 
 test("the create flow's steps: POST /api/me/create-flow records the step, and signups shows the furthest", async () => {
