@@ -2912,6 +2912,18 @@ export class Builder {
     return access;
   }
 
+  /** Resolve a v2 builder run to the request key used by its turn. */
+  private async builderRequestKey(identity: RuntimeIdentity | undefined, caller: Pick<Actor, "owner">): Promise<string | undefined> {
+    const run = identity?.requestId;
+    if (!run) return run;
+    const row = await this.ownerRoute(caller.owner);
+    const config = row?.runtime === "v2" && row.v2_agent ? this.v2Config(caller.owner, row) : undefined;
+    if (!config || !identity || !isBuilderV2Identity(config, identity)) return run;
+    const key = await new BuilderV2(config, this.config.camelRun.fetch ?? fetch)
+      .toolRequestKey(run, AbortSignal.timeout(LOCKED_CALL_MS));
+    return key ?? run;
+  }
+
   /**
    * What changes a Discord app without asking the person first, refused in a run that answers a manager agent's answer
    * (a `<bot-manager>` notice, src/api/bot-managers.ts, or the run resuming it): its words are the manager agent's, so
@@ -3085,19 +3097,24 @@ export class Builder {
    */
   private async briefManager(caller: { owner: string; agent: string }, found: { id: string; name: string }, access: BotAccess, task: string, context: ToolContext) {
     const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
-    const request = context.identity?.requestId ?? null;
+    const run = context.identity?.requestId ?? null;
     // Its manager agent's run is theirs to pay for (src/api/bot-managers.ts): with nothing left of their camel-builder
     // day, they hear so, as for a message of theirs, rather than a brief that fails. Not counted as a message.
     const known = key ? (await this.config.db.query("select 1 from manager_briefs where call_key = $1", [key])).rowCount : 0;
     const refused = known ? null : await this.admit(caller.owner, caller.agent, "web", false);
     if (refused?.credit) throw new Error(refused.text);
-    const [words, { rows: [user] }] = await Promise.all([
-      this.wordsOf(caller.agent, request),
+    const [words, builderRequest, { rows: [user] }] = await Promise.all([
+      this.wordsOf(caller.agent, run),
+      this.builderRequestKey(context.identity, caller).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(JSON.stringify({ type: "builder_brief_request_key_failed", agent: caller.agent, request: run, error: message.slice(0, 200) }));
+        return run;
+      }),
       this.config.db.query<{ name: string | null }>("select name from users where id = $1", [caller.owner]),
     ]);
     const { brief, queuedBehind } = await this.managers.send({
       bot: found, owner: access.owner, person: { id: caller.owner, name: user?.name ?? caller.owner },
-      builderAgent: caller.agent, builderRequest: request, task, words, callKey: key,
+      builderAgent: caller.agent, builderRequest: builderRequest ?? null, task, words, callKey: key,
     });
     return { bot: found, sentTo: "manager", agentId: brief.agent, brief: brief.id, ...(queuedBehind ? { queuedBehind } : {}), next: sharedSent(found.name, queuedBehind) };
   }
@@ -4927,12 +4944,7 @@ export class Builder {
       [caller.agent, bot],
     );
     if (!rowCount) return request;
-    const row = await this.ownerRoute(caller.owner);
-    const config = row?.runtime === "v2" && row.v2_agent ? this.v2Config(caller.owner, row) : undefined;
-    if (!config || !identity || !isBuilderV2Identity(config, identity)) return request;
-    const key = await new BuilderV2(config, this.config.camelRun.fetch ?? fetch)
-      .toolRequestKey(request, AbortSignal.timeout(LOCKED_CALL_MS));
-    return key ?? request;
+    return this.builderRequestKey(identity, caller);
   }
 
   /**

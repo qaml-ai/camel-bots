@@ -50,6 +50,7 @@ import {
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
 import { opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
+import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
   ASK_PREFIX,
@@ -3606,6 +3607,56 @@ function trackStreamingResponse(
   });
 }
 
+/** Serve the Activity shell and the assets Discord proxies under its iframe's URL mapping. */
+export async function serveActivityAsset(request: Request, assets: FetcherLike): Promise<Response | null> {
+  const { method } = request;
+  if (method !== "GET" && method !== "HEAD") return null;
+
+  const send = (body: BodyInit | null, init: ResponseInit) => {
+    const headers = new Headers(init.headers);
+    headers.set("content-security-policy", ACTIVITY_CSP);
+    headers.set("x-content-type-options", "nosniff");
+    headers.delete("x-frame-options");
+    return new Response(method === "HEAD" ? null : body, { ...init, headers });
+  };
+  const missing = () => send("not found", {
+    status: 404,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+  });
+
+  // Read the path before URL parsing can normalize any dot segments in the request URL.
+  const rawPath = /^https?:\/\/[^/?#]+(\/[^?#]*)/i.exec(request.url)?.[1] ?? "/";
+  let path: string;
+  try {
+    path = decodeURIComponent(rawPath);
+  } catch {
+    // A malformed suffix can still belong to the Activity API or static routes.
+    const [, root, route] = rawPath.split(/\/|%2f/i, 3).map(segment => {
+      try { return decodeURIComponent(segment); }
+      catch { return segment; }
+    });
+    return root === "activity" && route !== "api" ? missing() : null;
+  }
+  if (!/^\/activity(?:\/|$)/.test(path) || /^\/activity\/api(?:\/|$)/.test(path)) return null;
+
+  const url = new URL(request.url);
+  let name: string | undefined;
+  if (path === "/activity" || path === "/activity/") {
+    url.pathname = "/activity";
+  } else {
+    const prefix = "/activity/assets/";
+    if (!path.startsWith(prefix)) return missing();
+    name = path.slice(prefix.length);
+    if (!ASSET_NAME.test(name) || name === "." || name === "..") return missing();
+    url.pathname = "/assets/" + name;
+  }
+
+  const response = await assets.fetch(new Request(url, { method, redirect: "manual" }));
+  const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (!response.ok || (name && !name.endsWith(".html") && type === "text/html")) return missing();
+  return send(response.body, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
 /**
  * Main HTTP request router for the pure Cloudflare Workers control plane.
  */
@@ -3970,7 +4021,11 @@ export async function handleWorkerRequest(
       });
     }
 
-    // 13. Static SPA fallback (`env.ASSETS`)
+    // 13. Discord Activity shell and assets. The Activity API is handled above.
+    const activity = env.ASSETS && await serveActivityAsset(request, env.ASSETS);
+    if (activity) return activity;
+
+    // 14. Static SPA fallback (`env.ASSETS`)
     if (env.ASSETS) {
       return await env.ASSETS.fetch(request);
     }
