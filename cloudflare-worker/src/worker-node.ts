@@ -4163,12 +4163,18 @@ export async function handleWorkerQueue(
             }
           } else if (job.kind === "builder_dm_message") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
-            if (node.builderDm && job.message) {
+            // Once per Discord message, as the ECS gateway's claim did: a gateway DO resumes up to 25 s back and replays
+            // that DM, and a job that throws after the prompt went out is retried. Either would be a second turn, a
+            // second answer and a second charge. Claimed first: at most once.
+            const first = node.builderDm && job.message
+              ? !node.db || (await new PgGatewayState(node.db).claim(`builder-dm:MESSAGE_CREATE:${job.message.id}`))
+              : false;
+            if (node.builderDm && job.message && first) {
               node.builderDm.start();
               await node.builderDm.receive(job.message, job.via);
               const { active } = await node.builderDm.drainFor(45_000);
               if (active > 0 && slowQueue) {
-                await slowQueue.send({ kind: "builder_dm_tick" }, { delaySeconds: 2 });
+                await slowQueue.send({ kind: "builder_dm_tick" }, { delaySeconds: 2 }).catch(() => {});
               }
             }
           } else if (job.kind === "builder_dm_tick") {

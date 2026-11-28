@@ -1691,6 +1691,59 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_busy"));
   });
 
+  it("handleWorkerQueue gives a DM to camel-builder once, even when its job comes twice", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const message = {
+      id: "555555555555555555",
+      channel_id: "333333333333333333",
+      author: { id: "444444444444444444", username: "alice" },
+      content: "make me a bot",
+      attachments: [],
+    };
+    const queue = { async send() {}, async sendBatch() {} };
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "dm-once-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      JOBS_QUEUE: queue,
+      SLOW_QUEUE: queue,
+    };
+    const mockFetch: typeof fetch = async () => new Response(null, { status: 404 });
+    // What runs after the claim: nothing when the claim was taken before.
+    const run = async (claimed: boolean) => {
+      const queries: Array<{ sql: string; params?: unknown[] }> = [];
+      const db = makeMockDb((sql, params) => {
+        queries.push({ sql, params });
+        if (sql.includes("insert into discord_gateway_events")) return { rows: [], rowCount: claimed ? 0 : 1 };
+        return { rows: [] };
+      });
+      const result = await handleWorkerQueue(
+        {
+          queue: "camel-bots-slow",
+          messages: [{
+            id: "dm-1", timestamp: new Date(), body: { kind: "builder_dm_message", message, via: { via: "typed" } }, attempts: 1,
+            ack() {}, retry() {},
+          }],
+          ackAll() {}, retryAll() {},
+        },
+        env,
+        undefined,
+        { db, fetch: mockFetch },
+      );
+      const at = queries.findIndex((q) => q.sql.includes("insert into discord_gateway_events"));
+      return { result, claim: queries[at], after: at < 0 ? -1 : queries.length - at - 1 };
+    };
+
+    const fresh = await run(false);
+    assert.deepEqual(fresh.claim?.params, [`builder-dm:MESSAGE_CREATE:${message.id}`]);
+    assert.ok(fresh.after > 0, "a first DM reaches camel-builder's receive path");
+    const again = await run(true);
+    assert.equal(again.result.acked, 1);
+    assert.equal(again.result.retried, 0);
+    assert.equal(again.after, 0, "a DM claimed before goes nowhere");
+  });
+
   it("handleWorkerQueue runs builder_dm_tick on a full node", async () => {
     const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
     const queries: string[] = [];
