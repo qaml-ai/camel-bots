@@ -965,6 +965,38 @@ test("a new message closes the cards it leaves unanswered, and the waiting turn 
   await eventually(async () => (await turnOf(next.requestId)).state === "ended", 8000);
 });
 
+test("a new message ends a turn with an answered card quietly", async () => {
+  const bot = "b0000000000000000";
+  await owns("bo", bot);
+  dm("bo", "publish it and show me how to add it");
+  const prompt = await prompted("bo", "publish it and show me how to add it");
+  const agent = agentOf("bo")!;
+  const [approval, install] = camelRun.suspend(agent.id, prompt.requestId, [
+    { kind: "approval", message: "Allow?", detail: { tool: "bot__publish_bot", arguments: { bot } } },
+    { kind: "url", message: "Add this bot to a server", detail: { url: `${publicUrl}/bots/${bot}/add?request=r1` } },
+  ]);
+  await carded(prompt.requestId, approval.id);
+  await carded(prompt.requestId, install.id);
+  const message = (await turnOf(prompt.requestId)).inputs[install.id].message;
+  await interact("bo", `cb:a:${approval.id}:y`);
+  await eventually(async () => (await turnOf(prompt.requestId)).inputs[approval.id].state === "answered", 8000);
+  assert.equal(install.state, "pending");
+
+  dm("bo", "skip adding it for now");
+  const next = await prompted("bo", "skip adding it for now");
+  assert.equal(install.state, "superseded");
+  await until(() => edits("bo").some(edit => edit.path.endsWith(`/${message}`) && edit.body.content.endsWith("-# Closed: you sent a new message")), 8000);
+  // Deliver the terminal event after the watcher has picked up the cancelled run's record.
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "running", 8000);
+  const cancelled = agent.requests.get(prompt.requestId)!;
+  camelRun.end(agent.id, prompt.requestId, cancelled.outcome?.result, { status: "cancelled" });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 40_000);
+  camelRun.end(agent.id, next.requestId, { reply: "Sure." });
+  await eventually(async () => (await turnOf(next.requestId)).state === "ended", 8000);
+  const errors = [...posts("bo"), ...edits("bo")].map(request => request.body.content).filter(content => /Something went wrong/.test(content ?? ""));
+  assert.deepEqual(errors, []);
+});
+
 test("limits: too long a message, too many in the window, and the day's spend, the same from the web and Discord", async () => {
   const before = posts("cy").length;
   dm("cy", "x".repeat(MAX_MESSAGE + 1));

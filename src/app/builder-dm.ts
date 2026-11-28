@@ -1977,6 +1977,14 @@ export class BuilderDm {
       return;
     }
     await this.closeCards(turn);
+    if (result?.code === "superseded") {
+      const text = dmReply(streamed, this.options.publicUrl);
+      if (text) await stream.finish(text);
+      else stream.close();
+      turn.state = "ended";
+      await this.save(turn);
+      return;
+    }
     // As shown: no closing "publish it?" when the Publish card follows (a save), no tables.
     const text = dmReply(result?.reply || streamed, this.options.publicUrl, saved);
     const failed = record.outcome?.error || (result?.error && !["aborted", "cancelled"].includes(String(result.code)));
