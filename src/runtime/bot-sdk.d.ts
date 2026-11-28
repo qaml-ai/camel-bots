@@ -979,7 +979,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     raw?: Record<string, unknown>;
   }
 
-  /** RSS/Atom and YouTube feeds. HTTPS public URLs only; 20 subscriptions per bot, 100 per owner.
+  /** RSS/Atom and YouTube feeds. Public HTTPS URLs only. 20 subscriptions per bot, 100 per owner.
+   * Other people's servers and DMs share 10 per bot and 50 across the owner's bots.
    * Shared polling every 5-15 minutes; errors back off to 6 hours. A first poll sends no old items; later, up to 10 new a poll.
    * read is cached for 5 minutes; 30 reads per owner per minute. Feeds may refuse our IP: errors are reported,
    * never bypassed. No AI charge for fetching; a feed handler's AI calls use its normal budget.
@@ -1594,6 +1595,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     clips(login: string, options?: { days?: number; limit?: number }): Promise<Array<{ id: string; url: string; title: string; creator: string; views: number; createdAt: number; thumbnail: string; seconds: number }>>;
     /** Its videos, newest first: `type` archive (past broadcasts), highlight, upload or all (the default); `limit` 1-20 (5). `thumbnail` "" while live. */
     videos(login: string, options?: { type?: "all" | "archive" | "highlight" | "upload"; limit?: number }): Promise<Array<{ id: string; url: string; title: string; type: string; createdAt: number; seconds: number; views: number; thumbnail: string }>>;
+    /** Hear this channel. Other people's servers and DMs share 50 of 100 channels per bot and 150 of 300 across the owner's bots. */
     follow(login: string): Promise<{ followed: boolean }>;
     /** Throws for one in the manifest's `twitch.channels`. */
     unfollow(login: string): Promise<{ unfollowed: boolean }>;

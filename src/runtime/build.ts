@@ -53,16 +53,43 @@ export class BundleError extends Error {
 }
 export const problem = (summary: string, message: string, file?: string) => new BundleError(summary, [{ ...(file ? { file } : {}), message }]);
 
+const KB = 1024, MB = 1024 * KB;
+/** KB below 1 MB (at least 1), else MB to one decimal ("3 MB", "1.1 MB"); `round` picks up or nearest. */
+const sizeText = (bytes: number, round: (x: number) => number) => {
+  const kb = Math.max(1, round(bytes / KB));
+  return kb < 1024 ? `${kb} KB` : `${Math.max(1, round(bytes / MB * 10) / 10)} MB`;
+};
+
+/** Null within the total size limit. Past it, say how much to drop and which parts take the most space. */
+export function filesTooBigWords(files: Readonly<Record<string, string>>): string | null {
+  const parts = new Map<string, number>();
+  let total = 0;
+  for (const [path, text] of Object.entries(files)) {
+    const bytes = Buffer.byteLength(text);
+    const name = /^(lib\/[^/]+\/)/.exec(path)?.[1] ?? path;
+    total += bytes;
+    parts.set(name, (parts.get(name) ?? 0) + bytes);
+  }
+  const over = total - BUNDLE_LIMITS.totalBytes;
+  if (over <= 0) return null;
+  const overText = sizeText(over, Math.ceil);
+  const biggest = [...parts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).slice(0, 3).map(([name, bytes]) => `${name} (${sizeText(bytes, Math.round)})`);
+  const largest = biggest.length === 1 ? `The biggest is ${biggest[0]}.` : `The biggest are ${biggest.slice(0, -1).join(", ")} and ${biggest.at(-1)}.`;
+  // A template module is a folder under lib/: with one, dropping it is the usual way down.
+  const modules = [...parts.keys()].some(name => name.endsWith("/"));
+  return `The bot's files are too big. They're ${overText} over the ${BUNDLE_LIMITS.totalBytes / MB} MB a bot's files can be. ${largest} ` +
+    (modules ? "Drop a module it doesn't use, or make its own code smaller." : "Make its code smaller, or drop files it doesn't need.");
+}
+
 /** Throws a BundleError when a bot's files are over BUNDLE_LIMITS. */
 function checkSize(sources: Record<string, string>) {
   const paths = Object.keys(sources);
   if (paths.length > BUNDLE_LIMITS.files) throw problem("Too many files", `A bot has at most ${BUNDLE_LIMITS.files} files`);
-  let total = 0;
   for (const path of paths) {
-    const bytes = typeof sources[path] === "string" ? Buffer.byteLength(sources[path]) : Infinity;
-    total += bytes;
+    if (typeof sources[path] !== "string") throw problem("Not text", "A bot's files must be text.");
   }
-  if (total > BUNDLE_LIMITS.totalBytes) throw problem("Too large", `A bot's files add up to at most ${BUNDLE_LIMITS.totalBytes} bytes`);
+  const words = filesTooBigWords(sources);
+  if (words) throw problem("Too large", words);
 }
 
 /** The bot's own files and nothing else: imports are relative, and resolve to one of them. */

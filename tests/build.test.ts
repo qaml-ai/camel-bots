@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, posix } from "node:path";
 import ts from "typescript";
 import { TEMPLATE } from "../src/api/bots.ts";
-import { BUILD_LIMITS, BUNDLE_LIMITS, Builds, BundleError, codeOf } from "../src/runtime/build.ts";
+import { BUILD_LIMITS, BUNDLE_LIMITS, Builds, BundleError, codeOf, filesTooBigWords } from "../src/runtime/build.ts";
 import { bundleBot } from "../src/runtime/bundle.ts";
 import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
 import { checkTypes, libPath } from "../src/runtime/typecheck.ts";
@@ -125,18 +125,50 @@ test("a bundle for its size makes no map, and its script is the one a mapped bun
   assert.doesNotMatch(mapped.script, /sourceMappingURL/);
 });
 
-test("a bot's files add up to at most BUNDLE_LIMITS.totalBytes (with no per-file cap), checked before any work", async () => {
+test("the files' total size limit is checked before any work, with no per-file cap", async () => {
   const builds = new Builds({ workers: 0 });
   const file = "//".padEnd(512 * 1024, "x");
   const sources = Object.fromEntries(Array.from({ length: Math.ceil(BUNDLE_LIMITS.totalBytes / file.length) + 1 }, (_, index) => [`f${index}.ts`, file]));
   sources["bot.ts"] = "export default {};";
   assert.equal(BUNDLE_LIMITS.totalBytes, 2.5 * 1024 * 1024);
+  const words = "The bot's files are too big. They're 513 KB over the 2.5 MB a bot's files can be. " +
+    "The biggest are f0.ts (512 KB), f1.ts (512 KB) and f2.ts (512 KB). Make its code smaller, or drop files it doesn't need.";
+  const error = { name: "BundleError", message: `Too large:\n${words}`, problems: [{ message: words }] };
   // With no workers, a typecheck that got past the limits would wait forever.
-  await assert.rejects(builds.typecheck(sources), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
-  await assert.rejects(builds.bundle(sources, "bot.ts"), /A bot's files add up to at most 2621440 bytes/);
+  await assert.rejects(builds.typecheck(sources), error);
+  await assert.rejects(builds.bundle(sources, "bot.ts"), error);
+  const nonText = { "bot.ts": 123 } as unknown as Record<string, string>;
+  await assert.rejects(builds.bundle(nonText, "bot.ts"), { name: "BundleError", message: "Not text:\nA bot's files must be text." });
   // A single large file well past the old 512 KiB per-file limit bundles cleanly when within totalBytes.
   const largeSingle = `export default {};\n// ${"x".repeat(600 * 1024)}\n`;
   assert.match(await builds.bundle({ "bot.ts": largeSingle }, "bot.ts"), /export/);
+});
+
+test("the files' total refusal groups modules and names the three biggest parts, with ties by name", () => {
+  const files = {
+    "lib/beta/index.ts": "x".repeat(768 * 1024 + 1),
+    "lib/zed/index.ts": "x".repeat(600 * 1024),
+    "lib/alpha/index.ts": "x".repeat(768 * 1024 + 1),
+    "lib/zed/nested/other.ts": "x".repeat(600 * 1024),
+    "bot.ts": "x".repeat(80 * 1024),
+  };
+  assert.equal(filesTooBigWords(files),
+    "The bot's files are too big. They're 257 KB over the 2.5 MB a bot's files can be. " +
+    "The biggest are lib/zed/ (1.2 MB), lib/alpha/ (768 KB) and lib/beta/ (768 KB). Drop a module it doesn't use, or make its own code smaller.");
+});
+
+test("the files' total refusal rounds sizes for one or two parts", () => {
+  const mb = 1024 * 1024;
+  assert.equal(filesTooBigWords({ "bot.ts": "x".repeat(3 * mb) }),
+    "The bot's files are too big. They're 512 KB over the 2.5 MB a bot's files can be. " +
+    "The biggest is bot.ts (3 MB). Make its code smaller, or drop files it doesn't need.");
+  const oneMbOver = { "bot.ts": "x".repeat(BUNDLE_LIMITS.totalBytes + mb) };
+  assert.equal(filesTooBigWords(oneMbOver),
+    "The bot's files are too big. They're 1 MB over the 2.5 MB a bot's files can be. " +
+    "The biggest is bot.ts (3.5 MB). Make its code smaller, or drop files it doesn't need.");
+  assert.equal(filesTooBigWords({ ...oneMbOver, "lib/helper.ts": "x" }),
+    "The bot's files are too big. They're 1.1 MB over the 2.5 MB a bot's files can be. " +
+    "The biggest are bot.ts (3.5 MB) and lib/helper.ts (1 KB). Make its code smaller, or drop files it doesn't need.");
 });
 
 /** Main's all-in-one template (tests/template-harness.ts ALL_IN_ONE) with files added under lib/, until its files add up to `bytes`. */
@@ -166,11 +198,15 @@ test("the all-in-one with every page is within the files' total and loads, whate
   assert.equal(await pastLimit(files, ALL_IN_ONE, []), null);
   // The line itself: the all-in-one filled to the total exactly passes both checks, and one byte more is refused by both.
   const full = await allInOneOf(BUNDLE_LIMITS.totalBytes);
+  assert.equal(filesTooBigWords(full), null);
   assert.deepEqual(sizeProblems(full), []);
   assert.equal(typeof await builds.bundle(codeOf(full), "bot.ts"), "string");
   const over = await allInOneOf(BUNDLE_LIMITS.totalBytes + 1);
-  assert.deepEqual(sizeProblems(over), [`The files add up to ${BUNDLE_LIMITS.totalBytes + 1} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`]);
-  await assert.rejects(builds.bundle(over, "bot.ts"), /^BundleError: Too large:\nA bot's files add up to at most 2621440 bytes$/m);
+  const words = filesTooBigWords(over);
+  assert.ok(words);
+  assert.match(words, /^The bot's files are too big\. They're 1 KB over the 2\.5 MB a bot's files can be\./);
+  assert.deepEqual(sizeProblems(over), [words]);
+  await assert.rejects(builds.bundle(over, "bot.ts"), { name: "BundleError", message: `Too large:\n${words}` });
 });
 
 test("bundleBot says a script too big to run in words, before the sandbox can refuse it as oversized", async () => {

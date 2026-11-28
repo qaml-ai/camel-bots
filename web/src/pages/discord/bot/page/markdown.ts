@@ -94,7 +94,7 @@ const STARTS = new Set(["\\", "<", "h", "[", "@", "`", "|", "*", "_", "~"]);
 /*
  * Code spans, links and headings are found by scanning, not by a regex tried again at each place: those regexes
  * backtrack, and a bot's data (6000 backticks, 3000 "[" then 3000 "]") could hold a stranger's tab for minutes.
- * Every scan here is bounded, so a message of any shape is read in about linear time (markdown.test.ts times them).
+ * Every scan here is bounded, so a message of any shape is read in about linear time (markdown.test.ts counts the searches).
  */
 
 /** The most a masked link's words and its address may run to before the `[` is read as words. */
