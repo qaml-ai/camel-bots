@@ -250,8 +250,8 @@ gh run download <run id> -p 'test-timings-*' -D /tmp/timings
 node scripts/test-shard.mjs --update /tmp/timings/*/*.json
 ```
 
-Before this (run 45736144066, 2026-11-26) Node's own `--test-shard` dealt files out by name, and the shards took 221
-to 718 s.
+Before this (run 45736144066, 2026-11-26) Node's own `--test-shard` dealt files out by name over 16 shards, which took
+221 to 718 s; the packed 20 shards each run about 300 s of tests.
 
 ## Slow tests
 

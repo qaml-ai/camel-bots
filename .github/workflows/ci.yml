@@ -54,11 +54,15 @@ jobs:
           - { name: 'test (14)', kind: test, shard: 14, timeout: 14 }
           - { name: 'test (15)', kind: test, shard: 15, timeout: 14 }
           - { name: 'test (16)', kind: test, shard: 16, timeout: 14 }
+          - { name: 'test (17)', kind: test, shard: 17, timeout: 14 }
+          - { name: 'test (18)', kind: test, shard: 18, timeout: 14 }
+          - { name: 'test (19)', kind: test, shard: 19, timeout: 14 }
+          - { name: 'test (20)', kind: test, shard: 20, timeout: 14 }
           - { name: web, kind: web, timeout: 6 }
           - { name: worker, kind: worker, timeout: 8 }
           - { name: e2e, kind: e2e, timeout: 8 }
     env:
-      TEST_SHARD: ${{ matrix.shard }}/16
+      TEST_SHARD: ${{ matrix.shard }}/20
       TEST_CONCURRENCY: '2'
       TEST_DATABASE_PER_FILE: 'true'
     steps:

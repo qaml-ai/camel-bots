@@ -14,7 +14,7 @@ replaced; it still runs locally and in tests, and deploy.yml no longer builds it
 
 ## Read first, and where things stand (2026-11-28)
 
-**Branches and workflow.** `main` is production: a push runs CI (`.github/workflows/ci.yml`: 16 test shards, web,
+**Branches and workflow.** `main` is production: a push runs CI (`.github/workflows/ci.yml`: 20 test shards, web,
 e2e, on `ubuntu-latest`), and a green run triggers Deploy (`.github/workflows/deploy.yml`: `wrangler deploy` of
 `camel-bots-worker` always, of `camel-bots-workerd` and `camel-bots-voice` when `workerd/`, `voice-worker/` or
 `src/app/voice-v2/` changed, then `GET /healthz?db=1` on both hosts). A red main skips Deploy, so production stays at

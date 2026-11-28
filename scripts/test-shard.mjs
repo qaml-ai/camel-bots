@@ -21,8 +21,12 @@ const files = readdirSync(new URL("../tests/", import.meta.url))
 
 const [arg, ...rest] = process.argv.slice(2);
 if (arg === "--update") {
-  const merged = {};
-  for (const path of rest) Object.assign(merged, JSON.parse(readFileSync(path, "utf8")));
+  // Measured files replace their entries; the rest keep their last time (a cancelled shard reports only what ran).
+  const merged = JSON.parse(readFileSync(TIMINGS, "utf8"));
+  for (const path of rest) {
+    const text = readFileSync(path, "utf8").trim();
+    if (text) Object.assign(merged, JSON.parse(text));
+  }
   const kept = Object.fromEntries(files.filter((f) => f in merged).map((f) => [f, Math.round(merged[f])]));
   writeFileSync(TIMINGS, JSON.stringify(kept, null, 1) + "\n");
   console.error(`tests/timings.json: ${Object.keys(kept).length} of ${files.length} files timed`);
