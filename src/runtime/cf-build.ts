@@ -5,11 +5,12 @@
  */
 import ts from "typescript";
 import {
-  checkTypesPure,
+  checkTypesPureAsync,
   dirnamePosix,
   joinPosix,
   sha256Hex,
   utf8ByteLength,
+  yieldToEventLoop,
 } from "./cf-typecheck.ts";
 import { leanSourceMap } from "./source-map.ts";
 
@@ -52,6 +53,9 @@ export const problem = (summary: string, message: string, file?: string): Bundle
 
 const EXTENSIONS = ["", ".ts", ".js", ".mts", ".mjs", ".json", "/index.ts", "/index.js"] as const;
 const RESULT_CACHE_MAX = 256;
+/** How often a build waiting its turn looks again, and after how many looks with no step it stops waiting (5 s). */
+const TURN_POLL_MS = 25;
+const TURN_STALE_POLLS = 200;
 
 /** Optional esbuild-wasm-compatible backend hook if a caller prefers wasm esbuild over pure-JS TS bundling. */
 export interface EsbuildWasmLike {
@@ -490,12 +494,37 @@ function buildBundleSourceMap(
   return leanSourceMap(rawJson);
 }
 
+type BundleResult = { script: string; sourceMap?: string };
+
 /** Pure-JS bundler using TypeScript's `transpileModule` + CommonJS-style IIFE module wrapper. */
 export function bundlePure(
   sources: Record<string, string>,
   entry: string,
   mapped: boolean,
-): { script: string; sourceMap?: string } {
+): BundleResult {
+  const steps = bundleSteps(sources, entry, mapped);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Give other requests on the isolate a turn after compiling each module. */
+export async function bundlePureAsync(
+  sources: Record<string, string>,
+  entry: string,
+  mapped: boolean,
+  pause = yieldToEventLoop,
+): Promise<BundleResult> {
+  const steps = bundleSteps(sources, entry, mapped);
+  let step = steps.next();
+  while (!step.done) {
+    await pause();
+    step = steps.next();
+  }
+  return step.value;
+}
+
+function* bundleSteps(sources: Record<string, string>, entry: string, mapped: boolean): Generator<void, BundleResult, void> {
   checkSize(sources);
   if (!Object.hasOwn(sources, entry)) {
     throw problem("No entry", `The entry ${entry} is not among the bot's files`);
@@ -513,6 +542,7 @@ export function bundlePure(
     for (const dep of mod.deps) {
       if (!compiled.has(dep)) queue.push(dep);
     }
+    yield;
   }
 
   if (errors.length > 0) {
@@ -564,14 +594,15 @@ function typecheckKey(sources: Record<string, string>, limit: number): string {
 /**
  * Pure Cloudflare Workers–compatible replacement for `Builds` (`src/runtime/build.ts`).
  *
- * Uses `typescript` (`ts.transpileModule` + `checkTypesPure`) out of the box with zero native binaries,
+ * Uses `typescript` (`ts.transpileModule` + `checkTypesPureAsync`) out of the box with zero native binaries,
  * zero `child_process`, and zero filesystem access. Optionally accepts an `esbuildWasm` hook for bundling.
  */
 export class WorkerBuilds {
   readonly limits: { wallMs: number; memoryMb: number };
   private readonly esbuildWasm?: EsbuildWasmLike;
   private readonly cache = new Map<string, Problem[]>();
-  private readonly inflight = new Map<string, Promise<Problem[]>>();
+  /** The pure bundle or typecheck running now, and how many steps it has taken (`turn`). */
+  private running: { steps: number } | null = null;
 
   constructor(options: WorkerBuildsOptions = {}) {
     this.limits = {
@@ -592,6 +623,38 @@ export class WorkerBuilds {
     return { script, sourceMap: sourceMap! };
   }
 
+  /**
+   * One pure bundle or typecheck at a time: while they were synchronous an isolate ran one at a time, and two programs
+   * alive together could double peak memory against the Worker's 128 MiB. A caller waits on its own timers, never on
+   * another request's promise: on Workers a request's timers stop with it, so a cancelled request's build could
+   * otherwise hold up every later one. A build that took no step for TURN_STALE_POLLS polls is taken as gone.
+   */
+  private async turn<T>(work: (pause: () => Promise<void>) => Promise<T>): Promise<T> {
+    let watched: { steps: number } | null = null;
+    let seen = -1;
+    let still = 0;
+    while (this.running) {
+      if (this.running !== watched || this.running.steps !== seen) {
+        watched = this.running;
+        seen = this.running.steps;
+        still = 0;
+      } else if (++still >= TURN_STALE_POLLS) {
+        break;
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, TURN_POLL_MS));
+    }
+    const mine = { steps: 0 };
+    this.running = mine;
+    try {
+      return await work(async () => {
+        mine.steps++;
+        await yieldToEventLoop();
+      });
+    } finally {
+      if (this.running === mine) this.running = null;
+    }
+  }
+
   private async runBundle(
     sources: Record<string, string>,
     entry: string,
@@ -600,7 +663,7 @@ export class WorkerBuilds {
     if (this.esbuildWasm) {
       return this.bundleWithEsbuildWasm(this.esbuildWasm, sources, entry, mapped);
     }
-    return bundlePure(sources, entry, mapped);
+    return this.turn(pause => bundlePureAsync(sources, entry, mapped, pause));
   }
 
   private async bundleWithEsbuildWasm(
@@ -689,26 +752,16 @@ export class WorkerBuilds {
       this.cache.set(key, cached);
       return cached.map(item => ({ ...item }));
     }
-    const existing = this.inflight.get(key);
-    if (existing) return existing.then(items => items.map(item => ({ ...item })));
-
-    const job = Promise.resolve()
-      .then(() => checkTypesPure(sources, limit))
-      .then(result => {
-        this.cache.delete(key);
-        this.cache.set(key, result.map(item => ({ ...item })));
-        if (this.cache.size > RESULT_CACHE_MAX) {
-          const oldest = this.cache.keys().next().value;
-          if (oldest !== undefined) this.cache.delete(oldest);
-        }
-        return result;
-      })
-      .finally(() => {
-        this.inflight.delete(key);
-      });
-
-    this.inflight.set(key, job);
-    return job.then(items => items.map(item => ({ ...item })));
+    // An identical check in flight isn't shared (its promise would be another request's: see `turn`); one that
+    // finished while this one waited its turn is.
+    const result = await this.turn(async pause => this.cache.get(key) ?? await checkTypesPureAsync(sources, limit, pause));
+    this.cache.delete(key);
+    this.cache.set(key, result.map(item => ({ ...item })));
+    if (this.cache.size > RESULT_CACHE_MAX) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    return result.map(item => ({ ...item }));
   }
 
   /** No-op lifecycle hook matching `Builds.close()`. */

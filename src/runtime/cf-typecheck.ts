@@ -194,6 +194,11 @@ export function warmupTypecheckPure(): void {
   checkTypesPure({ "bot.ts": "export default {};" }, 1);
 }
 
+/** Synchronous work holds the Worker isolate's only thread. Give every request's connection handshakes and timers a turn. */
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise<void>(resolve => setTimeout(resolve, 0));
+}
+
 /**
  * Pure-JS in-memory typechecker for a bot's TypeScript files.
  * Returns up to `limit` problems sorted deterministically by file and position.
@@ -204,6 +209,24 @@ export function warmupTypecheckPure(): void {
  * after the check completes.
  */
 export function checkTypesPure(sources: Record<string, string>, limit = 20): TypeProblem[] {
+  const steps = typecheckSteps(sources, limit);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Pause after parsing each root, creating the checker, and checking each bot file. */
+export async function checkTypesPureAsync(sources: Record<string, string>, limit = 20, pause = yieldToEventLoop): Promise<TypeProblem[]> {
+  const steps = typecheckSteps(sources, limit);
+  let step = steps.next();
+  while (!step.done) {
+    await pause();
+    step = steps.next();
+  }
+  return step.value;
+}
+
+function* typecheckSteps(sources: Record<string, string>, limit: number): Generator<void, TypeProblem[], void> {
   // Every path is normalized before it is looked up: the bot's own files, the SDK, and the bundled ES2023 libs.
   const files = new Map<string, string>();
   for (const [path, text] of Object.entries(sources)) {
@@ -254,7 +277,13 @@ export function checkTypesPure(sources: Record<string, string>, limit = 20): Typ
   };
 
   const roots = [...files.keys()].filter(name => /\.m?ts$/.test(name));
+  for (const root of roots) {
+    host.getSourceFile(root, ts.ScriptTarget.ES2023);
+    yield;
+  }
   const program = ts.createProgram([SDK, ...roots], OPTIONS, host);
+  program.getTypeChecker();
+  yield;
 
   const syntactic: ts.Diagnostic[] = [];
   const semantic: ts.Diagnostic[] = [];
@@ -262,6 +291,7 @@ export function checkTypesPure(sources: Record<string, string>, limit = 20): Typ
     if (bot(sf.fileName) === undefined) continue;
     syntactic.push(...program.getSyntacticDiagnostics(sf));
     semantic.push(...program.getSemanticDiagnostics(sf));
+    yield;
   }
   const diagnostics = [
     ...ts.sortAndDeduplicateDiagnostics(syntactic),
