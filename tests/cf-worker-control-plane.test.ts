@@ -2037,6 +2037,47 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok(queries.some((sql) => sql.includes("builder_dm_turns")));
   });
 
+  it("handleWorkerQueue waits for credit settlements before it returns", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const db = makeMockDb(() => ({ rows: [] }));
+    const queue = { async send() {}, async sendBatch() {} };
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "dm-tick-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      JOBS_QUEUE: queue,
+      SLOW_QUEUE: queue,
+    };
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let called = false, returned = false;
+    const original = EndUserCredits.prototype.settled;
+    const asked = new Promise<void>(resolve => {
+      EndUserCredits.prototype.settled = () => { called = true; resolve(); return pending; };
+    });
+    const handling = handleWorkerQueue(
+      {
+        queue: "camel-bots-slow",
+        messages: [{ id: "tick-1", timestamp: new Date(), body: { kind: "builder_dm_tick" }, attempts: 1, ack() {}, retry() {} }],
+        ackAll() {}, retryAll() {},
+      },
+      env,
+      undefined,
+      { db, fetch: async () => new Response(null, { status: 404 }) },
+    ).then(result => { returned = true; return result; });
+    try {
+      // Until the job asks for the settlements, or returns without having asked.
+      await Promise.race([asked, handling]);
+      assert.equal(called, true);
+      assert.equal(returned, false);
+    } finally {
+      EndUserCredits.prototype.settled = original;
+      release();
+    }
+    assert.equal((await handling).acked, 1);
+  });
+
   it("each builder DM queue job releases only its own leases", async () => {
     const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
     const released: unknown[] = [];

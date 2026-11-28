@@ -4174,6 +4174,8 @@ export async function handleWorkerQueue(
     });
     const scope = new RequestScope(`queue:${batch.queue}`);
     scope.defer(() => node.close());
+    // LIFO: finish credit settlements before node.close() ends the pool.
+    scope.defer(() => node.credits?.settled());
 
     const summary: QueueBatchSummary = {
       queue: batch.queue,
