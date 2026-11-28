@@ -16,6 +16,38 @@ export function editOf(option: ConfigOption, value: ConfigValue): ConfigEdit {
   return Array.isArray(value) ? [...value] : typeof value === "number" ? String(value) : value;
 }
 
+const SPOKEN_UNITS: ReadonlyArray<readonly ["week" | "day" | "hour" | "minute" | "second", number]> = [["week", 604_800_000], ["day", 86_400_000], ["hour", 3_600_000], ["minute", 60_000], ["second", 1_000]];
+/**
+ * A length in words, in the person's language, to the window's own measure (`formatDuration`, its two largest units):
+ * "1 minute" for 1m (never read as a month), "2 hours, 30 minutes" for 2h 30m, "1 day"; under a second, milliseconds.
+ * Intl says the units, singular or plural, in every language the app has.
+ */
+export function durationText(ms: number, locale: string): string {
+  const unit = (amount: number, name: string) => new Intl.NumberFormat(locale, { style: "unit", unit: name, unitDisplay: "long" }).format(amount);
+  if (ms > 0 && ms < 1_000) return unit(Math.round(ms), "millisecond");
+  const parts: string[] = [];
+  let rest = Math.max(0, Math.round(ms / 1000) * 1000);
+  for (const [name, size] of SPOKEN_UNITS) {
+    if (rest >= size && parts.length < 2) { parts.push(unit(Math.floor(rest / size), name)); rest %= size; }
+  }
+  return parts.length ? new Intl.ListFormat(locale, { style: "long", type: "unit" }).format(parts) : unit(0, "second");
+}
+
+/**
+ * A setting's value in words, for a line about it (the test settings a publish offers), never for editing: what the
+ * Configuration window's field holds (`editOf`: a number as a number, a time zone by its name, text as it is), a choice
+ * by its label, a switch On or Off, and a duration in words ("1 minute", where the field reads "1m"). `words`: the
+ * app's words for on, off and an empty text, already translated, and the person's language.
+ */
+export function valueText(option: ConfigOption, value: ConfigValue, words: { on: string; off: string; empty: string; locale: string }): string {
+  if (option.type === "boolean") return value === true ? words.on : words.off;
+  if (option.type === "select") return option.choices.find(choice => choice.value === value)?.label ?? String(value);
+  if (option.type === "duration" && typeof value === "number") return durationText(value, words.locale);
+  const edit = editOf(option, value);
+  const text = Array.isArray(edit) ? edit.join(", ") : String(edit);
+  return text.trim() ? text : words.empty;
+}
+
 /** What an edit saves as; NaN for a number or duration that doesn't read as one (configValueProblem names it). */
 export function valueOf(option: ConfigOption, edit: ConfigEdit): ConfigValue {
   if (option.type === "number") return typeof edit === "string" && edit.trim() === "" ? Number.NaN : Number(edit);

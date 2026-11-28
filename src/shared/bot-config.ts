@@ -239,3 +239,15 @@ export interface ConfigPatch {
   resetAll?: boolean;
   baseRevision?: number;
 }
+/**
+ * A bot-wide setting saved while testing whose value differs from what the live bot uses: offered for copying to the
+ * live bot (on the first publish with settings, and from Configuration after). `value` is the test value, `live` what
+ * the live bot resolves today (its default when nothing is set). Picker fields never appear: they have no bot-wide
+ * value, only per-server ones.
+ */
+export interface TestSetting {
+  key: string;
+  field: ConfigOption;
+  value: ConfigValue;
+  live: ConfigValue;
+}

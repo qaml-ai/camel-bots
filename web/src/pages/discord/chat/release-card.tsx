@@ -9,7 +9,12 @@ import { api, type Bot } from "@/api";
 import { errorText, keys } from "@/api/queries";
 import { picksHere } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { type Anchor, dismiss, dismissed as readDismissed, publishSummary, releaseCard } from "@/lib/release-cards";
+import { toast } from "sonner";
+import type { TestSetting } from "@shared/bot-config";
+import { Dots } from "@/components/discord/dots";
+import { changesQuery, copiedWords, OFFER_WAIT_MS, TestSettingsOffer, useReleaseAndCopy, useTicks } from "@/pages/discord/bot/test-settings";
 import { BLURPLE, Embed, GREEN } from "./cards";
 
 import { T, useI18n } from "@/i18n";
@@ -83,22 +88,47 @@ const NO_CHANGES = { files: [], commands: { added: [], removed: [] } };
 /**
  * Publish vN: what the saved code changes since live for people using the bot (its files behind Details), and one
  * click to release it (the click is the approval).
+ *
+ * At its first publish with settings, the settings changed while testing are offered under it, none chosen: publishing
+ * without choosing starts the live bot at its defaults, as ever. Those chosen are copied to the live bot once the
+ * release is done, and a toast says how that went; the bot stays published either way (Configuration offers the rest
+ * again).
  */
 function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
-  const changes = useQuery({
-    queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt],
-    queryFn: () => api.changes(bot.id),
-  });
+  const changes = useQuery(changesQuery(bot));
+  const offered = changes.data?.testSettings ?? [];
+  // The bot's ticks (the live bar's window shares them). A newer read of the changes may offer fewer: only what is
+  // still offered is copied.
+  const [ticked] = useTicks(bot.id);
+  const chosen = offered.filter((setting) => ticked.includes(setting.key));
+  const releaseAndCopy = useReleaseAndCopy();
   const publish = useMutation({
-    mutationFn: () => api.release(bot.id),
-    onSuccess: () => {
+    mutationFn: (copy: TestSetting[]) => releaseAndCopy(bot, copy),
+    onSuccess: (done) => {
       void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      // Its one toast: the card has no other (a refused copy's says so itself).
+      if (done.copied) toast.success(copiedWords(done.copied), { id: `test-settings-${bot.id}` });
     },
   });
+  // Waiting to know what it publishes (a quick press must never pass the offer by), or publishing: Publish keeps its
+  // fill and width, with dots for its words, and takes no press. Not now stays as it is meanwhile, and only takes no
+  // press while it publishes. If the changes can't be read, or take longer than a press waits anywhere
+  // (OFFER_WAIT_MS), it publishes as ever, with nothing offered (an offer that comes in later still shows).
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    setWaited(false);
+    if (!changes.isPending) return;
+    const timer = setTimeout(() => setWaited(true), OFFER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [changes.isPending, bot.updatedAt]);
+  const busy = publish.isPending || (changes.isPending && !waited);
+  // Never published: no version number (a "version 2" of a bot nobody has seen live puzzles), and the title doesn't
+  // change as the changes come in.
+  const first = bot.releasedVersion === null;
   const [details, setDetails] = useState(false);
   const detailsId = useId();
   const next = changes.data?.nextVersion;
@@ -109,8 +139,9 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   return (
     <section aria-label={translateMessage("Publish @{value1}", { value1: bot.name })} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={GREEN}>
-        <p className="text-sm font-semibold text-dc-strong">
-          {t("Publish @{name}{version}?", { name: bot.name, version: next ? t(" as version {version}", { version: next }) : "" })}
+        {/* The card's title, an embed's (16px), over its section's heading (14px). */}
+        <p className="text-base font-semibold text-dc-strong">
+          {first ? t("Publish @{name}?", { name: bot.name }) : t("Publish @{name}{version}?", { name: bot.name, version: next ? t(" as version {version}", { version: next }) : "" })}
         </p>
         <p className="text-[13px] text-muted-foreground">
           {translateText(publishSummary(bot, changes.data ?? NO_CHANGES))}
@@ -138,17 +169,22 @@ function PublishCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
             {capabilities.some((capability) => capability.added) ? <strong className="font-semibold text-dc-strong">  <T source={"(new)"} /></strong> : null}
              <T source={". Publishing approves it."} /></p>
         ) : null}
+        {/* Its own block under the summary: a short heading, a line under it, and the check boxes. */}
+        {offered.length ? <TestSettingsOffer bot={bot} settings={offered} size="card" disabled={publish.isPending} /> : null}
         {publish.isError ? (
           <p role="alert" className="text-sm text-dc-red-text">
             {errorText(publish.error)}
           </p>
         ) : null}
-        <div className="mt-1 flex flex-wrap gap-2">
-          <Button variant="green" size="sm" className="px-3.5" disabled={publish.isPending} onClick={() => publish.mutate()}>
-            {publish.isPending ? <LoaderCircle aria-hidden className="animate-spin" /> : <Rocket aria-hidden />}
-            {next ? t("Publish v{version}", { version: next }) : t("Publish")}
+        <div className={cn("mt-1 flex flex-wrap gap-2", offered.length && "mt-2")}>
+          <Button variant="green" size="sm" className="relative px-3.5" aria-busy={busy || undefined} aria-disabled={busy || undefined} onClick={() => { if (!busy) publish.mutate(chosen); }}>
+            <span className={cn("inline-flex items-center gap-1.5", busy && "opacity-0")}>
+              <Rocket aria-hidden />
+              {first || !next ? t("Publish") : t("Publish v{version}", { version: next })}
+            </span>
+            {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span> : null}
           </Button>
-          <Button variant="grey" size="sm" className="px-3.5" disabled={publish.isPending} onClick={onClose}>
+          <Button variant="grey" size="sm" className="px-3.5" aria-disabled={publish.isPending || undefined} onClick={() => { if (!publish.isPending) onClose(); }}>
              <T source={"Not now"} /></Button>
         </div>
       </Embed>
@@ -193,7 +229,7 @@ function InstallCard({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   return (
     <section aria-label={translateMessage("Add @{value1} to Discord", { value1: bot.name })} className="ml-[72px] pr-4 max-md:ml-4">
       <Embed accent={BLURPLE}>
-        <p className="text-sm font-semibold text-dc-strong">@{bot.name}  <T source={"is published. Add it to a channel?"} /></p>
+        <p className="text-base font-semibold text-dc-strong">@{bot.name}  <T source={"is published. Add it to a channel?"} /></p>
         <p className="text-[13px] text-muted-foreground">
           {chatsInDms(bot) ? t("You can talk to it in your Discord DMs with camelBot. In a server, it only answers in the channels it's added to.") : t("A bot only answers in the channels it's added to.")}{" "}
           {onPage ? t("Its page invites {app} to your server and picks the channel.", { app: bot.app!.name }) : t("Discord's own screen picks the server, in a new tab, then its page picks the channel.")}

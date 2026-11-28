@@ -332,14 +332,23 @@ export class AppGatewayPoolController {
     this.#onIntentRefused = options.onIntentRefused;
     this.#onError =
       options.onError ??
-      ((err) =>
+      ((err) => {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : typeof err === "object" && err !== null
+              ? ("message" in err && typeof (err as { message?: unknown }).message === "string" && (err as { message: string }).message) ||
+                ("error" in err && (err as { error?: unknown }).error instanceof Error && (err as { error: Error }).error.message) ||
+                ("type" in err && typeof (err as { type?: unknown }).type === "string" ? `event:${(err as { type: string }).type}` : String(err))
+              : String(err);
         console.error(
           JSON.stringify({
             type: "cf_app_gateway_pool_error",
             poolIndex: this.#poolIndex,
-            error: err instanceof Error ? err.message : String(err),
+            error: msg,
           }),
-        ));
+        );
+      });
 
     this.#poolIndex = options.poolIndex ?? 0;
     this.#poolCount = options.poolCount ?? DEFAULT_POOL_COUNT;

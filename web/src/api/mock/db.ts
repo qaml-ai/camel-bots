@@ -1,4 +1,5 @@
 import { CREATOR_STATUSES, type CreatorStatus } from "@shared/creators";
+import type { ConfigSchema, ConfigValue } from "@shared/bot-config";
 import { mockSharingOf } from "./sharing";
 import type { CreatorMe, OpsCreators } from "../types";
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
@@ -51,6 +52,13 @@ export interface MockBot {
   secretAsks?: Record<string, { hosts?: string[]; inBody?: boolean }>;
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
+  /**
+   * Its settings, when it isn't mochi (whose are ./index's example): their declaration, and the bot-wide values saved
+   * while testing it (`?mock=first-publish`: penny's). Reset test data takes the test values away. `liveSchemaless`:
+   * its live version came before its settings (`?mock=first-settings`), until its next publish. `rows`: its saved
+   * settings by ./index's config key, kept so a reload doesn't forget them (mochi's are forgotten).
+   */
+  config?: { schema: ConfigSchema; test: Record<string, ConfigValue>; liveSchemaless?: boolean; rows?: Record<string, { schema: ConfigSchema; overrides: Record<string, { type: string; value: ConfigValue }>; revision: number; schemaVersion: string }> };
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
   turns: Array<{ user: string; steps: Array<{ name: string; args: Record<string, unknown>; result: string }>; reply: string; at: number }>;
 }
@@ -424,6 +432,14 @@ const seedPebble = (now: number) =>
     { guild: GUILDS[2], channelId: "930000000000000001", channelName: "general" },
   );
 
+/** penny's settings in `?mock=first-publish`: a welcome bot's. */
+const PENNY_CONFIG: ConfigSchema = {
+  welcome: { type: "text", scope: "guild", label: "Welcome message", default: "Hello!", multiline: true, max: 2000, description: "What penny says to each new member. {user} is their name." },
+  tone: { type: "select", scope: "guild", label: "Tone", default: "friendly", choices: [{ label: "Friendly", value: "friendly" }, { label: "Formal", value: "formal" }] },
+  rulesEvery: { type: "duration", scope: "guild", label: "Rules reminder every", default: 86_400_000, min: 60_000, max: 7 * 86_400_000 },
+  cooldown: { type: "number", scope: "guild", label: "Cooldown (seconds)", default: 30, min: 0, max: 3600, description: "How long penny waits before welcoming the next person." },
+  welcomeChannel: { type: "channel", label: "Welcome channel", default: "", channelTypes: ["text"], empty: "The server's system channel" },
+};
 /**
  * `?mock=seeded`: mochi (live, with a failed event), quizzy (paused) and penny (a draft). `?mock=needs-token` adds
  * pebble (above); `?mock=token-soon` too, its token refused 4 minutes after it was added; `?mock=app-deleted` too, its
@@ -496,6 +512,18 @@ export function seedState(scenario: string | null): MockState {
     mochi.events = [...chat, ...earlier];
     mochi.logs = mochi.logs.map((line) => ({ ...line, at: line.at - 120 * MIN }));
     mochi.bot.lastActivityAt = earlier.find((event) => !event.ignored)?.at ?? null;
+  }
+  // `?mock=first-publish`: seeded, and penny (never published) has settings, three of them changed while testing: a
+  // welcome message written for real, and a rules reminder sped up to every minute and no cooldown, to test faster. Its
+  // tone is left as it was. Its Publish card offers the three. `?mock=first-publish-voice`: the same, as a voice bot that
+  // reads no channel, which Discord's install screen adds (and so publishes) in every channel, with no channel to pick.
+  // `?mock=first-settings`: penny is live, in no channel, from a version with no settings; its saved code adds them,
+  // with the same test values, so the bot page's Publish changes (and the live bar's Publish) offer them.
+  if (scenario === "first-publish" || scenario === "first-publish-voice" || scenario === "first-settings") {
+    const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;
+    if (scenario === "first-settings") penny.bot = { ...penny.bot, status: "live", releasedVersion: 1, draftChanged: true };
+    penny.config = { liveSchemaless: scenario === "first-settings", schema: PENNY_CONFIG, test: { welcome: "Welcome to the Tavern, {user}! Grab a seat by the fire, read #rules before you post, then say hi in #introductions and pick your roles in #roles. Have fun!", rulesEvery: 60_000, cooldown: 0 } };
+    if (scenario === "first-publish-voice") penny.nextSteps = { needsChannel: false, voice: { joinCommand: "/penny join", joinsByItself: false, names: ["penny"], addressedOnly: true, speaks: true } };
   }
   if (scenario === "not-installed") {
     const penny = state.bots.find((entry) => entry.bot.id === "bot_penny")!;

@@ -52,10 +52,12 @@ import {
 import { registerOpsAnalyticsSink } from "../../src/ops/events.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
+  ASK_PREFIX,
   CommandRegistrar,
   DM_PREFIX,
   DiscordApps,
   DiscordRest,
+  DmAsks,
   DmChat,
   DmCounts,
   HostError,
@@ -63,6 +65,7 @@ import {
   MessageFlags,
   Personas,
   PgBotDirectory,
+  PgGatewayState,
   ResponseType,
   SendLimiter,
   ServerProfiles,
@@ -78,6 +81,7 @@ import {
   moderationLimiter,
   pingLimiter,
   releaseBot,
+  type BuilderVia,
   type RawMessage,
   type TokenVault,
 } from "../../src/discord/index.ts";
@@ -161,6 +165,7 @@ import {
 import { CreditLedger } from "../../src/app/credit-ledger.ts";
 import { parseCreditSkus, type PaidCredits } from "../../src/app/credit-skus.ts";
 import { Purchases } from "../../src/app/purchases.ts";
+import { BuilderDm } from "../../src/app/builder-dm.ts";
 import { MadeWithOff } from "../../src/app/made-with-off.ts";
 import { Referrals, type ReferralMode } from "../../src/app/referrals.ts";
 import { DEFAULT_REFERRALS } from "../../src/ops/referrals-report.ts";
@@ -971,6 +976,9 @@ export interface WorkerNode {
   readonly opsMcp?: (request: Request) => Promise<Response>;
   readonly agentTools?: (request: Request, bot: string) => Promise<Response>;
   readonly dmChat?: DmChat;
+  readonly dms?: DmCounts;
+  readonly builderDm?: BuilderDm;
+  readonly asks?: DmAsks;
   readonly firstUsers?: FirstUsers;
   readonly activityLaunch?: ReturnType<typeof createActivityLaunch>;
   readonly signedInUser?: (request: Request) => Promise<string | null>;
@@ -1254,6 +1262,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let dmChat: DmChat | undefined;
+  let dms: DmCounts | undefined;
+  let builderDm: BuilderDm | undefined;
+  let asks: DmAsks | undefined;
   let firstUsers: FirstUsers | undefined;
   let activityLaunch: ReturnType<typeof createActivityLaunch> | undefined;
   let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
@@ -1605,7 +1616,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       });
     }
 
-    const dms = new DmCounts(db);
+    dms = new DmCounts(db);
     const testServers = new TestServerCounts(db);
     const interactionInbox = (event: InteractionEvent) =>
       inbox!.submit(`int:${event.interaction.id}`, [{ ...event, delivery: `int:${event.interaction.id}` }]).then(() => {});
@@ -2065,6 +2076,51 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       builderV2: async (agent) => builder?.v2ForAgent(agent),
     });
 
+    if (builder) {
+      builderDm = new BuilderDm({
+        db,
+        node: nodeName,
+        builder,
+        bots,
+        referrals: referralsMode === "on",
+        camelRun: builderCamelRun,
+        rest: effectiveRest,
+        applicationId: sharedAppId || "0",
+        directory,
+        publicUrl,
+        dmChat,
+        firstUsers,
+        tickMs: 600_000,
+        gatherMs: 0,
+        ...(boundFetch ? { fetch: boundFetch } : {}),
+        ...(paidCredits ? { paidCredits } : {}),
+      });
+      if (firstUsers) firstUsers.builder = builderDm;
+      const gatewayState = new PgGatewayState(db);
+      const builderDms = builderDm;
+      asks = new DmAsks({
+        db,
+        node: nodeName,
+        session: () => ownership.sessionId,
+        rest: effectiveRest,
+        directory,
+        chat: dmChat,
+        dms,
+        inbox: (key, events) => inbox!.submit(`shared:${key}`, events),
+        builder: async (message, via) => {
+          const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+          if (q) {
+            await q.send({ kind: "builder_dm_message", message, via });
+            return;
+          }
+          builderDms.start();
+          await builderDms.receive(message, via);
+          await builderDms.drainFor(45_000);
+        },
+        claim: (key) => gatewayState.claim(`shared:${key}`),
+      });
+    }
+
     let agentToolsImpl: ((request: Request, bot: string) => Promise<Response>) | undefined;
     agentTools = (request: Request, bot: string) => {
       agentToolsImpl ??= agentToolsHandler({
@@ -2327,6 +2383,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     opsMcp,
     agentTools,
     dmChat,
+    dms,
+    builderDm,
+    asks,
     firstUsers,
     activityLaunch,
     signedInUser,
@@ -2520,6 +2579,14 @@ async function handleSharedInteractions(
     camel: async (interaction) => {
       const launched = await node.activityLaunch?.shared(interaction);
       if (launched) return launched;
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(ASK_PREFIX)) {
+        return node.asks
+          ? node.asks.component(interaction)
+          : jsonResponse({
+              type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+              data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
+            });
+      }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) {
         return node.dmChat
           ? node.dmChat.component(interaction)
@@ -2527,6 +2594,22 @@ async function handleSharedInteractions(
               type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
               data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
             });
+      }
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("cb:")) {
+        if (!node.builderDm) {
+          return jsonResponse({
+            type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+            data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL },
+          });
+        }
+        const res = node.builderDm.component(interaction);
+        const q = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
+        if (q) {
+          const enqueue = q.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {});
+          if (track) track(enqueue);
+          else await enqueue;
+        }
+        return res;
       }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("fu:")) {
         return node.firstUsers
@@ -2674,8 +2757,13 @@ async function handleGatewayDispatch(
     envelope.source === "shared" &&
     (envelope.type.startsWith("ENTITLEMENT_") || envelope.type.startsWith("SUBSCRIPTION_"))
   ) {
-    await node.purchases.receive(envelope.type, envelope.data);
-    return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: true, dedupKey });
+    const recorded = await node.purchases.receive(envelope.type, envelope.data);
+    await node.purchases.settled();
+    const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
+    if (recorded && slowQueue) {
+      await slowQueue.send({ kind: "purchases_reconcile" }, { delaySeconds: 2 }).catch(() => {});
+    }
+    return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: recorded, dedupKey });
   }
 
   // Full production-parity gateway event routing for both shared and BYO app gateways:
@@ -2707,12 +2795,43 @@ async function handleGatewayDispatch(
         const rawMsg = data as RawMessage;
         messageDedupKey = `MESSAGE_CREATE:${rawMsg.id}`;
         if (!rawMsg.guild_id && !rawMsg.author?.bot && !rawMsg.webhook_id) {
-          const { route: dm } = await routeDm(node.directory, rawMsg);
-          if (dm.to !== null && dm.to !== BUILDER) {
-            await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
-            routedEvents = [dmEvent(rawMsg, dm.to)];
-          } else if (dm.to === null && dm.via === "refused" && node.dmChat) {
-            await node.dmChat.refused(rawMsg.channel_id, dm.bot, rawMsg.author.id).catch(() => {});
+          const { route: dm, talk } = await routeDm(node.directory, rawMsg);
+          const heldByAsks = node.asks
+            ? await node.asks.typed(rawMsg, dm, talk).catch((error) => {
+                console.error(JSON.stringify({ type: "dm_asks_typed_failed", error: error instanceof Error ? error.message : String(error) }));
+                return false;
+              })
+            : false;
+          if (!heldByAsks) {
+            if (dm.to !== null && dm.to !== BUILDER) {
+              await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
+              node.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
+              routedEvents = [dmEvent(rawMsg, dm.to)];
+            } else if (dm.to === null && dm.via === "refused" && node.dmChat) {
+              await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
+              node.dms?.add("reply_refused");
+              await node.dmChat.refused(rawMsg.channel_id, dm.bot, rawMsg.author.id).catch(() => {});
+            } else if (dm.to === BUILDER && node.builderDm) {
+              await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
+              if (dm.via === "fallback") {
+                node.dms?.add("fallback");
+                if (node.dmChat) await node.dmChat.switchTo(rawMsg.author.id, rawMsg.channel_id, BUILDER).catch(() => {});
+                else await node.directory.switchDm(rawMsg.author.id, BUILDER).catch(() => {});
+              }
+              node.dms?.add("to_builder");
+              const via: BuilderVia =
+                dm.via === "fallback"
+                  ? { via: "fallback", from: dm.from }
+                  : { via: dm.via === "reply" ? "reply" : "typed" };
+              const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
+              if (slowQueue) {
+                await slowQueue.send({ kind: "builder_dm_message", message: rawMsg, via });
+              } else {
+                node.builderDm.start();
+                await node.builderDm.receive(rawMsg, via);
+                await node.builderDm.drainFor(45_000);
+              }
+            }
           }
         } else {
           const [msgs, boosts] = await Promise.all([
@@ -3169,6 +3288,7 @@ export async function handleWorkerRequest(
   // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
   scope.defer(() => node.credits?.settled());
+  scope.defer(() => node.purchases?.settled());
   const track = (promise: Promise<unknown>) => scope.fork(promise);
 
   try {
@@ -3594,10 +3714,12 @@ export async function runWorkerScheduled(
             { body: { kind: "feeds_tick" } },
             { body: { kind: "managers_sweep", limit: 60 } },
             { body: { kind: "turns_sweep", limit: 60 } },
+            { body: { kind: "builder_dm_tick" } },
             { body: { kind: "help_deliver" } },
             { body: { kind: "erlc_tick", sync: true } },
             { body: { kind: "erlc_tick" }, delaySeconds: 20 },
             { body: { kind: "erlc_tick" }, delaySeconds: 40 },
+            ...(now.getUTCMinutes() % 2 === 0 ? [{ body: { kind: "purchases_reconcile" as const } }] : []),
             ...(now.getUTCMinutes() % 5 === 0 ? [{ body: { kind: "ops_spend_refresh" as const } }] : []),
           ]),
           sendQueueBatches(env.JOBS_QUEUE, [
@@ -4027,6 +4149,36 @@ export async function handleWorkerQueue(
           } else if (job.kind === "ops_spend_refresh") {
             if (node.refreshOpsSpend) {
               await node.refreshOpsSpend();
+            }
+          } else if (job.kind === "purchases_reconcile") {
+            if (node.purchases) {
+              await node.purchases.run();
+              await node.purchases.settled();
+            }
+          } else if (job.kind === "builder_dm_message") {
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+            if (node.builderDm && job.message) {
+              node.builderDm.start();
+              await node.builderDm.receive(job.message, job.via);
+              const { active } = await node.builderDm.drainFor(45_000);
+              if (active > 0 && slowQueue) {
+                await slowQueue.send({ kind: "builder_dm_tick" }, { delaySeconds: 2 });
+              }
+            }
+          } else if (job.kind === "builder_dm_tick") {
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+            if (node.asks) {
+              await node.asks.sweep().catch((error) => {
+                console.error(JSON.stringify({ type: "dm_asks_sweep_failed", error: error instanceof Error ? error.message : String(error) }));
+              });
+            }
+            if (node.builderDm) {
+              node.builderDm.start();
+              await node.builderDm.tick();
+              const { active } = await node.builderDm.drainFor(45_000);
+              if (active > 0 && slowQueue) {
+                await slowQueue.send({ kind: "builder_dm_tick" }, { delaySeconds: 2 });
+              }
             }
           } else if (job.kind === "turns_sweep") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;

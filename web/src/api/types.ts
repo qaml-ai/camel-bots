@@ -891,7 +891,14 @@ export const botConfigSchema = z.object({
   /** Servers a defaults save would overflow; a node from before it sends none (none to name). */
   overflowingGuilds: z.array(z.string()).optional().transform(value => value ?? []),
 });
-export type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+export type { BotConfigView, ConfigPatch, TestSetting } from "@shared/bot-config";
+/**
+ * A bot-wide setting saved while testing that the live bot doesn't use (src/shared/bot-config.ts, TestSetting): its
+ * test value, and what the live bot uses now (its default before the first publish).
+ */
+export const testSettingSchema = z.object({ key: z.string(), field: configOptionSchema, value: configValueSchema, live: configValueSchema });
+/** GET /api/bots/:id/config/test-settings: those the live bot could take now (none before its first publish). */
+export const testSettingsSchema = z.object({ settings: z.array(testSettingSchema) });
 /** A server's channel or role, as a setting's picker offers it (GET /api/servers/:guild/bots/:bot/channels and /roles). */
 export const configChannelSchema = z.object({ id: z.string(), name: z.string(), kind: z.enum(CONFIG_CHANNEL_KINDS).catch("text"), category: z.string().nullable() });
 export const configRoleSchema = z.object({ id: z.string(), name: z.string(), color: z.number() });
@@ -1278,6 +1285,11 @@ export const botChangesSchema = z.object({
     .object({ added: z.array(z.string()), removed: z.array(z.string()) })
     .optional()
     .transform((commands) => commands ?? { added: [], removed: [] }),
+  /**
+   * Its test settings the Publish card offers to the live bot: only at the first publish with settings (never
+   * published, or the live version has none); none otherwise, and none from an older server.
+   */
+  testSettings: z.array(testSettingSchema).optional().transform((list) => list ?? []),
 });
 export type BotChanges = z.output<typeof botChangesSchema>;
 

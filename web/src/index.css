@@ -1892,15 +1892,20 @@
   }
   /* A filled button's edge: 1px of white at 8% inside it, as Discord's has. The red is Discord's own in every theme
      (white words on it read in all three). Hover tints only where a pointer hovers. */
-  .dash-modal-btn:is(.is-action, .is-danger) { border-color: rgb(255 255 255 / 8%); color: var(--brand-foreground); }
+  .dash-modal-btn:is(.is-action, .is-danger, .is-green) { border-color: rgb(255 255 255 / 8%); color: var(--brand-foreground); }
   .dash-modal-btn.is-action { background: var(--brand); }
   .dash-modal-btn.is-danger { background: #da373c; }
+  /* A window's Publish: Discord's green, as the app's Publish buttons. */
+  .dash-modal-btn.is-green { background: var(--dc-green); color: #fff; }
   @media (hover: hover) {
     .dash-modal-btn:hover { background: var(--secondary); }
     .dash-modal-btn.is-action:hover { background: var(--dc-blurple-hover); }
     .dash-modal-btn.is-danger:hover { background: var(--dc-red-hover); }
+    .dash-modal-btn.is-green:hover { background: var(--dc-green-hover); }
   }
   :is(.dash-modal-btn, .dash-modal-close)[aria-disabled="true"] { pointer-events: none; }
+  /* Can't be pressed yet (nothing chosen): grey with faint words, as the app's disabled buttons are, never a faded blurple. */
+  .dash-modal-btn:is(.is-action, .is-danger, .is-green):disabled { border-color: transparent; background: var(--muted); color: var(--dc-faint); cursor: not-allowed; }
   /* The cross, the app's one close cross (ModalX's): Discord's softer grey, brighter under the pointer, 32px to press,
      drawn 18px, its middle on the title's first line (36px down, under 24px of padding) and 28px from the right edge. */
   .dash-modal-close {
@@ -1922,6 +1927,8 @@
     .dash-modal-foot { justify-content: flex-end; }
     /* At their own widths; one wider than the whole line (a long name) shrinks to it on a line of its own, and wraps. */
     .dash-modal-btn { flex: 0 1 auto; min-width: 96px; }
+    /* Words that change as things are chosen ("Use 1 setting", "Use 2 settings"): wide enough for them, so Cancel stays put. */
+    .dash-modal-btn.is-wide { min-width: 136px; }
   }
   @media (max-width: 559.98px) {
     /* A phone: the buttons stacked at full width, a thumb tall, the one that acts on top. */
@@ -2547,6 +2554,8 @@
        out shorter shrinks from the bottom. */
     .dash-window[data-held] { margin-top: var(--dash-window-top); margin-bottom: auto; max-height: min(85dvh, calc(92.5dvh - var(--dash-window-top))); }
     .dash-window.is-loading { min-height: min(85dvh, 640px); }
+    /* A settings row's window (settings-window.tsx) waits at its loaded cap, so it opens where it will be once in. */
+    .dash-window.is-loading.is-capped { min-height: 85dvh; }
   }
   /* A phone: the whole screen, the app's phone header with the back arrow at the top, no cross, the footer above the
      phone's own bar. Its buttons share one line in equal parts; five or more go three to a line. */
@@ -4321,3 +4330,25 @@
   }
 }
 /* ==== end public page ==== */
+
+/* A toast takes presses over a modal window too: the window turns the page's pointer off (the toaster is in the page),
+   and a toast's Open Settings must still work (the press closes the window, then opens Settings). Only a toast that
+   shows: the toaster's empty room, and the toasts sonner hides, still let presses through. */
+[data-sonner-toaster] [data-sonner-toast][data-visible="true"] { pointer-events: auto; }
+
+/* A toast's button (sonner's action: "Open Settings"), as the app's grey buttons, not sonner's white chip. Outside the
+   layers, and more particular than sonner's own rule, which it injects unlayered. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
+  height: 28px;
+  padding-inline: 10px;
+  border: 1px solid var(--secondary);
+  border-radius: 4px;
+  background: var(--dc-tile);
+  color: var(--dc-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+@media (hover: hover) {
+  [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:hover { background: var(--secondary); }
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:focus-visible { box-shadow: none; outline: 2px solid var(--dash-ring); outline-offset: 2px; }

@@ -19,10 +19,11 @@ const open = async (page: Page) => {
 
 test("a save offers Publish vN with what changed; publishing a bot in no channel offers Add to Discord, which goes once it's in", { tag: "@smoke" }, async ({ page, context }) => {
   await open(page);
-  // penny was saved but never published: its card is there already.
-  const publish = page.getByRole("button", { name: /^Publish v\d+$/ });
+  // penny was saved but never published: its card is there already, with no version number (a "version 2" of a bot
+  // nobody has seen live puzzles).
+  const publish = page.getByRole("region", { name: "Publish @penny" }).getByRole("button", { name: "Publish", exact: true });
   await expect(publish).toHaveCount(1);
-  await expect(page.getByText(/^Publish @penny as version \d+\?$/)).toBeVisible();
+  await expect(page.getByText(/^Publish @penny\?$/)).toBeVisible();
   const first = page.getByRole("region", { name: "Publish @penny" });
   await expect(first.getByText("It isn't live yet. People will be able to use /penny welcome once you publish it and add it to a server.")).toBeVisible();
 
@@ -66,14 +67,15 @@ test("publishing a bot that chats in DMs, in no channel: Add to a channel says i
 
 test("Not now closes a card: Publish until the next save, Add to Discord for good", async ({ page }) => {
   await open(page);
-  await page.getByRole("region", { name: "Publish @penny" }).getByRole("button", { name: "Not now" }).click();
-  await expect(page.getByRole("button", { name: /^Publish v\d+$/ })).toHaveCount(0);
+  const card = page.getByRole("region", { name: "Publish @penny" });
+  await card.getByRole("button", { name: "Not now" }).click();
+  await expect(card).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Publish v\d+$/ })).toHaveCount(0);
+  await expect(card).toHaveCount(0);
 
   await ask(page, "@penny add a rules command", /Done: @penny has/);
-  await page.getByRole("button", { name: /^Publish v\d+$/ }).click();
+  await card.getByRole("button", { name: "Publish", exact: true }).click();
   await expect(page.getByText("@penny is published. Add it to a channel?")).toBeVisible();
   await page.getByRole("region", { name: "Add @penny to Discord" }).getByRole("button", { name: "Not now" }).click();
   await expect(page.getByText("@penny is published. Add it to a channel?")).toHaveCount(0);

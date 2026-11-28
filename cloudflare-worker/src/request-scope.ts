@@ -8,6 +8,7 @@
  * - Typed Cloudflare Queue job contracts (`WorkerQueueJob`, `QueueProducerLike`, `QueueMessageBatchLike`).
  */
 import type { BotEvent } from "../../src/types.ts";
+import type { BuilderVia, RawMessage } from "../../src/discord/index.ts";
 import type { WorkerExecutionContextLike } from "./worker-node.ts";
 
 /** Structured background-task & resource-finalizer scope bound to one Worker invocation. */
@@ -146,7 +147,10 @@ export type WorkerQueueJob =
   | { kind: "turns_sweep"; limit?: number }
   | { kind: "agent_turn"; turnId: string }
   | { kind: "erlc_tick"; sync?: boolean }
-  | { kind: "ops_spend_refresh" };
+  | { kind: "ops_spend_refresh" }
+  | { kind: "purchases_reconcile" }
+  | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
+  | { kind: "builder_dm_tick" };
 
 /**
  * Pack schedule dispatch items into compact queue messages (up to `packSize` items per ~4 KB message,

@@ -173,10 +173,11 @@ test("server settings follow the defaults until changed, keep their own values, 
   await choose(mode, "Preview");
 
   await expect(mode).toHaveText("Preview");
-  await expect(server).toHaveText("Bot defaults");
+  // Test values say so: the bot-wide choice is the test bot's.
+  await expect(server).toHaveText("Test defaults");
   // The three-server fixture has a made-up preview server, not a guessed live guild.
   await server.click();
-  await expect(page.getByRole("listbox").getByRole("option")).toHaveText(["Bot defaults", "Test server"]);
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveText(["Test defaults", "Test server"]);
   await page.getByRole("option", { name: "Test server", exact: true }).click();
   await expect(greeting).toHaveValue("Hello!");
   await greeting.fill("Preview server welcome");
