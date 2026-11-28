@@ -87,6 +87,15 @@ function makeMockR2(): { bucket: R2BucketLike; store: Map<string, Uint8Array> } 
   return { bucket, store };
 }
 
+function makeMockWorkerEnv(): WorkerEnv {
+  return {
+    HYPERDRIVE: { connectionString: "postgres://mock@localhost/db" },
+    BLOBS: makeMockR2().bucket,
+    PICTURES: makeMockR2().bucket,
+    WORKERD: { fetch: async () => new Response(JSON.stringify({ ok: true })) },
+  };
+}
+
 function makeMockDoNamespace(
   handler: (name: string, req: Request) => Promise<Response>,
 ): { ns: DurableObjectNamespaceLike; calls: Array<{ name: string; method: string; path: string; body: unknown }> } {
@@ -198,19 +207,13 @@ describe("Cloudflare Workers pure control plane", () => {
 
   it("GET /healthz reports pure Cloudflare Workers runtime with containers=0 and verifies DB via SELECT 1", async () => {
     let queriedSelect1 = false;
+    let insertedOpsEvent = false;
     const db = makeMockDb((sql) => {
       if (/select\s+1/i.test(sql)) queriedSelect1 = true;
+      if (sql.startsWith("insert into ops_events")) insertedOpsEvent = true;
       return { rows: [{ "?column?": 1 }] };
     });
-    const { bucket: blobs } = makeMockR2();
-    const { bucket: pictures } = makeMockR2();
-
-    const env: WorkerEnv = {
-      HYPERDRIVE: { connectionString: "postgres://mock@localhost/db" },
-      BLOBS: blobs,
-      PICTURES: pictures,
-      WORKERD: { fetch: async () => new Response(JSON.stringify({ ok: true })) },
-    };
+    const env = makeMockWorkerEnv();
 
     const { ctx, promises } = makeMockCtx();
     const res = await handleWorkerRequest(new Request("https://bots.camelai.com/healthz?db=1"), env, ctx, { db });
@@ -227,6 +230,60 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal((body.db as { checked: boolean; ok: boolean }).checked, true);
     assert.equal((body.db as { checked: boolean; ok: boolean }).ok, true);
     assert.equal(queriedSelect1, true);
+    assert.equal(insertedOpsEvent, false);
+  });
+
+  it("records one http_5xx ops event when GET /healthz returns 503", async () => {
+    const opsEvents: unknown[][] = [];
+    const db = makeMockDb((sql, params) => {
+      if (/select\s+1/i.test(sql)) throw new Error("database unavailable");
+      if (sql.startsWith("insert into ops_events")) opsEvents.push(params ?? []);
+      return { rows: [] };
+    });
+    const env = makeMockWorkerEnv();
+    const { ctx, promises } = makeMockCtx();
+
+    const res = await handleWorkerRequest(new Request("https://bots.camelai.com/healthz?db=1"), env, ctx, { db });
+    assert.equal(res.status, 503);
+    await Promise.all(promises);
+
+    assert.equal(opsEvents.length, 1);
+    const [kind, subject, detail, node] = opsEvents[0]!;
+    assert.equal(kind, "http_5xx");
+    assert.equal(subject, null);
+    assert.equal(node, "cf-worker");
+    assert.deepEqual(JSON.parse(detail as string), { method: "GET", route: "/healthz", status: 503 });
+  });
+
+  it("records one http_5xx ops event and rethrows when ASSETS rejects GET /dashboard", async () => {
+    const opsEvents: unknown[][] = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.startsWith("insert into ops_events")) opsEvents.push(params ?? []);
+      return { rows: [] };
+    });
+    const assetError = new Error("assets exploded");
+    const env: WorkerEnv = {
+      ...makeMockWorkerEnv(),
+      ASSETS: {
+        async fetch() {
+          throw assetError;
+        },
+      },
+    };
+    const { ctx, promises } = makeMockCtx();
+
+    await assert.rejects(
+      handleWorkerRequest(new Request("https://bots.camelai.com/dashboard"), env, ctx, { db }),
+      (error) => error === assetError,
+    );
+    await Promise.all(promises);
+
+    assert.equal(opsEvents.length, 1);
+    const [kind, subject, detail, node] = opsEvents[0]!;
+    assert.equal(kind, "http_5xx");
+    assert.equal(subject, null);
+    assert.equal(node, "cf-worker");
+    assert.deepEqual(JSON.parse(detail as string), { method: "GET", route: "/dashboard", status: 500, error: "assets exploded" });
   });
 
   it("POST /interactions verifies Ed25519 signatures: rejects invalid sigs (401) and answers PING with PONG (200)", async () => {

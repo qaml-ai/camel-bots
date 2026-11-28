@@ -10,7 +10,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { lastSeenDue } from "../src/api/auth.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { FetchHosts } from "../src/ops/fetch-hosts.ts";
-import { OPS_TOOL_NAMES } from "../src/ops/mcp.ts";
+import { OPS_TOOL_NAMES, opsTools, type OpsToolsOptions } from "../src/ops/mcp.ts";
 import { TEST_SERVER_KINDS } from "../src/app/test-server-counts.ts";
 import { DM_KINDS } from "../src/discord/dm-counts.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
@@ -471,6 +471,29 @@ test("the tools: read/write annotations, their schemas, and rows a dashboard cha
     [["600000000000000001", "Mochi App", "failed", "postgres://[credentials removed]@db.internal/bots unreachable"]]);
   assert.deepEqual(by("http_5xx").map((entry: any) => [entry.subject, entry.kind, entry.reason, entry.count]), [["/api/bots/:id", "GET", "502", 1]]);
   assert.equal((await call(access_token, "errors", { hours: 721 })).isError, true);
+});
+
+test("health uses the Worker's version and leaves node and gateway data to Node", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const nodeHealth = (await call(access_token, "health")).structuredContent;
+  const [row] = nodeHealth.rows;
+  assert.equal(row.node, "ops-mcp-node");
+  assert.deepEqual(nodeHealth.summary.last_deploy, { sha: row.sha, at: new Date(row.started_at).toISOString() });
+  assert.deepEqual([nodeHealth.summary.gateway_closed_24h, nodeHealth.summary.gateway_stalled_24h, nodeHealth.summary.gateway_fatal_24h], [0, 0, 0]);
+  assert.equal(nodeHealth.summary.runtime, undefined);
+  assert.equal(nodeHealth.summary.nodes, undefined);
+
+  const version = { id: "worker-version-id", at: "2026-11-28T00:00:00.000Z" };
+  const health = (version: NonNullable<OpsToolsOptions["runtime"]>["version"]) =>
+    opsTools(db, [MIGUEL.id], { runtime: { name: "cloudflare-workers", version } }).find(tool => tool.name === "health")!.run({});
+  const summary = {
+    ...nodeHealth.summary,
+    runtime: "cloudflare-workers",
+    nodes: "none: production is one Cloudflare Worker, so there are no node rows",
+    gateway_closed_24h: null, gateway_stalled_24h: null, gateway_fatal_24h: null,
+  };
+  assert.deepEqual(await health(version), { rows: [], summary: { ...summary, last_deploy: { version: version.id, at: version.at } } });
+  assert.deepEqual(await health(null), { rows: [], summary: { ...summary, last_deploy: null } });
 });
 
 test("journey tools retain numeric identities in HTTP queries and coerce only declared primitive fields", async () => {

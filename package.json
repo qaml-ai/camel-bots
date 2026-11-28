@@ -13,6 +13,8 @@
     "openapi": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/openapi.ts",
     "migration:new": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/migration-new.ts",
     "templates:released": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/templates-released.ts",
+    "generate:worker-assets": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/generate-worker-assets.ts",
+    "templates:bundle": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/upload-templates-bundle.ts",
     "replay:record": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/replay-record.ts",
     "build:workerd": "npm --prefix workerd run build",
     "pretest": "test -f workerd/dist/worker.js || npm run build:workerd",

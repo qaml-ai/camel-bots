@@ -55,6 +55,7 @@ jobs:
           - { name: 'test (15)', kind: test, shard: 15, timeout: 14 }
           - { name: 'test (16)', kind: test, shard: 16, timeout: 14 }
           - { name: web, kind: web, timeout: 6 }
+          - { name: worker, kind: worker, timeout: 8 }
           - { name: e2e, kind: e2e, timeout: 8 }
     env:
       TEST_SHARD: ${{ matrix.shard }}/16
@@ -67,6 +68,8 @@ jobs:
         with: { shard: '${{ matrix.shard }}' }
       - if: matrix.kind == 'web'
         uses: ./.github/actions/ci-web
+      - if: matrix.kind == 'worker'
+        uses: ./.github/actions/ci-worker
       - if: matrix.kind == 'e2e'
         uses: ./.github/actions/ci-e2e
       # This marker alone is not a pass: reuse also verifies the entire run succeeded.

@@ -2,14 +2,72 @@
 
 camel-bots turns a description into a running Discord bot: a person tells camel-builder (an agent on
 [camelRun](https://run.camelai.com)) what they want, it writes and tries the bot's code, and the bot runs in their
-servers under the shared "camel" app or their own. A node is one Node.js process (`src/app/main.ts`) holding Discord's
-interactions endpoint and gateway shards, the bots' SQLite databases (durable in Postgres, snapshotted to S3), v8-exec
-for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https://bots.camelai.com, deployed from main.
+servers under the shared "camel" app or their own. Since 2026-11-26 production is three Cloudflare Workers, deployed
+from main, no AWS in the request path: `camel-bots-worker` (`cloudflare-worker/`: the control plane — interactions,
+web API, builder tools, ops, schedules on Queues and a 1-minute cron; Discord gateways as Durable Objects
+`SharedGatewayDO` and `AppGatewayPoolDO`), `camel-bots-workerd` (`workerd/`: every bot's code and SQLite in a
+`BotShardDO`, QuickJS-NG in WASM, no secrets) and `camel-bots-voice` (`voice-worker/`: one Cloudflare Container per
+guild on a call). Postgres is PlanetScale through Hyperdrive, blobs and pictures are R2, analytics are Workers Analytics
+Engine and ClickHouse. `cloudflare-worker/wrangler.jsonc` is the authoritative picture: bindings, routes, every
+production variable. The Node process (`src/app/main.ts`, `Dockerfile`, `infra/terraform/`) is the ECS deploy this
+replaced; it still runs locally and in tests, and deploy.yml no longer builds it.
+
+## Read first, and where things stand (2026-11-28)
+
+**Branches and workflow.** `main` is production: a push runs CI (`.github/workflows/ci.yml`: 16 test shards, web,
+e2e, on `ubuntu-latest`), and a green run triggers Deploy (`.github/workflows/deploy.yml`: `wrangler deploy` of
+`camel-bots-worker` always, of `camel-bots-workerd` and `camel-bots-voice` when `workerd/`, `voice-worker/` or
+`src/app/voice-v2/` changed, then `GET /healthz?db=1` on both hosts). A red main skips Deploy, so production stays at
+the last green commit until main is fixed — nothing else gates it (no branch protection, no merge queue). Work lands by pushing small, tested commits straight to main (no PRs); CI is the gate. There is no staging host;
+risky flags go to the team's bots first ([staged-rollouts.md](docs/operations/staged-rollouts.md)). Check `gh run list -b main` before assuming a
+merged change is live.
+
+**Read in this order.** This file; [README.md](README.md) for the environment variables (its "Run locally" and
+v8-exec text is the old deploy); `cloudflare-worker/wrangler.jsonc`; `cloudflare-worker/src/worker-node.ts` (how a
+request, a cron tick and a queue job reach `src/app/node.ts`, the one control plane both deploys share);
+`src/app/camelrun.ts` and `src/app/builder-v2.ts` (camelRun); `src/api/drafts.ts` (CamelFS); `workerd/src/bot-shard-do.ts`;
+`src/app/voice-v2/`; then [docs/operations/README.md](docs/operations/README.md). PLAN.md, docs/ci.md,
+docs/operations/workerd-phase1.md, docs/source-in-camelrun.md, infra/terraform/README.md and the sprites skill describe
+the ECS, v8-exec and camelRun-projects era (October to 2026-11-25): read them for the why, not for what runs now. The
+commit messages from 2026-11-20 on are the current design record; nothing in docs/ yet describes the Workers deploy.
+
+**How camel-bots depends on camelRun now.** Everything is camelRun v2; v1 is gone on both sides (camel-bots routed
+the last `/v1/*` calls to `/v2/*` on 2026-11-21, and qaml-ai/run deleted the v1 ECS runtime the same day).
+- One tenant, `BUILDER_V2_TENANT` (tenant id and API key, a deployment secret), and `BUILDER_V2_RUNTIME`
+  (`https://run.camelai.com/v2`). On Workers the calls go over Service Bindings (`CAMELRUN_V2` → `camelrun-v2-prod`,
+  `CAMELRUN_INGRESS` → `camelrun-v2-ingress`, `SVG_RENDERER` → `camelrun-v2-svg-renderer`); camelRun calls back to
+  `https://bots.camelai.com/builder/mcp/v2` (builders), `/builder/mcp/v2/manager` (bot managers) and
+  `/webhooks/camelrun`, which is why the hosts are Custom Domains and not zone routes.
+- Agents: camel-builder, each bot's manager (one v2 agent per bot, `src/api/bot-managers.ts`), bots' own agents
+  (`BOT_AGENTS_V2`) and triage are v2 agents with v2 definitions; existing builders were moved by qaml-ai/run #1248
+  (2026-11-19) and new ones are v2 since #859. Models: `BUILDER_V2_MODEL`, `MANAGER_V2_MODEL`, `BOT_MODEL`
+  (`azure/gpt-6-luna` and `azure/gpt-6.1-terra` in wrangler.jsonc). Idle compaction: `V2_COMPACT_ON_IDLE`.
+- Bot source: a CamelFS repository per bot on camelRun (`/v2/repos`; refs: the default branch for the draft, `live` for
+  the released commit, `v<N>` tags per version; `src/api/drafts.ts`, `src/app/versions.ts`). camelRun projects and
+  snapshots (docs/source-in-camelrun.md) are gone. The built bundle still lives in `bot_versions`, so running bots never
+  need camelRun.
+- AI calls (`ctx.ai`, `ctx.decide`, speech, image moderation, models) are `/v2/*` REST (`src/app/camelrun.ts`). End-user
+  credits moved into this repo's Postgres (`LocalEndUserCredits`, `src/app/credits.ts`) and cap each v2 run with
+  `spendLimitUsd`; camelRun no longer keeps the daily budgets README describes.
+- Voice: every call is CamelRun v2 `/v2/voice/calls` with camel-bots holding the Discord audio (`src/app/voice-v2/`,
+  #799 merged 2026-11-21, then the v1 path removed). The per-bot `voiceV2` flag is gone: v2 is the only path. The
+  OpenAI Realtime peer is the default; the ElevenLabs peer (`elevenlabs-peer.ts`) is behind `VOICE_ELEVENLABS`, off
+  since 2026-11-25, so ElevenLabs bots run on OpenAI Realtime with their voice mapped. The media runs in the
+  `camel-bots-voice` container, coordinated by `cloudflare-worker/src/worker-voice.ts`.
+
+**What is next.** Stabilize the Workers deploy (the week after cutover was
+OOMs, alarm drops, Queue splits, `redirect: "error"` and Hyperdrive fixes — read those commits before touching
+`cloudflare-worker/src/request-scope.ts` or the queues); decommission AWS (ECS, RDS Proxy, S3, SES: the Terraform is
+still in the tree and `infra/apply.sh` still works) once nothing reads it; rewrite README, PLAN.md, docs/ci.md and
+docs/operations for Workers. Open PRs worth knowing: #898 (platform feed table and limits) and #900 (template version
+33) from illiana, both ready; the rest are October drafts.
 
 ## Where things are written down
 
-- [README.md](README.md): running a node locally, every environment variable.
-- [PLAN.md](PLAN.md): the design and milestones.
+- [README.md](README.md): every environment variable (production's values: `cloudflare-worker/wrangler.jsonc`); its
+  "Run locally" section is the Node process, not the Workers deploy.
+- `cloudflare-worker/wrangler.jsonc`, `workerd/wrangler.jsonc`, `voice-worker/wrangler.jsonc`: what production is.
+- [PLAN.md](PLAN.md): the original design and milestones (October; the architecture drawing predates workerd and Workers).
 - [docs/template-starts.md](docs/template-starts.md): template-page onboarding, rollout and experiment counts.
 - [docs/referrals.md](docs/referrals.md): referral claims, rewards, review signals and rollout.
 - [docs/creators.md](docs/creators.md): creator applications, limits, weekly videos, codes and operations.
@@ -23,7 +81,8 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
   Shared bots (one manager agent writes a shared bot's code from everyone's briefs): src/api/sharing.ts,
   src/api/bot-managers.ts.
 - [docs/agents.md](docs/agents.md) (bots' own camelRun agents), [docs/storage.md](docs/storage.md),
-  [docs/source-in-camelrun.md](docs/source-in-camelrun.md), [docs/discord-ui.md](docs/discord-ui.md).
+  [docs/discord-ui.md](docs/discord-ui.md). [docs/source-in-camelrun.md](docs/source-in-camelrun.md) is the
+  2026-10-09 decision (source in camelRun projects); the store is now a CamelFS repository per bot (`src/api/drafts.ts`).
 - [docs/pre-screening.md](docs/pre-screening.md): deciding a moderation bot's `ctx.decide` questions before its turn
   (a design, not built).
 - docs/operations/: [README.md](docs/operations/README.md) (the operations index: access, alerts, deploys,
@@ -32,12 +91,13 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
   [deploy-safety.md](docs/operations/deploy-safety.md), [staged-rollouts.md](docs/operations/staged-rollouts.md) (risky flags team first, the post-deploy smoke test), [manual-secrets.md](docs/operations/manual-secrets.md),
   [owner-notices.md](docs/operations/owner-notices.md), [camel-app-rules.md](docs/operations/camel-app-rules.md) (what bots on Camel's app may DM and kick, and why), [template-updates.md](docs/operations/template-updates.md), [moderation-breaker.md](docs/operations/moderation-breaker.md),
   [byob-token-resets.md](docs/operations/byob-token-resets.md), [bans.md](docs/operations/bans.md) (the team's bans of accounts and bots).
-- [infra/terraform/README.md](infra/terraform/README.md): production's infrastructure.
+- [infra/terraform/README.md](infra/terraform/README.md): the AWS infrastructure (ECS, RDS Proxy, S3, SES, the workerd
+  fleet) the Workers replaced; still in the tree and applied with `infra/apply.sh` until it is decommissioned.
 
 ## Build and test
 
-**Nothing heavier than editing runs on the laptop**: suites, `npm run typecheck`, builds, `npm ci`, `build:native`,
-`build:v8-exec`, benchmarks and anything over about 30 seconds go to the team's sprites pool, several jobs at once. The
+**Nothing heavier than editing runs on the laptop**: suites, `npm run typecheck`, builds, `npm ci`, `build:workerd`,
+`build:web`, benchmarks and anything over about 30 seconds go to the team's sprites pool, several jobs at once. The
 pool is the only remote door: `camel-devbox` was retired on 2026-11-05 (its disk snapshot,
 `vm-miguel-f8as-v7-os-btrfs-1tb-snap-20261105`, is the rollback), and Docker runs on a sprite, so a check that needs a
 container no longer means a separate machine (no `docker exec` into a non-root container:
@@ -52,19 +112,24 @@ scripts/sprite-test --fetch bots-pool-4 ~/runs/<id>.log ./run.log   # a result b
 
 A sleeping sprite costs nothing, so the pool grows when the work does. The how-to — what a run prepares on the sprite,
 fan-out patterns, leases, exit codes — is the `camel-bots-sprites` skill. `scripts/sprite-test` is only this repo's
-configuration; the machinery (sync, retries, Docker, Postgres) is `scripts/sprite-test-core.sh`, a copy of the core
-agent-runtime keeps at the same path (change both): `scripts/sprite-test --help`.
+configuration; the machinery (sync, retries, Docker, Postgres) is `scripts/sprite-test-core.sh`: `scripts/sprite-test
+--help`. It began as a copy shared with qaml-ai/run, but run deleted its copy on 2026-11-21 (b241d1f30), so this is the
+only one now; change it here.
 
 Iterating locally, or running everything when no sprite can be had, needs Node 22 (as CI; under Node 23 node:sqlite
-breaks a test), a C compiler and Rust.
+breaks a test). No Rust and no C compiler any more: v8-exec and the SQLite guard went with #890 (2026-11-23).
 
 ```sh
 npm ci
-npm run build:native        # the SQLite guard; `npm test` runs it first anyway
-npm run build:v8-exec       # once (Rust); without it the v8-exec tests skip locally
+npm run build:workerd       # the BotShardDO bundle the tests run bot code in; `npm test` runs it first when missing
 npm run typecheck
 npm test                    # every tests/*.test.ts, four files at a time; prefer the pool
+cd cloudflare-worker && npm ci && npm run typecheck && npm run deploy:dry-run   # the production Worker builds
 ```
+
+Tests run bot code through `LocalWorkerdExec` (`src/runtime/workerd-local.ts`): with `WORKERD_URL` set it uses that
+service, otherwise it starts the `workerd` binary from devDependencies (`WORKERD_BIN` to point elsewhere). The
+Workers control plane has its own test, `tests/cf-worker-control-plane.test.ts`.
 
 - **Postgres for tests**: `TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`. Start one
   with `docker run -d --name camel-bots-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16-alpine`, or
@@ -75,11 +140,10 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 
   ```sh
   TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres \
-  AGENT_V8_EXEC=$PWD/sandbox/v8-exec/target/release/v8-exec \
     node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>.test.ts
   ```
 
-  `AGENT_V8_EXEC` points at the v8-exec binary (default: the image's, or this checkout's release build).
+  Build `workerd/dist/worker.js` first (`npm run build:workerd`); the file-level run has no `pretest`.
 - **web/** (the web app): `cd web && npm ci && npm test && npm run build`; e2e with `npm run e2e`. After changing the
   API, regenerate both sides: `npm run openapi` (root, writes openapi.json; tests/api.test.ts fails when it is stale)
   and `cd web && npm run gen:api` (CI fails when `web/src/api/openapi.gen.ts` is stale).

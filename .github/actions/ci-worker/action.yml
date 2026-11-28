@@ -1,0 +1,33 @@
+name: CI worker
+description: Verify templates and the production Cloudflare Worker bundle.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/node-dependencies
+    - name: Typecheck templates
+      shell: bash
+      run: npx tsc -p templates --noEmit
+    - name: Generate embedded Worker assets
+      shell: bash
+      run: npm run generate:worker-assets
+    - name: Build the R2 templates bundle without uploading
+      shell: bash
+      run: npm run templates:bundle -- --no-upload
+    - uses: actions/cache@v4
+      id: worker-deps
+      with:
+        path: cloudflare-worker/node_modules
+        key: worker-node-modules-${{ runner.os }}-${{ runner.arch }}-22-${{ hashFiles('cloudflare-worker/package-lock.json', 'cloudflare-worker/package.json') }}
+    - if: steps.worker-deps.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm --prefix cloudflare-worker ci --prefer-offline --no-audit --no-fund
+    - name: Typecheck the Worker
+      shell: bash
+      run: npm --prefix cloudflare-worker run typecheck
+    - name: Build the production Worker without deploying
+      shell: bash
+      env:
+        WRANGLER_SEND_METRICS: 'false'
+      run: |
+        mkdir -p dist/web
+        npm --prefix cloudflare-worker run deploy:dry-run

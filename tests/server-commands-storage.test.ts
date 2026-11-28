@@ -420,8 +420,10 @@ test("the app/server lease lock serializes two nodes, takes over stale leases, a
   const started = new Promise<void>(resolve => { entered = resolve; });
   const order: string[] = [];
   const first = withServerCommandLock(db, APP, GUILD, async sql => {
-    // Verify zero session-level advisory locks are held while work() executes (virtualxid is null for session locks).
-    const { rows: [adv] } = await sql.query<{ n: number }>("select count(*)::int as n from pg_locks where locktype = 'advisory' and virtualxid is null");
+    // Verify this world's connections hold zero advisory locks while work() executes. Only its own (application_name
+    // is the schema, tests/storage-helpers.ts): other test files on the same Postgres take transaction-level ones.
+    const { rows: [adv] } = await sql.query<{ n: number }>(`select count(*)::int as n from pg_locks l join pg_stat_activity a on a.pid = l.pid
+      where l.locktype = 'advisory' and a.application_name = current_setting('application_name')`);
     assert.equal(adv.n, 0, "must hold zero Postgres advisory locks");
     // No transaction is held over the writer: a second query sees changes committed here immediately.
     await sql.query("update discord_bots set description = 'locked' where bot = $1", [BOT]);

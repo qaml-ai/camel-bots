@@ -2,7 +2,7 @@
 // so a flood of them can't crowd the other kinds out of the minute. On Postgres; the clock held at one minute.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { APP_ERROR_PER_MINUTE, CREATE_FLOW_STEP_PER_MINUTE, MCP_CONSENT_PER_MINUTE, opsEvent, PER_MINUTE, scrub, SIGNIN_FAILED_PER_MINUTE } from "../src/ops/events.ts";
+import { APP_ERROR_PER_MINUTE, clip, CREATE_FLOW_STEP_PER_MINUTE, MCP_CONSENT_PER_MINUTE, opsEvent, PER_MINUTE, scrub, SIGNIN_FAILED_PER_MINUTE } from "../src/ops/events.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 test("sign-in failures past their own limit are dropped before they take places from the other kinds", async () => {
@@ -59,4 +59,34 @@ test("scrub removes a link's or a path's query, a bare / included, and keeps the
   assert.equal(scrub("fetch /api/bots/b1/add?request=r1 failed"), "fetch /api/bots/b1/add?[query removed] failed");
   // Not a question in words.
   assert.equal(scrub("and/or? who knows"), "and/or? who knows");
+});
+
+test("clip and scrub keep whole emoji and leave the ASCII limit as it was", () => {
+  for (const cut of [clip, scrub]) {
+    const prefix = "a".repeat(199);
+    const emoji = cut(prefix + "😀tail", 200);
+    assert.equal(emoji, prefix + "…");
+    assert.ok(emoji.isWellFormed());
+    assert.equal(JSON.parse(JSON.stringify(emoji)), emoji);
+    assert.equal(cut(prefix + "😀tail", 201), prefix + "😀…");
+    assert.equal(cut(prefix + "👨‍👩‍👧tail", 203), prefix + "…");
+    assert.equal(cut(prefix + "🇺🇸tail", 201), prefix + "…");
+    assert.equal(cut(prefix + "btail", 200), prefix + "b…");
+    assert.equal(cut(prefix + "b", 200), prefix + "b");
+  }
+});
+
+test("clip and scrub replace lone surrogates", () => {
+  for (const cut of [clip, scrub]) {
+    const text = cut("a\ud83db\udc00");
+    assert.equal(text, "a\ufffdb\ufffd");
+    assert.ok(text.isWellFormed());
+    assert.equal(JSON.parse(JSON.stringify(text)), text);
+  }
+});
+
+test("scrub keeps the pre-cut whole when redaction shortens the text", () => {
+  const text = scrub(`Bearer ${"x".repeat(703)} 😀tail`, 200);
+  assert.equal(text, "Bearer [removed]");
+  assert.ok(text.isWellFormed());
 });

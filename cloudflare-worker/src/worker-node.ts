@@ -49,7 +49,7 @@ import {
   cfAnalyticsConfigFromEnv,
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
-import { registerOpsAnalyticsSink } from "../../src/ops/events.ts";
+import { opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
   ASK_PREFIX,
@@ -274,6 +274,7 @@ registerImageRenderer({
   renderSvgToPng: (svg, options) => createCfSvgRenderer().renderSvg(svg, options),
 });
 
+const WORKER_NODE_NAME = "cf-worker";
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
 const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
@@ -410,6 +411,8 @@ export interface WorkerScheduledControllerLike {
   readonly scheduledTime: number;
 }
 
+type WorkerVersionMetadata = { readonly id: string; readonly timestamp: string; readonly tag?: string };
+
 /** Bindings and environment variables for `camel-bots-worker`. */
 export interface WorkerEnv {
   HYPERDRIVE?: HyperdriveLike;
@@ -427,6 +430,7 @@ export interface WorkerEnv {
   JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
   SLOW_QUEUE?: QueueProducerLike<WorkerQueueJob>;
   ASSETS?: FetcherLike;
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
 
   // Non-secret config vars
   PUBLIC_URL?: string;
@@ -1042,6 +1046,8 @@ async function ensureTemplatesLoaded(bucket: R2BucketLike | undefined): Promise<
  */
 export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}): WorkerNode {
   const envMap = stringEnvRecord(env);
+  const version = env.CF_VERSION_METADATA;
+  const runtime = { name: "cloudflare-workers" as const, version: version ? { id: version.id, at: version.timestamp } : null };
   const connectionString = env.HYPERDRIVE?.connectionString?.trim() || env.DATABASE_URL?.trim();
   const ownsDb = !options.db && Boolean(connectionString);
   const db =
@@ -1143,7 +1149,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (analyticsSink) registerOpsAnalyticsSink(db, analyticsSink);
   }
 
-  const nodeName = "cf-worker";
+  const nodeName = WORKER_NODE_NAME;
   const sessionId = `cf-worker-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const publicUrl = env.PUBLIC_URL?.trim() || PRODUCTION_URL;
   const publicAliases = (env.PUBLIC_ALIASES ?? "")
@@ -2173,6 +2179,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         db,
         oauth: oauth!,
         team,
+        runtime,
         code: bots,
         bans,
         migrationRepair,
@@ -2276,6 +2283,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ops: {
         db,
         team,
+        runtime,
         readTokens,
         referrals: referrals.options,
         rewards: rewards.options,
@@ -3290,8 +3298,18 @@ export async function handleWorkerRequest(
   scope.defer(() => node.credits?.settled());
   scope.defer(() => node.purchases?.settled());
   const track = (promise: Promise<unknown>) => scope.fork(promise);
+  const record5xx = (status: number, error?: unknown) => {
+    if (!node.db) return;
+    const message = error instanceof Error ? error.message : String(error);
+    track(opsEvent(node.db, "http_5xx", null, {
+      method: request.method,
+      route: routeOf(pathname),
+      status,
+      ...(error !== undefined ? { error: message.slice(0, 200) } : {}),
+    }, WORKER_NODE_NAME));
+  };
 
-  try {
+  const route = async (): Promise<Response> => {
     // 1. Health check (`GET /healthz`, `GET /healthz/ready`)
     if (request.method === "GET" && (pathname === "/healthz" || pathname === "/healthz/ready")) {
       return await handleHealthz(request, node);
@@ -3603,6 +3621,17 @@ export async function handleWorkerRequest(
     }
 
     return jsonResponse({ error: "not_found", path: pathname }, 404);
+  };
+
+  try {
+    let response: Response;
+    try { response = await route(); }
+    catch (error) {
+      record5xx(500, error);
+      throw error;
+    }
+    if (response.status >= 500) record5xx(response.status);
+    return response;
   } finally {
     await scope.close(ctx);
   }

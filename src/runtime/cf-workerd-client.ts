@@ -891,11 +891,12 @@ export class CfWorkerdClient implements CodeExecutor {
           reject(options.signal.reason ?? new Error("Aborted"));
           return;
         }
+        // Not unref'd: the request waits on it. With nothing else to keep Node running (a script, a test), an unref'd
+        // timer let the process end mid-retry with the request never settled.
         const timer = setTimeout(() => {
           options.signal?.removeEventListener("abort", onAbort);
           resolve();
         }, delayMs);
-        unrefTimer(timer);
         const onAbort = () => {
           clearTimeout(timer);
           reject(options.signal?.reason ?? new Error("Aborted"));

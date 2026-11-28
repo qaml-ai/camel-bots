@@ -239,7 +239,9 @@ export const opsHealthSchema = z.object({
   summary: z.object({
     open_findings: z.number(), camelrun_spent_usd: z.number().nullable(), camelrun_cap_usd: z.number().nullable(), guilds: z.number().nullable(),
     reachable_users: z.number().nullable().optional(), privileged_review_at: z.number().nullable().optional(), user_installs: z.number().nullable().optional(),
-    gateway_closed_24h: z.number(), gateway_stalled_24h: z.number(), gateway_fatal_24h: z.number(), last_deploy: z.object({ sha: z.string().nullable(), at }).nullable(),
+    runtime: z.literal("cloudflare-workers").optional(), nodes: z.string().optional(),
+    gateway_closed_24h: z.number().nullable(), gateway_stalled_24h: z.number().nullable(), gateway_fatal_24h: z.number().nullable(),
+    last_deploy: z.union([z.object({ sha: z.string().nullable(), at }), z.object({ version: z.string(), at })]).nullable(),
   }),
 });
 export type OpsHealth = z.infer<typeof opsHealthSchema>;

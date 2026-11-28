@@ -108,7 +108,7 @@ export interface ApiConfig {
    * of `team` (OPS_MCP_USERS), or a request bearing one of `readTokens` (OPS_READ_TOKEN, src/ops/read-tokens.ts), which
    * opens those routes and nothing else. Absent: those routes answer 404.
    */
-  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null; triage?: OpsToolsOptions["triage"]; referrals?: OpsToolsOptions["referrals"]; rewards?: OpsToolsOptions["rewards"] };
+  ops?: { db: Db; team: string[]; readTokens?: OpsReadTokens | null; triage?: OpsToolsOptions["triage"]; referrals?: OpsToolsOptions["referrals"]; rewards?: OpsToolsOptions["rewards"]; runtime?: OpsToolsOptions["runtime"] };
   /** Get help (src/api/help.ts): absent, POST /api/help answers 503. */
   help?: Help;
   /** Emails people add themselves, confirmed by code (src/api/contact-email.ts): absent, their routes answer 503. */
@@ -302,7 +302,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   let cachedOpsTools: ReturnType<typeof opsTools> | undefined;
   const getOpsTools = () =>
     (cachedOpsTools ??= config.ops
-      ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
+      ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, runtime: config.ops.runtime, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
       : []);
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -2108,6 +2108,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (path === BUILDER_V2_MANAGER_TOOLS_PATH) return await builder().managerToolServerV2(request);
       // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
       if (getMcp && path === "/mcp") return await changesVia("mcp", () => getMcp()(request));
+      // createMcp gives the OAuth server its first-bot box (oauth.firstBuild), so the consent page needs it made first:
+      // an isolate's first request can be the consent page, before any /mcp.
       if (getMcp && path === "/oauth/authorize") getMcp();
       const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
       if (oauthAnswer) return oauthAnswer;
