@@ -392,6 +392,9 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
     ["method", "position", { action: "q-add", applications_choices: 1 }], ["method", "settings", { part: "other" }],
     ["method", "reorder", { position: "staff", ids: {} }]] as const) door(await pageAs(rig, "owner", op, n, args));
     assert.equal(refused(await pageAs(rig, "owner", "method", "review", { action: "for" })), PAGE.refusal.reload);
+    // Each read words a waiting row's age afresh, and the suite gets here about a minute after the applications were sent:
+    // two reads a moment apart said "less than a minute", then "1 minute". Sent an hour and a half ago, they agree.
+    rig.exec("update applications_apps set sent_at = sent_at - ? where guild_id = ?", 90 * 60_000, G);
     const defaults = await read(rig, "list", { view: "history" }), invalid = await read(rig, "list", { view: "history", limit: -8 });
     assert.deepEqual(invalid, defaults);
   });
