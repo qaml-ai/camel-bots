@@ -11,6 +11,11 @@ agent that files GitHub issues from the findings below, has its own page: [triag
 - **The watcher** (src/ops/watcher.ts): checks production every 5 minutes and keeps what it finds, each finding with a
   class. A platform fault (ours, breaking now) is emailed to support@camelai.com as it opens, and again when it
   recovers. Everything else, and camel-builder's bug reports and feedback, is emailed once a day in the daily digest.
+  On the Workers deploy (since 2026-11-28) its rounds, the self-healing round, the triage agent's daily spend reset and
+  the deploy's heartbeat (`health`'s nodes and last_deploy) run from the `ops_tick` queue job the 1-minute cron
+  enqueues every 5 minutes, and every app's servers from the hourly `ops_servers_refresh` job (src/ops/tick.ts: each job
+  bounded in time, under the `ops:watcher` / `ops:servers` lease). `OPS_WATCH=off` stops enqueuing them. The Node
+  process keeps its timers.
 - **`/ops/mcp`** (src/ops/mcp.ts): the same production data as rows, over MCP, for the team's claude.ai dashboards
   ([below](#the-ops-mcp-connector-claudeai-dashboards)).
 - **`/ops`**, the team's dashboard page in the web app: the same rows as `/ops/mcp`, charted, for the same people

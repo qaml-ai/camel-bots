@@ -148,7 +148,9 @@ jobs:
       - name: Deploy camel-bots-worker (pure Workers + DOs control plane)
         if: steps.changes.outputs.skip != 'true'
         working-directory: cloudflare-worker
-        run: npx wrangler deploy
+        # RELEASE_SHA: the commit this version runs, which the ops tick records as node_started (the health tool's
+        # nodes and last_deploy; src/ops/tick.ts).
+        run: npx wrangler deploy --var "RELEASE_SHA:${{ steps.changes.outputs.deployed_sha }}"
       - name: Verify live health and Roblox redirect
         if: steps.changes.outputs.skip != 'true'
         run: |

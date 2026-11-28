@@ -148,6 +148,10 @@ export type WorkerQueueJob =
   | { kind: "agent_turn"; turnId: string }
   | { kind: "erlc_tick"; sync?: boolean }
   | { kind: "ops_spend_refresh" }
+  /** The ops watcher's round, self-healing and the triage spend reset (src/ops/tick.ts), every 5 minutes. */
+  | { kind: "ops_tick" }
+  /** Every app's servers (src/ops/servers.ts), hourly; refreshServersDue keeps its 6-hour cadence. */
+  | { kind: "ops_servers_refresh" }
   | { kind: "purchases_reconcile" }
   | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
   | { kind: "builder_dm_tick" };

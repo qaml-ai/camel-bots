@@ -241,7 +241,24 @@ import { captureCreditDays } from "../../src/ops/money.ts";
 import { OpsReadTokens } from "../../src/ops/read-tokens.ts";
 import { ownerNoticeDm } from "../../src/ops/owner-notices.ts";
 import { captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "../../src/ops/spend.ts";
-import { TRIAGE_DAILY_USD } from "../../src/ops/triage-agent.ts";
+import { GITHUB_TOKEN_PATH, TRIAGE_DAILY_USD, TRIAGE_PATH } from "../../src/ops/triage-agent.ts";
+import { Triage, type TriageWrites } from "../../src/ops/triage.ts";
+import { GitHubApp, type GitHubAppConfig } from "../../src/ops/triage-github.ts";
+import { OpsWatcher } from "../../src/ops/watcher.ts";
+import { refreshServers } from "../../src/ops/servers.ts";
+import { Healer } from "../../src/ops/healer.ts";
+import { BuilderHealer } from "../../src/ops/heal-builder.ts";
+import { HEAL_BUCKET, type HealMode } from "../../src/ops/heal-verdict.ts";
+import {
+  OPS_SERVERS_LEASE_MS,
+  OPS_TICK_LEASE_MS,
+  opsServersRefreshDue,
+  opsTickDue,
+  runOpsServersRefresh,
+  runOpsTick,
+  type OpsServersRefreshResult,
+  type OpsTickResult,
+} from "../../src/ops/tick.ts";
 import type {
   AgentEvent,
   AuthorizedEvent,
@@ -464,6 +481,21 @@ export interface WorkerEnv {
   HELP_TO?: string;
   OPS_ALERT_TO?: string;
   OPS_READ_TOKEN?: string;
+  /** `off` leaves the watcher's rounds, self-healing and the servers' refresh out of the cron (src/ops/tick.ts). */
+  OPS_WATCH?: string;
+  /** The commit this version runs (deploy.yml's `--var`): node_started's sha, the health tool's last_deploy. */
+  RELEASE_SHA?: string;
+  HEAL_MODE?: string;
+  TRIAGE?: string;
+  TRIAGE_WRITES?: string;
+  TRIAGE_DIGEST?: string;
+  TRIAGE_REPO?: string;
+  TRIAGE_USER_FAULT_BOTS?: string;
+  TRIAGE_USER_FAULT_HOURS?: string;
+  TRIAGE_SIGNAL_PEOPLE?: string;
+  TRIAGE_SIGNAL_HOURS?: string;
+  TRIAGE_SIGNAL_QUIET_HOURS?: string;
+  TRIAGE_FUNNEL_DROP_PERCENT?: string;
   BOT_MODEL?: string;
   BOT_MODEL_FALLBACK?: string;
   BUILDER_V2_MODEL?: string;
@@ -527,6 +559,10 @@ export interface WorkerEnv {
   ROBLOX_CLIENT_ID?: string;
   ROBLOX_CLIENT_SECRET?: string;
   ERLC_API_KEY?: string;
+  /** The camel-triage GitHub App (docs/operations/triage-agent.md): the triage tool server is mounted only with all three. */
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_INSTALLATION_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
 
   [key: string]: unknown;
 }
@@ -1002,6 +1038,12 @@ export interface WorkerNode {
   readonly inbox?: WorkerInbox;
   readonly sessionId: string;
   readonly refreshOpsSpend?: (now?: Date) => Promise<OpsSpendRefreshResult>;
+  /** The alert-triage agent's tools (src/ops/triage.ts), built on first use; undefined while TRIAGE or its GitHub App is off. */
+  readonly triage?: () => Triage | undefined;
+  /** One ops tick (src/ops/tick.ts): the watcher's round, self-healing and the triage spend reset, under this invocation's lease. */
+  readonly runOpsTick?: (now?: Date) => Promise<OpsTickResult>;
+  /** Every app's servers, when due (src/ops/tick.ts `runOpsServersRefresh`). */
+  readonly refreshOpsServers?: (now?: Date) => Promise<OpsServersRefreshResult>;
   dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -1279,6 +1321,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let api: ((request: Request) => Promise<Response | null>) | undefined;
   let ops: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
+  let triage: (() => Triage | undefined) | undefined;
+  let runOpsTickImpl: ((now?: Date) => Promise<OpsTickResult>) | undefined;
+  let refreshOpsServers: ((now?: Date) => Promise<OpsServersRefreshResult>) | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let dmChat: DmChat | undefined;
   let dms: DmCounts | undefined;
@@ -2255,6 +2300,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         supportUsers: opsAccess.mcpSupportUsers,
         support: { credits: credits!, purchases },
         node: nodeName,
+        triage: () => triage?.(),
         referrals: referrals.options,
         rewards: rewards.options,
       });
@@ -2382,6 +2428,148 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       builderV2: async (agent) => builder?.v2ForAgent(agent),
     });
 
+    // The ops plane on Workers (src/ops/tick.ts): what src/app/node.ts starts on timers runs here from the `ops_tick`
+    // and `ops_servers_refresh` queue jobs the cron enqueues, each invocation under a lease of its own.
+    const alertTo = (env.OPS_ALERT_TO ?? "support@camelai.com").split(",").map((address) => address.trim()).filter(Boolean);
+    const alertMail = mailer && alertTo.length ? { mailer: mailer.mailer, from: mailer.from, to: alertTo } : undefined;
+
+    // The alert-triage agent's tools (/ops/triage/mcp, docs/operations/triage-agent.md): with TRIAGE=on and the
+    // camel-triage GitHub App's three credentials as Worker secrets; built on first use (a request, the ops tools, a tick).
+    // No CloudWatch alarms here: the AWS alarms went with the ECS deploy.
+    const triageGitHub: GitHubAppConfig | undefined =
+      env.GITHUB_APP_ID && env.GITHUB_APP_INSTALLATION_ID && env.GITHUB_APP_PRIVATE_KEY
+        ? {
+            appId: env.GITHUB_APP_ID.trim(),
+            installationId: env.GITHUB_APP_INSTALLATION_ID.trim(),
+            privateKey: env.GITHUB_APP_PRIVATE_KEY.includes("\n") ? env.GITHUB_APP_PRIVATE_KEY : env.GITHUB_APP_PRIVATE_KEY.replace(/\\n/g, "\n"),
+            repo: env.TRIAGE_REPO?.trim() || "qaml-ai/camel-bots",
+            ...(rawGlobalFetch ? { fetch: rawGlobalFetch } : {}),
+          }
+        : undefined;
+    const wholeEnv = (value: string | undefined) => (value && /^\d+$/.test(value.trim()) ? Number(value.trim()) : undefined);
+    const triageLimits = {
+      ...(wholeEnv(env.TRIAGE_USER_FAULT_BOTS) ? { userFaultBots: wholeEnv(env.TRIAGE_USER_FAULT_BOTS)! } : {}),
+      ...(wholeEnv(env.TRIAGE_USER_FAULT_HOURS) ? { userFaultHours: wholeEnv(env.TRIAGE_USER_FAULT_HOURS)! } : {}),
+      ...(wholeEnv(env.TRIAGE_SIGNAL_PEOPLE) ? { signalPeople: wholeEnv(env.TRIAGE_SIGNAL_PEOPLE)! } : {}),
+      ...(wholeEnv(env.TRIAGE_SIGNAL_HOURS) ? { signalHours: wholeEnv(env.TRIAGE_SIGNAL_HOURS)! } : {}),
+      ...(wholeEnv(env.TRIAGE_SIGNAL_QUIET_HOURS) ? { signalQuietHours: wholeEnv(env.TRIAGE_SIGNAL_QUIET_HOURS)! } : {}),
+      ...(wholeEnv(env.TRIAGE_FUNNEL_DROP_PERCENT) && wholeEnv(env.TRIAGE_FUNNEL_DROP_PERCENT)! <= 100 ? { funnelDropPercent: wholeEnv(env.TRIAGE_FUNNEL_DROP_PERCENT)! } : {}),
+    };
+    const triageWrites: TriageWrites = env.TRIAGE_WRITES === "on" ? "on" : env.TRIAGE_WRITES === "off" ? "off" : "dry-run";
+    let triageImpl: Triage | undefined;
+    let triageBuilt = false;
+    triage = () => {
+      if (triageBuilt) return triageImpl;
+      triageBuilt = true;
+      if (env.TRIAGE !== "on") return undefined;
+      if (!triageGitHub) {
+        console.log(JSON.stringify({ type: "triage_off", reason: "the GitHub App's credentials are not set" }));
+        return undefined;
+      }
+      try {
+        triageImpl = new Triage({
+          db,
+          team,
+          publicUrl,
+          camelRun: opsCamelRun,
+          github: new GitHubApp(triageGitHub),
+          v2Tenant,
+          runtime: { url: camelRunUrl, ...(boundFetch ? { fetch: boundFetch } : {}) },
+          writes: triageWrites,
+          limits: triageLimits,
+          ...(env.TRIAGE_DIGEST === "email" && alertMail ? { digest: alertMail } : {}),
+        });
+        console.log(JSON.stringify({ type: "triage_on", writes: triageImpl.writes, repo: triageGitHub.repo, digest: Boolean(env.TRIAGE_DIGEST === "email" && alertMail) }));
+      } catch (error) {
+        console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
+      }
+      return triageImpl;
+    };
+
+    // Self-healing (src/ops/healer.ts; docs/operations/self-heal.md), a round each tick: as src/app/node.ts builds it,
+    // and only for a tick (no request needs it).
+    const healMode: HealMode = env.HEAL_MODE === "on" || env.HEAL_MODE === "shadow" ? env.HEAL_MODE : "off";
+    const buildHealer = (): Healer | undefined => {
+      if (healMode === "off" || !builder || !bots || !dispatcher) return undefined;
+      const healCamelRun = new CamelRun(camelRunConfig);
+      const healWorkers = builder.workers;
+      const healBots = bots;
+      const healDispatcher = dispatcher;
+      const healSecrets = secrets;
+      return new Healer({
+        db,
+        ...(blobsStore ? { objects: blobsStore } : {}),
+        mode: healMode,
+        team,
+        node: nodeName,
+        ...(pool ? { pool } : {}),
+        ...(ai ? { ai } : {}),
+        builder: new BuilderHealer(db, builder, builderCamelRun, nodeName),
+        sources: (bot, version) => drafts.version(bot, version),
+        scratch: (bot, attempt, files, version) => drafts.scratch(bot, attempt, files, version !== undefined ? { version } : undefined),
+        worker: (bot, scratch) => healWorkers.ensureHeal(bot, scratch),
+        prompt: async (agent, input) => {
+          await healCamelRun.prompt(agent, { text: input.text, requestId: input.requestId, spendLimit: { usd: input.spendUsd }, bucket: HEAL_BUCKET, metadata: { heal: input.requestId } }, AbortSignal.timeout(30_000));
+        },
+        request: (agent, requestId) => healCamelRun.requestOrNull(agent, requestId, AbortSignal.timeout(30_000)),
+        abort: async (agent) => { await healCamelRun.abort(agent); },
+        bundle: (files) => healBots.bundle("", Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")))),
+        check: (files) => healBots.checkDraft({ files, problems: [], ignored: [] }),
+        exportDatabase: async (bot) => new Uint8Array(await healDispatcher.exportDatabase(bot)),
+        exportServerDatabase: async (bot, guild) => { const copy = await healDispatcher.exportServerDatabase(bot, guild); return copy && new Uint8Array(copy); },
+        fetch: (bot, url, init) => outbound.fetch(bot, url, init),
+        ...(healSecrets ? { secrets: (bot: string) => healSecrets.host(bot) } : {}),
+      });
+    };
+
+    // The shared app's counts from Discord, for the watcher's guilds and reach checks (as src/app/node.ts reads them).
+    const appReach = async () => {
+      const app = await effectiveRest.get<{ approximate_guild_count?: number; approximate_user_install_count?: number; approximate_user_authorization_count?: number; bot?: { public_flags?: number } }>("/applications/@me");
+      if (typeof app.approximate_guild_count !== "number") throw new Error("Discord's application has no approximate_guild_count");
+      const count = (value: unknown) => (typeof value === "number" ? value : null);
+      const verified = typeof app.bot?.public_flags === "number" ? (app.bot.public_flags & (1 << 16)) !== 0 : null;
+      return { guilds: app.approximate_guild_count, userInstalls: count(app.approximate_user_install_count), userAuthorizations: count(app.approximate_user_authorization_count), verified };
+    };
+    const releaseSha = env.RELEASE_SHA?.trim() || null;
+    runOpsTickImpl = (now = new Date()) => {
+      // This tick's own registration, named after the invocation: the watcher takes `ops:watcher` through it and the
+      // tick closes it when done (src/ops/tick.ts says why one name per tick).
+      const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+      const healer = buildHealer();
+      // No `credits`/`usage` reads here: the `ops_spend_refresh` job keeps camelrun_spend, the meter and builder spend.
+      const watcher = new OpsWatcher({
+        db,
+        ownership: lease,
+        camelRun: opsCamelRun,
+        referrals: referrals.options,
+        rewards: rewards.options,
+        node: nodeName,
+        team,
+        publicUrl,
+        ...(alertMail ? { mail: alertMail } : {}),
+        external: { appReach },
+        ...(healer ? { heal: (signal: AbortSignal) => healer.round(signal) } : {}),
+      });
+      return runOpsTick({
+        db,
+        ownership: lease,
+        watcher,
+        ...(triage?.() ? { triage: triage()! } : {}),
+        heartbeat: { node: nodeName, url: publicUrl, session: sessionId, release: { sha: releaseSha }, gateway: "durable-objects" },
+        pruneNodesLike: `${nodeName}-%`,
+        now,
+      });
+    };
+    refreshOpsServers = (now = new Date()) => {
+      const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_SERVERS_LEASE_MS });
+      return runOpsServersRefresh({
+        db,
+        ownership: lease,
+        servers: (signal) => refreshServers(db, { shared: effectiveRest, signal, ...(apps ? { apps } : {}) }),
+        now,
+      });
+    };
+
     let opsImpl: ((request: Request) => Promise<Response | null>) | undefined;
     ops = (request: Request) => {
       opsImpl ??= opsHandler({
@@ -2404,6 +2592,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         rewardSettings: rewards.options,
         team,
         credits,
+        ...(triage?.() ? { triage: triage()! } : {}),
       });
       return opsImpl(request);
     };
@@ -2468,6 +2657,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     inbox,
     sessionId,
     refreshOpsSpend,
+    triage,
+    runOpsTick: runOpsTickImpl,
+    refreshOpsServers,
     dispatchEvent,
     async close() {
       if (db) {
@@ -3166,6 +3358,14 @@ async function handleOpsRoute(request: Request, node: WorkerNode): Promise<Respo
     return node.opsMcp(request);
   }
 
+  // The alert-triage agent's tool server and its GitHub token exchange (src/ops/triage.ts): camelRun's identity tokens,
+  // checked inside, never the operator token. A 404 while triage is off here, as on the Node process.
+  if (path === TRIAGE_PATH || path === GITHUB_TOKEN_PATH) {
+    const triage = node.triage?.();
+    if (!triage) return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    return path === TRIAGE_PATH ? triage.handler(request) : triage.exchange(request);
+  }
+
   if (!node.env.OPS_TOKEN) return jsonResponse({ error: "ops_disabled" }, 404);
   if (!isOpsAuthorized(request, node.env)) return jsonResponse({ error: "unauthorized" }, 401);
 
@@ -3832,6 +4032,9 @@ export async function runWorkerScheduled(
             { body: { kind: "erlc_tick" }, delaySeconds: 40 },
             ...(now.getUTCMinutes() % 2 === 0 ? [{ body: { kind: "purchases_reconcile" as const } }] : []),
             ...(now.getUTCMinutes() % 5 === 0 ? [{ body: { kind: "ops_spend_refresh" as const } }] : []),
+            // The ops plane (src/ops/tick.ts): the watcher's round every 5 minutes, every app's servers hourly.
+            ...(env.OPS_WATCH !== "off" && opsTickDue(now) ? [{ body: { kind: "ops_tick" as const } }] : []),
+            ...(env.OPS_WATCH !== "off" && opsServersRefreshDue(now) ? [{ body: { kind: "ops_servers_refresh" as const } }] : []),
           ]),
           sendQueueBatches(env.JOBS_QUEUE, [
             { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
@@ -4163,7 +4366,10 @@ export async function handleWorkerQueue(
         m.body?.kind === "builder_dm_message" ||
         m.body?.kind === "builder_dm_tick" ||
         m.body?.kind === "turns_sweep" ||
-        m.body?.kind === "agent_turn",
+        m.body?.kind === "agent_turn" ||
+        // The ops tick's self-healing round needs the builder; the servers' refresh, the ops assembly.
+        m.body?.kind === "ops_tick" ||
+        m.body?.kind === "ops_servers_refresh",
     );
     if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
       await ensureTemplatesLoaded(env.BLOBS);
@@ -4265,6 +4471,11 @@ export async function handleWorkerQueue(
             if (node.refreshOpsSpend) {
               await node.refreshOpsSpend();
             }
+          } else if (job.kind === "ops_tick") {
+            // Never retried: the tick itself never throws, and the next one is five minutes away.
+            if (node.runOpsTick) await node.runOpsTick();
+          } else if (job.kind === "ops_servers_refresh") {
+            if (node.refreshOpsServers) await node.refreshOpsServers();
           } else if (job.kind === "purchases_reconcile") {
             if (node.purchases) {
               await node.purchases.run();
