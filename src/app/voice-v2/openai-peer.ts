@@ -7,6 +7,9 @@ import { JitterBuffer } from "./media/jitter.ts";
 
 import type { Peer, PeerEvent } from "./peer.ts";
 
+/** If OpenAI/CamelRun closes the events channel after this much silence, treat it as an idle end rather than an error. */
+const IDLE_CLOSE_MS = 4 * 60_000;
+
 export class OpenAIPeer implements Peer {
   private readonly connection = new RTCPeerConnection({ codecs: { audio: [useOPUS()] }, bundlePolicy: "max-bundle", iceServers: [] });
   private readonly track = new MediaStreamTrack({ kind: "audio" });
@@ -25,6 +28,7 @@ export class OpenAIPeer implements Peer {
   private closed = false;
   private open = false;
   private outputAudioPlaying = false;
+  private lastActivityAt = Date.now();
 
   constructor(pcm: (frame: Uint8Array) => void, event: (event: PeerEvent) => void, failed: (reason: string) => void) {
     void this.connected.promise.catch(() => {});
@@ -44,24 +48,38 @@ export class OpenAIPeer implements Peer {
       if (packet.payload.length) this.jitter.push(packet.header.ssrc, packet.header.sequenceNumber, packet.payload);
     }));
     this.connection.connectionStateChange.subscribe(state => {
-      if (!this.closed && (state === "failed" || state === "closed")) failed(`OpenAI WebRTC ${state}`);
+      if (this.closed) return;
+      if (state === "closed" && this.open && Date.now() - this.lastActivityAt >= IDLE_CLOSE_MS) failed("idle");
+      else if (state === "failed" || state === "closed") failed(`OpenAI WebRTC ${state}`);
     });
     this.channel.stateChange.subscribe(state => {
       if (state === "open") {
         this.open = true;
+        this.lastActivityAt = Date.now();
         this.connected.resolve();
         this.timer = setInterval(() => {
           try { this.sendFrame(); }
           catch { failed("OpenAI Opus encoding or RTP sending failed"); }
         }, 20);
       }
-      if (state === "closed" && !this.closed) failed("OpenAI events channel closed");
+      if (state === "closed" && !this.closed) {
+        if (this.open && Date.now() - this.lastActivityAt >= IDLE_CLOSE_MS) failed("idle");
+        else failed("OpenAI events channel closed");
+      }
     });
     this.channel.onMessage.subscribe(message => {
       let decoded: PeerEvent;
       try { decoded = JSON.parse(String(message)); }
       catch { failed("OpenAI sent a malformed event"); return; }
       if (typeof decoded?.type !== "string") return;
+      if (decoded.type === "input_audio_buffer.speech_started"
+        || decoded.type === "input_audio_buffer.speech_stopped"
+        || decoded.type === "conversation.item.input_audio_transcription.completed"
+        || decoded.type === "response.created"
+        || decoded.type === "response.done"
+        || decoded.type === "output_audio_buffer.started") {
+        this.lastActivityAt = Date.now();
+      }
       // The WebRTC track keeps sending idle audio between spoken responses.
       // Stream only while OpenAI is playing out its output buffer, which can outlast response.done.
       if (decoded.type === "output_audio_buffer.started") this.outputAudioPlaying = true;
@@ -108,10 +126,12 @@ export class OpenAIPeer implements Peer {
   }
 
   note(text: string) {
+    this.lastActivityAt = Date.now();
     this.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
   }
 
   prompt(instructions: string) {
+    this.lastActivityAt = Date.now();
     this.note(instructions);
     this.send({ type: "response.create", response: { instructions } });
   }

@@ -1,4 +1,6 @@
 import { fork, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { availableParallelism } from "node:os";
 import { posix } from "node:path";
 import { context, type Plugin } from "esbuild";
 import { leanSourceMap } from "./source-map.ts";
@@ -25,9 +27,20 @@ export const BUNDLE_LIMITS = Object.freeze({ files: 200, totalBytes: 2.5 * 1024 
 export const codeOf = (files: Readonly<Record<string, string>>): Record<string, string> => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
 
 /** What one bundle or typecheck may take: wall time, and (a typecheck) its worker process's heap. */
-export const BUILD_LIMITS = Object.freeze({ wallMs: 15_000, memoryMb: 384 });
+export const BUILD_LIMITS = Object.freeze({ wallMs: 30_000, memoryMb: 512 });
 
 export type Problem = { file?: string; line?: number; message: string };
+
+/**
+ * Structural contract for bot bundling and typechecking, satisfied by both
+ * Node `Builds` (esbuild + worker process) and pure-Workers `WorkerBuilds`.
+ */
+export interface BuildsLike {
+  bundle(sources: Record<string, string>, entry: string): Promise<string>;
+  bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }>;
+  typecheck(sources: Record<string, string>, limit?: number): Promise<Problem[]>;
+  close?(): Promise<void>;
+}
 
 /** What is wrong with a bot's files, each problem with its file and line where known. */
 export class BundleError extends Error {
@@ -78,27 +91,62 @@ function files(sources: Record<string, string>): Plugin {
 const tooLong = (wallMs: number) => problem("The check took too long", `It ran past ${wallMs / 1000} s: simplify the code and its types (deeply recursive or conditional types are the usual cause)`);
 const tooBig = (memoryMb: number) => problem("The check used too much memory", `It needed over ${memoryMb} MB: simplify the types (deeply recursive or conditional types are the usual cause)`);
 
+const RESULT_CACHE_MAX = 256;
+const WORKER_BOOT_TIMEOUT_MS = 20_000;
+const SLOW_TYPECHECK_LOG_MS = 2_000;
+
+const defaultWorkers = () => Math.max(1, Math.min(2, availableParallelism() - 1));
+
+function typecheckKey(sources: Record<string, string>, limit: number): { key: string; files: number; bytes: number } {
+  const paths = Object.keys(sources).sort();
+  const hash = createHash("sha256");
+  hash.update(`limit:${limit}\0`);
+  let bytes = 0;
+  for (const path of paths) {
+    const text = sources[path];
+    const len = Buffer.byteLength(text);
+    bytes += len;
+    hash.update(`${path}\0${len}\0`);
+    hash.update(text);
+    hash.update("\0");
+  }
+  return { key: hash.digest("hex"), files: paths.length, bytes };
+}
+
 /** A typecheck's end: its result or error, and whether its worker can take the next one (it answered) or is stopped. */
 type Settle = (outcome: { result: Problem[] } | { error: Error }, keep: boolean) => void;
+
+type WorkerState = {
+  proc: ChildProcess;
+  ready: boolean;
+  readyPromise: Promise<void>;
+  resolveReady: () => void;
+  rejectReady: (error: Error) => void;
+  counted: boolean;
+  said: string;
+};
 
 /**
  * How a process bundles and typechecks bots' files, within limits and off its event loop. Bundling is esbuild's, in
  * its own process, and is cancelled past `wallMs`. Typechecking runs in worker processes (typecheck-worker.ts), not
  * threads: a thread's heap limit is not a hard one, and V8 can abort the whole process when a thread runs out. A worker
  * that runs past `wallMs`, or whose heap grows past `memoryMb`, is killed, and the next typecheck starts a new one. At
- * most `workers` of them (default 2), started on first use and kept; typechecks past them wait their turn. A limit
+ * most `workers` of them (default 1 on 1-2 vCPUs, 2 on 3+ vCPUs), started on first use and kept; typechecks past them
+ * wait their turn. Identical typechecks deduplicate in-flight and cache successful results by content hash. A limit
  * fails either with a BundleError.
  */
 export class Builds {
   readonly limits: { wallMs: number; memoryMb: number };
   private readonly size: number;
   private count = 0;
-  private readonly idle: ChildProcess[] = [];
-  private readonly running = new Map<ChildProcess, Settle>();
-  private readonly waiting: Array<(worker: ChildProcess) => void> = [];
+  private readonly idle: WorkerState[] = [];
+  private readonly running = new Map<WorkerState, Settle>();
+  private readonly waiting: Array<(worker: WorkerState) => void> = [];
+  private readonly cache = new Map<string, Problem[]>();
+  private readonly inflight = new Map<string, Promise<Problem[]>>();
 
   constructor(options: { workers?: number; wallMs?: number; memoryMb?: number } = {}) {
-    this.size = options.workers ?? 2;
+    this.size = options.workers ?? defaultWorkers();
     this.limits = { wallMs: options.wallMs ?? BUILD_LIMITS.wallMs, memoryMb: options.memoryMb ?? BUILD_LIMITS.memoryMb };
   }
 
@@ -107,6 +155,7 @@ export class Builds {
    * or a limit. No source map: for a size (src/templates/fit.ts, draft.ts), where none would be kept.
    */
   async bundle(sources: Record<string, string>, entry: string): Promise<string> {
+    if (defaultBuildsOverride && this === builds) return defaultBuildsOverride.bundle(sources, entry);
     return (await this.esbuild(sources, entry, false)).script;
   }
 
@@ -117,6 +166,7 @@ export class Builds {
    * kept beside the version and never given to bot code; the script doesn't name it.
    */
   async bundleMapped(sources: Record<string, string>, entry: string): Promise<{ script: string; sourceMap: string }> {
+    if (defaultBuildsOverride && this === builds) return defaultBuildsOverride.bundleMapped(sources, entry);
     const { script, sourceMap } = await this.esbuild(sources, entry, true);
     return { script, sourceMap: sourceMap! };
   }
@@ -153,58 +203,158 @@ export class Builds {
 
   /** What the compiler says of the bot's TypeScript files, by file and line (at most `limit`), or a BundleError on a limit. */
   async typecheck(sources: Record<string, string>, limit = 20): Promise<Problem[]> {
+    if (defaultBuildsOverride && this === builds) return defaultBuildsOverride.typecheck(sources, limit);
     checkSize(sources);
+    const { key, files, bytes } = typecheckKey(sources, limit);
+    const cached = this.cache.get(key);
+    if (cached) {
+      this.cache.delete(key);
+      this.cache.set(key, cached);
+      return cached.map(item => ({ ...item }));
+    }
+    const existing = this.inflight.get(key);
+    if (existing) return existing.then(items => items.map(item => ({ ...item })));
+
+    const job = this.runTypecheck(sources, limit, files, bytes).then(result => {
+      this.cache.delete(key);
+      this.cache.set(key, result.map(item => ({ ...item })));
+      if (this.cache.size > RESULT_CACHE_MAX) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest !== undefined) this.cache.delete(oldest);
+      }
+      return result;
+    }).finally(() => {
+      this.inflight.delete(key);
+    });
+    this.inflight.set(key, job);
+    return job.then(items => items.map(item => ({ ...item })));
+  }
+
+  private async runTypecheck(sources: Record<string, string>, limit: number, files: number, bytes: number): Promise<Problem[]> {
+    const started = performance.now();
+    const waitStart = started;
     const worker = await this.take();
+    const cold = !worker.ready;
+    let timedOut = false;
+    try {
+      await this.waitReady(worker);
+    } catch (error) {
+      timedOut = error instanceof BundleError && error.message.startsWith("The check took too long");
+      const ms = Math.round(performance.now() - started);
+      const waitMs = Math.round(performance.now() - waitStart);
+      if (ms >= SLOW_TYPECHECK_LOG_MS || timedOut) {
+        console.log(JSON.stringify({ type: "typecheck_done", ms, waitMs, cold, cacheHit: false, files, bytes, problems: 0, timedOut }));
+      }
+      throw error;
+    }
+    const waitMs = Math.round(performance.now() - waitStart);
     return new Promise<Problem[]>((resolve, reject) => {
-      const timer = setTimeout(() => settle({ error: tooLong(this.limits.wallMs) }, false), this.limits.wallMs);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        settle({ error: tooLong(this.limits.wallMs) }, false);
+      }, this.limits.wallMs);
       const settle: Settle = (outcome, keep) => {
         if (!this.running.delete(worker)) return;
         clearTimeout(timer);
-        hold(worker, false);
-        if (!keep) { this.count--; worker.kill("SIGKILL"); }
-        // Room for the next: this worker, or a new one in place of a stopped one.
-        const next = this.waiting.shift();
-        if (next) next(keep ? worker : this.spawn());
-        else if (keep) this.idle.push(worker);
+        hold(worker.proc, false);
+        if (!keep) { this.releaseSlot(worker); worker.proc.kill("SIGKILL"); }
+        this.dispatchNext(keep ? worker : undefined);
+        const ms = Math.round(performance.now() - started);
+        const problems = "result" in outcome ? outcome.result.length : 0;
+        if (ms >= SLOW_TYPECHECK_LOG_MS || timedOut) {
+          console.log(JSON.stringify({ type: "typecheck_done", ms, waitMs, cold, cacheHit: false, files, bytes, problems, timedOut }));
+        }
         if ("error" in outcome) reject(outcome.error);
         else resolve(outcome.result);
       };
       this.running.set(worker, settle);
       // A running typecheck keeps the process alive; an idle worker does not.
-      hold(worker, true);
-      worker.send({ sources, limit } satisfies Job);
+      hold(worker.proc, true);
+      worker.proc.send({ sources, limit } satisfies Job, error => {
+        if (error) settle({ error }, false);
+      });
     });
   }
 
-  private spawn(): ChildProcess {
+  private async waitReady(worker: WorkerState): Promise<void> {
+    if (worker.ready) return;
+    hold(worker.proc, true);
+    let bootTimer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        worker.readyPromise,
+        new Promise<never>((_, reject) => {
+          bootTimer = setTimeout(() => reject(tooLong(WORKER_BOOT_TIMEOUT_MS)), WORKER_BOOT_TIMEOUT_MS);
+        }),
+      ]);
+    } catch (error) {
+      hold(worker.proc, false);
+      this.releaseSlot(worker);
+      worker.proc.kill("SIGKILL");
+      this.dispatchNext();
+      throw error;
+    } finally {
+      clearTimeout(bootTimer);
+    }
+  }
+
+  private releaseSlot(worker: WorkerState) {
+    if (!worker.counted) return;
+    worker.counted = false;
+    this.count--;
+    const at = this.idle.indexOf(worker);
+    if (at >= 0) this.idle.splice(at, 1);
+  }
+
+  private dispatchNext(reusable?: WorkerState) {
+    const next = this.waiting.shift();
+    if (next) next(reusable ?? this.spawn());
+    else if (reusable) this.idle.push(reusable);
+  }
+
+  private spawn(): WorkerState {
     this.count++;
-    // --expose-gc: the worker collects between jobs (typecheck-worker.ts). It runs the compiler and no bot code.
-    const worker = fork(new URL("./typecheck-worker.ts", import.meta.url), [], {
+    // --expose-gc: the worker collects when idle or when the heap guard trips (typecheck.ts / typecheck-worker.ts).
+    const proc = fork(new URL("./typecheck-worker.ts", import.meta.url), [], {
       execArgv: [...workerArgv(), `--max-old-space-size=${this.limits.memoryMb}`, "--expose-gc"],
       stdio: ["ignore", "ignore", "pipe", "ipc"],
     });
-    hold(worker, false);
+    hold(proc, false);
+    let resolveReady!: () => void;
+    let rejectReady!: (error: Error) => void;
+    const readyPromise = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+    readyPromise.catch(() => {});
+    const state: WorkerState = { proc, ready: false, readyPromise, resolveReady, rejectReady, counted: true, said: "" };
     // What it says on its way out: V8's report of a heap out of memory, or an error worth logging.
-    let said = "";
-    worker.stderr!.setEncoding("utf8").on("data", (chunk: string) => { said = (said + chunk).slice(-4096); });
-    worker.on("message", (response: Response) => {
-      this.running.get(worker)?.("error" in response ? { error: Object.assign(new Error(response.error.message), { name: response.error.name }) } : response, true);
-    });
-    worker.on("error", error => this.running.get(worker)?.({ error }, false));
-    worker.on("exit", (code, signal) => {
-      const settle = this.running.get(worker);
-      if (settle) {
-        const memory = /heap out of memory|Allocation failed/.test(said) || signal === "SIGABRT";
-        if (!memory) console.error(JSON.stringify({ type: "typecheck_worker_died", code, signal, stderr: said.slice(-1000) }));
-        settle({ error: memory ? tooBig(this.limits.memoryMb) : new Error(`The typecheck worker stopped (${signal ?? `exit code ${code}`})`) }, false);
+    proc.stderr!.setEncoding("utf8").on("data", (chunk: string) => { state.said = (state.said + chunk).slice(-4096); });
+    proc.on("message", (response: Response) => {
+      if ("ready" in response) {
+        state.ready = true;
+        state.resolveReady();
+        return;
       }
-      const at = this.idle.indexOf(worker);
-      if (at >= 0) { this.idle.splice(at, 1); this.count--; }
+      this.running.get(state)?.("error" in response ? { error: Object.assign(new Error(response.error.message), { name: response.error.name }) } : response, true);
     });
-    return worker;
+    proc.on("error", error => {
+      if (!state.ready) state.rejectReady(error);
+      this.running.get(state)?.({ error }, false);
+    });
+    proc.on("exit", (code, signal) => {
+      const memory = /heap out of memory|Allocation failed/.test(state.said) || signal === "SIGABRT";
+      const exitError = memory ? tooBig(this.limits.memoryMb) : new Error(`The typecheck worker stopped (${signal ?? `exit code ${code}`})`);
+      if (!state.ready) state.rejectReady(exitError);
+      const settle = this.running.get(state);
+      if (settle) {
+        if (!memory) console.error(JSON.stringify({ type: "typecheck_worker_died", code, signal, stderr: state.said.slice(-1000) }));
+        settle({ error: exitError }, false);
+      } else {
+        this.releaseSlot(state);
+      }
+    });
+    return state;
   }
 
-  private take(): Promise<ChildProcess> {
+  private take(): Promise<WorkerState> {
     const worker = this.idle.pop();
     if (worker) return Promise.resolve(worker);
     if (this.count < this.size) return Promise.resolve(this.spawn());
@@ -214,8 +364,8 @@ export class Builds {
   /** Stop the idle workers (tests). */
   async close() {
     const workers = this.idle.splice(0);
-    this.count -= workers.length;
-    await Promise.all(workers.map(worker => new Promise(resolve => { hold(worker, true); worker.once("exit", resolve); worker.kill("SIGKILL"); })));
+    for (const worker of workers) this.releaseSlot(worker);
+    await Promise.all(workers.map(worker => new Promise(resolve => { hold(worker.proc, true); worker.proc.once("exit", resolve); worker.proc.kill("SIGKILL"); })));
   }
 }
 
@@ -238,6 +388,13 @@ function workerArgv() {
 function hold(worker: ChildProcess, held: boolean) {
   const handles = [worker, worker.channel, worker.stderr] as Array<{ ref?(): void; unref?(): void } | null | undefined>;
   for (const handle of handles) held ? handle?.ref?.() : handle?.unref?.();
+}
+
+let defaultBuildsOverride: BuildsLike | null = null;
+
+/** Register a pure-JS `BuildsLike` override (e.g. `WorkerBuilds` on Cloudflare Workers) for the process `builds` singleton. */
+export function registerDefaultBuilds(override: BuildsLike | null): void {
+  defaultBuildsOverride = override;
 }
 
 /** The process's builds. */

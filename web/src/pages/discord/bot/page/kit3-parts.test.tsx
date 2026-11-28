@@ -168,10 +168,10 @@ describe("units, unless, and rows as cards (round 2)", () => {
     expect(inSection).toContain("dash-cards dash-cards-2");
     expect(inSection).not.toContain("dash-cols");
   });
-  it("ends a titled row that opens a window on its chevron, unless it shows a Button", () => {
+  it("ends a titled row that opens a window on its chevron, with or without a Button", () => {
     const page = (kids: PageNode[]) => tree([node("List", { of: data(0), opens: lit("w") }, undefined, { row: node("Section", { title: row("name") }, kids) }), node("Window", { id: lit("w"), title: lit("W") }, undefined, { row: text("hi") })], 1);
     expect(html({ tree: page([text("x")]), data: { 0: ready([{ name: "A" }]) } })).toContain("dash-msg-go");
-    expect(html({ tree: page([node("Button", { action: lit("m"), label: lit("Go") })]), data: { 0: ready([{ name: "A" }]) } })).not.toContain("dash-msg-go");
+    expect(html({ tree: page([node("Button", { action: lit("m"), label: lit("Go") })]), data: { 0: ready([{ name: "A" }]) } })).toContain("dash-msg-go");
   });
 });
 

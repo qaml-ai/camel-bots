@@ -622,9 +622,16 @@ test("an old node's Camel stop outlives its hour and its missing alert is retrie
   const ownership = new Ownership(db, { node: "watcher" });
   const watcher = new OpsWatcher({ db: peer, ownership, mail });
   try {
-    assert.equal(await watcher.run(), undefined);
+    // Isolated check failure no longer blinds the rest of the watcher; the DM pause alert ran first,
+    // and then the watcher still opened the finding for the remaining healthy checks.
+    // (sendDigest only sends after DIGEST_HOUR UTC, so total alerts is 1 before DIGEST_HOUR or 2 after.)
+    const summary = await watcher.run();
+    assert.ok(summary, "watcher completes despite one failing check");
+    assert.equal(summary.found, 1);
+    assert.equal(summary.opened, 1);
+    assert.equal(summary.emailed.opened, 1);
     assert.equal(emailsAtCheck, 1);
-    assert.equal(alerts.length, 1);
+    assert.equal(alerts.length, summary.digest ? 2 : 1);
     assert.match(alerts[0].text, /with code 340002/);
     assert.equal(await sendDmPauseAlert(db, mail), false);
   } finally {

@@ -299,7 +299,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const checkAppErrorLimit = (key: string) => {
     if (!appErrors.take(key)) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
   };
-  const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
+  let cachedOpsTools: ReturnType<typeof opsTools> | undefined;
+  const getOpsTools = () =>
+    (cachedOpsTools ??= config.ops
+      ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
+      : []);
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
     const session = signedIn(context);
@@ -307,12 +311,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return session;
   };
 
-  const mcp = config.mcp && config.builder
-    ? createMcp({ db: config.mcp.db, oauth: config.mcp.oauth, bots, builder: config.builder, camelRun: config.mcp.camelRun, publicUrl: config.publicUrl,
-      installLink: (user, bot, guild) => installLink(user, bot, guild, undefined, false, "mcp"),
-      pickedHere: (owner, bot, guild, channel) => config.builder!.pickedHere(owner, bot, guild, channel),
-      helloOffer: async (owner, bot, resumed) => { await config.firstUsers?.offer(owner, bot, resumed ? "builder" : "elsewhere", "dm"); },
-      ...(config.mcp.turnWaitMs ? { turnWaitMs: config.mcp.turnWaitMs } : {}), ...(config.paidCredits ? { paidCredits: config.paidCredits } : {}) })
+  let cachedMcp: ((request: Request) => Promise<Response>) | undefined;
+  const getMcp = config.mcp && config.builder
+    ? () => (cachedMcp ??= createMcp({ db: config.mcp!.db, oauth: config.mcp!.oauth, bots, builder: config.builder!, camelRun: config.mcp!.camelRun, publicUrl: config.publicUrl,
+        installLink: (user, bot, guild) => installLink(user, bot, guild, undefined, false, "mcp"),
+        pickedHere: (owner, bot, guild, channel) => config.builder!.pickedHere(owner, bot, guild, channel),
+        helloOffer: async (owner, bot, resumed) => { await config.firstUsers?.offer(owner, bot, resumed ? "builder" : "elsewhere", "dm"); },
+        ...(config.mcp!.turnWaitMs ? { turnWaitMs: config.mcp!.turnWaitMs } : {}), ...(config.paidCredits ? { paidCredits: config.paidCredits } : {}) }))
     : undefined;
 
   const routes: Route<Context>[] = [];
@@ -1362,7 +1367,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
   });
   const opsTool = async (request: Request, params: Params) => {
-    const tool = tools.find(entry => entry.name === params.tool);
+    const tool = getOpsTools().find(entry => entry.name === params.tool);
     if (!tool) throw notFound(`No ${params.tool}`);
     // Preserve identifiers as strings (Discord snowflakes exceed Number's precision). Coerce only when the
     // field's schema rejects text and accepts that primitive, such as days or include_internal.
@@ -1735,6 +1740,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
+  route("GET", "/api/bots/:id/secrets/:name/ask", async (_request, params, context) => {
+    const person = signedIn(context).user.id;
+    return ok(S.SecretAsk, await config.builder?.secretAsk(person, params.id, params.name) ?? { asked: false });
+  });
   route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
     const owner = signedIn(context).user.id;
     const input = await body(request, S.SetBotSecret);
@@ -1761,18 +1770,6 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { session, bot } = await worked(context, params);
     const { clientId, ...input } = await body(request, S.PreviewRequest);
     return ok(S.PreviewRun, await bots.preview(session.user, bot, input, clientId ? { clientId } : {}));
-  });
-  route("POST", "/api/bots/:id/preview/voice", async (request, params, context) => {
-    const { session, bot } = await worked(context, params);
-    return ok(S.VoiceTest, await bots.startVoiceTest(session.user, bot, await body(request, S.VoiceTestRequest)));
-  });
-  route("POST", "/api/bots/:id/preview/voice/:session/heard", async (request, params, context) => {
-    const { session, bot } = await worked(context, params);
-    return ok(S.PreviewRun, await bots.voiceTestHeard(session.user, bot, params.session, await body(request, S.VoiceTestHeard)));
-  });
-  route("DELETE", "/api/bots/:id/preview/voice/:session", async (_request, params, context) => {
-    const { session, bot } = await worked(context, params);
-    return json(await bots.endVoiceTest(session.user, bot, params.session));
   });
   // A voice's preview (Settings → Voice): WAV as camelRun makes it, never cached.
   route("POST", "/api/bots/:id/voice/preview", async (request, params, context) => {
@@ -1839,6 +1836,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await worked(context, params)).bot)));
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
     const { session, bot } = await worked(context, params);
+    if (config.builder && await config.builder.managerBusy(bot)) {
+      throw new ApiError(409, "manager_busy", "This bot's manager agent is working on a change. Publish once it has answered.");
+    }
     const { version, label } = await body(request, S.Release);
     return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
   });
@@ -1993,9 +1993,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/export", async (_request, params, context) => {
     const { bot } = await owned(context, params);
     const exported = await bots.exportData(bot);
-    // A bot with per-server storage: a zip of shared.sqlite and servers/<guild>.sqlite.
+    // A bot with per-server storage: a zip of shared.sqlite and servers/<guild>.sqlite (or .sql on pure Workers).
+    const ext = exported.zip ? "zip" : exported.sql ? "sql" : "sqlite";
+    const contentType = exported.zip
+      ? "application/zip"
+      : exported.sql
+        ? "application/sql; charset=utf-8"
+        : "application/vnd.sqlite3";
     return new Response(exported.data, {
-      headers: { "content-type": exported.zip ? "application/zip" : "application/vnd.sqlite3", "content-disposition": `attachment; filename="${bot}.${exported.zip ? "zip" : "sqlite"}"`, "cache-control": "no-store" },
+      headers: { "content-type": contentType, "content-disposition": `attachment; filename="${bot}.${ext}"`, "cache-control": "no-store" },
     });
   });
 
@@ -2097,12 +2103,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       }
     }
     try {
-      // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
-      if (path === "/builder/mcp") return await (await builder().toolServer())(request);
+      // The builder's tools: camelRun v2 calls them with its identity tokens, which serveTools checks.
       if (path === BUILDER_V2_TOOLS_PATH) return await builder().toolServerV2(request);
       if (path === BUILDER_V2_MANAGER_TOOLS_PATH) return await builder().managerToolServerV2(request);
       // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
-      if (mcp && path === "/mcp") return await changesVia("mcp", () => mcp(request));
+      if (getMcp && path === "/mcp") return await changesVia("mcp", () => getMcp()(request));
       const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
       if (oauthAnswer) return oauthAnswer;
       // The app directory's domain check: a public token, answered as plain text.
@@ -2350,6 +2355,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: PreviewConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
+  { method: "GET", path: "/api/bots/{id}/secrets/{name}/ask", summary: "What camel-builder's waiting request for this secret asks for (its hosts and body setting), for the bot's owner", response: S.SecretAsk },
   {
     method: "PUT", path: "/api/bots/{id}/secrets/{name}", body: S.SetBotSecret, response: S.BotSecret,
     summary: "Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault",
@@ -2366,9 +2372,6 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     method: "POST", path: "/api/bots/{id}/preview/files", status: 201, response: S.PreviewFile,
     summary: "A file for the bot's test channel (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded; X-Voice-Seconds makes it a voice message), to attach to a message there by id. Kept a week",
   },
-  { method: "POST", path: "/api/bots/{id}/preview/voice", summary: "Start a live voice test of the saved code (a bot with listen): a camelRun voice call the browser joins over `url`'s socket; 409 voice_test_unavailable where camelRun can't hold one", body: S.VoiceTestRequest, response: S.VoiceTest },
-  { method: "POST", path: "/api/bots/{id}/preview/voice/{session}/heard", summary: "What the live test's call heard (camelRun's utterance from the socket): a speech preview, the transcript its speech handler gets (the call's voice model answered it already)", body: S.VoiceTestHeard, response: S.PreviewRun },
-  { method: "DELETE", path: "/api/bots/{id}/preview/voice/{session}", summary: "End a live voice test" },
   { method: "POST", path: "/api/bots/{id}/voice/preview", summary: "Hear a voice the bot could speak in: `text` (else a line with its name; 120 characters at most) said in `voice`, as WAV streamed as it is made (never cached), from the owner's camel-builder budget. 429 voice_preview_limit past 30 an hour (with retryAfter); 502 voice_preview_failed when camelRun can't make it (its message says why); 404 voice_off where voice is off", body: S.VoicePreviewRequest, produces: "audio/wav" },
   { method: "GET", path: "/api/bots/{id}/preview/data", summary: "The bot's test data: its tables, their columns and how many rows", response: S.PreviewTables },
   { method: "POST", path: "/api/bots/{id}/preview/data", summary: "Read the bot's test data: one SELECT statement, run and rolled back (nothing it does is kept)", body: S.PreviewQuery, response: S.PreviewQueryResult },

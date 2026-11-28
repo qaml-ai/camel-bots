@@ -52,7 +52,7 @@ async function world(options: Partial<Pick<TriageConfig, "writes" | "limits" | "
   const publicUrl = `https://c${++worlds}.code.example`;
   const github = fakeGitHub();
   const made = await setupTriage({ camelRun: runtimeConfig, publicUrl });
-  const triage = new Triage({ db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config), ...options });
+  const triage = new Triage({ db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: `${camelRun.url}/v2`, fetch: camelRun.fetch }, github: new GitHubApp(github.config), ...options });
   const call = async (name: string, args: Record<string, unknown> = {}, run = "run-1") => {
     const token = await camelRun.runtime.token({ agent: made.agent.id, context: { triage: "agent" } }, triageAudience("test", publicUrl), { claims: { req: run } });
     const response = await triage.handler(new Request(new URL(TRIAGE_PATH, publicUrl), {
@@ -366,7 +366,7 @@ test("the exchange does not remember that there was no triage agent: made a mome
   const { pool } = await testDatabase();
   const publicUrl = "https://later.code.example";
   const github = fakeGitHub();
-  const triage = new Triage({ db: pool(), team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config) });
+  const triage = new Triage({ db: pool(), team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: `${camelRun.url}/v2`, fetch: camelRun.fetch }, github: new GitHubApp(github.config) });
   const exchange = { server: "github", url: GITHUB_MCP_URL };
   const ask = async (identity: Record<string, unknown>) => {
     const token = await camelRun.runtime.token(identity, githubTokenAudience("test", publicUrl), { claims: { exchange } });

@@ -23,8 +23,6 @@ import { ApiError } from "../api/http.ts";
 import { isSnowflake } from "../discord/api.ts";
 import { recordChange } from "../api/bot-changes.ts";
 
-/** What the web shows on a banned bot. */
-export const BOT_BANNED = "Banned by the camelBots team.";
 /** Why something that would turn a banned bot back on is refused. */
 export const BOT_BANNED_REFUSAL = "This bot is banned by the camelBots team, so it stays off.";
 /** What a banned account sees, wherever it is refused. */

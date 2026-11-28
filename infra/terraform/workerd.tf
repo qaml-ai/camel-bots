@@ -41,13 +41,13 @@ variable "workerd_cpu_target" {
 variable "workerd_task_cpu" {
   description = "CPU units for each workerd Fargate task (ARM64)."
   type        = number
-  default     = 1024
+  default     = 2048
 }
 
 variable "workerd_task_memory" {
   description = "Memory (MiB) for each workerd Fargate task."
   type        = number
-  default     = 2048
+  default     = 4096
 }
 
 variable "workerd_image_tag" {

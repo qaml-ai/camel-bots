@@ -49,6 +49,64 @@ export function sesMailer(client = new SESv2Client({}), { configurationSet }: { 
   };
 }
 
+function parseEmailAddress(raw: string): string | { address: string; name: string } {
+  const trimmed = raw.trim();
+  const match = /^(.*?)<([^>]+)>$/.exec(trimmed);
+  if (!match) return trimmed;
+  const name = match[1]!.trim().replace(/^"(.*)"$/, "$1").trim();
+  const address = match[2]!.trim();
+  return name ? { address, name } : address;
+}
+
+/**
+ * Sends via Cloudflare Email Sending REST API (`POST /accounts/{accountId}/email/sending/send`), zero AWS dependency.
+ * Requires the sender domain (`mail.camelai.com`) to be onboarded in Cloudflare Email Sending.
+ */
+export function cloudflareEmailMailer(
+  options: { accountId: string; apiToken: string; fetchFn?: typeof globalThis.fetch },
+): Mailer {
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(options.accountId)}/email/sending/send`;
+  return {
+    async send(mail, signal) {
+      const replyTo = mail.replyTo?.length ? parseEmailAddress(mail.replyTo[0]!) : undefined;
+      const response = await fetchFn(endpoint, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${options.apiToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          from: parseEmailAddress(mail.from),
+          to: mail.to.length === 1 ? mail.to[0] : mail.to,
+          ...(mail.cc?.length ? { cc: mail.cc } : {}),
+          ...(replyTo ? { reply_to: replyTo } : {}),
+          subject: mail.subject,
+          text: mail.text,
+          ...(mail.html ? { html: mail.html } : {}),
+          ...(mail.headers && Object.keys(mail.headers).length ? { headers: mail.headers } : {}),
+        }),
+        signal,
+      });
+      const bodyText = await response.text().catch(() => "");
+      if (!response.ok) {
+        throw new Error(`Cloudflare Email Sending HTTP ${response.status}: ${bodyText.slice(0, 200)}`);
+      }
+      if (bodyText) {
+        try {
+          const parsed = JSON.parse(bodyText) as { success?: boolean; errors?: Array<{ message?: string }> };
+          if (parsed.success === false) {
+            const detail = parsed.errors?.map(e => e.message).filter(Boolean).join("; ") || bodyText.slice(0, 200);
+            throw new Error(`Cloudflare Email Sending failed: ${detail}`);
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith("Cloudflare Email Sending failed:")) throw err;
+        }
+      }
+    },
+  };
+}
+
 /** Sends nothing: logs who it would go to and its subject (never the body), for local runs and dev (MAIL=log). */
 export function logMailer(): Mailer {
   return {
@@ -60,12 +118,25 @@ export function logMailer(): Mailer {
 
 /**
  * The node's mailer and sender from its environment (src/app/main.ts; README, "Run locally"). MAIL=log: logged, from
- * ISSUE_REPORT_FROM or camel-bots@mail.camelai.com. Otherwise SES from ISSUE_REPORT_FROM, in SES_CONFIGURATION_SET when
- * that is set. Neither: no email (what would be sent is stored only).
+ * ISSUE_REPORT_FROM or camel-bots@mail.camelai.com. Otherwise Cloudflare Email Sending when CF_EMAIL_SENDING=true (or
+ * CF_EMAIL_API_TOKEN is set), else SES from ISSUE_REPORT_FROM in SES_CONFIGURATION_SET when that is set. Neither: no
+ * email (what would be sent is stored only).
  */
-export function mailFromEnv(env: Record<string, string | undefined>, client?: SESv2Client): { from: string; mailer: Mailer } | undefined {
+export function mailFromEnv(
+  env: Record<string, string | undefined>,
+  client?: SESv2Client,
+  fetchFn?: typeof globalThis.fetch,
+): { from: string; mailer: Mailer } | undefined {
   if (env.MAIL === "log") return { from: env.ISSUE_REPORT_FROM || "camel-bots@mail.camelai.com", mailer: logMailer() };
   if (!env.ISSUE_REPORT_FROM) return undefined;
+  const cfEmailEnabled = env.CF_EMAIL_SENDING === "true" || Boolean(env.CF_EMAIL_API_TOKEN?.trim());
+  if (cfEmailEnabled) {
+    const accountId = env.CF_EMAIL_ACCOUNT_ID?.trim() || env.CF_ANALYTICS_ACCOUNT_ID?.trim() || env.CLOUDFLARE_ACCOUNT_ID?.trim();
+    const apiToken = env.CF_EMAIL_API_TOKEN?.trim() || env.CF_ANALYTICS_API_TOKEN?.trim();
+    if (accountId && apiToken) {
+      return { from: env.ISSUE_REPORT_FROM, mailer: cloudflareEmailMailer({ accountId, apiToken, fetchFn }) };
+    }
+  }
   const configurationSet = env.SES_CONFIGURATION_SET?.trim();
   return { from: env.ISSUE_REPORT_FROM, mailer: sesMailer(client, configurationSet ? { configurationSet } : {}) };
 }

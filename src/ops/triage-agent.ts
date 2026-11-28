@@ -5,7 +5,7 @@
  * /ops/triage/mcp, called with camelRun's signed identity tokens for the audience triageAudience names. Nothing here
  * is a secret, and camelRun is given none: GitHub's credentials stay in this app.
  */
-import { DATA_POLICY } from "../app/camelrun.ts";
+import { DATA_POLICY, V2_COMPACT_ON_IDLE } from "../app/camelrun.ts";
 export const TRIAGE_PATH = "/ops/triage/mcp";
 const PRODUCTION_URL = "https://bots.camelai.com";
 /** The tool source's name in the definition: the model's tools are `triage__<tool>`. */
@@ -142,6 +142,7 @@ export function triageDefinition(options: { publicUrl: string; tenant: string; m
     // No files and no built-ins: its tools are the triage server's alone (no web, no schedules of its own, no people to ask).
     fileTools: false,
     builtins: [],
+    compactOnIdle: V2_COMPACT_ON_IDLE,
     runLimits: TRIAGE_RUN_LIMITS,
     mcpServers: [{
       name: TRIAGE_SOURCE, url: new URL(TRIAGE_PATH, options.publicUrl).toString(), auth: { type: "runtime" },

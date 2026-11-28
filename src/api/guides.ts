@@ -218,7 +218,7 @@ export function leanV2CodeRules(templates = true): string {
     !bullet.startsWith("- The bot's draft is at `/bot`")
     && !bullet.startsWith("- Call your tools directly, by their names"),
   );
-  kept.push("- Use `read_file` with `offset` and `limit` on large files to avoid reading unnecessary lines.");
+  kept.push("- Use `read` with `offset` and `limit` on large files to avoid reading unnecessary lines.");
   return withTemplates(`## Working on code\n\n${kept.join("\n")}\n`, templates);
 }
 

@@ -70,14 +70,17 @@ locals {
     var.inject_erlc_api_key ? { ERLC_API_KEY = aws_secretsmanager_secret.optional["ERLC_API_KEY"].arn } : {},
     # Twitch for bots: the three together; without them a node runs with Twitch off.
     var.inject_twitch ? { for name in local.twitch_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
-    var.builder_canary_secret_arn != "" ? { BUILDER_V2_CANARY = var.builder_canary_secret_arn } : {},
     var.builder_v2_tenant_secret_arn != "" ? { BUILDER_V2_TENANT = var.builder_v2_tenant_secret_arn } : {},
+    var.r2_object_store_enabled ? { for name, secret in data.aws_secretsmanager_secret.r2_object_store : name => secret.arn } : {},
+    var.cf_analytics_reads_enabled ? { CF_ANALYTICS_API_TOKEN = data.aws_secretsmanager_secret.cf_analytics_api_token[0].arn } : {},
+    var.token_encryption_key_enabled ? { TOKEN_ENCRYPTION_KEY = data.aws_secretsmanager_secret.token_encryption_key[0].arn } : {},
     local.workerd_app_secrets,
+    local.clickhouse_app_secrets,
   )
 }
 
 variable "builder_canary_secret_arn" {
-  description = "Secrets Manager ARN for one isolated builder v2 config. Empty keeps the canary disabled."
+  description = "Deprecated no-op (v1 canary retired; kept declared until removed from prod.tfvars)."
   type        = string
   default     = ""
 }
@@ -191,6 +194,90 @@ data "aws_secretsmanager_secret" "bot_journey" {
 
 variable "bot_journey_enabled" {
   description = "Enable bot journey tracking and inject its sales and export signing secrets. Set both values first, deploy the sales resolver, then apply and roll both services."
+  type        = bool
+  default     = false
+}
+
+# Cloudflare R2 object store credentials (set camel-bots/OBJECT_STORE_ACCESS_KEY_ID and OBJECT_STORE_SECRET_ACCESS_KEY before enabling).
+data "aws_secretsmanager_secret" "r2_object_store" {
+  for_each = var.r2_object_store_enabled ? toset(["OBJECT_STORE_ACCESS_KEY_ID", "OBJECT_STORE_SECRET_ACCESS_KEY"]) : toset([])
+  name     = "${var.secret_prefix}/${each.key}"
+}
+
+variable "r2_object_store_enabled" {
+  description = "Switch S3ObjectStore (bot-versions, preview-files, web-assets) from AWS S3 to Cloudflare R2."
+  type        = bool
+  default     = false
+}
+
+variable "r2_object_store_endpoint" {
+  description = "Cloudflare R2 S3-compatible endpoint URL."
+  type        = string
+  default     = ""
+}
+
+variable "r2_object_store_bucket" {
+  description = "Cloudflare R2 bucket name."
+  type        = string
+  default     = "camel-bots-blobs"
+}
+
+# Cloudflare Workers Analytics Engine SQL read API token (set camel-bots/CF_ANALYTICS_API_TOKEN before enabling).
+data "aws_secretsmanager_secret" "cf_analytics_api_token" {
+  count = var.cf_analytics_reads_enabled ? 1 : 0
+  name  = "${var.secret_prefix}/CF_ANALYTICS_API_TOKEN"
+}
+
+variable "cf_analytics_reads_enabled" {
+  description = "Switch ops/watcher/dashboard OLAP reads from ClickHouse to Cloudflare Workers Analytics Engine."
+  type        = bool
+  default     = false
+}
+
+variable "cf_analytics_account_id" {
+  description = "Cloudflare account ID for Workers Analytics Engine SQL API."
+  type        = string
+  default     = ""
+}
+
+variable "r2_pictures_enabled" {
+  description = "Switch PagePictures storage from AWS S3 to Cloudflare R2 (camel-bots-pictures)."
+  type        = bool
+  default     = false
+}
+
+variable "r2_pictures_bucket" {
+  description = "Cloudflare R2 bucket name for PagePictures."
+  type        = string
+  default     = "camel-bots-pictures"
+}
+
+variable "cf_workerd_shards" {
+  description = "Optional override for CF_WORKERD_SHARDS (e.g. comma list for canary, or '*' for 100% Cloudflare DO cutover)."
+  type        = string
+  default     = ""
+}
+
+# Local AES-256-GCM vault key for zero-AWS token/secret encryption (set camel-bots/TOKEN_ENCRYPTION_KEY before enabling).
+data "aws_secretsmanager_secret" "token_encryption_key" {
+  count = var.token_encryption_key_enabled ? 1 : 0
+  name  = "${var.secret_prefix}/TOKEN_ENCRYPTION_KEY"
+}
+
+variable "token_encryption_key_enabled" {
+  description = "Inject TOKEN_ENCRYPTION_KEY (32-byte AES-256-GCM key). With kms_vault_enabled=true, enables CompositeTokenVault for zero-downtime migration off KMS."
+  type        = bool
+  default     = false
+}
+
+variable "kms_vault_enabled" {
+  description = "Set TOKEN_KMS_KEY_ID on ECS tasks. Disable after scripts/reencrypt-vault-kms-to-aes.ts finishes migrating all kms: rows."
+  type        = bool
+  default     = true
+}
+
+variable "cf_email_sending_enabled" {
+  description = "Switch outbound operational mail from AWS SES to Cloudflare Email Sending (reuses CF_ANALYTICS_ACCOUNT_ID and CF_ANALYTICS_API_TOKEN)."
   type        = bool
   default     = false
 }

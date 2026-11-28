@@ -1,14 +1,13 @@
 import { dailyAllowanceSql } from "./creator-sql.ts";
 import type pg from "pg";
-import { AgentError, Agents } from "@camelai/run";
+import { AgentError } from "@camelai/run";
 import type { AiImage, AudioInput, BotHost, DecisionAnswer, DecisionRequest, DecisionResult, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
 import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, creditError, noteCreditRefusal, type Credit, type EndUserCredits } from "./credits.ts";
-import { DATA_POLICY } from "./camelrun.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { BUILDER_V2_RUNTIME, sniffImageMime, type BuilderV2Tenant } from "./builder-v2.ts";
+import { BUILDER_V2_RUNTIME, sniffImageMime, v2RuntimeUrl, type BuilderV2Tenant } from "./builder-v2.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -207,7 +206,7 @@ type NativeTextRun = {
   error: { code: string; message: string } | null;
   usage: { costUsd: number };
 };
-type AiRun = Pick<Awaited<ReturnType<Agents["run"]>>, "text" | "output" | "usage" | "error"> | NativeTextRun;
+type AiRun = NativeTextRun;
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a run. */
 const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
 
@@ -292,9 +291,6 @@ export function modelIgnored(bot: string, place: string) {
   console.log(JSON.stringify({ type: "ai_model_ignored", bot, place }));
 }
 
-/** How long camelRun keeps a ctx.ai run once it ends: its minimum. */
-export const AI_RUN_RETENTION_S = 60;
-
 /**
  * `ctx.ai`: a stateless camelRun run (`agents.run`: no agent, nothing carried over, no js_exec), billed to the node's
  * key, naming its end user and bucket: camelRun's end-user credits hold the bot's day, and refuse or stop it at the line.
@@ -304,13 +300,20 @@ const OUT_OF_CREDIT = new Error("out of credit");
 
 export class CamelRunAi implements Ai {
   private readonly options: AiOptions;
-  private readonly agents: Agents;
   /** Refused decide allowances, bounded per process and forgotten at the next UTC day. */
   private decideDay = "";
   private readonly decideSpent = new Set<string>();
   constructor(options: AiOptions) {
     this.options = options;
-    this.agents = new Agents({ apiKey: options.apiKey, url: options.url, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  }
+
+  private get v2Base(): string {
+    if (this.options.v2Tenant) return v2RuntimeUrl(this.options.v2Tenant);
+    return `${this.options.url.replace(/\/+$/, "").replace(/\/v2$/, "")}/v2`;
+  }
+
+  private get v2ApiKey(): string {
+    return this.options.v2Tenant?.apiKey ?? this.options.nativeTextApiKey ?? this.options.apiKey;
   }
 
   /** The budget a payer's calls come out of, the bot's or (a preview's) its owner's camel-builder's. */
@@ -318,12 +321,12 @@ export class CamelRunAi implements Ai {
     const { db, dailyUsd, credits } = this.options;
     const { bot, preview, heal, spent } = typeof payer === "string" ? { bot: payer, preview: undefined, heal: undefined, spent: undefined } : payer;
     const admitCredit = async (credit: Credit, bucketOverride?: string) => {
-      if (!credits?.isLocal) return;
+      if (!credits) return;
       const refused = await credits.refusal(credit.subject, bucketOverride ?? credit.bucket);
       if (refused) throw creditError(refused);
     };
     const debitCredit = async (credit: Credit, usd: number, decide: boolean, call: string) => {
-      if (!credits?.isLocal || !(usd > 0)) return;
+      if (!credits || !(usd > 0)) return;
       await credits.debit(credit.subject, decide ? decideBucket(bot) : credit.bucket, usd, undefined, { call }).catch(error => {
         console.error(JSON.stringify({ type: "local_credit_debit_failed", bot, call, error: (error as Error).message }));
       });
@@ -383,7 +386,7 @@ export class CamelRunAi implements Ai {
     if (wallet.since !== undefined) await noteCreditRefusal(this.options.db, wallet.bot, wallet.since, error);
   }
 
-  /** `ctx.transcribe`: camelRun's transcription (v2 `/v2/transcriptions`, or legacy v1 when v2Tenant is absent), its cost on the bot's day. */
+  /** `ctx.transcribe`: CamelRun v2 transcription (`POST /v2/transcriptions`), its cost on the bot's day. */
   async transcribe(payer: AiPayer, audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
@@ -391,18 +394,11 @@ export class CamelRunAi implements Ai {
     let result: { text: string; language?: string | null; durationSeconds: number; costUsd?: number };
     try {
       await wallet.admit();
-      if (this.options.v2Tenant) {
-        result = await this.v2Transcribe(audio, {
-          ...(options.language ? { language: options.language } : {}),
-          ...(options.prompt ? { prompt: options.prompt } : {}),
-          signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
-        });
-      } else {
-        result = await this.agents.transcriptions.create({
-          ...(audio.data ? { file: audio.data } : { url: audio.url }), context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
-          ...(options.language ? { language: options.language } : {}), ...(options.prompt ? { prompt: options.prompt } : {}),
-        });
-      }
+      result = await this.v2Transcribe(audio, {
+        ...(options.language ? { language: options.language } : {}),
+        ...(options.prompt ? { prompt: options.prompt } : {}),
+        signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+      });
     } catch (error) {
       const { status, code } = error as { status?: number; code?: string };
       console.error(JSON.stringify({ type: "transcribe_failed", bot, status, code, error: (error as Error).message }));
@@ -427,16 +423,10 @@ export class CamelRunAi implements Ai {
    */
   async dictate(audio: Uint8Array, signal: AbortSignal): Promise<{ text: string; seconds: number }> {
     const combinedSignal = AbortSignal.any([signal, AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS)]);
-    if (this.options.v2Tenant) {
-      const { text, durationSeconds } = await this.v2Transcribe(
-        { data: audio, name: "dictation.wav", contentType: "audio/wav" },
-        { prompt: DICTATION_HINT, signal: combinedSignal },
-      );
-      return { text, seconds: durationSeconds };
-    }
-    const { text, durationSeconds } = await this.agents.transcriptions.create({
-      file: audio, prompt: DICTATION_HINT, context: { dictation: true }, signal: combinedSignal,
-    });
+    const { text, durationSeconds } = await this.v2Transcribe(
+      { data: audio, name: "dictation.wav", contentType: "audio/wav" },
+      { prompt: DICTATION_HINT, signal: combinedSignal },
+    );
     return { text, seconds: durationSeconds };
   }
 
@@ -454,9 +444,13 @@ export class CamelRunAi implements Ai {
       bytes = audio.data;
     } else if (audio.url) {
       const fetched = await doFetch(audio.url, {
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]),
       });
+      if (fetched.status >= 300 && fetched.status < 400) {
+        await fetched.body?.cancel().catch(() => {});
+        throw new AgentError(`Could not fetch audio URL (unexpected redirect HTTP ${fetched.status})`, 400);
+      }
       if (!fetched.ok) throw new AgentError(`Could not fetch audio URL (HTTP ${fetched.status})`, 400);
       bytes = await readBoundedBytesWithStatus(fetched, MAX_AUDIO_BYTES, "Audio file is over 25 MiB", 413);
       if (!contentType) contentType = fetched.headers.get("content-type")?.split(";")[0]?.trim() || "";
@@ -478,13 +472,17 @@ export class CamelRunAi implements Ai {
     form.append("file", new Blob([copy], { type: contentType || "application/octet-stream" }), filename);
     if (options.language) form.append("language", options.language);
     if (options.prompt) form.append("prompt", options.prompt);
-    const response = await doFetch(`${BUILDER_V2_RUNTIME}/transcriptions`, {
+    const response = await doFetch(`${this.v2Base}/transcriptions`, {
       method: "POST",
-      headers: { authorization: `Bearer ${this.options.v2Tenant!.apiKey}` },
+      headers: { authorization: `Bearer ${this.v2ApiKey}` },
       body: form,
       signal: options.signal,
-      redirect: "error",
+      redirect: "manual",
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new TypeError(`Unexpected redirect (${response.status})`);
+    }
     const body = await response.json().catch(() => null) as {
       text?: string; language?: string | null; durationSeconds?: number; costUsd?: number;
       error?: { code?: string; message?: string } | string; code?: string;
@@ -529,70 +527,64 @@ export class CamelRunAi implements Ai {
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
     this.outOfCredit(wallet);
-    const options = {
-      context: { bot }, ...wallet.credit, signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
-      ...(request.size ? { size: request.size } : {}), ...(request.quality ? { quality: request.quality } : {}),
-    };
     let result: { images: Array<{ data?: string; contentType?: string; width?: number; height?: number }>; costUsd?: number };
     let v2Bytes: Uint8Array | null = null;
     let v2ContentType = "image/png";
     try {
       await wallet.admit();
-      if (this.options.v2Tenant) {
-        const doFetch = this.options.fetch ?? globalThis.fetch;
-        const v2Images: Array<{ data: string; mediaType?: string }> = [];
-        if (request.images?.length) {
-          const MAX_EDIT_IMAGE_BYTES = 25 * 1024 * 1024;
-          for (const image of request.images) {
-            if ("data" in image) {
-              if (image.data.byteLength > MAX_EDIT_IMAGE_BYTES) throw new AgentError("Image to edit is over 25 MiB", 413);
-              v2Images.push({
-                data: Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength).toString("base64"),
-                ...(image.contentType ? { mediaType: image.contentType } : {}),
-              });
-            } else {
-              const fetched = await doFetch(image.url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
-              if (!fetched.ok) throw new AgentError(`Could not fetch image URL (HTTP ${fetched.status})`, 400);
-              const bytes = await readBoundedBytesWithStatus(fetched, MAX_EDIT_IMAGE_BYTES, "Image to edit is over 25 MiB", 413);
-              const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
-              v2Images.push({ data: bytes.toString("base64"), ...(mediaType ? { mediaType } : {}) });
+      const doFetch = this.options.fetch ?? globalThis.fetch;
+      const v2Images: Array<{ data: string; mediaType?: string }> = [];
+      if (request.images?.length) {
+        const MAX_EDIT_IMAGE_BYTES = 25 * 1024 * 1024;
+        for (const image of request.images) {
+          if ("data" in image) {
+            if (image.data.byteLength > MAX_EDIT_IMAGE_BYTES) throw new AgentError("Image to edit is over 25 MiB", 413);
+            v2Images.push({
+              data: Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength).toString("base64"),
+              ...(image.contentType ? { mediaType: image.contentType } : {}),
+            });
+          } else {
+            const fetched = await doFetch(image.url, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+            if (fetched.status >= 300 && fetched.status < 400) {
+              await fetched.body?.cancel().catch(() => {});
+              throw new AgentError(`Could not fetch image URL (unexpected redirect HTTP ${fetched.status})`, 400);
             }
+            if (!fetched.ok) throw new AgentError(`Could not fetch image URL (HTTP ${fetched.status})`, 400);
+            const bytes = await readBoundedBytesWithStatus(fetched, MAX_EDIT_IMAGE_BYTES, "Image to edit is over 25 MiB", 413);
+            const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
+            v2Images.push({ data: bytes.toString("base64"), ...(mediaType ? { mediaType } : {}) });
           }
         }
-        const genRes = await doFetch(`${BUILDER_V2_RUNTIME}/images`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${this.options.v2Tenant.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: request.prompt,
-            ...(request.size ? { size: request.size } : {}),
-            ...(request.quality ? { quality: request.quality } : {}),
-            ...(v2Images.length ? { images: v2Images } : {}),
-          }),
-          signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
-        });
-        const genJson = await genRes.json().catch(() => null) as { id?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } | string; code?: string } | null;
-        if (!genRes.ok || !genJson?.id) {
-          const errObj = genJson?.error && typeof genJson.error === "object" ? genJson.error : null;
-          const msg = typeof errObj?.message === "string" ? errObj.message
-            : typeof genJson?.error === "string" ? genJson.error
-            : `HTTP ${genRes.status}`;
-          const code = typeof errObj?.code === "string" ? errObj.code
-            : typeof genJson?.code === "string" ? genJson.code : undefined;
-          throw Object.assign(new AgentError(msg, genRes.status), code ? { code } : {});
-        }
-        const imgRes = await doFetch(`${BUILDER_V2_RUNTIME}/images/${encodeURIComponent(genJson.id)}`, {
-          headers: { Authorization: `Bearer ${this.options.v2Tenant.apiKey}` },
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!imgRes.ok) throw new AgentError(`Image download HTTP ${imgRes.status}`, imgRes.status);
-        v2Bytes = new Uint8Array(await imgRes.arrayBuffer());
-        v2ContentType = imgRes.headers.get("content-type") || genJson.contentType || "image/png";
-        result = { images: [{ data: Buffer.from(v2Bytes).toString("base64"), contentType: v2ContentType }], costUsd: genJson.costUsd };
-      } else {
-        result = request.images?.length
-          ? await this.agents.images.edit(request.prompt, request.images.map(image => "url" in image ? { url: image.url } : image.data), options)
-          : await this.agents.images.generate(request.prompt, options);
       }
+      const genRes = await doFetch(`${this.v2Base}/images`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.v2ApiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: request.prompt,
+          ...(request.size ? { size: request.size } : {}),
+          ...(request.quality ? { quality: request.quality } : {}),
+          ...(v2Images.length ? { images: v2Images } : {}),
+        }),
+        signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
+      });
+      const genJson = await genRes.json().catch(() => null) as { id?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } | string; code?: string } | null;
+      if (!genRes.ok || !genJson?.id) {
+        const errObj = genJson?.error && typeof genJson.error === "object" ? genJson.error : null;
+        const msg = typeof errObj?.message === "string" ? errObj.message
+          : typeof genJson?.error === "string" ? genJson.error
+          : `HTTP ${genRes.status}`;
+        const code = typeof errObj?.code === "string" ? errObj.code
+          : typeof genJson?.code === "string" ? genJson.code : undefined;
+        throw Object.assign(new AgentError(msg, genRes.status), code ? { code } : {});
+      }
+      const imgRes = await doFetch(`${this.v2Base}/images/${encodeURIComponent(genJson.id)}`, {
+        headers: { Authorization: `Bearer ${this.v2ApiKey}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!imgRes.ok) throw new AgentError(`Image download HTTP ${imgRes.status}`, imgRes.status);
+      v2Bytes = new Uint8Array(await imgRes.arrayBuffer());
+      v2ContentType = imgRes.headers.get("content-type") || genJson.contentType || "image/png";
+      result = { images: [{ data: Buffer.from(v2Bytes).toString("base64"), contentType: v2ContentType }], costUsd: genJson.costUsd };
     } catch (error) {
       const { status, code } = error as { status?: number; code?: string };
       const message = (error as Error).message;
@@ -639,6 +631,13 @@ export class CamelRunAi implements Ai {
   }
 
   private async decision(payer: AiPayer, request: DecisionRequest, options: AiCallOptions, failed: (kind: string) => void): Promise<DecisionResult> {
+    // Reject empty/whitespace-only string state locally before calling CamelRun (avoids wasted HTTP 400 round-trips and noisy decide_failed logs).
+    const items = "items" in request ? request.items : [request];
+    for (const item of items) {
+      if (typeof item.state === "string" && !item.state.trim()) {
+        throw new HostError("ctx.decide: input must be a non-empty string");
+      }
+    }
     const remaining = () => options.deadline === undefined ? Infinity : options.deadline - Date.now();
     const wallet = await this.wallet(payer);
     const { bot } = wallet;
@@ -711,11 +710,8 @@ export class CamelRunAi implements Ai {
 
   /** `POST /v2/decisions` failing as the SDK's calls do (AgentError). */
   private async decisions(body: Record<string, unknown>, timeoutMs: number): Promise<Record<string, any>> {
-    const v2 = this.options.v2Tenant;
-    const endpoint = v2 ? `${BUILDER_V2_RUNTIME}/decisions` : `${this.options.url.replace(/\/+$/, "").replace(/\/v2$/, "")}/v2/decisions`;
-    const apiKey = v2 ? v2.apiKey : this.options.apiKey;
-    const response = await (this.options.fetch ?? globalThis.fetch)(endpoint, {
-      method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    const response = await (this.options.fetch ?? globalThis.fetch)(`${this.v2Base}/decisions`, {
+      method: "POST", headers: { Authorization: `Bearer ${this.v2ApiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
     const value: Record<string, any> = await response.json().catch(() => ({}));
@@ -741,7 +737,11 @@ export class CamelRunAi implements Ai {
       if (left < 1_000) throw new HostError(AI_TOO_SLOW);
       let bytes: Buffer;
       try {
-        const response = await fetcher(file.url, { redirect: "error", signal: AbortSignal.timeout(Math.max(1, Math.min(15_000, left))) });
+        const response = await fetcher(file.url, { redirect: "manual", signal: AbortSignal.timeout(Math.max(1, Math.min(15_000, left))) });
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel().catch(() => {});
+          throw new HostError(`The AI request was refused: images[${index}] returned HTTP ${response.status}`);
+        }
         if (!response.ok) throw new HostError(`The AI request was refused: images[${index}] returned HTTP ${response.status}`);
         bytes = await readBoundedBytes(response, AI_IMAGES.bytes, `images[${index}] is over 5 MiB, the most an image the model sees may be`);
       } catch (error) {
@@ -763,9 +763,9 @@ export class CamelRunAi implements Ai {
     images?: Array<{ mediaType: string; data: string }>,
     model?: string,
   ): Promise<NativeTextRun> {
-    // The handoff transport never retries a Request with a body.
-    const request = new Request(BUILDER_V2_RUNTIME + "/runs/text", {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+    // Use redirect: "manual" + explicit 3xx check (Cloudflare Workers' Request/fetch rejects redirect: "error").
+    const response = await (this.options.fetch ?? fetch)(this.v2Base + "/runs/text", {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(timeoutMs),
       headers: {
         authorization: `Bearer ${apiKey}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID(),
       },
@@ -777,12 +777,17 @@ export class CamelRunAi implements Ai {
         ...(model ? { model } : {}),
       }),
     });
-    const response = await (this.options.fetch ?? fetch)(request);
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new TypeError(`Unexpected redirect (${response.status})`);
+    }
     if (response.status === 408) throw new DOMException("The model exceeded its deadline", "TimeoutError");
     if (!response.ok) {
-      const errBody = await response.json().catch(() => null) as { error?: { message?: string } | string } | null;
-      const errMsg = typeof errBody?.error === "string" ? errBody.error : errBody?.error?.message;
-      throw new AgentError(errMsg || `The v2 AI request was refused (HTTP ${response.status})`, response.status);
+      const errBody = await response.json().catch(() => null) as { error?: { code?: string; message?: string } | string; code?: string } | null;
+      const errObj = errBody?.error && typeof errBody.error === "object" ? errBody.error : null;
+      const errMsg = typeof errBody?.error === "string" ? errBody.error : errObj?.message;
+      const code = typeof errObj?.code === "string" ? errObj.code : typeof errBody?.code === "string" ? errBody.code : undefined;
+      throw Object.assign(new AgentError(errMsg || `The v2 AI request was refused (HTTP ${response.status})`, response.status), code ? { code } : {});
     }
     const run = await response.json() as Partial<NativeTextRun> | null;
     if (!run || typeof run.text !== "string" || !run.usage || !Number.isFinite(run.usage.costUsd) || run.usage.costUsd < 0 ||
@@ -830,9 +835,7 @@ export class CamelRunAi implements Ai {
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     if (request.model) modelIgnored(bot, "ctx.ai");
     const { model, fallbackModel } = this.options;
-    // Route all ctx.ai calls (live, preview, heal, images, audio, and fallback models) onto CamelRun v2 when configured.
-    const nativeTextApiKey = input.trim() ? (this.options.nativeTextApiKey ?? this.options.v2Tenant?.apiKey) : undefined;
-    const nativeImages = nativeTextApiKey ? await this.nativeTextImages(files, remaining) : undefined;
+    const nativeImages = await this.nativeTextImages(files, remaining);
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));
     let spent = 0;
@@ -842,29 +845,11 @@ export class CamelRunAi implements Ai {
       try {
         await wallet.admit();
         const nativeModel = attemptModel && attemptModel !== NATIVE_TEXT_MODEL ? attemptModel : undefined;
-        run = nativeTextApiKey ? await this.nativeTextRun(
-          nativeTextApiKey, input, request.system, request.json === true,
+        run = await this.nativeTextRun(
+          this.v2ApiKey, input, request.system, request.json === true,
           Math.min(60_000, Math.max(1, Math.floor(Math.min(timeoutS * 1000, remaining())))),
           nativeImages, nativeModel,
-        ) : await this.agents.run({
-          input, ...(files.length ? { files } : {}), codeMode: false, runLimits: { maxSeconds: timeoutS },
-          // Its answer is returned here and never read again: camelRun keeps the run (its input, messages and result)
-          // the least it allows, a minute, not its default day (docs/operations/data-handling.md).
-          retentionSeconds: AI_RUN_RETENTION_S,
-          // Its OpenRouter hosts: none that may train on what the bot sends (DATA_POLICY).
-          ...DATA_POLICY,
-          // camelRun holds the bot's (or preview's) credit itself.
-          ...wallet.credit,
-          ...(request.system ? { instructions: request.system } : {}),
-          // The bots' model, never the bot's own choice (request.model is ignored).
-          ...(attemptModel ? { model: attemptModel } : {}),
-          ...(request.json ? { output: ANY_OBJECT } : {}),
-          throwOnError: false,
-          // camelRun ends the run at maxSeconds; this bounds the wait for its answer, which is never past the deadline:
-          // a model that hangs past maxSeconds (camelRun's limit doesn't cut a model's request short) is given up on in
-          // time for the handler to answer.
-          signal: AbortSignal.timeout(Math.max(1, Math.min((timeoutS + 10) * 1000, remaining()))),
-        });
+        );
       } catch (error) {
         const refused = error as Error & { status?: number };
         console.error(JSON.stringify({ type: "ai_failed", bot, model: attemptModel ?? null, status: refused.status, error: refused.message }));

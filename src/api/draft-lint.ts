@@ -134,8 +134,9 @@ function sqlHits(sql: string, at: (text: string, rule: string) => void) {
   if (refused) return at(refused[1], "sql");
   if (!CREATE_TABLE.test(statement)) return;
   // The table as SQLite makes it, in a database of its own: what ctx.sql's storage checks (keylessTable).
-  const db = new DatabaseSync(":memory:");
+  let db: DatabaseSync | undefined;
   try {
+    db = new DatabaseSync(":memory:");
     db.exec(statement.replace(/\?/g, "NULL"));
     const keyless = keylessTable(db);
     if (keyless) at(`${keyless}. ${KEY_FIX}`, "primary-key");
@@ -146,9 +147,9 @@ function sqlHits(sql: string, at: (text: string, rule: string) => void) {
       }
     }
   } catch {
-    // Not SQL SQLite takes (a name made at run time): the check at run time says what's wrong.
+    // Not SQL SQLite takes (a name made at run time), or in-process node:sqlite is unavailable (e.g. Workers).
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
@@ -322,8 +323,9 @@ export function draftSchema(code: Record<string, string>): DraftSchema {
     if (/^\s*create\s+table\s+if\s+not\s+exists\b/i.test(sql)) {
       // A name made at run time can't be read: skipped, rather than read as some other name.
       if (sql.includes(RUNTIME)) return;
-      const db = new DatabaseSync(":memory:");
+      let db: DatabaseSync | undefined;
       try {
+        db = new DatabaseSync(":memory:");
         classify(sql);
         // Bound parameters (a default's `?`) become NULL; a `?` inside a quoted name or string stays.
         db.exec(sql.replace(/("(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\])|\?/g, (match, quoted) => quoted ?? "NULL"));
@@ -337,9 +339,9 @@ export function draftSchema(code: Record<string, string>): DraftSchema {
           })) });
         }
       } catch {
-        // A statement with runtime names may not be SQL SQLite can read yet.
+        // A statement with runtime names may not be SQL SQLite can read yet, or node:sqlite is unavailable (Workers).
       } finally {
-        db.close();
+        db?.close();
       }
       return;
     }

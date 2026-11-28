@@ -83,10 +83,10 @@ test("the Discord dashboard brief counts the four setup steps and names the rele
 
 test("uninstall waits for the owner's approval; request_client_secret takes the secret on its own page, never in the chat", { skip, timeout: 120_000 }, async t => {
   let builder: Builder | undefined;
-  const toolServer = Builder.prototype.toolServer;
-  t.mock.method(Builder.prototype, "toolServer", function (this: Builder) {
+  const toolServerV2 = Builder.prototype.toolServerV2;
+  t.mock.method(Builder.prototype, "toolServerV2", function (this: Builder, request: Request) {
     builder = this;
-    return toolServer.call(this);
+    return toolServerV2.call(this, request);
   });
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
@@ -135,8 +135,8 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
 
-  const tools = `${publicUrl}/builder/mcp`;
-  const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+  const tools = `${publicUrl}/builder/mcp/v2`;
+  const mcp = camelRun.recorded(request => fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { as?: typeof identity; key?: string; approvedBy?: Record<string, unknown>; answer?: { action: "accept" | "decline" } } = {}) => {
     const message = {
@@ -148,7 +148,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
         method: "POST", body: JSON.stringify(message),
         headers: {
           "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } })}`,
+          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } })}`,
         },
       })
       : await camelRun.runtime.request(tools, message, options.as ?? identity);
@@ -205,7 +205,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   assert.deepEqual([added.body.app.clientSecret, added.body.answered], [true, true]);
   assert.ok(!JSON.stringify(added.body).includes(SECRET));
   assert.equal(input.state, "answered");
-  assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.deepEqual(input.answer?.by, { via: "api", actor: USERS.ana.id });
   assert.equal(input.answer?.content, undefined);
   assert.equal((await api(ana, "GET", `/api/builder/secret-requests/${id}`)).body.state, "done");
   assert.equal((await api(ana, "POST", `/api/builder/secret-requests/${id}`, { secret: SECRET })).body.error.code, "request_closed");
@@ -309,7 +309,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   const waiting = camelRun.ask(identity.agent, { kind: "url", message: card.message, detail: { url: card.url!, origin: publicUrl }, audience: [USERS.ana.id] });
   assert.equal((await api(ana, "POST", `/api/bots/${tally}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
   assert.equal(waiting.state, "answered");
-  assert.deepEqual(waiting.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.deepEqual(waiting.answer?.by, { via: "api", actor: USERS.ana.id });
   assert.deepEqual((await call("request_install", { bot: tally }, { key: "inst-3", answer: { action: "accept" } })).value, {
     done: true, bot: { id: tally, name: "tally" }, guild: { id: GUILD, name: "Test server" }, channel: { id: GENERAL, name: "general" },
   });
@@ -485,7 +485,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     assert.equal((await setup(tally)).value.needsPage, true);
     assert.equal(await summary(tally), undefined);
     const path = "ui/scores.tsx", source = 'import { Page } from "@camel/ui"; export default <Page title="Scores" access="member" activity />;';
-    for (const id of [bot, tally]) await (await builder.drafts.volume(id)).write(path, source);
+    for (const id of [bot, tally]) await builder.drafts.write(id, [{ path, content: source }]);
     const camel = (await setup(bot)).value;
     assert.deepEqual([camel.done, camel.onCamelsApp, camel.nothingToSetUp, camel.inDiscord.opens, camel.inDiscord.pages],
       [true, true, true, false, "draft only: it opens once a version with a page is published"]);
@@ -523,7 +523,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     assert.equal(await ready.mock.calls.at(-1)?.result, true);
     assert.equal(waiting.state, "answered");
     assert.ok([wrongBot, extra, wrongOwner, otherAudience, wrongKind].every(input => input.state === "pending"));
-    assert.deepEqual(waiting.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+    assert.deepEqual(waiting.answer?.by, { via: "api", actor: USERS.ana.id });
     const resumed = (await setup(tally, { key: "act", answer: { action: "accept" } })).value;
     assert.deepEqual([resumed.done, resumed.already, resumed.inDiscord.opens, resumed.inDiscord.next.url], [true, undefined, false, `https://discord.com/channels/${GUILD}`]);
     assert.deepEqual((await setup(tally)).value, { done: true, already: true, inDiscord: resumed.inDiscord });

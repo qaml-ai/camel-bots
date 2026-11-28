@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type pg from "pg";
 import { Drafts } from "../src/api/drafts.ts";
+import { ApiError } from "../src/api/http.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { Versions } from "../src/app/versions.ts";
 import { Dispatcher } from "../src/app/dispatcher.ts";
@@ -195,19 +196,14 @@ test("a stalled source pin holds neither the version lock nor a pool connection"
 
 
 function snapshotDrafts(id: string, database = db) {
-  const created: string[] = [], relabelled: string[] = [], deleted: string[] = [];
-  const volume = {
-    snapshot: async (input: { labels: { release: string } }) => { created.push(input.labels.release); return { id }; },
-    updateSnapshot: async (_id: string, input: { labels: { release: string } }) => { assert.equal(_id, id); relabelled.push(input.labels.release); },
-    deleteSnapshot: async (snapshot: string) => { deleted.push(snapshot); },
-  };
-  const drafts = new Drafts(database, {} as ConstructorParameters<typeof Drafts>[1], () => "test");
-  drafts.volume = async () => volume as unknown as Awaited<ReturnType<Drafts["volume"]>>;
-  return { drafts, created, relabelled, deleted };
+  const pinned: number[] = [];
+  const drafts = new Drafts(database, () => "test", { apiKey: "test", url: "https://unused.invalid/v2" });
+  drafts.pinRelease = async (_bot, version) => { pinned.push(version); return id; };
+  return { drafts, pinned };
 }
 
-test("an allocation mismatch relabels and reuses the snapshot", async () => {
-  const f = snapshotDrafts("reused-snapshot");
+test("an allocation mismatch reuses the pinned commit across retries", async () => {
+  const f = snapshotDrafts("reused-commit");
   let first = true;
   const made = await f.drafts.withReleaseSnapshot("relabel", { "bot.ts": "code" }, null, pin =>
     new Versions(db).create("relabel", "code", {}, async version => {
@@ -221,14 +217,12 @@ test("an allocation mismatch relabels and reuses the snapshot", async () => {
   assert.equal(made.version, 2);
   assert.deepEqual(made.pages, pages);
   assert.deepEqual((await new Versions(db).get("relabel", 2))?.pages, pages);
-  assert.deepEqual(f.created, ["v1"]);
-  assert.deepEqual(f.relabelled, ["v2"]);
-  assert.deepEqual(f.deleted, []);
-  assert.equal((await db.query("select snapshot from bot_versions where bot = 'relabel' and version = 2")).rows[0].snapshot, "reused-snapshot");
+  assert.deepEqual(f.pinned, [1]);
+  assert.equal((await db.query("select snapshot from bot_versions where bot = 'relabel' and version = 2")).rows[0].snapshot, "reused-commit");
 });
 
-test("allocation retries are bounded and unused new snapshots are deleted", async () => {
-  const f = snapshotDrafts("unused-snapshot");
+test("allocation retries are bounded and pin only once", async () => {
+  const f = snapshotDrafts("unused-commit");
   let attempts = 0;
   await assert.rejects(f.drafts.withReleaseSnapshot("exhausted", { "bot.ts": "code" }, null, pin =>
     new Versions(db).create("exhausted", "code", {}, async version => {
@@ -236,22 +230,18 @@ test("allocation retries are bounded and unused new snapshots are deleted", asyn
       const snapshot = await pin(version);
       await new Versions(db).create("exhausted", "winner", {});
       return { snapshot };
-    })), /five publish attempts/);
+    })), (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === "version_conflict" && /five publish attempts/.test(error.message));
   assert.equal(attempts, 5);
-  assert.deepEqual(f.created, ["v1"]);
-  assert.deepEqual(f.relabelled, ["v2", "v3", "v4", "v5"]);
-  assert.deepEqual(f.deleted, ["unused-snapshot"]);
+  assert.deepEqual(f.pinned, [1]);
 });
 
-test("a label conflict fails after the initial pin without relabelling or deleting the saved snapshot", async () => {
+test("a label conflict fails after the initial pin without retrying", async () => {
   await new Versions(db).create("label-conflict", "winner", {}, { label: "taken" });
-  const f = snapshotDrafts("saved-snapshot");
-  await assert.rejects(f.drafts.withReleaseSnapshot("label-conflict", {}, "saved-snapshot", pin =>
+  const f = snapshotDrafts("saved-commit");
+  await assert.rejects(f.drafts.withReleaseSnapshot("label-conflict", {}, "saved-commit", pin =>
     new Versions(db).create("label-conflict", "code", {}, async version => ({ snapshot: await pin(version), label: "taken" }))),
   /duplicate key/);
-  assert.deepEqual(f.created, []);
-  assert.deepEqual(f.relabelled, ["v2"], "only the initial pin, with no retry relabels");
-  assert.deepEqual(f.deleted, []);
+  assert.deepEqual(f.pinned, [2]);
 });
 
 
@@ -268,28 +258,25 @@ test("a version primary-key violation retries the pin after rolling back", async
     end $$;
     create trigger collide_version_insert before insert on bot_versions
       for each row execute function collide_version_insert()`);
-  const f = snapshotDrafts("collision-snapshot");
+  const f = snapshotDrafts("collision-commit");
   try {
     const made = await f.drafts.withReleaseSnapshot("version-collision", {}, null, pin =>
       new Versions(db).create("version-collision", "winner", {}, async version => ({ snapshot: await pin(version) })));
     assert.equal(made.version, 1);
-    assert.deepEqual(f.created, ["v1"]);
-    assert.deepEqual(f.relabelled, ["v1"], "one retry after the version-key violation");
-    assert.deepEqual(f.deleted, []);
+    assert.deepEqual(f.pinned, [1]);
     assert.deepEqual((await db.query("select script, snapshot from bot_versions where bot = 'version-collision'")).rows,
-      [{ script: "winner", snapshot: "collision-snapshot" }]);
+      [{ script: "winner", snapshot: "collision-commit" }]);
   } finally {
     await db.query("drop trigger collide_version_insert on bot_versions; drop function collide_version_insert(); drop sequence version_collision_attempt");
   }
 });
 
-test("a failed snapshot lookup preserves the original publish error and does not delete the snapshot", async () => {
+test("a failed publish preserves the original error", async () => {
   const original = new Error("publish failed");
   const failedDb = { query: async () => { throw new Error("database unavailable"); } } as unknown as typeof db;
-  const f = snapshotDrafts("uncertain-snapshot", failedDb);
+  const f = snapshotDrafts("uncertain-commit", failedDb);
   await assert.rejects(f.drafts.withReleaseSnapshot("uncertain", {}, null, async pin => {
     await pin(1);
     throw original;
   }), error => error === original);
-  assert.deepEqual(f.deleted, []);
 });

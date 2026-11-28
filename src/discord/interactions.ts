@@ -39,6 +39,8 @@ export interface InteractionsOptions {
   camel?: (interaction: RawInteraction) => Promise<Response | null>;
   maxBodyBytes?: number;
   onError?: (error: unknown) => void;
+  /** Track background promises (dispatch / late routing after ack) so per-request scopes keep DB pools alive until done. */
+  onBackground?: (promise: Promise<unknown>) => void;
   /** Where a line for the team goes (an interaction that came late, an ack that was slow, or a form sent); default: stdout as JSON. */
   report?: (line: Record<string, unknown>) => void;
 }
@@ -169,14 +171,20 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
   const onError = options.onError ?? ((error) => console.error("discord interaction:", error));
   const report = options.report ?? ((line) => console.log(JSON.stringify(line)));
 
-  const dispatch = (event: CommandEvent | InteractionEvent) => {
-    Promise.resolve()
-      .then(() => options.dispatch(event))
-      .catch(onError);
+  const dispatch = (event: CommandEvent | InteractionEvent): Promise<void> => {
+    let work: Promise<void>;
+    try {
+      work = Promise.resolve(options.dispatch(event)).catch(onError);
+    } catch (error) {
+      onError(error);
+      work = Promise.resolve();
+    }
+    options.onBackground?.(work);
+    return work;
   };
 
   /** When routing finished after the (public) ack: run the bot, or tell the user through the interaction webhook. */
-  const late = (applicationId: Snowflake, interaction: RawInteraction, routed: Routed) => {
+  const late = (applicationId: Snowflake, interaction: RawInteraction, routed: Routed): Promise<void> => {
     if (routed.ok && "event" in routed) {
       routed.event.interaction.ephemeral = false;
       return dispatch(routed.event);
@@ -188,7 +196,7 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
       interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.message
         ? options.rest.post(hook, { auth: false, body: { content: message, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } } })
         : options.rest.patch(`${hook}/messages/@original`, { auth: false, body: { content: message, allowed_mentions: { parse: [] } } });
-    send.catch(onError);
+    return send.then(() => undefined, onError);
   };
 
   type Target = {
@@ -258,7 +266,8 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
     const outcome = await Promise.race([routing, new Promise<null>((resolve) => (timer = setTimeout(resolve, target.budgetMs ?? budget, null)))]);
     clearTimeout(timer);
     if (outcome === null) {
-      void routing.then((routed) => late(target.applicationId, interaction, routed));
+      const lateWork = routing.then((routed) => late(target.applicationId, interaction, routed));
+      options.onBackground?.(lateWork);
       return deferral(interaction);
     }
     if (!outcome.ok) return ephemeral(outcome.message);

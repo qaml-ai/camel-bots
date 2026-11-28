@@ -6,8 +6,7 @@
 // 3. BotShardDO native SQLite (?shard=preview:test:1&nativeSql=1): $bytes, $bigint, nested sql_begin/sql_commit/sql_rollback,
 //    hybrid host tool forwarding, 100 MB storage cap enforcement, readOnly guard, HTTP /v1/shards/* & DELETE wipe
 // 4. Spectre & sandbox tests: frozen clock, zero dangerous globals, infinite loop CPU interrupt, OOM bomb + healthy recovery
-// 5. renderSvg (valid + SSRF/XXE/script/CSS bypass rejections) & encodePng (RFC 2083 + zlib roundtrip)
-// 6. 2-node `workerd --experimental` S3 cluster failover (deploy, cross-node forwarding, graceful SIGTERM handover)
+// 5. 2-node `workerd --experimental` S3 cluster failover (deploy, cross-node forwarding, graceful SIGTERM handover)
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -16,7 +15,6 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import zlib from "node:zlib";
 import { startMockS3 } from "./mock-s3.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -847,8 +845,6 @@ const mainWorker :Workerd.Worker = (
           { sql: "INSERT INTO _camel_page_calls (id, args, state, result, at) VALUES (?, ?, ?, ?, ?)", params: ["pc-1", "{}", "ok", "1", 1000] },
           "CREATE TABLE IF NOT EXISTS _camel_migrations (id INTEGER PRIMARY KEY, checksum TEXT NOT NULL)",
           { sql: "INSERT INTO _camel_migrations (id, checksum) VALUES (?, ?)", params: [0, "abc"] },
-          "CREATE TABLE IF NOT EXISTS _camel_do_alarms (name TEXT PRIMARY KEY, fire_at INTEGER NOT NULL, data TEXT NOT NULL, fired_at INTEGER)",
-          { sql: "INSERT INTO _camel_do_alarms (name, fire_at, data, fired_at) VALUES (?, ?, ?, NULL)", params: ["a1", 2000, "{}"] },
         ],
       },
       authHeaders,
@@ -856,7 +852,7 @@ const mainWorker :Workerd.Worker = (
     assert.equal(seedGuard.status, 200, JSON.stringify(seedGuard.json));
 
     // SELECT on ALL host tables MUST succeed (untrusted & readOnly!)
-    for (const tbl of ["_camel_deliveries", "_camel_page_calls", "_camel_migrations", "_camel_do_alarms"]) {
+    for (const tbl of ["_camel_deliveries", "_camel_page_calls", "_camel_migrations"]) {
       const sel = await httpJson(
         SINGLE_BASE,
         "POST",
@@ -927,7 +923,8 @@ const mainWorker :Workerd.Worker = (
       'INSERT INTO "_camel_deliveries" (id, at) VALUES (\'hack\', 1)',
       "UPDATE [_camel_page_calls] SET state = 'hacked'",
       "DELETE FROM `_camel_migrations`",
-      "REPLACE INTO _camel_do_alarms (name, fire_at, data) VALUES ('x', 1, '{}')",
+      "REPLACE INTO _camel_deliveries (id, at) VALUES ('x', 1)",
+      "CREATE TABLE _camel_meta (k TEXT PRIMARY KEY, v TEXT)",
       "DROP TABLE _camel_deliveries",
       "ALTER TABLE _camel_migrations ADD COLUMN evil TEXT",
       "ALTER TABLE user_notes RENAME TO _camel_deliveries",
@@ -947,10 +944,14 @@ const mainWorker :Workerd.Worker = (
       "PRAGMA table_info = 'user_notes'",
       // Forbidden keywords / DDL / functions
       "ATTACH DATABASE ':memory:' AS extra",
+      "EXPLAIN ATTACH DATABASE ':memory:' AS extra",
+      "EXPLAIN QUERY PLAN ATTACH DATABASE ':memory:' AS extra",
       "DETACH DATABASE main",
       "VACUUM",
       "ANALYZE",
       "REINDEX",
+      "CREATE TRIGGER tr_bad_attach AFTER INSERT ON user_notes BEGIN ATTACH DATABASE ':memory:' AS x; END",
+      "CREATE TRIGGER tr_bad_vacuum AFTER INSERT ON user_notes BEGIN INSERT INTO user_notes (body) VALUES ('x'); VACUUM; END",
       "CREATE TEMP TABLE tmp_bad (id INTEGER PRIMARY KEY)",
       "CREATE TEMPORARY VIEW tmp_v AS SELECT 1",
       "CREATE VIRTUAL TABLE v_bad USING fts5(body)",
@@ -972,8 +973,49 @@ const mainWorker :Workerd.Worker = (
         `Expected guard refusal for ${badSql}, got: ${JSON.stringify(r.json)}`,
       );
     }
+
+    // Column/identifier names matching statement-leading forbidden keywords (e.g. `attach`, `analyze`, `vacuum`)
+    // MUST be permitted in DDL, DML, read-only CTEs, and trigger bodies.
+    const kwColCreate = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${guardShard}/sql`,
+      {
+        statements: [
+          "CREATE TABLE kw_cols (id INTEGER PRIMARY KEY, attach TEXT NOT NULL, analyze TEXT, vacuum INT, detach TEXT, reindex TEXT)",
+          "CREATE TABLE kw_log (id INTEGER PRIMARY KEY, attach TEXT NOT NULL)",
+          "CREATE TRIGGER tr_kw_ok AFTER INSERT ON kw_cols BEGIN INSERT INTO kw_log (attach) VALUES (NEW.attach); END",
+          {
+            sql: "INSERT INTO kw_cols (attach, analyze, vacuum, detach, reindex) VALUES (?, ?, ?, ?, ?)",
+            params: ["a", "b", 1, "d", "r"],
+          },
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(kwColCreate.status, 200, `Column names matching forbidden commands must succeed: ${JSON.stringify(kwColCreate)}`);
+
+    const kwColRead = await httpJson(
+      SINGLE_BASE,
+      "POST",
+      `/v1/shards/${guardShard}/sql`,
+      {
+        readOnly: true,
+        statements: [
+          "SELECT attach, analyze, vacuum, detach, reindex FROM kw_cols",
+          "WITH c AS (SELECT attach FROM kw_cols) SELECT attach FROM c",
+          "SELECT attach FROM kw_log",
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(kwColRead.status, 200, `Reading keyword-named columns must succeed: ${JSON.stringify(kwColRead)}`);
+    assert.deepEqual(kwColRead.json.results[0].rows, [{ attach: "a", analyze: "b", vacuum: 1, detach: "d", reindex: "r" }]);
+    assert.deepEqual(kwColRead.json.results[1].rows, [{ attach: "a" }]);
+    assert.deepEqual(kwColRead.json.results[2].rows, [{ attach: "a" }]);
+
     console.log(
-      `  PASS: SQL guard (${workerdAllowedPragmas.length + guardAllowedExtraPragmas.length} PRAGMAs + 4 host SELECTs allowed, ${refusedStatements.length} attacks refused)`,
+      `  PASS: SQL guard (${workerdAllowedPragmas.length + guardAllowedExtraPragmas.length} PRAGMAs + 4 host SELECTs + keyword-named columns allowed, ${refusedStatements.length} attacks refused)`,
     );
 
     // ------------------------------------------------------------------------
@@ -1546,41 +1588,6 @@ const mainWorker :Workerd.Worker = (
       { recovered: true, sum: 42 },
     );
     console.log("  PASS: Frozen clock, zero dangerous globals, CPU interrupt, OOM, stack overflow, Promise throw, timeout, healthy recovery");
-
-    // ------------------------------------------------------------------------
-    // 5. encodePng
-    // ------------------------------------------------------------------------
-    console.log("=== [5/6] encodePng ===");
-
-    // encodePng 16x16 RGBA
-    const w = 16;
-    const h = 16;
-    const rgba = Buffer.alloc(w * h * 4);
-    for (let i = 0; i < w * h; i++) {
-      rgba[i * 4] = i & 255;
-      rgba[i * 4 + 1] = 128;
-      rgba[i * 4 + 2] = 255;
-      rgba[i * 4 + 3] = 255;
-    }
-    const pngRes = await httpJson(
-      SINGLE_BASE,
-      "POST",
-      "/v1/encode-png",
-      { width: w, height: h, rgbaBase64: rgba.toString("base64") },
-      authHeaders,
-    );
-    assert.equal(pngRes.status, 200, JSON.stringify(pngRes.json));
-    assert.equal(pngRes.json.width, w);
-    assert.equal(pngRes.json.height, h);
-    const encPng = Buffer.from(pngRes.json.dataBase64, "base64");
-    assert.equal(encPng.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
-    // Verify IDAT decompresses via zlib.inflateSync
-    const idatIdx = encPng.indexOf(Buffer.from("IDAT"));
-    assert.ok(idatIdx > 8);
-    const idatLen = encPng.readUInt32BE(idatIdx - 4);
-    const inflated = zlib.inflateSync(encPng.subarray(idatIdx + 4, idatIdx + 4 + idatLen));
-    assert.equal(inflated.length, (w * 4 + 1) * h);
-    console.log("  PASS: renderSvg (valid + 7 SSRF/XXE/XSS/CSS attacks blocked) & encodePng verified");
   } finally {
     await killProc(singleProc);
     await new Promise((resolve) => singleLog.end(resolve));
@@ -1784,14 +1791,63 @@ const mainWorker :Workerd.Worker = (
     }
     assert.ok(sawRotatedCreds, "workerd must reload aws_credentials_file on atomic rename!");
 
-    await sleep(500);
+    // Transient S3 socket drop (simulating stale keep-alive SendRequest error on DO commit):
+    // workerd >= 1.20261124.2 must transparently retry the failed S3 PUT and commit cleanly!
+    const droppedBefore = s3.droppedSockets;
+    s3.dropNext((method, p) => method === "PUT" && p.includes("/log/"), 1);
+    const s3DropRes = await httpJson(
+      baseA,
+      "POST",
+      `/v1/shards/${shard}/sql`,
+      {
+        statements: [
+          { sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [25, "alice"] },
+          { sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] },
+        ],
+      },
+      authHeaders,
+    );
+    assert.equal(s3DropRes.status, 200, `Commit must recover from transient S3 socket drop: ${JSON.stringify(s3DropRes)}`);
+    assert.equal(s3DropRes.json.results[1].rows[0].coins, 125);
+    assert.ok(
+      s3.droppedSockets > droppedBefore,
+      "Mock S3 must have injected at least one dropped PUT /log/ socket",
+    );
 
-    // Graceful SIGTERM handover from Node A -> Node B takes over with ZERO data loss!
+    await sleep(300);
+
+    // Graceful SIGTERM handover from Node A -> Node B under live concurrent HTTP + WS traffic:
+    // Requests routed through Node B while Node A is draining must NEVER produce empty HTTP responses (502);
+    // Worker fetchShardWithRetry must retry cleanly through handoff (or return structured 503 if still draining).
     const exitPromise = new Promise((r) => procA.once("exit", (code, sig) => r({ code, sig })));
+    const drainReads = Promise.all(
+      Array.from({ length: 6 }, async (_, idx) => {
+        await sleep(idx * 40);
+        const r = await httpJson(
+          baseB,
+          "POST",
+          `/v1/shards/${shard}/sql`,
+          {
+            readOnly: true,
+            statements: [{ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] }],
+          },
+          authHeaders,
+        );
+        assert.ok(
+          r.status === 200 || r.status === 503,
+          `Drain-time HTTP read must return 200 or structured 503 (never 502/empty): got ${r.status} ${JSON.stringify(r)}`,
+        );
+        if (r.status === 200) {
+          assert.equal(r.json.results[0].rows[0].coins, 125);
+        }
+        return r.status;
+      }),
+    );
     procA.kill("SIGTERM");
-    const exitA = await exitPromise;
+    const [exitA, drainStatuses] = await Promise.all([exitPromise, drainReads]);
     procA = null;
     assert.equal(exitA.code, 0, `Node A graceful exit expected 0, got ${JSON.stringify(exitA)}`);
+    assert.ok(drainStatuses.some((s) => s === 200), `Expected successful reads during/after drain: ${JSON.stringify(drainStatuses)}`);
 
     // Verify failover via WebSocket /v1/exec on Node B!
     const wsAfterFailover = await runExecWs(`/v1/exec?shard=${shard}&nativeSql=1`, {
@@ -1799,7 +1855,7 @@ const mainWorker :Workerd.Worker = (
       headers: authHeaders,
       tools: ["sql_exec", "sql_query"],
       code: `
-        await tools.sql_exec({ sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [50, "alice"] });
+        await tools.sql_exec({ sql: "UPDATE balances SET coins = coins + ? WHERE user_id = ?", params: [25, "alice"] });
         const rows = await tools.sql_query({ sql: "SELECT coins FROM balances WHERE user_id = ?", params: ["alice"] });
         return rows[0].coins;
       `,
@@ -1808,10 +1864,10 @@ const mainWorker :Workerd.Worker = (
     assert.equal(
       JSON.parse(wsAfterFailover.result.output[wsAfterFailover.result.returned.index]),
       150,
-      "Node B must preserve 100 coins and increment to 150 after Node A SIGTERM handover!",
+      "Node B must preserve 125 coins and increment to 150 after Node A SIGTERM handover!",
     );
     console.log(
-      `  PASS: 2-node embedded-mainWorker S3 cluster (auth, creds rotation, cross-node WS /v1/exec, SIGTERM failover 50->100->150, ${s3.listKeys().length} S3 objects)`,
+      `  PASS: 2-node embedded-mainWorker S3 cluster (auth, creds rotation, S3 socket-drop retry, concurrent drain reads=${drainStatuses.join("/")}, SIGTERM failover 50->100->125->150, ${s3.listKeys().length} S3 objects)`,
     );
   } finally {
     await Promise.all([killProc(procA), killProc(procB)]);

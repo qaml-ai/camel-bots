@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db.ts";
-import { resumeId, type Builder } from "../api/builder.ts";
+import type { Builder } from "../api/builder.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import type { HealPick } from "./healer.ts";
 import { healSignature } from "./heal-verdict.ts";
@@ -125,18 +125,15 @@ export class BuilderHealer {
     await this.db.query(`update heal_attempts set cost_usd = cost_usd - request_cost_usd + $2,
       request_cost_usd = $2, summary = $3 where id = $1`, [a.id, cost, clip(result?.reply ?? "", 1000)]);
     if (record.status === "input_required") {
-      const isV2 = Boolean(await this.builder.v2ForAgent?.(a.agent));
-      const next = isV2 ? a.request_id : resumeId(a.request_id);
       const inputs = (await this.builder.pendingInputs(a.agent)).filter(input => input.requestId === a.request_id);
       // Only this system turn's publish of this bot is authorized. Every other approval/question is declined.
-      // A crash before advancing is safe: inputs have stable IDs, and the resumed request is discoverable.
-      if (inputs.length || (!isV2 && await this.runtime.requestOrNull(a.agent, next))) {
+      if (inputs.length) {
         const { rows: [activity] } = await this.db.query(`select
           exists (select 1 from builder_sends where owner = $1 and source <> 'heal' and at > $2) as chatted,
           (select version from bot_releases where bot = $3) as version`, [a.owner, a.idle_checked_at, a.bot]);
         for (const input of inputs) {
           const args = input.detail.arguments;
-          const sourceOk = input.detail.source === "bot" || (isV2 && input.detail.source === undefined);
+          const sourceOk = input.detail.source === "bot" || input.detail.source === undefined;
           let publish = input.kind === "approval" && String(input.detail.tool).replace(/^bot__/, "") === "publish_bot"
             && args?.bot === a.bot && args?.version == null && sourceOk
             && !activity.chatted && activity.version === a.version;
@@ -157,14 +154,13 @@ export class BuilderHealer {
             const status = (error as { status?: number }).status;
             if (status !== undefined && status >= 400 && status < 500) {
               // A refused answer leaves the input for the owner; don't retry it every round.
-              await this.finish(a, "failed", clip(error, 1000));
+              const clipped = clip(error, 1000);
+              const detail = clipped.includes(String(status)) ? clipped : `${status}: ${clipped}`;
+              await this.finish(a, "failed", detail.slice(0, 1000));
               return;
             }
             throw error;
           }
-        }
-        if (next !== a.request_id) {
-          await this.db.query("update heal_attempts set request_id = $2, request_cost_usd = 0 where id = $1", [a.id, next]);
         }
       }
       return;
@@ -185,17 +181,23 @@ export class BuilderHealer {
   private async observe() {
     const { rows } = await this.db.query("select * from heal_attempts where mode = 'on' and state = 'published' and finished_at is not null");
     for (const a of rows) {
-      const { rows: events } = await this.db.query(
-        `select distinct ok, reason, error, kind, name from bot_events where bot = $1 and version = $2 and at >= $3::timestamptz - interval '1 minute'`,
-        [a.bot, a.fixed_version, a.started_at],
-      );
-      if (events.some(e => !e.ok && healSignature(a.bot, kindKey(classifyFailure(e.reason, e.error)), e.error ?? e.reason ?? "") === a.signature)) {
-        await this.db.query("update heal_attempts set state = 'failed', reason = 'The signature recurred on the published version' where id = $1", [a.id]);
-        continue;
-      }
-      const { rows: affected } = await this.db.query("select distinct kind, name from bot_events where id = any($1::bigint[])", [a.event_ids]);
-      if (Date.now() - new Date(a.finished_at).getTime() >= 3600_000 && affected.length && affected.every(e => events.some(p => p.ok && p.kind === e.kind && p.name === e.name))) {
-        await this.db.query("update heal_attempts set state = 'fixed', reason = 'Affected handlers succeeded and signature absent for an hour' where id = $1", [a.id]);
+      try {
+        const { rows: events } = await this.db.query(
+          `select distinct ok, reason, error, kind, name
+           from bot_events
+           where bot = $1 and at >= $3::timestamptz - interval '1 minute' and version = $2`,
+          [a.bot, a.fixed_version, a.started_at],
+        );
+        if (events.some(e => !e.ok && healSignature(a.bot, kindKey(classifyFailure(e.reason, e.error)), e.error ?? e.reason ?? "") === a.signature)) {
+          await this.db.query("update heal_attempts set state = 'failed', reason = 'The signature recurred on the published version' where id = $1", [a.id]);
+          continue;
+        }
+        const { rows: affected } = await this.db.query("select distinct kind, name from bot_events where id = any($1::bigint[])", [a.event_ids]);
+        if (Date.now() - new Date(a.finished_at).getTime() >= 3600_000 && affected.length && affected.every(e => events.some(p => p.ok && p.kind === e.kind && p.name === e.name))) {
+          await this.db.query("update heal_attempts set state = 'fixed', reason = 'Affected handlers succeeded and signature absent for an hour' where id = $1", [a.id]);
+        }
+      } catch (error) {
+        console.error(JSON.stringify({ type: "heal_observe_failed", attempt: a.id, bot: a.bot, error: clip(error, 200) }));
       }
     }
   }
@@ -212,7 +214,7 @@ export async function healPublishAttempt(db: Db, agent: string, request: string 
   const { rows } = await db.query(`select a.id::text, a.version, a.state, a.request_id,
     exists (select 1 from builder_sends s where s.owner = b.owner and s.source <> 'heal' and s.at > a.idle_checked_at) as chatted
     from heal_attempts a join app_bots b using (bot) where a.mode = 'on' and a.agent = $1 and a.bot = $2`, [agent, bot]);
-  return rows.find(a => a.request_id === request || resumeId(a.request_id) === request) ?? null;
+  return rows.find(a => a.request_id === request) ?? null;
 }
 
 export async function failHealPublish(db: Db, id: string, bot: string, reason: string): Promise<void> {
@@ -227,7 +229,7 @@ export async function recordHealPublish(db: Db, agent: string, request: string |
   const { rows: candidates } = await db.query(`select id::text, request_id from heal_attempts
     where mode = 'on' and state = 'prompted' and agent = $1 and bot = $2 and version < $3`, [agent, bot, version]);
   for (const candidate of candidates) {
-    if (candidate.request_id !== request && resumeId(candidate.request_id) !== request) continue;
+    if (candidate.request_id !== request) continue;
     const { rowCount } = await db.query("update heal_attempts set state = 'published', fixed_version = $2 where id = $1 and state = 'prompted'", [candidate.id, version]);
     if (!rowCount) continue;
     console.log(JSON.stringify({ type: "heal_published", bot, attempt: candidate.id, version }));

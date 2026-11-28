@@ -613,7 +613,7 @@ test("with none of its models listed, a round does nothing, logged once an hour;
   let now = Date.parse("2026-10-12T12:00:00Z");
   const errors: string[] = [];
   t.mock.method(console, "error", (line: string) => { errors.push(line); });
-  const modelReads = () => camelRun.calls.filter(call => call.path === "/v1/models?available=true").length;
+  const modelReads = () => camelRun.calls.filter(call => call.path === "/v2/models?available=true").length;
   const before = modelReads();
   camelRun.settings.models = [camelRun.model("anthropic/claude-sonnet-5-5"), azureLuna(false), camelRun.model("openai/gpt-6-luna", false)];
   await bot({ name: "waiting" });
@@ -647,7 +647,7 @@ test("with none of its models listed, a round does nothing, logged once an hour;
   assert.equal(camelRun.runs.at(-1).model, "azure/gpt-6-luna");
 
   // A list that can't be read: the last one serves.
-  camelRun.fail("GET", /^\/v1\/models$/, 500);
+  camelRun.fail("GET", /^\/v2\/models$/, 500);
   now += 61 * 60_000;
   assert.equal((await sweep.run())?.model, "azure/gpt-6-luna");
   assert.ok(errors.some(line => line.includes("bot_profiler_models_unread")));

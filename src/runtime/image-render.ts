@@ -30,6 +30,22 @@ export interface RenderedPng {
   height: number;
 }
 
+/**
+ * Optional pure-Workers / custom backend override for `renderSvgToPng` and `encodeRgbaToPng`.
+ * When registered (e.g. via `cf-image-render.ts` in Cloudflare Workers), native `sharp` is never loaded.
+ */
+export interface ImageRenderOverride {
+  renderSvgToPng?: (svg: string, options?: RenderSvgOptions) => Promise<RenderedPng>;
+  encodeRgbaToPng?: (rgba: Uint8Array, width: number, height: number) => Promise<RenderedPng>;
+}
+
+let imageRenderOverride: ImageRenderOverride | null = null;
+
+/** Register (or clear with `null`) a pure-Workers image rendering backend override. */
+export function registerImageRenderer(override: ImageRenderOverride | null): void {
+  imageRenderOverride = override;
+}
+
 let sharpModule: Promise<typeof sharp> | undefined;
 async function getSharp(): Promise<typeof sharp> {
   if (!sharpModule) {
@@ -347,6 +363,14 @@ export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}
   }
 
   const sanitized = sanitizeSvg(svg);
+  if (imageRenderOverride?.renderSvgToPng) {
+    return imageRenderOverride.renderSvgToPng(svg, {
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(background !== undefined ? { background } : {}),
+      ...(options.name !== undefined ? { name: options.name } : {}),
+    });
+  }
   const s = await getSharp();
 
   let meta: sharp.Metadata;
@@ -439,6 +463,9 @@ export async function encodeRgbaToPng(rgba: Uint8Array, widthInput: unknown, hei
   if (!(rgba instanceof Uint8Array)) throw new TypeError("rgba must be a Uint8Array or ArrayBuffer");
   if (rgba.byteLength !== expected) {
     throw new RangeError(`rgba byteLength is ${rgba.byteLength}; expected ${expected} (${width} * ${height} * 4 for RGBA8)`);
+  }
+  if (imageRenderOverride?.encodeRgbaToPng) {
+    return imageRenderOverride.encodeRgbaToPng(rgba, width, height);
   }
   const s = await getSharp();
   const buf = Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength);

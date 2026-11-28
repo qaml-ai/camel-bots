@@ -413,7 +413,9 @@ describe("a part's own width", () => {
   it("marks the steps it reaches", () => {
     expect(widthMarks(300)).toBe("");
     expect(widthMarks(560)).toBe("480 560");
-    expect(widthMarks(1000)).toBe("480 560 720");
+    expect(widthMarks(919)).toBe("480 560 720");
+    expect(widthMarks(920)).toBe("480 560 720 920");
+    expect(widthMarks(1000)).toBe("480 560 720 920");
   });
 });
 

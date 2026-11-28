@@ -7,9 +7,9 @@ import { managerFixture } from "./manager-fixture.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { Agents } from "@camelai/run";
 import { draftKey } from "../src/api/builder.ts";
 import { Drafts } from "../src/api/drafts.ts";
+import { sourceHash } from "../src/api/bots.ts";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -84,7 +84,7 @@ const ops = async (path: string) => {
 };
 
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
-const tools = `${publicUrl}/builder/mcp`;
+const tools = `${publicUrl}/builder/mcp/v2`;
 const builders = {} as Record<Who, Identity>;
 for (const who of Object.keys(USERS) as Who[]) {
   builders[who] = { subject: USERS[who].id, context: { builder: "user" }, agent: (await api(who, "POST", "/api/builder/session")).body.agentId };
@@ -92,12 +92,13 @@ for (const who of Object.keys(USERS) as Who[]) {
 let keys = 0;
 /** A tools/call as camelRun makes it, in run `run` (its request id). */
 const call = async (name: string, args: Record<string, unknown>, as: Identity, options: { run?: string } = {}) => {
+  const target = as.context.builder === "manager" ? `${publicUrl}/builder/mcp/v2/manager` : tools;
   const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": `k-${++keys}` } } };
-  const request = new Request(tools, {
+  const request = new Request(target, {
     method: "POST", body: JSON.stringify(message),
-    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: options.run ? { req: options.run } : {} })}` },
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(as, target, { claims: options.run ? { req: options.run } : {} })}` },
   });
-  const result = (await (await fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
+  const result = (await (await fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, value: result.isError || result._meta?.["camelrun/spawn"] ? text : JSON.parse(text) };
 };
@@ -119,15 +120,16 @@ async function invite(bot: string, username: string) {
 test("publish offers test settings and an editor can copy selected values after publishing", { skip }, async () => {
   const bot = (await api("ana", "POST", "/api/bots", { name: "test-welcome", description: "Welcomes people" })).body.id as string;
   const config = `/api/bots/${bot}/config`, offer = `${config}/test-settings`;
-  const runtime = new Agents({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }).runtime;
-  const volume = await new Drafts(db, runtime, id => draftKey(publicUrl, id)).volume(bot);
+  // The builder's draft and the saved code, in the bot's camelRun repo (as main's config tests make them).
+  const drafts = new Drafts(db, id => draftKey(publicUrl, id), camelRun.v2DraftsConfig);
+  const repoId = await drafts.ensureRepo(bot);
   const schema = {
     enabled: { type: "boolean", label: "Enabled", default: true },
     greeting: { type: "text", label: "Greeting", default: "Hello" },
   };
   const source = `export const manifest = { storage: "server", config: ${JSON.stringify(schema)} }; export default { async message() {} };`;
-  const save = (code: string) => db.query("update app_bots set saved_snapshot = $2 where bot = $1", [bot, camelRun.snapshot(volume.id, { "bot.ts": code })]);
-  await volume.write("bot.ts", source);
+  const save = (code: string) => db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot, camelRun.commitRepo(repoId, { "bot.ts": code }), sourceHash({ "bot.ts": code })]);
+  await drafts.write(bot, [{ path: "bot.ts", content: source }]);
   const preview = `${config}?preview=true`;
   const { revision, schemaVersion } = (await api("ana", "GET", preview)).body;
   assert.equal((await api("ana", "PATCH", preview, { values: { enabled: false, greeting: "Welcome!" }, revision, schemaVersion })).status, 200);

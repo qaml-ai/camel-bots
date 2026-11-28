@@ -47,10 +47,19 @@ export function createPool(connectionString: string, options: Omit<pg.PoolConfig
     connectionTimeoutMillis: 5_000, keepAlive: true, keepAliveInitialDelayMillis: 10_000, ...options,
   });
   // An idle client whose connection drops emits 'error' on the pool; unheard, that would crash the process.
-  pool.on("error", (error) => console.error("postgres:", error.message));
+  // On Workers/Hyperdrive, idle sockets are routinely closed by Hyperdrive between queries and during `pool.end()`;
+  // `pg.Pool` automatically discards dead idle clients, so suppress benign idle-socket close noise while keeping
+  // real errors loud.
+  pool.on("error", (error: Error) => {
+    if (error.message === "This socket has been closed.") return;
+    console.error("postgres:", error.message);
+  });
   // So does one that is checked out (the pool listens only while it is idle): the query it is in, or the next one,
   // fails, and `withClient` drops it.
-  pool.on("connect", (client) => client.on("error", (error) => console.error("postgres:", error.message)));
+  pool.on("connect", (client) => client.on("error", (error: Error) => {
+    if ((pool.ending || pool.ended) && error.message === "This socket has been closed.") return;
+    console.error("postgres:", error.message);
+  }));
   return pool;
 }
 

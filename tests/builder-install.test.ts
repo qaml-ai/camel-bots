@@ -147,8 +147,8 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.match(await notYours.text(), /doesn&#39;t own this bot/);
 
   // The tools, as camelRun calls them.
-  const tools = `${publicUrl}/builder/mcp`;
-  const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+  const tools = `${publicUrl}/builder/mcp/v2`;
+  const mcp = camelRun.recorded(request => fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; answer?: { action: "accept" | "decline"; content?: unknown } } = {}) => {
     const params = {
@@ -182,7 +182,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
   assert.equal(input.state, "pending");
   assert.equal((await api(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
   assert.equal(input.state, "answered");
-  assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.deepEqual(input.answer?.by, { via: "api", actor: USERS.ana.id });
   // Made again with the answer: where it went.
   // Its first go-live, and Ana is in the first-users test's arm that gets a hello (src/api/first-users.ts): camel-builder
   // offers it, as its call goes on (no DM card).

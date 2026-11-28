@@ -53,13 +53,13 @@ async function v1(modules: string[] = []) {
   return files;
 }
 
-type Config = Pick<TemplateUpdatesOptions, "dir" | "changelog" | "released" | "workers">;
+type Config = Pick<TemplateUpdatesOptions, "dir" | "changelog" | "released">;
 async function rig(t: TestContext, input: { files?: Record<string, string>; originals?: Record<string, string>; recorded?: boolean; config?: Config; real?: boolean } = {}) {
   const { pool: makePool } = await testDatabase();
   const db = makePool();
   const camel = await fakeCamelRun();
   t.after(async () => { await camel.close(); });
-  const drafts = new Drafts(db, new Agents({ apiKey: camel.apiKey, url: camel.url, fetch: camel.fetch }).runtime, bot => `bot-${bot}`);
+  const drafts = new Drafts(db, bot => `bot-${bot}`, camel.v2DraftsConfig);
   const versions = new Versions(db);
   const publication: { after?: () => Promise<void> } = {};
   const bots = new Bots({
@@ -73,12 +73,34 @@ async function rig(t: TestContext, input: { files?: Record<string, string>; orig
   const safety = { ...readChangelog(), entries: readChangelog().entries.map(entry => ({ ...entry, kind: "safety" as const })) };
   const config = input.config?.changelog || input.real ? input.config ?? {} : { changelog: safety, ...input.config };
   const makeService = (extra: Partial<TemplateUpdatesOptions> = {}) => new TemplateUpdates({ db, bots, drafts, versions, env, ...config, ...extra });
+  const repoHandle = (repoId: string) => ({
+    id: repoId,
+    write: async (path: string, content: string | Buffer) => {
+      await drafts.repoClient.write(repoId, {
+        puts: [Buffer.isBuffer(content) ? { path, base64: content.toString("base64") } : { path, content }],
+      });
+    },
+    read: async (path: string, opts?: { snapshot?: string }) => {
+      const res = await drafts.repoClient.readFile(repoId, path, opts?.snapshot ? { at: opts.snapshot } : undefined);
+      return { data: res.base64 ? Buffer.from(res.base64, "base64") : Buffer.from(res.content ?? "") };
+    },
+    readAll: async (opts?: { snapshot?: string }) => {
+      const res = await drafts.repoClient.readAll(repoId, opts?.snapshot ? { at: opts.snapshot } : undefined);
+      return { files: res.files.map(file => ({ path: "/" + file.path.replace(/^\/+/, "") })) };
+    },
+    snapshot: async (_opts?: { name?: string }) => ({ id: await drafts.repoClient.headCommit(repoId), seq: 0 }),
+    snapshots: async () => (await drafts.repoClient.history(repoId)).commits.map(c => ({ id: c.commit, pinned: true })),
+  });
   async function save(bot: string, files: Record<string, string>) {
-    const volume = await drafts.volume(bot);
-    const snapshot = camel.snapshot(volume.id, files);
-    const seq = await drafts.restore(bot, snapshot);
-    await bots.saveDraft(bot, files, { id: snapshot, seq });
-    return volume;
+    const repoId = await drafts.ensureRepo(bot);
+    const current = await drafts.repoClient.readAll(repoId);
+    const deletes = current.files.map(f => f.path.replace(/^\/+/, "")).filter(p => !(p in files));
+    const { commit } = await drafts.repoClient.write(repoId, {
+      puts: Object.entries(files).map(([path, content]) => ({ path, content })),
+      ...(deletes.length ? { deletes } : {}),
+    });
+    await bots.saveDraft(bot, files, { id: commit, seq: 0 });
+    return repoHandle(repoId);
   }
   async function add(bot: string, files: Record<string, string>, recorded = false) {
     await db.query("insert into discord_bots (bot, name) values ($1, $1)", [bot]);
@@ -380,16 +402,11 @@ for (const kind of ["unsaved", "saved", "notes"] as const) test(`${kind} draft c
   assert.equal(await w.live(), 2);
 });
 
-test("a builder with the bot open or a busy worker makes it wait", options, async t => {
-  let busy = true;
-  const w = await rig(t, { config: { workers: { holds: async () => busy } } });
+test("a builder with the bot open makes it wait", options, async t => {
+  const w = await rig(t);
   await w.db.query("insert into builder_agents (owner, agent, setup, open_bot) values ($1, 'builder', '', $2)", [OWNER, BOT]);
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "draft_in_progress");
   await w.db.query("update builder_agents set open_bot = null");
-  await w.db.query("insert into bot_workers (bot, owner, agent, started_at) values ($1, $2, 'worker', now())", [BOT, OWNER]);
-  assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "draft_in_progress");
-  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).reasonCode, "draft_in_progress");
-  busy = false;
   assert.equal((await w.service.sweep())[0].status, "applied");
 });
 
@@ -415,7 +432,7 @@ test("an edit that starts after publication leaves both the saved code and draft
   const saved = await w.drafts.saved(BOT);
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
   assert.equal(await w.live(), 2);
-  assert.deepEqual(await w.drafts.saved(BOT), saved);
+  assert.equal((await w.db.query("select saved_snapshot from app_bots where bot = $1", [BOT])).rows[0].saved_snapshot, saved.snapshot);
   assert.equal((await w.drafts.read(BOT)).files["NOTES.md"], "Started editing during the release");
   assert.equal((await w.rows())[0].detail.draftLeftAlone, true);
   assert.equal((await w.rows())[0].detail.draftStale, true);
@@ -569,7 +586,7 @@ test("dryRun lists every released bot, including unreadable sources, without wri
   await w.add("plain", { "bot.ts": "export const manifest = {}; export default { async message() {} };" });
   await w.add("current", (await assembleTemplate([])).files);
   await w.add("missing", w.files);
-  await w.db.query("update bot_versions set snapshot = null where bot = 'missing'");
+  await w.db.query("update bot_versions set snapshot = null, commit_sha = null where bot = 'missing'");
   await w.add("unreadable", w.files);
   const original = w.drafts.version.bind(w.drafts);
   w.drafts.version = async (bot, version) => { if (bot === "unreadable") throw new Error("Snapshot could not be read"); return original(bot, version); };
@@ -651,7 +668,7 @@ test("a bot's files past their total, or its bundle past the script limit, fail 
   const parts: Record<string, string> = {};
   for (let n = 0; n < 11; n++) parts[`lib/core/large${n}.ts`] = `export const large${n} = '${"x".repeat(250_000)}';\n`;
   const imports = Object.keys(parts).map((_, n) => `import { large${n} } from './large${n}.ts';`).join("\n");
-  parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log(${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")});\n`;
+  parts[PANEL] = `${imports}\n${files[PANEL]}\nconsole.log([${Object.keys(parts).filter(path => path !== PANEL).map((_, n) => `large${n}`).join(", ")}].join("").length);\n`;
   assert.ok(Object.values(parts).reduce((sum, text) => sum + Buffer.byteLength(text), 0) > BUNDLE_LIMITS.totalBytes);
   const w = await rig(t, { files, config: synthetic(parts) });
   const calls = w.camel.calls.length;
@@ -697,8 +714,7 @@ test("a draft edit during the check stops publication and remains retryable", op
 
 test("the sweep limit rotates past waiting bots and leaves notifications to the owner-notices poll", options, async t => {
   const w = await rig(t);
-  await w.add("waiting", w.files);
-  const volume = await w.drafts.volume("waiting");
+  const volume = await w.add("waiting", w.files);
   await volume.write("NOTES.md", "Owner is editing");
   await w.add("later", w.files);
   const service = w.makeService();
@@ -925,7 +941,7 @@ test("durable sweep checks cover five bots exactly once in three limited passes,
   await w.add("a-current", files);
   await w.add("b-plain", { "bot.ts": "export const manifest = {}; export default { async message() {} };" });
   await w.add("c-missing", files);
-  await w.db.query("update bot_versions set snapshot = null where bot = 'c-missing'");
+  await w.db.query("update bot_versions set snapshot = null, commit_sha = null where bot = 'c-missing'");
   const waiting = await w.add("d-waiting", await v1());
   await waiting.write("NOTES.md", "Work in progress");
   const version = w.drafts.version.bind(w.drafts);

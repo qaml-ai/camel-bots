@@ -18,8 +18,8 @@ import { DiscordModal, ModalLoading, modalShape } from "./modal";
  * stays on screen while the next one loads, so the message never flashes back to its loading shape; a preview that
  * fails says so inside its frame, and the fields go on working.
  *
- * Its place (index.css, `.dash-form.has-preview`): beside the fields, on the right and staying in view while the page
- * scrolls, when the form is at least 720px wide; under the fields, over the form's button, when it is narrower.
+ * From 920px of form width the preview has at least 520px beside the fields and stays in view while the page
+ * scrolls. In a narrower form it sits under the fields, above the button.
  */
 
 /** How long after the last change the preview asks again. */

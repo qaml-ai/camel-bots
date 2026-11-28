@@ -12,7 +12,6 @@ const MAX_LOT_MS = 400 * 86_400_000;
 export const MICROS = 1_000_000;
 export const TEAM_DAILY_USD = 1_000;
 export const TEAM_ALLOWANCE_MICROS = TEAM_DAILY_USD * MICROS;
-export const DEFAULT_BUCKET = "default";
 const MAX_AMOUNT = 1_000_000 * MICROS;
 const BUCKET_NAME = /^[A-Za-z0-9_.:@/-]{1,100}$/;
 const ALLOWANCE_KEY = /^(?:[A-Za-z0-9_.:@/-]{1,100}\*?|\*)$/;

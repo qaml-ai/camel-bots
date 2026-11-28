@@ -81,8 +81,8 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 // The tool, as camelRun calls it: an identity token for the agent, the call's idempotency key in _meta, and once the
 // person answered, their answer (inputResponses).
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
-const tools = `${publicUrl}/builder/mcp`;
-const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+const tools = `${publicUrl}/builder/mcp/v2`;
+const mcp = camelRun.recorded(request => fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
 const asAna = await agentOf(ana, "ana");
@@ -157,7 +157,7 @@ test("connect: asked in the chat, added on the card's page for the owner only, n
   assert.deepEqual([added.body.app.id, added.body.app.name, added.body.app.status, added.body.answered], [sparky.id, "Sparky", "ready", true]);
   assert.equal(sparky.endpoint, `${publicUrl}/interactions/${sparky.id}`);
   assert.equal(input.state, "answered");
-  assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.deepEqual(input.answer?.by, { via: "api", actor: USERS.ana.id });
   assert.equal(input.answer?.content, undefined);
   assert.deepEqual((await api(ana, "GET", `/api/builder/token-requests/${id}`)).body.app, { id: sparky.id, name: "Sparky", status: "ready" });
   assert.equal((await api(ana, "GET", `/api/builder/token-requests/${id}`)).body.state, "done");

@@ -217,13 +217,18 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
             className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent"
           />
         </div>
-        {/* Phones have no Enter that sends. */}
         <button
           type="button"
           aria-label={t("Send")}
+          title={t("Send")}
           disabled={!sendable}
           onClick={send}
-          className="mr-1.5 mb-1.5 grid size-8 flex-none place-items-center rounded-md text-muted-foreground hover:text-dc-strong disabled:opacity-40 md:hidden"
+          className={cn(
+            "mr-1.5 mb-1.5 grid size-8 flex-none place-items-center rounded-md transition-colors disabled:opacity-40",
+            sendable
+              ? "bg-brand text-white hover:bg-brand/90"
+              : "text-muted-foreground",
+          )}
         >
           <SendHorizontal className="size-4" />
         </button>

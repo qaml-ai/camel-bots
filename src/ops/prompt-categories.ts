@@ -91,17 +91,6 @@ type DueIdea = DuePrompt & { source: "idea" };
 export const isSlug = (slug: string) => /^[a-z0-9_]{1,64}$/.test(slug);
 
 /**
- * The same graph the migration seeds, read from its SQL: the categories docs and the offline analysis use, without a
- * database (migrations/202611011928_prompt_categories.sql is the one source). A row that does not parse is left out.
- */
-export function seedCategories(sql: string): Array<{ slug: string; label: string; parent: string | null; description: string }> {
-  const rows = [...sql.matchAll(/\('([a-z0-9_]{1,64})', '((?:[^']|'')+)', (null|'[a-z0-9_]{1,64}'), '((?:[^']|'')*)', true\)/g)];
-  return rows.map(([, slug, label, parent, description]) => ({
-    slug: slug!, label: label!.replace(/''/g, "'"), parent: parent === "null" ? null : parent!.replace(/'/g, ""), description: description!.replace(/''/g, "'"),
-  }));
-}
-
-/**
  * The graph's nodes: the seeded rows, and any a person added. A retired node is not an option (nothing is put in it);
  * its days' counts still show under its name, in `categoryGraph` alone.
  */

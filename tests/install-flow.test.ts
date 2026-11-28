@@ -3,9 +3,8 @@
 // before webhook.incoming was dropped still finish) and `/camel add` and `/camel remove`.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { Agents } from "@camelai/run";
 import { draftKey } from "../src/api/builder.ts";
-import { Bots } from "../src/api/bots.ts";
+import { Bots, sourceHash } from "../src/api/bots.ts";
 import { Drafts } from "../src/api/drafts.ts";
 import { ApiError } from "../src/api/http.ts";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -405,14 +404,14 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     assert.equal(made.status, 201);
     const id = made.body.id, path = `/api/bots/${id}`, preview = `${path}/config?preview=true`;
     const db = pool();
-    const runtime = new Agents({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }).runtime;
-    const volume = await new Drafts(db, runtime, bot => draftKey(publicUrl, bot)).volume(id);
+    const drafts = new Drafts(db, bot => draftKey(publicUrl, bot), camelRun.v2DraftsConfig);
+    const repoId = await drafts.ensureRepo(id);
     const source = `export const manifest = { storage: "server", config: {
       greeting: { type: "text", label: "Greeting", default: "Hello" }, enabled: { type: "boolean", label: "Enabled", default: true },
       farewell: { type: "text", label: "Farewell", default: "Bye" }
     } }; export default { async message() {} };`;
-    await volume.write("bot.ts", source);
-    await db.query("update app_bots set saved_snapshot = $2 where bot = $1", [id, camelRun.snapshot(volume.id, { "bot.ts": source })]);
+    await drafts.write(id, [{ path: "bot.ts", content: source }]);
+    await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [id, camelRun.commitRepo(repoId, { "bot.ts": source }), sourceHash({ "bot.ts": source })]);
     const { revision, schemaVersion } = (await call(ana, "GET", preview)).body;
     assert.equal((await call(ana, "PATCH", preview, { values: { greeting: "Welcome!", enabled: false, farewell: "See you!" }, revision, schemaVersion })).status, 200);
     const state = async (query = "") => {

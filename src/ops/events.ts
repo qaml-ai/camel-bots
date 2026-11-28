@@ -1,7 +1,17 @@
 import type { Db } from "../db.ts";
+import type { AnalyticsSink } from "../analytics/index.ts";
 import { redactTokens } from "../discord/apps.ts";
 import { DISCORD_INVALID_WINDOW_MIN, setDiscordPeers, takeDiscordResponses } from "../discord/invalid-requests.ts";
 import { takeLimitHits } from "./limit-hits.ts";
+
+/** Per-database optional ClickHouse dual-write sink registered by createNode(). */
+const analyticsSinks = new WeakMap<object, AnalyticsSink>();
+
+/** Register (or clear with null) the ClickHouse dual-write sink for opsEvent() calls on this Db pool. */
+export function registerOpsAnalyticsSink(db: Db, sink: AnalyticsSink | null): void {
+  if (sink) analyticsSinks.set(db, sink);
+  else analyticsSinks.delete(db);
+}
 
 /**
  * Operational events (ops_events, migrations/035_ops.sql): what the operator API and the watcher read that was only a
@@ -180,6 +190,13 @@ export function scrub(value: unknown, chars = ERROR_CHARS): string {
   return clip(redactSecrets(String(value instanceof Error ? value.message : value).slice(0, chars + 512).replace(/\s+/g, " ")), chars);
 }
 
+/** Safe JSON for Postgres jsonb: strips NUL escapes (\u0000) and replaces lone surrogates with U+FFFD. */
+function safeOpsJsonb(detail: Record<string, unknown>): string {
+  return JSON.stringify(detail)
+    .replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1")
+    .replace(/(?<!\\)((?:\\\\)*)\\ud[89a-f][0-9a-f]{2}/gi, "$1\\ufffd");
+}
+
 /** Record one event; returns once written (or dropped), and never throws. */
 export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, detail: Record<string, unknown> | null = null, node: string | null = null): Promise<void> {
   const now = Math.floor(Date.now() / 60_000);
@@ -193,8 +210,23 @@ export function opsEvent(db: Db, kind: OpsEventKind, subject: string | null, det
   if (!UNLIMITED.has(kind) && ++count > PER_MINUTE) return Promise.resolve();
   const failed = (error: unknown) => console.error(JSON.stringify({ type: "ops_event_failed", kind, error: (error as Error).message }));
   try {
-    return db.query("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4)", [kind, subject, detail && JSON.stringify(detail), node])
-      .then(() => undefined, failed);
+    const cleanSubject = subject === null ? null : subject.replaceAll("\0", "");
+    const cleanDetail = detail && safeOpsJsonb(detail);
+    return db.query<{ id?: string | number; at?: Date }>("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4) returning id, at", [kind, cleanSubject, cleanDetail, node])
+      .then(result => {
+        const sink = analyticsSinks.get(db);
+        if (sink) {
+          const row = result?.rows?.[0];
+          sink.recordOpsEvent({
+            id: row?.id ?? 0,
+            kind,
+            subject: cleanSubject,
+            detail: cleanDetail ?? "",
+            node,
+            at: row?.at ?? new Date(),
+          });
+        }
+      }, failed);
   } catch (error) {
     failed(error);
     return Promise.resolve();

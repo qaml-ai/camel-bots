@@ -77,6 +77,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       z.string().regex(/^\S+( \S+){4}$/, "a cron string has five fields"),
       z.number().int().min(60_000, "at least a minute").max(31 * 24 * 3600_000, "at most 31 days"),
     ]),
+    scope: z.enum(["bot", "guild"]).optional(),
   })).max(25).refine(unique, "schedule names must be unique").optional(),
   agents: z.record(name, z.strictObject({
     instructions: z.string().min(1).max(AGENT_LIMITS.instructions),
@@ -179,8 +180,8 @@ function toolSpecs(described: unknown): { tools: BotToolSpec[] } | { problems: s
   return problems.length ? { problems } : { tools };
 }
 
-/** A script's load (loadScript): its top level alone, no event, with a second of CPU. */
-const loadRun = (script: string): ScriptRun => ({ script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 1_000, wallMs: 10_000 } });
+/** A script's load (loadScript): its top level alone, no event, with two seconds of CPU (for large multi-module bundles). */
+const loadRun = (script: string): ScriptRun => ({ script, event: null, handler: null, limits: { ...EVENT_LIMITS.defaults, cpuMs: 2_000, wallMs: 10_000 } });
 
 /**
  * How long the code v8-exec gets to load this script is, in characters (the prelude and the script, as loadScript sends

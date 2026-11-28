@@ -1,7 +1,7 @@
 import { CONFIG_CHANNEL_KINDS } from "@shared/bot-config";
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS, VIDEO_STATES } from "@shared/creators";
 import { z } from "zod";
-import { DEFAULT_VOICE, type VoiceCharacter } from "@shared/voices";
+import { DEFAULT_VOICE } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
 import { SAFETY_DEFAULTS } from "@shared/safety-limits";
 import type { APP_ERROR_REASONS, APP_ERROR_STAGES, AppPage } from "@shared/app-start";
@@ -939,6 +939,8 @@ export const botSecretSchema = z.object({ hosts: z.array(z.string()).nullable(),
 export type BotSecret = z.infer<typeof botSecretSchema>;
 export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });
 export type BotSecrets = z.infer<typeof botSecretsSchema>;
+export const secretAskSchema = z.object({ asked: z.boolean(), hosts: z.array(z.string()).optional(), inBody: z.boolean().optional() });
+export type SecretAsk = z.infer<typeof secretAskSchema>;
 export const serverProfileSchema = z.object({ profile: botProfileSchema.nullable(), servers: z.array(serverIdentitySchema) });
 export type ServerProfile = z.infer<typeof serverProfileSchema>;
 /** A change to a bot's server profile: images are data: URIs (PNG, JPEG or GIF); null removes a field; absent keeps it. */
@@ -1207,12 +1209,6 @@ export type PreviewRequest = { clientId?: string } & PreviewPlace & (
   | { kind: "speech"; content: string }
 );
 
-/** A live voice test: the call's socket for the browser (its token in the URL), and whether the bot talks. */
-export const voiceTestSchema = z.object({ session: z.string(), url: z.string(), expiresAt: z.union([z.number(), z.string()]), speaks: z.boolean() });
-export type VoiceTest = z.infer<typeof voiceTestSchema>;
-/** How the bot is in the live call: ctx.voice.join's options. */
-export interface VoiceTestOptions { voice?: string | VoiceCharacter; style?: string; bargeIn?: boolean; pauseMs?: number; language?: string; vocabulary?: string[] }
-
 /** A file uploaded to a test channel, to attach to a message there. */
 export const previewFileSchema = z.object({
   id: z.string(),
@@ -1391,12 +1387,6 @@ export type Dictation = z.infer<typeof dictationSchema>;
 /** A file attached to a message to camel-builder (POST /api/builder/files), named in the message by its path. */
 export const builderFileSchema = z.object({ path: z.string(), name: z.string(), contentType: z.string(), size: z.number() });
 export type BuilderFile = z.infer<typeof builderFileSchema>;
-/**
- * A browser token to watch one of camel-builder's workers: the chat's own (the agent handler's `token` action), whose
- * `children` scope reads camel-builder's workers by their ids; and where camelRun is.
- */
-export const workerTokenSchema = z.object({ token: z.string(), expiresAt: z.number(), url: z.string() });
-export type WorkerToken = z.infer<typeof workerTokenSchema>;
 
 /** The person's camel-builder chat: its route, its agent (null until it first opens), and the bot whose draft it has open. */
 /** The person's camel-builder budget today (UTC): what their builder's turns and their previews' AI spent of it. */

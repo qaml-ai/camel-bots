@@ -7,6 +7,8 @@ import type { BotEvent } from "../src/types.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { VoiceCalls, type Link, type VoiceOptions } from "../src/app/voice.ts";
 import { createVoiceV2 } from "../src/app/voice-v2/index.ts";
+import { resolveVoiceEndReason, VoiceService } from "../src/app/voice-v2/service.ts";
+import { HostError } from "../src/discord/index.ts";
 import { Opus } from "../src/app/voice-v2/media/opus.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { Shard } from "../src/discord/gateway.ts";
@@ -57,16 +59,13 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   const v2 = createVoiceV2({ ...opts, camelRun: new CamelRun(run.config), objects, outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
   const voice = new VoiceCalls({ ...opts, v2 });
   t.after(() => v2.close());
-  assert.equal(await v2.handles(bot), false);
-  await db.query("update app_bots set voice_v2 = true where bot = $1", [bot]);
-  assert.equal(await v2.handles(bot), true);
 
   const webhook = async (id: string, type: string, fields: object) => {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const body = JSON.stringify({ id, type, created: Number(timestamp), data: { session: "vc_fixture", provider: "openai", metadata: { botId: bot }, ...fields } });
-    const signature = createHmac("sha256", secret).update(`${id}.${timestamp}.${body}`).digest("base64");
+    const signature = createHmac("sha256", opts.webhookSecret).update(`${timestamp}.${body}`).digest("hex");
     const result = await voice.webhook(new Request("http://test/webhooks/camelrun", { method: "POST", body,
-      headers: { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` } }));
+      headers: { "x-camelrun-signature": `t=${timestamp},v1=${signature}` } }));
     assert.equal(result.status, 204);
   };
   const member = (id: string, name: string) => ({ user_id: id, channel_id: channel, member: { user: { id, username: name.toLowerCase(), global_name: name } } });
@@ -181,7 +180,7 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   finally { console.log = previousLog; }
   assert.ok(logged.some(line => JSON.parse(line).type === "voice_agent_replied" && JSON.parse(line).late === true));
   await voice.say(bot, guild, "Say this now");
-  assert.equal(run.calls.find(call => call.path === "/v1/speech")?.body.text, "Say this now");
+  assert.equal(run.calls.find(call => call.path === "/v2/speech")?.body.text, "Say this now");
   await until(() => run.events.find(event => event.item?.content[0].text === "[You said this aloud just now, as the bot's code had you say it] Say this now"), "speech note after playback");
   const recording = await voice.recordStart(bot, guild, { tracks: "speakers" });
   await discord.speak(ana, 7000, Array.from({ length: 20 }, (_, i) => speechPacket(i)), 20);
@@ -225,11 +224,128 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   assert.ok(!latencyLogged.some(line => line.includes("Hey Mochi") || line.includes("Say this now")), "no transcript text in log lines");
   assert.deepEqual(await v2.handle({ app, guild, session: "vc_fixture", command: { op: "metrics" } }), { firstAudioMs: [latency[0].ms] });
 
-  await db.query("update app_bots set voice_v2 = false where bot = $1", [bot]);
-  assert.equal(await v2.handles(bot), false);
   assert.deepEqual(await voice.leave(bot, guild), { left: true });
   assert.deepEqual(run.calls.at(-1)?.body, { reason: "requested" });
   assert.equal(run.calls.at(-1)?.path, "/v2/voice/calls/vc_fixture/end");
   assert.equal(ops.at(-1)?.d.channel_id, null);
   assert.equal((await db.query("select * from voice_calls where bot = $1", [bot])).rowCount, 0);
+});
+
+test("voice v2 preserves non-error terminal reasons (budget/empty/max_duration) over channel-close error races and handles /internal/voice-v2 409 errors cleanly", async t => {
+  assert.equal(resolveVoiceEndReason("error", "budget"), "budget");
+  assert.equal(resolveVoiceEndReason("error", "max_duration"), "max_duration");
+  assert.equal(resolveVoiceEndReason("error", "requested"), "requested");
+  assert.equal(resolveVoiceEndReason("error", "idle"), "idle");
+  assert.equal(resolveVoiceEndReason("error", "empty"), "empty");
+  assert.equal(resolveVoiceEndReason("empty", "error"), "empty");
+  assert.equal(resolveVoiceEndReason("requested", "error"), "requested");
+  assert.equal(resolveVoiceEndReason("error", null), "error");
+
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into discord_bots (bot, name) values ($1, 'Mochi')", [bot]);
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query("insert into app_bots (bot, owner) values ($1, 'owner')", [bot]);
+  await db.query("insert into discord_bindings (bot, guild) values ($1, $2)", [bot, guild]);
+
+  const v2 = new VoiceService({
+    db,
+    node: "voice-v2-node-a",
+    internalSecret: "internal",
+    directory: new PgBotDirectory(db),
+    restOf: async () => ({ get: async () => ({}) as never, post: async () => ({}) as never }),
+    accept: async () => true,
+    camelRun: new CamelRun({ url: "https://camelrun.test", apiKey: "k", fetch: async () => Response.json({}) }),
+    objects: new MemoryObjectStore(),
+    outbound: { fetchBytes: async () => { throw new Error("unused"); } },
+    fetch: async () => Response.json({ error: "The node is no longer holding this voice call" }, { status: 409 }),
+  });
+  t.after(() => v2.close());
+
+  // 1. Webhook settles `budget` first, then a lagging `error` settlement arrives: must keep `budget` in voice_sessions_ended.
+  const budgetSession = "vc_budget_race_1";
+  await v2.webhook({
+    id: "evt_budget_1",
+    type: "voice.session.ended",
+    data: {
+      session: budgetSession,
+      provider: "openai",
+      metadata: { botId: bot, guild },
+      reason: "budget",
+      costUsd: 0.42,
+      startedAt: Date.now() - 60_000,
+      endedAt: Date.now(),
+      turns: 4,
+      audioSeconds: 20,
+    },
+  });
+  await v2.webhook({
+    id: "evt_error_late_1",
+    type: "voice.session.ended",
+    data: {
+      session: budgetSession,
+      provider: "openai",
+      metadata: { botId: bot, guild },
+      reason: "error",
+      costUsd: 0.42,
+      startedAt: Date.now() - 60_000,
+      endedAt: Date.now(),
+      turns: 4,
+      audioSeconds: 20,
+    },
+  });
+  const { rows: [budgetRow] } = await db.query<{ reason: string }>(
+    "select reason from voice_sessions_ended where session = $1",
+    [budgetSession],
+  );
+  assert.equal(budgetRow?.reason, "budget", "must not overwrite budget with error");
+
+  // 2. Local channel-close writes `error` first, then camelRun webhook arrives with `budget`: must upgrade to `budget`.
+  const upgradeSession = "vc_budget_race_2";
+  await v2.webhook({
+    id: "evt_error_early_2",
+    type: "voice.session.ended",
+    data: {
+      session: upgradeSession,
+      provider: "openai",
+      metadata: { botId: bot, guild },
+      reason: "error",
+      costUsd: 0.1,
+      startedAt: Date.now() - 30_000,
+      endedAt: Date.now(),
+      turns: 2,
+      audioSeconds: 10,
+    },
+  });
+  await v2.webhook({
+    id: "evt_budget_late_2",
+    type: "voice.session.ended",
+    data: {
+      session: upgradeSession,
+      provider: "openai",
+      metadata: { botId: bot, guild },
+      reason: "budget",
+      costUsd: 0.15,
+      startedAt: Date.now() - 30_000,
+      endedAt: Date.now(),
+      turns: 3,
+      audioSeconds: 12,
+    },
+  });
+  const { rows: [upgradedRow] } = await db.query<{ reason: string }>(
+    "select reason from voice_sessions_ended where session = $1",
+    [upgradeSession],
+  );
+  assert.equal(upgradedRow?.reason, "budget", "must upgrade error to budget when camelRun reports budget");
+
+  // 3. Cross-node `/internal/voice-v2` 409 HostError response propagates cleanly as HostError.
+  await db.query("insert into nodes (node, session, expires_at) values ('voice-v2-node-b', 'sess-b', now() + interval '5 minutes')");
+  await db.query("insert into app_nodes (node, url) values ('voice-v2-node-b', 'http://peer.internal:8080')");
+  await assert.rejects(
+    v2.command(
+      { app, guild, bot, channel, node: "voice-v2-node-b", state: "live", session: "vc_remote", created_at: new Date(), speak: true, options: {}, recording: null },
+      { op: "say", pcm: new Uint8Array([1, 2, 3]), text: "hi" },
+    ),
+    (err: unknown) => err instanceof HostError && err.message === "The node is no longer holding this voice call",
+  );
 });

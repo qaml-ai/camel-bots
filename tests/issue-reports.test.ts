@@ -84,17 +84,18 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 };
 
 type Identity = { subject: string; context: Record<string, unknown>; agent: string };
-const tools = `${publicUrl}/builder/mcp`;
-const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+const tools = `${publicUrl}/builder/mcp/v2`;
+const mcp = camelRun.recorded(request => fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
 const asAna = await agentOf(ana, "ana");
 const asBo = await agentOf(bo, "bo");
 const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string } = {}) => {
   const params = { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) };
-  const answer = await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, options.as ?? asAna))).json();
-  // Arguments that don't fit the tool's schema are a JSON-RPC error.
-  if (answer.error) return { error: true, value: String(answer.error.message) };
+  const response = await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, options.as ?? asAna));
+  const answer = await response.json();
+  // Arguments that don't fit the tool's schema are a JSON-RPC error; unauthorized callers get HTTP 403.
+  if (answer.error) return { error: true, value: String(answer.error.message ?? answer.error) };
   const { result } = answer;
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
@@ -191,8 +192,8 @@ test("reports remove bot tokens and editor invites before storage and email", as
 });
 
 test("only the agent's own person's camel-builder may report; bad arguments are refused", async () => {
-  assert.match((await tool("report_issue", { kind: "bug", summary: "x" }, { as: { ...asAna, context: { bot: anaBot } } })).value, /not a camel-builder chat/);
-  assert.match((await tool("report_issue", { kind: "bug", summary: "x" }, { as: { ...asAna, subject: USERS.bo.id } })).value, /not its person's camel-builder/);
+  assert.match((await tool("report_issue", { kind: "bug", summary: "x" }, { as: { ...asAna, context: { bot: anaBot } } })).value, /not active on v2|not a camel-builder chat/);
+  assert.match((await tool("report_issue", { kind: "bug", summary: "x" }, { as: { ...asAna, subject: USERS.bo.id } })).value, /not active on v2|not its person's camel-builder/);
   assert.match((await tool("report_issue", { kind: "bug", summary: "   " })).value, /summary: say in a sentence/);
   assert.match((await tool("report_issue", { kind: "bug", summary: "x".repeat(201) })).value, /at most 200 characters/);
   assert.match((await tool("report_issue", { kind: "bug", summary: "x", details: "y".repeat(4_001) })).value, /details: at most 4000/);

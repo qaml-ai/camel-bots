@@ -3,7 +3,7 @@ import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
-import { Agents, InputRequired, publishTool, schema, tool, type ProjectFile, type ProjectVersion, type Project, type AgentInput, type DefinitionInput, type EndUser, type Mount, type Tool, type ToolContext } from "@camelai/run";
+import { InputRequired, schema, tool, type AgentInput, type EndUser, type Tool, type ToolContext } from "@camelai/run";
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -16,16 +16,16 @@ import { APPROVED_TOOLS, editorApprovalReason, otherServerReason, unknownBotReas
 import { maskSecrets } from "../shared/secrets.ts";
 import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
-import { CamelRun, type RequestRecord } from "../app/camelrun.ts";
+import { CamelRun } from "../app/camelrun.ts";
 import { BuilderReadUnavailable, readBuilder } from "../app/builder-read.ts";
-import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, V2_COMPACT_THRESHOLD_TOKENS, isBuilderV2Identity, sniffImageMime, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
+import { BuilderV2, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH, V2_COMPACT_ON_IDLE, V2_COMPACT_THRESHOLD_TOKENS, isBuilderV2Identity, sniffImageMime, v2RuntimeUrl, type BuilderV2Config, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { activityCanOpen, activityChecklist, activityDone, activityNext, activitySetupUrl, appHealth, appView, inDiscordBrief } from "./apps.ts";
 import { EDITOR_INVITE_MESSAGE, editorInviteReplay, inviteEditor, removeBotSecret, turnOffPublicLink } from "./bot-page-actions.ts";
 import { botPageUrl, botPageView, pagePausedSchedules, sharedAiFromToday, sharedAiState } from "./bot-page-view.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
-import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_TOOLS, workerAudience } from "./bot-workers.ts";
-import { BotManagers, managerAudience, personWords, type ManagerNotice } from "./bot-managers.ts";
+import { BotWorkers, HEAL_TOOLS, WORKER_TOOLS } from "./bot-workers.ts";
+import { BotManagers, personWords, type ManagerNotice } from "./bot-managers.ts";
 import { Sharing, botAccess, workedBy, type BotAccess } from "./sharing.ts";
 import { changesVia } from "./bot-changes.ts";
 import { failureGroups } from "../ops/heal.ts";
@@ -40,7 +40,7 @@ import { recordCopies } from "../templates/record.ts";
 import type { PagePlan, TemplateUpdates, UpdateFile } from "../templates/update.ts";
 import { DASHBOARD_NEXT, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { liveForms } from "../templates/fit.ts";
-import { DraftProject, DraftWriteError, Drafts, draftOf, draftOfRepo, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
+import { DraftWriteError, Drafts, draftOfRepo, type Draft } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
 import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
@@ -125,16 +125,6 @@ export function builderTemplates(value: string | undefined): boolean {
   throw new Error(`BUILDER_TEMPLATES is on or off: not "${value}"`);
 }
 
-/** The thinking levels BUILDER_THINKING takes: camelRun's (a model's catalog entry says which of them it has). */
-export const BUILDER_THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-export type BuilderThinking = typeof BUILDER_THINKING[number];
-/** BUILDER_THINKING as a level: undefined when unset or empty, an error for anything else. */
-export function builderThinking(value: string | undefined): BuilderThinking | undefined {
-  if (!value) return undefined;
-  if (!(BUILDER_THINKING as readonly string[]).includes(value)) throw new Error(`BUILDER_THINKING is one of ${BUILDER_THINKING.join(", ")}: not "${value}"`);
-  return value as BuilderThinking;
-}
-
 export interface BuilderConfig {
   publicLinks?: Pick<import("./public-links.ts").PublicLinks, "view" | "turnOff">;
   creditLedger?: Pick<import("../app/credit-ledger.ts").CreditLedger, "today">;
@@ -143,25 +133,17 @@ export interface BuilderConfig {
   auth: Auth;
   camelRun: { url: string; apiKey: string; fetch?: typeof globalThis.fetch };
   v2Tenant?: BuilderV2Tenant;
-  /** The native v2 builder can take a new default while legacy v1 turns drain. */
+  /** The native v2 builder model (`BUILDER_V2_MODEL`). */
   v2Model?: string;
   /** Optional override model for v2 bot managers and workers (`MANAGER_V2_MODEL`); falls back to `v2Model ?? model`. */
   v2ManagerModel?: string;
   /** Attach CamelRun v2 First-Class Skills to v2 builder & manager agents and drop redundant guide/SDK MCP tools (default `true`). */
   v2Skills?: boolean;
-  /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp`. */
+  /** Where camelRun reaches this app's tools: `<publicUrl>/builder/mcp/v2`. */
   publicUrl: string;
-  /**
-   * Other URLs the app answers at (https://bots-next.camelai.com): the tools also accept identity tokens for
-   * `<alias>/builder/mcp`, which an agent still on an older revision of the definition carries.
-   */
+  /** Other URLs the app answers at (e.g. https://bots-next.camelai.com). */
   publicAliases?: string[];
   model?: string;
-  /**
-   * How hard its model thinks (BUILDER_THINKING), its workers' too; unset, no level is sent and the model's own
-   * default applies.
-   */
-  thinking?: BuilderThinking;
   /** Bots' source (the node's, shared with Bots); made here when not given. */
   drafts?: Drafts;
   /** Bring-your-own Discord apps, for the tools about them; absent when they are off. */
@@ -185,6 +167,10 @@ export interface BuilderConfig {
   prompt?: PromptMode;
   /** The About me line test is on (src/discord/bio-test.ts): set_bot_profile says its line too. */
   bioTest?: boolean;
+  /** How long a manager brief's in-process follow loop waits (0 disables background follow on stateless Workers). */
+  managerFollowMs?: number;
+  /** Optional queue/serverless hook invoked when `managers.follow(id)` runs with `managerFollowMs === 0`. */
+  managerOnFollow?: (id: string) => void;
   /**
    * Paid credits (docs/paid-credits.md), there only when CREDIT_SKUS is set: a used-up day says to buy credits, and
    * camel-builder is told of free AI and credits (creditsNote). Absent, all is as before.
@@ -365,9 +351,6 @@ export const DISCORD_DM_REF = "discord-dm";
 /** The longest message the chat takes, in characters (413 above it). */
 export const MAX_MESSAGE = 8_000;
 
-/** camelRun's id for the run that resumes a turn suspended in `request` once its inputs are answered (resumeId there). */
-export const resumeId = (request: string) => `resume_${createHash("sha256").update(request).digest("hex").slice(0, 40)}`;
-
 /** The person's message as camel-builder gets it: what leads it (Builder.lead), then their own words. */
 export const led = (lead: { text: string | null }, text: string) => lead.text ? `${lead.text}\n\n${text}` : text;
 
@@ -404,12 +387,6 @@ const TOOLS_PATH = "/builder/mcp";
 export const PRODUCTION_URL = "https://bots.camelai.com";
 /** How long a question camel-builder asks waits for an answer (a new message closes it sooner). */
 const INPUT_EXPIRES_SECONDS = 86_400;
-/**
- * The most context one of camel-builder's model requests carries (camelRun's runLimits.contextTokens): older turns are
- * summarized below it. Each request reads the whole context from the cache, so a builder chat that ran for days would
- * otherwise pay for all of it on every step, up to the model's million-token window.
- */
-export const BUILDER_CONTEXT_TOKENS = 250_000;
 /**
  * The longest one of camel-builder's runs may take (camelRun's runLimits.maxSeconds): past it, the run ends before its
  * next model request (stopped turn_limit), and the chat, a DM or the ChatGPT app says so, with how to go on ("continue").
@@ -573,15 +550,6 @@ export function definitionKey(publicUrl: string): string {
   return `camel-builder-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
 }
 
-/** The builder tools' audience: this environment's builder (definitionKey), in camelRun's namespace for the tenant. */
-export function builderAudience(tenant: string, publicUrl: string): string {
-  return `urn:camelrun:${tenant}:${definitionKey(publicUrl)}`;
-}
-
-/** The definition, with what camelRun takes that the SDK's DefinitionInput does not name yet. */
-type ToolSource = NonNullable<DefinitionInput["mcpServers"]>[number] & { approval?: { tools: Record<string, "always" | "never"> } };
-type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: number }; mcpServers: ToolSource[]; runLimits: { contextTokens: number; maxSeconds: number } };
-
 /**
  * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
  * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
@@ -602,6 +570,11 @@ const DRAW_SIZES = { picture: "1024x1024", banner: "1536x1024" } as const;
 const WORKSPACE = "/workspace";
 /** A WebP file, by its bytes ("RIFF", its length, "WEBP"): own apps' pictures may be one. */
 const isWebp = (bytes: Uint8Array) => bytes.length > 12 && Buffer.from(bytes.subarray(0, 4)).toString("latin1") === "RIFF" && Buffer.from(bytes.subarray(8, 12)).toString("latin1") === "WEBP";
+const EXT_MIME: Record<string, string> = {
+  txt: "text/plain", md: "text/markdown", json: "application/json", csv: "text/csv",
+  pdf: "application/pdf", ogg: "audio/ogg", mp3: "audio/mpeg", wav: "audio/wav",
+};
+const mimeForPath = (path: string) => EXT_MIME[path.split(".").pop()?.toLowerCase() ?? ""];
 /** A file's type: a picture's from its bytes (what it says it is may be wrong), else what it was given as. */
 const fileType = (data: Uint8Array, given?: string | null) =>
   imageType(data) ?? (isWebp(data) ? "image/webp" : ((given ?? "").split(";")[0]!.trim().toLowerCase() || "application/octet-stream"));
@@ -673,19 +646,19 @@ type BuilderV2Entry = { client: BuilderV2; chat: AgentHandler };
  */
 export class Builder {
   private readonly config: BuilderConfig;
-  readonly agents: Agents;
+  private get v2Tenant(): BuilderV2Tenant {
+    return this.config.v2Tenant ?? {
+      tenantId: "test",
+      apiKey: this.config.camelRun.apiKey,
+      url: `${this.config.camelRun.url.replace(/\/+$/, "").replace(/\/v2$/, "")}/v2`,
+    };
+  }
   readonly drafts: Drafts;
-  private definition?: Promise<{ id: string; revision: number }>;
   private vision?: Promise<boolean>;
   private looker?: Promise<string | null>;
-  private tenant?: Promise<string>;
-  /** This app's camelRun tenant, which names the builder tools' audience and is the only one whose tokens they take. */
-  private tenantId(): Promise<string> {
-    return this.tenant ??= this.agents.runtime.me().then(me => me.tenant).catch(error => { this.tenant = undefined; throw error; });
-  }
-  private tools?: Promise<(request: Request) => Promise<Response>>;
   private v2Tools?: (request: Request) => Promise<Response>;
   private v2ManagerTools?: (request: Request) => Promise<Response>;
+  private readonly repeatedFailures = new RepeatedFailures();
   private v2Definition?: Promise<{ slug: string; setup: string }>;
   /** When builder_calls was last pruned by this process (pruneCalls). */
   private prunedAt = 0;
@@ -694,90 +667,54 @@ export class Builder {
   /** Each owner's turn at claiming a drawing in this process (claimDrawing): the last turn's end. */
   private readonly claimQueues = new Map<string, Promise<void>>();
   readonly limits: Readonly<BuilderLimits>;
-  /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
+  /** Self-healing shadow workers (`ensureHeal`, `remove`). */
   readonly workers: BotWorkers;
-  /** Shared bots' manager agents (src/api/bot-managers.ts), which write a shared bot's code from the briefs work_on_bot sends them. */
+  /** Bots' persistent v2 manager agents (src/api/bot-managers.ts). */
   readonly managers: BotManagers;
-  /** Who shares which bot with whom (src/api/sharing.ts); its changes move the bots' drafts between camel-builders and manager agents. */
+  /** Who shares which bot with whom (src/api/sharing.ts). */
   readonly sharing: Sharing;
-
-  /** /api/builder/chat: @camelai/run's agent handler. */
-  readonly chat: AgentHandler;
 
   constructor(config: BuilderConfig) {
     this.config = config;
     this.limits = { ...BUILDER_LIMITS, ...config.limits };
-    this.agents = new Agents({ apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
     this.drafts = config.drafts ?? new Drafts(
       config.db,
-      this.agents.runtime,
       bot => draftKey(config.publicUrl, bot),
-      config.v2Tenant ? { apiKey: config.v2Tenant.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) } : undefined,
+      { url: v2RuntimeUrl(this.v2Tenant), apiKey: this.v2Tenant.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
     );
-    const legacyToolsUrl = new URL("/builder/mcp", config.publicUrl).toString();
     const managerToolsUrl = new URL(BUILDER_V2_MANAGER_TOOLS_PATH, config.publicUrl).toString();
-    const managerModel = config.v2Tenant ? (config.v2ManagerModel ?? config.v2Model ?? config.model) : config.model;
+    const managerModel = config.v2ManagerModel ?? config.v2Model ?? config.model;
     this.workers = new BotWorkers({
       db: config.db,
-      agents: this.agents,
       publicUrl: config.publicUrl,
-      toolsUrl: config.v2Tenant ? managerToolsUrl : legacyToolsUrl,
-      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : {}),
+      toolsUrl: managerToolsUrl,
+      v2Tenant: this.v2Tenant,
       ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
-      tenantId: () => this.tenantId(),
-      call: (...args) => this.operatorCall(...args),
       ...(managerModel ? { model: managerModel } : {}),
-      ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.prompt ? { prompt: config.prompt } : {}),
       ...(config.templates === false ? { templates: false } : {}),
       ...(config.v2Skills === false ? { useSkills: false } : {}),
     });
     this.managers = new BotManagers({
       db: config.db,
-      agents: this.agents,
       publicUrl: config.publicUrl,
-      toolsUrl: legacyToolsUrl,
-      tenantId: () => this.tenantId(),
-      call: (...args) => this.operatorCall(...args),
-      draft: bot => this.drafts.volume(bot),
-      ...(config.v2Tenant ? { v2Tenant: config.v2Tenant } : {}),
+      v2Tenant: this.v2Tenant,
       ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
       managerToolsUrl,
-      ensureRepo: bot => this.drafts.hasV2 ? this.drafts.ensureRepo(bot) : this.drafts.volume(bot).then(v => v.id),
-      headCommit: bot => this.drafts.hasV2 ? this.drafts.headCommit(bot).catch(() => null) : Promise.resolve(null),
+      ensureRepo: bot => this.drafts.ensureRepo(bot),
+      headCommit: bot => this.drafts.headCommit(bot).catch(() => null),
       dayUsed: () => this.dayUsed(),
-      workers: this.workers,
       sendNotice: notice => this.sendManagerNotice(notice),
       credits: config.credits,
       ...(managerModel ? { model: managerModel } : {}),
-      ...(config.thinking ? { thinking: config.thinking } : {}),
+      ...(config.managerFollowMs !== undefined ? { followMs: config.managerFollowMs } : {}),
+      ...(config.managerOnFollow ? { onFollow: config.managerOnFollow } : {}),
       ...(config.templates === false ? { templates: false } : {}),
       ...(config.v2Skills === false ? { useSkills: false } : {}),
     });
     this.sharing = new Sharing({
       db: config.db, publicUrl: config.publicUrl,
       hooks: { shared: bot => this.sharedNow(bot), unshared: (bot, owner, removed) => this.unsharedNow(bot, owner, removed), removed: (bot, person) => this.leftBot(bot, person) },
-    });
-    this.chat = createAgentHandler({
-      apiKey: config.camelRun.apiKey,
-      url: config.camelRun.url,
-      fetch: config.camelRun.fetch ?? globalThis.fetch.bind(globalThis),
-      authorize: async request => {
-        const session = await this.config.auth.session(request);
-        if (!session) return null;
-        return { userId: session.user.id, name: session.user.name, agentKey: userAgentKey(this.config.publicUrl, session.user.id), subject: session.user.id };
-      },
-      // The agent is set up (its open bot's draft mounted) before the handler's first use of it; unchanged, that is
-      // one query.
-      agent: async auth => {
-        await this.ensureAgent(auth.userId);
-        return this.setup();
-      },
-      onSend: event => this.beforeChatSend(event, "v1"),
-      // children: the chat watches each worker's own stream with it (its line's steps, wherever the worker runs).
-      browserToken: { ttlSeconds: 900, redact: ["usage.cost"], scopes: ["events", "state", "history", "inputs", "children"] },
-      // Behind a proxy the request's own URL is not the app's: name the app's origin.
-      allowedOrigins: [new URL(config.publicUrl).origin],
     });
   }
 
@@ -797,7 +734,7 @@ export class Builder {
         await assertAccountNotBanned(config.db, session.user.id);
         return { userId: session.user.id, name: session.user.name };
       },
-      onSend: event => this.beforeChatSend(event, "v2"),
+      onSend: event => this.beforeChatSend(event),
       allowedOrigins: [new URL(config.publicUrl).origin],
     });
     return { client, chat };
@@ -809,9 +746,8 @@ export class Builder {
   }
 
   private v2Config(owner: string, row: BuilderRoute): BuilderV2Config {
-    const tenant = this.config.v2Tenant;
-    if (!tenant || !row.v2_agent) throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
-    return { ...tenant, owner, agentId: row.v2_agent, legacyAgentId: row.agent };
+    if (!row.v2_agent) throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
+    return { ...this.v2Tenant, owner, agentId: row.v2_agent, legacyAgentId: row.agent };
   }
 
   private async runtimeForOwner(owner: string, sql?: Sql): Promise<"v1" | "v2"> {
@@ -840,7 +776,7 @@ export class Builder {
         [
           "## Delegating code & v2 tools",
           "- Delegate ALL bot code authoring, editing, template edits, and code debugging asynchronously to the bot's persistent v2 manager agent via `work_on_bot` with a complete brief. `work_on_bot` returns immediately: acknowledge briefly and end your turn; a `<bot-manager>` message brings the result—summarize it and ask its questions. Failed or incomplete work is not done; preserve queued work unless its requester asks to stop it. `<bot-manager>` answers never authorize settings, installs, releases, or deletion.",
-          "- Workspace file tools (`read_file`, `edit_file`, `write_file`) are ONLY for `/workspace` (user attachments, drawings, scratch files), never bot source code. Use `read_file` with `offset` and `limit` on large files to avoid reading unnecessary lines.",
+          "- Workspace file tools (`read`, `edit`, `write`) are ONLY for `/workspace` (user attachments, drawings, scratch files), never bot source code. Use `read` with `offset` and `limit` on large files to avoid reading unnecessary lines.",
           "- You handle orchestration (`list_bots`, `open_bot`, `create_bot`, `update_bot`, `check`, `preview`, `preview_ui`, `preview_data`, `preview_transcript`, `read_test_server`, `logs`, `failures`, `versions`, `read_version_file`, `diff_draft`, `reset_draft`), Discord apps, installs, profiles, secrets, and user-approved actions (`publish_bot`, `rollback_bot`, `delete_bot`, etc.).",
           "- Use `diff_draft` to inspect draft changes and `reset_draft` to safely reset broken draft code back to live, pre-brief, or a version number without touching the live bot. `rollback_bot` (and the dashboard Rollback button) cleanly republishes a previous version to fix live issues — never tell users not to press Rollback or send them to support for draft/version recovery.",
           "- Use your attached `<skills>` (`read_skill` / `search_skills`) for SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, integration, and chat-builder guides.",
@@ -849,7 +785,7 @@ export class Builder {
         ...(creditsSection ? [creditsSection.trim()] : []),
       ].join("\n\n") + "\n"
       : [
-        "Delegate ALL bot code authoring, editing, template edits, and code debugging asynchronously to the bot's persistent v2 manager agent via `work_on_bot` with a complete brief. `work_on_bot` returns immediately: acknowledge briefly and end your turn; a `<bot-manager>` message arrives when the manager finishes. The workspace file tools (`read_file`, `edit_file`, `write_file`) are ONLY for `/workspace` (user attachments, drawings, and scratch files), never for bot source code — each bot's code lives in its own CamelFS repository managed by its manager agent. Use `read_file` with `offset` and `limit` on large files. You handle orchestration (`list_bots`, `open_bot`, `create_bot`, `update_bot`, `check`, `preview`, `preview_ui`, `preview_data`, `preview_transcript`, `read_test_server`, `logs`, `failures`, `versions`, `read_version_file`, `diff_draft`, `reset_draft`), Discord apps, installs, profiles, secrets, and user-approved actions (`publish_bot`, `rollback_bot`, `delete_bot`, etc.). Use `diff_draft` to inspect draft changes and `reset_draft` to safely reset broken draft code back to live, pre-brief, or a version number without touching the live bot. `rollback_bot` (and the dashboard Rollback button) cleanly republishes a previous version to fix live issues — never tell users not to press Rollback or send them to support for draft/version recovery.",
+        "Delegate ALL bot code authoring, editing, template edits, and code debugging asynchronously to the bot's persistent v2 manager agent via `work_on_bot` with a complete brief. `work_on_bot` returns immediately: acknowledge briefly and end your turn; a `<bot-manager>` message arrives when the manager finishes. The workspace file tools (`read`, `edit`, `write`) are ONLY for `/workspace` (user attachments, drawings, and scratch files), never for bot source code — each bot's code lives in its own CamelFS repository managed by its manager agent. Use `read` with `offset` and `limit` on large files. You handle orchestration (`list_bots`, `open_bot`, `create_bot`, `update_bot`, `check`, `preview`, `preview_ui`, `preview_data`, `preview_transcript`, `read_test_server`, `logs`, `failures`, `versions`, `read_version_file`, `diff_draft`, `reset_draft`), Discord apps, installs, profiles, secrets, and user-approved actions (`publish_bot`, `rollback_bot`, `delete_bot`, etc.). Use `diff_draft` to inspect draft changes and `reset_draft` to safely reset broken draft code back to live, pre-brief, or a version number without touching the live bot. `rollback_bot` (and the dashboard Rollback button) cleanly republishes a previous version to fix live issues — never tell users not to press Rollback or send them to support for draft/version recovery.",
         `${withMadeWithSwitch(
           config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, config.twitch === true, templates),
           config.madeWithOff === true,
@@ -864,6 +800,7 @@ export class Builder {
       // MONEY: v2 builders have no agent cap; LocalEndUserCredits enforces per-run spendLimitUsd.
       spendLimitUsd: 0,
       compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
+      compactOnIdle: V2_COMPACT_ON_IDLE,
       ...(model ? { model } : {}),
       builtins: web ? ["files", "human", "web_search", "web_fetch"] : ["files", "human"],
       ...(useSkills ? { skills: [...BUILDER_SKILL_SLUGS] } : {}),
@@ -886,17 +823,17 @@ export class Builder {
 
   private async activeV2(owner: string, create = false): Promise<BuilderV2Entry | undefined> {
     let row = await this.ownerRoute(owner);
-    if (create && this.config.v2Tenant) {
-      if (!row || row.runtime === "v1") {
-        row = await this.prepareNewV2(owner, this.config.v2Tenant);
+    if (create) {
+      if (!row || row.runtime === "v1" || !row.v2_agent) {
+        row = await this.prepareNewV2(owner, this.v2Tenant);
       } else if (row.runtime === "v2" && row.v2_agent) {
         const expectedSetup = this.v2BuilderDefinitionSpec().setup;
         if (row.setup !== expectedSetup) {
-          row = await this.syncV2AgentDefinition(owner, this.config.v2Tenant, row);
+          row = await this.syncV2AgentDefinition(owner, this.v2Tenant, row);
         }
       }
     }
-    if (row?.runtime !== "v2") return undefined;
+    if (!row || row.runtime !== "v2" || !row.v2_agent) return undefined;
     return this.v2Entry(this.v2Config(owner, row));
   }
 
@@ -927,15 +864,21 @@ export class Builder {
       definition: slug,
       toolIdentity: { subject: owner, context: { builder: "user" } },
     }, config.camelRun.fetch);
-    // Upserting the same key and ensuring the repo are idempotent. Publish only the ready destination, under the same
-    // owner lock as v1 setup, so two app nodes always return the same placement.
     return this.forOwner(owner, async sql => {
       const existing = await this.ownerRoute(owner, sql);
-      if (existing && existing.runtime !== "v1") return existing;
-      if (existing?.runtime === "v1") {
+      if (existing && existing.runtime === "v2" && existing.v2_agent) return existing;
+      if (existing) {
+        console.warn(JSON.stringify({
+          type: "builder_v1_upgraded_empty",
+          owner,
+          legacyAgent: existing.agent,
+          previousRuntime: existing.runtime,
+          hadV2Agent: Boolean(existing.v2_agent),
+          newV2Agent: agent,
+        }));
         const { rows: [upgraded] } = await sql.query<BuilderRoute>(`
           update builder_agents set runtime = 'v2', v2_agent = coalesce(v2_agent, $2), setup = $3, updated_at = now()
-          where owner = $1 and runtime = 'v1'
+          where owner = $1 and (runtime = 'v1' or v2_agent is null)
           returning runtime, agent, v2_agent, setup`, [owner, agent, setup]);
         return upgraded!;
       }
@@ -948,32 +891,192 @@ export class Builder {
 
   async v2ForAgent(agent: string) {
     const { rows: [row] } = await this.config.db.query<BuilderRoute & { owner: string }>(
-      "select owner, runtime, agent, v2_agent from builder_agents where agent = $1 and runtime = 'v2' and v2_agent is not null or (v2_agent = $1 and runtime = 'v2')", [agent],
+      "select owner, runtime, agent, v2_agent from builder_agents where (agent = $1 or v2_agent = $1) and runtime = 'v2' and v2_agent is not null", [agent],
     );
     return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits) : undefined;
   }
 
-  private async sendManagerNotice({ originalBuilder, owner, requestId, v2RunId, body }: ManagerNotice) {
+  /** Operator audit helper: checks v2 history status for a batch of owners without mutating anything. */
+  async checkV1HistoryStatus(owners: string[]) {
+    const tenant = this.v2Tenant;
+    const fetcher = this.config.camelRun.fetch ?? fetch;
+    const { rows } = await this.config.db.query<BuilderRoute & { owner: string }>(
+      "select owner, runtime, agent, v2_agent, setup from builder_agents where owner = any($1::text[])",
+      [owners],
+    );
+    const byOwner = new Map(rows.map(r => [r.owner, r]));
+    return Promise.all(owners.map(async owner => {
+      const row = byOwner.get(owner);
+      if (!row) return { owner, found: false as const };
+      if (!row.v2_agent) {
+        return {
+          owner,
+          found: true as const,
+          runtime: row.runtime,
+          legacyAgent: row.agent,
+          v2Agent: null,
+          messageCount: 0,
+          hasV1: false,
+          firstCreatedAt: null as number | null,
+        };
+      }
+      const [state, firstPage] = await Promise.all([
+        BuilderV2.getState(tenant, row.v2_agent, fetcher).catch(() => null),
+        BuilderV2.getHistoryPage(tenant, row.v2_agent, { after: 0, limit: 5 }, fetcher).catch(() => null),
+      ]);
+      const msgs = firstPage?.messages ?? [];
+      return {
+        owner,
+        found: true as const,
+        runtime: row.runtime,
+        legacyAgent: row.agent,
+        v2Agent: row.v2_agent,
+        messageCount: Number(state?.messageCount ?? msgs.length),
+        hasV1: msgs.some(m => Boolean(m.content?.meta?.v1)),
+        firstCreatedAt: msgs[0]?.createdAt ?? null,
+        stateError: state === null,
+      };
+    }));
+  }
+
+  /**
+   * Operator backfill helper (Step 1/3): inspects a user's current builder routing and
+   * provisions a fresh CamelRun v2 agent ready to receive chunked v1 history imports.
+   * Preserves any existing v2 workspace repoId and reports whether v1 history is already present.
+   */
+  async initV1HistoryRestore(owner: string, opts?: { suffix?: string; force?: boolean }) {
+    const tenant = this.v2Tenant;
+    const fetcher = this.config.camelRun.fetch ?? fetch;
+    const row = await this.ownerRoute(owner);
+    if (!row) throw new ApiError(404, "not_found", `No builder_agents row for owner ${owner}`);
+
+    let existingMessageCount = 0;
+    let alreadyHasV1 = false;
+    let repoId: string | null = null;
+    if (row.v2_agent) {
+      const state = await BuilderV2.getState(tenant, row.v2_agent, fetcher).catch(() => null);
+      if (state) {
+        existingMessageCount = Number(state.messageCount ?? 0);
+        repoId = state.repoId ?? null;
+      }
+      const firstPage = await BuilderV2.getHistoryPage(tenant, row.v2_agent, { after: 0, limit: 10 }, fetcher).catch(() => null);
+      if (firstPage?.messages?.length) {
+        if (existingMessageCount === 0) existingMessageCount = firstPage.messages.length;
+        alreadyHasV1 = firstPage.messages.some(m => Boolean(m.content?.meta?.v1));
+      }
+    }
+
+    if (alreadyHasV1 && !opts?.force) {
+      return {
+        owner,
+        legacyAgent: row.agent,
+        previousRuntime: row.runtime,
+        previousV2Agent: row.v2_agent,
+        existingMessageCount,
+        alreadyHasV1: true,
+        targetAgentId: row.v2_agent!,
+        targetAgentKey: "",
+        repoId,
+        setup: row.setup ?? "",
+      };
+    }
+
+    const { slug, setup } = await this.ensureV2Definition(tenant);
+    const baseKey = userAgentKey(this.config.publicUrl, owner);
+    const suffix = opts?.suffix?.trim() || "v1r1";
+    const targetAgentKey = row.v2_agent ? `${baseKey}-${suffix}` : baseKey;
+    const upsertPayload = {
+      definition: slug,
+      toolIdentity: { subject: owner, context: { builder: "user" } },
+      ...(repoId ? { repoId } : {}),
+    };
+    let targetAgentId: string;
+    if (repoId) {
+      const upserted = await BuilderV2.upsertAgent(tenant, targetAgentKey, upsertPayload, fetcher);
+      targetAgentId = upserted.id;
+    } else {
+      targetAgentId = await BuilderV2.provision(tenant, targetAgentKey, upsertPayload, fetcher);
+    }
+
+    return {
+      owner,
+      legacyAgent: row.agent,
+      previousRuntime: row.runtime,
+      previousV2Agent: row.v2_agent,
+      existingMessageCount,
+      alreadyHasV1: false,
+      targetAgentId,
+      targetAgentKey,
+      repoId,
+      setup,
+    };
+  }
+
+  /** Operator backfill helper (Step 2/3): imports one chunk of messages into the target v2 agent. */
+  async importV1HistoryChunk(
+    targetAgentId: string,
+    payload: { messages?: unknown[]; append?: boolean; compaction?: unknown; appendFromAgentId?: string | null },
+  ) {
+    return BuilderV2.importHistory(this.v2Tenant, targetAgentId, payload, this.config.camelRun.fetch ?? fetch);
+  }
+
+  /**
+   * Operator backfill helper (Step 3/3): optionally appends existing post-cutover v2 turns
+   * from `appendFromAgentId` onto `targetAgentId`, then atomically flips `builder_agents`.
+   */
+  async commitV1HistoryRestore(
+    owner: string,
+    targetAgentId: string,
+    setup: string,
+    opts?: { appendFromAgentId?: string | null },
+  ) {
+    const tenant = this.v2Tenant;
+    const fetcher = this.config.camelRun.fetch ?? fetch;
+    let appendedFromSource = 0;
+    let messageCount: number | null = null;
+    if (opts?.appendFromAgentId && opts.appendFromAgentId !== targetAgentId) {
+      const res = await BuilderV2.importHistory(
+        tenant,
+        targetAgentId,
+        { append: true, appendFromAgentId: opts.appendFromAgentId },
+        fetcher,
+      );
+      appendedFromSource = res.appendedFromSource;
+      messageCount = res.messageCount;
+    }
+    const updated = await this.forOwner(owner, async sql => {
+      const { rows: [row] } = await sql.query<BuilderRoute>(
+        `update builder_agents set runtime = 'v2', v2_agent = $2, setup = $3, updated_at = now()
+         where owner = $1
+         returning runtime, agent, v2_agent, setup`,
+        [owner, targetAgentId, setup],
+      );
+      return row;
+    });
+    if (!updated) throw new ApiError(404, "not_found", `No builder_agents row for owner ${owner}`);
+    return {
+      owner,
+      runtime: updated.runtime,
+      legacyAgent: updated.agent,
+      v2Agent: updated.v2_agent,
+      appendedFromSource,
+      ...(messageCount !== null ? { messageCount } : {}),
+    };
+  }
+
+  private async sendManagerNotice({ owner, requestId, body }: ManagerNotice) {
+    // Seamlessly provision/upgrade dormant runtime='v1' rows before delivering a manager notice.
+    const existing = await this.ownerRoute(owner);
+    if (!existing || existing.runtime !== "v2" || !existing.v2_agent) {
+      await this.activeV2(owner, true);
+    }
     await this.forOwner(owner, async sql => {
-      // The row lock also coordinates with a cutover that updates the route directly.
       const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent from builder_agents where owner = $1 for share", [owner]);
-      const id = encodeURIComponent(row?.agent ?? originalBuilder);
-      if (row?.runtime !== "v2") {
-        await this.operatorCall("POST", `/v1/agents/${id}/prompt`, { ...await body(sql), requestId }, LOCKED_CALL_MS, "give camel-builder the manager agent's answer");
-        return;
+      if (!row || row.runtime !== "v2" || !row.v2_agent) {
+        throw new ApiError(503, "builder_unavailable", "Your v2 builder is temporarily unavailable.");
       }
       const destination = new BuilderV2(this.v2Config(owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits);
       const signal = AbortSignal.timeout(LOCKED_CALL_MS);
-      if (row.agent !== destination.config.agentId && !v2RunId) {
-        // A legacy prompt may have committed before the app recorded delivery and the builder moved.
-        const receipt = await this.operatorCall("GET", `/v1/agents/${id}/requests/${encodeURIComponent(requestId)}`, undefined,
-          LOCKED_CALL_MS, "check the manager answer's previous delivery", 1).catch((error: { status?: number; refusal?: string }) => {
-          if (error.status === 410 || (error.status === 404 && (error.refusal === "Unknown request" || error.refusal === "Unknown agent"))) return undefined;
-          throw new ApiError(503, "builder_notice_receipt_unavailable", "Could not verify the manager answer's previous delivery");
-        }) as RequestRecord | undefined;
-        if (receipt?.id === requestId && receipt.method === "prompt") return;
-        if (receipt !== undefined) throw new ApiError(503, "builder_notice_receipt_unavailable", "Invalid manager answer delivery receipt");
-      }
       const { text } = await body(sql);
       signal.throwIfAborted();
       await destination.sendManagerNotice({ text, requestId }, signal);
@@ -981,8 +1084,8 @@ export class Builder {
   }
 
   async assertCurrentRuntime(owner: string, agent: string, sql?: Sql): Promise<void> {
-    const row = this.config.v2Tenant ? await this.ownerRoute(owner, sql) : undefined;
-    const current = row?.runtime === "v2" ? this.v2Config(owner, row) : undefined;
+    const row = await this.ownerRoute(owner, sql);
+    const current = row?.runtime === "v2" && row.v2_agent ? this.v2Config(owner, row) : undefined;
     if (current && (current.legacyAgentId ?? current.agentId) !== agent) {
       throw new ApiError(409, "builder_moved", "Your builder moved. Send the message again.");
     }
@@ -990,35 +1093,30 @@ export class Builder {
 
   async handleChat(request: Request, owner?: string): Promise<Response> {
     const path = new URL(request.url).pathname;
-    const v2 = owner ? await this.activeV2(owner, path === CHAT_PATH && (request.method === "POST" || request.method === "GET")) : undefined;
-    if (owner && v2) {
-      if (path === CHAT_PATH + "/v2-file" && request.method === "GET") {
-        await assertAccountNotBanned(this.config.db, owner);
-        const file = new URL(request.url).searchParams.get("path");
-        if (!file) throw notFound();
-        const { data } = await v2.client.read(file, PICTURE_LIMITS.fileBytes, undefined, request.signal);
-        const type = fileType(data);
-        return new Response(new Uint8Array(data), { headers: {
-          "content-type": type,
-          "x-content-type-options": "nosniff",
-          "cache-control": "private, no-store",
-          ...(!PICTURE_TYPES.test(type) ? { "content-disposition": "attachment" } : {}),
-        } });
-      }
-      return v2.chat(request);
+    if (!owner) {
+      if (path !== CHAT_PATH) throw notFound();
+      return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
     }
-    if (path !== CHAT_PATH) throw notFound();
-    return this.chat(request);
+    const v2 = await this.activeV2(owner, path === CHAT_PATH && (request.method === "POST" || request.method === "GET"));
+    if (!v2) throw notFound();
+    if (path === CHAT_PATH + "/v2-file" && request.method === "GET") {
+      await assertAccountNotBanned(this.config.db, owner);
+      const file = new URL(request.url).searchParams.get("path");
+      if (!file) throw notFound();
+      const { data } = await v2.client.read(file, PICTURE_LIMITS.fileBytes, undefined, request.signal);
+      const type = fileType(data);
+      return new Response(new Uint8Array(data), { headers: {
+        "content-type": type,
+        "x-content-type-options": "nosniff",
+        "cache-control": "private, no-store",
+        ...(!PICTURE_TYPES.test(type) ? { "content-disposition": "attachment" } : {}),
+      } });
+    }
+    return v2.chat(request);
   }
 
-  /**
-   * Before a message reaches the agent: too long a one is refused (413), one holding a bot token (400), and one past the person's limits (admit) is
-   * refused with why (429). `data.viewing`, the bot the person has open in the app, goes along as the message's metadata
-   * when it is theirs (the model never sees metadata). The text is the person's own, led by what they tried in their
-   * bots' test channels since their last message (previewNews).
-   */
-  private async beforeChatSend(event: SendEvent, runtime: "v1" | "v2") {
-    try { return await this.onSend(event, runtime); }
+  private async beforeChatSend(event: SendEvent) {
+    try { return await this.onSend(event); }
     catch (error) {
       // The SDK preserves a Response, while an unknown hook error becomes an untyped 500.
       if (error instanceof BuilderReadUnavailable) throw new Response(JSON.stringify({ error: { code: error.code, message: error.message } }), {
@@ -1028,9 +1126,9 @@ export class Builder {
     }
   }
 
-  private async onSend({ auth, text, data }: SendEvent, runtime: "v1" | "v2") {
+  private async onSend({ auth, text, data }: SendEvent) {
     const refuse = (status: number, code: string, message: string) => new Response(JSON.stringify({ error: { code, message } }), { status, headers: { "content-type": "application/json" } });
-    if (await this.runtimeForOwner(auth.userId) !== runtime) {
+    if (await this.runtimeForOwner(auth.userId) !== "v2") {
       throw refuse(409, "builder_moved", "Your builder moved. Reload this conversation before sending.");
     }
     if (text.length > MAX_MESSAGE) throw refuse(413, "message_too_long", `A message is at most ${MAX_MESSAGE} characters`);
@@ -1050,29 +1148,23 @@ export class Builder {
     const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
     const own = ownWords(masked.text);
     const theirs = typeof viewing === "string" && !!(await botAccess(this.config.db, auth.userId, viewing));
-    const canary = runtime === "v2" ? (await this.activeV2(auth.userId))?.client : undefined;
-    if (canary && runtime === "v2") {
-      const wanted = data && typeof data === "object" ? (data as { files?: unknown }).files : undefined;
-      const paths = Array.isArray(wanted) ? wanted.map(file => file?.path) : [];
-      if (paths.length > PICTURE_LIMITS.files || paths.some(path => typeof path !== "string" || !/^\/workspace\/uploads\/web\/[a-f0-9]{8}-[\w.-]+$/.test(path))) {
-        throw refuse(400, "invalid_attachments", "Use files uploaded for this builder message");
-      }
-      const files = await Promise.all(paths.map(async (path: string) => {
-        const { data, commit } = await canary.read(path, PICTURE_LIMITS.fileBytes);
-        const name = path.split("/").at(-1)!.slice(9);
-        return { path, commit, name, size: data.byteLength, contentType: fileType(data) };
-      }));
-      if (await this.runtimeForOwner(auth.userId) !== runtime) throw refuse(409, "builder_moved", "Your builder moved. Reload this conversation before sending.");
-      return {
-        text: led(lead, [own, attachedBlock(files, true)].filter(Boolean).join("\n\n")),
-        metadata: { ...(theirs ? { viewing: viewing as string } : {}), v2Files: JSON.stringify(files.map(({ path, commit, contentType }) => ({ path, commit, contentType }))) },
-      };
+    const client = (await this.activeV2(auth.userId))?.client;
+    if (!client) throw refuse(409, "builder_moved", "Your builder moved. Reload this conversation before sending.");
+    const wanted = data && typeof data === "object" ? (data as { files?: unknown }).files : undefined;
+    const paths = Array.isArray(wanted) ? wanted.map(file => file?.path) : [];
+    if (paths.length > PICTURE_LIMITS.files || paths.some(path => typeof path !== "string" || !/^\/workspace\/uploads\/web\/[a-f0-9]{8}-[\w.-]+$/.test(path))) {
+      throw refuse(400, "invalid_attachments", "Use files uploaded for this builder message");
     }
-    // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
-    const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
-    const words = attached ? [own, attached].filter(Boolean).join("\n\n") : own;
-    if (await this.runtimeForOwner(auth.userId) !== runtime) throw refuse(409, "builder_moved", "Your builder moved. Reload this conversation before sending.");
-    return { ...(lead.text || words !== text ? { text: led(lead, words) } : {}), ...(theirs ? { metadata: { viewing: viewing as string } } : {}) };
+    const files = await Promise.all(paths.map(async (path: string) => {
+      const { data, commit } = await client.read(path, PICTURE_LIMITS.fileBytes);
+      const name = path.split("/").at(-1)!.slice(9);
+      return { path, commit, name, size: data.byteLength, contentType: fileType(data) };
+    }));
+    if (await this.runtimeForOwner(auth.userId) !== "v2") throw refuse(409, "builder_moved", "Your builder moved. Reload this conversation before sending.");
+    return {
+      text: led(lead, [own, attachedBlock(files, true)].filter(Boolean).join("\n\n")),
+      metadata: { ...(theirs ? { viewing: viewing as string } : {}), v2Files: JSON.stringify(files.map(({ path, commit, contentType }) => ({ path, commit, contentType }))) },
+    };
   }
 
   /**
@@ -1090,12 +1182,26 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [deleted, news, apps, unpublished, noServer, sdk] = await Promise.all([this.deletedNews(owner), this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner)]);
+    const [deleted, renamed, webReleases, news, apps, unpublished, noServer, sdk] = await Promise.all([
+      this.deletedNews(owner), this.renamedNews(owner), this.webReleaseNews(owner),
+      this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner),
+    ]);
     const template = await new TemplateStarts(this.config.db).lead(owner, text, viewing).catch(error => {
       console.error(JSON.stringify({ type: "template_start_lead_failed", owner, error: (error as Error).message }));
       return null;
     });
-    const blocks = [...(template ? [template] : []), ...team.map(teamMessageBlock), ...(sdk ? [sdk] : []), ...(deleted ? [deleted] : []), ...(apps ? [apps] : []), ...(news ? [news] : []), ...(unpublished ? [unpublished] : []), ...(noServer ? [noServer] : [])];
+    const blocks = [
+      ...(template ? [template] : []),
+      ...team.map(teamMessageBlock),
+      ...(sdk ? [sdk] : []),
+      ...(deleted ? [deleted] : []),
+      ...(renamed ? [renamed] : []),
+      ...(webReleases ? [webReleases] : []),
+      ...(apps ? [apps] : []),
+      ...(news ? [news] : []),
+      ...(unpublished ? [unpublished] : []),
+      ...(noServer ? [noServer] : []),
+    ];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
   }
@@ -1157,6 +1263,96 @@ export class Builder {
   }
 
   /**
+   * Recent `via = 'web'` bot renames that camel-builder hasn't been told of yet, delivered once per owner via
+   * `builder_app_news` (`renamed:<change_id>`). Prevents mid-queue/web renames from confusing camel-builder.
+   */
+  async renamedNews(owner: string): Promise<string | null> {
+    try {
+      const { rows } = await this.config.db.query<{
+        id: string; bot: string; at: Date; old_name: string; new_name: string;
+      }>(`
+        select c.id::text as id, c.bot, c.at, c.detail->'name'->>'from' as old_name, c.detail->'name'->>'to' as new_name
+        from bot_changes c
+          join app_bots b on b.bot = c.bot
+        where ${workedBy("b", "$1")}
+          and c.kind = 'renamed'
+          and c.via = 'web'
+          and c.at > now() - interval '24 hours'
+          and c.detail->'name'->>'from' is not null
+          and c.detail->'name'->>'to' is not null
+          and not exists (select 1 from builder_app_news n where n.owner = $1 and n.key = 'renamed:' || c.id::text)
+        order by c.at asc, c.id asc
+        limit $2`, [owner, DELETED_NEWS]);
+      if (!rows.length) return null;
+      const keys = rows.map(row => `renamed:${row.id}`);
+      const { rows: claimed } = await this.config.db.query<{ key: string }>(
+        "insert into builder_app_news (owner, key) select $1, unnest($2::text[]) on conflict do nothing returning key",
+        [owner, keys],
+      );
+      const claimedSet = new Set(claimed.map(row => row.key));
+      const fresh = rows.filter(row => claimedSet.has(`renamed:${row.id}`));
+      if (!fresh.length) return null;
+      return [
+        "<renamed-bots>",
+        "These bots were renamed on the website since your last message (same immutable bot id):",
+        ...fresh.map(row => `- @${row.old_name} -> @${row.new_name} (${row.bot}) at ${row.at.toISOString().slice(0, 16).replace("T", " ")} UTC`),
+        "Use the new name or immutable bot id; don't treat the old name as missing or vanished.",
+        "</renamed-bots>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "renamed_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
+   * Recent `via = 'web'` releases that camel-builder hasn't been told of yet, delivered once per owner via
+   * `builder_app_news` (`web_release:<change_id>`), so camel-builder knows when the owner clicked Publish on the web.
+   */
+  async webReleaseNews(owner: string): Promise<string | null> {
+    try {
+      const { rows } = await this.config.db.query<{
+        id: string; bot: string; bot_name: string; version: string; person_name: string | null; at: Date;
+      }>(`
+        select c.id::text as id, c.bot, d.name as bot_name, c.detail->>'version' as version, u.name as person_name, c.at
+        from bot_changes c
+          join app_bots b on b.bot = c.bot
+          join discord_bots d on d.bot = c.bot
+          left join users u on u.id = c.person
+        where ${workedBy("b", "$1")}
+          and c.kind = 'released'
+          and c.via = 'web'
+          and c.at > now() - interval '24 hours'
+          and c.detail->>'version' is not null
+          and not exists (select 1 from builder_app_news n where n.owner = $1 and n.key = 'web_release:' || c.id::text)
+        order by c.at asc, c.id asc
+        limit $2`, [owner, DELETED_NEWS]);
+      if (!rows.length) return null;
+      const keys = rows.map(row => `web_release:${row.id}`);
+      const { rows: claimed } = await this.config.db.query<{ key: string }>(
+        "insert into builder_app_news (owner, key) select $1, unnest($2::text[]) on conflict do nothing returning key",
+        [owner, keys],
+      );
+      const claimedSet = new Set(claimed.map(row => row.key));
+      const fresh = rows.filter(row => claimedSet.has(`web_release:${row.id}`));
+      if (!fresh.length) return null;
+      return [
+        "<web-releases>",
+        "These versions were published on the website since your last message (by a person clicking Publish on the web, not by a manager agent):",
+        ...fresh.map(row => {
+          const who = row.person_name ? ` by ${row.person_name}` : "";
+          return `- @${row.bot_name} (${row.bot}): version ${row.version} published via web${who} at ${row.at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+        }),
+        "Keep this in mind if asked why a version is live — manager agents cannot publish.",
+        "</web-releases>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "web_release_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
+  }
+
+  /**
    * The person's bots whose saved code isn't live (changes since its live version), as a block leading each of their
    * messages while there are any; null when none, or when it can't be read. The top trap people hit: they save, test in
    * the test channel, never publish, and find Discord unchanged. With it camel-builder knows what's live, and a bare
@@ -1164,41 +1360,30 @@ export class Builder {
    */
   async unpublished(owner: string, text: string): Promise<string | null> {
     try {
-      let pending: Array<{ id: string; name: string; releasedVersion: number }>;
-      if (this.drafts.hasV2) {
-        // Align with CamelFS HEAD (tree-hash + non-.md code-hash check) so manager edits on HEAD are never missed
-        // and reverted / NOTES.md-only edits never produce false positives.
-        const { rows } = await this.config.db.query<{
-          id: string; name: string; releasedVersion: number;
-          repo_id: string | null; commit_sha: string | null; saved_hash: string | null; source_hash: string | null;
-        }>(`
-          select d.bot as id, d.name, r.version as "releasedVersion", b.repo_id, v.commit_sha, b.saved_hash, v.source_hash
-          from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
-          where ${workedBy("b", "$1")}
-          order by b.updated_at desc, d.bot limit 50`, [owner]);
-        const checked = await Promise.all(rows.map(async row => {
-          if (row.repo_id && row.commit_sha && !row.commit_sha.startsWith("snap_")) {
-            try {
-              const changed = await this.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
-              return changed ? row : null;
-            } catch {
-              // Transient CamelFS error falls back to Postgres hash comparison.
-            }
+      // Align with CamelFS HEAD (tree-hash + non-.md code-hash check) so manager edits on HEAD are never missed
+      // and reverted / NOTES.md-only edits never produce false positives.
+      const { rows } = await this.config.db.query<{
+        id: string; name: string; releasedVersion: number;
+        repo_id: string | null; commit_sha: string | null; saved_hash: string | null; source_hash: string | null;
+      }>(`
+        select d.bot as id, d.name, r.version as "releasedVersion", b.repo_id, v.commit_sha, b.saved_hash, v.source_hash
+        from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
+        where ${workedBy("b", "$1")}
+        order by b.updated_at desc, d.bot limit 50`, [owner]);
+      const checked = await Promise.all(rows.map(async row => {
+        if (row.repo_id && row.commit_sha && !row.commit_sha.startsWith("snap_")) {
+          try {
+            const changed = await this.drafts.repoCodeChanged(row.repo_id, row.commit_sha, AbortSignal.timeout(5_000));
+            return changed ? row : null;
+          } catch {
+            // Transient CamelFS error falls back to Postgres hash comparison.
           }
-          return row.saved_hash !== null && row.source_hash !== null && row.saved_hash !== row.source_hash ? row : null;
-        }));
-        pending = checked.filter((row): row is NonNullable<typeof row> => row !== null)
-          .slice(0, UNPUBLISHED_BOTS)
-          .map(({ id, name, releasedVersion }) => ({ id, name, releasedVersion }));
-      } else {
-        // A version released before sources were recorded has no hash to compare: left out, rather than said to differ.
-        const { rows } = await this.config.db.query(`
-          select d.bot as id, d.name, r.version as "releasedVersion"
-          from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
-          where ${workedBy("b", "$1")} and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
-          order by b.updated_at desc, d.bot limit $2`, [owner, UNPUBLISHED_BOTS]);
-        pending = rows as Array<{ id: string; name: string; releasedVersion: number }>;
-      }
+        }
+        return row.saved_hash !== null && row.source_hash !== null && row.saved_hash !== row.source_hash ? row : null;
+      }));
+      const pending = checked.filter((row): row is NonNullable<typeof row> => row !== null)
+        .slice(0, UNPUBLISHED_BOTS)
+        .map(({ id, name, releasedVersion }) => ({ id, name, releasedVersion }));
       if (!pending.length) return null;
       const asked = PUBLISH_ASK.test(text) ? "publish" : UNCHANGED_ASK.test(text) ? "unchanged" : null;
       const named = pending.filter(bot => new RegExp(`@?\\b${bot.name.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")}\\b`, "i").test(text));
@@ -1279,121 +1464,16 @@ export class Builder {
     }
   }
 
-  /**
-   * The camel-builder definition's id, made or updated once per process. When this upsert changes it (a new revision:
-   * the prompt, model, thinking level or tools changed), camelRun applies it to the live agents too (`applyOnUpdate`), which otherwise
-   * stay on the revision they were made from.
-   */
+  /** Upsert the shared v2 camel-builder and bot-manager definitions once per process. */
   definitionId(): Promise<string> {
-    if (this.config.v2Tenant) {
-      void this.managers.definitionId().catch(error => console.error(JSON.stringify({ type: "manager_v2_definition_failed", error: (error as Error).message })));
-      return this.ensureV2Definition(this.config.v2Tenant).then(def => def.slug);
-    }
-    return this.defined().then(definition => definition.id);
+    void this.managers.definitionId().catch(error => console.error(JSON.stringify({ type: "manager_v2_definition_failed", error: (error as Error).message })));
+    return this.ensureV2Definition(this.v2Tenant).then(def => def.slug);
   }
 
-  private defined() {
-    return this.definition ??= this.upsertDefinition().catch(error => { this.definition = undefined; throw error; });
-  }
-
-  private async upsertDefinition(): Promise<{ id: string; revision: number }> {
-    const web = this.config.web !== false;
-    const templates = this.config.templates !== false;
-    const body: BuilderDefinition = {
-      name: "camel-builder",
-      description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
-      // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
-      // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true, "builder"), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
-      // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
-      fileTools: true,
-      // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
-      // draws with draw_picture, its own tool, not camelRun's generate_image: a JPEG that fits a look, a few a run.
-      // web_search and web_fetch look up outside APIs and facts; they only read, and what they read is data.
-      builtins: web ? ["ask_user", "web_search", "web_fetch"] : ["ask_user"],
-      // Limits alone (no delegate tool): the workers work_on_bot starts, MAX_WORKERS at once, which start none.
-      delegate: { maxParallel: MAX_WORKERS, maxDepth: 1 },
-      humanInput: { expiresInSeconds: INPUT_EXPIRES_SECONDS },
-      runLimits: { contextTokens: BUILDER_CONTEXT_TOKENS, maxSeconds: BUILDER_TURN_SECONDS },
-      // Its OpenRouter hosts: none that may train on the conversation (DATA_POLICY).
-      ...DATA_POLICY,
-      ...(this.config.model ? { model: this.config.model } : {}),
-      ...(this.config.thinking ? { thinkingLevel: this.config.thinking } : {}),
-      mcpServers: [{
-        name: "bot", url: new URL(TOOLS_PATH, this.config.publicUrl).toString(), auth: { type: "runtime" }, exposure: "direct",
-        // Tokens name this environment's builder tools, not a URL, so they stay valid when the app moves (toolServer).
-        audience: builderAudience(await this.tenantId(), this.config.publicUrl),
-        // The person approves these before each call: camelRun shows them the real call, then calls again with their
-        // approval (a remote server's own needsApproval is not enough for camelRun).
-        approval: { tools: Object.fromEntries(APPROVED_TOOLS.filter(name => (templates || (name !== "update_templates" && name !== "undo_template_update")) && (name !== "set_made_with" || this.config.madeWithOff === true)).map(name => [name, "always" as const])) },
-      }],
-      // A new revision reaches the live builders at once. The key is this environment's (definitionKey) and the body
-      // names only this app's tools, so an upsert never points another environment's builders here.
-      applyOnUpdate: true,
-    };
-    const definition = await this.agents.runtime.upsertDefinition(definitionKey(this.config.publicUrl), body);
-    if (definition.applied) {
-      const failed = definition.applied.filter(result => result.status === "failed");
-      console.log(JSON.stringify({ type: "builder_definition_applied", revision: definition.revision, agents: definition.applied.length, failed: failed.length }));
-    }
-    return { id: definition.id, revision: definition.revision };
-  }
-
-  // The same here and in the chat handler (which adds the user as its subject), so neither reconfigures the agent the
-  // other made.
-  private async setup() {
-    return { definition: await this.definitionId(), context: { builder: "user" }, name: "camel-builder" };
-  }
-
-  /**
-   * Make (or bring up to date) a user's camel-builder. The runtime's own call, not `agents.upsert`, which would also
-   * connect to the agent's events: this process serves no tools over that connection, and holds none. An upsert
-   * without mounts keeps the agent's; only an agent with nothing at /bot (made again, say) gets its open bot's draft
-   * there, so a running turn's open_bot is never undone. What it was set up with is recorded (builder_agents), and while
-   * that is unchanged (the definition's revision, the owner) camelRun is not asked again.
-   */
+  /** Make (or bring up to date) a user's v2 camel-builder (seamlessly upgrading dormant runtime='v1' rows). */
   async ensureAgent(owner: string): Promise<string> {
     const v2 = await this.activeV2(owner, true);
-    if (v2) return v2.client.publicAgentId;
-    const [definition, { rows }, { rows: [user] }] = await Promise.all([
-      this.defined(),
-      this.config.db.query("select agent, setup from builder_agents where owner = $1", [owner]),
-      this.config.db.query<{ locale: string | null }>("select coalesce(preferred_locale, locale) as locale from users where id = $1", [owner]),
-    ]);
-    // Its language: the app preference when chosen, else Discord's locale (users.locale). A change sets it on the next turn.
-    const language = localeLanguage(user?.locale);
-    // The setup names the credit bucket: an agent set up before credits were on is set up again. It names a language
-    // only when there is one, so a person without one keeps the setup they had.
-    const setup = JSON.stringify([definition.id, definition.revision, owner, BUILDER_BUCKET, ...language ? [language] : []]);
-    if (rows[0]?.setup === setup) return rows[0].agent;
-    const hadLanguage = (() => { try { return (JSON.parse(rows[0]?.setup ?? "[]") as unknown[]).length > 4; } catch { return false; } })();
-    // Its runs (and its workers', which spend from their parent's run) spend from the person's "builder" bucket, set as
-    // it is made: runs camelRun starts itself (a queued message, a worker's result, an answered card) spend from the
-    // agent's bucket, and `default` has no allowance. camelRun limits that bucket: no spend limit of its own.
-    const { session } = await this.agents.runtime.upsertAgent(userAgentKey(this.config.publicUrl, owner), { ...await this.setup(), subject: owner, bucket: BUILDER_BUCKET });
-    // Legacy v1 builder agent fallback (unused when v2Tenant is active).
-    await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
-      { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
-    return this.forOwner(owner, async sql => {
-      const route = await this.ownerRoute(owner, sql);
-      if (route?.runtime === "v2") {
-        const current = this.v2Config(owner, route);
-        return current.legacyAgentId ?? current.agentId;
-      }
-      // Only a bot they still work on (a shared bot's collaborator removed since gets nothing back at /bot).
-      const { rows: [open] } = await sql.query(`select b.bot, b.draft_volume
-        from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and ${workedBy("b", "$1")}`, [owner]);
-      // Restore direct editing; background briefs do not take away the builder's tools.
-      if (open?.draft_volume) await mountDraft(this.lockedMounts, session.id, { id: open.draft_volume }, { replace: false, mode: await this.draftMode(sql, owner, open.bot, open.draft_volume) });
-      await sql.query(`
-        insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
-        on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now(),
-          -- A new conversation (an agent made again) has read no SDK: what the old one read is not its.
-          sdk_read = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read end,
-          sdk_read_at = case when builder_agents.agent = excluded.agent then builder_agents.sdk_read_at end,
-          sdk_told = case when builder_agents.agent = excluded.agent then builder_agents.sdk_told end`, [owner, session.id, setup]);
-      return session.id;
-    });
+    return v2!.client.publicAgentId;
   }
 
   /**
@@ -1433,13 +1513,13 @@ export class Builder {
     const idle = async (sql: Sql | Db) => {
       const { rows: [live] } = await sql.query(`select r.version,
           v.source_hash is not null and b.saved_hash = v.source_hash as saved_is_live,
-          greatest(b.updated_at, b.saved_at, w.started_at,
+          greatest(b.updated_at, b.saved_at,
             (select max(at) from builder_sends where owner = $2),
             (select max(at) from preview_runs where bot = $1)) > now() - interval '30 minutes' as active,
           exists (select 1 from heal_attempts where bot = $1 and version = $3 and mode = 'on' and started_at > now() - interval '24 hours') as attempted,
           exists (select 1 from builder_dm_turns where owner = $2 and state = 'running') as running
         from app_bots b join bot_releases r using (bot)
-        join bot_versions v on v.bot = r.bot and v.version = r.version left join bot_workers w on w.bot = b.bot
+        join bot_versions v on v.bot = r.bot and v.version = r.version
         where b.bot = $1 and b.owner = $2`, [bot, owner, version]);
       return live && live.version === version && live.saved_is_live && !live.active && !live.attempted && !live.running;
     };
@@ -1447,15 +1527,11 @@ export class Builder {
     const { rows: [existing] } = await db.query<Pick<BuilderRoute, "agent" | "runtime" | "v2_agent">>(
       "select agent, runtime, v2_agent from builder_agents where owner = $1", [owner],
     );
-    if (existing) {
-      const v2 = existing.runtime === "v2" ? await this.v2ForAgent(existing.v2_agent ?? existing.agent) : undefined;
-      const busy = v2 ? await v2.busy(AbortSignal.timeout(INPUTS_CALL_MS)) : await this.workers.busy(existing.agent);
+    if (existing?.runtime === "v2" && existing.v2_agent) {
+      const v2 = await this.v2ForAgent(existing.v2_agent);
+      const busy = v2 ? await v2.busy(AbortSignal.timeout(INPUTS_CALL_MS)) : false;
       if (busy || (await this.pendingInputs(existing.agent)).length) return null;
     }
-    const { rows: workers } = await db.query(`select agent, started_at,
-      started_at > now() - make_interval(secs => $2) as starting from bot_workers
-      where owner = $1 and started_at is not null`, [owner, STARTING_SECONDS]);
-    for (const worker of workers) if (await this.workers.busy(worker.agent, worker.starting ? worker.started_at : undefined)) return null;
     const { rows: drafts } = await db.query("select bot from app_bots where owner = $1", [owner]);
     for (const draft of drafts) if (await this.drafts.unsaved(draft.bot)) return null;
     const budget = await this.budget(owner);
@@ -1474,51 +1550,6 @@ export class Builder {
 
   async checkHealPublish(bot: string, version: number): Promise<string | null> {
     return this.config.bots.checkHealPublish(bot, version);
-  }
-
-  /**
-   * camelRun's mounts routes for what runs under an owner's lock: each call made once, with a short deadline (the SDK's
-   * own retries and waits would hold the lock, and its connection, for up to a minute).
-   */
-  private readonly lockedMounts: MountsApi = {
-    mounts: agentId => this.lockedCall("GET", `/v1/agents/${encodeURIComponent(agentId)}/mounts`) as Promise<Mount[]>,
-    setMounts: (agentId, mounts) => this.lockedCall("PUT", `/v1/agents/${encodeURIComponent(agentId)}/mounts`, { mounts }) as Promise<Mount[]>,
-  };
-
-  private lockedCall(method: string, path: string, body?: unknown): Promise<unknown> {
-    return this.operatorCall(method, path, body, LOCKED_CALL_MS, `${method === "GET" ? "read" : "change"} the agent's files`);
-  }
-
-  /**
-   * One call to camelRun's API with the operator's key, with a deadline; `what` it was for, in its error. Made once, but
-   * for a read that camelRun answers 503 (another of its nodes serves the agent right now, as it moves): that is asked
-   * again, up to READ_TRIES times in all.
-   */
-  private async operatorCall(method: string, path: string, body: unknown, deadlineMs: number, what: string, tries = method === "GET" ? READ_TRIES : 1): Promise<unknown> {
-    let response: Response;
-    try {
-      response = await (this.config.camelRun.fetch ?? fetch)(new URL(path, this.config.camelRun.url), {
-        method, signal: AbortSignal.timeout(deadlineMs), redirect: "manual",
-        headers: { authorization: `Bearer ${this.config.camelRun.apiKey}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-    } catch (error) {
-      throw new Error(`camelRun didn't answer (${(error as Error).name === "TimeoutError" ? `in ${deadlineMs / 1000} s` : (error as Error).message}); try again`);
-    }
-    const value = await response.json().catch(() => null) as { error?: unknown } | null;
-    if (response.status === 503 && tries > 1) {
-      await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS * (READ_TRIES - tries + 1)));
-      return this.operatorCall(method, path, body, deadlineMs, what, tries - 1);
-    }
-    // A redirect is never followed (the API key goes nowhere else), and is no answer.
-    // Its status, and camelRun's own code and words (`refusal`), for a caller to tell refusals apart by.
-    if (!response.ok) {
-      const refusal = value as { error?: unknown; code?: unknown } | null;
-      throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof refusal?.error === "string" ? `: ${refusal.error}` : ""})`), {
-        status: response.status, ...(typeof refusal?.code === "string" ? { code: refusal.code } : {}), ...(typeof refusal?.error === "string" ? { refusal: refusal.error } : {}),
-      });
-    }
-    return value;
   }
 
   /**
@@ -1544,11 +1575,12 @@ export class Builder {
   private async agentFile(agent: string, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
     if (!agentFilePath(path)) throw new Error(`${path}: attach a file under /workspace or /bot`);
     const tooLarge = () => Object.assign(new Error(`${path} is over ${sizeText(maxBytes)}, the most a file can be`), { tooLarge: true });
-    const v2 = await this.v2ForAgent(agent);
-    if (v2 && path.startsWith(`${WORKSPACE}/`)) {
+    if (path.startsWith(`${WORKSPACE}/`)) {
+      const v2 = await this.v2ForAgent(agent);
+      if (!v2) throw new Error(`${path}: no such file`);
       try {
         const { data } = await v2.read(path, maxBytes);
-        return { data, contentType: fileType(data) };
+        return { data, contentType: fileType(data, mimeForPath(path)) };
       } catch (error) {
         const status = (error as { status?: number }).status;
         if (status === 413) throw tooLarge();
@@ -1556,7 +1588,7 @@ export class Builder {
         throw new Error(`camelRun refused to read ${path} (${status ?? (error as Error).message})`);
       }
     }
-    if (this.drafts.hasV2 && this.drafts.repoClient && path.startsWith("/bot/")) {
+    if (path.startsWith("/bot/")) {
       const { rows: [open] } = await this.config.db.query<{ repo_id: string | null }>(`
         select b.repo_id from builder_agents a join app_bots b on b.bot = a.open_bot
         where (a.agent = $1 or a.v2_agent = $1) and b.repo_id is not null
@@ -1570,7 +1602,7 @@ export class Builder {
           if (read.size > maxBytes) throw tooLarge();
           const data = read.base64 !== null ? new Uint8Array(Buffer.from(read.base64, "base64")) : new Uint8Array(Buffer.from(read.content ?? "", "utf8"));
           if (data.byteLength > maxBytes) throw tooLarge();
-          return { data, contentType: fileType(data) };
+          return { data, contentType: fileType(data, mimeForPath(path)) };
         } catch (error) {
           if ((error as { tooLarge?: boolean }).tooLarge) throw error;
           if ((error as { status?: number }).status === 404) throw new Error(`${path}: no such file`);
@@ -1578,19 +1610,7 @@ export class Builder {
         }
       }
     }
-    const mounts = await this.agents.runtime.mounts(agent);
-    const mount = mounts.filter(entry => path.startsWith(`${entry.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
-    if (!mount) throw new Error(`${path}: no such file`);
-    const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), path.slice(mount.path.length + 1)].filter(Boolean).join("/");
-    try {
-      const file = await this.agents.runtime.volume(mount.volumeId).read(inVolume);
-      if (file.data.byteLength > maxBytes) throw tooLarge();
-      return { data: file.data, contentType: file.contentType || fileType(file.data) };
-    } catch (error) {
-      if ((error as { tooLarge?: boolean }).tooLarge) throw error;
-      if ((error as { status?: number }).status === 404) throw new Error(`${path}: no such file`);
-      throw new Error(`camelRun refused to read ${path} (${(error as { status?: number }).status ?? (error as Error).message})`);
-    }
+    throw new Error(`${path}: no such file`);
   }
 
   /**
@@ -1708,50 +1728,41 @@ export class Builder {
    */
   private async drawClaimed(caller: { owner: string; agent: string }, args: { prompt: string; kind: "picture" | "banner"; quality: "low" | "medium" }, key: string, claim: string, drawing: number, estimate: number) {
     const { db } = this.config;
-    if (this.config.credits.isLocal) {
-      const refused = await this.config.credits.refusal(caller.owner, BUILDER_BUCKET);
-      if (refused) {
-        await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
-        throw new Error(`${this.dayUsed()} No more pictures until then.`);
-      }
+    const refused = await this.config.credits.refusal(caller.owner, BUILDER_BUCKET);
+    if (refused) {
+      await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
+      throw new Error(`${this.dayUsed()} No more pictures until then.`);
     }
     let made: { images: Array<{ data?: string; contentType?: string }>; costUsd?: number };
     let drawnBytes: Uint8Array | null = null;
     let drawnContentType = "image/jpeg";
     try {
-      if (this.config.v2Tenant) {
-        const doFetch = this.config.camelRun.fetch ?? fetch;
-        const genRes = await doFetch(`${BUILDER_V2_RUNTIME}/images`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${this.config.v2Tenant.apiKey}`, "content-type": "application/json" },
-          body: JSON.stringify({ prompt: args.prompt, size: DRAW_SIZES[args.kind], quality: args.quality }),
-          signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
-        });
-        const genJson = await genRes.json().catch(() => null) as { id?: string; url?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } | string; code?: string } | null;
-        if (!genRes.ok || !genJson?.id) {
-          const errObj = genJson?.error && typeof genJson.error === "object" ? genJson.error : null;
-          const msg = typeof errObj?.message === "string" ? errObj.message
-            : typeof genJson?.error === "string" ? genJson.error
-            : `CamelRun v2 answered ${genRes.status}`;
-          const code = typeof errObj?.code === "string" ? errObj.code
-            : typeof genJson?.code === "string" ? genJson.code : undefined;
-          throw Object.assign(new Error(msg), { status: genRes.status, ...(code ? { code } : {}) });
-        }
-        const imgRes = await doFetch(`${BUILDER_V2_RUNTIME}/images/${encodeURIComponent(genJson.id)}`, {
-          headers: { authorization: `Bearer ${this.config.v2Tenant.apiKey}` },
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!imgRes.ok) throw Object.assign(new Error(`CamelRun v2 image fetch answered ${imgRes.status}`), { status: imgRes.status });
-        drawnBytes = new Uint8Array(await imgRes.arrayBuffer());
-        drawnContentType = imgRes.headers.get("content-type") || genJson.contentType || "image/png";
-        made = { images: [{ data: Buffer.from(drawnBytes).toString("base64"), contentType: drawnContentType }], costUsd: genJson.costUsd };
-      } else {
-        made = await this.agents.images.generate(args.prompt, {
-          format: DRAW_LIMITS.format, quality: args.quality, size: DRAW_SIZES[args.kind],
-          subject: caller.owner, context: { builder: "user", agent: caller.agent }, signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
-          bucket: BUILDER_BUCKET,
-        });
+      const doFetch = this.config.camelRun.fetch ?? fetch;
+      const base = v2RuntimeUrl(this.v2Tenant);
+      const genRes = await doFetch(`${base}/images`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.v2Tenant.apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({ prompt: args.prompt, size: DRAW_SIZES[args.kind], quality: args.quality }),
+        signal: AbortSignal.timeout(DRAW_LIMITS.timeoutMs),
+      });
+      const genJson = await genRes.json().catch(() => null) as { id?: string; url?: string; contentType?: string; costUsd?: number; error?: { code?: string; message?: string } | string; code?: string } | null;
+      if (!genRes.ok || !genJson?.id) {
+        const errObj = genJson?.error && typeof genJson.error === "object" ? genJson.error : null;
+        const msg = typeof errObj?.message === "string" ? errObj.message
+          : typeof genJson?.error === "string" ? genJson.error
+          : `CamelRun v2 answered ${genRes.status}`;
+        const code = typeof errObj?.code === "string" ? errObj.code
+          : typeof genJson?.code === "string" ? genJson.code : undefined;
+        throw Object.assign(new Error(msg), { status: genRes.status, ...(code ? { code } : {}) });
       }
+      const imgRes = await doFetch(`${base}/images/${encodeURIComponent(genJson.id)}`, {
+        headers: { authorization: `Bearer ${this.v2Tenant.apiKey}` },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!imgRes.ok) throw Object.assign(new Error(`CamelRun v2 image fetch answered ${imgRes.status}`), { status: imgRes.status });
+      drawnBytes = new Uint8Array(await imgRes.arrayBuffer());
+      drawnContentType = imgRes.headers.get("content-type") || genJson.contentType || "image/png";
+      made = { images: [{ data: Buffer.from(drawnBytes).toString("base64"), contentType: drawnContentType }], costUsd: genJson.costUsd };
     } catch (error) {
       // Not billed: its slot back.
       await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
@@ -1792,7 +1803,7 @@ export class Builder {
         await new Promise(resolve => setTimeout(resolve, 200 * attempt));
       }
     }
-    if (costUsd > 0 && this.config.credits.isLocal) {
+    if (costUsd > 0) {
       await this.config.credits.debit(caller.owner, BUILDER_BUCKET, costUsd, `draw:${key}`, { call: "image", agent: caller.agent }).catch(error => {
         console.error(JSON.stringify({ type: "local_credit_draw_debit_failed", owner: caller.owner, costUsd, error: clipError(error, 200) }));
       });
@@ -1847,7 +1858,7 @@ export class Builder {
       new TemplateStarts(this.config.db).pending(owner),
     ]);
     const row = rows[0];
-    const v2 = row?.runtime === "v2" ? this.v2Config(owner, row) : undefined;
+    const v2 = row?.runtime === "v2" && row.v2_agent ? this.v2Config(owner, row) : undefined;
     const agentId = v2?.legacyAgentId ?? v2?.agentId ?? row?.agent ?? null;
     return { endpoint: CHAT_PATH, agentId, openBot: row?.open_bot ?? null, teamMessages, templateStart };
   }
@@ -2002,14 +2013,8 @@ export class Builder {
   /** The agent's pending inputs (an agent camelRun no longer has waits on nothing). */
   async pendingInputs(agent: string): Promise<AgentInput[]> {
     const v2 = await this.v2ForAgent(agent);
-    if (v2) {
-      try { return await v2.pendingInputs(); }
-      catch (error) {
-        if ((error as { status?: number }).status === 404) return [];
-        throw error;
-      }
-    }
-    try { return await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/inputs?state=pending`, undefined, INPUTS_CALL_MS, "list the agent's questions") as AgentInput[]; }
+    if (!v2) return [];
+    try { return await v2.pendingInputs(); }
     catch (error) {
       if ((error as { status?: number }).status === 404) return [];
       throw error;
@@ -2023,39 +2028,47 @@ export class Builder {
   async answerInput(agent: string, input: string, answer: { action: "accept" | "decline"; content?: unknown }, from: { id: string; name?: string }) {
     await assertAccountNotBanned(this.config.db, from.id);
     const v2 = await this.v2ForAgent(agent);
-    if (v2) {
-      if (v2.config.owner !== from.id) throw notFound();
-      return v2.answer(input, answer);
-    }
-    return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
+    if (!v2 || v2.config.owner !== from.id) throw notFound();
+    return v2.answer(input, answer);
   }
 
   /**
    * An approval camel-builder asked for about a bot the person doesn't have (an id it made up, or one deleted since):
-   * declined at once, with why. An install/uninstall card for an other server is declined too. This avoids a card
-   * with nothing to approve. Whether it was declined. (camelRun asks before the tool runs, so the tool can't refuse
-   * it first.)
+   * declined at once, with why. So are an editor's card for an owner-only action on a bot they edit (remove_app: the
+   * app of a bot they edit), and an install/uninstall card for an other server. This avoids a card with nothing to
+   * approve, or one that is then refused. Whether it was declined. (camelRun asks before the tool runs, so the tool
+   * can't refuse it first.)
    */
   async declineUnknownBot(owner: string, input: Pick<AgentInput, "id" | "agent" | "kind" | "detail">): Promise<boolean> {
     if (input.kind !== "approval") return false;
-    const bot = (input.detail.arguments as { bot?: unknown } | undefined)?.bot;
+    const args = input.detail.arguments;
     const tool = String(input.detail.tool ?? "").replace(/^bot__/, "");
-    if (typeof bot !== "string" || !(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
-    let reason: string;
-    const access = BOT_ID.test(bot) && await botAccess(this.config.db, owner, bot);
-    if (access) {
-      const ownerOnly = access.role === "collaborator" && editorApprovalReason(tool);
-      if (ownerOnly) reason = ownerOnly;
-      else {
-        const guild = (input.detail.arguments as { guild?: unknown }).guild;
-        if ((tool !== "uninstall" && tool !== "add_all_channels") || typeof guild !== "string" || !await isOtherServer(this.config.db, bot, guild)) return false;
-        reason = otherServerReason(tool === "uninstall");
-      }
+    if (!(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
+    let reason: string | null;
+    if (tool === "remove_app") {
+      if (typeof args?.app !== "string" || !/^\d{15,21}$/.test(args.app)) return false;
+      const { rows: [running] } = await this.config.db.query<{ bot: string }>(`
+        select d.bot from discord_apps a join discord_bots d on d.app = a.application_id
+        where a.application_id = $1 and a.owner <> $2`, [args.app, owner]);
+      if (!running || (await botAccess(this.config.db, owner, running.bot))?.role !== "collaborator") return false;
+      reason = editorApprovalReason(tool);
     } else {
-      const [gone] = await this.deleted(owner, bot);
-      reason = BOT_ID.test(bot) ? unknownBotReason(bot, gone && deletedNote(gone))
-        : `This approval requires the bot's immutable id, not its name "${bot.slice(0, 100)}". Call list_bots, then call ${tool} again with that bot's id; its new card asks the person. No action was taken.`;
+      const bot = args?.bot;
+      if (typeof bot !== "string") return false;
+      const access = BOT_ID.test(bot) && await botAccess(this.config.db, owner, bot);
+      if (access) {
+        reason = access.role === "collaborator" ? editorApprovalReason(tool) : null;
+        const guild = args?.guild;
+        if ((tool === "uninstall" || tool === "add_all_channels") && typeof guild === "string" && await isOtherServer(this.config.db, bot, guild)) {
+          reason = otherServerReason(tool === "uninstall");
+        }
+      } else {
+        const [gone] = await this.deleted(owner, bot);
+        reason = BOT_ID.test(bot) ? unknownBotReason(bot, gone && deletedNote(gone))
+          : `This approval requires the bot's immutable id, not its name "${bot.slice(0, 100)}". Call list_bots, then call ${tool} again with that bot's id; its new card asks the person. No action was taken.`;
+      }
     }
+    if (!reason) return false;
     try {
       await this.answerInput(input.agent, input.id, { action: "decline", content: { reason } }, { id: owner });
     } catch (error) {
@@ -2115,11 +2128,10 @@ export class Builder {
   }
 
   private async v2CatalogCall<T>(path: string): Promise<T> {
-    const base = this.config.v2Tenant ? BUILDER_V2_RUNTIME : `${this.config.camelRun.url.replace(/\/+$/, "")}/v2`;
-    const apiKey = this.config.v2Tenant?.apiKey ?? this.config.camelRun.apiKey;
+    const base = v2RuntimeUrl(this.v2Tenant);
     const response = await (this.config.camelRun.fetch ?? fetch)(`${base}${path}`, {
       method: "GET",
-      headers: { authorization: `Bearer ${apiKey}` },
+      headers: { authorization: `Bearer ${this.v2Tenant.apiKey}` },
       signal: AbortSignal.timeout(INPUTS_CALL_MS),
       redirect: "manual",
     });
@@ -2139,75 +2151,60 @@ export class Builder {
     const model = await this.describer();
     if (!model) return null;
     const { db } = this.config;
-    if (this.config.credits.isLocal) {
-      const refused = await this.config.credits.refusal(owner, BUILDER_BUCKET);
-      if (refused) return null;
-    }
-    // camelRun keeps the day (and refuses the run past it).
+    const refused = await this.config.credits.refusal(owner, BUILDER_BUCKET);
+    if (refused) return null;
     try {
-      let run: { text?: string | null; usage?: { costUsd?: number } | null; error?: { code?: string; message?: string } | null };
-      if (this.config.v2Tenant) {
-        const doFetch = this.config.camelRun.fetch ?? fetch;
-        let bytes: Uint8Array;
-        if ("data" in picture) {
-          bytes = picture.data;
-        } else {
-          const fetched = await doFetch(picture.url, { redirect: "error", signal: AbortSignal.timeout(15_000) });
-          if (!fetched.ok) return null;
-          bytes = new Uint8Array(await fetched.arrayBuffer());
-          if (bytes.byteLength > PICTURE_LIMITS.bytes) return null;
-        }
-        const response = await doFetch(`${BUILDER_V2_RUNTIME}/runs/text`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${this.config.v2Tenant.apiKey}`,
-            "content-type": "application/json",
-            "idempotency-key": crypto.randomUUID(),
-          },
-          body: JSON.stringify({
-            input: DESCRIBE_PROMPT,
-            model: model || this.config.v2Model || "azure/gpt-6.1-terra",
-            timeoutMs: Math.min(60_000, PICTURE_LIMITS.seconds * 1000),
-            images: [{
-              mediaType: sniffImageMime(bytes, picture.contentType),
-              data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"),
-            }],
-          }),
-          signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
-          redirect: "error",
-        });
-        const body = await response.json().catch(() => null) as {
-          text?: string | null;
-          usage?: { costUsd?: number } | null;
-          error?: { code?: string; message?: string } | string | null;
-        } | null;
-        if (!response.ok || !body) {
-          const errObj = body?.error && typeof body.error === "object" ? body.error : null;
-          throw new Error(typeof errObj?.message === "string" ? errObj.message : typeof body?.error === "string" ? body.error : `HTTP ${response.status}`);
-        }
-        run = {
-          text: body.text ?? "",
-          usage: body.usage ?? null,
-          error: body.error && typeof body.error === "object" ? body.error : typeof body.error === "string" ? { code: "run_error", message: body.error } : null,
-        };
+      const doFetch = this.config.camelRun.fetch ?? fetch;
+      let bytes: Uint8Array;
+      if ("data" in picture) {
+        bytes = picture.data;
       } else {
-        run = await this.agents.run({
-          input: DESCRIBE_PROMPT, files: [{ ...("data" in picture ? { data: picture.data } : { url: picture.url }), name: picture.name, contentType: picture.contentType }],
-          model, codeMode: false, spendLimit: { usd: PICTURE_LIMITS.usd }, runLimits: { maxSeconds: PICTURE_LIMITS.seconds }, throwOnError: false, ...DATA_POLICY,
-          subject: owner, bucket: BUILDER_BUCKET,
-          signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
-        });
+        const fetched = await doFetch(picture.url, { redirect: "error", signal: AbortSignal.timeout(15_000) });
+        if (!fetched.ok) return null;
+        bytes = new Uint8Array(await fetched.arrayBuffer());
+        if (bytes.byteLength > PICTURE_LIMITS.bytes) return null;
       }
+      const response = await doFetch(`${v2RuntimeUrl(this.v2Tenant)}/runs/text`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.v2Tenant.apiKey}`,
+          "content-type": "application/json",
+          "idempotency-key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          input: DESCRIBE_PROMPT,
+          model: model || this.config.v2Model || "azure/gpt-6.1-terra",
+          timeoutMs: Math.min(60_000, PICTURE_LIMITS.seconds * 1000),
+          images: [{
+            mediaType: sniffImageMime(bytes, picture.contentType),
+            data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"),
+          }],
+        }),
+        signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
+        redirect: "error",
+      });
+      const body = await response.json().catch(() => null) as {
+        text?: string | null;
+        usage?: { costUsd?: number } | null;
+        error?: { code?: string; message?: string } | string | null;
+      } | null;
+      if (!response.ok || !body) {
+        const errObj = body?.error && typeof body.error === "object" ? body.error : null;
+        throw new Error(typeof errObj?.message === "string" ? errObj.message : typeof body?.error === "string" ? body.error : `HTTP ${response.status}`);
+      }
+      const run = {
+        text: body.text ?? "",
+        usage: body.usage ?? null,
+        error: body.error && typeof body.error === "object" ? body.error : typeof body.error === "string" ? { code: "run_error", message: body.error } : null,
+      };
       const cost = Number(run.usage?.costUsd ?? 0);
       if (cost > 0) {
         await db.query(`
           insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
           on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, cost]);
-        if (this.config.credits.isLocal) {
-          await this.config.credits.debit(owner, BUILDER_BUCKET, cost, undefined, { call: "describe_picture" }).catch(error => {
-            console.error(JSON.stringify({ type: "local_credit_describe_debit_failed", owner, cost, error: clipError(error, 200) }));
-          });
-        }
+        await this.config.credits.debit(owner, BUILDER_BUCKET, cost, undefined, { call: "describe_picture" }).catch(error => {
+          console.error(JSON.stringify({ type: "local_credit_describe_debit_failed", owner, cost, error: clipError(error, 200) }));
+        });
       }
       if (run.error || !run.text?.trim()) {
         console.error(JSON.stringify({ type: "builder_picture_undescribed", owner, error: run.error?.code ?? "empty" }));
@@ -2221,16 +2218,10 @@ export class Builder {
   }
 
   /** Bytes written into the agent's own workspace, in `folder`, under a name of their own: the path the agent sees. */
-  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string, destination?: BuilderV2 | null, keepName = false): Promise<string> {
+  private async intoWorkspace(agent: string, folder: string, name: string, data: Uint8Array, contentType: string, destination?: BuilderV2 | null, _keepName = false): Promise<string> {
     const v2 = destination === undefined ? await this.v2ForAgent(agent) : destination;
-    if (v2) return (await v2.upload(folder, name, data, contentType)).path;
-    const mount = (await this.agents.runtime.mounts(agent)).find(entry => entry.path === WORKSPACE);
-    if (!mount) throw new Error("No workspace to save into");
-    const cleaned = name.replace(/[^\w.-]+/g, "_").replace(/^[._]+/, "").slice(-80) || "file";
-    const safe = keepName ? cleaned : `${randomBytes(4).toString("hex")}-${cleaned}`;
-    const inVolume = [...(mount.subpath ? [mount.subpath.replace(/^\/+|\/+$/g, "")] : []), folder, safe].join("/");
-    await this.agents.runtime.volume(mount.volumeId).write(inVolume, data, { contentType });
-    return `${WORKSPACE}/${folder}/${safe}`;
+    if (!v2) throw new Error("No workspace to save into");
+    return (await v2.upload(folder, name, data, contentType)).path;
   }
 
   /**
@@ -2246,39 +2237,14 @@ export class Builder {
     const name = file.name.replace(/[\\/\u0000-\u001f]+/g, "_").slice(0, 100) || "file";
     const path = await this.forOwner(owner, async sql => {
       const route = await this.ownerRoute(owner, sql);
-      if (!route) throw notFound();
-      const v2 = route.runtime === "v2" ? this.v2Config(owner, route) : undefined;
-      const publicAgent = v2?.legacyAgentId ?? v2?.agentId ?? route.agent;
+      if (!route || route.runtime !== "v2" || !route.v2_agent) throw notFound();
+      const v2 = this.v2Config(owner, route);
+      const publicAgent = v2.legacyAgentId ?? v2.agentId;
       if (publicAgent !== agent) throw new ApiError(409, "builder_moved", "Your builder moved. Attach the file again.");
-      const destination = v2 ? new BuilderV2(v2, this.config.camelRun.fetch ?? fetch) : null;
+      const destination = new BuilderV2(v2, this.config.camelRun.fetch ?? fetch);
       return this.intoWorkspace(agent, PICTURE_LIMITS.uploads, name, file.data, contentType, destination);
     });
     return { path, name, contentType, size: file.data.byteLength };
-  }
-
-  /**
-   * The files a web chat message names (`files`: what uploadFile answered), as its block (src/shared/attached.ts): each
-   * read back from the agent's workspace (only its uploads/web/ folder), and a picture its model can't see described.
-   */
-  private async attachedFiles(owner: string, agent: string, given: unknown): Promise<string> {
-    const wanted = (Array.isArray(given) ? given : []).filter((file): file is { path: string; name?: unknown } =>
-      typeof file?.path === "string" && new RegExp(`^${WORKSPACE}/${PICTURE_LIMITS.uploads}/[0-9a-f]{8}-[\\w.-]+$`).test(file.path)).slice(0, PICTURE_LIMITS.files);
-    if (!wanted.length) return "";
-    const sees = await this.seesImages();
-    const files = await Promise.all(wanted.map(async (file): Promise<AttachedFile | null> => {
-      try {
-        const read = await this.agentFile(agent, file.path, PICTURE_LIMITS.fileBytes);
-        const contentType = fileType(read.data, read.contentType);
-        const name = typeof file.name === "string" && file.name.trim() ? file.name.trim().slice(0, 100) : file.path.split("/").pop()!.slice(9);
-        const shows = PICTURE_TYPES.test(contentType) && !sees
-          ? await this.describePicture(owner, { name, contentType, data: read.data }) ?? "(couldn't be described: ask the person what it shows)" : undefined;
-        return { path: file.path, name, contentType, size: read.data.byteLength, ...(shows ? { shows } : {}) };
-      } catch (error) {
-        console.error(JSON.stringify({ type: "builder_attached_unread", owner, error: clipError(error, 200) }));
-        return null;
-      }
-    }));
-    return attachedBlock(files.filter((file): file is AttachedFile => !!file), sees);
   }
 
   /**
@@ -2323,23 +2289,15 @@ export class Builder {
    */
   async stopTurn(owner: string): Promise<void> {
     const v2 = await this.activeV2(owner);
-    if (v2) { await v2.client.abort(); return; }
-    const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
-    if (!row) return;
-    try { await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(row.agent)}/abort`, {}, INPUTS_CALL_MS, "stop camel-builder's turn"); }
-    catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+    if (v2) await v2.client.abort();
   }
 
   /**
-   * POST /api/builder/session: a browser token to read the user's agent, and the route to send through. (The web app
-   * opens its chat on the route directly, which mints its own tokens.)
+   * POST /api/builder/session: provision the user's v2 builder agent and return its id and chat route.
    */
   async session(owner: string) {
-    const v2 = await this.activeV2(owner, true);
-    if (v2) return { agentId: v2.client.publicAgentId, token: "", expiresAt: Date.now() + 900_000, endpoint: CHAT_PATH };
-    const agentId = await this.ensureAgent(owner);
-    const { token, expiresAt } = await this.agents.runtime.browserToken(agentId, { ttlSeconds: 900, redact: ["usage.cost"] });
-    return { agentId, token, expiresAt, endpoint: CHAT_PATH };
+    const v2 = (await this.activeV2(owner, true))!;
+    return { agentId: v2.client.publicAgentId, token: "", expiresAt: Date.now() + 900_000, endpoint: CHAT_PATH };
   }
 
   /**
@@ -2537,8 +2495,8 @@ export class Builder {
         from discord_apps a join discord_bots d on d.app = a.application_id
           join app_bots b on b.bot = d.bot and b.owner = a.owner join builder_agents r on r.owner = b.owner
         where a.application_id = $1`, [app]);
-      if (!row || !activityCanOpen(activityChecklist(row))) return false;
-      const agent = row.runtime === "v2" ? this.v2Config(row.owner, row).agentId : row.agent;
+      if (!row || row.runtime !== "v2" || !row.v2_agent || !activityCanOpen(activityChecklist(row))) return false;
+      const agent = this.v2Config(row.owner, row).agentId;
       const url = activitySetupUrl(this.config.publicUrl, row.bot);
       const input = (await this.pendingInputs(agent)).find(input => input.kind === "url" && input.detail?.url === url
         && (!input.responders.audience?.length || input.responders.audience.includes(row.owner)));
@@ -2615,17 +2573,48 @@ export class Builder {
     throw new Error("No client secret was added: the person closed the card first");
   }
 
+  /** camel-builder's request_bot_secret waiting on this secret: a url input at its bot's page for that name, the owner's only. */
+  private async pendingSecretInput(owner: string, bot: string, name: string) {
+    const { rows: [row] } = await this.config.db.query<{ agent: string }>(`
+      select a.agent from builder_agents a join app_bots b using (owner) where b.owner = $1 and b.bot = $2`, [owner, bot]);
+    if (!row) return;
+    const page = secretPageUrl(this.config.publicUrl, bot, name);
+    for (const input of await this.pendingInputs(row.agent)) {
+      const url = input.detail?.url;
+      if (input.kind === "url" && typeof url === "string" && url.split(/&(?:hosts|inBody)=/)[0] === page) return { agent: row.agent, id: input.id, url };
+    }
+  }
+
   /**
-   * A secret was set on a bot's page: camel-builder's request_bot_secret waiting on it (a url input at that bot's page
-   * for that name) is answered as the owner, so it goes on. Whether one was.
+   * What that waiting request asks for, for the Secrets form to suggest: its hosts and whether it may go in a request
+   * body. They come from the call's own record (the url input this server made), never from the page's address, so
+   * a link from anywhere can't choose where a secret goes. Nothing asked for anyone but the bot's owner.
+   */
+  async secretAsk(person: string, bot: string, name: string): Promise<{ asked: boolean; hosts?: string[]; inBody?: boolean }> {
+    try {
+      const input = await this.pendingSecretInput(person, bot, name);
+      if (!input) return { asked: false };
+      const params = new URL(input.url).searchParams;
+      const hosts = params.get("hosts");
+      return {
+        asked: true,
+        ...(hosts !== null && { hosts: normalizeSecretHosts(hosts.split(",").filter(Boolean)) }),
+        ...(params.has("inBody") && { inBody: params.get("inBody") === "true" }),
+      };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "builder_secret_ask_failed", bot, error: (error as Error).message }));
+      return { asked: false };
+    }
+  }
+
+  /**
+   * A secret was set on a bot's page: camel-builder's request_bot_secret waiting on it is answered as the owner, so it
+   * goes on. Whether one was.
    */
   async secretAdded(owner: string, bot: string, name: string): Promise<boolean> {
-    const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
-    if (!row) return false;
-    const page = secretPageUrl(this.config.publicUrl, bot, name);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && typeof entry.detail?.url === "string" && entry.detail.url.split(/&(?:hosts|inBody)=/)[0] === page);
+    const input = await this.pendingSecretInput(owner, bot, name);
     if (!input) return false;
-    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    await this.answerInput(input.agent, input.id, { action: "accept" }, { id: owner });
     return true;
   }
 
@@ -2687,19 +2676,10 @@ export class Builder {
     const { rows: collaborators } = await this.config.db.query<{ person: string }>("select person from bot_collaborators where bot = $1", [bot]);
     // The bot is going, so close it for them even though their collaborator rows are still there.
     for (const { person } of collaborators) await this.leftBot(bot, person, "off").catch(error => failures.push(error));
-    const { rows: [found] } = await this.config.db.query("select owner, draft_volume, repo_id from app_bots where bot = $1", [bot]);
-    if (found?.draft_volume || found?.repo_id) {
+    const { rows: [found] } = await this.config.db.query("select owner, repo_id from app_bots where bot = $1", [bot]);
+    if (found?.owner) {
       await this.forOwner(found.owner, async sql => {
-        const route = await this.ownerRoute(found.owner, sql);
-        if (!route) return;
-        if (route.runtime === "v2" || this.config.v2Tenant || this.drafts.hasV2 || !found.draft_volume) {
-          await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
-          return;
-        }
-        const mounted = await unmountDraft(this.lockedMounts, route.agent, found.draft_volume) ? null : await mountedDraft(this.lockedMounts, route.agent);
-        await sql.query(`
-          update builder_agents set open_bot = (select bot from app_bots where draft_volume = $2 and owner = $1 and bot <> $3), updated_at = now()
-          where owner = $1`, [found.owner, mounted, bot]);
+        await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [found.owner, bot]);
       }).catch(error => failures.push(error));
     }
     await this.drafts.remove(bot).catch(error => failures.push(error));
@@ -2707,39 +2687,22 @@ export class Builder {
   }
 
   /**
-   * Remount from current access and writer state; remove the mount when access was revoked.
-   * A delayed retry must not restore stale access.
-   * Under their lock; nothing for a camel-builder with another bot (or none) open. `off`: close it whatever the tables
-   * say (the bot is being deleted, its rows not gone yet).
+   * Close a bot if it is currently open and access was revoked (`off`: close it unconditionally on delete).
    */
   private async remountOpen(person: string, bot: string, force?: "off") {
     await this.forOwner(person, async sql => {
-      const { rows: [row] } = await sql.query("select a.agent, a.runtime, b.draft_volume, b.repo_id from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
-      if (!row?.draft_volume && !row?.repo_id) return;
       const access = force === "off" ? null : await botAccess(sql, person, bot);
-      const mountLegacy = !this.config.v2Tenant && !this.drafts.hasV2 && row.runtime !== "v2" && Boolean(row.draft_volume);
       if (!access) {
-        if (mountLegacy) await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
         await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [person, bot]);
-      } else if (mountLegacy) await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
+      }
     });
   }
 
-  /** Authorization is current; builders and managers may both edit the draft. No handoff or queue is discarded. */
-  private async draftMode(sql: Sql, person: string, bot: string, _volume: string): Promise<"rw"> {
-    if (!await botAccess(sql, person, bot)) throw new Error("No such bot");
-    return "rw";
-  }
-
-  /** Sharing keeps the owner's direct access and refreshes current mounts. */
-  private async sharedNow(bot: string) {
-    const { rows: [row] } = await this.config.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
-    if (row) await this.untilDone(`share:${bot}`, [() => this.remountOpen(row.owner, bot)]);
-  }
+  /** Sharing keeps the owner's access. */
+  private async sharedNow(_bot: string) {}
 
   /**
-   * The bot was unshared (Sharing's hook): former collaborators lose their briefs and mounts. The owner keeps the same manager
-   * and any pending briefs; direct editing resumes only when they settle.
+   * The bot was unshared (Sharing's hook): former collaborators lose their briefs and open bot.
    */
   private async unsharedNow(bot: string, owner: string, removed: readonly string[]) {
     await this.untilDone(`unshare:${bot}`, [
@@ -2754,12 +2717,6 @@ export class Builder {
    */
   private async leftBot(bot: string, person: string, force?: "off") {
     await this.untilDone(`left:${bot}:${person}`, [() => this.managers.removed(bot, person), () => this.remountOpen(person, bot, force)]);
-  }
-
-  /** A followed worker settled: a first join may have queued manager briefs behind it. */
-  async workerEnded(agent: string): Promise<void> {
-    const { rows: [row] } = await this.config.db.query<{ bot: string }>("select w.bot from bot_workers w where w.agent = $1", [agent]);
-    if (row) await this.managers.dispatch(row.bot);
   }
 
   /**
@@ -2791,42 +2748,25 @@ export class Builder {
     })();
   }
 
-  /** The tools, as a fetch handler for /builder/mcp, checking each call's identity token. */
-  toolServer(): Promise<(request: Request) => Promise<Response>> {
-    return this.tools ??= (async () => {
-      const tenant = await this.tenantId();
-      const tools = recordToolErrors(this.toolset(), this.config.db);
-      // A worker, and a shared bot's manager agent, get the tools about its draft only (WORKER_TOOLS).
-      const workerTools = Object.fromEntries(WORKER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
-      // A self-healing attempt's worker, the ones that read and check only (HEAL_TOOLS).
-      const healTools = Object.fromEntries(HEAL_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
-      return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : workerTools : identity.context?.builder === "manager" ? workerTools : tools, {
-        runtime: this.config.camelRun.url, tenant,
-        // The stable names current definitions use (camel-builder's, its workers' and the manager agents'), and the URLs
-        // that agents on older revisions still name.
-        audience: [builderAudience(tenant, this.config.publicUrl), workerAudience(tenant, this.config.publicUrl), managerAudience(tenant, this.config.publicUrl), ...[this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString())],
-        ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
-      });
-    })().catch(error => { this.tools = undefined; throw error; });
-  }
-
   /**
    * Active Camel Bots v2 builders: exposes ALL non-file orchestration, inspection, app/install, and approval tools.
    * Direct `*_draft_file` tools are removed; code authoring delegates asynchronously to each bot's v2 manager agent
    * via `work_on_bot`.
    */
   toolServerV2(request: Request): Promise<Response> {
-    if (!this.config.v2Tenant) return Promise.resolve(new Response(null, { status: 404 }));
     this.v2Tools ??= serveTools(async identity => {
       await this.caller(identity, true);
-      const all = { ...this.toolset(), publish_bot: this.publishBotTool(false) };
+      const all = { ...this.toolset(), publish_bot: this.publishBotTool() };
       const exposed = this.useV2Skills
         ? Object.fromEntries(Object.entries(all).filter(([name]) => name !== "read_guide" && name !== "read_sdk_reference"))
         : all;
-      return recordToolErrors(exposed, this.config.db);
+      return recordToolErrors(exposed, this.config.db, this.repeatedFailures);
     }, {
-      runtime: BUILDER_V2_RUNTIME, tenant: [this.config.v2Tenant.tenantId],
-      audience: new URL(BUILDER_V2_TOOLS_PATH, this.config.publicUrl).toString(),
+      runtime: v2RuntimeUrl(this.v2Tenant), tenant: [this.v2Tenant.tenantId],
+      audience: [
+        new URL(BUILDER_V2_TOOLS_PATH, this.config.publicUrl).toString(),
+        ...(this.config.publicAliases ?? []).map(alias => new URL(BUILDER_V2_TOOLS_PATH, alias).toString()),
+      ],
       metadata: false,
       ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
     });
@@ -2839,7 +2779,6 @@ export class Builder {
    * only the bot build/check/preview/inspection tools (`WORKER_TOOLS`), with no release/settings/install approval tools.
    */
   managerToolServerV2(request: Request): Promise<Response> {
-    if (!this.config.v2Tenant) return Promise.resolve(new Response(null, { status: 404 }));
     this.v2ManagerTools ??= serveTools(async identity => {
       if (identity?.context?.builder !== "manager" && identity?.context?.heal !== true) {
         throw new ApiError(403, "forbidden", "This endpoint is for bot manager agents only");
@@ -2852,9 +2791,10 @@ export class Builder {
           allowed.includes(name) && (!dropRedundant || (name !== "read_guide" && name !== "read_sdk_reference")),
         )),
         this.config.db,
+        this.repeatedFailures,
       );
     }, {
-      runtime: BUILDER_V2_RUNTIME, tenant: [this.config.v2Tenant.tenantId],
+      runtime: v2RuntimeUrl(this.v2Tenant), tenant: [this.v2Tenant.tenantId],
       audience: new URL(BUILDER_V2_MANAGER_TOOLS_PATH, this.config.publicUrl).toString(),
       metadata: false,
       ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
@@ -2874,21 +2814,19 @@ export class Builder {
     const { rows: [row] } = await this.config.db.query<BuilderRoute & { banned_at: Date | null }>(
       "select a.agent, a.runtime, a.v2_agent, u.banned_at from builder_agents a left join users u on u.id = a.owner where a.owner = $1", [owner],
     );
-    const config = row?.runtime === "v2" ? this.v2Config(owner, row) : undefined;
+    const config = row?.runtime === "v2" && row.v2_agent ? this.v2Config(owner, row) : undefined;
+    if (row?.banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
     const v2 = isBuilderV2Identity(config, identity);
     if (requireV2 && !v2) throw new ApiError(403, "forbidden", "This builder is not active on v2");
-    if (!row || (!v2 && (row.runtime === "v2" || row.agent !== identity.agent))) {
+    if (!row || !v2) {
       throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
     }
-    if (row.banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
-    return { owner, agent: row.agent, ...(v2 && { v2: true }) };
+    return { owner, agent: row.agent, v2: true };
   }
 
   /**
-   * Who a call of the tools about a draft (WORKER_TOOLS) is for: a camel-builder (caller), or one of its workers. A
-   * worker (context `{ builder: "worker", bot }`) is answered only as the one recorded for its bot, still its subject's,
-   * and only in a task its person's camel-builder started (the chain's first agent, which the runtime signs): then
-   * `bot`, the only one it may name.
+   * Who a call of the tools about a draft (WORKER_TOOLS) is for: a camel-builder (caller), a bot's v2 manager agent,
+   * or a self-healing shadow attempt's worker.
    */
   private async actor(identity: RuntimeIdentity | undefined): Promise<Actor> {
     if (identity?.context?.builder === "manager") return this.managerActor(identity);
@@ -2904,15 +2842,7 @@ export class Builder {
       if (identity.subject !== HEAL_SUBJECT || !row) throw new Error("This agent is not a running self-healing attempt's worker, so these tools don't answer it");
       return { owner: row.owner, agent: identity.agent, bot: bot as string, heal: { volume: row.volume } };
     }
-    const { rows: [row] } = await this.config.db.query(`
-      select w.agent, a.agent as builder, u.banned_at from bot_workers w join app_bots b on b.bot = w.bot and b.owner = w.owner
-        left join builder_agents a on a.owner = w.owner left join users u on u.id = w.owner
-      where w.bot = $1 and w.owner = $2`, [typeof bot === "string" ? bot : "", identity.subject]);
-    if (!row || row.agent !== identity.agent) throw new Error("This agent is not the worker of one of its person's bots, so these tools don't answer it");
-    if (row.banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
-    const root = identity.rootAgentId ?? identity.parentAgentId;
-    if (!root || root !== row.builder) throw new Error("A worker's tools answer only in a task its person's camel-builder gave it");
-    return { owner: identity.subject, agent: identity.agent, bot: bot as string };
+    throw new Error("This agent is not a valid bot manager or self-healing worker, so these tools don't answer it");
   }
 
   /**
@@ -2937,6 +2867,17 @@ export class Builder {
 
   /** The bot `ref` names, for `actor`: one the person may work on, and a worker's or manager agent's own only. */
   private async actorBot(actor: { owner: string; bot?: string }, ref: string): Promise<{ id: string; name: string }> {
+    if (actor.bot !== undefined) {
+      const own = await this.botFor(actor.owner, actor.bot);
+      const wanted = ref.trim().replace(/^@/, "").toLowerCase();
+      if (!wanted || wanted === own.id.toLowerCase() || wanted === own.name.toLowerCase()) return own;
+      // If `actor.bot` was renamed mid-queue, accept its previous name from `bot_changes` and resolve to `own`.
+      const { rowCount } = await this.config.db.query(
+        "select 1 from bot_changes where bot = $1 and kind = 'renamed' and lower(detail->'name'->>'from') = $2 limit 1",
+        [actor.bot, wanted],
+      );
+      if (rowCount) return own;
+    }
     const found = await this.botFor(actor.owner, ref);
     if (actor.bot !== undefined && found.id !== actor.bot) throw new Error(`You work on your own bot only, not ${found.name}`);
     return found;
@@ -2950,7 +2891,6 @@ export class Builder {
   private async notHeld(actor: { bot?: string }, bot: { id: string; name: string }) {
     if (actor.bot !== undefined) return;
     if (await this.managers.busy(bot.id)) throw new Error(`${bot.name}'s manager agent is working on a brief: wait for its answer (a <bot-manager> message) before trying it yourself`);
-    if (await this.workers.holds(bot.id)) throw new Error(`A worker is working on ${bot.name} (work_on_bot): wait for its notification, or the person stops it, before working on it yourself`);
   }
 
   /** Whether the bot's manager agent works on a brief now (a web rollback waits for it). */
@@ -2979,24 +2919,13 @@ export class Builder {
    */
   private async notFromManager(identity: RuntimeIdentity | undefined, caller: Pick<Actor, "owner" | "v2">, what: string) {
     let request = identity?.requestId;
-    if (caller.v2) {
-      const row = await this.ownerRoute(caller.owner);
-      const config = row?.runtime === "v2" ? this.v2Config(caller.owner, row) : undefined;
-      if (!config || !identity || !isBuilderV2Identity(config, identity) || !request) {
-        throw new ApiError(503, "builder_run_unavailable", "Could not verify the builder's current run");
-      }
-      const key = await new BuilderV2(config, this.config.camelRun.fetch ?? fetch).toolRequestKey(request, AbortSignal.timeout(LOCKED_CALL_MS));
-      // A resumed v2 turn retains its run and key. The compatibility Worker prefixes legacy request keys.
-      request = key?.replace(/^v1-compat:/, "");
-    } else {
-      if (!request || !identity?.agent) return;
-      for (let hops = 0; request.startsWith("resume_") && hops < 5; hops++) {
-        const record = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(identity.agent)}/requests/${encodeURIComponent(request)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run")
-          .catch(() => null) as RequestRecord | null;
-        if (!record?.suspension) break;
-        request = record.suspension;
-      }
+    const row = await this.ownerRoute(caller.owner);
+    const config = row?.runtime === "v2" && row.v2_agent ? this.v2Config(caller.owner, row) : undefined;
+    if (!config || !identity || !isBuilderV2Identity(config, identity) || !request) {
+      throw new ApiError(503, "builder_run_unavailable", "Could not verify the builder's current run");
     }
+    const key = await new BuilderV2(config, this.config.camelRun.fetch ?? fetch).toolRequestKey(request, AbortSignal.timeout(LOCKED_CALL_MS));
+    request = key ?? undefined;
     if (request && (await this.config.db.query("select 1 from manager_briefs where notice = $1", [request])).rowCount) {
       throw new Error(`This turn answers a manager agent's answer, not the person, so you can't ${what} in it. Tell them what you'd do, and do it once they ask in their own message.`);
     }
@@ -3011,27 +2940,21 @@ export class Builder {
 
   /**
    * The bot currently selected/mounted. v2 managers are permanently bound to their bot's CamelFS repo;
-   * v2 builders use `builder_agents.open_bot`; legacy v1 agents use `/bot` mounts.
+   * v2 builders use `builder_agents.open_bot`.
    */
-  private async mounted({ owner, agent, v2, bot }: Pick<Actor, "owner" | "agent" | "v2" | "bot">): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
-    if (v2 && bot) {
+  private async mounted({ owner, bot }: Pick<Actor, "owner" | "agent" | "v2" | "bot">): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
+    if (bot) {
       const { rows: [owned] } = await this.config.db.query<{ id: string; name: string; volume: string }>(`
-        select b.bot as id, d.name, coalesce(b.repo_id, b.draft_volume) as volume
+        select b.bot as id, d.name, b.repo_id as volume
         from app_bots b join discord_bots d using (bot)
-        where b.bot = $1 and coalesce(b.repo_id, b.draft_volume) is not null and ${workedBy("b", "$2")}`, [bot, owner]);
+        where b.bot = $1 and b.repo_id is not null and ${workedBy("b", "$2")}`, [bot, owner]);
       return owned ?? "none";
     }
-    if (v2) {
-      const { rows: [open] } = await this.config.db.query<{ id: string; name: string; volume: string }>(`
-        select b.bot as id, d.name, coalesce(b.repo_id, b.draft_volume) as volume from builder_agents a
-        join app_bots b on b.bot = a.open_bot join discord_bots d using (bot)
-        where a.owner = $1 and a.runtime = 'v2' and coalesce(b.repo_id, b.draft_volume) is not null and ${workedBy("b", "$1")}`, [owner]);
-      return open ?? "none";
-    }
-    const volume = await mountedDraft(this.agents.runtime, agent);
-    if (!volume) return "none";
-    const { rows } = await this.config.db.query(`select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and ${workedBy("b", "$2")}`, [volume, owner]);
-    return rows[0] ? { id: rows[0].bot, name: rows[0].name, volume } : "other";
+    const { rows: [open] } = await this.config.db.query<{ id: string; name: string; volume: string }>(`
+      select b.bot as id, d.name, b.repo_id as volume from builder_agents a
+      join app_bots b on b.bot = a.open_bot join discord_bots d using (bot)
+      where a.owner = $1 and a.runtime = 'v2' and b.repo_id is not null and ${workedBy("b", "$1")}`, [owner]);
+    return open ?? "none";
   }
 
   /**
@@ -3079,45 +3002,28 @@ export class Builder {
   }
 
   /**
-   * The draft `save` publishes: the one camelRun has at /bot for the calling agent (never one the model names), which
-   * must be one of its person's bots.
+   * Open a bot: ensures its CamelFS repo exists and records it as the builder's `open_bot` under the owner's lock.
    */
-  private async openDraft(identity: RuntimeIdentity): Promise<DraftProject> {
-    const actor = await this.actor(identity);
-    const open = await this.mounted(actor);
-    if (open === "none") throw new Error("No bot is open at /bot: open_bot first");
-    if (open === "other" || (actor.bot !== undefined && open.id !== actor.bot)) throw new Error("/bot holds no draft of this person's bots: open_bot first");
-    // Direct saves remain callable while background manager work continues.
-    return new DraftProject(this.agents.runtime.volume(open.volume), { id: open.id, name: open.name }, actor.owner);
-  }
-
-  /**
-   * Open a bot: its draft (made now if it has none) mounted at /bot and recorded as the open bot, under the owner's
-   * lock (forOwner) for just that. What the agent sees of it: its files, the start of its notes, its status and app.
-   */
-  private async open({ owner, agent, v2 }: Pick<Actor, "owner" | "agent" | "v2">, bot: { id: string; name: string }, signal?: AbortSignal) {
-    const repoOrVolumeId = this.drafts.hasV2 ? await this.drafts.ensureRepo(bot.id) : (await this.drafts.volume(bot.id)).id;
+  private async open({ owner }: Pick<Actor, "owner" | "agent" | "v2">, bot: { id: string; name: string }, signal?: AbortSignal) {
+    await this.drafts.ensureRepo(bot.id);
     const access = await this.accessTo(owner, bot);
-    // Calls of one step run at once: the last mount must be the bot recorded. Background work keeps its mount too.
     await this.forOwner(owner, async sql => {
-      // Its turn came after camelRun gave up on the call: nothing is changed for it.
       if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
-      if (v2) {
-        if ((await this.ownerRoute(owner, sql))?.runtime !== "v2") throw new Error("Your builder moved. Open the bot again.");
-        await this.draftMode(sql, owner, bot.id, repoOrVolumeId);
-      } else if (!this.drafts.hasV2) {
-        await mountDraft(this.lockedMounts, agent, { id: repoOrVolumeId }, { mode: await this.draftMode(sql, owner, bot.id, repoOrVolumeId) });
-      }
+      if ((await this.ownerRoute(owner, sql))?.runtime !== "v2") throw new Error("Your builder moved. Open the bot again.");
+      if (!await botAccess(sql, owner, bot.id)) throw new Error("No such bot");
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
     // A collaborator sees no secrets' names nor its inbound webhooks (their links let anyone post to it).
     const mine = access.role === "owner";
+    const hasActiveBrief = access.shared
+      ? true
+      : Boolean((await this.config.db.query("select 1 from manager_briefs where bot = $1 and state in ('pending', 'sent') limit 1", [bot.id])).rowCount);
     const [glance, listed, secrets, webhooks, testServer, shared] = await Promise.all([
       this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.get(owner, bot.id, { ownServers: true, dashboard: true }), mine ? this.config.bots.secretNames([bot.id]) : new Map<string, string[]>(), mine ? this.config.bots.webhooks.list(bot.id) : [],
       this.testServerSource(owner, bot.id).then(source => source && openedTestServer(source)).catch((error: unknown) => {
         console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
       }),
-      access.shared || (await this.config.db.query("select 1 from manager_briefs where bot = $1 and state in ('pending', 'sent') limit 1", [bot.id])).rowCount ? this.sharedOpen(bot, access) : null,
+      hasActiveBrief ? this.sharedOpen(bot, access) : null,
     ]);
     return { bot, ...glance, inDiscord: this.inDiscord(listed), ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...otherServersOf(this.config.publicUrl, listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
   }
@@ -3205,15 +3111,9 @@ export class Builder {
     if (!request) return null;
     try {
       const v2 = await this.v2ForAgent(agent);
-      if (v2) {
-        const prompt = await v2.promptTextOfRun(request, AbortSignal.timeout(INPUTS_CALL_MS));
-        return personWords(prompt);
-      }
-      if (this.config.v2Tenant) return null;
-      const read = (id: string) => this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/requests/${encodeURIComponent(id)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run") as Promise<RequestRecord>;
-      let record = await read(request);
-      for (let hops = 0; record.prompt === undefined && record.suspension && hops < 5; hops++) record = await read(record.suspension);
-      return personWords(record.prompt);
+      if (!v2) return null;
+      const prompt = await v2.promptTextOfRun(request, AbortSignal.timeout(INPUTS_CALL_MS));
+      return personWords(prompt);
     } catch (error) {
       console.error(JSON.stringify({ type: "manager_brief_words_failed", agent, request, error: (error as Error).message.slice(0, 200) }));
       return null;
@@ -3424,7 +3324,7 @@ export class Builder {
     if (!request) return false;
     const { rows } = await this.config.db.query<{ request: string }>(
       "select request from builder_dm_turns where owner = $1 and updated_at > now() - interval '1 day'", [owner]);
-    return rows.some(row => row.request === request || resumeId(row.request) === request);
+    return rows.some(row => row.request === request);
   }
 
   private async versionOf(bot: string, version: number) {
@@ -3752,25 +3652,6 @@ export class Builder {
     return warnings.length ? { ...checked, warnings } : checked;
   }
 
-  /** The same snapshot check and store for the save tool and a template start. */
-  saveOptions() {
-    const bots = this.config.bots;
-    const validate = async (files: ProjectFile[]) => {
-      const draft = draftOf(files);
-      const { problems, handlers, warnings, manifest } = this.linted(await bots.checkDraft(draft), draft);
-      const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) => ({ ...(file ? { path: file } : {}), ...(line ? { line } : {}), message }));
-      return { problems: problems.length > MAX_PROBLEMS ? [...shown, { message: `…and ${problems.length - MAX_PROBLEMS} more` }] : shown, data: { draft, handlers, warnings, manifest } };
-    };
-    const store = async (_files: ProjectFile[], version: ProjectVersion, { project, checked }: { project: Project; checked?: Awaited<ReturnType<typeof validate>>["data"] }) => {
-      const { bot: found } = project as DraftProject;
-      const { draft, handlers, manifest } = checked!;
-      const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
-      const saved = await bots.saveDraft(found.id, draft.files, version, (project as DraftProject).by);
-      return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
-    };
-    return { validate, store };
-  }
-
   /** Validate and record the bot's CamelFS HEAD (backwards-compatible `save` in the 2-state HEAD + live model). */
   private async saveHead(bot: { id: string; name: string }, by?: string) {
     const bots = this.config.bots;
@@ -3779,7 +3660,8 @@ export class Builder {
     if (problems.length) {
       const shown = problems.slice(0, MAX_PROBLEMS).map(({ file, line, message }: { file?: string; line?: number; message: string }) =>
         `${file ? `${file}${line ? `:${line}` : ""}: ` : ""}${message}`);
-      throw new Error(shown.join("\n"));
+      const more = problems.length > MAX_PROBLEMS ? [`…and ${problems.length - MAX_PROBLEMS} more`] : [];
+      throw new Error(`The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}:\n${[...shown, ...more].join("\n")}`);
     }
     const commit = draft.commit ?? await this.drafts.headCommit(bot.id) ?? "";
     const warnings = [...(checkWarnings ?? []), ...await bots.botWarnings(bot.id, { handlers, manifest }, draft.files)];
@@ -3797,12 +3679,7 @@ export class Builder {
     try {
       const copied = await this.useTemplate(bot, ids);
       if (copied.conflicts) throw new Error("The template draft changed while it was being copied");
-      if (this.drafts.hasV2) {
-        await this.saveHead(bot);
-        return true;
-      }
-      const result = await new DraftProject(await this.drafts.volume(bot.id), bot).publish(this.saveOptions());
-      if (!result.ok) throw new Error(result.problems.map(problem => problem.message).join("; "));
+      await this.saveHead(bot);
       return true;
     } catch (error) {
       console.error(JSON.stringify({ type: "template_start_failed", bot: bot.id, error: (error as Error).message }));
@@ -4065,37 +3942,26 @@ export class Builder {
           const opened = await this.openBot(context.identity, args.bot);
           const found = opened.bot;
           const draft = "heal" in opened && opened.heal
-            ? (this.drafts.repoClient
-                ? draftOfRepo((await this.drafts.repoClient.readAll(opened.heal.volume)).files)
-                : draftOf((await this.agents.runtime.volume(opened.heal.volume).readAll()).files))
+            ? draftOfRepo((await this.drafts.repoClient.readAll(opened.heal.volume)).files)
             : await this.drafts.read(found.id);
           return { bot: found, ...compactCheckResult(capped(this.linted(await bots.check(found.id, draft), draft))) };
         },
       }),
-      // Backwards-compatible save: on CamelFS repos (HEAD + live), validates HEAD and records its hash/commit;
-      // on legacy v1 volumes, snapshots via publishTool.
-      save: this.drafts.hasV2
-        ? tool({
-            description: "Validate the bot's current code (HEAD) as check does and record it as ready to publish. Fails with any problems (file:line: message). Does not release: `live` says what runs live; `servers` says what its servers must give it.",
-            input: schema.Object({ bot: schema.Optional(bot) }),
-            execute: async (args, context) => {
-              const actor = await this.actor(context.identity);
-              const target = args.bot !== undefined
-                ? (await this.openBot(context.identity, args.bot)).bot
-                : await (async () => {
-                    const open = await this.mounted(actor);
-                    if (open === "none" || open === "other") throw new Error("No bot is open: open_bot first");
-                    return { id: open.id, name: open.name };
-                  })();
-              return this.saveHead(target, actor.owner);
-            },
-          })
-        : publishTool({
-            description: "Save the open bot's draft (/bot) as the bot's code, which its owner sees and releases. Saves only when the draft checks clean (as check); otherwise nothing is saved and the call fails with the problems (file:line: message). Saving releases nothing: `live` says what runs live, read at the save; `servers`, what its servers must give it (say this, not your own list).",
-            project: identity => this.openDraft(identity),
-            ...this.saveOptions(),
-            published: ({ stored }) => stored,
-          }),
+      save: tool({
+        description: "Validate the bot's current code (HEAD) as check does and record it as ready to publish. Fails with any problems (file:line: message). Does not release: `live` says what runs live; `servers` says what its servers must give it.",
+        input: schema.Object({ bot: schema.Optional(bot) }),
+        execute: async (args, context) => {
+          const actor = await this.actor(context.identity);
+          const target = args.bot !== undefined
+            ? (await this.openBot(context.identity, args.bot)).bot
+            : await (async () => {
+                const open = await this.mounted(actor);
+                if (open === "none" || open === "other") throw new Error("No bot is open: open_bot first");
+                return { id: open.id, name: open.name };
+              })();
+          return this.saveHead(target, actor.owner);
+        },
+      }),
       preview: tool({
         description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
         input: schema.Object({
@@ -4967,10 +4833,9 @@ export class Builder {
           // Only one of their own bots is attached; another name is left out, not an error.
           const found = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot).catch(() => null);
           const v2 = await this.v2ForAgent(caller.agent);
-          const history = await (v2
-            ? v2.history("latest", 30, AbortSignal.timeout(INPUTS_CALL_MS))
-            : this.operatorCall("GET", `/v1/agents/${encodeURIComponent(caller.agent)}/history?limit=30`, undefined, INPUTS_CALL_MS, "read the agent's history")
-          ).then(page => recentTools(page as { entries?: { message: unknown }[] }), () => null);
+          const history = v2
+            ? await v2.history("latest", 30, AbortSignal.timeout(INPUTS_CALL_MS)).then(page => recentTools(page as { entries?: { message: unknown }[] }), () => null)
+            : null;
           const report = await this.config.reports.report({
             owner: caller.owner, agent: caller.agent, ...(context.idempotencyKey !== context.callId ? { key: context.idempotencyKey } : {}),
             kind: args.kind, summary: args.summary, ...(args.details !== undefined ? { details: args.details } : {}), bot: found, recentTools: history,
@@ -4981,7 +4846,7 @@ export class Builder {
 
       // What can't be undone waits for the person's click: camelRun shows them the call in a card, and calls again with
       // their approval (the definition's approval policy). They take the bot's id. Each acts once per call.
-      publish_bot: this.publishBotTool(true),
+      publish_bot: this.publishBotTool(),
       rollback_bot: tool({
         description: "Roll a bot back: release a new version made from an earlier one's code (history only grows), and make that code its saved code and its draft. The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots).",
         input: schema.Object({ bot: botId, version: schema.Integer({ description: "The version to go back to (versions)", minimum: 1 }) }),
@@ -5063,28 +4928,24 @@ export class Builder {
     );
     if (!rowCount) return request;
     const row = await this.ownerRoute(caller.owner);
-    const config = row?.runtime === "v2" ? this.v2Config(caller.owner, row) : undefined;
+    const config = row?.runtime === "v2" && row.v2_agent ? this.v2Config(caller.owner, row) : undefined;
     if (!config || !identity || !isBuilderV2Identity(config, identity)) return request;
     const key = await new BuilderV2(config, this.config.camelRun.fetch ?? fetch)
       .toolRequestKey(request, AbortSignal.timeout(LOCKED_CALL_MS));
-    return key ? key.replace(/^v1-compat:/, "") : request;
+    return key ?? request;
   }
 
   /**
-   * Release a bot: always from its saved code on v2 (where strict-mode schemas otherwise force models to pass
-   * `version: 1` and revert bots to v1; rollback_bot handles restoring earlier versions), and with optional nullable
-   * `version` on v1. Blank or null `label` is treated as omitted.
+   * Release a bot from its current code (to restore an earlier version, use rollback_bot).
+   * Blank or null `label` is treated as omitted.
    */
-  private publishBotTool(allowVersion: boolean) {
+  private publishBotTool() {
     const { bots } = this.config;
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
     return tool({
-      description: allowVersion
-        ? "Release a bot: a new version from its saved code (or `version`, an earlier one, again), which then runs in its servers. The person approves it in a card that shows this call, so call it rather than asking in words; don't call it again after a decline. Takes the bot's id (list_bots). The draft's unsaved changes are not in it (unsavedDraft says when there are: save first)."
-        : "Release a bot: make and publish a new version from its saved code, which then runs in its servers (to restore an earlier version, use rollback_bot). The person approves it in a card that shows this call, so call it rather than asking in words; don't call it again after a decline. Takes the bot's id (list_bots). The draft's unsaved changes are not in it (unsavedDraft says when there are: save first).",
+      description: "Release a bot: make and publish a new version from its saved code, which then runs in its servers (to restore an earlier version, use rollback_bot). The person approves it in a card that shows this call, so call it rather than asking in words; don't call it again after a decline. Takes the bot's id (list_bots). The draft's unsaved changes are not in it (unsavedDraft says when there are: save first).",
       input: schema.Object({
         bot: botId,
-        ...(allowVersion ? { version: nullable(schema.Integer({ description: "An earlier version to release again; pass null (or omit) to publish a new version from the saved code", minimum: 1 })) } : {}),
         summary: nullable(schema.String({ description: "What changed, for the person's card: a sentence; pass null when none", maxLength: 200 })),
         label: nullable(schema.String({ description: "A label for it beside its number, only when the person names one (\"1.1\", \"2.0\"): letters, digits, . - _ +, not only digits; unique per bot; pass null when none", maxLength: 20 })),
       }),
@@ -5094,7 +4955,6 @@ export class Builder {
       execute: async (args, context) => {
         const caller = await this.approvedCaller(context.identity);
         const found = await this.botById(caller.owner, args.bot);
-        const version = allowVersion ? (args as { version?: number | null }).version ?? undefined : undefined;
         const label = optionalText(args.label);
         const healRequest = await this.healRequestId(context.identity, caller, found.id);
         return this.once(context, caller, "publish_bot",
@@ -5102,8 +4962,8 @@ export class Builder {
             const heal = await healPublishAttempt(this.config.db, caller.agent, healRequest, found.id);
             let released;
             try {
-              if (heal && (heal.state !== "prompted" || heal.chatted || version !== undefined)) throw new Error("The owner returned or the heal changed its publish target");
-              released = await bots.release(found.id, version, caller.owner, heal?.version, label);
+              if (heal && (heal.state !== "prompted" || heal.chatted)) throw new Error("The owner returned or the heal changed its publish target");
+              released = await bots.release(found.id, undefined, caller.owner, heal?.version, label);
             } catch (error) {
               if (heal) await failHealPublish(this.config.db, heal.id, found.id, clipError(error, 200));
               throw error;
@@ -5202,8 +5062,7 @@ class RepeatedFailures {
 export const repeatedFailureNote = (count: number) => `\n\nThis exact call has now failed ${count} times in a row with this error, so sending it again as it is will fail again. Change what you send as the error says. If you can't tell what to change, stop calling this tool: tell the person what went wrong, and report_issue if it looks like a problem on our side.`;
 
 /** The tools, each one's errors recorded for operations (ops_events builder_tool_error: the tool, the person, the error). */
-function recordToolErrors<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T, db: Db): T {
-  const repeats = new RepeatedFailures();
+function recordToolErrors<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T, db: Db, repeats = new RepeatedFailures()): T {
   return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name, {
     ...definition,
     execute: async (args: unknown, context: ToolContext) => {

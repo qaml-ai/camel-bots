@@ -1,7 +1,7 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { Bots } from "../src/api/bots.ts";
-import { Builder, resumeId } from "../src/api/builder.ts";
+import { Builder } from "../src/api/builder.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { BuilderHealer, builderHealPrompt, failHealPublish, healPublishAttempt, recordHealPublish } from "../src/ops/heal-builder.ts";
 import { Healer, pickCandidates, type HealPick, type HealerOptions } from "../src/ops/healer.ts";
@@ -24,13 +24,13 @@ const pick: HealPick = { signature: failureSignature("b-heal", "validation:inval
 } };
 
 beforeEach(async () => {
-  await db.query("delete from heal_attempts; delete from builder_sends; delete from bot_workers; delete from ops_events; delete from bot_events; delete from bot_schedule_pauses; delete from bot_releases; delete from bot_versions; delete from app_bots; delete from discord_bots; delete from builder_agents; delete from users");
+  await db.query("delete from heal_attempts; delete from builder_sends; delete from ops_events; delete from bot_events; delete from bot_schedule_pauses; delete from bot_releases; delete from bot_versions; delete from app_bots; delete from discord_bots; delete from builder_agents; delete from users");
   await db.query("insert into users (id, name) values ('owner', 'Owner')");
   await db.query("insert into discord_bots (bot, name, manifest) values ('b-heal', 'helper', '{}')");
   await db.query("insert into app_bots (bot, owner, saved_hash, updated_at) values ('b-heal', 'owner', 'live-hash', now() - interval '2 hours')");
   await db.query("insert into bot_versions (bot, version, script, manifest, source_hash, created_at) values ('b-heal', 1, '', '{}', 'live-hash', now() - interval '2 hours')");
   await db.query("insert into bot_releases (bot, version) values ('b-heal', 1)");
-  await db.query("insert into builder_agents (owner, agent, setup) values ('owner', 'builder-owner', 'test')");
+  await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ('owner', 'builder-owner', 'test', 'v2', 'builder-owner')");
   const { rows } = await db.query(`insert into bot_events (bot, version, kind, name, ok, error, reason, wall_ms, node, at)
     select 'b-heal', 1, 'command', 'hello', false, $1, 'code', 1, 'test', now() - interval '1 hour' from generate_series(1,2) returning id::text`, [error]);
   pick.candidate.eventIds = rows.map(row => row.id);
@@ -48,7 +48,7 @@ function setup() {
   const credits: Array<[string, string[]]> = [];
   const builder = Object.create(Builder.prototype) as Builder;
   Object.assign(builder, {
-    config: { db, bots, credits: { async today(owner: string, buckets: string[]) {
+    config: { db, bots, camelRun: { url: "https://camelrun.invalid", apiKey: "test" }, credits: { async today(owner: string, buckets: string[]) {
       credits.push([owner, buckets]);
       if (unreadable) throw new Error("credit unavailable");
       return { id: owner, available: 0, today: { buckets: [{ bucket: "builder", allowance: 10_000_000, allowanceSpent: spent * 1e6, paidSpent: 0, allowanceLeft: (10 - spent) * 1e6 }] } };
@@ -56,6 +56,7 @@ function setup() {
     limits: { dailyUsd: 10, messages: 50, windowMs: 60_000 },
     ownerQueues: new Map(), v2ByOwner: new Map(), v2ByAgent: new Map(),
     managers: { busy: async () => false }, workers: { busy: async (agent: string) => agent === "active-worker" ? workerBusy : busy }, drafts: { unsaved: async () => unsaved },
+    v2ForAgent: async () => ({ busy: async () => busy }),
     ensureAgent: async () => "builder-owner", pendingInputs: async () => pending ? [{ id: "question" }] : [],
     // budget's accounting reads are irrelevant here; admission uses the real credits.today path below.
     budget: async () => { if (unreadable) throw new Error("credit unavailable"); return { dailyUsd: 10, spentUsd: spent }; },
@@ -78,17 +79,13 @@ function setup() {
   };
 }
 
-for (const reason of ["active bot", "recent chat", "running turn", "running worker", "pending input", "unsaved draft", "near budget", "over budget", "budget unreadable", "changed version", "missing owner", "rate limit", "saved unreleased work"] as const) {
+for (const reason of ["active bot", "recent chat", "running turn", "pending input", "unsaved draft", "near budget", "over budget", "budget unreadable", "changed version", "missing owner", "rate limit", "saved unreleased work"] as const) {
   test(`live healing skips ${reason} without consuming the signature`, async () => {
     const f = setup();
     if (reason === "saved unreleased work") await db.query("update app_bots set saved_hash = 'unreleased'");
     if (reason === "active bot") await db.query("update app_bots set updated_at = now()");
     if (reason === "recent chat") await db.query("insert into builder_sends (owner) values ('owner')");
     if (reason === "running turn") f.busy(true);
-    if (reason === "running worker") {
-      await db.query("insert into bot_workers (bot, owner, agent, started_at) values ('b-heal', 'owner', 'active-worker', now() - interval '1 hour')");
-      f.workerBusy(true);
-    }
     if (reason === "pending input") f.pending(true);
     if (reason === "unsaved draft") f.unsaved(true);
     if (reason === "near budget") f.spent(9.1);
@@ -160,8 +157,8 @@ test("only this turn's target publish is accepted; normal publish recorded, sche
   await transaction(db, sql => new Schedules(db).sync("b-heal", {}, sql));
   assert.ok((await db.query("select resumed_at from bot_schedule_pauses")).rows[0].resumed_at);
   await db.query("insert into bot_versions (bot, version, script, manifest, parent_version) values ('b-heal', 2, '', '{}', 1)");
-  await recordHealPublish(db, "builder-owner", resumeId(request), "b-heal", 2);
-  f.record({ state: "completed", status: "completed", outcome: { result: { reply: 'Fixed message length; say "undo" to roll back.', usage: { costUsd: 0.2 } } } });
+  await recordHealPublish(db, "builder-owner", request, "b-heal", 2);
+  f.record({ state: "completed", status: "completed", outcome: { result: { reply: 'Fixed message length; say "undo" to roll back.', usage: { costUsd: 0.3 } } } });
   await f.live.reconcile();
   let row = (await db.query("select * from heal_attempts where id = $1", [id])).rows[0];
   assert.equal(row.state, "published");
@@ -192,6 +189,7 @@ test("unrelated approvals and a publish after owner activity are declined", asyn
 for (const status of [200, 400, 403, 404, 409, 422, 500]) {
   test(`heal approval uses the owner's identity over REST; answer status ${status}`, async () => {
     const f = setup();
+    await db.query("update builder_agents set runtime = 'v2', v2_agent = 'builder-owner' where owner = 'owner'");
     const id = await f.live.start(pick);
     const requestId = f.prompts[0].requestId;
     const input = { id: "publish", requestId, kind: "approval", detail: { source: "bot", tool: "publish_bot", arguments: { bot: "b-heal" } } };
@@ -199,18 +197,25 @@ for (const status of [200, 400, 403, 404, 409, 422, 500]) {
     f.inputs([input]);
     const calls: unknown[] = [];
     const refusal = "This person may not answer this input";
-    Object.assign(f.builder, { config: { db, bots: f.bots, camelRun: {
-      url: "https://camelrun.invalid", apiKey: "test-key",
-      fetch: async (url: URL, init: RequestInit) => {
-        assert.equal(url.pathname, "/v1/agents/builder-owner/inputs/publish");
-        assert.equal(init.method, "POST");
-        const body = JSON.parse(String(init.body));
-        calls.push(body);
-        assert.deepEqual(body, { action: "accept", from: { id: "owner", name: "camelBots self-healing" } });
-        assert.equal(body.from.id, f.prompts[0].from.id, "the input audience and answer name the same owner");
-        return Response.json(status === 200 ? { input } : { error: refusal }, { status });
-      },
-    } } });
+    Object.assign(f.builder, {
+      config: { db, bots: f.bots, v2Tenant: { tenantId: "test", apiKey: "test-key", url: "https://camelrun.invalid/v2" }, camelRun: {
+        url: "https://camelrun.invalid", apiKey: "test-key",
+        fetch: async (inputUrl: string | URL, init: RequestInit) => {
+          const url = new URL(String(inputUrl));
+          assert.equal(url.pathname, "/v2/agents/builder-owner/inputs/publish");
+          assert.equal(init.method, "POST");
+          const body = JSON.parse(String(init.body));
+          calls.push(body);
+          assert.deepEqual(body, { approved: true, actor: "owner", wait: false });
+          assert.equal(body.actor, f.prompts[0].from.id, "the input audience and answer name the same owner");
+          return Response.json(status === 200 ? {
+            id: requestId, idempotencyKey: requestId, startedAt: Date.now(),
+            inputs: [{ id: "publish", kind: "approval", prompt: { tool: "publish_bot", args: { bot: "b-heal" } }, status: "answered", expiresAt: Date.now() + 60_000 }],
+          } : { error: refusal }, { status });
+        },
+      } },
+    });
+    f.builder.v2ForAgent = Builder.prototype.v2ForAgent;
     f.builder.answerInput = Builder.prototype.answerInput;
     const errors: unknown[] = [];
     const originalError = console.error;
@@ -219,7 +224,7 @@ for (const status of [200, 400, 403, 404, 409, 422, 500]) {
       await f.live.reconcile();
       if (status === 200) {
         const row = (await db.query("select state, request_id from heal_attempts where id = $1", [id])).rows[0];
-        assert.deepEqual(row, { state: "prompted", request_id: resumeId(requestId) });
+        assert.deepEqual(row, { state: "prompted", request_id: requestId });
       } else {
         await f.live.reconcile();
         const row = (await db.query("select state, reason, finished_at, request_id from heal_attempts where id = $1", [id])).rows[0];
@@ -551,6 +556,7 @@ test("v2 builder: healWhenIdle checks v2 busy state & pending inputs, prompts vi
     v2Tenant: { tenantId: "tenant-v2", apiKey: "v2-secret" },
     camelRun: { url: "https://camelrun.invalid", apiKey: "v1-unused", fetch: v2Fetch },
   });
+  f.builder.v2ForAgent = Builder.prototype.v2ForAgent;
   f.builder.pendingInputs = Builder.prototype.pendingInputs;
   f.builder.answerInput = Builder.prototype.answerInput;
   const runtime = new CamelRun({

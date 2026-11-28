@@ -9,7 +9,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { CamelRun, CamelRunError } from "../src/app/camelrun.ts";
 import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { refreshExternal } from "../src/ops/watcher.ts";
-import { SPEND_BACKFILL_KEY, USAGE_KEY, backfillBuilderSpend, backfillUsage, captureBuilderSpend, creditBuilderSpent, recordBuilderSpend, spendReport } from "../src/ops/spend.ts";
+import { SPEND_BACKFILL_KEY, USAGE_KEY, backfillUsage, captureBuilderSpend, creditBuilderSpent, recordBuilderSpend, spendReport } from "../src/ops/spend.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -266,68 +266,16 @@ test("camelRun's meter: the month so far each round, the cap's reading first and
   await db.query("delete from ops_state where key in ($1, 'camelrun_spend')", [USAGE_KEY]);
 });
 
-test("camel-builder's days before they were read are rebuilt from its history: each priced response by its UTC day, a worker's by the day it reported, never over a day read or its counter's own", async () => {
+test("recordBuilderSpend: a counter reading replaces a history row, lower or not; an unread close never does", async () => {
   const ZOE = "300000000000000051";
   await db.query("insert into users (id, name) values ($1, 'Zoe')", [ZOE]);
-  await db.query(`insert into builder_agents (owner, agent, setup, spend_day, spend_agent) values ($1, 'agent-zoe', '[]', ${sqlDay(2)}, 'agent-zoe')`, [ZOE]);
-  // Day 5 was read from her counter (her last day before this release): it stays. Her counter's own day was closed with
-  // no reading (camelRun said her agent was gone): history fills it in.
-  await db.query("insert into builder_spend_daily (owner, day, agent, usd, source, closed) values ($1, $2, 'agent-zoe', 0.9, 'limit', true), ($1, $3, 'agent-zoe', 0, 'unread', true)",
-    [ZOE, dayAgo(5), dayAgo(2)]);
-  const at = (days: number, hour = 12) => Date.parse(`${dayAgo(days)}T${String(hour).padStart(2, "0")}:00:00Z`);
-  const PRIVATE = "PRIVATE-PROMPT-TEXT";
-  const history = [
-    { role: "user", content: [{ type: "text", text: PRIVATE }], timestamp: at(5, 9) },
-    { role: "assistant", content: [{ type: "text", text: PRIVATE }], usage: { cost: { total: 0.3 } }, timestamp: at(5, 10) },
-    { role: "user", content: [{ type: "text", text: "next" }], timestamp: at(4, 9) },
-    { role: "assistant", content: [], usage: { cost: { total: 0.1 } }, timestamp: at(4, 10) },
-    { role: "assistant", content: [], usage: { cost: { total: 0.05 } }, timestamp: at(4, 11) },
-    // An answer with no usage (an error) costs nothing; a worker's report says what it spent, with its images.
-    { role: "assistant", content: [], stopReason: "error", timestamp: at(4, 12) },
-    { role: "user", content: [{ type: "text", text: "done" }], source: { kind: "agent", agentId: "bot-worker-x", name: "bot-dice" }, metadata: { status: "completed", usage: { costUsd: 0.2, imageCostUsd: 0.01 } }, timestamp: at(3, 23) },
-    // Her counter's day (read by the watcher) and today: never from history.
-    { role: "assistant", content: [], usage: { cost: { total: 0.07 } }, timestamp: at(2, 8) },
-    { role: "assistant", content: [], usage: { cost: { total: 0.04 } }, timestamp: Date.now() - 1000 },
-  ];
-  const histories: Pick<CamelRun, "history"> = {
-    async history(agent, limit, _signal, before) {
-      const messages = agent === "agent-zoe" ? history : [];
-      // Paged as camelRun does: the newest `limit`, then the ones before.
-      const end = before ?? messages.length, start = Math.max(0, end - limit);
-      return { entries: messages.slice(start, end).map((message, offset) => ({ index: start + offset, message })), next: start > 0 ? start : null, total: messages.length };
-    },
-  };
-  const log = console.log;
-  const logged: string[] = [];
-  console.log = (...args: unknown[]) => void logged.push(args.join(" "));
-  try {
-    const result = await backfillBuilderSpend(db, histories, { delayMs: 0, pageDelayMs: 0, pageSize: 3, node: "ops-spend-node" });
-    assert.ok(result.state === "ran", JSON.stringify(result));
-    assert.deepEqual({ ...result.counts, users: 0, pages: 0 }, { users: 0, days: 3, messages: 4, usd: 0.43, pages: 0, truncated: 0 });
-    assert.deepEqual(await spendRows(ZOE), [
-      { day: dayAgo(5), usd: 0.9, source: "limit", closed: true },
-      { day: dayAgo(4), usd: 0.15, source: "history", closed: true },
-      { day: dayAgo(3), usd: 0.21, source: "history", closed: true },
-      { day: dayAgo(2), usd: 0.07, source: "history", closed: true },
-    ]);
-    // Once over, never again.
-    assert.deepEqual(await backfillBuilderSpend(db, histories, { delayMs: 0 }), { state: "done" });
-    const { rows: [event] } = await db.query("select detail from ops_events where kind = 'builder_spend_backfill'");
-    assert.deepEqual({ ...event.detail, users: 0, pages: 0 }, { users: 0, days: 3, messages: 4, usd: 0.43, pages: 0, truncated: 0, gaveUp: 0 });
-    // A reading of the counter replaces a rebuilt day, lower or not; an unread close never does.
-    await db.query(`update builder_agents set spend_day = ${sqlDay(4)} where owner = $1`, [ZOE]);
-    await recordBuilderSpend(db, ZOE, "agent-zoe", dayAgo(4), 0, { closed: true, read: false });
-    assert.deepEqual((await spendRows(ZOE))[1], { day: dayAgo(4), usd: 0.15, source: "history", closed: true });
-    await recordBuilderSpend(db, ZOE, "agent-zoe", dayAgo(4), 0.12, { closed: true });
-    assert.deepEqual((await spendRows(ZOE))[1], { day: dayAgo(4), usd: 0.12, source: "limit", closed: true });
-  } finally {
-    console.log = log;
-  }
-  // Nothing anyone wrote is kept, nor logged.
-  const { rows: kept } = await db.query("select t::text as row from builder_spend_daily t");
-  assert.ok(!kept.some(row => row.row.includes(PRIVATE)));
-  assert.ok(!logged.join("\n").includes(PRIVATE));
-  assert.ok((await db.query("select value from ops_state where key = $1", [SPEND_BACKFILL_KEY])).rows[0].value.includes("done"));
+  await db.query(`insert into builder_agents (owner, agent, setup, spend_day, spend_agent) values ($1, 'agent-zoe', '[]', ${sqlDay(4)}, 'agent-zoe')`, [ZOE]);
+  await db.query("insert into builder_spend_daily (owner, day, agent, usd, source, closed) values ($1, $2, 'agent-zoe', 0.15, 'history', true)", [ZOE, dayAgo(4)]);
+  await recordBuilderSpend(db, ZOE, "agent-zoe", dayAgo(4), 0, { closed: true, read: false });
+  assert.deepEqual((await spendRows(ZOE))[0], { day: dayAgo(4), usd: 0.15, source: "history", closed: true });
+  await recordBuilderSpend(db, ZOE, "agent-zoe", dayAgo(4), 0.12, { closed: true });
+  assert.deepEqual((await spendRows(ZOE))[0], { day: dayAgo(4), usd: 0.12, source: "limit", closed: true });
+  await db.query("insert into ops_state (key, value) values ($1, '{\"done\":\"2026-10-13\"}') on conflict (key) do update set value = excluded.value", [SPEND_BACKFILL_KEY]);
 });
 
 test("spend: each dollar in one kind and the rest other (never below 0: over says so), unknown before the meter; the team apart unless asked; who and which bots; the month against the cap", async () => {

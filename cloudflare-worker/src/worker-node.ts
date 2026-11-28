@@ -1,0 +1,4116 @@
+/**
+ * Pure Cloudflare Workers + Durable Objects control-plane runtime for camel-bots.
+ *
+ * Full production parity (`createApi`, `Dispatcher`, `opsHandler`, `agentToolsHandler`,
+ * `Webhooks`, `PagePictures`, `Bots`, `Builder`, `Auth`, `OAuth`, `Credits`, `Purchases`,
+ * `DiscordApps`, `Personas`, `BotAuthorizations`, `BotSecrets`, `PreviewFiles`, `CamelRunAi`,
+ * `BotAgents`) with:
+ * - ZERO containers (voice calls proxy to dedicated right-sized `camel-bots-voice` service)
+ * - ZERO `@aws-sdk/*`, ZERO `sharp`, ZERO native `esbuild`, ZERO `child_process`, ZERO `ws`,
+ *   ZERO `@discordjs/voice` / `werift` / `davey`
+ *
+ * Subsystems wired:
+ * - Hyperdrive Postgres (`createPool` over `env.HYPERDRIVE.connectionString`)
+ * - Native R2 object stores (`R2ObjectStore` over `env.BLOBS` and `env.PICTURES`)
+ * - Zero-hop `BotShardDO` runtime (`CfWorkerdClient` / `CfWorkerdExec` + `WorkerdBotStore`)
+ * - Pure-JS TypeScript bundler & typechecker (`WorkerBuilds`)
+ * - Pure-JS PNG encoder & SVG renderer hook (`cf-image-render.ts` -> `registerImageRenderer`)
+ * - Native Cloudflare Images picture redraw (`createCloudflareImagesRedraw` over `env.IMAGES`)
+ * - Pure AES-256-GCM token vault (`WorkerAesTokenVault`, byte-compatible with `LocalTokenVault`)
+ * - Pure Cloudflare Email Sending REST mailer (`createWorkerMailer`)
+ * - Cloudflare Workers Analytics Engine (`CfAnalyticsClient` + `AnalyticsSink` + OLAP reader)
+ * - Full `Dispatcher` (`src/app/dispatcher.ts` + `src/runtime/run.ts` host RPC bridge)
+ * - Full `createApi` + `opsHandler` + `createOpsMcp` + `agentToolsHandler` + `Webhooks` + `Twitch`
+ * - Discord Interactions Ed25519 verification & routing (`createInteractionHandler` / `createAppInteractionHandler`)
+ * - Durable Object Discord Gateway orchestration (`SharedGatewayDO` & `AppGatewayPoolDO`)
+ * - Voice Service Binding proxy (`env.VOICE_SERVICE` -> `camel-bots-voice`)
+ * - Static SPA asset fallback (`env.ASSETS`)
+ */
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createPool, transaction, type Db } from "../../src/db.ts";
+import { R2ObjectStore, type R2BucketLike } from "../../src/storage/r2-object-store.ts";
+import { Ownership, WorkerdBotStore, type BotStoreLike } from "../../src/storage/index.ts";
+import { CfWorkerdClient, CfWorkerdExec, type ServiceBindingFetcher } from "../../src/runtime/cf-workerd-client.ts";
+import { WorkerBuilds, codeOf } from "../../src/runtime/cf-build.ts";
+import { registerDefaultBuilds } from "../../src/runtime/build.ts";
+import { createCloudflareImagesRedraw, type CloudflareImagesBinding } from "../../src/runtime/cf-pictures.ts";
+import {
+  createCfSvgRenderer,
+  encodeRgbaToPng as encodeRgbaToPngPure,
+  type SvgRendererServiceBinding,
+} from "../../src/runtime/cf-image-render.ts";
+import { registerImageRenderer } from "../../src/runtime/image-render.ts";
+import type { CodeExecutor, WorkerdClient } from "../../src/runtime/index.ts";
+import {
+  AnalyticsSink,
+  CfAnalyticsClient,
+  cfAnalyticsConfigFromEnv,
+  registerClickHouseReader,
+} from "../../src/analytics/index.ts";
+import { registerOpsAnalyticsSink } from "../../src/ops/events.ts";
+import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
+import {
+  CommandRegistrar,
+  DM_PREFIX,
+  DiscordApps,
+  DiscordRest,
+  DmChat,
+  DmCounts,
+  HostError,
+  InteractionType,
+  MessageFlags,
+  Personas,
+  PgBotDirectory,
+  ResponseType,
+  SendLimiter,
+  ServerProfiles,
+  ThreadMap,
+  botCommand,
+  createAppInteractionHandler,
+  createInteractionHandler,
+  createLimiter,
+  deleteLimiter,
+  dmLimiter,
+  joinLimiter,
+  leaveGuild,
+  moderationLimiter,
+  pingLimiter,
+  releaseBot,
+  type RawMessage,
+  type TokenVault,
+} from "../../src/discord/index.ts";
+import { AppDmStops } from "../../src/discord/dm-stops.ts";
+import { BotAuthorizations } from "../../src/discord/authorizations.ts";
+import { createActivityLaunch } from "../../src/discord/activity-launch.ts";
+import { channelAs, postAsBot } from "../../src/discord/post-as.ts";
+import {
+  BUILDER,
+  addressedOnly,
+  dmEvent,
+  hearsMessages,
+  routeAppMessage,
+  routeDm,
+  routeMessage,
+} from "../../src/discord/messages.ts";
+import { isSnowflake, type RawInteraction } from "../../src/discord/api.ts";
+import {
+  MEMBER_TYPES,
+  MESSAGE_CHANGE_TYPES,
+  REACTION_TYPES,
+  routeAppMember,
+  routeAppMessageChange,
+  routeAppReaction,
+  routeMember,
+  routeMessageChange,
+  routeReaction,
+  type RawMemberEvent,
+  type RawMessageDelete,
+  type RawMessageUpdate,
+  type RawReaction,
+} from "../../src/discord/guild-events.ts";
+import {
+  VoiceStates,
+  routeAppAudit,
+  routeAppBoost,
+  routeAppVoice,
+  routeAudit,
+  routeBoost,
+  routeVoice,
+  type RawAuditLogEntry,
+} from "../../src/discord/server-events.ts";
+import {
+  appGuildEvent,
+  appGuildInstalled,
+  appGuildPlaced,
+  appGuildRemoved,
+  guildDetails,
+  logAutoBound,
+} from "../../src/discord/guilds.ts";
+import { channelVisibility } from "../../src/discord/visibility.ts";
+import {
+  PresenceBudget,
+  routeAppPresence,
+  routePresence,
+  type PresenceChange,
+} from "../../src/discord/presences.ts";
+import { OVER_GATEWAY } from "../../src/discord/app-gateways.ts";
+import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
+import { breakerLimits } from "../../src/discord/breaker.ts";
+import { Versions } from "../../src/app/versions.ts";
+import { Schedules } from "../../src/app/schedules.ts";
+import { nextCron, parseCron } from "../../src/app/cron.ts";
+import { Webhooks } from "../../src/app/webhooks.ts";
+import { Feeds } from "../../src/app/feeds.ts";
+import { FEED_LIMITS } from "../../src/app/feed-parser.ts";
+import { Outbound } from "../../src/app/outbound.ts";
+import {
+  hasBundledTemplates,
+  registerBundledTemplates,
+  type BundledTemplates,
+} from "../../src/templates/assemble.ts";
+import { FetchHosts } from "../../src/ops/fetch-hosts.ts";
+import { BotSecrets } from "../../src/app/bot-secrets.ts";
+import { CamelRun, monthTotal } from "../../src/app/camelrun.ts";
+import {
+  DEFAULT_GPT_COST_MULTIPLIER,
+  EndUserCredits,
+  parseGptCostMultiplier,
+} from "../../src/app/credits.ts";
+import { CreditLedger } from "../../src/app/credit-ledger.ts";
+import { parseCreditSkus, type PaidCredits } from "../../src/app/credit-skus.ts";
+import { Purchases } from "../../src/app/purchases.ts";
+import { MadeWithOff } from "../../src/app/made-with-off.ts";
+import { Referrals, type ReferralMode } from "../../src/app/referrals.ts";
+import { DEFAULT_REFERRALS } from "../../src/ops/referrals-report.ts";
+import { Rewards } from "../../src/app/rewards.ts";
+import { DEFAULT_REWARDS } from "../../src/shared/rewards.ts";
+import { Creators } from "../../src/app/creators.ts";
+import { CREATOR_ROLE, DEFAULT_CREATORS_MODE, type CreatorsMode } from "../../src/shared/creators.ts";
+import { FREE_TIER } from "../../src/shared/free-tier.ts";
+import { AiCallStats, CamelRunAi } from "../../src/app/ai.ts";
+import { BotAgents, type PreviewTurn } from "../../src/app/agents.ts";
+import { Turns } from "../../src/app/turns.ts";
+import { ErlcFeed } from "../../src/app/erlc-feed.ts";
+import { PreviewRuns } from "../../src/app/preview-runs.ts";
+import { PreviewFiles } from "../../src/app/preview-files.ts";
+import { PgServerCopies } from "../../src/app/server-copy.ts";
+import { PreviewServer } from "../../src/app/preview-server.ts";
+import { TestServerCounts } from "../../src/app/test-server-counts.ts";
+import { Dispatcher, type Dispatched, type DispatcherOptions } from "../../src/app/dispatcher.ts";
+import { builderV2TenantFromEnv, v2RuntimeUrl, type BuilderV2Tenant } from "../../src/app/builder-v2.ts";
+import {
+  TWITCH_OFF_RELEASE,
+  TWITCH_WEBHOOK_PATH,
+  Twitch,
+  TwitchApi,
+  twitchFromEnv,
+} from "../../src/app/twitch.ts";
+import { Roblox } from "../../src/app/roblox.ts";
+import { RobloxLinks } from "../../src/app/roblox-links.ts";
+import { Erlc } from "../../src/app/erlc.ts";
+import { Bans } from "../../src/app/bans.ts";
+import { MigrationRepair } from "../../src/app/migration-repair.ts";
+import { SourceRepair } from "../../src/app/source-repair.ts";
+import { createApi } from "../../src/api/api.ts";
+import { Auth, sealWith } from "../../src/api/auth.ts";
+import { OAuth } from "../../src/api/oauth.ts";
+import { OAuthCounts } from "../../src/api/oauth-counts.ts";
+import { Bots, type BotsDeps } from "../../src/api/bots.ts";
+import {
+  BUILDER_LIMITS,
+  Builder,
+  PRODUCTION_URL,
+  builderTemplates,
+  builderWeb,
+  draftKey,
+} from "../../src/api/builder.ts";
+import { promptMode } from "../../src/api/guides.ts";
+import { camelRunSkillsEnabled } from "../../src/api/skills.ts";
+import { Drafts } from "../../src/api/drafts.ts";
+import { PublicLinks } from "../../src/api/public-links.ts";
+import { GuildAccess } from "../../src/api/guild-access.ts";
+import { Ideas } from "../../src/api/ideas.ts";
+import { TemplateStarts, templateStartsMode } from "../../src/api/template-starts.ts";
+import { FrontDoorCounts } from "../../src/api/front-door.ts";
+import { FirstUsers } from "../../src/api/first-users.ts";
+import { IssueReports } from "../../src/api/issue-reports.ts";
+import { ContactEmails } from "../../src/api/contact-email.ts";
+import { HELP_TO_DEFAULT, Help } from "../../src/api/help.ts";
+import { creatorApplicationEmail, creatorVideoEmail } from "../../src/api/help-emails.ts";
+import { PagePictures } from "../../src/api/page-pictures.ts";
+import { AGENT_TOOLS_PATH, agentToolsHandler } from "../../src/api/agent-tools.ts";
+import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../../src/api/roblox-link.ts";
+import { signinClientFromEnv, webSigninClient } from "../../src/api/discord-signin.ts";
+import { opsHandler } from "../../src/ops/api.ts";
+import { OPS_MCP_USERS, createOpsMcp, productionOpsAccess } from "../../src/ops/mcp.ts";
+import { captureCreditDays } from "../../src/ops/money.ts";
+import { OpsReadTokens } from "../../src/ops/read-tokens.ts";
+import { ownerNoticeDm } from "../../src/ops/owner-notices.ts";
+import { captureBuilderSpend, creditBuilderSpent, saveUsage, usageMonthDays } from "../../src/ops/spend.ts";
+import { TRIAGE_DAILY_USD } from "../../src/ops/triage-agent.ts";
+import type {
+  AgentEvent,
+  AuthorizedEvent,
+  BotEvent,
+  InteractionEvent,
+  ScheduleEvent,
+  VoiceAudioState,
+  VoiceRecording,
+} from "../../src/types.ts";
+import {
+  DEFAULT_POOL_COUNT,
+  appPoolIndex,
+  partitionAppsByPool,
+  type PoolAppSpec,
+} from "./app-gateway-pool-do.ts";
+import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
+import {
+  RequestScope,
+  packScheduleQueueJobs,
+  runPool,
+  sendQueueBatches,
+  type QueueMessageBatchLike,
+  type QueueProducerLike,
+  type ScheduleDispatchItem,
+  type WorkerQueueJob,
+} from "./request-scope.ts";
+import type {
+  ActivityType,
+  FetcherLike,
+  GatewayDispatchEnvelope,
+  PresenceStatus,
+} from "./gateway-do.ts";
+
+// Register pure-Workers PNG encoder & SVG renderer globally so `src/runtime/run.ts` NEVER loads native `sharp`.
+registerImageRenderer({
+  encodeRgbaToPng: (rgba, width, height) => encodeRgbaToPngPure({ width, height, rgba }),
+  renderSvgToPng: (svg, options) => createCfSvgRenderer().renderSvg(svg, options),
+});
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
+const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
+
+function resolveServiceBindingForUrl(input: RequestInfo | URL, env: WorkerEnv | undefined): FetcherLike | null {
+  if (!env || (!env.CAMELRUN_V2 && !env.CAMELRUN_INGRESS)) return null;
+  let parsed: URL;
+  try {
+    const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  let camelRunHost = "run.camelai.com";
+  if (env.CAMELRUN_URL) {
+    try {
+      camelRunHost = new URL(env.CAMELRUN_URL).hostname;
+    } catch {}
+  }
+  if (parsed.hostname !== camelRunHost && parsed.hostname !== "run.camelai.com") {
+    return null;
+  }
+  if ((parsed.pathname === "/v2" || parsed.pathname.startsWith("/v2/")) && env.CAMELRUN_V2) {
+    return env.CAMELRUN_V2;
+  }
+  if (env.CAMELRUN_INGRESS) {
+    return env.CAMELRUN_INGRESS;
+  }
+  return null;
+}
+
+async function invokeWorkersCompatFetch(
+  baseFetch: typeof globalThis.fetch,
+  env: WorkerEnv | undefined,
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  const serviceBinding = resolveServiceBindingForUrl(input, env);
+  const wantsError =
+    init?.redirect === "error" ||
+    (init?.redirect === undefined && input instanceof Request && input.redirect === "error");
+
+  const invoke = (reqInput: RequestInfo | URL, reqInit?: RequestInit): Promise<Response> => {
+    if (serviceBinding) {
+      const normalized = reqInput instanceof URL ? reqInput.toString() : reqInput;
+      return serviceBinding.fetch(normalized, reqInit);
+    }
+    return baseFetch(reqInput, reqInit);
+  };
+
+  if (!wantsError) {
+    return invoke(input, init);
+  }
+  const nextInit: RequestInit = { ...init, redirect: "manual" };
+  const nextInput = input instanceof Request && input.redirect === "error" ? new Request(input, nextInit) : input;
+  const response = nextInput !== input ? await invoke(nextInput) : await invoke(input, nextInit);
+  if (
+    REDIRECT_STATUSES.has(response.status) ||
+    (response.status >= 300 && response.status < 400 && response.headers.has("location"))
+  ) {
+    await response.body?.cancel().catch(() => {});
+    throw new TypeError(`Unexpected redirect (${response.status})`);
+  }
+  return response;
+}
+
+/**
+ * Returns a `fetch` bound directly to `env`'s CamelRun Service Bindings (`CAMELRUN_V2` / `CAMELRUN_INGRESS`),
+ * safe for long-lived SSE `ReadableStream` callbacks that execute after `handleWorkerRequest` returns.
+ */
+export function createEnvFetch(
+  env: WorkerEnv,
+  baseFetch: typeof globalThis.fetch = globalThis.fetch,
+): typeof globalThis.fetch {
+  return (input, init) => invokeWorkersCompatFetch(baseFetch, env, input, init);
+}
+
+/**
+ * Cloudflare Workers `fetch()` compatibility wrapper:
+ * 1. Routes same-zone `run.camelai.com` subrequests through zero-hop Service Bindings
+ *    (`env.CAMELRUN_V2` for `/v2/*`, `env.CAMELRUN_INGRESS` otherwise) via `AsyncLocalStorage`,
+ *    avoiding Cloudflare same-zone Worker route HTTP 530 errors.
+ * 2. Translates `redirect: "error"` (unsupported on Workers) to `redirect: "manual"` and rejects
+ *    any 3xx redirect response with a `TypeError`, preserving strict no-redirect SSRF protection.
+ */
+export function wrapFetchForWorkers(baseFetch: typeof globalThis.fetch): typeof globalThis.fetch {
+  if ((baseFetch as unknown as Record<symbol, unknown>)[FETCH_COMPAT_INSTALLED]) {
+    return baseFetch;
+  }
+  const wrapped: typeof globalThis.fetch = (input, init) =>
+    invokeWorkersCompatFetch(baseFetch, workerEnvStorage.getStore(), input, init);
+  (wrapped as unknown as Record<symbol, unknown>)[FETCH_COMPAT_INSTALLED] = true;
+  return wrapped;
+}
+
+const rawGlobalFetch: typeof globalThis.fetch | undefined =
+  typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined;
+
+if (rawGlobalFetch) {
+  globalThis.fetch = wrapFetchForWorkers(rawGlobalFetch);
+}
+
+/** Structural subset of Cloudflare `Hyperdrive` binding. */
+export interface HyperdriveLike {
+  readonly connectionString: string;
+}
+
+/** Structural subset of Cloudflare `DurableObjectId`. */
+export interface DurableObjectIdLike {
+  toString(): string;
+  readonly name?: string;
+}
+
+/** Structural subset of Cloudflare `DurableObjectStub`. */
+export interface DurableObjectStubLike {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+/** Structural subset of Cloudflare `DurableObjectNamespace`. */
+export interface DurableObjectNamespaceLike {
+  idFromName(name: string): DurableObjectIdLike;
+  get(id: DurableObjectIdLike): DurableObjectStubLike;
+}
+
+/** Structural subset of Cloudflare `ExecutionContext`. */
+export interface WorkerExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException?(): void;
+}
+
+/** Structural subset of Cloudflare `ScheduledController`. */
+export interface WorkerScheduledControllerLike {
+  readonly cron?: string;
+  readonly scheduledTime: number;
+}
+
+/** Bindings and environment variables for `camel-bots-worker`. */
+export interface WorkerEnv {
+  HYPERDRIVE?: HyperdriveLike;
+  BLOBS?: R2BucketLike;
+  PICTURES?: R2BucketLike;
+  WORKERD?: ServiceBindingFetcher;
+  IMAGES?: CloudflareImagesBinding;
+  SVG_RENDERER?: SvgRendererServiceBinding;
+  CAMELRUN_V2?: FetcherLike;
+  CAMELRUN_INGRESS?: FetcherLike;
+  SHARED_GATEWAY?: DurableObjectNamespaceLike;
+  APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
+  VOICE_SERVICE?: FetcherLike;
+  DISPATCH_SERVICE?: FetcherLike;
+  JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
+  SLOW_QUEUE?: QueueProducerLike<WorkerQueueJob>;
+  ASSETS?: FetcherLike;
+
+  // Non-secret config vars
+  PUBLIC_URL?: string;
+  PUBLIC_ALIASES?: string;
+  CAMELRUN_URL?: string;
+  CAMELRUN_MONTHLY_CAP_USD?: string;
+  CF_WORKERD_URL?: string;
+  CF_WORKERD_SHARDS?: string;
+  OBJECT_STORE_BUCKET?: string;
+  OBJECT_STORE_REGION?: string;
+  OBJECT_STORE_PREFIX?: string;
+  OBJECT_STORE_ENDPOINT?: string;
+  PAGES_PICTURE_BUCKET?: string;
+  PAGES_PICTURE_REGION?: string;
+  PAGES_PICTURE_ENDPOINT?: string;
+  PAGES_IMAGE_HOST?: string;
+  PAGES_ENABLED?: string;
+  CF_ANALYTICS_INGEST_URL?: string;
+  CF_ANALYTICS_DATASET?: string;
+  CF_ANALYTICS_READS?: string;
+  CF_EMAIL_SENDING?: string;
+  BOT_VERSIONS_S3_ONLY?: string;
+  ISSUE_REPORT_FROM?: string;
+  HELP_TO?: string;
+  OPS_ALERT_TO?: string;
+  OPS_READ_TOKEN?: string;
+  BOT_MODEL?: string;
+  BOT_MODEL_FALLBACK?: string;
+  BUILDER_V2_MODEL?: string;
+  MANAGER_V2_MODEL?: string;
+  BUILDER_VISION_MODEL?: string;
+  BUILDER_PROMPT?: string;
+  BUILDER_WEB?: string;
+  BUILDER_TEMPLATES?: string;
+  CAMELRUN_SKILLS?: string;
+  GPT_CREDIT_MULTIPLIER?: string;
+  DECIDE_DAILY_USD?: string;
+  VOICE?: string;
+  ELEVENLABS_VOICE?: string;
+  BIO_TEST?: string;
+  SHARED_PRESENCE?: string;
+  CREATORS?: string;
+  CREDIT_REWARDS?: string;
+  REWARDS_MONTHLY_CREDITS?: string;
+  PUBLIC_LINKS?: string;
+  TEMPLATE_STARTS?: string;
+  REFERRALS?: string;
+  REFERRALS_MONTHLY_USD?: string;
+  CREDIT_SKUS?: string;
+  SHARED_SHARD_COUNT?: string;
+  APP_GATEWAY_POOLS?: string;
+  APP_POOL_COUNT?: string;
+  WORKER_ORIGIN?: string;
+  MAIL?: string;
+  DISCORD_API_BASE?: string;
+  DISCORD_OAUTH_BASE?: string;
+  DISCORD_GATEWAY_URL?: string;
+
+  // Secrets (set via `wrangler secret put`)
+  DATABASE_URL?: string;
+  INTERNAL_SECRET?: string;
+  SESSION_SECRET?: string;
+  OPS_TOKEN?: string;
+  DISCORD_TOKEN?: string;
+  DISCORD_APPLICATION_ID?: string;
+  DISCORD_PUBLIC_KEY?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  DISCORD_SIGNIN_CLIENT_ID?: string;
+  DISCORD_SIGNIN_CLIENT_SECRET?: string;
+  CAMELRUN_API_KEY?: string;
+  BUILDER_V2_TENANT?: string;
+  CAMELRUN_WEBHOOK_SECRET?: string;
+  WORKERD_AUTH_TOKEN?: string;
+  CF_WORKERD_AUTH_TOKEN?: string;
+  TOKEN_ENCRYPTION_KEY?: string;
+  OBJECT_STORE_ACCESS_KEY_ID?: string;
+  OBJECT_STORE_SECRET_ACCESS_KEY?: string;
+  CF_ANALYTICS_ACCOUNT_ID?: string;
+  CF_ANALYTICS_API_TOKEN?: string;
+  CF_ANALYTICS_INGEST_TOKEN?: string;
+  CF_EMAIL_ACCOUNT_ID?: string;
+  CF_EMAIL_API_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+  TWITCH_CLIENT_ID?: string;
+  TWITCH_CLIENT_SECRET?: string;
+  TWITCH_EVENTSUB_SECRET?: string;
+  ROBLOX_CLIENT_ID?: string;
+  ROBLOX_CLIENT_SECRET?: string;
+  ERLC_API_KEY?: string;
+
+  [key: string]: unknown;
+}
+
+/** Pure-Workers outgoing email shape (mirrors `src/api/mail.ts` without importing `@aws-sdk/client-sesv2`). */
+export interface WorkerOutgoingMail {
+  to: string[];
+  from: string;
+  subject: string;
+  text: string;
+  html?: string;
+  cc?: string[];
+  replyTo?: string[];
+  headers?: Record<string, string>;
+}
+
+export interface WorkerMailer {
+  send(mail: WorkerOutgoingMail, signal: AbortSignal): Promise<void>;
+}
+
+/** Pure-Workers AES-256-GCM token vault matching `LocalTokenVault` wire format (`aes:<iv>.<tag>.<data>`) with zero KMS imports. */
+export class WorkerAesTokenVault implements TokenVault {
+  private static readonly PREFIX = "aes:";
+  readonly #key: Buffer;
+
+  constructor(key: Buffer | string) {
+    const bytes =
+      typeof key === "string"
+        ? /^[0-9a-fA-F]{64}$/.test(key.trim())
+          ? Buffer.from(key.trim(), "hex")
+          : Buffer.from(key.trim(), "base64")
+        : key;
+    if (bytes.length !== 32) {
+      throw new Error("TOKEN_ENCRYPTION_KEY must be 32 bytes (64 hex characters or base64)");
+    }
+    this.#key = bytes;
+  }
+
+  async seal(applicationId: string, token: string): Promise<string> {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.#key, iv);
+    cipher.setAAD(Buffer.from(`camel-bots app token\0${applicationId}`));
+    const data = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+    return WorkerAesTokenVault.PREFIX + [iv, cipher.getAuthTag(), data].map((p) => p.toString("base64")).join(".");
+  }
+
+  async open(applicationId: string, sealed: string): Promise<string> {
+    if (!sealed.startsWith(WorkerAesTokenVault.PREFIX)) {
+      throw new Error(`application ${applicationId}'s token was sealed by another kind of vault`);
+    }
+    const parts = sealed.slice(WorkerAesTokenVault.PREFIX.length).split(".");
+    if (parts.length !== 3) {
+      throw new Error(`application ${applicationId}'s sealed token is malformed`);
+    }
+    const [iv, tag, data] = parts.map((p) => Buffer.from(p, "base64"));
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", this.#key, iv!);
+      decipher.setAAD(Buffer.from(`camel-bots app token\0${applicationId}`));
+      decipher.setAuthTag(tag!);
+      return Buffer.concat([decipher.update(data!), decipher.final()]).toString("utf8");
+    } catch {
+      throw new Error(`application ${applicationId}'s token does not open with this key`);
+    }
+  }
+}
+
+function parseEmailAddress(raw: string): string | { address: string; name: string } {
+  const trimmed = raw.trim();
+  const match = /^(.*?)<([^>]+)>$/.exec(trimmed);
+  if (!match) return trimmed;
+  const name = match[1]!.trim().replace(/^"(.*)"$/, "$1").trim();
+  const address = match[2]!.trim();
+  return name ? { address, name } : address;
+}
+
+/** Pure-Workers Cloudflare Email Sending REST mailer (zero `@aws-sdk/client-sesv2`). */
+export function createWorkerMailer(
+  env: WorkerEnv,
+  fetchFn: typeof globalThis.fetch = globalThis.fetch,
+): { from: string; mailer: WorkerMailer } | undefined {
+  const from = env.ISSUE_REPORT_FROM?.trim() || "camel-bots@mail.camelai.com";
+  if (env.MAIL === "log") {
+    return {
+      from,
+      mailer: {
+        async send(mail) {
+          console.log(
+            JSON.stringify({
+              type: "mail_logged",
+              to: mail.to,
+              cc: mail.cc ?? [],
+              replyTo: mail.replyTo ?? [],
+              subject: mail.subject,
+            }),
+          );
+        },
+      },
+    };
+  }
+  const cfEnabled = env.CF_EMAIL_SENDING === "true" || Boolean(env.CF_EMAIL_API_TOKEN?.trim());
+  const accountId =
+    env.CF_EMAIL_ACCOUNT_ID?.trim() || env.CF_ANALYTICS_ACCOUNT_ID?.trim() || env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = env.CF_EMAIL_API_TOKEN?.trim() || env.CF_ANALYTICS_API_TOKEN?.trim();
+  if (!cfEnabled || !accountId || !apiToken) return undefined;
+
+  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/email/sending/send`;
+  return {
+    from,
+    mailer: {
+      async send(mail, signal) {
+        const replyTo = mail.replyTo?.length ? parseEmailAddress(mail.replyTo[0]!) : undefined;
+        const response = await fetchFn(endpoint, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${apiToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            from: parseEmailAddress(mail.from),
+            to: mail.to.length === 1 ? mail.to[0] : mail.to,
+            ...(mail.cc?.length ? { cc: mail.cc } : {}),
+            ...(replyTo ? { reply_to: replyTo } : {}),
+            subject: mail.subject,
+            text: mail.text,
+            ...(mail.html ? { html: mail.html } : {}),
+            ...(mail.headers && Object.keys(mail.headers).length ? { headers: mail.headers } : {}),
+          }),
+          signal,
+        });
+        const bodyText = await response.text().catch(() => "");
+        if (!response.ok) {
+          throw new Error(`Cloudflare Email Sending HTTP ${response.status}: ${bodyText.slice(0, 200)}`);
+        }
+      },
+    },
+  };
+}
+
+/**
+ * Pure-Workers voice proxy backed by the right-sized `camel-bots-voice` Service Binding (`env.VOICE_SERVICE`).
+ * Satisfies both `DispatcherOptions["voice"]` and `BotsDeps["voice"]` without pulling `@discordjs/voice` / `werift` / `davey`.
+ */
+export type WorkerVoiceProxy = NonNullable<DispatcherOptions["voice"]> & NonNullable<BotsDeps["voice"]>;
+
+function serializeVoicePayload(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => {
+    if (item instanceof Uint8Array) {
+      return { voiceBytes: Buffer.from(item.buffer, item.byteOffset, item.byteLength).toString("base64") };
+    }
+    return item;
+  });
+}
+
+export function createWorkerVoiceProxy(
+  voiceService: FetcherLike,
+  env: WorkerEnv,
+  db?: Db,
+): WorkerVoiceProxy {
+  const rpc = async <T>(
+    op: string,
+    params: Record<string, unknown>,
+    guildHint?: string | null,
+  ): Promise<T> => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    if (guildHint) headers["x-voice-guild-id"] = guildHint;
+    const response = await voiceService.fetch("https://voice.internal/voice/v2/rpc", {
+      method: "POST",
+      headers,
+      body: serializeVoicePayload({
+        ...(guildHint ? { guild: guildHint } : {}),
+        command: { op, ...params },
+      }),
+    });
+    const text = await response.text().catch(() => "");
+    let parsed: { result?: T; error?: string } | null = null;
+    try {
+      parsed = text ? (JSON.parse(text) as { result?: T; error?: string }) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!response.ok) {
+      const msg = parsed?.error || `Voice service error (HTTP ${response.status})`;
+      if (response.status >= 400 && response.status < 500) throw new HostError(msg);
+      throw new Error(msg);
+    }
+    return (parsed && "result" in parsed ? parsed.result : parsed) as T;
+  };
+
+  return {
+    join: (bot, channel, options) => rpc("join", { bot, channel, options }),
+    channelOf: (bot, guild, user) => rpc("channelOf", { bot, guild, user }, guild),
+    leave: (bot, guild) => rpc("leave", { bot, guild }, guild),
+    list: async (bot) => {
+      if (db) {
+        const { rows } = await db.query<{
+          guild: string;
+          channel: string;
+          speak: boolean;
+          created_at: Date;
+        }>(
+          "select guild, channel, speak, created_at from voice_calls where bot = $1 and state = 'live'",
+          [bot],
+        );
+        return rows.map((r) => ({
+          guild: r.guild,
+          channel: r.channel,
+          speaks: Boolean(r.speak),
+          since: new Date(r.created_at).getTime(),
+        }));
+      }
+      return rpc("list", { bot });
+    },
+    stop: (bot, guild) => rpc("stop", { bot, guild }, guild),
+    recordStart: (bot, guild, options) => rpc("recordStart", { bot, guild, options }, guild),
+    recordStop: (bot, guild) => rpc<VoiceRecording>("recordStop", { bot, guild }, guild),
+    recording: (bot, id) => rpc<VoiceRecording>("recording", { bot, id }),
+    deleteRecording: (bot, id) => rpc("deleteRecording", { bot, id }),
+    recordingFile: async (bot, id, name, maxBytes) => {
+      const res = await rpc<{ voiceBytes?: string } | Uint8Array>("recordingFile", { bot, id, name, maxBytes });
+      if (res instanceof Uint8Array) return res;
+      if (res && typeof res === "object" && typeof res.voiceBytes === "string") {
+        return new Uint8Array(Buffer.from(res.voiceBytes, "base64"));
+      }
+      return new Uint8Array(0);
+    },
+    say: (bot, guild, text, options) => rpc("say", { bot, guild, text, options }, guild),
+    prompt: (bot, guild, instructions, options) => rpc("prompt", { bot, guild, instructions, options }, guild),
+    play: (bot, guild, source, options) => rpc("play", { bot, guild, source, options }, guild),
+    audio: (bot, guild, control) => rpc<VoiceAudioState>("audio", { bot, guild, control }, guild),
+    previewVoice: async (input) => {
+      const res = await rpc<{ voiceBytes?: string; contentType?: string }>("previewVoice", {
+        bot: input.bot,
+        owner: input.owner,
+        voice: input.voice,
+        text: input.text,
+      });
+      const bytes =
+        res && typeof res.voiceBytes === "string"
+          ? new Uint8Array(Buffer.from(res.voiceBytes, "base64"))
+          : new Uint8Array(0);
+      const audio = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (bytes.byteLength > 0) controller.enqueue(bytes);
+          controller.close();
+        },
+      });
+      return { audio, contentType: res?.contentType || "audio/mpeg" };
+    },
+    forgetRecordings: async (bot) => {
+      await rpc("forgetRecordings", { bot }).catch(() => {});
+    },
+  };
+}
+
+/** Constant-time SHA-256 comparison for secrets and bearer tokens. */
+export function constantTimeMatch(provided: string | null | undefined, expected: string | null | undefined): boolean {
+  if (!provided || !expected) return false;
+  const a = createHash("sha256").update(provided).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+export function isInternalAuthorized(request: Request, env: WorkerEnv): boolean {
+  if (!env.INTERNAL_SECRET) return false;
+  return constantTimeMatch(request.headers.get("x-internal-secret"), env.INTERNAL_SECRET);
+}
+
+export function isOpsAuthorized(request: Request, env: WorkerEnv): boolean {
+  if (!env.OPS_TOKEN) return false;
+  const auth = request.headers.get("authorization") ?? "";
+  const match = /^Bearer (.+)$/.exec(auth);
+  return Boolean(match && constantTimeMatch(match[1], env.OPS_TOKEN));
+}
+
+export function parsePositiveInt(raw: string | undefined, fallback: number, max = 128): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : fallback;
+}
+
+export function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      ...extraHeaders,
+    },
+  });
+}
+
+function stringEnvRecord(env: WorkerEnv): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v === "string") out[k] = v;
+  }
+  return out;
+}
+
+function resolvePictureHost(env: WorkerEnv, publicUrl: string): string {
+  const explicit = env.PAGES_IMAGE_HOST?.trim();
+  if (explicit) return explicit.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const endpoint = env.PAGES_PICTURE_ENDPOINT?.trim() || env.OBJECT_STORE_ENDPOINT?.trim();
+  if (endpoint) {
+    try {
+      return new URL(endpoint).host;
+    } catch {}
+  }
+  return new URL(publicUrl).host;
+}
+
+/** Optional overrides for dependency injection in tests. */
+export interface WorkerNodeOptions {
+  /** `"dispatch"` skips heavy HTTP API / Builder / Ops / MCP assembly on hot gateway dispatch & cron paths. */
+  mode?: "full" | "dispatch";
+  db?: Db;
+  builds?: WorkerBuilds;
+  pool?: CodeExecutor;
+  store?: BotStoreLike;
+  now?: () => number;
+  fetch?: typeof globalThis.fetch;
+  onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<void>;
+}
+
+/** Pure-Workers durable event inbox backed by Postgres `event_inbox` (dedup + dispatch into real `Dispatcher`). */
+export class WorkerInbox {
+  readonly #db: Db;
+  readonly #node: string;
+  readonly #session: string;
+  readonly #dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+
+  constructor(options: {
+    db: Db;
+    node: string;
+    session: string;
+    dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  }) {
+    this.#db = options.db;
+    this.#node = options.node;
+    this.#session = options.session;
+    this.#dispatch = options.dispatch;
+  }
+
+  /** Write `events` under dedup `key` and run them; returns `false` if already claimed. */
+  async submit(key: string, events: BotEvent[]): Promise<boolean> {
+    const written = await this.#write(key, events);
+    if (!written) return false;
+    await this.#run(key, events);
+    return true;
+  }
+
+  /** Write `events` under dedup `key` and dispatch them; returns `false` if already claimed. */
+  async accept(key: string, events: BotEvent[]): Promise<boolean> {
+    const written = await this.#write(key, events);
+    if (!written) return false;
+    await this.#run(key, events);
+    return true;
+  }
+
+  /** Transactional inbox preparation for `Webhooks.receive`: inserts in the caller's tx and returns a kick function. */
+  async prepare(
+    key: string,
+    events: BotEvent[],
+    client: Pick<Db, "query">,
+    track?: (promise: Promise<unknown>) => void,
+  ): Promise<() => void> {
+    const { rowCount } = await client.query(
+      "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
+      [key, JSON.stringify(events), this.#node, this.#session],
+    );
+    if (!rowCount) return () => {};
+    return () => {
+      const work = this.#run(key, events).catch((error) => {
+        console.error(
+          JSON.stringify({
+            type: "cf_worker_inbox_run_failed",
+            key,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      });
+      if (track) track(work);
+      else void work;
+    };
+  }
+
+  async #write(key: string, events: BotEvent[]): Promise<boolean> {
+    const { rowCount } = await this.#db.query(
+      "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
+      [key, JSON.stringify(events), this.#node, this.#session],
+    );
+    return Boolean(rowCount);
+  }
+
+  async #run(key: string, events: BotEvent[]): Promise<void> {
+    for (let i = 0; i < events.length; i++) {
+      const event = events[i]!;
+      const deliveryKey =
+        ("delivery" in event && typeof event.delivery === "string" ? event.delivery : undefined) ??
+        (events.length === 1 ? key : `${key}:${i}`);
+      await this.#dispatch(event, deliveryKey);
+    }
+    await this.#db
+      .query(
+        "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
+        [key],
+      )
+      .catch(() => {});
+  }
+}
+
+/** Assembled pure-Workers control-plane node with full production parity. */
+export interface WorkerNode {
+  readonly env: WorkerEnv;
+  readonly db?: Db;
+  readonly blobsStore?: R2ObjectStore;
+  readonly picturesStore?: R2ObjectStore;
+  readonly workerd?: CfWorkerdClient;
+  readonly workerdExec?: CfWorkerdExec;
+  readonly workerdStore?: WorkerdBotStore;
+  readonly store?: BotStoreLike;
+  readonly builds: WorkerBuilds;
+  readonly redrawPicture?: (bytes: Uint8Array) => Promise<{ bytes: Uint8Array; width: number; height: number; format: "jpg" }>;
+  readonly vault?: WorkerAesTokenVault;
+  readonly mailer?: { from: string; mailer: WorkerMailer };
+  readonly analytics?: CfAnalyticsClient;
+  readonly analyticsSink?: AnalyticsSink;
+  readonly directory?: PgBotDirectory;
+  readonly versions?: Versions;
+  readonly rest?: DiscordRest;
+  readonly voice?: WorkerVoiceProxy;
+  readonly voiceController?: WorkerVoiceController;
+  readonly dispatcher?: Dispatcher;
+  readonly schedules?: Schedules;
+  readonly feeds?: Feeds;
+  readonly webhooks?: Webhooks;
+  readonly pagePictures?: PagePictures;
+  readonly apps?: DiscordApps;
+  readonly personas?: Personas;
+  readonly authorizations?: BotAuthorizations;
+  readonly secrets?: BotSecrets;
+  readonly previewFiles?: PreviewFiles;
+  readonly credits?: EndUserCredits;
+  readonly purchases?: Purchases;
+  readonly ai?: CamelRunAi;
+  readonly agents?: BotAgents;
+  readonly turns?: Turns;
+  readonly erlcFeed?: ErlcFeed;
+  readonly auth?: Auth;
+  readonly oauth?: OAuth;
+  readonly bots?: Bots;
+  readonly builder?: Builder;
+  readonly help?: Help;
+  readonly twitch?: Twitch;
+  readonly robloxLink?: RobloxLinkPages;
+  readonly api?: (request: Request) => Promise<Response | null>;
+  readonly ops?: (request: Request) => Promise<Response | null>;
+  readonly opsMcp?: (request: Request) => Promise<Response>;
+  readonly agentTools?: (request: Request, bot: string) => Promise<Response>;
+  readonly dmChat?: DmChat;
+  readonly firstUsers?: FirstUsers;
+  readonly activityLaunch?: ReturnType<typeof createActivityLaunch>;
+  readonly signedInUser?: (request: Request) => Promise<string | null>;
+  readonly inbox?: WorkerInbox;
+  readonly sessionId: string;
+  readonly refreshOpsSpend?: (now?: Date) => Promise<OpsSpendRefreshResult>;
+  dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface OpsSpendRefreshResult {
+  usageRows: number;
+  monthUsd: number | null;
+  busy?: number;
+  builderRead?: number;
+  builderClosed?: number;
+  creditHolders?: number;
+  creditDaysRead?: number;
+  errors: string[];
+}
+
+// Isolate-level pure-JS TypeScript bundler/typechecker (reuses parsed ES2023 + SDK lib ASTs across requests).
+const sharedBuilds = new WorkerBuilds();
+registerDefaultBuilds(sharedBuilds);
+const presenceBudget = new PresenceBudget();
+
+const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
+
+/**
+ * Lazily hydrates the in-memory templates bundle (`src/templates/assemble.ts`) once per Worker isolate
+ * from R2 (`platform/templates-bundle.json.gz`) so `use_template` and `create_bot` work on diskless Workers.
+ *
+ * IMPORTANT: Never share an in-flight I/O Promise across requests in Cloudflare Workers (doing so triggers
+ * cross-request promise resolution errors). Cache only the parsed data via `registerBundledTemplates()`.
+ */
+async function ensureTemplatesLoaded(bucket: R2BucketLike | undefined): Promise<void> {
+  if (!bucket || hasBundledTemplates()) return;
+  try {
+    const obj = await bucket.get(TEMPLATES_R2_KEY);
+    if (!obj) return;
+    const gzBytes = new Uint8Array(await obj.arrayBuffer());
+    const stream = new Response(gzBytes).body!.pipeThrough(new DecompressionStream("gzip"));
+    const text = await new Response(stream).text();
+    const parsed = JSON.parse(text) as BundledTemplates;
+    if (parsed && Array.isArray(parsed.catalog) && parsed.files && typeof parsed.files === "object") {
+      registerBundledTemplates(parsed);
+    }
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        type: "cf_worker_templates_load_failed",
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+}
+
+/**
+ * Instantiates a full-parity pure-Workers control-plane node from Cloudflare bindings (`env`).
+ * Safe for per-request lifecycle in Cloudflare Workers (closes ephemeral PG pools cleanly).
+ */
+export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}): WorkerNode {
+  const envMap = stringEnvRecord(env);
+  const connectionString = env.HYPERDRIVE?.connectionString?.trim() || env.DATABASE_URL?.trim();
+  const ownsDb = !options.db && Boolean(connectionString);
+  const db =
+    options.db ??
+    (connectionString
+      ? createPool(connectionString, {
+          max: options.mode === "dispatch" ? 2 : 4,
+          idleTimeoutMillis: 10_000,
+          connectionTimeoutMillis: 10_000,
+        })
+      : undefined);
+
+  // If a dedicated SVG_RENDERER service binding is present on this env, wire it into the pure-Workers image hook.
+  if (env.SVG_RENDERER) {
+    const svgRenderer = createCfSvgRenderer({ serviceBinding: env.SVG_RENDERER });
+    registerImageRenderer({
+      encodeRgbaToPng: (rgba, width, height) => encodeRgbaToPngPure({ width, height, rgba }),
+      renderSvgToPng: (svg, opts) => svgRenderer.renderSvg(svg, opts),
+    });
+  }
+
+  const blobsStore = env.BLOBS
+    ? new R2ObjectStore(env.BLOBS, {
+        prefix: env.OBJECT_STORE_PREFIX ?? "snapshots/",
+        endpoint: env.OBJECT_STORE_ENDPOINT,
+        bucket: env.OBJECT_STORE_BUCKET ?? "camel-bots-blobs",
+        accessKeyId: env.OBJECT_STORE_ACCESS_KEY_ID,
+        secretAccessKey: env.OBJECT_STORE_SECRET_ACCESS_KEY,
+        region: env.OBJECT_STORE_REGION ?? "auto",
+      })
+    : undefined;
+
+  const picturesStore = env.PICTURES
+    ? new R2ObjectStore(env.PICTURES, {
+        endpoint: env.PAGES_PICTURE_ENDPOINT ?? env.OBJECT_STORE_ENDPOINT,
+        bucket: env.PAGES_PICTURE_BUCKET ?? "camel-bots-pictures",
+        accessKeyId: env.OBJECT_STORE_ACCESS_KEY_ID,
+        secretAccessKey: env.OBJECT_STORE_SECRET_ACCESS_KEY,
+        region: env.PAGES_PICTURE_REGION ?? "auto",
+      })
+    : undefined;
+
+  const workerdToken = env.CF_WORKERD_AUTH_TOKEN?.trim() || env.WORKERD_AUTH_TOKEN?.trim();
+  const workerd =
+    env.WORKERD || env.CF_WORKERD_URL?.trim()
+      ? new CfWorkerdClient({
+          ...(env.WORKERD ? { fetcher: env.WORKERD } : {}),
+          ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
+          ...(workerdToken ? { authToken: workerdToken } : {}),
+          ...(options.fetch ? { fetch: options.fetch } : {}),
+        })
+      : undefined;
+
+  const workerdExec =
+    env.WORKERD || env.CF_WORKERD_URL?.trim()
+      ? new CfWorkerdExec({
+          ...(env.WORKERD ? { fetcher: env.WORKERD } : {}),
+          ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
+          ...(workerdToken ? { authToken: workerdToken } : {}),
+          ...(options.fetch ? { fetch: options.fetch } : {}),
+        })
+      : undefined;
+
+  const builds = options.builds ?? sharedBuilds;
+  const redrawPicture = env.IMAGES ? createCloudflareImagesRedraw(env.IMAGES) : undefined;
+  const vault = env.TOKEN_ENCRYPTION_KEY?.trim() ? new WorkerAesTokenVault(env.TOKEN_ENCRYPTION_KEY) : undefined;
+  const mailer = createWorkerMailer(env, options.fetch);
+
+  const aeCfg = cfAnalyticsConfigFromEnv(envMap);
+  const analyticsFetch: typeof globalThis.fetch | undefined =
+    options.fetch ??
+    (env.WORKERD
+      ? (input, init) => {
+          const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          if (urlStr.includes("/v1/analytics/ingest")) {
+            return env.WORKERD!.fetch(input, init);
+          }
+          return globalThis.fetch(input, init);
+        }
+      : undefined);
+  const analytics = aeCfg
+    ? new CfAnalyticsClient({
+        ...aeCfg,
+        ...(analyticsFetch ? { fetch: analyticsFetch } : {}),
+      })
+    : undefined;
+  const analyticsSink = analytics?.canWrite ? new AnalyticsSink({ cfClient: analytics }) : undefined;
+
+  // Register per-Db pure-Workers stores and Cloudflare Analytics Engine OLAP reads/writes.
+  if (db) {
+    if (blobsStore) registerVersionBlobStore(db, blobsStore);
+    if (analytics) {
+      registerClickHouseReader(db, {
+        readsEnabled: false,
+        cfClient: analytics,
+        cfReadsEnabled: env.CF_ANALYTICS_READS !== "false",
+      });
+    }
+    if (analyticsSink) registerOpsAnalyticsSink(db, analyticsSink);
+  }
+
+  const nodeName = "cf-worker";
+  const sessionId = `cf-worker-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const publicUrl = env.PUBLIC_URL?.trim() || PRODUCTION_URL;
+  const publicAliases = (env.PUBLIC_ALIASES ?? "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const sharedAppId = env.DISCORD_APPLICATION_ID?.trim() || "";
+  const internalSecret = env.INTERNAL_SECRET?.trim() || "";
+  const sessionSecret = env.SESSION_SECRET?.trim() || "";
+  const camelRunUrl = env.CAMELRUN_URL?.trim() || "https://run.camelai.com";
+  const camelRunApiKey = env.CAMELRUN_API_KEY?.trim() || "";
+
+  const workerdStore =
+    db && workerd
+      ? new WorkerdBotStore({
+          db,
+          client: () => Promise.resolve(workerd as unknown as WorkerdClient),
+        })
+      : undefined;
+  const store: BotStoreLike | undefined = options.store ?? workerdStore;
+  const pool: CodeExecutor | undefined = options.pool ?? workerdExec;
+
+  let voiceController: WorkerVoiceController | undefined;
+  let voice: WorkerVoiceProxy | undefined = env.VOICE_SERVICE
+    ? createWorkerVoiceProxy(env.VOICE_SERVICE, env, db)
+    : undefined;
+
+  const directory = db
+    ? new PgBotDirectory(db, async (bot, guild) => {
+        await voice?.leave(bot, guild).catch(() => {});
+      })
+    : undefined;
+
+  const versions = db
+    ? new Versions(db, {
+        objects: blobsStore,
+        s3Only: env.BOT_VERSIONS_S3_ONLY === "true" && Boolean(blobsStore),
+      })
+    : undefined;
+
+  const rest = env.DISCORD_TOKEN
+    ? new DiscordRest({
+        ...(db ? { dmStops: new AppDmStops(db, "camel") } : {}),
+        token: env.DISCORD_TOKEN,
+        ...(env.DISCORD_API_BASE ? { baseUrl: env.DISCORD_API_BASE } : {}),
+      })
+    : undefined;
+
+  // Fallback REST instance for internal wiring when `db` is present in unit tests without `DISCORD_TOKEN`.
+  const effectiveRest =
+    rest ??
+    new DiscordRest({
+      ...(db ? { dmStops: new AppDmStops(db, "camel") } : {}),
+      token: env.DISCORD_TOKEN ?? "unconfigured",
+      ...(env.DISCORD_API_BASE ? { baseUrl: env.DISCORD_API_BASE } : {}),
+    });
+
+  // Safe product settings parsing (never throws on optional production vars in tests).
+  let paidSkus = null as ReturnType<typeof parseCreditSkus>;
+  try {
+    paidSkus = parseCreditSkus(env.CREDIT_SKUS);
+  } catch {
+    paidSkus = null;
+  }
+  const paidOn = paidSkus !== null;
+  const opsAccess = productionOpsAccess();
+  const team = opsAccess.mcpUsers ?? OPS_MCP_USERS;
+  const gptCostMultiplier = parseGptCostMultiplier(env.GPT_CREDIT_MULTIPLIER, DEFAULT_GPT_COST_MULTIPLIER);
+  const dailyUsd = FREE_TIER.botDailyUsd;
+  const previewDailyUsd = BUILDER_LIMITS.dailyUsd;
+  const decideDailyUsd = Number(env.DECIDE_DAILY_USD ?? 0.25) || 0.25;
+  let parsedBuilderV2Tenant: BuilderV2Tenant | undefined;
+  try {
+    parsedBuilderV2Tenant = builderV2TenantFromEnv(env.BUILDER_V2_TENANT);
+  } catch {
+    parsedBuilderV2Tenant = undefined;
+  }
+  const v2Tenant: BuilderV2Tenant = parsedBuilderV2Tenant ?? {
+    tenantId: "cf-worker",
+    apiKey: camelRunApiKey || "unconfigured",
+    url: `${camelRunUrl.replace(/\/+$/, "").replace(/\/v2$/, "")}/v2`,
+  };
+  const boundFetch = options.fetch ?? (env.CAMELRUN_V2 || env.CAMELRUN_INGRESS ? createEnvFetch(env) : undefined);
+  const camelRunConfig = {
+    url: camelRunUrl,
+    apiKey: camelRunApiKey || "unconfigured",
+    ...(boundFetch ? { fetch: boundFetch } : {}),
+    v2: v2Tenant,
+  };
+
+  let dispatcher: Dispatcher | undefined;
+  let schedules: Schedules | undefined;
+  let feeds: Feeds | undefined;
+  let webhooks: Webhooks | undefined;
+  let pagePictures: PagePictures | undefined;
+  let apps: DiscordApps | undefined;
+  let personas: Personas | undefined;
+  let authorizations: BotAuthorizations | undefined;
+  let secrets: BotSecrets | undefined;
+  let previewFiles: PreviewFiles | undefined;
+  let credits: EndUserCredits | undefined;
+  let purchases: Purchases | undefined;
+  let ai: CamelRunAi | undefined;
+  let agents: BotAgents | undefined;
+  let turns: Turns | undefined;
+  let erlcFeed: ErlcFeed | undefined;
+  let auth: Auth | undefined;
+  let oauth: OAuth | undefined;
+  let bots: Bots | undefined;
+  let builder: Builder | undefined;
+  let help: Help | undefined;
+  let twitch: Twitch | undefined;
+  let robloxLink: RobloxLinkPages | undefined;
+  let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let ops: ((request: Request) => Promise<Response | null>) | undefined;
+  let opsMcp: ((request: Request) => Promise<Response>) | undefined;
+  let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
+  let dmChat: DmChat | undefined;
+  let firstUsers: FirstUsers | undefined;
+  let activityLaunch: ReturnType<typeof createActivityLaunch> | undefined;
+  let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
+  let inbox: WorkerInbox | undefined;
+  let refreshOpsSpend: ((now?: Date) => Promise<OpsSpendRefreshResult>) | undefined;
+
+  // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
+  const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<void> => {
+    if (options.onDispatchEvent) {
+      await options.onDispatchEvent(event, deliveryKey);
+      return;
+    }
+    if (dispatcher) {
+      const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
+      const result = await dispatcher.dispatch(eventWithDelivery);
+      if (!result.ran && !result.skipped && !result.recorded) {
+        console.error(
+          JSON.stringify({
+            type: "cf_worker_event_dropped",
+            bot: event.bot,
+            kind: event.kind,
+            reason: result.reason,
+          }),
+        );
+      }
+      return;
+    }
+    if (!workerd) return;
+    // Minimal fallback when only `WORKERD` is bound without Postgres/store.
+    const shardId = event.guild ? `${event.bot}:${event.guild}` : event.bot;
+    const guest = workerd.exec({ shard: shardId, nativeSql: true, delivery: deliveryKey });
+    try {
+      const version = versions ? await versions.released(event.bot) : null;
+      if (!version) return;
+      guest.send({
+        type: "request",
+        id: deliveryKey,
+        method: "execute",
+        params: {
+          bot: event.bot,
+          version: version.version,
+          script: version.script,
+          event,
+          delivery: deliveryKey,
+        },
+      });
+    } finally {
+      guest.end();
+    }
+  };
+
+  if (db) {
+    inbox = new WorkerInbox({
+      db,
+      node: nodeName,
+      session: sessionId,
+      dispatch: dispatchEvent,
+    });
+  }
+
+  // Wire full production control-plane services whenever Postgres (`db`) is available.
+  if (db && directory && versions && inbox) {
+    const ownership = new Ownership(db, { node: nodeName });
+    const registrar = new CommandRegistrar({
+      rest: effectiveRest,
+      applicationId: sharedAppId || "0",
+      directory,
+    });
+
+    apps =
+      vault && sharedAppId
+        ? new DiscordApps({
+            db,
+            vault,
+            publicUrl,
+            sharedApplicationId: sharedAppId,
+            ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
+            ...(paidOn ? { madeWithOff: true } : {}),
+          })
+        : undefined;
+
+    authorizations =
+      apps && vault && sessionSecret
+        ? new BotAuthorizations({
+            db,
+            vault,
+            apps,
+            sign: (value) => sealWith(sessionSecret, value),
+            redirectUri: new URL("/auth/install/callback", publicUrl).toString(),
+            ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
+          })
+        : undefined;
+
+    const admin = { directory, registrar, ...(apps ? { apps } : {}) };
+    const serverProfiles = new ServerProfiles({
+      db,
+      rest: effectiveRest,
+      appId: sharedAppId || "0",
+      bioTest: bioTestFromEnv(env.BIO_TEST),
+      ...(paidOn ? { madeWithOff: true } : {}),
+    });
+    const threads = new ThreadMap({ rest: effectiveRest });
+    secrets = vault ? new BotSecrets({ db, vault }) : undefined;
+    personas =
+      vault && sharedAppId
+        ? new Personas({
+            db,
+            rest: effectiveRest,
+            applicationId: sharedAppId,
+            vault,
+            publicUrl,
+            threads,
+          })
+        : undefined;
+
+    schedules = new Schedules(db);
+    webhooks = new Webhooks(db, publicUrl);
+    const feedOutbound = new Outbound({
+      maxResponseBytes: FEED_LIMITS.bytes,
+      maxFileBytes: FEED_LIMITS.bytes,
+      perMinute: 1000,
+      perMinuteBytes: 1024 * 1024 * 1024,
+      ...(options.fetch || rawGlobalFetch ? { fetch: options.fetch ?? rawGlobalFetch } : {}),
+    });
+    feeds = new Feeds(db, feedOutbound);
+
+    const helpTo = (env.HELP_TO ?? HELP_TO_DEFAULT)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const creatorsMode = (
+      env.CREATORS === "off" || env.CREATORS === "team" || env.CREATORS === "on"
+        ? env.CREATORS
+        : DEFAULT_CREATORS_MODE
+    ) as CreatorsMode;
+    const rewardsMode = (
+      env.CREDIT_REWARDS === "off" || env.CREDIT_REWARDS === "team" || env.CREDIT_REWARDS === "on"
+        ? env.CREDIT_REWARDS
+        : DEFAULT_REWARDS.mode
+    );
+    const rewardsMonthlyCredits = Number(env.REWARDS_MONTHLY_CREDITS ?? DEFAULT_REWARDS.monthlyCredits) || DEFAULT_REWARDS.monthlyCredits;
+    const referralsMode = (
+      env.REFERRALS === "off" || env.REFERRALS === "team" || env.REFERRALS === "on"
+        ? env.REFERRALS
+        : "off"
+    ) as ReferralMode;
+    const referralsMonthlyUsd = Number(env.REFERRALS_MONTHLY_USD ?? DEFAULT_REFERRALS.monthlyUsd) || DEFAULT_REFERRALS.monthlyUsd;
+
+    let creatorsRef!: Creators;
+    credits = new EndUserCredits({
+      db,
+      camelRun: camelRunConfig,
+      builderDailyUsd: previewDailyUsd,
+      botDailyUsd: dailyUsd,
+      decideDailyUsd,
+      triageDailyUsd: TRIAGE_DAILY_USD,
+      paid: paidOn,
+      creatorCovered: (user) => creatorsRef.covered(user),
+      team,
+      gptCostMultiplier,
+    });
+    credits.useV2Runtime(v2RuntimeUrl(v2Tenant), v2Tenant.apiKey, boundFetch);
+
+    const referrals = new Referrals({
+      db,
+      credits,
+      ownership,
+      mode: referralsMode,
+      monthlyUsd: referralsMonthlyUsd,
+      team,
+      notices: {
+        publicUrl,
+        dm: (user, text, kind = "referral") => ownerNoticeDm(effectiveRest, user, text, undefined, undefined, kind),
+      },
+    });
+
+    const rewards = new Rewards({
+      db,
+      credits,
+      ownership,
+      mode: rewardsMode,
+      monthlyCredits: rewardsMonthlyCredits,
+      team,
+      notices: {
+        publicUrl,
+        dm: (user, text, kind = "reward") => ownerNoticeDm(effectiveRest, user, text, undefined, undefined, kind),
+      },
+    });
+
+    creatorsRef = new Creators({
+      db,
+      credits,
+      ownership,
+      mode: creatorsMode,
+      team,
+      role: { rest: effectiveRest, guild: CREATOR_ROLE.guild, name: CREATOR_ROLE.name },
+      notices: {
+        publicUrl,
+        dm: (user, text, kind = "creator") => ownerNoticeDm(effectiveRest, user, text, undefined, undefined, kind),
+      },
+      ...(mailer && helpTo.length
+        ? {
+            onApplied: async (application) => {
+              await mailer.mailer.send(
+                { from: `camel bots <${mailer.from}>`, to: helpTo, ...creatorApplicationEmail(application, publicUrl) },
+                AbortSignal.timeout(15_000),
+              );
+            },
+            onVideo: async (video) => {
+              await mailer.mailer.send(
+                {
+                  from: `camel bots <${mailer.from}>`,
+                  to: helpTo,
+                  ...creatorVideoEmail({ ...video, id: video.creator }, publicUrl),
+                },
+                AbortSignal.timeout(15_000),
+              );
+            },
+          }
+        : {}),
+    });
+    const creators = creatorsRef;
+
+    purchases =
+      paidSkus && sharedAppId
+        ? new Purchases({
+            db,
+            ownership,
+            rest: effectiveRest,
+            credits,
+            skus: paidSkus,
+            applicationId: sharedAppId,
+            node: nodeName,
+          })
+        : undefined;
+    const paidCredits: PaidCredits | undefined = purchases;
+    const madeWithOff = paidCredits
+      ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
+      : undefined;
+
+    const aiStats = new AiCallStats();
+    ai = new CamelRunAi({
+      db,
+      url: camelRunUrl,
+      apiKey: camelRunApiKey || "unconfigured",
+      dailyUsd,
+      previewDailyUsd,
+      stats: aiStats,
+      credits,
+      nativeTextApiKey: v2Tenant.apiKey,
+      v2Tenant,
+      ...(env.BOT_MODEL ? { model: env.BOT_MODEL } : {}),
+      ...(env.BOT_MODEL_FALLBACK ? { fallbackModel: env.BOT_MODEL_FALLBACK } : {}),
+      ...(boundFetch ? { fetch: boundFetch } : {}),
+    });
+
+    const runs = new PreviewRuns(db);
+
+    if (picturesStore && redrawPicture) {
+      pagePictures = new PagePictures({
+        db,
+        objects: picturesStore,
+        host: resolvePictureHost(env, publicUrl),
+        camelRun: new CamelRun(camelRunConfig),
+        sign: (key, type, seconds) => picturesStore.signedGet(key, type, seconds),
+        redraw: redrawPicture,
+      });
+    }
+
+    previewFiles =
+      blobsStore && sessionSecret
+        ? new PreviewFiles({ db, objects: blobsStore, publicUrl, secret: sessionSecret })
+        : undefined;
+
+    agents = new BotAgents({
+      db,
+      camelRun: camelRunConfig,
+      versions,
+      node: nodeName,
+      dailyUsd,
+      transcribe: (bot, audio) => ai!.transcribe(bot, audio),
+      credits,
+      runs,
+      previewDailyUsd,
+      ...(env.BOT_MODEL ? { model: env.BOT_MODEL } : {}),
+      v2Tenant,
+      previewTranscribe: (owner, bot, audio) => ai!.transcribe({ bot, preview: { owner } }, audio),
+      publicUrl,
+      onStarted: (turnId) => {
+        const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+        if (q) {
+          void q.send({ kind: "agent_turn", turnId }).catch((error) => {
+            console.error(
+              JSON.stringify({
+                type: "cf_worker_agent_turn_enqueue_failed",
+                turnId,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          });
+        }
+      },
+    });
+
+    if (env.VOICE_SERVICE) {
+      voiceController = createWorkerVoice({
+        voiceService: env.VOICE_SERVICE,
+        env,
+        db,
+        directory,
+        restOf: async (bot) => {
+          const profile = await directory.bot(bot);
+          return profile?.app && apps ? (await apps.client(profile.app)).rest : effectiveRest;
+        },
+        camelRun: new CamelRun(camelRunConfig),
+        publicUrl,
+        sharedAppId: sharedAppId || "0",
+        credits,
+        agents,
+        blobsStore,
+        analytics: analyticsSink,
+        nodeName,
+        accept: (key, events) => inbox!.accept(key, events),
+        released: (bot) => versions.released(bot),
+      });
+      voice = voiceController;
+    }
+
+    const fetchHosts = new FetchHosts();
+    const outbound = new Outbound({
+      fetchHosts,
+      ...(options.fetch || rawGlobalFetch ? { fetch: options.fetch ?? rawGlobalFetch } : {}),
+    });
+
+    const roblox = {
+      client: new Roblox(),
+      links: new RobloxLinks(db),
+      publicUrl,
+      erlc: new Erlc({ ...(env.ERLC_API_KEY ? { apiKey: env.ERLC_API_KEY } : {}) }),
+    };
+
+    if (roblox.erlc.authenticated && secrets) {
+      erlcFeed = new ErlcFeed({
+        db,
+        erlc: roblox.erlc,
+        secret: async (bot, name) => (await secrets!.values(bot, [name]))[name],
+        deliver: (key, events) => inbox!.accept(key, events),
+      });
+    }
+
+    const dms = new DmCounts(db);
+    const testServers = new TestServerCounts(db);
+    const interactionInbox = (event: InteractionEvent) =>
+      inbox!.submit(`int:${event.interaction.id}`, [{ ...event, delivery: `int:${event.interaction.id}` }]).then(() => {});
+    dmChat = new DmChat({
+      rest: effectiveRest,
+      directory,
+      db,
+      dms,
+      applicationId: sharedAppId || "0",
+      dispatch: interactionInbox,
+      publicUrl,
+    });
+
+    const twitchCfg = twitchFromEnv(envMap);
+    twitch = !("off" in twitchCfg)
+      ? new Twitch({
+          db,
+          node: nodeName,
+          api: new TwitchApi({ ...twitchCfg, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+          eventsubSecret: twitchCfg.eventsubSecret,
+          callbackUrl: new URL(TWITCH_WEBHOOK_PATH, publicUrl).toString(),
+          dispatch: (key, events) => inbox!.accept(key, events),
+        })
+      : undefined;
+
+    const copies = new PgServerCopies({
+      db,
+      directory,
+      rest: effectiveRest,
+      ...(apps ? { apps } : {}),
+      sharedAppId: sharedAppId || "0",
+      server: new PreviewServer(db),
+    });
+
+    // Wire real `Dispatcher` when a bot store is available (`WorkerdBotStore(CfWorkerdClient)` or injected test store).
+    if (store) {
+      let parsedBreaker: ReturnType<typeof breakerLimits> | undefined;
+      try {
+        parsedBreaker = breakerLimits(envMap);
+      } catch {
+        parsedBreaker = undefined;
+      }
+      dispatcher = new Dispatcher({
+        copies,
+        testServers,
+        publicUrl,
+        node: nodeName,
+        db,
+        store,
+        versions,
+        schedules,
+        webhooks,
+        feeds,
+        internalSecret,
+        ...(pool ? { pool } : {}),
+        dms,
+        dmChat,
+        ...(analyticsSink ? { analytics: analyticsSink } : {}),
+        ...(twitch ? { twitch } : {}),
+        outbound,
+        ...(secrets ? { secrets } : {}),
+        ai,
+        roblox,
+        ...(previewFiles ? { previewFiles } : {}),
+        agents,
+        ...(voice ? { voice } : {}),
+        discord: {
+          pictures: pagePictures,
+          rest: effectiveRest,
+          applicationId: sharedAppId || "0",
+          directory,
+          limiter: new SendLimiter(),
+          createLimiter: createLimiter(),
+          moderationLimiter: moderationLimiter(),
+          deleteLimiter: deleteLimiter(),
+          dmLimiter: dmLimiter(),
+          joinLimiter: joinLimiter(),
+          pingLimiter: pingLimiter(),
+          ...(authorizations ? { authorizations } : {}),
+          ...(parsedBreaker ? { breaker: parsedBreaker } : {}),
+          threads,
+          ...(apps ? { apps } : {}),
+          ...(personas ? { personas } : {}),
+          leave: (bot, guild) => leaveGuild(admin, bot, guild),
+          ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
+        },
+      });
+    }
+
+    let previewDeliver:
+      | ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>)
+      | undefined;
+
+    turns = new Turns({
+      db,
+      node: nodeName,
+      agents,
+      dailyUsd,
+      credits,
+      dispatch: async (event) =>
+        dispatcher
+          ? dispatcher.dispatch(event)
+          : dispatchEvent(event, event.delivery ?? event.turn).then(() => ({
+              ran: true as const,
+              node: nodeName,
+              outcome: { ok: true as const, worked: true, wallMs: 0, logs: [] },
+            })),
+      discord: async (bot) => {
+        const profile = await directory.bot(bot);
+        return profile?.app && apps ? (await apps.client(profile.app)).rest : effectiveRest;
+      },
+      directory,
+      dms,
+      dmChat,
+      ...(personas ? { personas } : {}),
+      runs,
+      previewDailyUsd,
+      ...(previewFiles ? { previewFiles } : {}),
+      previewDeliver: (event, preview, costUsd) =>
+        previewDeliver
+          ? previewDeliver(event, preview, costUsd)
+          : Promise.resolve({ ran: false as const, reason: "Previews are not served on this node", retry: true }),
+    });
+
+    const release = async (bot: string, version: number, healBase?: number) => {
+      const stored = await versions.get(bot, version);
+      if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
+      const profile = await directory.bot(bot);
+      if (!profile) throw new Error(`Bot ${bot} has no Discord profile`);
+      botCommand(profile, stored.manifest);
+      const prepared = await agents!.prepare(bot, profile.name, stored.manifest);
+      if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
+      await transaction(db, async (sql) => {
+        await versions.release(bot, version, sql, healBase);
+        await schedules!.sync(bot, stored.manifest, sql);
+        if (twitch) await twitch.sync(bot, stored.manifest, sql);
+        else await sql.query("delete from twitch_follows where bot = $1", [bot]);
+        await webhooks!.sync(bot, stored.manifest, sql);
+        await feeds!.sync(bot, stored.manifest, sql);
+      });
+      twitch?.kick();
+      await releaseBot(admin, bot, stored.manifest);
+      await agents!.apply(bot, prepared);
+    };
+
+    const usageCamelRun = new CamelRun(camelRunConfig);
+    const parsedCapUsd = Number(env.CAMELRUN_MONTHLY_CAP_USD);
+    const camelRunCapUsd = Number.isFinite(parsedCapUsd) && parsedCapUsd > 0 ? parsedCapUsd : 10_000;
+    refreshOpsSpend = async (now = new Date()): Promise<OpsSpendRefreshResult> => {
+      const result: OpsSpendRefreshResult = { usageRows: 0, monthUsd: null, errors: [] };
+      const saveState = (key: string, value: unknown) =>
+        db.query(
+          `insert into ops_state (key, value, updated_at) values ($1, $2, $3)
+           on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+          [key, JSON.stringify(value), now],
+        );
+
+      // 1. Refresh CamelRun's daily meter (`camelrun_usage_daily`) & monthly spend (`ops_state['camelrun_spend']`).
+      const days = usageMonthDays(now);
+      let rows: Awaited<ReturnType<CamelRun["usage"]>> | null = null;
+      try {
+        rows = await usageCamelRun.usage(days);
+        const spentUsd = monthTotal(rows, now);
+        result.usageRows = rows.length;
+        result.monthUsd = spentUsd;
+        await saveState("camelrun_spend", {
+          month: now.toISOString().slice(0, 7),
+          spentUsd,
+          capUsd: camelRunCapUsd,
+          at: now.toISOString(),
+        });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        result.errors.push(`camelrun_spend: ${msg}`);
+        console.error(JSON.stringify({ type: "ops_camelrun_spend_failed", error: msg }));
+      }
+      if (rows) {
+        try {
+          await saveUsage(db, rows, days, now);
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          result.errors.push(`camelrun_usage: ${msg}`);
+          console.error(JSON.stringify({ type: "ops_camelrun_usage_failed", error: msg }));
+        }
+      }
+
+      // 2. Refresh CamelRun busy agents peak (`ops_state['camelrun_busy']`).
+      try {
+        const { busy, limit } = await usageCamelRun.busyAgents();
+        const day = now.toISOString().slice(0, 10);
+        const { rows: [prev] } = await db.query<{ value: string }>(
+          "select value from ops_state where key = 'camelrun_busy'",
+        );
+        let kept: { day?: string; peak?: number } | null = null;
+        try {
+          kept = prev?.value ? JSON.parse(prev.value) : null;
+        } catch {
+          kept = null;
+        }
+        const peak = Math.max(busy, kept?.day === day && typeof kept.peak === "number" ? kept.peak : 0);
+        result.busy = busy;
+        await saveState("camelrun_busy", { day, busy, peak, limit, at: now.toISOString() });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        result.errors.push(`camelrun_busy: ${msg}`);
+        console.error(JSON.stringify({ type: "ops_camelrun_busy_failed", error: msg }));
+      }
+
+      // 3. Refresh today's builder spend (`builder_spend_daily`) & paid credit balances/days (`credit_balance_days`, `credit_days`).
+      if (credits) {
+        const spendSignal = AbortSignal.timeout(20_000);
+        try {
+          const done = await captureBuilderSpend(
+            db,
+            (owner, signal) => creditBuilderSpent(db, credits!, owner, signal),
+            { perRound: 30, signal: spendSignal },
+          );
+          result.builderRead = done.read;
+          result.builderClosed = done.closed;
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          result.errors.push(`builder_spend: ${msg}`);
+          console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: msg }));
+        }
+
+        if (paidOn) {
+          const creditSignal = AbortSignal.timeout(20_000);
+          try {
+            const done = await captureCreditDays(
+              db,
+              {
+                list: credits.endUsers.list.bind(credits.endUsers),
+                days: credits.days.bind(credits),
+              },
+              { team, perRound: 30, signal: creditSignal, now },
+            );
+            result.creditHolders = done.holders;
+            result.creditDaysRead = done.read;
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error);
+            result.errors.push(`credit_days: ${msg}`);
+            console.error(JSON.stringify({ type: "credit_days_capture_failed", error: msg }));
+          }
+        }
+      }
+
+      console.log(JSON.stringify({ type: "cf_worker_ops_spend_refresh", ...result }));
+      return result;
+    };
+
+    if (options.mode !== "dispatch") {
+    const creditLedger = new CreditLedger({ db, credits });
+    const draftsV2 = {
+      apiKey: v2Tenant.apiKey,
+      url: v2RuntimeUrl(v2Tenant),
+      ...(boundFetch ? { fetch: boundFetch } : {}),
+    };
+    const drafts = new Drafts(db, (bot) => draftKey(publicUrl, bot), draftsV2);
+    const postAs = { rest: effectiveRest, directory, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}) };
+
+    let botsRef: Bots | undefined;
+    firstUsers = new FirstUsers({
+      db,
+      publicUrl,
+      rest: effectiveRest,
+      applicationId: sharedAppId || "0",
+      post: (bot, channel, content, scope) => postAsBot(postAs, bot, channel, content, scope),
+      channels: (bot, guild) => botsRef!.channels(guild, bot),
+      systemChannel: (bot, guild) => botsRef!.systemChannel(guild, bot),
+      channelOf: (bot, channel) => channelAs(postAs, bot, channel),
+      recordSent: (bot, channel, message) => directory.recordSent(bot, channel, message),
+    });
+
+    activityLaunch = createActivityLaunch({
+      db,
+      rest: effectiveRest,
+      directory,
+      sharedApp: sharedAppId || "0",
+      publicUrl,
+    });
+
+    const effectiveSessionSecret = sessionSecret || "cf-worker-ephemeral-session-secret";
+    const discordClientSecret = env.DISCORD_CLIENT_SECRET?.trim() || "";
+    const signinCfg = signinClientFromEnv(envMap);
+    const signinApp = webSigninClient(
+      { clientSecret: discordClientSecret, ...(signinCfg ? { signin: signinCfg } : {}) },
+      sharedAppId || "0",
+    );
+
+    auth = new Auth({
+      db,
+      referrals,
+      creators,
+      credits,
+      team,
+      publicUrl,
+      clientId: signinApp.clientId,
+      clientSecret: signinApp.clientSecret,
+      ...(signinCfg ? { legacyClient: { clientId: sharedAppId || "0", clientSecret: discordClientSecret } } : {}),
+      sessionSecret: effectiveSessionSecret,
+      ...(env.DISCORD_OAUTH_BASE ? { oauthBase: env.DISCORD_OAUTH_BASE } : {}),
+      ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
+    });
+    signedInUser = async (request) => (await auth!.session(request))?.user.id ?? null;
+
+    // `Bots` needs a `Dispatcher` instance; if no store was bound, create a minimal Dispatcher over an empty in-memory store stub.
+    const effectiveDispatcher =
+      dispatcher ??
+      new Dispatcher({
+        copies,
+        testServers,
+        publicUrl,
+        node: nodeName,
+        db,
+        store: {
+          async open() {
+            throw new Error("WORKERD binding is not configured");
+          },
+          async release() {},
+          async destroy() {},
+          async close() {},
+        },
+        versions,
+        schedules,
+        webhooks,
+        feeds,
+        internalSecret,
+        ...(pool ? { pool } : {}),
+        dms,
+        dmChat,
+        outbound,
+        ai,
+        agents,
+        ...(voice ? { voice } : {}),
+        discord: {
+          pictures: pagePictures,
+          rest: effectiveRest,
+          applicationId: sharedAppId || "0",
+          directory,
+          limiter: new SendLimiter(),
+          threads,
+        },
+      });
+
+    let builderRef: Builder | undefined;
+    bots = new Bots({
+      copies,
+      voiceLibrary: new CamelRun(camelRunConfig),
+      db,
+      webhooks,
+      admin: { ...admin, directory },
+      versions,
+      dispatcher: effectiveDispatcher,
+      release,
+      rest: effectiveRest,
+      ...(pool ? { pool } : {}),
+      builds,
+      runs,
+      ...(previewFiles ? { previewFiles } : {}),
+      profiles: serverProfiles,
+      sharedAppId: sharedAppId || "0",
+      qualifyReferral: (owner) => referrals.qualify(owner),
+      onPreviewReset: (bot, generation) => agents!.removePreview(bot, generation),
+      onDelete: async (bot) => {
+        const results = await Promise.allSettled([builderRef?.remove(bot), agents!.removeBot(bot)]);
+        const failed = results.find((result) => result.status === "rejected");
+        if (failed) throw failed.reason;
+      },
+      drafts,
+      ...(voice ? { voice } : {}),
+      ...(secrets ? { secrets } : {}),
+      firstUsers,
+      ...(madeWithOff ? { madeWith: madeWithOff } : {}),
+    });
+    botsRef = bots;
+    previewDeliver = (event, preview, costUsd) => bots!.previewAgentEvent(event, preview, costUsd);
+
+    const publicLinksMode = env.PUBLIC_LINKS === "off" ? "off" : "on";
+    const publicLinks = new PublicLinks({
+      db,
+      bots,
+      publicUrl,
+      ...(voice ? { voice: voice as unknown as ConstructorParameters<typeof PublicLinks>[0]["voice"] } : {}),
+      reportSecret: effectiveSessionSecret,
+      mode: publicLinksMode,
+      sharedPresence: env.SHARED_PRESENCE === "on",
+    });
+
+    const reports = new IssueReports({
+      db,
+      node: nodeName,
+      ...(mailer ? { mailer: mailer.mailer, from: mailer.from } : {}),
+    });
+
+    if (camelRunApiKey) {
+      let resolvedPromptMode: ReturnType<typeof promptMode> = "full";
+      try {
+        resolvedPromptMode = promptMode(env.BUILDER_PROMPT);
+      } catch {
+        resolvedPromptMode = "full";
+      }
+      builder = new Builder({
+        sharedActivity: activityLaunch.sharedKnown,
+        qualifyReferral: (owner) => referrals.qualify(owner),
+        db,
+        bots,
+        publicLinks,
+        creditLedger,
+        auth,
+        serverCopies: copies,
+        testServers,
+        publicUrl,
+        ...(publicAliases.length ? { publicAliases } : {}),
+        camelRun: { url: camelRunUrl, apiKey: camelRunApiKey, ...(boundFetch ? { fetch: boundFetch } : {}) },
+        v2Tenant,
+        ...(env.BUILDER_V2_MODEL ? { v2Model: env.BUILDER_V2_MODEL } : {}),
+        ...(env.MANAGER_V2_MODEL ? { v2ManagerModel: env.MANAGER_V2_MODEL } : {}),
+        managerFollowMs: 0,
+        managerOnFollow: (id) => {
+          const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+          if (q) {
+            void q.send({ kind: "manager_step", briefId: id }, { delaySeconds: 3 }).catch((error) => {
+              console.error(
+                JSON.stringify({
+                  type: "cf_worker_manager_step_enqueue_failed",
+                  briefId: id,
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              );
+            });
+          }
+        },
+        ...(env.BUILDER_VISION_MODEL ? { visionModel: env.BUILDER_VISION_MODEL } : {}),
+        outbound,
+        prompt: resolvedPromptMode,
+        ...(bioTestFromEnv(env.BIO_TEST) ? { bioTest: true } : {}),
+        ...(madeWithOff ? { madeWithOff: true } : {}),
+        ...(referralsMode === "on" ? { referrals: true } : {}),
+        creators: creatorsMode === "on",
+        ...(!builderWeb(env.BUILDER_WEB) ? { web: false } : {}),
+        ...(!builderTemplates(env.BUILDER_TEMPLATES) ? { templates: false } : {}),
+        ...(!camelRunSkillsEnabled(env.CAMELRUN_SKILLS) ? { v2Skills: false } : {}),
+        ...(twitch ? { twitch: true } : {}),
+        limits: { dailyUsd: previewDailyUsd },
+        ...(apps ? { apps } : {}),
+        credits,
+        drafts,
+        reports,
+        firstUsers,
+        ...(paidCredits ? { paidCredits } : {}),
+      });
+      builderRef = builder;
+    }
+
+    const builderCamelRun = new CamelRun({
+      ...camelRunConfig,
+      builderV2: async (agent) => builder?.v2ForAgent(agent),
+    });
+
+    let agentToolsImpl: ((request: Request, bot: string) => Promise<Response>) | undefined;
+    agentTools = (request: Request, bot: string) => {
+      agentToolsImpl ??= agentToolsHandler({
+        db,
+        versions,
+        dispatch: (event) => effectiveDispatcher.dispatch(event),
+        runtime: camelRunUrl,
+        publicUrl,
+        ...(publicAliases.length ? { publicAliases } : {}),
+        tenant: () => builderCamelRun.tenant(),
+        v2Tenant,
+        ...(boundFetch ? { fetch: boundFetch } : {}),
+        previewTool: (input) => bots!.previewTool(input),
+      });
+      return agentToolsImpl(request, bot);
+    };
+
+    const activeVoice = voice;
+    const bans = new Bans({
+      db,
+      node: nodeName,
+      publicLinkOff: (bot, reason) => publicLinks.turnOff(bot, "team", true, true, reason),
+      unbindServer: (bot, guild) => bots!.unbindServer(bot, guild),
+      ...(activeVoice ? { leaveVoice: (bot: string, guild: string) => activeVoice.leave(bot, guild) } : {}),
+      ...(builder ? { removeEditor: (bot: string, person: string) => builder!.sharing.removeByTeam(bot, person) } : {}),
+      removeCreator: (user, reason, author) => creators.remove(user, { reason, author }),
+      ...(builder ? { stopBuilder: (user: string) => builder!.stopTurn(user) } : {}),
+    });
+    const migrationRepair = new MigrationRepair({
+      db,
+      bots,
+      sources: (bot, version) => drafts.version(bot, version),
+    });
+    const sourceRepair = new SourceRepair({ db, bots, drafts });
+
+    const oauthCounts = new OAuthCounts({ db, node: nodeName });
+    oauth = new OAuth({
+      db,
+      auth,
+      publicUrl,
+      ...(publicAliases.length ? { publicAliases } : {}),
+      secret: effectiveSessionSecret,
+      opsUsers: new Set(team),
+      counts: oauthCounts,
+    });
+
+    let opsMcpImpl: ((request: Request) => Promise<Response>) | undefined;
+    opsMcp = (request: Request) => {
+      opsMcpImpl ??= createOpsMcp({
+        db,
+        oauth: oauth!,
+        team,
+        code: bots,
+        bans,
+        migrationRepair,
+        transcripts: builderCamelRun,
+        codeUsers: opsAccess.mcpCodeUsers,
+        supportUsers: opsAccess.mcpSupportUsers,
+        support: { credits: credits!, purchases },
+        node: nodeName,
+        referrals: referrals.options,
+        rewards: rewards.options,
+      });
+      return opsMcpImpl(request);
+    };
+
+    const mailCfg = mailer ? { mailer: mailer.mailer, from: mailer.from } : {};
+    const emails = new ContactEmails({ db, secret: effectiveSessionSecret, publicUrl, ...mailCfg });
+    help = new Help({
+      db,
+      bots,
+      ...(builder ? { builder } : {}),
+      publicUrl,
+      to: env.HELP_TO ?? HELP_TO_DEFAULT,
+      ...mailCfg,
+      node: nodeName,
+      onDeliver: async () => {
+        const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+        if (q) {
+          await q.send({ kind: "help_deliver" });
+          return;
+        }
+        await help!.deliver();
+      },
+    });
+
+    robloxLink = robloxLinkPages({
+      links: roblox.links,
+      roblox: roblox.client,
+      publicUrl,
+      seal: (value) => auth!.seal(value),
+      unseal: (value) => auth!.unseal(value),
+      discord: {
+        clientId: signinApp.clientId,
+        clientSecret: signinApp.clientSecret,
+        ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
+        ...(env.DISCORD_OAUTH_BASE ? { oauthBase: env.DISCORD_OAUTH_BASE } : {}),
+      },
+      ...(env.ROBLOX_CLIENT_ID && env.ROBLOX_CLIENT_SECRET
+        ? { oauth: { clientId: env.ROBLOX_CLIENT_ID, clientSecret: env.ROBLOX_CLIENT_SECRET } }
+        : {}),
+    });
+
+    const readTokens = env.OPS_READ_TOKEN
+      ? OpsReadTokens.from(
+          env.OPS_READ_TOKEN.split(",")
+            .map((t) => t.trim())
+            .filter(Boolean),
+        )
+      : null;
+
+    const activity =
+      vault && sharedAppId
+        ? {
+            db,
+            vault,
+            secret: effectiveSessionSecret,
+            rest: async (app: string) =>
+              app === sharedAppId ? effectiveRest : (await apps!.client(app)).rest,
+          }
+        : undefined;
+
+    let startsMode: ReturnType<typeof templateStartsMode> = "off";
+    try {
+      startsMode = templateStartsMode(env.TEMPLATE_STARTS);
+    } catch {
+      startsMode = "off";
+    }
+
+    api = createApi({
+      ...(activity ? { activity } : {}),
+      sharedActivity: activityLaunch.sharedKnown,
+      publicLinks,
+      ...(pagePictures ? { pagePictures } : {}),
+      pagesEnabled: env.PAGES_ENABLED !== "false",
+      ...(env.PAGES_IMAGE_HOST ? { pageImageHost: env.PAGES_IMAGE_HOST } : {}),
+      robloxLink,
+      auth,
+      bots,
+      guildAccess: new GuildAccess({ db, auth, targets: bots }),
+      serverCopies: copies,
+      testServers,
+      referrals,
+      rewards,
+      creators,
+      ideas: new Ideas(db),
+      templateStarts: new TemplateStarts(db, startsMode, team),
+      ...(builder ? { builder } : {}),
+      ...(camelRunApiKey ? { dictate: (audio, signal) => ai!.dictate(audio, signal) } : {}),
+      firstUsers,
+      directory,
+      mcp: { db, oauth, camelRun: builderCamelRun },
+      ops: {
+        db,
+        team,
+        readTokens,
+        referrals: referrals.options,
+        rewards: rewards.options,
+      },
+      ...(apps ? { apps } : {}),
+      ...(authorizations
+        ? {
+            authorizations: {
+              store: authorizations,
+              dispatch: (event: AuthorizedEvent, key: string) => inbox!.submit(key, [event]),
+            },
+          }
+        : {}),
+      publicUrl,
+      discord: {
+        clientId: sharedAppId || "0",
+        clientSecret: discordClientSecret,
+        ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
+      },
+      help,
+      emails,
+      frontDoor: new FrontDoorCounts(db),
+      ...(paidCredits ? { paidCredits } : {}),
+      creditLedger,
+    });
+
+    const opsCamelRun = new CamelRun({
+      ...camelRunConfig,
+      builderV2: async (agent) => builder?.v2ForAgent(agent),
+    });
+
+    let opsImpl: ((request: Request) => Promise<Response | null>) | undefined;
+    ops = (request: Request) => {
+      opsImpl ??= opsHandler({
+        db,
+        ...(pagePictures ? { pictures: pagePictures } : {}),
+        publicLinks,
+        bans,
+        migrationRepair,
+        sourceRepair,
+        ...(workerdStore ? { storage: workerdStore } : {}),
+        ...(builder ? { builder } : {}),
+        ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
+        camelRun: opsCamelRun,
+        node: nodeName,
+        code: bots,
+        aiDailyUsd: dailyUsd,
+        referrals,
+        creators,
+        referralSettings: referrals.options,
+        rewardSettings: rewards.options,
+        team,
+        credits,
+      });
+      return opsImpl(request);
+    };
+    }
+  }
+
+  return {
+    env,
+    db,
+    blobsStore,
+    picturesStore,
+    workerd,
+    workerdExec,
+    workerdStore,
+    store,
+    builds,
+    redrawPicture,
+    vault,
+    mailer,
+    analytics,
+    analyticsSink,
+    directory,
+    versions,
+    rest,
+    voice,
+    voiceController,
+    dispatcher,
+    schedules,
+    feeds,
+    webhooks,
+    pagePictures,
+    apps,
+    personas,
+    authorizations,
+    secrets,
+    previewFiles,
+    credits,
+    purchases,
+    ai,
+    agents,
+    turns,
+    erlcFeed,
+    auth,
+    oauth,
+    bots,
+    builder,
+    help,
+    twitch,
+    robloxLink,
+    api,
+    ops,
+    opsMcp,
+    agentTools,
+    dmChat,
+    firstUsers,
+    activityLaunch,
+    signedInUser,
+    inbox,
+    sessionId,
+    refreshOpsSpend,
+    dispatchEvent,
+    async close() {
+      if (db) {
+        registerVersionBlobStore(db, null);
+        registerClickHouseReader(db, null);
+        registerOpsAnalyticsSink(db, null);
+      }
+      workerd?.close();
+      workerdExec?.close();
+      if (analyticsSink) {
+        await analyticsSink.drain().catch(() => {});
+      }
+      if (ownsDb && db) {
+        await db.end().catch(() => {});
+      }
+    },
+  };
+}
+
+interface ReadyAppRow {
+  application_id: string;
+  bot_user_id: string;
+  name: string;
+  owner: string;
+  flags: string | number;
+  token: string;
+  token_generation: number;
+  activity: string | null;
+  presence_status: PresenceStatus | null;
+  activity_type: ActivityType | null;
+  activity_url: string | null;
+  reads_presence: boolean | null;
+}
+
+/** Loads ready BYO Discord applications from Postgres (over Hyperdrive) and unseals their tokens via `WorkerAesTokenVault`. */
+export async function loadReadyByoApps(
+  db: Db,
+  vault: WorkerAesTokenVault,
+  filter?: { poolIndex: number; poolCount: number },
+): Promise<PoolAppSpec[]> {
+  const { rows } = await db.query<ReadyAppRow>(`
+    select
+      a.application_id,
+      a.bot_user_id,
+      a.name,
+      a.owner,
+      a.flags,
+      a.token,
+      a.token_generation,
+      a.activity,
+      a.presence_status,
+      a.activity_type,
+      a.activity_url,
+      coalesce((b.manifest ->> 'presence')::boolean, false) as reads_presence
+    from discord_apps a
+    inner join discord_bots b on b.app = a.application_id
+    where a.status = 'ready'
+  `);
+
+  const specs: PoolAppSpec[] = [];
+  for (const row of rows) {
+    if (filter && appPoolIndex(row.application_id, filter.poolCount) !== filter.poolIndex) {
+      continue;
+    }
+    try {
+      const token = await vault.open(row.application_id, row.token);
+      specs.push({
+        applicationId: row.application_id,
+        token,
+        generation: row.token_generation,
+        flags: Number(row.flags ?? 0),
+        readsPresence: Boolean(row.reads_presence),
+        botUserId: row.bot_user_id,
+        name: row.name,
+        owner: row.owner,
+        presence:
+          row.activity || (row.presence_status && row.presence_status !== "online")
+            ? {
+                activity: row.activity,
+                status: row.presence_status ?? "online",
+                type: row.activity_type ?? "custom",
+                url: row.activity_url,
+              }
+            : null,
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          type: "cf_worker_app_token_open_failed",
+          applicationId: row.application_id,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+  }
+  return specs;
+}
+
+async function handleHealthz(request: Request, node: WorkerNode): Promise<Response> {
+  const url = new URL(request.url);
+  const dbParam = url.searchParams.get("db");
+  const shouldCheckDb = dbParam === "1" || (dbParam !== "0" && Boolean(node.db));
+
+  let dbStatus: { checked: boolean; ok?: boolean; latencyMs?: number; error?: string } = { checked: false };
+  let ok = true;
+
+  if (shouldCheckDb) {
+    if (!node.db) {
+      ok = false;
+      dbStatus = { checked: true, ok: false, error: "hyperdrive_not_configured" };
+    } else {
+      const started = Date.now();
+      try {
+        await node.db.query("SELECT 1");
+        dbStatus = { checked: true, ok: true, latencyMs: Date.now() - started };
+      } catch (error) {
+        ok = false;
+        dbStatus = {
+          checked: true,
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  }
+
+  return jsonResponse(
+    {
+      ok,
+      runtime: "cloudflare-workers",
+      containers: 0,
+      hyperdrive: Boolean(node.env.HYPERDRIVE),
+      r2: Boolean(node.env.BLOBS),
+      picturesR2: Boolean(node.env.PICTURES),
+      images: Boolean(node.env.IMAGES),
+      workerd: Boolean(node.env.WORKERD || node.env.CF_WORKERD_URL),
+      dispatcher: Boolean(node.dispatcher),
+      api: Boolean(node.api),
+      ops: Boolean(node.ops),
+      gateways: {
+        shared: Boolean(node.env.SHARED_GATEWAY),
+        appPool: Boolean(node.env.APP_GATEWAY_POOL),
+      },
+      voice: Boolean(node.env.VOICE_SERVICE),
+      queue: Boolean(node.env.JOBS_QUEUE),
+      db: dbStatus,
+    },
+    ok ? 200 : 503,
+  );
+}
+
+async function handleSharedInteractions(
+  request: Request,
+  node: WorkerNode,
+  track?: (promise: Promise<unknown>) => void,
+): Promise<Response> {
+  if (!node.env.DISCORD_PUBLIC_KEY || !node.env.DISCORD_APPLICATION_ID) {
+    return jsonResponse({ error: "discord_interactions_not_configured" }, 503);
+  }
+  if (!node.directory) {
+    return jsonResponse({ error: "database_not_configured" }, 503);
+  }
+  const rest =
+    node.rest ??
+    new DiscordRest({
+      token: node.env.DISCORD_TOKEN ?? "unconfigured",
+      ...(node.env.DISCORD_API_BASE ? { baseUrl: node.env.DISCORD_API_BASE } : {}),
+    });
+
+  const handler = createInteractionHandler({
+    publicKey: node.env.DISCORD_PUBLIC_KEY,
+    applicationId: node.env.DISCORD_APPLICATION_ID,
+    directory: node.directory,
+    rest,
+    ...(track ? { onBackground: track } : {}),
+    dispatch: async (event) => {
+      const key = `int:${event.interaction.id}`;
+      const work = node.inbox
+        ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
+        : node.dispatchEvent({ ...event, delivery: key }, key);
+      if (track) track(work);
+      return work;
+    },
+    camel: async (interaction) => {
+      const launched = await node.activityLaunch?.shared(interaction);
+      if (launched) return launched;
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) {
+        return node.dmChat
+          ? node.dmChat.component(interaction)
+          : jsonResponse({
+              type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+              data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
+            });
+      }
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("fu:")) {
+        return node.firstUsers
+          ? node.firstUsers.component(interaction)
+          : jsonResponse({
+              type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+              data: { content: "This isn't available here.", flags: MessageFlags.EPHEMERAL },
+            });
+      }
+      return null;
+    },
+  });
+  return handler(request);
+}
+
+async function handleAppInteractions(
+  request: Request,
+  appId: string,
+  node: WorkerNode,
+  track?: (promise: Promise<unknown>) => void,
+): Promise<Response> {
+  if (!node.db || !node.directory) {
+    return jsonResponse({ error: "database_not_configured" }, 503);
+  }
+  const rest =
+    node.rest ??
+    new DiscordRest({
+      token: node.env.DISCORD_TOKEN ?? "unconfigured",
+      ...(node.env.DISCORD_API_BASE ? { baseUrl: node.env.DISCORD_API_BASE } : {}),
+    });
+
+  const handler = createAppInteractionHandler({
+    directory: node.directory,
+    rest,
+    ...(track ? { onBackground: track } : {}),
+    ...(node.activityLaunch
+      ? { activity: (interaction, app) => node.activityLaunch!.own(interaction, app) }
+      : {}),
+    app: async (applicationId) => {
+      const { rows } = await node.db!.query<{
+        public_key: string;
+        status: string;
+        bot: string | null;
+        name: string | null;
+        description: string | null;
+        prefix: string | null;
+      }>(
+        `select a.public_key, a.status, b.bot, b.name, b.description, b.prefix
+         from discord_apps a
+         left join discord_bots b on b.app = a.application_id
+         where a.application_id = $1`,
+        [applicationId],
+      );
+      const row = rows[0];
+      if (!row) return null;
+      return {
+        publicKey: row.public_key,
+        ready: row.status === "ready",
+        bot: row.bot
+          ? {
+              id: row.bot,
+              name: row.name ?? "bot",
+              ...(row.description !== null ? { description: row.description } : {}),
+              ...(row.prefix !== null ? { prefix: row.prefix } : {}),
+              app: applicationId,
+            }
+          : null,
+      };
+    },
+    dispatch: async (event) => {
+      const key = `int:${appId}:${event.interaction.id}`;
+      const work = node.inbox
+        ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
+        : node.dispatchEvent({ ...event, delivery: key }, key);
+      if (track) track(work);
+      return work;
+    },
+  });
+  return handler(request, appId);
+}
+
+async function handleGatewayDispatch(
+  request: Request,
+  node: WorkerNode,
+  track?: (promise: Promise<unknown>) => void,
+): Promise<Response> {
+  if (request.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
+  const envelope = (await request.json().catch(() => null)) as GatewayDispatchEnvelope | null;
+  if (!envelope || typeof envelope.type !== "string" || (envelope.source !== "shared" && envelope.source !== "app")) {
+    return jsonResponse({ ok: false, error: "invalid_dispatch_envelope" }, 400);
+  }
+
+  const dedupKey = `gw:${envelope.source}:${envelope.applicationId ?? envelope.shardId}:${envelope.type}:${envelope.meta?.seq ?? envelope.receivedAt}`;
+
+  // Forward voice gateway signaling events to VOICE_SERVICE container ONLY when an active/joining
+  // `voice_calls` row exists for (app, guild) — keeps idle voice containers at $0 and avoids wasted subrequests —
+  // AND continue routing VOICE_STATE_UPDATE to bots listening to `onVoice` events!
+  let forwardedToVoice = false;
+  if (
+    (envelope.type === "VOICE_STATE_UPDATE" || envelope.type === "VOICE_SERVER_UPDATE") &&
+    node.env.VOICE_SERVICE
+  ) {
+    const guildId =
+      envelope.data && typeof envelope.data === "object" && typeof (envelope.data as { guild_id?: unknown }).guild_id === "string"
+        ? (envelope.data as { guild_id: string }).guild_id
+        : undefined;
+    const appId =
+      envelope.source === "shared"
+        ? (node.env.DISCORD_APPLICATION_ID ?? "")
+        : (envelope.applicationId ?? "");
+    let hasActiveCall = !node.db;
+    if (node.db && appId && guildId) {
+      const { rowCount } = await node.db
+        .query("select 1 from voice_calls where app = $1 and guild = $2 limit 1", [appId, guildId])
+        .catch(() => ({ rowCount: 0 }));
+      hasActiveCall = Boolean(rowCount);
+    }
+    if (hasActiveCall && guildId) {
+      forwardedToVoice = true;
+      const forward = node.env.VOICE_SERVICE.fetch("https://voice.internal/voice/v2/gateway-event", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(node.env.INTERNAL_SECRET ? { "x-internal-secret": node.env.INTERNAL_SECRET } : {}),
+          "x-voice-guild-id": guildId,
+        },
+        body: JSON.stringify({
+          type: envelope.type,
+          app: appId,
+          guild: guildId,
+          data: envelope.data,
+        }),
+      }).catch((err) => console.error("voice forward failed:", err));
+      if (track) track(forward);
+      else await forward;
+      if (envelope.type === "VOICE_SERVER_UPDATE") {
+        return jsonResponse({ ok: true, accepted: true, routedEvents: 1, forwardedToVoice: true, dedupKey });
+      }
+    }
+  }
+
+  // Forward Discord entitlement/subscription purchase events into `Purchases.receive`.
+  if (
+    node.purchases &&
+    envelope.source === "shared" &&
+    (envelope.type.startsWith("ENTITLEMENT_") || envelope.type.startsWith("SUBSCRIPTION_"))
+  ) {
+    await node.purchases.receive(envelope.type, envelope.data);
+    return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: true, dedupKey });
+  }
+
+  // Full production-parity gateway event routing for both shared and BYO app gateways:
+  let routedEvents: BotEvent[] = [];
+  let messageDedupKey: string | undefined;
+
+  if (node.directory && envelope.data && typeof envelope.data === "object") {
+    const { type, data } = envelope;
+
+    if (envelope.source === "shared") {
+      const appUserId = node.env.DISCORD_APPLICATION_ID ?? "";
+      if (type === "GUILD_CREATE" || type === "GUILD_UPDATE") {
+        const d = data as { id?: unknown; name?: string; unavailable?: boolean };
+        if (!d.unavailable && isSnowflake(d.id)) {
+          await node.directory.guildInstalled(d.id, d.name ?? "", guildDetails(data)).catch(() => {});
+          const vis = channelVisibility(type, data);
+          if (vis) await node.directory.channelVisibility?.(null, vis).catch(() => {});
+          if (type === "GUILD_CREATE") await node.directory.rolesChanged?.(d.id, null).catch(() => {});
+        }
+      } else if (type === "GUILD_DELETE") {
+        const d = data as { id?: unknown; unavailable?: boolean };
+        if (!d.unavailable && isSnowflake(d.id)) {
+          await node.directory.guildRemoved(d.id, true).catch(() => {});
+        }
+      } else if (type === "CHANNEL_CREATE" || type === "CHANNEL_UPDATE") {
+        const vis = channelVisibility(type, data);
+        if (vis) await node.directory.channelVisibility?.(null, vis).catch(() => {});
+      } else if (type === "MESSAGE_CREATE" && appUserId) {
+        const rawMsg = data as RawMessage;
+        messageDedupKey = `MESSAGE_CREATE:${rawMsg.id}`;
+        if (!rawMsg.guild_id && !rawMsg.author?.bot && !rawMsg.webhook_id) {
+          const { route: dm } = await routeDm(node.directory, rawMsg);
+          if (dm.to !== null && dm.to !== BUILDER) {
+            await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
+            routedEvents = [dmEvent(rawMsg, dm.to)];
+          } else if (dm.to === null && dm.via === "refused" && node.dmChat) {
+            await node.dmChat.refused(rawMsg.channel_id, dm.bot, rawMsg.author.id).catch(() => {});
+          }
+        } else {
+          const [msgs, boosts] = await Promise.all([
+            routeMessage(node.directory, appUserId, rawMsg),
+            routeBoost(node.directory, rawMsg),
+          ]);
+          routedEvents = [...msgs, ...boosts];
+        }
+      } else if ((type === "MESSAGE_REACTION_ADD" || type === "MESSAGE_REACTION_REMOVE") && appUserId) {
+        routedEvents = await routeReaction(node.directory, appUserId, REACTION_TYPES[type], data as RawReaction);
+      } else if ((type === "MESSAGE_UPDATE" || type === "MESSAGE_DELETE" || type === "MESSAGE_DELETE_BULK") && appUserId) {
+        routedEvents = await routeMessageChange(node.directory, appUserId, type, data as RawMessageUpdate | RawMessageDelete);
+      } else if ((type === "GUILD_MEMBER_ADD" || type === "GUILD_MEMBER_REMOVE") && appUserId) {
+        routedEvents = await routeMember(node.directory, appUserId, MEMBER_TYPES[type], data as RawMemberEvent);
+      } else if (type === "VOICE_STATE_UPDATE" && appUserId) {
+        const moved = new VoiceStates().observe(type, data);
+        routedEvents = await routeVoice(node.directory, appUserId, moved);
+      } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
+        routedEvents = await routeAudit(node.directory, data as RawAuditLogEntry);
+      } else if (type === "PRESENCE_CHANGE" && appUserId) {
+        const payload = data as { change?: PresenceChange; key?: string };
+        if (payload?.change) {
+          if (payload.key) messageDedupKey = payload.key;
+          routedEvents = await routePresence(node.directory, appUserId, payload.change, presenceBudget);
+        }
+      }
+    } else if (envelope.source === "app" && envelope.applicationId && node.db) {
+      const appId = envelope.applicationId;
+      const vis = channelVisibility(type, data);
+      if (vis) await node.directory.channelVisibility?.(appId, vis).catch(() => {});
+
+      if (type === "GUILD_CREATE" || type === "GUILD_UPDATE" || type === "GUILD_DELETE") {
+        const guild = appGuildEvent(type, data);
+        if (guild) {
+          if (guild.removed) {
+            await appGuildRemoved(node.db, appId, guild.id).catch(() => {});
+          } else {
+            const { placed } = await appGuildInstalled(node.db, appId, guild);
+            if (!placed) {
+              const appBot = await node.directory.appBot(appId);
+              if (appBot && (await node.directory.bindJoined(appBot.id, guild.id))) {
+                logAutoBound({ app: appId, bot: appBot.id, guild: guild.id, reason: "join" });
+              }
+              await appGuildPlaced(node.db, appId, guild.id).catch(() => {});
+            }
+          }
+        }
+      } else if (type === "INTERACTION_CREATE" && node.apps) {
+        const interaction = data as RawInteraction;
+        if (interaction.type !== InteractionType.PING && interaction.type !== InteractionType.AUTOCOMPLETE && interaction.id && interaction.token) {
+          const client = await node.apps.client(appId).catch(() => null);
+          if (client) {
+            await client.rest
+              .post(`/interactions/${interaction.id}/${interaction.token}/callback`, {
+                auth: false,
+                retries: 0,
+                body: {
+                  type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+                  data: { content: OVER_GATEWAY, flags: MessageFlags.EPHEMERAL },
+                },
+              })
+              .catch(() => {});
+          }
+        }
+      } else if (
+        type === "MESSAGE_CREATE" ||
+        type in REACTION_TYPES ||
+        type in MEMBER_TYPES ||
+        type in MESSAGE_CHANGE_TYPES ||
+        type === "VOICE_STATE_UPDATE" ||
+        type === "GUILD_AUDIT_LOG_ENTRY_CREATE" ||
+        type === "PRESENCE_CHANGE"
+      ) {
+        const [appBot, appRowRes] = await Promise.all([
+          node.directory.appBot(appId),
+          node.db.query<{ bot_user_id: string; name: string }>(
+            `select bot_user_id, name from discord_apps where application_id = $1 and status = 'ready'`,
+            [appId],
+          ),
+        ]);
+        const appRow = appRowRes.rows[0];
+        if (appBot && appRow) {
+          if (type === "MESSAGE_CREATE") {
+            const rawMsg = data as RawMessage;
+            messageDedupKey = `app:${appId}:MESSAGE_CREATE:${rawMsg.id}`;
+            const [msgs, boosts] = await Promise.all([
+              routeAppMessage(node.directory, appBot, appRow.bot_user_id, rawMsg, undefined, undefined, appRow.name),
+              routeAppBoost(node.directory, appBot, rawMsg),
+            ]);
+            const filteredMsgs =
+              !hearsMessages(appBot) || (addressedOnly(appBot) && msgs.some((ev) => ev.kind === "message" && !ev.message.mentionsBot))
+                ? []
+                : msgs;
+            routedEvents = [...filteredMsgs, ...boosts];
+          } else if (type in REACTION_TYPES) {
+            routedEvents = await routeAppReaction(
+              node.directory,
+              appBot,
+              appRow.bot_user_id,
+              REACTION_TYPES[type as keyof typeof REACTION_TYPES],
+              data as RawReaction,
+            );
+          } else if (type in MESSAGE_CHANGE_TYPES) {
+            routedEvents = await routeAppMessageChange(
+              node.directory,
+              appBot,
+              appRow.bot_user_id,
+              type as keyof typeof MESSAGE_CHANGE_TYPES,
+              data as RawMessageUpdate | RawMessageDelete,
+            );
+          } else if (type in MEMBER_TYPES) {
+            routedEvents = await routeAppMember(
+              node.directory,
+              appBot,
+              appRow.bot_user_id,
+              MEMBER_TYPES[type as keyof typeof MEMBER_TYPES],
+              data as RawMemberEvent,
+            );
+          } else if (type === "VOICE_STATE_UPDATE") {
+            const moved = new VoiceStates().observe(type, data);
+            routedEvents = await routeAppVoice(node.directory, appBot, appRow.bot_user_id, moved);
+          } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
+            routedEvents = await routeAppAudit(node.directory, appBot, data as RawAuditLogEntry);
+          } else if (type === "PRESENCE_CHANGE") {
+            const payload = data as { change?: PresenceChange; key?: string };
+            if (payload?.change) {
+              if (payload.key) messageDedupKey = payload.key;
+              routedEvents = await routeAppPresence(
+                node.directory,
+                appBot,
+                appRow.bot_user_id,
+                payload.change,
+                presenceBudget,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const effectiveKey = messageDedupKey ?? dedupKey;
+  if (routedEvents.length > 0) {
+    const tagged = routedEvents.map((ev, i) => ({ ...ev, delivery: `${effectiveKey}:${i}` }));
+    if (node.inbox) {
+      const accepted = await node.inbox.accept(effectiveKey, tagged);
+      return jsonResponse({ ok: true, accepted, routedEvents: tagged.length, ...(forwardedToVoice ? { forwardedToVoice: true } : {}), dedupKey: effectiveKey });
+    }
+    const work = Promise.all(tagged.map((ev) => node.dispatchEvent(ev, ev.delivery!)));
+    if (track) track(work);
+    else await work;
+    return jsonResponse({ ok: true, accepted: true, routedEvents: tagged.length, ...(forwardedToVoice ? { forwardedToVoice: true } : {}), dedupKey: effectiveKey });
+  }
+
+  return jsonResponse({
+    ok: true,
+    accepted: true,
+    type: envelope.type,
+    source: envelope.source,
+    routedEvents: 0,
+    ...(forwardedToVoice ? { forwardedToVoice: true } : {}),
+    dedupKey: effectiveKey,
+  });
+}
+
+async function queryGatewayClusterStatus(env: WorkerEnv) {
+  const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
+  const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+  const headers: Record<string, string> = {};
+  if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+
+  const sharedPromises = env.SHARED_GATEWAY
+    ? Array.from({ length: sharedShardCount }, async (_, shardId) => {
+        const name = `shared-shard-${shardId}`;
+        try {
+          const stub = env.SHARED_GATEWAY!.get(env.SHARED_GATEWAY!.idFromName(name));
+          const res = await stub.fetch("https://gateway.internal/status", { method: "GET", headers });
+          const body = await res.json().catch(() => null);
+          return { name, shardId, ok: res.ok, status: body };
+        } catch (error) {
+          return { name, shardId, ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      })
+    : [];
+
+  const poolPromises = env.APP_GATEWAY_POOL
+    ? Array.from({ length: appPoolCount }, async (_, poolIndex) => {
+        const name = `app-pool-${poolIndex}`;
+        try {
+          const stub = env.APP_GATEWAY_POOL!.get(env.APP_GATEWAY_POOL!.idFromName(name));
+          const res = await stub.fetch("https://gateway.internal/status", { method: "GET", headers });
+          const body = await res.json().catch(() => null);
+          return { name, poolIndex, ok: res.ok, status: body };
+        } catch (error) {
+          return { name, poolIndex, ok: false, error: error instanceof Error ? error.message : String(error) };
+        }
+      })
+    : [];
+
+  const [sharedShards, appPools] = await Promise.all([Promise.all(sharedPromises), Promise.all(poolPromises)]);
+  return {
+    ok: true,
+    sharedShardCount,
+    appPoolCount,
+    sharedShards,
+    appPools,
+  };
+}
+
+async function handleVoiceForward(request: Request, env: WorkerEnv): Promise<Response> {
+  if (!env.VOICE_SERVICE) {
+    return jsonResponse({ ok: false, error: "voice_service_not_configured" }, 503);
+  }
+  const url = new URL(request.url);
+  const forwardPath =
+    url.pathname === "/_internal/voice/healthz"
+      ? "/healthz"
+      : url.pathname === "/_internal/voice/metrics"
+        ? "/metrics"
+        : url.pathname;
+  const targetUrl = new URL(forwardPath + url.search, "https://voice.internal");
+  const headers = new Headers(request.headers);
+  if (env.INTERNAL_SECRET) headers.set("x-internal-secret", env.INTERNAL_SECRET);
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const body = hasBody ? await request.arrayBuffer() : undefined;
+  return env.VOICE_SERVICE.fetch(
+    new Request(targetUrl.toString(), {
+      method: request.method,
+      headers,
+      ...(body !== undefined ? { body } : {}),
+      redirect: "manual",
+    }),
+  );
+}
+
+async function handleOpsRoute(request: Request, node: WorkerNode): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  // Team Operations MCP endpoint (`/ops/mcp`, OAuth-authenticated by `createOpsMcp`).
+  if (path === "/ops/mcp" && node.opsMcp) {
+    return node.opsMcp(request);
+  }
+
+  if (!node.env.OPS_TOKEN) return jsonResponse({ error: "ops_disabled" }, 404);
+  if (!isOpsAuthorized(request, node.env)) return jsonResponse({ error: "unauthorized" }, 401);
+
+  // Workers-native operational endpoints (Durable Objects & Workerd Service Binding):
+  if (request.method === "GET" && (path === "/ops/health" || path === "/ops/status")) {
+    return handleHealthz(new Request(`${url.origin}/healthz?db=1`), node);
+  }
+  if (request.method === "GET" && path === "/ops/gateways") {
+    return jsonResponse(await queryGatewayClusterStatus(node.env));
+  }
+  if (request.method === "GET" && path === "/ops/workerd") {
+    if (!node.workerd) return jsonResponse({ ok: false, error: "workerd_not_configured" }, 503);
+    const health = await node.workerd.health();
+    return jsonResponse({ ok: true, workerd: health });
+  }
+  const shardMatch = path.match(/^\/ops\/shards\/([^/]+)$/);
+  if (request.method === "GET" && shardMatch) {
+    if (!node.workerd) return jsonResponse({ ok: false, error: "workerd_not_configured" }, 503);
+    const info = await node.workerd.shardInfo(decodeURIComponent(shardMatch[1]!));
+    return jsonResponse({ ok: true, shard: info });
+  }
+
+  // Delegate all other `/ops/*` endpoints to the real production `opsHandler`:
+  if (node.ops) {
+    const handled = await node.ops(request);
+    if (handled) return handled;
+  }
+
+  return jsonResponse({ error: "not_found", path }, 404);
+}
+
+async function handlePureWorkerApiExtras(request: Request, node: WorkerNode): Promise<Response | null> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  if (request.method === "GET" && path === "/api/health") {
+    return handleHealthz(request, node);
+  }
+
+  // Pure-Workers TypeScript typecheck & bundle endpoints (internal or ops-authenticated):
+  if (request.method === "POST" && (path === "/api/build/typecheck" || path === "/api/build/bundle")) {
+    if (!isInternalAuthorized(request, node.env) && !isOpsAuthorized(request, node.env)) {
+      return jsonResponse({ error: "unauthorized" }, 401);
+    }
+    const payload = (await request.json().catch(() => null)) as {
+      files?: Record<string, string>;
+      entry?: string;
+      mapped?: boolean;
+      limit?: number;
+    } | null;
+    if (!payload || !payload.files || typeof payload.files !== "object") {
+      return jsonResponse({ error: "missing_files" }, 400);
+    }
+    const sources = codeOf(payload.files);
+    if (path === "/api/build/typecheck") {
+      const problems = await node.builds.typecheck(sources, payload.limit ?? 20);
+      return jsonResponse({ ok: problems.length === 0, problems });
+    }
+    const entry = payload.entry ?? "bot.ts";
+    try {
+      if (payload.mapped) {
+        const result = await node.builds.bundleMapped(sources, entry);
+        return jsonResponse({ ok: true, ...result });
+      }
+      const script = await node.builds.bundle(sources, entry);
+      return jsonResponse({ ok: true, script });
+    } catch (error) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          problems: (error as { problems?: unknown }).problems ?? [],
+        },
+        422,
+      );
+    }
+  }
+
+  // Native Cloudflare Images picture redraw endpoint (internal or ops-authenticated):
+  if (request.method === "POST" && path === "/api/pictures/redraw") {
+    if (!isInternalAuthorized(request, node.env) && !isOpsAuthorized(request, node.env)) {
+      return jsonResponse({ error: "unauthorized" }, 401);
+    }
+    if (!node.redrawPicture) {
+      return jsonResponse({ error: "images_binding_not_configured" }, 503);
+    }
+    const input = new Uint8Array(await request.arrayBuffer());
+    const redrawn = await node.redrawPicture(input);
+    return new Response(new Uint8Array(redrawn.bytes), {
+      status: 200,
+      headers: {
+        "content-type": "image/jpeg",
+        "x-image-width": String(redrawn.width),
+        "x-image-height": String(redrawn.height),
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  return null;
+}
+
+/**
+ * Keeps the per-request DB pool and bindings alive for the full lifetime of an SSE (`text/event-stream`)
+ * response (e.g. `GET /api/bots/:id/live`, builder chat streams), closing `node` only once the stream
+ * finishes or the client disconnects.
+ */
+function trackStreamingResponse(
+  response: Response,
+  track: (promise: Promise<unknown>) => void,
+  env?: WorkerEnv,
+): Response {
+  const ct = response.headers.get("content-type") ?? "";
+  if (!response.body || !ct.includes("text/event-stream")) return response;
+  const source = response.body;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let settled = false;
+  let resolveDone!: () => void;
+  const donePromise = new Promise<void>((resolve) => {
+    resolveDone = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+  });
+  track(donePromise);
+
+  const runWithEnv = <T>(fn: () => Promise<T>): Promise<T> =>
+    env ? workerEnvStorage.run(env, fn) : fn();
+
+  const wrapped = new ReadableStream<Uint8Array>({
+    start() {
+      reader = source.getReader();
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await runWithEnv(() => reader!.read());
+        if (done) {
+          controller.close();
+          resolveDone();
+          return;
+        }
+        if (value) controller.enqueue(value);
+      } catch (error) {
+        controller.error(error);
+        resolveDone();
+      }
+    },
+    async cancel(reason) {
+      try {
+        await runWithEnv(() => (reader ? reader.cancel(reason) : Promise.resolve()));
+      } catch {
+        // Ignore downstream cancel errors.
+      } finally {
+        resolveDone();
+      }
+    },
+  });
+
+  return new Response(wrapped, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
+/**
+ * Main HTTP request router for the pure Cloudflare Workers control plane.
+ */
+export async function handleWorkerRequest(
+  request: Request,
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContextLike,
+  options?: WorkerNodeOptions,
+): Promise<Response> {
+  return workerEnvStorage.run(env, async () => {
+  const url = new URL(request.url);
+  const { pathname } = url;
+
+  const isLightweightGatewayInternal =
+    pathname === "/_internal/gateway/dispatch" ||
+    pathname === "/_internal/gateway/apps" ||
+    pathname === "/_internal/gateway/app-status" ||
+    pathname === "/_internal/gateway/status" ||
+    pathname === "/_internal/schedule/dispatch" ||
+    pathname === "/_internal/schedules/claim" ||
+    pathname === "/_internal/feeds/tick" ||
+    pathname === "/_internal/ops/refresh-spend" ||
+    pathname === "/_internal/voice/callback" ||
+    pathname === "/webhooks/camelrun";
+  const needsTemplates =
+    !isLightweightGatewayInternal &&
+    !pathname.endsWith("/events") &&
+    !pathname.endsWith("/live") &&
+    !pathname.startsWith("/p/") &&
+    !pathname.startsWith("/api/credits") &&
+    pathname !== "/api/me" &&
+    pathname !== "/healthz" &&
+    pathname !== "/healthz/ready";
+  if (needsTemplates && env.BLOBS && !hasBundledTemplates()) {
+    await ensureTemplatesLoaded(env.BLOBS);
+  }
+  const node = createWorkerNode(env, {
+    ...options,
+    ...(isLightweightGatewayInternal && !options?.mode ? { mode: "dispatch" } : {}),
+  });
+  const scope = new RequestScope(pathname);
+  scope.defer(() => node.close());
+  // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
+  scope.defer(() => node.help?.settled());
+  scope.defer(() => node.credits?.settled());
+  const track = (promise: Promise<unknown>) => scope.fork(promise);
+
+  try {
+    // 1. Health check (`GET /healthz`, `GET /healthz/ready`)
+    if (request.method === "GET" && (pathname === "/healthz" || pathname === "/healthz/ready")) {
+      return await handleHealthz(request, node);
+    }
+
+    // 2. Discord Interactions (`POST /interactions` and `POST /interactions/:appId`)
+    if (pathname === "/interactions") {
+      return await handleSharedInteractions(request, node, track);
+    }
+    const appInteractionMatch = pathname.match(/^\/interactions\/([^/]+)$/);
+    if (appInteractionMatch) {
+      return await handleAppInteractions(request, decodeURIComponent(appInteractionMatch[1]!), node, track);
+    }
+
+    // 3. Internal control-plane endpoints (`/_internal/*`, strictly gated by `x-internal-secret`)
+    if (pathname.startsWith("/_internal/")) {
+      if (!isInternalAuthorized(request, env)) {
+        return jsonResponse({ error: "forbidden" }, 403);
+      }
+
+      if (pathname === "/_internal/gateway/dispatch") {
+        return await handleGatewayDispatch(request, node, track);
+      }
+
+      if (request.method === "GET" && pathname === "/_internal/gateway/status") {
+        return jsonResponse(await queryGatewayClusterStatus(env));
+      }
+
+      if (request.method === "GET" && pathname === "/_internal/gateway/apps") {
+        if (!node.db || !node.vault) {
+          return jsonResponse({ apps: [] });
+        }
+        const poolParam = url.searchParams.get("pool");
+        const countParam = url.searchParams.get("poolCount");
+        const filter =
+          poolParam !== null
+            ? {
+                poolIndex: Number(poolParam),
+                poolCount: parsePositiveInt(countParam ?? env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64),
+              }
+            : undefined;
+        const apps = await loadReadyByoApps(node.db, node.vault, filter);
+        return jsonResponse({ apps });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/gateway/app-status") {
+        const body = (await request.json().catch(() => null)) as {
+          event?: string;
+          applicationId?: string;
+          generation?: number;
+          detail?: string;
+          refusedIntent?: string;
+        } | null;
+        if (!body || !body.applicationId) {
+          return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+        }
+        if (node.db) {
+          if (body.event === "needs_token") {
+            await node.db.query(
+              `update discord_apps
+               set status = 'needs_token',
+                   status_detail = $3,
+                   token_refused_at = now(),
+                   gateway_state = 'offline',
+                   gateway_detail = $3,
+                   updated_at = now()
+               where application_id = $1 and token_generation = $2`,
+              [body.applicationId, body.generation ?? 1, body.detail ?? "Discord refused the bot token (4004)"],
+            );
+          } else if (body.event === "intent_refused") {
+            await node.db.query(
+              `update discord_apps
+               set gateway_detail = $2, updated_at = now()
+               where application_id = $1`,
+              [body.applicationId, `Refused intent ${body.refusedIntent ?? "privileged"} (4014)`],
+            );
+          }
+        }
+        return jsonResponse({ ok: true });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/schedule/dispatch") {
+        type DispatchItem = { key: string; events: BotEvent[]; alreadyInInbox?: boolean };
+        const body = (await request.json().catch(() => null)) as
+          | { batch?: DispatchItem[] }
+          | DispatchItem
+          | null;
+        const items: DispatchItem[] =
+          body && "batch" in body && Array.isArray(body.batch)
+            ? body.batch
+            : body && "key" in body && typeof body.key === "string" && Array.isArray(body.events)
+              ? [body]
+              : [];
+        if (items.length === 0) {
+          return jsonResponse({ ok: false, error: "invalid_schedule_dispatch" }, 400);
+        }
+        const runItem = async (item: DispatchItem) => {
+          if (item.alreadyInInbox) {
+            for (let i = 0; i < item.events.length; i++) {
+              const ev = item.events[i]!;
+              const deliveryKey =
+                ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+                (item.events.length === 1 ? item.key : `${item.key}:${i}`);
+              await node.dispatchEvent(ev, deliveryKey);
+            }
+            if (node.db) {
+              await node.db
+                .query(
+                  "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
+                  [item.key],
+                )
+                .catch(() => {});
+            }
+            return;
+          }
+          if (node.inbox) {
+            await node.inbox.accept(item.key, item.events);
+          } else {
+            await Promise.all(item.events.map((ev, i) => node.dispatchEvent(ev, `${item.key}:${i}`)));
+          }
+        };
+        // Execute synchronously (do NOT return 202 + ctx.waitUntil) so the caller's bounded worker pool
+        // enforces strict backpressure and never piles dozens of concurrent dispatches into one 128 MiB isolate.
+        for (const item of items) {
+          try {
+            await runItem(item);
+          } catch (error) {
+            console.error(
+              JSON.stringify({
+                type: "cf_worker_schedule_dispatch_item_failed",
+                key: item.key,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          }
+        }
+        return jsonResponse({ ok: true, accepted: true, items: items.length });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/schedules/claim") {
+        if (!node.schedules || !env.DISPATCH_SERVICE) {
+          return jsonResponse({ ok: true, claimed: 0 });
+        }
+        const body = (await request.json().catch(() => ({}))) as { rounds?: number; batchSize?: number };
+        const rounds = Math.min(Math.max(1, Number(body.rounds ?? 2) || 2), 4);
+        const batchSize = Math.min(Math.max(10, Number(body.batchSize ?? 100) || 100), 150);
+        const internalHeaders: Record<string, string> = { "content-type": "application/json" };
+        if (env.INTERNAL_SECRET) internalHeaders["x-internal-secret"] = env.INTERNAL_SECRET;
+        let totalClaimed = 0;
+        const started = Date.now();
+        for (let r = 0; r < rounds; r++) {
+          if (Date.now() - started > 20_000) break;
+          const claimed: ScheduleEvent[] = await node.schedules.claimDue(batchSize);
+          if (claimed.length === 0) break;
+          totalClaimed += claimed.length;
+          const items: Array<{ key: string; events: ScheduleEvent[] }> = claimed.map((event) => {
+            const key = event.once
+              ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+              : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+            return { key, events: [{ ...event, delivery: key }] };
+          });
+          // Pack 2 events per async 202 dispatch call (run sequentially inside the isolate = zero OOMs),
+          // fanned out in waves of 10 so Hyperdrive pool slots never saturate.
+          const chunks: Array<Array<{ key: string; events: ScheduleEvent[] }>> = [];
+          for (let i = 0; i < items.length; i += 2) chunks.push(items.slice(i, i + 2));
+          for (let i = 0; i < chunks.length; i += 10) {
+            await Promise.all(
+              chunks.slice(i, i + 10).map(async (batch) => {
+                const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+                  method: "POST",
+                  headers: internalHeaders,
+                  body: JSON.stringify({ batch }),
+                });
+                await res.arrayBuffer().catch(() => {});
+              }),
+            );
+          }
+          if (claimed.length < batchSize) break;
+        }
+        return jsonResponse({ ok: true, claimed: totalClaimed });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/feeds/tick") {
+        if (!node.feeds) {
+          return jsonResponse({ ok: true, skipped: "feeds_not_configured" });
+        }
+        const work = node.feeds.tick();
+        if (ctx) {
+          track(work);
+          return jsonResponse({ ok: true, accepted: true }, 202);
+        }
+        await work;
+        return jsonResponse({ ok: true });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/ops/refresh-spend") {
+        if (!node.refreshOpsSpend) {
+          return jsonResponse({ ok: true, skipped: "db_not_configured" });
+        }
+        const refreshed = await node.refreshOpsSpend();
+        return jsonResponse({ ok: refreshed.errors.length === 0, ...refreshed });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/managers/sweep") {
+        if (!node.builder) {
+          return jsonResponse({ ok: true, skipped: "builder_not_configured" });
+        }
+        const work = node.builder.managers.sweep(40, true);
+        if (ctx) {
+          track(work);
+          return jsonResponse({ ok: true, accepted: true }, 202);
+        }
+        await work;
+        return jsonResponse({ ok: true });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/voice/callback") {
+        if (!node.voiceController) {
+          return jsonResponse({ ok: false, error: "voice_controller_not_configured" }, 503);
+        }
+        const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!body || typeof body !== "object") {
+          return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+        }
+        return jsonResponse(await node.voiceController.handleCallback(body));
+      }
+
+      if (pathname.startsWith("/_internal/voice/")) {
+        return await handleVoiceForward(request, env);
+      }
+
+      return jsonResponse({ error: "not_found", path: pathname }, 404);
+    }
+
+    // 4. Inbound bot webhooks (`/hooks/:bot/:name/:token`)
+    if (pathname.startsWith("/hooks/") && node.webhooks && node.inbox) {
+      return await node.webhooks.receive(request, (key, events, sql) => node.inbox!.prepare(key, events, sql, track));
+    }
+
+    // 5. External webhooks: CamelRun voice webhooks (`/webhooks/camelrun`) & Twitch EventSub (`/webhooks/twitch`)
+    if (pathname === "/webhooks/camelrun") {
+      if (node.voiceController) return await node.voiceController.handleWebhook(request);
+      return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
+    if (pathname === TWITCH_WEBHOOK_PATH) {
+      return node.twitch
+        ? await node.twitch.webhook(request)
+        : new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
+    }
+
+    // 6. Ops API (`/ops/*`, including `/ops/mcp`, Workers-native gateway/workerd routes, and full `opsHandler`)
+    if (pathname.startsWith("/ops/")) {
+      return await handleOpsRoute(request, node);
+    }
+
+    // 7. Pure-Workers helper API routes (`/api/health`, `/api/build/*`, `/api/pictures/redraw`)
+    if (pathname.startsWith("/api/")) {
+      const extra = await handlePureWorkerApiExtras(request, node);
+      if (extra) return extra;
+    }
+
+    // 8. Full production `createApi(...)` (Discord OAuth `/auth/*`, `/api/me`, `/api/bots/*`, builder chat,
+    //    pages, `/mcp`, `/oauth/*`, `/.well-known/*`, paid credits, help, referrals, creators, public links,
+    //    `/b/*`, `/bots/:id/add`, `/activity/api/*`)
+    if (node.api) {
+      const apiResponse = await node.api(request);
+      if (apiResponse) return trackStreamingResponse(apiResponse, track, env);
+    }
+
+    // 9. Roblox account linking pages (`/link/*`)
+    if (node.robloxLink && pathname.startsWith(LINK_PATH)) {
+      const linked = await node.robloxLink.handle(request);
+      if (linked) return linked;
+    }
+
+    // 10. Test-channel preview files (`/preview-files/*`)
+    if (node.previewFiles && request.method === "GET" && pathname.startsWith("/preview-files/")) {
+      return await node.previewFiles.serve(
+        pathname.slice("/preview-files/".length),
+        url.searchParams,
+        async () => (node.signedInUser ? await node.signedInUser(request) : null),
+      );
+    }
+
+    // 11. Bot agent MCP tools (`/agents/mcp/:bot`)
+    const toolsBot = node.agentTools && AGENT_TOOLS_PATH.exec(pathname)?.[1];
+    if (toolsBot) {
+      return await node.agentTools!(request, toolsBot);
+    }
+
+    // 12. R2-backed picture serving (`/p/:key`)
+    const pictureMatch = pathname.match(/^\/p\/(.+)$/);
+    if (request.method === "GET" && pictureMatch && node.picturesStore) {
+      const key = decodeURIComponent(pictureMatch[1]!);
+      const bytes = await node.picturesStore.get(key);
+      if (!bytes) return new Response("Not Found", { status: 404 });
+      return new Response(new Uint8Array(bytes), {
+        status: 200,
+        headers: {
+          "content-type": "image/jpeg",
+          "cache-control": "public, max-age=3600",
+        },
+      });
+    }
+
+    // 13. Static SPA fallback (`env.ASSETS`)
+    if (env.ASSETS) {
+      return await env.ASSETS.fetch(request);
+    }
+
+    return jsonResponse({ error: "not_found", path: pathname }, 404);
+  } finally {
+    await scope.close(ctx);
+  }
+  });
+}
+
+export interface ScheduledTickSummary {
+  sharedShardsWoken: number;
+  appPoolsReconciled: number;
+  byoAppsPartitioned: number;
+  schedulesTriggered: number;
+  inboxSwept?: number;
+  feedsTicked?: boolean;
+  managersSwept?: boolean;
+  errors: string[];
+}
+
+interface DueScheduleRow {
+  bot: string;
+  name: string;
+  source: string;
+  cron: string | null;
+  interval_ms: string | number | null;
+  next_at: Date | string;
+}
+
+/**
+ * 1-minute Cron Trigger handler:
+ * 1. Wakes/reconciles all `SharedGatewayDO` shards (`shared-shard-0..N-1`).
+ * 2. Loads ready BYO apps via Hyperdrive PG + `WorkerAesTokenVault`, partitions across `AppGatewayPoolDO`
+ *    (`app-pool-0..P-1`), and pushes `POST /reconcile`.
+ * 3. Claims & triggers due `bot_schedules` rows (`next_at <= now()`).
+ * 4. Flushes `AnalyticsSink` to Cloudflare Workers Analytics Engine.
+ */
+export async function runWorkerScheduled(
+  controller: WorkerScheduledControllerLike,
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContextLike,
+  options?: WorkerNodeOptions,
+): Promise<ScheduledTickSummary> {
+  return workerEnvStorage.run(env, async () => {
+  const node = createWorkerNode(env, {
+    ...options,
+    ...(options?.mode ? {} : { mode: "dispatch" }),
+  });
+  const scope = new RequestScope("cron");
+  scope.defer(() => node.close());
+  const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
+  const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
+  const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+
+  const summary: ScheduledTickSummary = {
+    sharedShardsWoken: 0,
+    appPoolsReconciled: 0,
+    byoAppsPartitioned: 0,
+    schedulesTriggered: 0,
+    errors: [],
+  };
+
+  // Safe staging guard: while GATEWAY_CRON_ENABLED="false" (pre-cutover), skip opening duplicate
+  // Discord Gateway connections or firing bot_schedules until AWS gateway tasks are drained.
+  if (env.GATEWAY_CRON_ENABLED === "false") {
+    return summary;
+  }
+
+  const toScheduleJob = (event: ScheduleEvent): ScheduleDispatchItem => {
+    const key = event.once
+      ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+      : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+    return { key, events: [{ ...event, delivery: key }] };
+  };
+
+  const claimAndEnqueueSchedules = async (
+    queue: QueueProducerLike<WorkerQueueJob>,
+    maxItems = 1500,
+    budgetMs = 15_000,
+  ): Promise<number> => {
+    if (!node.schedules) return 0;
+    const started = Date.now();
+    let total = 0;
+    let emptyCalls = 0;
+    while (total < maxItems && Date.now() - started < budgetMs) {
+      const claimed = await node.schedules.claimDue(100);
+      if (claimed.length === 0) {
+        // `claimDue` filters paused bots & non-ready apps; only stop after 2 consecutive empty rounds.
+        emptyCalls++;
+        if (emptyCalls >= 2) break;
+        continue;
+      }
+      emptyCalls = 0;
+      const packed = packScheduleQueueJobs(claimed.map(toScheduleJob), 5);
+      await sendQueueBatches(queue, packed);
+      total += claimed.length;
+    }
+    return total;
+  };
+
+  try {
+    // 0. When `JOBS_QUEUE` is bound (production), enqueue slow housekeeping into `SLOW_QUEUE` (or `JOBS_QUEUE`
+    //    fallback), enqueue 5 staggered `schedule_claim` jobs at +10..50s into fast `JOBS_QUEUE`, and claim the
+    //    `:00` schedule/alarm wave FIRST (before DO gateway reconcile) so alarms execute in <2s!
+    if (env.JOBS_QUEUE) {
+      const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+      try {
+        await Promise.all([
+          sendQueueBatches(slowQueue, [
+            { body: { kind: "feeds_tick" } },
+            { body: { kind: "managers_sweep", limit: 60 } },
+            { body: { kind: "turns_sweep", limit: 60 } },
+            { body: { kind: "help_deliver" } },
+            { body: { kind: "erlc_tick", sync: true } },
+            { body: { kind: "erlc_tick" }, delaySeconds: 20 },
+            { body: { kind: "erlc_tick" }, delaySeconds: 40 },
+            ...(now.getUTCMinutes() % 5 === 0 ? [{ body: { kind: "ops_spend_refresh" as const } }] : []),
+          ]),
+          sendQueueBatches(env.JOBS_QUEUE, [
+            { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
+            { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 10 },
+            { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 15 },
+            { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 20 },
+            { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 25 },
+            { body: { kind: "schedule_claim", round: 6 }, delaySeconds: 30 },
+            { body: { kind: "schedule_claim", round: 7 }, delaySeconds: 35 },
+            { body: { kind: "schedule_claim", round: 8 }, delaySeconds: 40 },
+            { body: { kind: "schedule_claim", round: 9 }, delaySeconds: 45 },
+            { body: { kind: "schedule_claim", round: 10 }, delaySeconds: 50 },
+            { body: { kind: "schedule_claim", round: 11 }, delaySeconds: 55 },
+          ]),
+        ]);
+        summary.feedsTicked = true;
+        summary.managersSwept = true;
+      } catch (error) {
+        summary.errors.push(`queue_housekeeping: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (node.schedules) {
+        try {
+          summary.schedulesTriggered += await claimAndEnqueueSchedules(env.JOBS_QUEUE, 1500, 15_000);
+        } catch (error) {
+          summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+
+    // 1. Wake / ensure every SharedGatewayDO shard is running.
+    if (env.SHARED_GATEWAY) {
+      await Promise.all(
+        Array.from({ length: sharedShardCount }, async (_, shardId) => {
+          const name = `shared-shard-${shardId}`;
+          try {
+            const stub = env.SHARED_GATEWAY!.get(env.SHARED_GATEWAY!.idFromName(name));
+            const res = await stub.fetch("https://gateway.internal/start", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                shardId,
+                totalShards: sharedShardCount,
+                ...(env.DISCORD_GATEWAY_URL ? { gatewayUrl: env.DISCORD_GATEWAY_URL } : {}),
+              }),
+            });
+            if (res.ok) summary.sharedShardsWoken++;
+            else summary.errors.push(`${name}: HTTP ${res.status}`);
+          } catch (error) {
+            summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }),
+      );
+    }
+
+    // 2. Reconcile all AppGatewayPoolDO pools (`app-pool-0..P-1`) with ready BYO apps.
+    if (env.APP_GATEWAY_POOL) {
+      let allApps: PoolAppSpec[] = [];
+      if (node.db && node.vault) {
+        try {
+          allApps = await loadReadyByoApps(node.db, node.vault);
+          summary.byoAppsPartitioned = allApps.length;
+        } catch (error) {
+          summary.errors.push(`load_byo_apps: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      const buckets = partitionAppsByPool(allApps, appPoolCount);
+      await Promise.all(
+        Array.from({ length: appPoolCount }, async (_, poolIndex) => {
+          const name = `app-pool-${poolIndex}`;
+          const apps = buckets.get(poolIndex) ?? [];
+          try {
+            const stub = env.APP_GATEWAY_POOL!.get(env.APP_GATEWAY_POOL!.idFromName(name));
+            const res = await stub.fetch("https://gateway.internal/reconcile", {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ poolIndex, poolCount: appPoolCount, apps }),
+            });
+            if (res.ok) summary.appPoolsReconciled++;
+            else summary.errors.push(`${name}: HTTP ${res.status}`);
+          } catch (error) {
+            summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }),
+      );
+    }
+
+    // 2b. Service Binding fallback for feeds/managers when `JOBS_QUEUE` is not bound (local/tests).
+    if (!env.JOBS_QUEUE && env.DISPATCH_SERVICE) {
+      await Promise.all([
+        (async () => {
+          try {
+            const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/feeds/tick", {
+              method: "POST",
+              headers,
+            });
+            await res.arrayBuffer().catch(() => {});
+            if (res.ok) summary.feedsTicked = true;
+            else summary.errors.push(`feeds_tick: HTTP ${res.status}`);
+          } catch (error) {
+            summary.errors.push(`feeds_tick: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        })(),
+        (async () => {
+          try {
+            const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/managers/sweep", {
+              method: "POST",
+              headers,
+            });
+            await res.arrayBuffer().catch(() => {});
+            if (res.ok) summary.managersSwept = true;
+            else summary.errors.push(`managers_sweep: HTTP ${res.status}`);
+          } catch (error) {
+            summary.errors.push(`managers_sweep: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        })(),
+      ]);
+    }
+
+    // 3. Fallback schedule claiming when `JOBS_QUEUE` is absent (tests/local).
+    const dispatchScheduledBatch = async (
+      items: Array<{ key: string; events: BotEvent[]; alreadyInInbox?: boolean }>,
+    ): Promise<number> => {
+      let dispatched = 0;
+      if (env.DISPATCH_SERVICE) {
+        let cursor = 0;
+        await runPool({
+          concurrency: Math.min(8, Math.max(1, items.length)),
+          next: () => (cursor < items.length ? items[cursor++]! : null),
+          worker: async (item) => {
+            const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+              method: "POST",
+              headers,
+              body: JSON.stringify(item),
+            });
+            await res.arrayBuffer().catch(() => {});
+            if (res.ok) dispatched += item.events.length;
+            else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
+          },
+          onError: (error, item) => {
+            summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+          },
+        });
+        return dispatched;
+      }
+
+      for (const item of items) {
+        try {
+          if (item.alreadyInInbox) {
+            for (let idx = 0; idx < item.events.length; idx++) {
+              const ev = item.events[idx]!;
+              await node.dispatchEvent(ev, item.events.length === 1 ? item.key : `${item.key}:${idx}`);
+            }
+            if (node.db) {
+              await node.db
+                .query("update event_inbox set done_at = now() where key = $1", [item.key])
+                .catch(() => {});
+            }
+            dispatched += item.events.length;
+          } else if (node.inbox) {
+            await node.inbox.accept(item.key, item.events);
+            dispatched += item.events.length;
+          } else {
+            for (let idx = 0; idx < item.events.length; idx++) {
+              await node.dispatchEvent(item.events[idx]!, item.key);
+            }
+            dispatched += item.events.length;
+          }
+        } catch (error) {
+          summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      return dispatched;
+    };
+
+    if (!env.JOBS_QUEUE && node.schedules) {
+      try {
+        const schedStart = Date.now();
+        if (env.DISPATCH_SERVICE) {
+          const maxItems = 750;
+          const batchSize = 50;
+          const pending: ScheduleDispatchItem[] = [];
+          let totalClaimed = 0;
+          let emptyCalls = 0;
+          let exhausted = false;
+          let claimInflight: Promise<void> | null = null;
+
+          const refill = async (): Promise<void> => {
+            if (exhausted || totalClaimed >= maxItems || Date.now() - schedStart > 35_000) {
+              exhausted = true;
+              return;
+            }
+            if (!claimInflight) {
+              claimInflight = (async () => {
+                try {
+                  const claimed = await node.schedules!.claimDue(batchSize);
+                  if (claimed.length === 0) {
+                    emptyCalls++;
+                    if (emptyCalls >= 2) exhausted = true;
+                    return;
+                  }
+                  emptyCalls = 0;
+                  totalClaimed += claimed.length;
+                  for (const event of claimed) pending.push(toScheduleJob(event));
+                } finally {
+                  claimInflight = null;
+                }
+              })();
+            }
+            await claimInflight;
+          };
+
+          await refill();
+          await runPool<ScheduleDispatchItem>({
+            concurrency: 16,
+            next: async () => {
+              if (Date.now() - schedStart >= 45_000) return null;
+              if (pending.length === 0) {
+                if (exhausted) return null;
+                await refill();
+                if (pending.length === 0) return null;
+              }
+              return pending.shift() ?? null;
+            },
+            worker: async (item) => {
+              const res = await env.DISPATCH_SERVICE!.fetch("https://internal/_internal/schedule/dispatch", {
+                method: "POST",
+                headers,
+                body: JSON.stringify(item),
+              });
+              await res.arrayBuffer().catch(() => {});
+              if (res.ok) summary.schedulesTriggered += item.events.length;
+              else summary.errors.push(`sched_dispatch(${item.key}): HTTP ${res.status}`);
+            },
+            onError: (error, item) => {
+              summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
+            },
+          });
+        } else {
+          const claimed = await node.schedules.claimDue(50);
+          if (claimed.length > 0) {
+            summary.schedulesTriggered += await dispatchScheduledBatch(claimed.map(toScheduleJob));
+          }
+        }
+      } catch (error) {
+        summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback.
+    if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
+      try {
+        const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
+          `update event_inbox
+           set node = $1, session = $2, attempts = attempts + 1
+           where key in (
+             select key from event_inbox
+             where done_at is null
+               and due_at <= now()
+               and attempts < 3
+               and (node is null or created_at < now() - interval '3 minutes')
+               and created_at > now() - interval '30 minutes'
+             order by due_at asc
+             limit 100
+             for update skip locked
+           )
+           returning key, events`,
+          ["cf-worker", node.sessionId],
+        );
+        const valid: ScheduleDispatchItem[] = rows
+          .filter((r) => Array.isArray(r.events) && r.events.length > 0)
+          .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
+        if (valid.length > 0) {
+          if (env.JOBS_QUEUE) {
+            await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(valid, 10));
+            summary.inboxSwept = valid.reduce((acc, item) => acc + item.events.length, 0);
+          } else {
+            summary.inboxSwept = await dispatchScheduledBatch(valid);
+          }
+        }
+      } catch (error) {
+        summary.errors.push(`inbox_sweep: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    // 5. Hourly lightweight table retention prune (matches src/app/node.ts hourly prune).
+    if (node.db && now.getUTCMinutes() === 0) {
+      await node.db
+        .query("delete from event_inbox where done_at < now() - interval '23 hours'")
+        .catch(() => {});
+      await node.db
+        .query("delete from webhook_budgets where day < current_date - 1")
+        .catch(() => {});
+    }
+
+    return summary;
+  } finally {
+    await scope.close(ctx);
+  }
+  });
+}
+
+export interface QueueBatchSummary {
+  queue: string;
+  total: number;
+  acked: number;
+  retried: number;
+  errors: string[];
+}
+
+/**
+ * Cloudflare Queues consumer for `camel-bots-jobs`:
+ * Processes messages sequentially within one Worker isolate (Cloudflare scales across isolates up to
+ * `max_concurrency: 16`), eliminating OOM pile-ups while providing automatic exponential retry + DLQ.
+ * Supports packed `schedule_batch` (10 schedules/msg = 10x lower queue cost), 10-second `schedule_claim`
+ * ticks, `agent_turn` / `turns_sweep` streaming & delivery, `feeds_tick`, `managers_sweep`, and `erlc_tick`.
+ */
+export async function handleWorkerQueue(
+  batch: QueueMessageBatchLike<WorkerQueueJob>,
+  env: WorkerEnv,
+  ctx?: WorkerExecutionContextLike,
+  options?: WorkerNodeOptions,
+): Promise<QueueBatchSummary> {
+  return workerEnvStorage.run(env, async () => {
+    const needsFullNode = batch.messages.some(
+      (m) =>
+        m.body?.kind === "managers_sweep" ||
+        m.body?.kind === "manager_step" ||
+        m.body?.kind === "help_deliver" ||
+        m.body?.kind === "turns_sweep" ||
+        m.body?.kind === "agent_turn",
+    );
+    if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
+      await ensureTemplatesLoaded(env.BLOBS);
+    }
+    const node = createWorkerNode(env, {
+      ...options,
+      ...(options?.mode ? {} : { mode: needsFullNode ? "full" : "dispatch" }),
+    });
+    const scope = new RequestScope(`queue:${batch.queue}`);
+    scope.defer(() => node.close());
+
+    const summary: QueueBatchSummary = {
+      queue: batch.queue,
+      total: batch.messages.length,
+      acked: 0,
+      retried: 0,
+      errors: [],
+    };
+
+    const runScheduleItem = async (item: ScheduleDispatchItem, attempts: number): Promise<void> => {
+      if (item.alreadyInInbox || attempts > 1) {
+        let alreadyDone = false;
+        if (node.db && !item.alreadyInInbox && attempts > 1) {
+          const check = await node.db
+            .query<{ done_at: Date | string | null }>("select done_at from event_inbox where key = $1", [item.key])
+            .catch(() => ({ rows: [] }));
+          alreadyDone = Boolean(check.rows[0]?.done_at);
+        }
+        if (alreadyDone) return;
+        for (let idx = 0; idx < item.events.length; idx++) {
+          const ev = item.events[idx]!;
+          const deliveryKey =
+            ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+            (item.events.length === 1 ? item.key : `${item.key}:${idx}`);
+          await node.dispatchEvent(ev, deliveryKey);
+        }
+        if (node.db) {
+          await node.db
+            .query(
+              "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
+              [item.key],
+            )
+            .catch(() => {});
+        }
+      } else if (node.inbox) {
+        await node.inbox.accept(item.key, item.events);
+      } else {
+        for (let idx = 0; idx < item.events.length; idx++) {
+          const ev = item.events[idx]!;
+          const deliveryKey =
+            ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+            (item.events.length === 1 ? item.key : `${item.key}:${idx}`);
+          await node.dispatchEvent(ev, deliveryKey);
+        }
+      }
+    };
+
+    try {
+      for (const message of batch.messages) {
+        const job = message.body;
+        try {
+          if (!job || typeof job !== "object" || !("kind" in job)) {
+            message.ack();
+            summary.acked++;
+            continue;
+          }
+
+          if (job.kind === "feeds_tick") {
+            if (node.feeds) await node.feeds.tick();
+          } else if (job.kind === "help_deliver") {
+            if (node.help) await node.help.deliver();
+          } else if (job.kind === "managers_sweep") {
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+            if (node.builder) {
+              if (slowQueue) {
+                const ids = await node.builder.managers.openBriefIds(job.limit ?? 60);
+                if (ids.length > 0) {
+                  await sendQueueBatches(
+                    slowQueue,
+                    ids.map((briefId) => ({ body: { kind: "manager_step" as const, briefId } })),
+                  );
+                }
+              } else {
+                await node.builder.managers.sweep(job.limit ?? 40, true);
+              }
+            }
+          } else if (job.kind === "manager_step") {
+            if (node.builder && job.briefId) {
+              await node.builder.managers.step(job.briefId, 5);
+            }
+          } else if (job.kind === "erlc_tick") {
+            if (node.erlcFeed) {
+              if (job.sync) await node.erlcFeed.sync();
+              await node.erlcFeed.tick();
+            }
+          } else if (job.kind === "ops_spend_refresh") {
+            if (node.refreshOpsSpend) {
+              await node.refreshOpsSpend();
+            }
+          } else if (job.kind === "turns_sweep") {
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+            if (node.turns) {
+              const swept = await node.turns.claimSweep(job.limit ?? 40);
+              if (swept.running.length > 0 && slowQueue) {
+                await sendQueueBatches(
+                  slowQueue,
+                  swept.running.map((turnId) => ({ body: { kind: "agent_turn" as const, turnId } })),
+                );
+              }
+            }
+          } else if (job.kind === "agent_turn") {
+            const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+            if (node.turns && job.turnId) {
+              const outcome = await node.turns.runOne(job.turnId, 45_000);
+              if (outcome === "reschedule" && slowQueue) {
+                await slowQueue.send({ kind: "agent_turn", turnId: job.turnId }, { delaySeconds: 2 });
+              }
+            }
+          } else if (job.kind === "schedule_claim") {
+            if (node.schedules && env.JOBS_QUEUE) {
+              const started = Date.now();
+              let total = 0;
+              let emptyCalls = 0;
+              while (total < 1500 && Date.now() - started < 20_000) {
+                const claimed = await node.schedules.claimDue(100);
+                if (claimed.length === 0) {
+                  emptyCalls++;
+                  if (emptyCalls >= 2) break;
+                  continue;
+                }
+                emptyCalls = 0;
+                const items: ScheduleDispatchItem[] = claimed.map((event) => {
+                  const key = event.once
+                    ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+                    : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+                  return { key, events: [{ ...event, delivery: key }] };
+                });
+                await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(items, 5));
+                total += claimed.length;
+              }
+            }
+          } else if (job.kind === "schedule") {
+            await runScheduleItem(job, message.attempts);
+          } else if (job.kind === "schedule_batch") {
+            const failedItems: ScheduleDispatchItem[] = [];
+            for (const item of job.items) {
+              try {
+                await runScheduleItem(item, message.attempts);
+              } catch (itemError) {
+                const msg = itemError instanceof Error ? itemError.message : String(itemError);
+                summary.errors.push(`schedule_batch(${item.key}): ${msg}`);
+                failedItems.push(item);
+              }
+            }
+            if (failedItems.length > 0) {
+              if (env.JOBS_QUEUE) {
+                // Isolate failed items individually so the already-succeeded items in this batch never re-run.
+                await sendQueueBatches(
+                  env.JOBS_QUEUE,
+                  failedItems.map((item) => ({
+                    body: { kind: "schedule" as const, key: item.key, events: item.events, ...(item.alreadyInInbox ? { alreadyInInbox: true } : {}) },
+                    delaySeconds: 15,
+                  })),
+                );
+              } else {
+                throw new Error(`${failedItems.length} schedule_batch item(s) failed`);
+              }
+            }
+          }
+
+          message.ack();
+          summary.acked++;
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          summary.errors.push(`${job?.kind ?? "unknown"}(${message.id}): ${msg}`);
+          message.retry({ delaySeconds: Math.min(60, 15 * Math.max(1, message.attempts)) });
+          summary.retried++;
+        }
+      }
+      return summary;
+    } finally {
+      await scope.close(ctx);
+    }
+  });
+}

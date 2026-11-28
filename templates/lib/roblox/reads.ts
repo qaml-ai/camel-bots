@@ -7,11 +7,38 @@ import type { RobloxCore, Values } from "./settings.ts";
 import { getPerson, getServer, updateServer } from "./store.ts";
 
 /**
- * ctx.roblox's "Roblox's limit is used up: try again in N s" is core's isBusy; its timeout and 5xx answers ("didn't
- * answer", "answered 5xx") are the same wait but not in core's words yet. Never a failure: tried again later.
+ * ctx.roblox's "Roblox's limit is used up: try again in N s" is core's isBusy; its timeout, 5xx and malformed-outage
+ * answers ("didn't answer", "answered 5xx", "unexpected response", "try again in") are the same wait. Never treated as
+ * "not a member" or a failure: existing roles stay untouched and the check tries again later.
  */
 export function isRobloxBusy(error: unknown): boolean {
-  return isBusy(error) || /didn't answer|answered 5\d\d/i.test(errorText(error));
+  return isBusy(error) || /didn't answer|answered 5\d\d|unexpected response|try again in \d|temporarily unavailable|\b(?:429|502|503|504)\b/i.test(errorText(error));
+}
+
+/** Most recent successful sync timestamp in this server (from individual checks or Update everyone), or null if never run. */
+export async function lastSyncAt(ctx: Ctx, guild: string): Promise<number | null> {
+  const rows = await ctx.sql.query<{ n: number }>(
+    "select max(n) as n from roblox_counters where guild_id = ? and name in ('last_sync_at', 'everyone_done_at')", guild);
+  const at = rows[0]?.n;
+  return typeof at === "number" && at > 0 ? at : null;
+}
+
+export type GroupProbe =
+  | { state: "none" }
+  | { state: "ok"; group: RobloxGroup }
+  | { state: "invalid" }
+  | { state: "busy" };
+
+/** Read-only group probe: distinguishes unconfigured, valid, missing/invalid group, and temporary Roblox rate limit/outage. */
+export async function probeGroup(ctx: Ctx, id: number): Promise<GroupProbe> {
+  if (id <= 0) return { state: "none" };
+  try {
+    const group = await ctx.roblox.group(id);
+    return group ? { state: "ok", group } : { state: "invalid" };
+  } catch (error) {
+    if (isRobloxBusy(error)) return { state: "busy" };
+    throw error;
+  }
 }
 
 /** Discord permissions that make someone staff to the buttons: every click carries them, so no lookup. */

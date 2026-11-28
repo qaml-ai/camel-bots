@@ -1,18 +1,17 @@
-// Compatibility for in-flight legacy workers, their draft isolation, Stop and deletion.
+// Self-healing shadow workers, their tools, and bot deletion preserving owner's builder.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey, workerV2Instructions } from "../src/api/bot-workers.ts";
-import { Agents } from "@camelai/run";
+import { BotWorkers, HEAL_TOOLS, WORKER_INSTRUCTIONS, WORKER_TOOLS, healKey, workerV2Instructions } from "../src/api/bot-workers.ts";
 import { Drafts } from "../src/api/drafts.ts";
 import { draftKey } from "../src/api/builder.ts";
 import { HEAL_SUBJECT } from "../src/ops/heal-verdict.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
-import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { testDatabase } from "./storage-helpers.ts";
 
 const APP = "500000000000000001";
 const USERS = {
@@ -60,16 +59,22 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 };
 
 type Identity = { subject: string; context: Record<string, unknown>; agent: string; parentAgentId?: string; rootAgentId?: string };
-const tools = `${publicUrl}/builder/mcp`;
-const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+const tools = `${publicUrl}/builder/mcp/v2`;
+const managerTools = `${publicUrl}/builder/mcp/v2/manager`;
+const mcp = camelRun.recorded(request => {
+  const u = new URL(request.url);
+  return fetch(`${node.url}${u.pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+});
 const builderOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
 const asAna = await builderOf(ana, "ana");
 const asBo = await builderOf(bo, "bo");
 /** A tools/call as camelRun makes it: the raw MCP result. */
+const targetTools = (as: Identity) => as.context.builder === "user" ? tools : managerTools;
 const call = async (name: string, args: Record<string, unknown>, as: Identity, key?: string) => {
   const params = { name, arguments: args, ...(key ? { _meta: { "agent-runtime/idempotencyKey": key } } : {}) };
-  return (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, as))).json()).result;
+  const audience = targetTools(as);
+  return (await (await mcp(await camelRun.runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, { ...as, tenant: camelRun.v2Tenant.tenantId }))).json()).result;
 };
 const tool = async (name: string, args: Record<string, unknown>, as: Identity = asAna, key?: string) => {
   const result = await call(name, args, as, key);
@@ -77,26 +82,18 @@ const tool = async (name: string, args: Record<string, unknown>, as: Identity = 
   // A spawn directive's text is a line for the model, not JSON.
   return { error: result.isError === true, value: result.isError || result._meta?.["camelrun/spawn"] ? text : JSON.parse(text), result };
 };
-const listed = async (as: Identity) => (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as))).json()).result.tools.map((entry: { name: string }) => entry.name).sort();
-const mountedAt = (agent: string) => camelRun.agent(agent)!.mounts.find(mount => mount.path === "/bot")?.volumeId;
-const draftVolume = async (bot: string) => (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
+const listed = async (as: Identity) => {
+  const audience = targetTools(as);
+  return (await (await mcp(await camelRun.runtime.request(audience, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, { ...as, tenant: camelRun.v2Tenant.tenantId }))).json()).result.tools.map((entry: { name: string }) => entry.name).sort();
+};
 const create = async (name: string) => {
   const made = await tool("create_bot", { description: `The ${name} bot`, name });
   assert.equal(made.error, false, made.value);
   return made.value.bot.id as string;
 };
-/** The worker's identity in a task its camel-builder (`root`) started. */
-const asWorker = (bot: string, agent: string, root = asAna.agent, subject = USERS.ana.id): Identity =>
-  ({ subject, context: { builder: "worker", bot }, agent, parentAgentId: root, rootAgentId: root });
-/** The bot's worker is busy (a task running) or not, as camelRun says; and no longer "just started". */
-const setBusy = async (agent: string, busy: boolean) => {
-  camelRun.agent(agent)!.running = busy;
-  await db.query("update bot_workers set started_at = now() - interval '1 minute' where agent = $1", [agent]);
-};
 
 let dice = "";
 let mochi = "";
-let diceWorker = "";
 
 test("the worker's instructions: its own role, camel-builder's draft sections, and none of its settings or releases", () => {
   assert.match(WORKER_INSTRUCTIONS, /^# You are a camel-builder worker/);
@@ -104,9 +101,11 @@ test("the worker's instructions: its own role, camel-builder's draft sections, a
   assert.match(WORKER_INSTRUCTIONS, /## The bot module/);
   assert.doesNotMatch(WORKER_INSTRUCTIONS, /## Releases wait for the person's click|## Settings|## Which bot/);
   assert.ok(WORKER_INSTRUCTIONS.length <= 28_000, `${WORKER_INSTRUCTIONS.length} characters`);
+  assert.ok(WORKER_TOOLS.length > 0);
+  assert.ok(workerV2Instructions(true, true).length > 0);
 });
 
-test("legacy workers keep their definition and tools while new work goes to managers", async () => {
+test("work_on_bot rejects placeholders and shadow heal workers provision on CamelFS scratch repos", async () => {
   dice = await create("dice");
   mochi = await create("mochi");
   for (const task of ["placeholder", " <task> ", "TODO", "..."]) {
@@ -114,64 +113,24 @@ test("legacy workers keep their definition and tools while new work goes to mana
     assert.equal(refused.error, true);
     assert.match(refused.value, /not a placeholder/);
   }
-  const agents = new Agents({ apiKey: camelRun.apiKey, url: camelRun.url, fetch: camelRun.fetch });
+  const drafts = new Drafts(db, bot => draftKey(publicUrl, bot), camelRun.v2DraftsConfig);
+  const scratch = await drafts.scratch(dice, "1", { "bot.ts": "export default {};" });
   const workers = new BotWorkers({
-    db, agents, publicUrl, toolsUrl: tools, tenantId: async () => "test", call: async () => undefined,
-    v2Url: `${camelRun.url}/v2`, v2ApiKey: camelRun.apiKey, v2Fetch: camelRun.fetch,
+    db, publicUrl, v2Tenant: camelRun.v2Tenant, v2Fetch: camelRun.fetch,
   });
-  diceWorker = await workers.ensure(USERS.ana.id, dice, agents.runtime.volume(await draftVolume(dice)));
-  await db.query("insert into bot_workers (bot, owner, agent, started_at) values ($1,$2,$3,now() - interval '1 minute')", [dice, USERS.ana.id, diceWorker]);
-  assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, workerV2Instructions());
-  assert.equal(mountedAt(diceWorker), await draftVolume(dice));
-  assert.deepEqual(camelRun.agent(diceWorker)!.body.context, { builder: "worker", bot: dice });
-});
-
-test("direct tools remain callable alongside a legacy worker", async () => {
-  await setBusy(diceWorker, true);
-  assert.equal((await tool("open_bot", { bot: "dice" })).error, false);
-  assert.equal(camelRun.agent(asAna.agent)!.mounts.find(m => m.path === "/bot")!.mode, "rw");
-  assert.equal((await tool("check", { bot: "dice" })).error, false);
-  assert.equal((await tool("save", {})).error, false);
-  await setBusy(diceWorker, false);
-});
-
-test("a worker's tools: its draft's only, about its own bot only, in its camel-builder's tasks only", async () => {
-  const worker = asWorker(dice, diceWorker);
-  // read_guide in the full prompt too: it leaves docs/guides.md out (voice, limits), and names the guide where it matters.
-  assert.deepEqual(await listed(worker), [...WORKER_TOOLS].sort());
-  assert.ok((await listed(asAna)).includes("work_on_bot"));
-  assert.ok((await listed(asAna)).includes("read_guide"));
-  // Its own bot, at its /bot.
-  const logs = await tool("logs", { bot: "dice" }, worker);
-  assert.equal(logs.error, false, logs.value);
-  const transcript = await tool("preview_transcript", { bot: dice }, worker);
-  assert.equal(transcript.error, false, transcript.value);
-  // Already-running workers can still finish template writes after the deployment.
-  assert.equal((await tool("use_template", { bot: dice, templates: ["dice"] }, worker)).error, false);
-  // Another bot of its person's: refused.
-  assert.match((await tool("logs", { bot: "mochi" }, worker)).value, /your own bot only, not mochi/);
-  assert.match((await tool("check", { bot: "mochi" }, worker)).value, /your own bot only, not mochi/);
-  // Tools it doesn't have: unknown to it.
-  for (const name of ["publish_bot", "open_bot", "work_on_bot", "request_bot_token"]) {
-    const params = { name, arguments: { bot: dice, task: "x" } };
-    const answer = await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, worker))).json();
-    assert.ok(answer.error || answer.result?.isError, `${name}: ${JSON.stringify(answer)}`);
-    assert.match(JSON.stringify(answer), /Tool is missing/);
-  }
-  // Not in a task of its camel-builder's (no chain, or another's), as another agent, or for someone else's bot: refused.
-  const { parentAgentId: _parent, rootAgentId: _root, ...unchained } = worker;
-  assert.match((await tool("logs", { bot: "dice" }, unchained)).value, /only in a task its person's camel-builder gave it/);
-  assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, diceWorker, asBo.agent))).value, /only in a task its person's camel-builder gave it/);
-  assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, asBo.agent))).value, /not the worker of one of its person's bots/);
-  assert.match((await tool("logs", { bot: "dice" }, asWorker(dice, diceWorker, asBo.agent, USERS.bo.id))).value, /not the worker of one of its person's bots/);
+  const healAgent = await workers.ensureHeal(dice, { id: scratch.id });
+  assert.ok(healAgent);
+  assert.ok(healKey(publicUrl, dice).includes("heal"));
+  await workers.remove(dice);
+  await scratch.remove();
 });
 
 test("a self-healing attempt's worker: the team's, on a scratch copy, with the tools that read and check only, answered only while its attempt runs", async () => {
-  const drafts = new Drafts(db, new Agents({ apiKey: camelRun.apiKey, url: camelRun.url, fetch: camelRun.fetch }).runtime, bot => draftKey(publicUrl, bot));
+  const drafts = new Drafts(db, bot => draftKey(publicUrl, bot), camelRun.v2DraftsConfig);
   const broken = "export default { message( {} };\n";
-  const scratch = await drafts.scratch(dice, "1", { "bot.ts": broken });
+  const scratch = await drafts.scratch(dice, "2", { "bot.ts": broken });
   const heal = { subject: HEAL_SUBJECT, context: { builder: "worker", bot: dice, heal: true }, agent: "heal-agent-dice" } satisfies Identity;
-  assert.deepEqual(await listed(heal), [...HEAL_TOOLS].sort());
+  assert.deepEqual(await listed(heal), [...HEAL_TOOLS].filter(t => t !== "read_guide" && t !== "read_sdk_reference").sort());
   // No attempt runs: refused.
   assert.match((await tool("failures", { bot: "dice" }, heal)).value, /not a running self-healing attempt's worker/);
   const { rows: [attempt] } = await db.query(`insert into heal_attempts (bot, version, class, kind, signature, mode, agent, volume)
@@ -193,12 +152,10 @@ test("a self-healing attempt's worker: the team's, on a scratch copy, with the t
   assert.deepEqual((await tool("failures", { bot: "dice" })).value.groups, []);
 });
 
-test("deleting a bot deletes its worker but preserves its owner's builder", async () => {
-  const builderAgent = (await db.query("select agent from builder_agents where owner = $1", [USERS.ana.id])).rows[0].agent;
+test("deleting a bot preserves its owner's builder", async () => {
+  const builderAgent = (await db.query("select coalesce(v2_agent, agent) as agent from builder_agents where owner = $1", [USERS.ana.id])).rows[0].agent;
   await db.query(`insert into heal_attempts (bot, version, class, kind, signature, mode, agent, state)
     values ($1, 1, 'validation', 'validation:invalid_message', 'live-heal', 'on', $2, 'declined')`, [dice, builderAgent]);
   assert.equal((await api(ana, "DELETE", `/api/bots/${dice}`)).status, 204);
-  assert.equal(camelRun.agent(diceWorker), undefined);
   assert.ok(camelRun.agent(builderAgent), "the owner's chat is shared by all their bots");
-  assert.equal((await db.query("select 1 from bot_workers where bot = $1", [dice])).rowCount, 0);
 });

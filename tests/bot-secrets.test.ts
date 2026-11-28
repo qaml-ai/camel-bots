@@ -82,8 +82,8 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
     });
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
-  const tools = `${publicUrl}/builder/mcp`;
-  const mcp = camelRun.recorded(request => fetch(`${base}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+  const tools = `${publicUrl}/builder/mcp/v2`;
+  const mcp = camelRun.recorded(request => fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; answer?: { action: "accept" | "decline" } } = {}) => {
     const message = {
@@ -97,6 +97,9 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   };
 
   const bot = (await api(ana, "POST", "/api/bots", { name: "payments", description: "Takes payments" })).body.id as string;
+  const secretAsk = (cookie: string, name: string) => api(cookie, "GET", `/api/bots/${bot}/secrets/${name}/ask`);
+  const waitForSecret = (card: { message: string; url?: string }) =>
+    camelRun.ask(identity.agent, { kind: "url", message: card.message, detail: { url: card.url!, origin: publicUrl }, audience: [USERS.ana.id] });
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/secrets`)).body, { secrets: [], max: 25, available: true });
 
   // Added on its page: checked, sealed, and only its name comes back.
@@ -147,7 +150,6 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   await assert.rejects(sharedEvent.fill(sharedRequest), /owner must add its hosts.*shared bot/);
   await store.set(bot, "STRIPE_KEY", undefined, ["api.example"]);
   assert.equal((await sharedEvent.fill(sharedRequest)).headers!.key, KEY);
-  await pool().query("delete from bot_shares where bot = $1", [bot]);
   assert.equal(warnings.length, 0);
   assert.ok(!JSON.stringify(warnings).includes(KEY));
   await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["api.example"] });
@@ -186,9 +188,17 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   // An accept alone cannot apply policy; only the owner API can save it.
   assert.match((await call("request_bot_secret", hostArgs, { key: "s-policy-unsaved", answer: { action: "accept" } })).value, /wasn't added/);
   assert.equal((await policy()).hosts, null);
-  const policyInput = camelRun.ask(identity.agent, { kind: "url", message: hostCard.asked!.message, detail: { url: hostCard.asked!.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+  const policyInput = waitForSecret(hostCard.asked!);
+  assert.deepEqual(await secretAsk(ana, "STRIPE_KEY"), { status: 200, body: { asked: true, hosts: hostArgs.hosts, inBody: true } });
+  assert.deepEqual(await secretAsk(ana, "OTHER_KEY"), { status: 200, body: { asked: false } });
+  // Even a matching URL on the editor's own agent cannot suggest policy for this bot.
+  const boAgent = (await api(bo, "POST", "/api/builder/session")).body.agentId;
+  camelRun.ask(boAgent, { kind: "url", message: hostCard.asked!.message, detail: { url: hostCard.asked!.url!, origin: publicUrl }, audience: [USERS.bo.id] });
+  assert.deepEqual(await secretAsk(bo, "STRIPE_KEY"), { status: 200, body: { asked: false } });
+  await pool().query("delete from bot_shares where bot = $1", [bot]);
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: hostArgs.hosts, inBody: true })).status, 200);
   assert.equal(policyInput.state, "answered");
+  assert.deepEqual(await secretAsk(ana, "STRIPE_KEY"), { status: 200, body: { asked: false } });
   assert.deepEqual((await call("request_bot_secret", hostArgs, { key: "s-policy", answer: { action: "accept" } })).value, { done: true, name: "STRIPE_KEY" });
   assert.deepEqual((await policy()).hosts, hostArgs.hosts);
   assert.equal((await policy()).inBody, true);
@@ -199,6 +209,8 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   const replaceArgs = { bot, name: "STRIPE_KEY", replace: true, hosts: ["api.example"], inBody: false };
   const replaceCard = await call("request_bot_secret", replaceArgs, { key: "s-replace-policy" });
   assert.equal(replaceCard.asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=STRIPE_KEY&hosts=api.example&inBody=false`);
+  waitForSecret(replaceCard.asked!);
+  assert.deepEqual((await secretAsk(ana, "STRIPE_KEY")).body, { asked: true, hosts: replaceArgs.hosts, inBody: false });
   assert.deepEqual((await policy()).hosts, hostArgs.hosts);
   assert.equal((await policy()).inBody, true);
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: replaceArgs.hosts, inBody: false })).status, 200);
@@ -206,6 +218,9 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   assert.deepEqual((await policy()).hosts, ["api.example"]);
   assert.equal((await policy()).inBody, false);
   // HMAC/platform secrets need no hosts, including custom names.
+  const signing = await call("request_bot_secret", { bot, name: "CUSTOM_SIGNING_KEY", hosts: [] }, { key: "s-signing" });
+  waitForSecret(signing.asked!);
+  assert.deepEqual((await secretAsk(ana, "CUSTOM_SIGNING_KEY")).body, { asked: true, hosts: [] });
   for (const name of ["GITHUB_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET", "ROBLOX_GAME_SECRET", "ROBLOX_API_KEY", "ERLC_SERVER_KEY", "CUSTOM_SIGNING_KEY"]) {
     assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/${name}`, { value: "signing-key" })).status, 200);
     await store.remove(bot, name);
@@ -214,13 +229,14 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   const { asked } = await call("request_bot_secret", { bot, hosts: ["api.example"], name: "TWITCH_CLIENT_SECRET" }, { key: "s-2" });
   assert.equal(asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=TWITCH_CLIENT_SECRET&hosts=api.example`);
   assert.equal(asked?.message, "Add TWITCH_CLIENT_SECRET for @payments");
-  const input = camelRun.ask(identity.agent, { kind: "url", message: asked!.message, detail: { url: asked!.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+  const input = waitForSecret(asked!);
+  assert.deepEqual((await secretAsk(ana, "TWITCH_CLIENT_SECRET")).body, { asked: true, hosts: ["api.example"] });
   // Another secret saved answers nothing; this one answers the card, as the owner, with nothing in it.
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/OTHER_KEY`, { hosts: ["api.example"], value: "other-value" })).status, 200);
   assert.equal(input.state, "pending");
   assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/TWITCH_CLIENT_SECRET`, { hosts: ["api.example"], value: "twitch-secret-value" })).status, 200);
   assert.equal(input.state, "answered");
-  assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
+  assert.deepEqual(input.answer?.by, { via: "api", actor: USERS.ana.id });
   assert.equal(input.answer?.content, undefined);
   assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["api.example"], name: "TWITCH_CLIENT_SECRET" }, { key: "s-2", answer: { action: "accept" } })).value, { done: true, name: "TWITCH_CLIENT_SECRET" });
   // Declined: done false.

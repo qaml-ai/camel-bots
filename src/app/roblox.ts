@@ -219,6 +219,9 @@ export class Roblox {
     const answer = await this.#request("users", `/v1/users/${user}`, "users:user", "a user");
     if (answer.status === 404 || answer.status === 400) return null;
     if (answer.status !== 200) throw this.#failed("a user", answer);
+    if (!answer.body || typeof answer.body !== "object" || typeof (answer.body as { id?: unknown }).id !== "number") {
+      throw new HostError("Roblox returned an unexpected response for a user: try again in a minute");
+    }
     const raw = answer.body as { id: number; name: string; displayName: string; description?: string; created?: string; isBanned?: boolean; hasVerifiedBadge?: boolean };
     return { id: raw.id, name: raw.name, displayName: raw.displayName, verified: raw.hasVerifiedBadge === true, description: raw.description ?? "", created: raw.created ?? "", banned: raw.isBanned === true };
   }
@@ -279,7 +282,10 @@ export class Roblox {
       const answer = await this.#request("groups", `/v2/users/${who}/groups/roles?includeLocked=true`, "groups:user", "a user's groups");
       if (answer.status === 400 || answer.status === 404) return [];
       if (answer.status !== 200) throw this.#failed("a user's groups", answer);
-      return ((answer.body as { data?: Array<{ group: { id: number; name: string; memberCount: number; hasVerifiedBadge?: boolean }; role: RobloxRole }> }).data ?? []).map(entry => ({
+      if (!answer.body || typeof answer.body !== "object" || !Array.isArray((answer.body as { data?: unknown }).data)) {
+        throw new HostError("Roblox returned an unexpected response for a user's groups: try again in a minute");
+      }
+      return ((answer.body as { data: Array<{ group: { id: number; name: string; memberCount: number; hasVerifiedBadge?: boolean }; role: RobloxRole }> }).data).map(entry => ({
         group: { id: entry.group.id, name: entry.group.name, memberCount: entry.group.memberCount, verified: entry.group.hasVerifiedBadge === true },
         role: { id: entry.role.id, name: entry.role.name, rank: entry.role.rank },
       }));
@@ -294,13 +300,20 @@ export class Roblox {
         this.#request("groups", `/v2/groups?groupIds=${which}`, "groups:info", "a group"),
         this.#request("groups", `/v1/groups/${which}/roles`, "groups:roles", "a group's roles"),
       ]);
-      if (info.status !== 200 && info.status !== 400) throw this.#failed("a group", info);
+      if (info.status !== 200 && info.status !== 400 && info.status !== 404) throw this.#failed("a group", info);
+      if (roles.status !== 200 && roles.status !== 400 && roles.status !== 404) throw this.#failed("a group's roles", roles);
+      if (info.status === 200 && (!info.body || typeof info.body !== "object" || !Array.isArray((info.body as { data?: unknown }).data))) {
+        throw new HostError("Roblox returned an unexpected response for a group: try again in a minute");
+      }
+      if (roles.status === 200 && (!roles.body || typeof roles.body !== "object" || !Array.isArray((roles.body as { roles?: unknown }).roles))) {
+        throw new HostError("Roblox returned an unexpected response for a group's roles: try again in a minute");
+      }
       const raw = (info.body as { data?: Array<{ id: number; name: string; description?: string; owner?: { id: number; type: string } | null; created?: string; hasVerifiedBadge?: boolean }> } | null)?.data?.[0];
       if (!raw || roles.status !== 200) return null;
       return {
         id: raw.id, name: raw.name, description: raw.description ?? "", owner: raw.owner ? { id: raw.owner.id, type: raw.owner.type } : null,
         created: raw.created ?? "", verified: raw.hasVerifiedBadge === true,
-        roles: ((roles.body as { roles?: RobloxRole[] }).roles ?? []).map(role => ({ id: role.id, name: role.name, rank: role.rank, memberCount: role.memberCount ?? 0 })),
+        roles: ((roles.body as { roles: RobloxRole[] }).roles).map(role => ({ id: role.id, name: role.name, rank: role.rank, memberCount: role.memberCount ?? 0 })),
       };
     });
   }

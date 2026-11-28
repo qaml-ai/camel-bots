@@ -94,14 +94,14 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
 
   // A preview: WAV as camelRun made it, never cached, from the owner's camel-builder day, saying a line with the bot's
   // name in George's voice in calls (OpenAI's ballad), by OpenAI's text to speech: no ElevenLabs voice, no providers.
-  const speeches = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/speech");
+  const speeches = () => camelRun.calls.filter(call => call.method === "POST" && call.path === "/v2/speech");
   const heard = await send(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "george" });
   assert.equal(heard.status, 200);
   assert.equal(heard.headers.get("content-type"), "audio/wav");
   assert.equal(heard.headers.get("cache-control"), "no-store");
   assert.equal(Buffer.from(await heard.arrayBuffer()).subarray(0, 4).toString(), "RIFF");
   assert.deepEqual(speeches().at(-1)!.body, {
-    format: "wav", text: "Hi, I'm mochi bot. This is how I sound in a voice call.", voice: "ballad",
+    format: "wav", input: "Hi, I'm mochi bot. This is how I sound in a voice call.", text: "Hi, I'm mochi bot. This is how I sound in a voice call.", voice: "ballad",
     subject: USERS.ana.id, bucket: "builder", context: { bot, preview: true },
   });
   // Its own line, trimmed; any voice of the list, not only the bot's.
@@ -122,11 +122,11 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
   assert.equal((await api(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "george", text: "x".repeat(VOICE_PREVIEW_LIMITS.textChars) })).status, 200);
   assert.equal(speeches().length, asked + 1);
 
-  // camelRun can't: a 502 that says why (no /v1/speech yet; the builder budget used up).
-  camelRun.fail("POST", /^\/v1\/speech$/, 404);
+  // camelRun can't: a 502 that says why (no /v2/speech yet; the builder budget used up).
+  camelRun.fail("POST", /^\/v2\/speech$/, 404);
   const missing = await api(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "george" });
   assert.deepEqual([missing.status, missing.body.error.code, missing.body.error.message], [502, "voice_preview_failed", "Voice previews aren't available yet"]);
-  camelRun.fail("POST", /^\/v1\/speech$/, 402);
+  camelRun.fail("POST", /^\/v2\/speech$/, 402);
   assert.match((await api(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "george" })).body.error.message, /camel-builder budget for today is used up/);
 
   // 30 an hour a user (asked ones count, failed ones too), across their bots; then a 429 that says when.

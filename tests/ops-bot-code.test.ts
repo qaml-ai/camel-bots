@@ -61,13 +61,12 @@ const eve = await signInAt(base, "eve");
 
 // Eve's bot: v1 and v2 (live) have sources, v3 was released before they were kept, and the saved code is newer. Another
 // of hers has the same name as a third, and one has never been released.
-camelRun.volumes.set(VOLUME, { seq: 0, files: new Map(), snapshots: new Map() });
-const v1 = camelRun.snapshot(VOLUME, { "bot.ts": "// version one" });
-const v2 = camelRun.snapshot(VOLUME, { "bot.ts": `// ${CONTENT}\nconst key = "${KEY}";`, "lib/util.ts": "// héllo", "big.md": `x${"é".repeat(CODE_MAX_BYTES / 2)}y` });
-const savedSnapshot = camelRun.snapshot(VOLUME, { "bot.ts": "// saved, not released", "NOTES.md": "notes" });
+const v1 = camelRun.commitRepo(VOLUME, { "bot.ts": "// version one" });
+const v2 = camelRun.commitRepo(VOLUME, { "bot.ts": `// ${CONTENT}\nconst key = "${KEY}";`, "lib/util.ts": "// héllo", "big.md": `x${"é".repeat(CODE_MAX_BYTES / 2)}y` });
+const savedCommit = camelRun.commitRepo(VOLUME, { "bot.ts": "// saved, not released", "NOTES.md": "notes" });
 await db.query("insert into discord_bots (bot, name, manifest) values ($1, 'tina', '{}'), ($2, 'draft-only', '{}'), ('b00000000000000c3', 'twin', '{}'), ('b00000000000000c4', 'twin', '{}')", [BOT, DRAFTS]);
-await db.query("insert into app_bots (bot, owner, draft_volume, saved_snapshot) values ($1, $3, $4, $5), ($2, $3, null, null)", [BOT, DRAFTS, EVE.id, VOLUME, savedSnapshot]);
-await db.query("insert into bot_versions (bot, version, script, manifest, snapshot) values ($1, 1, '', '{}', $2), ($1, 2, '', '{}', $3), ($1, 3, '', '{}', null)", [BOT, v1, v2]);
+await db.query("insert into app_bots (bot, owner, repo_id, saved_snapshot) values ($1, $3, $4, $5), ($2, $3, null, null)", [BOT, DRAFTS, EVE.id, VOLUME, savedCommit]);
+await db.query("insert into bot_versions (bot, version, script, manifest, commit_sha) values ($1, 1, '', '{}', $2), ($1, 2, '', '{}', $3), ($1, 3, '', '{}', null)", [BOT, v1, v2]);
 await db.query("insert into bot_releases (bot, version) values ($1, 2)", [BOT]);
 
 const ops = (path: string, token: string | null = OPERATOR, headers: Record<string, string> = {}) =>

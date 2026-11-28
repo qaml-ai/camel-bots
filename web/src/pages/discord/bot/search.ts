@@ -22,10 +22,8 @@ export const botSearch = z.object({
   pick: z.string().optional(),
   /** `token`: its app's token card open, ready for a new token (the offline notices' link, src/ops/owner-notices.ts). */
   fix: z.string().optional(),
-  /** A secret camel-builder asked for (request_bot_secret's card: `tab=settings&secret=NAME`): Secrets opens on it. */
+  /** Open Secrets on this name. Where it may be sent comes from camel-builder's waiting request on the server, never the address. */
   secret: z.string().max(40).optional().catch(undefined),
-  hosts: z.string().optional().catch(undefined),
-  inBody: z.string().optional().catch(undefined),
   /**
    * The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. "page" is
    * the Dashboard tab's old name, which links made then still use.

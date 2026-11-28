@@ -105,10 +105,11 @@ Possible (do not refuse): delete/purge (`messages: true`), modals, reaction role
 ## Roblox
 <!-- index: roblox: Roblox verification, ranks, groups, games, ER:LC -->
 
-- Use `ctx.roblox`, never `ctx.fetch` to `roblox.com`/`roproxy` (cached/rate-limited; throws `"try again in N s"` if busy).
+- Use `ctx.roblox` (or the `roblox` template via `use_template`), never `ctx.fetch` to `roblox.com`/`roproxy` (cached/rate-limited; throws retryable `"try again in N s"` / outage errors when upstream is busy — never treat transient errors as "not in group" or remove roles on that basis).
 - Reads (numeric ids, `null` if missing): `user(id | name)`, `users(ids)` (max 100), `avatar(id, { type: "headshot" | "bust" | "full", size })`, `groups(id)`, `rank(id, groupId)`, `group(id)` (w/ `roles`), `game(universeId)` or `game(placeId, { place: true })`.
-- Verify via `ctx.roblox.linked(event.user)` (`{ id, name, displayName } | null`, never DIY codes). If null: ephemeral reply with link button `await ctx.roblox.linkUrl()` + "Done" button. Preview: everyone links to id `1`. Rank sync: page `listMembers` (`members: true`), diff `linked` + `rank`.
-- Ranks: `robloxRanks: true` + `setRank(groupId, robloxUserId, "Officer" | 100, { reason, guild?, secret? })` using `ROBLOX_API_KEY` (`group:write` via `request_bot_secret`). No rank 0/255 or >= key owner. Limits: 120/m; > 60/10m pauses 30m. Staff-gate (`requires`).
+- Verify via `ctx.roblox.linked(event.user)` (`{ id, name, displayName } | null`, never DIY codes, passwords, or browser cookies). If null: ephemeral reply with link button `await ctx.roblox.linkUrl()` + "Done" button. Preview: everyone links to id `1`. Rank sync: page `listMembers` (`members: true`), diff `linked` + `rank`, and preserve roles on transient upstream failures. The `roblox` template includes `/roblox setup` and read-only `/roblox status [member]` diagnostics for group, bindings, Discord permissions/hierarchy, last successful sync, and optional ranking credentials.
+- Supported scope & manual fallback: do **not** scrape Roblox pages, ask for `.ROBLOSECURITY` cookies, proxy unauthenticated web APIs, or automate friends/followers/following lists or automated background-check scoring (Roblox's social-list endpoints are cookie-gated, not supported Open Cloud reads). Keep ordinary public profile links (`https://www.roblox.com/users/{id}/profile`) in `/roblox whois` or `/roblox status` so staff can review profiles manually.
+- Ranks (optional, narrowly scoped Open Cloud): `robloxRanks: true` + `setRank(groupId, robloxUserId, "Officer" | 100, { reason, guild?, secret? })` using `ROBLOX_API_KEY` (`group:write` only via `request_bot_secret`, never cookies or broader scopes). No rank 0/255 or >= key owner. Limits: 120/m; > 60/10m pauses 30m. Staff-gate (`requires`) and log changes.
 - ER:LC: `const s = ctx.roblox.erlc()` (`ERLC_SERVER_KEY` via `request_bot_secret`; never `ctx.fetch` to PRC/erlc.gg): `server()`, `players()`, `queue()`, `staff()`, `vehicles()`, `logs()`, `joinLogs()`, `killLogs()`, `commandLogs()`, `modCalls()`.
 - ER:LC events: `erlc: { events: ["join", "leave"] }` + `erlc` handler (`event.entries`). Preview: `{ kind: "erlc", content: ":h hi" }` or `action`. `s.command(..., { reason })` needs `erlcCommands: true` (1/5s/server; staff-gated). Other RP APIs use `ctx.fetch` + secret.
 
@@ -275,7 +276,7 @@ Limits: 20/bot, 100/owner, 30 reads/owner/m, 1 MiB, 30d/1000 seen IDs, public HT
 
 ## Digests
 
-Keep per-source bookmarks in `ctx.kv` (last id/time), not "last 24h". On error, keep its bookmark, post others, note failure. Dedupe today's post; advance bookmarks only after send succeeds.
+Keep per-source bookmarks in `ctx.kv` (last id/time), not "last 24h". On error, keep its bookmark, post others, note failure. Dedupe today's post; advance bookmarks only after send succeeds. For multi-server bots, declare manifest schedules with `scope: "guild"` so each installed server runs in its own isolated 30 s event (`event.guild` set) with deterministic jitter; in long loops check `if (ctx.timeLeftMs() < 5_000)` to save a cursor and continue via `await ctx.schedule.at("job:continue", 1_000, { cursor })`.
 
 ## Module example
 <!-- index: module: before coding: files, manifest, commands, handlers, events, CPU and time -->
@@ -314,6 +315,8 @@ export default {
 
 - `ctx.sql.exec(sql, ...params)` → `{ changes, lastInsertRowid }`.
 - `ctx.sql.query(sql, ...params)` → rows.
+- `ctx.sql.batch([{ sql, params? }, ...])` (and `ctx.shared.sql.batch`) → `[{ rows, changes, lastInsertRowid }, ...]`: runs up to 500 statements atomically in one round-trip (prefer over sequential `exec`/`query` loops to stay inside the 30 s event wall limit).
+- `ctx.timeLeftMs()`: remaining event wall-time ms (zero RPC cost); in long loops, break when `< 5_000`, save a cursor, and continue in a fresh event with `await ctx.schedule.at("job:continue", 1_000, { cursor })`.
 - Events on each database shard run serialized one at a time in an implicit event transaction; `ctx.sql.transaction(async sql => ...)` adds nested savepoints and rolls back on throw (so conditional `UPDATE ... WHERE status = ...` safely prevents races/double-charges without external locks).
 - `ctx.kv.get/set/delete/list(prefix)`: JSON values; `list` 1000 at most.
 

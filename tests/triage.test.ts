@@ -52,7 +52,7 @@ async function world(options: Partial<Pick<TriageConfig, "writes" | "limits" | "
   const github = fakeGitHub();
   const made = await setupTriage({ camelRun: runtimeConfig, publicUrl });
   const make = (settings: typeof options) => new Triage({
-    db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config), ...settings,
+    db, team: [], publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.v2Tenant.url, fetch: camelRun.fetch }, github: new GitHubApp(github.config), ...settings,
   });
   let triage = make(options);
   const audience = triageAudience("test", publicUrl);
@@ -904,7 +904,7 @@ test("tick: a run is started only when there is something new to decide, once pe
   assert.deepEqual({ changed: first.data.changed, prompted: first.data.prompted }, { changed: true, prompted: true });
   assert.equal(w.agent.prompts.length, 1);
   const prompt = w.agent.prompts[0] as any;
-  assert.deepEqual({ history: prompt.history, spendLimit: prompt.spendLimit, metadata: prompt.metadata, requestId: prompt.requestId }, { history: undefined, spendLimit: { usd: 0.75 }, metadata: { triage: "tick" }, requestId: first.data.requestId });
+  assert.deepEqual({ history: prompt.history, spendLimit: prompt.spendLimit, requestId: prompt.requestId }, { history: undefined, spendLimit: { usd: 0.75 }, requestId: first.data.requestId });
   assert.match(prompt.text, /^TRIAGE\n/);
   assert.ok(prompt.text.includes("\"problems_needing_an_issue\":{\"keys\":[\"gateway_missing\"]}"));
   assert.doesNotMatch(prompt.text, /no node holds/i, "keys and counts only: the finding's words are read with the tools");
@@ -914,11 +914,11 @@ test("tick: a run is started only when there is something new to decide, once pe
 
   // camelRun refusing the prompt: the tick fails, what it saw is not kept, and the next one tries again, once.
   const warn = await w.finding("worsening");
-  camelRun.fail("POST", new RegExp(`/v1/agents/${w.made.agent.id}/prompt$`), 503);
+  camelRun.fail("POST", new RegExp(`/v2/agents/${w.made.agent.id}/runs$`), 503);
   assert.equal((await w.call("tick")).ok, false);
   assert.equal(w.agent.prompts.length, 1);
   // Out of the triage bucket's credit: ops says why the last tick is old, until a tick goes through.
-  camelRun.fail("POST", new RegExp(`/v1/agents/${w.made.agent.id}/prompt$`), 402, "END_USER_CREDIT");
+  camelRun.fail("POST", new RegExp(`/v2/agents/${w.made.agent.id}/runs$`), 402, "END_USER_CREDIT");
   assert.equal((await w.call("tick")).ok, false);
   const stale = (await w.triage.written(86_400)).state;
   assert.match(stale.tickFailure, /^out of credit \(triage \$100\/day used\): /);
@@ -959,7 +959,7 @@ test("tick: a run is started only when there is something new to decide, once pe
   assert.equal(new Set(w.agent.prompts.map(entry => entry.requestId)).size, 6);
 
   // Leaving dry-run: what the dry run saw is not what live saw, so every problem gets a run, and its real issue.
-  const live = new Triage({ db: w.db, team: [], publicUrl: w.publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(w.github.config), writes: "on" });
+  const live = new Triage({ db: w.db, team: [], publicUrl: w.publicUrl, camelRun: new CamelRun(runtimeConfig), runtime: { url: `${camelRun.url}/v2`, fetch: camelRun.fetch }, github: new GitHubApp(w.github.config), writes: "on" });
   const token = await camelRun.runtime.token({ agent: w.made.agent.id, context: { triage: "agent" } }, w.audience, { claims: { req: "run-live" } });
   const ticked = await live.handler(new Request(new URL(TRIAGE_PATH, w.publicUrl), {
     method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` },
@@ -1015,12 +1015,12 @@ test("digest: recorded only unless email is on, once a day, to the team's addres
 test("spend: the agent's camelRun limit is set afresh once each UTC day, by whichever node gets there", async () => {
   const w = await world();
   assert.deepEqual(w.agent.spendLimit, { usd: 100, spent: 0 }, "set when the agent was made");
-  const patches = () => camelRun.calls.filter(entry => entry.method === "PATCH" && entry.path === `/v1/agents/${w.made.agent.id}/configuration`);
+  const patches = () => camelRun.calls.filter(entry => entry.method === "PATCH" && entry.path === `/v2/agents/${w.made.agent.id}/spend-limit`);
   w.agent.spendLimit = { usd: 10, spent: 9.5 };
   // Two nodes at once: one sets it.
   const results = await Promise.all([w.triage.resetSpend(), w.triage.resetSpend()]);
   assert.deepEqual(results.sort(), [false, true]);
-  assert.deepEqual(patches().map(entry => entry.body), [{ spendLimit: { usd: 100 } }]);
+  assert.deepEqual(patches().map(entry => entry.body), [{ spendLimitUsd: 100, expectedSpendLimitUsd: 10 }]);
   assert.deepEqual(w.agent.spendLimit, { usd: 100, spent: 0 });
   assert.equal(await w.triage.resetSpend(), false, "today's is set");
   // A new day: again.
@@ -1029,13 +1029,13 @@ test("spend: the agent's camelRun limit is set afresh once each UTC day, by whic
   assert.equal(patches().length, 2);
   // camelRun failing leaves the day unclaimed, for the next round.
   await w.db.query("update triage_state set spend_day = spend_day - 1");
-  camelRun.fail("PATCH", new RegExp(`/v1/agents/${w.made.agent.id}/configuration$`), 503);
+  camelRun.fail("PATCH", new RegExp(`/v2/agents/${w.made.agent.id}/spend-limit$`), 503);
   await assert.rejects(w.triage.resetSpend());
   assert.equal(await w.triage.resetSpend(), true);
 
   // No agent yet (the script has not run): nothing to set, and the day stays unclaimed.
   const { pool } = await testDatabase();
-  const none = new Triage({ db: pool(), team: [], publicUrl: "https://nobody.triage.example", camelRun: new CamelRun(runtimeConfig), runtime: { url: camelRun.url, fetch: camelRun.fetch }, github: new GitHubApp(fakeGitHub().config) });
+  const none = new Triage({ db: pool(), team: [], publicUrl: "https://nobody.triage.example", camelRun: new CamelRun(runtimeConfig), runtime: { url: `${camelRun.url}/v2`, fetch: camelRun.fetch }, github: new GitHubApp(fakeGitHub().config) });
   assert.equal(await none.resetSpend(), false);
   assert.equal(await none.resetSpend(), false);
 });

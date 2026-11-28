@@ -4263,6 +4263,52 @@
         }
       }
     },
+    "/api/bots/{id}/secrets/{name}/ask": {
+      "get": {
+        "summary": "What camel-builder's waiting request for this secret asks for (its hosts and body setting), for the bot's owner",
+        "operationId": "getApiBotsBy_idSecretsBy_nameAsk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretAsk"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/secrets/{name}": {
       "put": {
         "summary": "Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault",
@@ -4593,154 +4639,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/PreviewFile"
                 }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/bots/{id}/preview/voice": {
-      "post": {
-        "summary": "Start a live voice test of the saved code (a bot with listen): a camelRun voice call the browser joins over `url`'s socket; 409 voice_test_unavailable where camelRun can't hold one",
-        "operationId": "postApiBotsBy_idPreviewVoice",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoiceTestRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceTest"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/bots/{id}/preview/voice/{session}/heard": {
-      "post": {
-        "summary": "What the live test's call heard (camelRun's utterance from the socket): a speech preview, the transcript its speech handler gets (the call's voice model answered it already)",
-        "operationId": "postApiBotsBy_idPreviewVoiceBy_sessionHeard",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "session",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoiceTestHeard"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PreviewRun"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/bots/{id}/preview/voice/{session}": {
-      "delete": {
-        "summary": "End a live voice test",
-        "operationId": "deleteApiBotsBy_idPreviewVoiceBy_session",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "session",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {}
               }
             }
           },
@@ -9093,10 +8991,6 @@
             "type": "boolean",
             "description": "People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"
           },
-          "voiceV2": {
-            "description": "Use the v2 voice service for Discord calls",
-            "type": "boolean"
-          },
           "voice": {
             "type": "string",
             "description": "The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, roger, will, brian, george, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins"
@@ -10067,10 +9961,6 @@
             "nullable": true,
             "type": "string",
             "maxLength": 1000000
-          },
-          "voiceV2": {
-            "description": "Use the v2 voice service for Discord calls",
-            "type": "boolean"
           },
           "voice": {
             "description": "The voice it speaks in, in voice calls",
@@ -12040,134 +11930,6 @@
           "guild"
         ]
       },
-      "VoiceTestRequest": {
-        "type": "object",
-        "properties": {
-          "voice": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 32
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "provider": {
-                    "type": "string",
-                    "enum": [
-                      "openai",
-                      "gemini",
-                      "grok",
-                      "elevenlabs"
-                    ]
-                  },
-                  "id": {
-                    "type": "string",
-                    "pattern": "^[a-zA-Z0-9_-]{1,100}$"
-                  },
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  },
-                  "publicOwnerId": {
-                    "type": "string",
-                    "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-                  },
-                  "previewUrl": {
-                    "type": "string",
-                    "maxLength": 2048,
-                    "format": "uri"
-                  }
-                },
-                "required": [
-                  "id"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "style": {
-            "type": "string",
-            "maxLength": 1000
-          },
-          "bargeIn": {
-            "type": "boolean"
-          },
-          "pauseMs": {
-            "type": "integer",
-            "minimum": 200,
-            "maximum": 5000
-          },
-          "language": {
-            "type": "string",
-            "maxLength": 16
-          },
-          "vocabulary": {
-            "maxItems": 50,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 100
-            }
-          }
-        }
-      },
-      "VoiceTest": {
-        "type": "object",
-        "properties": {
-          "session": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string",
-            "description": "The call's WebSocket, its short-lived token in it: the browser's microphone in, the bot's voice out (camelRun's protocol), with a realtime brain as live when it talks"
-          },
-          "expiresAt": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "When the token stops letting a socket in"
-          },
-          "speaks": {
-            "type": "boolean",
-            "description": "Whether the bot talks (its manifest's speak): a realtime brain; else it only transcribes"
-          }
-        },
-        "required": [
-          "session",
-          "url",
-          "expiresAt",
-          "speaks"
-        ]
-      },
-      "VoiceTestHeard": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000,
-            "description": "What the call heard, as camelRun's utterance gave it"
-          },
-          "as": {
-            "description": "Who said it, when not the person",
-            "type": "string",
-            "enum": [
-              "alex",
-              "sam"
-            ]
-          }
-        },
-        "required": [
-          "text"
-        ]
-      },
       "Version": {
         "type": "object",
         "properties": {
@@ -12225,6 +11987,17 @@
             "required": [
               "id",
               "name"
+            ]
+          },
+          "via": {
+            "description": "How it was released (web, camel-builder, mcp, discord); absent when unknown",
+            "type": "string",
+            "enum": [
+              "web",
+              "camel-builder",
+              "manager",
+              "mcp",
+              "discord"
             ]
           },
           "hasSources": {
@@ -15598,6 +15371,29 @@
           "secrets",
           "max",
           "available"
+        ]
+      },
+      "SecretAsk": {
+        "type": "object",
+        "properties": {
+          "asked": {
+            "type": "boolean",
+            "description": "Whether the owner's camel-builder is waiting for this secret"
+          },
+          "hosts": {
+            "description": "Hosts the call asked for. An empty list means signing or platform use only",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inBody": {
+            "description": "Whether the call asked to allow the secret in a request body",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "asked"
         ]
       },
       "SetBotSecret": {

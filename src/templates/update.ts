@@ -2,7 +2,6 @@ import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Bots as BotsService } from "../api/bots.ts";
 import type { Drafts } from "../api/drafts.ts";
-import type { BotWorkers } from "../api/bot-workers.ts";
 import { ApiError, notFound } from "../api/http.ts";
 import { BOT_BANNED_REFUSAL, botBanned, botBannedError } from "../app/bans.ts";
 import type { Versions } from "../app/versions.ts";
@@ -385,15 +384,13 @@ function releasedUiOrNone(dir: string): ReturnType<typeof readReleasedUi> {
 export interface TemplateUpdatesOptions {
   db: Db;
   bots: Pick<BotsService, "releaseSources" | "rollback" | "restoreReleased" | "sourceManifestChanges">;
-  drafts: Pick<Drafts, "version" | "savedMatchesVersion" | "unsaved">;
+  drafts: Pick<Drafts, "version" | "savedMatchesVersion" | "unsaved"> & Partial<Pick<Drafts, "headCommit">>;
   versions: Pick<Versions, "releasedMetadata">;
   enabled?: () => boolean;
   dir?: string;
   changelog?: Changelog;
   released?: Released;
   env?: Record<string, string | undefined>;
-  /** BotWorkers.holds knows about running, queued, and just-starting tasks. Without it, known workers wait. */
-  workers?: Pick<BotWorkers, "holds">;
 }
 
 /** Called by the lease holder. No timer is installed here. */
@@ -437,14 +434,13 @@ export class TemplateUpdates {
     return row;
   }
 
-  private async draftInProgress(live: LiveBot, mode: UpdateMode): Promise<boolean> {
+  private async draftInProgress(live: LiveBot, mode: UpdateMode, options: { skipUnsaved?: boolean } = {}): Promise<boolean> {
     if (!live.source_hash || live.saved_hash !== live.source_hash) return true;
     const { rows: [open] } = await this.options.db.query(`
       select exists(select 1 from builder_agents where open_bot = $1 and updated_at > now() - interval '30 minutes') as builder,
-        exists(select 1 from bot_workers where bot = $1 and started_at is not null) as worker,
         exists(select 1 from manager_briefs where bot = $1 and state in ('pending','sent')) as manager`, [live.bot]);
-    if (open.manager || (mode === "auto" && open.builder) || (open.worker && (!this.options.workers || await this.options.workers.holds(live.bot)))) return true;
-    return this.options.drafts.unsaved(live.bot);
+    if (open.manager || (mode === "auto" && open.builder)) return true;
+    return options.skipUnsaved ? false : this.options.drafts.unsaved(live.bot);
   }
 
   private async load(bot: string, mode: UpdateMode, asked?: readonly string[]): Promise<LoadedPlan> {
@@ -550,8 +546,12 @@ export class TemplateUpdates {
 
   private async stillClean(before: LiveBot, expectedVersion: number, mode: UpdateMode): Promise<boolean> {
     const now = await this.live(before.bot);
-    return now.version === expectedVersion && now.saved_hash === before.saved_hash && now.saved_seq === before.saved_seq
-      && now.saved_snapshot === before.saved_snapshot && !await this.draftInProgress({ ...now, source_hash: before.source_hash }, mode);
+    if (now.version !== expectedVersion || now.saved_hash !== before.saved_hash || now.saved_seq !== before.saved_seq
+      || now.saved_snapshot !== before.saved_snapshot) return false;
+    const head = typeof this.options.drafts.headCommit === "function" ? await this.options.drafts.headCommit(before.bot) : null;
+    if (head !== null && head !== before.saved_snapshot && head !== now.commit_sha) return false;
+    const skipUnsaved = head !== null && (head === before.saved_snapshot || head === now.commit_sha);
+    return !await this.draftInProgress({ ...now, source_hash: before.source_hash }, mode, { skipUnsaved });
   }
 
   private async failed(plan: BotUpdatePlan, mode: UpdateMode, error: unknown): Promise<ApplyResult> {
@@ -618,7 +618,7 @@ export class TemplateUpdates {
       const removed = plan.files.filter(file => file.after === undefined).map(file => file.path);
       const release = (files: Record<string, string>) => this.options.bots.releaseSources(bot, files, {
         ...(options.mode === "request" ? { user: options.user } : {}), ...(removed.length ? { removed } : {}), expectedVersion: live.version!,
-        unchangedManifest: options.mode === "auto",
+        unchangedManifest: options.mode === "auto", skipFastForward: true,
         beforePublish: async () => {
           if ((await this.options.versions.releasedMetadata(bot))?.version !== live.version) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
           if (!await this.stillClean(live, live.version!, options.mode)) throw new ApiError(409, "draft_in_progress", "The draft changed during the check. Publish or discard it first.");

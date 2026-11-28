@@ -796,6 +796,22 @@
       ],
       "data": false,
       "summary": "Help desk bots let staff mark a question \"Check on them\" on the dashboard so it waits in Waiting until someone follows up, and every help desk bot gets its fixes, such as answers that no longer quote a member's words and questions a member deleted or edited that are never shown or repeated again."
+    },
+    {
+      "version": 32,
+      "kind": "normal",
+      "files": [
+        "lib/roblox/README.md",
+        "lib/roblox/config.ts",
+        "lib/roblox/diagnose.ts",
+        "lib/roblox/index.ts",
+        "lib/roblox/pages.ts",
+        "lib/roblox/reads.ts",
+        "lib/roblox/setup.ts",
+        "lib/roblox/sync.ts"
+      ],
+      "data": false,
+      "summary": "Roblox bots add a read-only /roblox status diagnostic and setup check showing configured group, bindings, last successful sync, Discord permission or hierarchy blockers, and optional ranking key state, and harden setup and sync against transient Roblox outages without dropping roles."
     }
   ]
 }

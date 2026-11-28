@@ -1,16 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
-import type { Agents, DefinitionInput } from "@camelai/run";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { BUILDER_BUCKET, type EndUserCredits } from "../app/credits.ts";
-import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
+import { BUILDER_V2_MANAGER_TOOLS_PATH, MANAGER_V2_COMPACT_ON_IDLE, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, v2RecordFromRun, v2RuntimeUrl, type BuilderV2Tenant, type V2Run } from "../app/builder-v2.ts";
 import { CamelRunError, DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
-import { mountDraft } from "./drafts.ts";
 import { guideDoc, leanManagerV2Core, withoutTemplates } from "./guides.ts";
 import { CODE_SKILL_SLUGS } from "./skills.ts";
-import type { BotWorkers, OperatorCall } from "./bot-workers.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 import { botAccess } from "./sharing.ts";
 
@@ -20,7 +17,7 @@ import { botAccess } from "./sharing.ts";
  * to the bot's CamelFS repository (`app_bots.repo_id`).
  *
  * Because its CamelFS repo is mounted natively at `/workspace`, the manager uses CamelRun v2's built-in `files` tools
- * (`read_file`, `edit_file`, `write_file`, `delete_file`, `grep`, `list_files`) directly on relative paths (`bot.ts`,
+ * (`read`, `edit`, `write`, `delete_file`, `grep`, `list_files`) directly on relative paths (`bot.ts`,
  * `NOTES.md`, `lib/...`, `ui/...`), plus the manager MCP tool server (`/builder/mcp/v2/manager`) for `check`, `save`,
  * `preview*`, `use_template`, `logs`, `failures`, `versions`, etc.
  *
@@ -45,17 +42,12 @@ export function managerDefinitionKey(publicUrl: string): string {
   return `camel-bot-manager-${url.host.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 80);
 }
 
-/** Legacy audience helper retained for compatibility. */
-export function managerAudience(tenant: string, publicUrl: string): string {
-  return `urn:camelrun:${tenant}:${managerDefinitionKey(publicUrl)}`;
-}
-
 const MANAGER_V2_SKILLS_NOTE =
   "For exact SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached `<skills>` via `read_skill` and `search_skills`.";
 
 const MANAGER_V2_PREAMBLE = [
   "Your bot's source repository (CamelFS) is mounted directly in your workspace.",
-  "Use your built-in file tools (`read_file` with `offset`/`limit` or bounded `start_line`/`end_line`, `edit_file`, `write_file`, `delete_file`, `grep`, `list_files`) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`), plus Git builtins (`repo_checkpoint`, `repo_restore`, `repo_history`, `repo_diff`) to checkpoint before risky edits, inspect diffs, or revert broken changes.",
+  "Use your built-in file tools (`read` with `offset`/`limit` or bounded `start_line`/`end_line`, `edit`, `write`, `delete_file`, `grep`, `list_files`) with relative paths like `bot.ts`, `NOTES.md`, `lib/...`, and `ui/...` (never prefix with `/bot/`), plus Git builtins (`repo_checkpoint`, `repo_restore`, `repo_history`, `repo_diff`) to checkpoint before risky edits, inspect diffs, or revert broken changes.",
   "Every edit commits directly to the bot's repository HEAD. `check`, `preview`, `preview_ui`, `preview_data`, and `save` all operate directly on HEAD.",
   "Run `check` (or `save` to validate and record HEAD) and `preview` before finishing a brief, and return the structured JSON answer.",
 ].join(" ");
@@ -92,6 +84,10 @@ export const MANAGER_OUTPUT = {
 
 /** A manager agent's runs' limits: its context, as camel-builder's, and a run's time. */
 export const MANAGER_LIMITS = Object.freeze({ contextTokens: 250_000, maxSeconds: 900 });
+/** Explicit step limit for CamelRun v2 manager runs (`POST /v2/agents/:id/runs`). */
+export const MANAGER_V2_MAX_STEPS = 80;
+/** Output token threshold above which an empty completed manager run indicates reasoning-loop exhaustion. */
+export const MANAGER_REASONING_EXHAUSTION_TOKENS = 100_000;
 
 /**
  * The person's own words in a message camel-builder got (a run's prompt): without the blocks camel-bots put before
@@ -115,39 +111,60 @@ export function managerBrief(input: { bot: string; person: { id: string; name: s
   ].join("\n\n");
 }
 
-/** Legacy helper kept for compatibility with callers/tests. */
-export const unknownEndUser = (error: unknown) => {
-  const { status, code, refusal } = error as { status?: number; code?: string; refusal?: string };
-  return status === 404 && code === "NOT_FOUND" && refusal === "Unknown end user";
-};
-
 export type BriefStatus = "queued" | "running" | "done" | "failed" | "asked_back" | "stopped";
 
 /** What a settled run of a manager agent answered: its output, or how it ended without one. */
-export function answerOf(record: RequestRecord): { status: Exclude<BriefStatus, "queued" | "running">; answer: Record<string, unknown>; costUsd: number } {
+export function answerOf(record: RequestRecord): {
+  status: Exclude<BriefStatus, "queued" | "running">;
+  answer: Record<string, unknown>;
+  costUsd: number;
+  errorCode: string | null;
+  outputTokens: number | null;
+} {
   const result = record.outcome?.result;
   const usage = result?.usage;
   const costUsd = Number(usage?.costUsd ?? 0) + Number(usage?.subagentCostUsd ?? 0) + Number(usage?.imageCostUsd ?? 0);
+  const outputTokens = typeof usage?.outputTokens === "number" && Number.isFinite(usage.outputTokens) ? usage.outputTokens : null;
   const stopped = result?.stopped ?? record.stopped;
   if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted" || stopped === "cancelled") {
-    return { status: "stopped", answer: { status: "stopped" }, costUsd };
+    return { status: "stopped", answer: { status: "stopped" }, costUsd, errorCode: result?.code ?? stopped ?? "stopped", outputTokens };
+  }
+  if (result?.code === "turn_limit" || stopped === "turn_limit") {
+    const error = "The manager reached its step/turn limit before finishing. Its HEAD workspace edits are preserved; send a short continuation brief to finish checking and saving.";
+    return {
+      status: "failed",
+      answer: { status: "failed", errorCode: "turn_limit", error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) },
+      costUsd,
+      errorCode: "turn_limit",
+      outputTokens,
+    };
   }
   const output = result?.output as Record<string, unknown> | undefined;
+  const hasReply = typeof result?.reply === "string" && result.reply.trim().length > 0;
+  if (record.status === "completed" && output == null && !hasReply && !record.outcome?.error && !result?.error && !stopped) {
+    const exhausted = outputTokens === null || outputTokens >= MANAGER_REASONING_EXHAUSTION_TOKENS;
+    const errorCode = exhausted ? "empty_reasoning_exhausted" : "empty_output";
+    const error = exhausted
+      ? "The manager exhausted its reasoning/output token budget without returning a final answer. Its HEAD workspace edits are preserved; send a tighter, narrower brief to finish checking and saving."
+      : "The manager ended without returning a structured answer. Its HEAD workspace edits are preserved; send a tighter, narrower brief to finish checking and saving.";
+    return { status: "failed", answer: { status: "failed", errorCode, error }, costUsd, errorCode, outputTokens };
+  }
   if (output && typeof output === "object" && !Array.isArray(output) && !record.outcome?.error && !result?.error && record.status !== "failed") {
     if (typeof output.summary !== "string" || typeof output.saved !== "boolean" ||
         !["passed", "failed", "not_run"].includes(String(output.checks)) || !Array.isArray(output.questions) ||
         output.questions.some(question => typeof question !== "string")) {
-      return { status: "failed", answer: { status: "failed", error: "The manager ended without a valid task result. Its repository changes are preserved; the task may be incomplete." }, costUsd };
+      return { status: "failed", answer: { status: "failed", error: "The manager ended without a valid task result. Its repository changes are preserved; the task may be incomplete." }, costUsd, errorCode: "invalid_output", outputTokens };
     }
     if (output.saved === false && output.checks === "not_run" && Array.isArray(output.questions) && !output.questions.length &&
         (typeof output.summary !== "string" || /^(?:placeholder|x|todo|tbd)?[.!\s]*$/i.test(output.summary.trim()))) {
-      return { status: "failed", answer: { ...output, status: "failed", error: "The manager returned a placeholder without building or checking anything. The task is incomplete; ask it to finish the work." }, costUsd };
+      return { status: "failed", answer: { ...output, status: "failed", error: "The manager returned a placeholder without building or checking anything. The task is incomplete; ask it to finish the work." }, costUsd, errorCode: "placeholder_output", outputTokens };
     }
     const asked = Array.isArray(output.questions) && output.questions.length > 0;
-    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { ...output, status: output.checks === "failed" ? "failed" : "completed" }, costUsd };
+    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { ...output, status: output.checks === "failed" ? "failed" : "completed" }, costUsd, errorCode: output.checks === "failed" ? "checks_failed" : null, outputTokens };
   }
   const error = String(result?.error ?? record.outcome?.error ?? record.error ?? (stopped ? `stopped: ${stopped}` : "it ended without an answer")).slice(0, 500);
-  return { status: "failed", answer: { status: "failed", error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) }, costUsd };
+  const errorCode = typeof result?.code === "string" && result.code ? result.code : stopped ?? null;
+  return { status: "failed", answer: { status: "failed", ...(errorCode ? { errorCode } : {}), error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) }, costUsd, errorCode, outputTokens };
 }
 
 export interface Brief { id: string; bot: string; agent: string; person: string; builderAgent: string; request: string; notice: string; state: string; status: BriefStatus; createdAt: Date }
@@ -163,9 +180,9 @@ export interface ManagerNotice {
 export interface ManagersConfig {
   db: Db;
   publicUrl: string;
-  /** CamelRun v2 tenant credentials (uses BUILDER_V2_RUNTIME unless `v2Url` is set). */
+  /** CamelRun v2 tenant credentials (uses BUILDER_V2_RUNTIME unless `v2Url` or `v2Tenant.url` is set). */
   v2Tenant?: BuilderV2Tenant;
-  /** Optional override base URL for CamelRun v2 (defaults to BUILDER_V2_RUNTIME). */
+  /** Optional override base URL for CamelRun v2 (defaults to v2Tenant.url or BUILDER_V2_RUNTIME). */
   v2Url?: string;
   /** Optional API key fallback when `v2Tenant` is omitted (e.g. unit tests). */
   v2ApiKey?: string;
@@ -173,13 +190,6 @@ export interface ManagersConfig {
   v2Fetch?: typeof globalThis.fetch;
   /** MCP server URL for v2 manager tools (defaults to `<publicUrl>/builder/mcp/v2/manager`). */
   managerToolsUrl?: string;
-  /** Legacy v1 test-harness fields (used only when v2 credentials are absent). */
-  agents?: Agents;
-  toolsUrl?: string;
-  tenantId?: () => Promise<string>;
-  call?: OperatorCall;
-  thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
-  draft?: (bot: string) => Promise<{ id: string }>;
   /** Ensure the bot has a CamelFS repository and return its `repoId`. */
   ensureRepo: (bot: string) => Promise<string>;
   /** Read the current CamelFS HEAD commit SHA for `bot` (for recording brief `base_commit` / `end_commit`). */
@@ -191,12 +201,12 @@ export interface ManagersConfig {
   useSkills?: boolean;
   /** What a person hears when their camel-builder day is used up (Builder.dayUsed). */
   dayUsed?: () => string;
-  /** Legacy worker hold check (always false once v1 workers are gone). */
-  workers?: Pick<BotWorkers, "holds">;
   /** Local Postgres end-user credits (enforced on every v2 manager run). */
   credits?: EndUserCredits;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
   followMs?: number;
+  /** Optional serverless/queue hook invoked when `follow(id)` is called with `followMs === 0`. */
+  onFollow?: (id: string) => void;
 }
 
 const CALL_MS = 15_000;
@@ -223,12 +233,8 @@ export class BotManagers {
     this.config = config;
   }
 
-  private get hasV2(): boolean {
-    return Boolean(this.config.v2Tenant?.apiKey ?? this.config.v2ApiKey);
-  }
-
   private get v2BaseUrl(): string {
-    return (this.config.v2Url ?? BUILDER_V2_RUNTIME).replace(/\/+$/, "");
+    return (this.config.v2Url ?? v2RuntimeUrl(this.config.v2Tenant)).replace(/\/+$/, "");
   }
 
   private get v2ApiKey(): string {
@@ -270,24 +276,8 @@ export class BotManagers {
   }
 
   private async upsertDefinition(): Promise<string> {
-    const { publicUrl, model, thinking } = this.config;
+    const { publicUrl, model } = this.config;
     const slug = managerDefinitionKey(publicUrl);
-    if (!this.hasV2 && this.config.agents && this.config.tenantId) {
-      const toolsUrl = this.config.toolsUrl ?? new URL("/builder/mcp", publicUrl).toString();
-      const body = {
-        name: "camel-bot-manager",
-        description: "A camel-bots bot's manager agent: writes its code from the briefs its people's camel-builders send it",
-        systemPrompt: managerInstructions(this.config.templates !== false),
-        fileTools: true,
-        ...DATA_POLICY,
-        ...(model ? { model } : {}),
-        ...(thinking ? { thinkingLevel: thinking } : {}),
-        runLimits: { ...MANAGER_LIMITS },
-        mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" as const }, exposure: "direct" as const, audience: managerAudience(await this.config.tenantId(), publicUrl) }],
-        applyOnUpdate: true,
-      };
-      return (await this.config.agents.runtime.upsertDefinition(slug, body as DefinitionInput)).id;
-    }
     const toolsUrl = this.config.managerToolsUrl ?? new URL(BUILDER_V2_MANAGER_TOOLS_PATH, publicUrl).toString();
     const useSkills = this.config.useSkills !== false;
     await this.v2Call("PUT", `/definitions/${encodeURIComponent(slug)}`, {
@@ -296,7 +286,8 @@ export class BotManagers {
       ...DATA_POLICY,
       ...(model ? { model } : {}),
       spendLimitUsd: 0,
-      compactThresholdTokens: V2_COMPACT_THRESHOLD_TOKENS,
+      compactThresholdTokens: MANAGER_V2_COMPACT_THRESHOLD_TOKENS,
+      compactOnIdle: MANAGER_V2_COMPACT_ON_IDLE,
       builtins: ["files", "human", "web_search", "web_fetch"],
       ...(useSkills ? { skills: [...CODE_SKILL_SLUGS] } : {}),
       mcpServers: [{ name: "bot", url: toolsUrl, auth: { type: "runtime" }, audience: toolsUrl }],
@@ -324,13 +315,6 @@ export class BotManagers {
    * definition (`PUT /v2/definitions/:slug`) and bound directly to the bot's CamelFS `repoId`.
    */
   async ensure(owner: string, bot: string): Promise<string> {
-    if (!this.hasV2 && this.config.agents) {
-      const { session } = await this.config.agents.runtime.upsertAgent(managerKey(this.config.publicUrl, bot), {
-        definition: await this.definitionId(), subject: owner, context: { builder: "manager", bot }, name: "bot-manager", bucket: BUILDER_BUCKET,
-      });
-      await this.config.db.query("insert into bot_managers (bot, agent) values ($1, $2) on conflict (bot) do update set agent = excluded.agent", [bot, session.id]);
-      return session.id;
-    }
     const definition = await this.definitionId();
     const cacheKey = `${bot}:${owner}:${definition}`;
     const cached = this.ensured.get(cacheKey);
@@ -402,7 +386,6 @@ export class BotManagers {
 
   async dispatch(bot: string): Promise<void> {
     for (let turns = 0; turns < 50; turns++) {
-      if (this.config.workers && await this.config.workers.holds(bot)) return;
       const claimed = await this.locked(bot, async sql => {
         if ((await sql.query("select 1 from manager_briefs where bot = $1 and state = 'sent'", [bot])).rowCount) return "busy" as const;
         const { rows: [next] } = await sql.query("select * from manager_briefs where bot = $1 and state = 'pending' order by created_at, id limit 1", [bot]);
@@ -422,11 +405,6 @@ export class BotManagers {
     }
   }
 
-  private async nameOf(sql: Sql | Db, person: string): Promise<string> {
-    const { rows: [row] } = await sql.query<{ name: string | null }>("select name from users where id = $1", [person]);
-    return row?.name ?? person;
-  }
-
   /**
    * Give a claimed brief to the bot's CamelRun v2 manager agent (`POST /v2/agents/:id/runs`).
    * Enforces `LocalEndUserCredits` (`spendLimitUsd` + `trackV2Run`, always `whileRunning: "queue"`).
@@ -434,62 +412,49 @@ export class BotManagers {
   private async give(brief: any, resend = false): Promise<void> {
     const { db } = this.config;
     try {
-      if (!this.hasV2 && this.config.agents && this.config.call && this.config.draft) {
-        await mountDraft(this.config.agents.runtime, brief.agent, await this.config.draft(brief.bot));
-        const body = {
-          text: brief.prompt, requestId: brief.request, from: { id: brief.person, name: await this.nameOf(db, brief.person) }, bucket: BUILDER_BUCKET, output: { schema: MANAGER_OUTPUT }, metadata: { brief: brief.id },
-        };
-        try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/prompt`, { ...body, endUser: brief.person }, CALL_MS, "send the brief to the bot's manager agent"); }
-        catch (error) {
-          if (!unknownEndUser(error)) throw error;
-          console.error(JSON.stringify({ type: "manager_brief_payer_fallback", brief: brief.id, person: brief.person, error: (error as Error).message.slice(0, 300) }));
-          await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/prompt`, body, CALL_MS, "send the brief to the bot's manager agent");
+      let spendLimitUsd: number | undefined;
+      if (this.config.credits && typeof this.config.credits.remaining === "function") {
+        const rem = await this.config.credits.remaining(brief.person, BUILDER_BUCKET);
+        if (!rem.allowed) {
+          const message = this.config.dayUsed?.() ?? rem.refusal ?? "Daily AI credit limit reached.";
+          await db.query(
+            "update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'",
+            [brief.id, message, JSON.stringify({ status: "failed", error: message })],
+          );
+          this.follow(brief.id);
+          return;
         }
-        console.log(JSON.stringify({ type: resend ? "manager_brief_resent" : "manager_brief_sent", brief: brief.id, bot: brief.bot, agent: brief.agent, person: brief.person }));
-      } else {
-        let spendLimitUsd: number | undefined;
-        if (this.config.credits?.isLocal) {
-          const rem = await this.config.credits.remaining(brief.person, BUILDER_BUCKET);
-          if (!rem.allowed) {
-            const message = this.config.dayUsed?.() ?? rem.refusal ?? "Daily AI credit limit reached.";
-            await db.query(
-              "update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'",
-              [brief.id, message, JSON.stringify({ status: "failed", error: message })],
-            );
-            this.follow(brief.id);
-            return;
-          }
-          if (rem.enabled) spendLimitUsd = this.config.credits.gptSpendLimitUsd(rem.rawUsd);
-        }
-
-        const baseCommit = !resend && !brief.base_commit && this.config.headCommit
-          ? await this.config.headCommit(brief.bot).catch(() => null)
-          : null;
-        if (baseCommit) {
-          await db.query("update manager_briefs set base_commit = coalesce(base_commit, $2) where id = $1", [brief.id, baseCommit]).catch(() => {});
-        }
-
-        const run = await this.v2Call<V2Run>("POST", `/agents/${encodeURIComponent(brief.agent)}/runs`, {
-          prompt: brief.prompt,
-          actor: brief.person,
-          idempotencyKey: brief.request,
-          // Always "queue": preserves per-bot FIFO ordering and is mandatory whenever spendLimitUsd is set.
-          whileRunning: "queue",
-          outputSchema: MANAGER_OUTPUT,
-          ...(spendLimitUsd !== undefined ? { spendLimitUsd } : {}),
-          wait: false,
-        });
-
-        if (run?.id) {
-          await db.query("update manager_briefs set v2_run_id = $2 where id = $1", [brief.id, run.id]).catch(() => {});
-          if (this.config.credits?.isLocal) {
-            void this.config.credits.trackV2Run(run.id, brief.agent, brief.person, BUILDER_BUCKET).catch(error => {
-              console.error(JSON.stringify({ type: "local_credit_manager_track_failed", brief: brief.id, run: run.id, error: (error as Error).message }));
-            });
-          }
-        }
-        console.log(JSON.stringify({ type: resend ? "manager_brief_resent" : "manager_brief_sent", brief: brief.id, bot: brief.bot, agent: brief.agent, run: run?.id ?? null, person: brief.person }));
+        if (rem.enabled) spendLimitUsd = this.config.credits.gptSpendLimitUsd(rem.rawUsd);
       }
+
+      const baseCommit = !resend && !brief.base_commit && this.config.headCommit
+        ? await this.config.headCommit(brief.bot).catch(() => null)
+        : null;
+      if (baseCommit) {
+        await db.query("update manager_briefs set base_commit = coalesce(base_commit, $2) where id = $1", [brief.id, baseCommit]).catch(() => {});
+      }
+
+      const run = await this.v2Call<V2Run>("POST", `/agents/${encodeURIComponent(brief.agent)}/runs`, {
+        prompt: brief.prompt,
+        actor: brief.person,
+        idempotencyKey: brief.request,
+        // Always "queue": preserves per-bot FIFO ordering and is mandatory whenever spendLimitUsd is set.
+        whileRunning: "queue",
+        maxSteps: MANAGER_V2_MAX_STEPS,
+        outputSchema: MANAGER_OUTPUT,
+        ...(spendLimitUsd !== undefined ? { spendLimitUsd } : {}),
+        wait: false,
+      });
+
+      if (run?.id) {
+        await db.query("update manager_briefs set v2_run_id = $2 where id = $1", [brief.id, run.id]).catch(() => {});
+        if (this.config.credits && typeof this.config.credits.trackV2Run === "function") {
+          void this.config.credits.trackV2Run(run.id, brief.agent, brief.person, BUILDER_BUCKET).catch(error => {
+            console.error(JSON.stringify({ type: "local_credit_manager_track_failed", brief: brief.id, run: run.id, error: (error as Error).message }));
+          });
+        }
+      }
+      console.log(JSON.stringify({ type: resend ? "manager_brief_resent" : "manager_brief_sent", brief: brief.id, bot: brief.bot, agent: brief.agent, run: run?.id ?? null, person: brief.person }));
     } catch (error) {
       this.invalidateEnsured(brief.bot);
       const status = (error as { status?: number }).status;
@@ -510,16 +475,16 @@ export class BotManagers {
 
   private async undo(brief: { id: string; bot: string; agent: string; request: string }, why: "removed" | "requested") {
     try {
-      if (!this.hasV2 && this.config.call) {
-        await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/abort`, { requestId: brief.request }, CALL_MS, "stop the manager agent's brief");
-      } else {
-        await this.v2Call("POST", `/agents/${encodeURIComponent(brief.agent)}/abort`, {});
-      }
+      await this.v2Call("POST", `/agents/${encodeURIComponent(brief.agent)}/abort`, {});
     } catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     console.log(JSON.stringify({ type: "manager_brief_stopped", brief: brief.id, bot: brief.bot, why }));
   }
 
   follow(id: string) {
+    if (this.config.followMs === 0) {
+      this.config.onFollow?.(id);
+      return;
+    }
     if (this.following.has(id)) return;
     this.following.add(id);
     const until = Date.now() + (this.config.followMs ?? 2 * MANAGER_LIMITS.maxSeconds * 1000);
@@ -567,18 +532,8 @@ export class BotManagers {
       return this.step(id, waitSeconds);
     }
     if (row.state === "sent") {
-      let v2Run: V2Run | null = null;
-      let record: RequestRecord | null = null;
-      if (!this.hasV2 && this.config.call) {
-        try {
-          record = await this.config.call("GET", `/v1/agents/${encodeURIComponent(row.agent)}/requests/${encodeURIComponent(row.request)}${waitSeconds ? `?wait=${waitSeconds}` : ""}`, undefined, (waitSeconds + 10) * 1000, "read the manager agent's run") as RequestRecord;
-        } catch (error) {
-          if ((error as { status?: number }).status !== 404) throw error;
-        }
-      } else {
-        v2Run = await this.readV2Run(row.agent, row.request, waitSeconds);
-        record = v2Run ? v2RecordFromRun(v2Run, row.request) : null;
-      }
+      const v2Run = await this.readV2Run(row.agent, row.request, waitSeconds);
+      const record = v2Run ? v2RecordFromRun(v2Run, row.request) : null;
       if (!record) {
         if (Date.now() - new Date(row.sent_at ?? row.created_at).getTime() <= NEVER_TAKEN.resendMs) {
           if (waitSeconds) await pause(1_000);
@@ -595,14 +550,10 @@ export class BotManagers {
         const began = record.began ?? record.startedAt ?? new Date(row.sent_at ?? row.created_at).getTime();
         if (row.error === MANAGER_STOP_REQUESTED || (Number.isFinite(began) && Date.now() - began > MANAGER_OVERDUE_MS)) {
           if (row.error !== MANAGER_STOP_REQUESTED) await db.query("update manager_briefs set error = $2 where id = $1 and state = 'sent'", [id, MANAGER_TIMEOUT]);
-          if (!this.hasV2 && this.config.call) {
-            await this.config.call("POST", `/v1/agents/${encodeURIComponent(row.agent)}/abort`, { requestId: row.request }, CALL_MS, row.error === MANAGER_STOP_REQUESTED ? "stop the requested manager brief" : "stop an overdue manager brief");
-          } else {
-            await this.v2Call("POST", `/agents/${encodeURIComponent(row.agent)}/abort`, {});
-          }
+          await this.v2Call("POST", `/agents/${encodeURIComponent(row.agent)}/abort`, {});
         }
-        if (row.status === "queued" && (v2Run ? v2Run.status === "running" : (record.began !== undefined || record.startedAt !== undefined))) {
-          await db.query("update manager_briefs set status = 'running', v2_run_id = coalesce(v2_run_id, $2) where id = $1 and status = 'queued'", [id, v2Run?.id ?? null]);
+        if (row.status === "queued" && v2Run?.status === "running") {
+          await db.query("update manager_briefs set status = 'running', v2_run_id = coalesce(v2_run_id, $2) where id = $1 and status = 'queued'", [id, v2Run.id]);
         }
         return false;
       } else {
@@ -613,17 +564,21 @@ export class BotManagers {
         const answer = timedOut ? { ...settled.answer, status: "failed", error: MANAGER_TIMEOUT }
           : row.error === MANAGER_STOP_REQUESTED && settled.status === "stopped" ? { ...settled.answer, note: MANAGER_STOP_REQUESTED } : settled.answer;
         const endCommit = this.config.headCommit ? await this.config.headCommit(row.bot).catch(() => null) : null;
-        await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, v2_run_id = coalesce(v2_run_id, $6), end_commit = coalesce(end_commit, $7), ended_at = now(),
+        const errorText = typeof answer.error === "string" ? answer.error : null;
+        const ended = await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, v2_run_id = coalesce(v2_run_id, $6), end_commit = coalesce(end_commit, $7), ended_at = now(),
             saved_hash = case when ($3::jsonb ->> 'saved')::boolean then (select saved_hash from app_bots where bot = manager_briefs.bot) end
-          where id = $1 and state = 'sent'`, [id, status, JSON.stringify(answer), typeof answer.error === "string" ? answer.error : null, costUsd, v2Run?.id ?? null, endCommit]);
+          where id = $1 and state = 'sent' returning id`, [id, status, JSON.stringify(answer), errorText, costUsd, v2Run?.id ?? null, endCommit]);
+        if (!ended.rowCount) return true;
         const objective = typeof answer.objective === "string" ? answer.objective.replace(/\s+/g, " ").trim().slice(0, 200) : "";
         if (objective) await db.query("update bot_managers set objective = $2, objective_at = now() where bot = $1", [row.bot, objective]);
-        if (v2Run && this.config.credits?.isLocal) {
+        if (v2Run && this.config.credits && typeof this.config.credits.settleV2Run === "function") {
           await this.config.credits.settleV2Run(v2Run.id, row.person, BUILDER_BUCKET, costUsd, row.agent, v2Run.startedAt).catch(error => {
             console.error(JSON.stringify({ type: "local_credit_manager_settle_failed", brief: id, run: v2Run.id, bot: row.bot, person: row.person, error: (error as Error).message }));
           });
         }
-        console.log(JSON.stringify({ type: "manager_brief_ended", brief: id, run: v2Run?.id ?? null, bot: row.bot, person: row.person, status, costUsd }));
+        const errorCode = timedOut ? "timeout" : settled.errorCode;
+        const outputTokens = typeof v2Run?.usage?.outputTokens === "number" ? v2Run.usage.outputTokens : settled.outputTokens;
+        console.log(JSON.stringify({ type: "manager_brief_ended", brief: id, run: v2Run?.id ?? null, bot: row.bot, person: row.person, status, costUsd, errorCode, error: errorText, outputTokens }));
       }
       await this.dispatch(row.bot).catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", bot: row.bot, error: (error as Error).message })));
     }
@@ -632,9 +587,14 @@ export class BotManagers {
 
   private async deliver(id: string): Promise<boolean> {
     const { db } = this.config;
-    const { rows: [row] } = await db.query(`select t.*, d.name, t.created_at < now() - interval '${DELIVER_FOR}' as stale
+    const { rows: [row] } = await db.query(`select t.*, d.name, t.created_at < now() - interval '${DELIVER_FOR}' as stale,
+        (select c.detail->'name'->>'from' from bot_changes c
+          where c.bot = t.bot and c.kind = 'renamed' and c.at >= t.created_at
+          order by c.at asc, c.id asc limit 1) as renamed_from
       from manager_briefs t left join discord_bots d using (bot) where t.id = $1`, [id]);
     if (!row || row.state !== "ended") return true;
+    const currentName = row.name ?? row.bot;
+    const renamedFrom = typeof row.renamed_from === "string" && row.renamed_from && row.renamed_from !== currentName ? row.renamed_from : undefined;
     try {
       await this.config.sendNotice({
         originalBuilder: row.builder_agent, owner: row.person, requestId: row.notice, v2RunId: row.v2_run_id ?? null,
@@ -643,8 +603,8 @@ export class BotManagers {
           const answer = still ? row.output ?? { status: "failed", error: row.error ?? "it ended without an answer" }
             : { status: "stopped", note: "They no longer work on this bot, so its manager's answer isn't shown." };
           return {
-            text: managerAnswerBlock(row.name ?? row.bot, row.agent, answer, row.id),
-            from: { id: row.person, name: `@${row.name ?? row.bot}'s manager` }, metadata: { brief: id },
+            text: managerAnswerBlock(currentName, row.agent, answer, row.id, { botId: row.bot, ...(renamedFrom ? { renamedFrom } : {}) }),
+            from: { id: row.person, name: `@${currentName}'s manager` }, metadata: { brief: id },
           };
         },
       });
@@ -661,29 +621,65 @@ export class BotManagers {
     return true;
   }
 
-  async sweep(): Promise<void> {
-    const { rows } = await this.config.db.query(`select id from manager_briefs where state in ('pending', 'sent', 'ended') and ($1::text is null or id > $1) order by id limit 200`, [this.sweepAfter]);
-    this.sweepAfter = rows.length === 200 ? rows[rows.length - 1]!.id : null;
-    for (const { id } of rows) {
-      if (this.following.has(id)) continue;
-      try { await this.step(id); }
-      catch (error) { console.error(JSON.stringify({ type: "manager_brief_sweep_failed", brief: id, error: (error as Error).message })); }
+  /** List open brief IDs prioritized so active (`sent`/`pending`) briefs are never starved by `ended` delivery retries. */
+  async openBriefIds(limit = 60): Promise<string[]> {
+    const { rows } = await this.config.db.query<{ id: string }>(
+      `select id from manager_briefs
+       where state in ('pending', 'sent', 'ended')
+       order by case state when 'sent' then 0 when 'pending' then 1 else 2 end, created_at asc
+       limit $1`,
+      [Math.max(1, Math.min(200, limit))],
+    );
+    return rows.map(r => r.id);
+  }
+
+  async sweep(limit = 40, randomOrder = false): Promise<void> {
+    const { rows } = randomOrder
+      ? await this.config.db.query(
+          `select id from manager_briefs
+           where state in ('pending', 'sent', 'ended')
+           order by case state when 'sent' then 0 when 'pending' then 1 else 2 end, random()
+           limit $1`,
+          [limit],
+        )
+      : await this.config.db.query(
+          `select id from manager_briefs where state in ('pending', 'sent', 'ended') and ($1::text is null or id > $1) order by id limit $2`,
+          [this.sweepAfter, limit],
+        );
+    if (!randomOrder) {
+      this.sweepAfter = rows.length === limit ? rows[rows.length - 1]!.id : null;
+    }
+    const ids = rows.map(r => r.id as string).filter(id => !this.following.has(id));
+    // Keep in-process concurrency <= 3 so per-Worker PG pools never hit connection timeouts.
+    const concurrency = 3;
+    for (let i = 0; i < ids.length; i += concurrency) {
+      await Promise.all(
+        ids.slice(i, i + concurrency).map(async (id) => {
+          try { await this.step(id); }
+          catch (error) { console.error(JSON.stringify({ type: "manager_brief_sweep_failed", brief: id, error: (error as Error).message })); }
+        }),
+      );
     }
   }
 
   /** Whether the bot's v2 manager agent works on a brief now (one under way or queued). */
   async busy(bot: string): Promise<boolean> {
-    const { rows: [row] } = await this.config.db.query<{ agent: string; open: boolean }>(`
+    const { rows: [row] } = await this.config.db.query<{ agent: string; open_id: string | null }>(`
       select coalesce(m.v2_agent, m.agent) as agent,
-        exists (select 1 from manager_briefs t where t.bot = m.bot and t.state in ('pending', 'sent')) as open
+        (select t.id from manager_briefs t where t.bot = m.bot and t.state in ('pending', 'sent') order by t.created_at, t.id limit 1) as open_id
       from bot_managers m where m.bot = $1`, [bot]);
     if (!row) return false;
-    if (row.open) return true;
+    if (row.open_id) {
+      // Opportunistically advance an open brief on demand so stateless Workers settle finished runs immediately on Publish.
+      const done = await this.step(row.open_id, 0).catch(() => false);
+      if (!done) return true;
+      const { rows: [still] } = await this.config.db.query<{ open: boolean }>(
+        "select exists (select 1 from manager_briefs t where t.bot = $1 and t.state in ('pending', 'sent')) as open",
+        [bot],
+      );
+      if (still?.open) return true;
+    }
     try {
-      if (!this.hasV2 && this.config.call) {
-        const found = await this.config.call("GET", `/v1/agents/${encodeURIComponent(row.agent)}`, undefined, 5_000, "read the manager agent") as { busy?: boolean; queuedRuns?: number };
-        return found.busy === true || (found.queuedRuns ?? 0) > 0;
-      }
       const found = await this.v2Call<{ status?: string; activeRunId?: string | null }>("GET", `/agents/${encodeURIComponent(row.agent)}`, undefined, 5_000);
       return found.status === "running" || Boolean(found.activeRunId);
     } catch (error) {
@@ -704,7 +700,6 @@ export class BotManagers {
       [agent, request],
     );
     if (row) return { id: row.id, person: row.person };
-    if (!this.hasV2) return null;
     try {
       const run = await this.v2Call<V2Run>("GET", `/agents/${encodeURIComponent(agent)}/runs/${encodeURIComponent(request)}`, undefined, 5_000);
       if (run?.idempotencyKey) {
@@ -792,8 +787,12 @@ export class BotManagers {
     });
     if (!stopped) return false;
     if (stopped.state === "sent") await this.undo(stopped, "requested");
-    this.follow(id);
-    if (stopped.state === "pending") await this.dispatch(stopped.bot);
+    if (stopped.state === "pending") {
+      await this.dispatch(stopped.bot);
+      await this.deliver(id).catch(() => false);
+    } else {
+      this.follow(id);
+    }
     return true;
   }
 
@@ -813,11 +812,7 @@ export class BotManagers {
     const agent = await this.agentOf(bot);
     if (!agent) return;
     try {
-      if (!this.hasV2 && this.config.call) {
-        await this.config.call("DELETE", `/v1/agents/${encodeURIComponent(agent)}`, undefined, CALL_MS, "delete the manager agent");
-      } else {
-        await this.v2Call("DELETE", `/agents/${encodeURIComponent(agent)}`);
-      }
+      await this.v2Call("DELETE", `/agents/${encodeURIComponent(agent)}`);
     } catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     await this.config.db.query("delete from bot_managers where bot = $1", [bot]);
   }

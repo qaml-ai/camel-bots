@@ -2,18 +2,20 @@
 // and limits reported.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { draftOf } from "../src/api/drafts.ts";
+import { draftOfRepo } from "../src/api/drafts.ts";
 import { draftKey } from "../src/api/builder.ts";
 import { BUNDLE_LIMITS } from "../src/runtime/index.ts";
 
 const file = (path: string, content: string | Buffer) => ({
-  path: `/${path}`, version: 1, size: Buffer.byteLength(content), updatedAt: 0, contentType: "text/plain", sha256: "",
-  ...(typeof content === "string" ? { text: content } : { data: content.toString("base64") }),
+  path, size: Buffer.byteLength(content), mode: 0o644, hash: "",
+  binary: Buffer.isBuffer(content),
+  content: typeof content === "string" ? content : null,
+  base64: Buffer.isBuffer(content) ? content.toString("base64") : null,
 });
 
 test("files that cannot be a bot's are left out; large single files are accepted; non-text files are a problem", () => {
   const bigText = "x".repeat(600 * 1024);
-  const draft = draftOf([
+  const draft = draftOfRepo([
     file("bot.ts", "x"), file("notes.txt", "scratch"), file("NOTES.md", "ideas"), file("big.ts", bigText),
     file("lib/blob.ts", Buffer.from([0xff, 0xfe])),
   ]);
@@ -25,7 +27,7 @@ test("files that cannot be a bot's are left out; large single files are accepted
 });
 
 test("too many files is a problem, and none of them are the bot's", () => {
-  const draft = draftOf(Array.from({ length: BUNDLE_LIMITS.files + 1 }, (_, index) => file(`lib/f${index}.ts`, "x")));
+  const draft = draftOfRepo(Array.from({ length: BUNDLE_LIMITS.files + 1 }, (_, index) => file(`lib/f${index}.ts`, "x")));
   assert.deepEqual(draft, { files: {}, problems: [{ message: `A bot has at most ${BUNDLE_LIMITS.files} files` }], ignored: [] });
 });
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BotAgents } from "../src/app/agents.ts";
+import { V2_COMPACT_ON_IDLE } from "../src/app/builder-v2.ts";
 import { migrate } from "../src/db.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -84,6 +85,7 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
   ]);
   assert.equal(calls[0]!.auth, "Bearer cr_live_v2_key");
   assert.equal(calls[0]!.body.model, "azure/gpt-6.1-terra");
+  assert.deepEqual(calls[0]!.body.compactOnIdle, V2_COMPACT_ON_IDLE);
   assert.equal(calls[0]!.body.thinking, undefined);
   assert.equal(calls[0]!.body.thinkingLevel, undefined);
   assert.equal(calls[0]!.body.reasoning, undefined);
@@ -121,6 +123,7 @@ test("BotAgents with v2Agents skips v1 definitions and runs live turns, aborts, 
     "POST /v2/agents/agt_1234567890abcdef/runs",
   ]);
   assert.equal(calls[beforeUpgrade]!.body.model, "azure/gpt-6.1-terra-next");
+  assert.deepEqual(calls[beforeUpgrade]!.body.compactOnIdle, V2_COMPACT_ON_IDLE);
 
   // 3. Stop and reset route through v2 abort and delete.
   const beforeStop = calls.length;
@@ -193,5 +196,6 @@ test("BotAgents with v2Agents skips CamelFS repo provisioning when agent has no 
     `PUT /v2/agents/${agents.agentKey("bot2", "chat", "conv-1")}`,
     "POST /v2/agents/agt_nofiles_1/runs",
   ]);
+  assert.deepEqual(calls[0]!.body.compactOnIdle, V2_COMPACT_ON_IDLE);
   assert.deepEqual(calls[0]!.body.mcpServers[0].allowTools, ["allowed_tool"]);
 });

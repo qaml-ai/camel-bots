@@ -10,7 +10,7 @@ import type {
   ManagerBriefState, TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, SecretAsk, TokenRequest, TokenRequestAnswer, StartIdea, Version, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -165,12 +165,6 @@ export interface Api {
   preview(id: string, request: PreviewRequest): Promise<PreviewRun>;
   /** The test channel's runs written after `after` (a rev); with `wait`, waits a while for one (until `signal` aborts). */
   previewRuns(id: string, after: number, options?: { wait?: boolean; signal?: AbortSignal }): Promise<PreviewRuns>;
-  /** A simulated voice call against the saved code: each line a speech run here; the call's timeline. */
-  /** A live voice test of the saved code: a camelRun call the browser joins (409 voice_test_unavailable where there's none). */
-  startVoiceTest(id: string, options: VoiceTestOptions): Promise<VoiceTest>;
-  /** What the live call heard: a speech run here, its spoken answer said in the call. */
-  voiceTestHeard(id: string, session: string, heard: { text: string; as?: "alex" | "sam" }): Promise<PreviewRun>;
-  endVoiceTest(id: string, session: string): Promise<void>;
   /** A voice's preview: `text` (else a line with the bot's name) said in `voice`, as audio (429 voice_preview_limit past 30 an hour). */
   previewVoice(id: string, voice: string, text?: string): Promise<Blob>;
   resetPreview(id: string): Promise<void>;
@@ -297,6 +291,7 @@ export interface Api {
   removeServerBotPicture(guildId: string, botId: string, id: string, preview: boolean): Promise<void>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
+  botSecretAsk(id: string, name: string): Promise<SecretAsk>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
   setBotSecret(id: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<BotSecret>;
   removeBotSecret(id: string, name: string): Promise<void>;
@@ -328,8 +323,6 @@ export interface Api {
   /** Stop only a manager brief sent by this user, preserving other people's queued work. */
   stopManagerBrief(briefId: string): Promise<void>;
   managerBrief(briefId: string): Promise<ManagerBriefState>;
-  /** A browser token to watch camel-builder's workers' own streams (their steps, live wherever they run). */
-  workerToken(): Promise<WorkerToken>;
 
   /** Bring your own Discord app: tokens go in, never come out. */
   apps(): Promise<DiscordApp[]>;

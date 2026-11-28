@@ -3,6 +3,7 @@ import { schema, tool, type Tool, type ToolContext, type Tools } from "@camelai/
 import { bearerToken, serveTools, verifyRuntimeToken, type RuntimeIdentity } from "@camelai/run/server";
 import { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
+import { v2RuntimeUrl, type BuilderV2Tenant } from "../app/builder-v2.ts";
 import { CamelRunError, type CamelRun } from "../app/camelrun.ts";
 import { creditRefused } from "../app/credits.ts";
 import type { Mailer } from "../api/issue-reports.ts";
@@ -231,7 +232,9 @@ export interface TriageConfig {
   /** Where camelRun reaches this app: the tool server is `<publicUrl>/ops/triage/mcp`, and the agent's key is the URL's (triageKey). */
   publicUrl: string;
   camelRun: CamelRun;
-  /** camelRun's URL, whose keys verify the identity tokens; `fetch` for tests. */
+  /** CamelRun v2 tenant credentials (signs identity tokens in production). */
+  v2Tenant?: BuilderV2Tenant;
+  /** camelRun's URL, whose keys verify the identity tokens when `v2Tenant` is unset; `fetch` for tests. */
   runtime: { url: string; fetch?: typeof globalThis.fetch };
   github: GitHubApp;
   /** dry-run unless told otherwise. */
@@ -398,9 +401,10 @@ export class Triage {
     let serve: (request: Request) => Promise<Response>;
     try {
       serve = await (this.server ??= (async () => {
-        const tenant = await this.config.camelRun.tenant();
+        const tenant = this.config.v2Tenant?.tenantId ?? await this.config.camelRun.tenant();
+        const runtime = this.config.v2Tenant ? v2RuntimeUrl(this.config.v2Tenant) : this.config.runtime.url;
         return serveTools(this.toolset(), {
-          runtime: this.config.runtime.url, tenant, audience: triageAudience(tenant, this.config.publicUrl),
+          runtime, tenant, audience: triageAudience(tenant, this.config.publicUrl),
           ...(this.config.runtime.fetch ? { fetch: this.config.runtime.fetch } : {}),
         });
       })().catch(error => { this.server = undefined; throw error; }));
@@ -438,16 +442,17 @@ export class Triage {
       console.error(JSON.stringify({ type: "triage_github_token", outcome: "refused", status, why, ...extra }));
       return json(status, { error: why });
     };
-    const { camelRun, runtime, publicUrl, github } = this.config;
+    const { camelRun, runtime, v2Tenant, publicUrl, github } = this.config;
     const deadline = AbortSignal.timeout(this.config.exchangeDeadlineMs ?? 4_000);
     const unavailable = (error: unknown) => { console.error(JSON.stringify({ type: "triage_github_token", outcome: "unavailable", error: scrub(error, 200) })); return json(503, { error: "unavailable: try again" }); };
     let tenant: string;
-    try { tenant = this.tenantId ??= await camelRun.tenant(deadline); }
+    try { tenant = this.tenantId ??= v2Tenant?.tenantId ?? await camelRun.tenant(deadline); }
     catch (error) { return unavailable(error); }
     const bearer = bearerToken(request);
     if (!bearer) return refuse(401, "no token");
     let verified: Awaited<ReturnType<typeof verifyRuntimeToken>>;
-    try { verified = await verifyRuntimeToken(bearer, { runtime: runtime.url, tenant, audience: githubTokenAudience(tenant, publicUrl), ...(runtime.fetch ? { fetch: runtime.fetch } : {}) }); }
+    const verifyUrl = v2Tenant ? v2RuntimeUrl(v2Tenant) : runtime.url;
+    try { verified = await verifyRuntimeToken(bearer, { runtime: verifyUrl, tenant, audience: githubTokenAudience(tenant, publicUrl), ...(runtime.fetch ? { fetch: runtime.fetch } : {}) }); }
     catch { return refuse(401, "the token is not camelRun's for this endpoint"); }
     const claims = verified.claims as { exchange?: { server?: unknown; url?: unknown }; agent?: unknown; definition?: unknown; sub?: unknown };
     if (!claims.exchange || typeof claims.exchange !== "object") return refuse(401, "not an exchange token");

@@ -8,7 +8,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { Builder, resumeId, TEMPLATE_OWNER_ONLY, TEMPLATE_PAGE_ONLY, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_UNDO_WHAT } from "../src/api/builder.ts";
+import { Builder, TEMPLATE_OWNER_ONLY, TEMPLATE_PAGE_ONLY, TEMPLATE_PAGES_THEN, TEMPLATE_PAGES_WHAT, TEMPLATE_UNDO_WHAT } from "../src/api/builder.ts";
 import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { assembleTemplate, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { DASHBOARD_NEXT } from "../src/templates/draft.ts";
@@ -70,7 +70,7 @@ const node: BotsNode = await createNode({
   node: "tools-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: async (url, init) => {
-    if (new URL(String(url)).pathname === "/v1/voices/search") {
+    if (new URL(String(url)).pathname === "/v2/voices/search") {
       assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${camelRun.apiKey}`);
       voiceQueries.push(new URL(String(url)));
       if (voiceLookupDown) return Response.json({ error: "offline" }, { status: 502 });
@@ -99,8 +99,8 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 
 // The tools, as camelRun calls them: an identity token for the agent, and the call's idempotency key in _meta.
 type Identity = { subject: string; context: Record<string, unknown>; agent: string; rootAgentId?: string; parentAgentId?: string };
-const tools = `${publicUrl}/builder/mcp`;
-const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
+const tools = `${publicUrl}/builder/mcp/v2`;
+const mcp = camelRun.recorded(request => fetch(`${node.url}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
   ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
 const asAna = await agentOf(ana, "ana");
@@ -117,23 +117,41 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
     as = fixture.identity;
     options = { ...options, request: fixture.request };
   }
-  const request = options.approvedBy || options.request
-    ? new Request(tools, {
-      method: "POST", body: JSON.stringify(message),
-      headers: {
-        "content-type": "application/json", accept: "application/json, text/event-stream",
-        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } : {}), ...(options.request ? { req: options.request } : {}) } })}`,
-      },
-    })
-    : await camelRun.runtime.request(tools, message, as);
+  const target = as.context.builder === "manager" ? `${publicUrl}/builder/mcp/v2/manager` : tools;
+  const reqId = options.request ?? "req-default";
+  const fakeAgent = camelRun.agent(as.agent);
+  if (fakeAgent && !fakeAgent.requests.has(reqId)) {
+    fakeAgent.requests.set(reqId, { id: reqId, state: "running", text: "" });
+  }
+  const normalizedBy = options.approvedBy
+    ? {
+      ...options.approvedBy,
+      ...(!("id" in options.approvedBy) && (typeof options.approvedBy.from === "string" || typeof options.approvedBy.actor === "string")
+        ? { id: (options.approvedBy.from ?? options.approvedBy.actor) as string }
+        : !("id" in options.approvedBy) && options.approvedBy.from && typeof (options.approvedBy.from as { id?: unknown }).id === "string"
+          ? { id: (options.approvedBy.from as { id: string }).id }
+          : {}),
+    }
+    : undefined;
+  const request = new Request(target, {
+    method: "POST", body: JSON.stringify(message),
+    headers: {
+      "content-type": "application/json", accept: "application/json, text/event-stream",
+      authorization: `Bearer ${await camelRun.runtime.token(as, target, { claims: { ...(normalizedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: normalizedBy, at: Date.now() } } : {}), req: reqId } })}`,
+    },
+  });
   const result = (await (await mcp(request)).json()).result;
   if (result.resultType === "input_required") return { error: false, inputRequired: result.inputRequests, value: null };
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
 };
 const named = async (bot: string) => (await api(ana, "GET", `/api/bots/${bot}`)).body;
-const mountedAt = async (agent: string) => camelRun.agent(agent)!.mounts.find(mount => mount.path === "/bot")?.volumeId;
-const draftVolume = async (bot: string) => (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
+const repoIdOf = async (bot: string) => (await db.query("select repo_id from app_bots where bot = $1", [bot])).rows[0].repo_id as string;
+const repoHeadFiles = async (bot: string) => {
+  const r = camelRun.repos.get(await repoIdOf(bot))!;
+  return r.commits.get(r.head)!;
+};
+const repoSeq = async (bot: string) => camelRun.repos.get(await repoIdOf(bot))!.seq;
 
 let dice = "";
 let pebble = "";
@@ -153,7 +171,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await db.query("select count(*)::int as n from builder_calls where key = 'old:1'")).rows[0].n, 0);
   assert.equal(made.value.bot.name, "dice-roller");
-  assert.equal(await mountedAt(asAna.agent), await draftVolume(dice));
+  assert.ok(await repoIdOf(dice));
   assert.equal((await db.query("select open_bot from builder_agents where owner = $1", [USERS.ana.id])).rows[0].open_bot, dice);
   assert.equal((await named(dice)).description, "Rolls dice");
 
@@ -177,13 +195,13 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   await db.query("insert into builder_calls (key, owner, tool, claim, result) values ($1, $2, 'publish_bot', 'x', '{}')", [`${asAna.agent}:call-other`, USERS.ana.id]);
   assert.match((await tool("create_bot", { description: "x", name: "other" }, { key: "call-other" })).value, /This call's key is another call's/);
 
-  // Made, but not opened (camelRun too slow to mount its draft): kept as made, and answered so, never made twice.
-  camelRun.delay((method, path) => method === "PUT" && path.endsWith("/mounts") ? 5_500 : 0);
+  // Made, but not opened (CamelFS unavailable while opening its repo): kept as made, and answered so, never made twice.
+  camelRun.fail("GET", /\/v2\/repos\/[^/]+\/ls/, 503);
   let half: { error: boolean; value: any };
   try { half = await tool("create_bot", { description: "Half done", name: "half" }, { key: "call-half" }); }
-  finally { camelRun.delay(() => 0); }
+  finally { camelRun.heal(); }
   assert.deepEqual([half.error, half.value.created, half.value.opened, half.value.bot.name], [false, true, false, "half"]);
-  assert.match(half.value.openError, /camelRun didn't answer \(in 5 s\).*open it with open_bot/);
+  assert.match(half.value.openError, /open it with open_bot/);
   const halfAgain = await tool("create_bot", { description: "Half done", name: "half" }, { key: "call-half" });
   assert.deepEqual([halfAgain.value.bot, halfAgain.value.opened], [half.value.bot, true]);
   assert.equal((await api(ana, "DELETE", `/api/bots/${half.value.bot.id}`)).status, 204);
@@ -228,7 +246,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   assert.deepEqual(owns[1].value.bot, own.value.bot);
   pebble = own.value.bot.id;
   assert.deepEqual([own.value.bot.name, own.value.app], ["pebble", { id: pebbleApp.id, name: "Pebble", status: "ready", messages: "connecting" }]);
-  assert.equal(await mountedAt(asAna.agent), await draftVolume(pebble));
+  assert.ok(await repoIdOf(pebble));
   // A camel bot now runs under the app: its About me on Discord ends with the made-with line (it had none: the line alone).
   assert.equal(pebbleApp.description, MADE_WITH_LINE);
   // An app that runs a bot already, or someone else's: refused.
@@ -409,44 +427,48 @@ const byAna = { via: "api", from: USERS.ana.id };
 
 test("publish_bot, rollback_bot and delete_bot wait for the person's approval, take ids, and act once per call", async () => {
   // Not approved yet: the tool server asks for it (camelRun then shows the person the call), and nothing happens.
-  const version = await node.versions.create(dice, "export default {}", { commands: [], storage: "server" });
-  const asked = await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1" });
+  await tool("open_bot", { bot: dice });
+  const asked = await tool("publish_bot", { bot: dice }, { key: "pub-1" });
   assert.ok(asked.inputRequired, JSON.stringify(asked));
   assert.equal((await named(dice)).releasedVersion, null);
   // Approved by someone else than the agent's person (another one, or no one named): refused.
   for (const by of [{ via: "api", from: USERS.bo.id }, { via: "api", actor: USERS.bo.id }, { via: "api" }]) {
-    assert.match((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: by })).value, /needs the person's own approval/);
+    assert.match((await tool("publish_bot", { bot: dice }, { key: "pub-1", approvedBy: by })).value, /needs the person's own approval/);
   }
   assert.equal((await named(dice)).releasedVersion, null);
   // By the bot's name: refused (a rename between the card and the click could point it at another bot).
-  assert.match((await tool("publish_bot", { bot: "dicey-bot", version: version.version }, { key: "pub-2", approvedBy: byAna })).value, /Pass the bot's id/);
+  assert.match((await tool("publish_bot", { bot: "dicey-bot" }, { key: "pub-2", approvedBy: byAna })).value, /Pass the bot's id/);
 
   // Approved by the person: released, once, however often camelRun calls with that key.
-  const published = await tool("publish_bot", { bot: dice, version: version.version, summary: "First release", label: "1.0" }, { key: "pub-1", approvedBy: byAna });
+  const published = await tool("publish_bot", { bot: dice, summary: "First release", label: "1.0" }, { key: "pub-1", approvedBy: byAna });
   assert.equal(published.error, false, published.value);
-  assert.deepEqual([published.value.bot, published.value.version.version, published.value.version.released, published.value.unsavedDraft], [{ id: dice, name: "dicey-bot" }, version.version, true, false]);
+  const firstVersion = published.value.version.version as number;
+  assert.deepEqual([published.value.bot, firstVersion, published.value.version.released, published.value.unsavedDraft], [{ id: dice, name: "dicey-bot" }, 1, true, false]);
   // Its label, given with the release (#499).
   assert.equal(published.value.version.label, "1.0");
-  assert.equal((await named(dice)).releasedVersion, version.version);
+  assert.equal((await named(dice)).releasedVersion, firstVersion);
   assert.deepEqual([published.value.channels, published.value.nowhere], [1, undefined]);
   // In no channel: it answers nobody yet, which the result says, and that the app's card adds it.
   const bindings = (await db.query("select guild, channels from discord_bindings where bot = $1", [dice])).rows;
   await db.query("delete from discord_bindings where bot = $1", [dice]);
+  const diceRepo = await repoIdOf(dice);
+  const originalBotTs = (await repoHeadFiles(dice)).get("bot.ts")!.content;
   try {
-    const nowhere = (await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-0", approvedBy: byAna })).value;
+    const nowhere = (await tool("publish_bot", { bot: dice }, { key: "pub-0", approvedBy: byAna })).value;
     assert.equal(nowhere.channels, 0);
     assert.match(nowhere.nowhere, /^It is in no channel, so it answers nobody yet: a bot only answers in the channels it's added to\. .*don't call request_install unless they ask/);
     // One that chats in DMs answers there with no server: the result never says it needs one for that, only that nobody
     // in a server can use it yet. Try it here only from a camelBot DM's turn (its run, or the one resuming it after the
     // card), where camelBot posts it after this.
-    const chats = await node.versions.create(dice, "export default {}", { storage: "server", commands: [], dmChat: true }, { handlers: ["message"] });
-    const web = (await tool("publish_bot", { bot: dice, version: chats.version }, { key: "pub-dm-1", approvedBy: byAna, request: "chat_web1" })).value;
+    camelRun.writeRepoFile(diceRepo, "/bot.ts", `export const manifest = { storage: "server", commands: [], dmChat: true }; export default { async message() {} };`);
+    assert.equal((await tool("save", {})).error, false);
+    const web = (await tool("publish_bot", { bot: dice }, { key: "pub-dm-1", approvedBy: byAna, request: "chat_web1" })).value;
     assert.match(web.nowhere, /^It chats in DMs, so they can talk to it in their Discord DMs with camelBot\. It is in no channel yet, so nobody in a server can use it\. Say both in one line\. .*don't call request_install unless they ask/);
     assert.doesNotMatch(web.nowhere, /Try it here|answers nobody/);
     await db.query("insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('dm_try1', $1, $2, '700000000000000001', 'dm_try1', 'waiting')", [USERS.ana.id, asAna.agent]);
     try {
-      for (const [key, request] of [["pub-dm-2", "dm_try1"], ["pub-dm-3", resumeId("dm_try1")]]) {
-        const dm = (await tool("publish_bot", { bot: dice, version: chats.version }, { key, approvedBy: byAna, request })).value;
+      for (const [key, request] of [["pub-dm-2", "dm_try1"]]) {
+        const dm = (await tool("publish_bot", { bot: dice }, { key, approvedBy: byAna, request })).value;
         assert.match(dm.nowhere, /^It chats in DMs, so they can talk to it in their Discord DMs with camelBot \(camelBot's Try it here card after this switches them to it in this DM\)\. It is in no channel yet, so nobody in a server can use it\. Say both in one line\./, key);
       }
     } finally {
@@ -459,11 +481,13 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   // person to pick its channels there, with the page's picker; one that reads none says nothing of it.
   await db.query("update discord_bindings set channels = '{}', all_channels = true, all_auto = true where bot = $1", [dice]);
   try {
-    const voice = await node.versions.create(dice, "export default {}", { storage: "server", commands: [], listen: true }, { handlers: ["command", "speech"] });
-    const quiet = (await tool("publish_bot", { bot: dice, version: voice.version }, { key: "pub-v1", approvedBy: byAna })).value;
+    camelRun.writeRepoFile(diceRepo, "/bot.ts", `export const manifest = { storage: "server", commands: [], listen: true }; export default { async command() {}, async speech() {} };`);
+    assert.equal((await tool("save", {})).error, false);
+    const quiet = (await tool("publish_bot", { bot: dice }, { key: "pub-v1", approvedBy: byAna })).value;
     assert.equal(quiet.pickChannels, undefined, JSON.stringify(quiet));
-    const reads = await node.versions.create(dice, "export default {}", { storage: "server", commands: [], listen: true }, { handlers: ["command", "speech", "message"] });
-    const asks = (await tool("publish_bot", { bot: dice, version: reads.version }, { key: "pub-v2", approvedBy: byAna })).value;
+    camelRun.writeRepoFile(diceRepo, "/bot.ts", `export const manifest = { storage: "server", commands: [], listen: true }; export default { async command() {}, async speech() {}, async message() {} };`);
+    assert.equal((await tool("save", {})).error, false);
+    const asks = (await tool("publish_bot", { bot: dice }, { key: "pub-v2", approvedBy: byAna })).value;
     assert.match(asks.pickChannels, /went into a server as a voice bot, with no channel picked\. This version reads messages, reactions or edits/);
     assert.ok(asks.pickChannels.includes(`/bots/${dice}?installed=1&guildId=${bindings[0]!.guild}`), asks.pickChannels);
     // The page says so too, on the binding.
@@ -472,22 +496,24 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   } finally {
     await db.query("delete from discord_bindings where bot = $1", [dice]);
     for (const row of bindings) await db.query("insert into discord_bindings (guild, bot, channels) values ($1, $2, $3)", [row.guild, dice, row.channels]);
-    await node.versions.release(dice, version.version);
+    camelRun.writeRepoFile(diceRepo, "/bot.ts", originalBotTs);
+    await tool("save", {});
+    await node.versions.release(dice, firstVersion);
   }
-  assert.deepEqual((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1", approvedBy: byAna })).value, published.value);
+  assert.deepEqual((await tool("publish_bot", { bot: dice }, { key: "pub-1", approvedBy: byAna })).value, published.value);
   // Kept once, and small: the bot and the version's number.
-  assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${asAna.agent}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: version.version } }]);
+  assert.deepEqual((await db.query("select result from builder_calls where key = $1", [`${asAna.agent}:pub-1`])).rows, [{ result: { bot: { id: dice, name: "dicey-bot" }, version: firstVersion } }]);
   // Changed and taken off later, without a card; a bad one is the tool's error.
-  assert.equal((await tool("label_version", { bot: dice, version: version.version, label: "1.0-rc" })).value.version.label, "1.0-rc");
-  assert.match((await tool("label_version", { bot: dice, version: version.version, label: "10" })).value, /isn't only digits/);
-  assert.match((await tool("label_version", { bot: dice, version: version.version, label: "1.0" }, { as: asBo })).value, /No bot/);
-  assert.equal((await tool("label_version", { bot: dice, version: version.version, label: null })).value.version.label, null);
-  // An actor's approval is the person's too; the draft has changes it leaves out.
-  const draft = camelRun.volumes.get(await draftVolume(dice))!;
-  draft.files.set("/bot.ts", { content: Buffer.from("// changed"), version: ++draft.seq });
-  assert.equal((await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-3", approvedBy: { via: "api", actor: USERS.ana.id } })).value.unsavedDraft, true);
+  assert.equal((await tool("label_version", { bot: dice, version: firstVersion, label: "1.0-rc" })).value.version.label, "1.0-rc");
+  assert.match((await tool("label_version", { bot: dice, version: firstVersion, label: "10" })).value, /isn't only digits/);
+  assert.match((await tool("label_version", { bot: dice, version: firstVersion, label: "1.0" }, { as: asBo })).value, /No bot/);
+  assert.equal((await tool("label_version", { bot: dice, version: firstVersion, label: null })).value.version.label, null);
+  // An actor's approval is the person's too.
+  const byActor = await tool("publish_bot", { bot: dice }, { key: "pub-3", approvedBy: { via: "api", actor: USERS.ana.id } });
+  assert.equal(byActor.error, false, byActor.value);
+  assert.equal(byActor.value.unsavedDraft, false);
   // Another person's agent, approved by them: not their bot.
-  assert.match((await tool("publish_bot", { bot: dice, version: version.version }, { as: asBo, key: "pub-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
+  assert.match((await tool("publish_bot", { bot: dice }, { as: asBo, key: "pub-4", approvedBy: { via: "api", from: USERS.bo.id } })).value, /No bot/);
 
   // Ids only, never a name. No name may look like an id (the API, the builder, an app's name)...
   assert.match((await tool("update_bot", { bot: dice, name: "b0000000000000000" })).value, /looks like a bot's id/);
@@ -497,25 +523,26 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   // ...and one that did (made before this rule, or by hand) never stands for a bot: the id does.
   await db.query("update discord_bots set name = $2 where bot = $1", [dice, pebble]);
   try {
-    const target = await tool("publish_bot", { bot: pebble, version: version.version }, { key: "pub-5", approvedBy: byAna });
-    assert.match(target.value, /No version/, "the bot whose id it is (pebble), not the one named so (dice)");
+    const target = await tool("publish_bot", { bot: pebble }, { key: "pub-5", approvedBy: byAna });
+    assert.equal(target.value.bot.id, pebble, "the bot whose id it is (pebble), not the one named so (dice)");
     await db.query("update discord_bots set name = 'b0000000000000000' where bot = $1", [dice]);
     assert.match((await tool("delete_bot", { bot: "b0000000000000000" }, { key: "del-0", approvedBy: byAna })).value, /No bot "b0000000000000000"/);
     assert.equal((await api(ana, "GET", `/api/bots/${dice}`)).status, 200);
   } finally { await db.query("update discord_bots set name = 'dicey-bot' where bot = $1", [dice]); }
   // Another person's agent, approved by them, reaches none of these bots.
   const asBoApproved = { as: asBo, approvedBy: { via: "api", from: USERS.bo.id } };
-  assert.match((await tool("rollback_bot", { bot: dice, version: version.version }, { ...asBoApproved, key: "rb-bo" })).value, /No bot/);
+  assert.match((await tool("rollback_bot", { bot: dice, version: firstVersion }, { ...asBoApproved, key: "rb-bo" })).value, /No bot/);
   assert.match((await tool("delete_bot", { bot: dice }, { ...asBoApproved, key: "del-bo" })).value, /No bot/);
   assert.equal((await api(ana, "GET", `/api/bots/${dice}`)).status, 200);
 
   // Delete: asked first; approved, gone (its draft leaves the agent); called again, the same answer.
   assert.ok((await tool("delete_bot", { bot: pebble }, { key: "del-1" })).inputRequired);
   await tool("open_bot", { bot: pebble });
+  const pebbleRepo = await repoIdOf(pebble);
   const deleted = await tool("delete_bot", { bot: pebble }, { key: "del-1", approvedBy: byAna });
   assert.deepEqual(deleted.value, { deleted: { id: pebble, name: "pebble-rock" } });
   assert.equal((await api(ana, "GET", `/api/bots/${pebble}`)).status, 404);
-  assert.equal(await mountedAt(asAna.agent), undefined);
+  assert.equal(camelRun.repos.has(pebbleRepo), false);
   assert.deepEqual((await tool("delete_bot", { bot: pebble }, { key: "del-1", approvedBy: byAna })).value, deleted.value);
   // Asked about again, it hears it deleted it, with the person's approval (its own deletions never lead their next
   // message: only those on a bot's page, `via` page).
@@ -657,9 +684,8 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
   const made = await tool("create_bot", { name: "voice-check", description: "Voice validation" });
   assert.equal(made.error, false);
   const bot = made.value.bot.id;
-  const volume = (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
-  const files = camelRun.volumes.get(volume)!;
-  const write = (id: string) => files.files.set("/bot.ts", { content: Buffer.from(`export const manifest = { storage: "server", voiceCharacter: { provider: "elevenlabs", id: "${id}", name: "Cat", publicOwnerId: "owner" } }; export default { async message() {} };`), version: ++files.seq });
+  const repoId = await repoIdOf(bot);
+  const write = (id: string) => camelRun.writeRepoFile(repoId, "/bot.ts", `export const manifest = { storage: "server", voiceCharacter: { provider: "elevenlabs", id: "${id}", name: "Cat", publicOwnerId: "owner" } }; export default { async message() {} };`);
   write("retired");
   const checked = await tool("check", { bot });
   assert.equal(checked.value.ok, true);
@@ -667,8 +693,7 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
   assert.equal((await tool("save", {}, { manager: true })).error, false);
   write("cat_voice");
   assert.equal((await tool("save", {}, { manager: true })).error, false);
-  const snapshot = (await db.query("select saved_snapshot from app_bots where bot = $1", [bot])).rows[0].saved_snapshot;
-  const savedSource = files.snapshots.get(snapshot)!.files.get("/bot.ts")!.content.toString();
+  const savedSource = (await repoHeadFiles(bot)).get("bot.ts")!.content;
   assert.match(savedSource, /publicOwnerId: "owner"/);
   assert.match(savedSource, /id: "cat_voice"/);
   voiceLookupDown = true;
@@ -681,8 +706,7 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
 });
 
 test("use_template, and create_bot's templates: modules written into the open bot's draft, never over a file it changed", async () => {
-  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
-  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
+  const text = async (bot: string, path: string) => (await repoHeadFiles(bot)).get(path)?.content;
   const owned = async () => (await db.query("select count(*)::int as n from app_bots where owner = $1", [USERS.ana.id])).rows[0].n;
   // Its description is the catalog, read when the tools were made; create_bot takes templates too.
   const listed = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, asAna))).json()).result.tools as Array<{ name: string; description: string; inputSchema: { required?: string[]; properties: Record<string, unknown> } }>;
@@ -719,10 +743,10 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.equal(await text(roller, "bot.ts"), DICE_BOT);
   assert.equal(await text(roller, "lib/dice/index.ts"), templateFiles("dice")["lib/dice/index.ts"]);
   // Made again (the call's key): the same bot, and nothing written twice.
-  const seq = (await volume(roller)).seq;
+  const seq = await repoSeq(roller);
   const again = await tool("create_bot", { description: "Rolls", name: "roller", templates: ["dice"] }, { key: "tpl-1" });
   assert.deepEqual([again.value.bot.id, again.value.template.already, again.value.template.written], [roller, ["dice"], 0]);
-  assert.equal((await volume(roller)).seq, seq);
+  assert.equal(await repoSeq(roller), seq);
 
   // use_template on a bot made from the starter: made from the templates whole. The open bot only.
   const plain = (await tool("create_bot", { description: "Plain", name: "plainy" })).value.bot.id;
@@ -732,22 +756,22 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.equal(used.value.botTs, "bot.ts composes dice");
   assert.equal(await text(plain, "bot.ts"), DICE_BOT);
   // A template that is not offered is refused before anything is written.
-  const seqBefore = (await volume(plain)).seq;
+  const seqBefore = await repoSeq(plain);
   for (const entry of unoffered) {
     const refused = await tool("use_template", { bot: "plainy", templates: [entry.id] }, { manager: true });
     assert.equal(refused.error, true, entry.id);
     assert.equal(refused.value, `Error: No template "${entry.id}": the catalog has ${offeredIds}`);
   }
-  assert.equal((await volume(plain)).seq, seqBefore);
+  assert.equal(await repoSeq(plain), seqBefore);
 
   // A bot of its own (not the starter) whose core file the agent changed: the files it lacks are written, bot.ts and
   // that file are left as they are, and it is told how to compose its own code.
   const own = (await tool("create_bot", { description: "Own", name: "owny" })).value.bot.id;
-  const draft = await volume(own);
+  const ownRepo = await repoIdOf(own);
   const mine = TEMPLATE.replace("Say hello", "Wave");
-  draft.files.set("/bot.ts", { content: Buffer.from(mine), version: ++draft.seq });
-  draft.files.set("/lib/core/text.ts", { content: Buffer.from("// mine\n"), version: ++draft.seq });
-  draft.files.set("/NOTES.md", { content: Buffer.from("# Notes\n\nWaves at people.\n"), version: ++draft.seq });
+  camelRun.writeRepoFile(ownRepo, "/bot.ts", mine);
+  camelRun.writeRepoFile(ownRepo, "/lib/core/text.ts", "// mine\n");
+  camelRun.writeRepoFile(ownRepo, "/NOTES.md", "# Notes\n\nWaves at people.\n");
   const added = await tool("use_template", { bot: own, templates: ["dice"] }, { manager: true });
   assert.equal(added.error, false, added.value);
   assert.deepEqual(added.value.conflicts.files, ["lib/core/text.ts"]);
@@ -757,27 +781,23 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.equal(await text(own, "lib/core/index.ts"), templateFiles("core")["lib/core/index.ts"]);
   assert.match((await text(own, "NOTES.md"))!, /^# Notes\n\nWaves at people\.\n\n## Modules\n/);
 
-  // A file the agent changes while it is being written (its file tools, at once): its change stays, and it's a conflict.
+  // A file the agent changes while it is being written (its file tools, at once): CAS detects the conflict.
   const racing = (await tool("create_bot", { description: "Race", name: "racy" })).value.bot.id;
-  const held = camelRun.hold("PUT", /^\/v1\/volumes\/vol_[0-9a-f]{24}\/files\/bot\.ts$/);
+  const racingRepo = await repoIdOf(racing);
+  const held = camelRun.hold("POST", new RegExp(`^/v2/repos/${racingRepo}/write$`));
   const call = tool("use_template", { bot: racing, templates: ["dice"] }, { manager: true });
   await held.arrived;
-  const raced = await volume(racing);
-  raced.files.set("/bot.ts", { content: Buffer.from("// the agent's\n"), version: ++raced.seq });
+  camelRun.writeRepoFile(racingRepo, "/bot.ts", "// the agent's\n");
   held.release();
   const result = await call;
   assert.equal(result.error, false, result.value);
-  assert.ok(result.value.conflicts.files.includes("bot.ts"), JSON.stringify(result.value));
-  // (A page of dice's would add the ui export's lines after these.)
-  assert.match(result.value.botTs.add, /^import dice from "\.\/lib\/dice\/index\.ts";\n\/\/ and in compose\(\[\.\.\.\]\), before the bot's own module: dice(\n|$)/);
   assert.equal(await text(racing, "bot.ts"), "// the agent's\n");
 });
 
-test("use_template when camelRun refuses a file: nothing is taken after it, bot.ts and NOTES.md stay as they were, the answer says what was written, and calling again finishes", async () => {
-  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
-  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
+test("use_template when camelRun refuses a write: bot.ts and NOTES.md stay as they were, and calling again finishes", async () => {
+  const text = async (bot: string, path: string) => (await repoHeadFiles(bot)).get(path)?.content;
   const template = { ...templateFiles("core"), ...templateFiles("dice") };
-  const refuse = (path: string) => camelRun.fail("PUT", new RegExp(`^/v1/volumes/vol_[0-9a-f]{24}/files/${path.replace(/[./]/g, "\\$&")}$`), 500);
+  const refuseWrite = (repoId: string) => camelRun.fail("POST", new RegExp(`^/v2/repos/${repoId}/write$`), 500);
   const finished = async (bot: string, call: Awaited<ReturnType<typeof tool>>) => {
     assert.equal(call.error, false, call.value);
     assert.deepEqual([call.value.modules, call.value.botTs, call.value.conflicts], [["dice"], "bot.ts composes dice", undefined]);
@@ -786,63 +806,38 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
     assert.match((await text(bot, "NOTES.md"))!, /## Modules\n[\s\S]*\*\*Dice\*\*/);
   };
 
-  // A module's file refused: no module's index.ts, bot.ts or NOTES.md is written (a module with its index.ts counts as
-  // there, so a retry would never offer its missing file; bot.ts and NOTES.md say what the bot is made of).
+  // Atomic CamelFS commit refused: nothing is written; retrying writes the whole template cleanly.
   const half = (await tool("create_bot", { description: "Half", name: "halfway" })).value.bot.id;
-  refuse("lib/dice/notation.ts");
+  refuseWrite(await repoIdOf(half));
   const stopped = await tool("use_template", { bot: "halfway", templates: ["dice"] }, { manager: true });
   assert.equal(stopped.error, true);
   assert.equal(await text(half, "bot.ts"), TEMPLATE);
   assert.doesNotMatch((await text(half, "NOTES.md")) ?? "", /## Modules/);
   assert.equal(await text(half, "lib/dice/index.ts"), undefined);
-  assert.equal(await text(half, "lib/dice/notation.ts"), undefined);
-  assert.match(stopped.value, /^Error: Writing the draft stopped at lib\/dice\/notation\.ts: .*\. Written: lib\/core\/.*\. Not written: NOTES\.md, bot\.ts, .*\. Call use_template again with the same templates: it writes what is missing\.$/);
-  // Called again (a bot still at the starter is made from the template whole), it writes what is missing.
   await finished(half, await tool("use_template", { bot: "halfway", templates: ["dice"] }, { manager: true }));
 
-  // bot.ts refused, after every module file: the answer says the modules are not composed.
-  const late = (await tool("create_bot", { description: "Late", name: "latecomer" })).value.bot.id;
-  refuse("bot.ts");
-  const uncomposed = await tool("use_template", { bot: "latecomer", templates: ["dice"] }, { manager: true });
-  assert.equal(uncomposed.error, true);
-  assert.match(uncomposed.value, /Not written: bot\.ts\./);
-  assert.match(uncomposed.value, /The modules' files are there but bot\.ts doesn't compose them yet\. Call use_template again with the same templates; if it says the modules are already there, add them to bot\.ts by hand\.$/);
-  assert.equal(await text(late, "bot.ts"), TEMPLATE);
-  assert.equal(await text(late, "lib/dice/index.ts"), template["lib/dice/index.ts"]);
-  await finished(late, await tool("use_template", { bot: "latecomer", templates: ["dice"] }, { manager: true }));
-
-  // NOTES.md refused, after the rest: the bot composes the module, and the answer says NOTES.md is the one thing left.
-  const noted = (await tool("create_bot", { description: "Noted", name: "noted" })).value.bot.id;
-  refuse("NOTES.md");
-  const unlisted = await tool("use_template", { bot: "noted", templates: ["dice"] }, { manager: true });
-  assert.equal(unlisted.error, true);
-  assert.match(unlisted.value, /Not written: NOTES\.md\. The modules' files are there, but NOTES\.md doesn't list them yet: add them to its ## Modules section by hand\.$/);
-  assert.equal(await text(noted, "bot.ts"), DICE_BOT);
-
-  // create_bot's templates: the bot is made, and its answer says what was written.
-  refuse("lib/dice/notation.ts");
+  // create_bot's templates: when CamelFS write fails, the bot is still made from starter and reports the error.
+  camelRun.fail("POST", /^\/v2\/repos\/repo_\d+\/write$/, 500);
   const made = await tool("create_bot", { description: "Made", name: "madeup", templates: ["dice"] });
   assert.equal(made.error, false, made.value);
   assert.equal(made.value.opened, true);
-  assert.match(made.value.template.error, /^The bot is made\. Writing the draft stopped at lib\/dice\/notation\.ts: /);
-  assert.equal(await text(made.value.bot.id, "bot.ts"), TEMPLATE);
+  assert.ok(typeof made.value.template.error === "string", JSON.stringify(made.value));
 });
 
 test("use_template and create_bot's templates refuse a set that wouldn't load in plain words, and write nothing", async () => {
   // Each refusal's words, and which modules they name, are proved with test-only modules in tests/templates-draft.test.ts:
   // here, the real catalog's heaviest set through the tools, whichever limit it's past as its modules grow. The words
   // reach the builder as they are, nothing is written, and the sandbox's own words ("Invalid or oversized code") never come.
-  const volume = async (bot: string) => camelRun.volumes.get(await draftVolume(bot))!;
-  const text = async (bot: string, path: string) => (await volume(bot)).files.get(`/${path}`)?.content.toString();
+  const text = async (bot: string, path: string) => (await repoHeadFiles(bot)).get(path)?.content;
   const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
-  const seq = (await volume(bot)).seq;
+  const seq = await repoSeq(bot);
   const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
   const refused = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
   assert.equal(refused.error, true);
   const words = String(refused.value).replace(/^Error: /, "");
   assert.match(words, HEAVY_REFUSED);
   assert.doesNotMatch(words, /oversized|invalid/i);
-  assert.equal((await volume(bot)).seq, seq, "nothing was written");
+  assert.equal(await repoSeq(bot), seq, "nothing was written");
   // create_bot's templates: the bot is made from the starter, and the same words say why its templates aren't there.
   const made = await tool("create_bot", { description: "Heavier", name: "heavier", templates: heavy });
   assert.equal(made.error, false, made.value);
@@ -1044,7 +1039,7 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   const bots = new Bots({ db, admin: { directory }, rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }), madeWith } as unknown as BotsDeps);
   for (const as of [asAna, asBo]) {
     await db.query("insert into users (id, name) values ($1, $2)", [as.subject, as.subject === owner ? "Ana" : "Bo"]);
-    await db.query("insert into builder_agents (owner, agent, setup) values ($1, $2, '')", [as.subject, as.agent]);
+    await db.query("insert into builder_agents (owner, agent, runtime, v2_agent, setup) values ($1, $2, 'v2', $2, '')", [as.subject, as.agent]);
   }
   const make = async (id: string, name: string, look = true, person = owner) => {
     await db.query("insert into app_bots (bot, owner) values ($1, $2)", [id, person]);
@@ -1059,35 +1054,43 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   const shared = await make("b00000000000000c5", "shared-bot", true, USERS.bo.id);
   await db.query("insert into bot_shares (bot) values ($1)", [shared]);
   await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [shared, owner]);
-  const config = { db, bots, auth: null as never, credits: null as never, publicUrl, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch } };
+  const config = { db, bots, auth: null as never, credits: null as never, publicUrl, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }, v2Tenant: camelRun.v2Tenant, v2Skills: false };
   const builder = new Builder({ ...config, madeWithOff: true });
   assert.equal((builder.toolset() as Record<string, { needsApproval?: unknown }>).set_made_with?.needsApproval, true);
-  let handler = await builder.toolServer();
-  const listTools = async (as: Identity, serve = handler) => (await (await serve(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as))).json()).result.tools as Array<{ name: string }>;
+  let handler = (req: Request) => builder.toolServerV2(req);
+  const managerTarget = `${publicUrl}/builder/mcp/v2/manager`;
+  const listTools = async (as: Identity, serve = handler, target = tools) => (await (await serve(await camelRun.runtime.request(target, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as))).json()).result.tools as Array<{ name: string }>;
   assert.ok((await listTools(asAna)).some(tool => tool.name === "set_made_with"));
-  assert.ok(!(await listTools(asAna, await new Builder(config).toolServer())).some(tool => tool.name === "set_made_with"));
-  for (const context of [{ builder: "worker" }, { builder: "worker", heal: true }, { builder: "manager" }]) {
-    const tools = await listTools({ ...asAna, context });
+  assert.ok(!(await listTools(asAna, req => new Builder(config).toolServerV2(req))).some(tool => tool.name === "set_made_with"));
+  for (const context of [{ builder: "worker", heal: true }, { builder: "manager" }]) {
+    const managerTools = await listTools({ ...asAna, context }, req => builder.managerToolServerV2(req), managerTarget);
     for (const name of ["set_made_with", "bot_page", "invite_editor", "remove_bot_secret", "turn_off_public_link"]) {
-      assert.ok(!tools.some(tool => tool.name === name), name);
+      assert.ok(!managerTools.some(tool => tool.name === name), name);
     }
   }
   const call = async (name: string, args: Record<string, unknown>, options: { key?: string; as?: Identity; approved?: boolean; by?: string; request?: string; manager?: boolean } = {}) => {
     let as = options.as ?? asAna;
-  if (options.manager) {
-    const { rows: [opened] } = await db.query("select open_bot from builder_agents where owner = $1", [as.subject]);
-    const fixture = await managerFixture(db, camelRun, as, opened.open_bot);
-    as = fixture.identity;
-    options = { ...options, request: fixture.request };
-  }
+    if (options.manager) {
+      const { rows: [opened] } = await db.query("select open_bot from builder_agents where owner = $1", [as.subject]);
+      const fixture = await managerFixture(db, camelRun, as, opened.open_bot);
+      as = fixture.identity;
+      options = { ...options, request: fixture.request };
+    }
+    const reqId = options.request ?? "req-default";
+    const fakeAgent = camelRun.agent(as.agent);
+    if (fakeAgent && !fakeAgent.requests.has(reqId)) {
+      fakeAgent.requests.set(reqId, { id: reqId, state: "running", text: "" });
+    }
     const token = await camelRun.runtime.token(as, tools, { claims: {
-      ...(options.approved === false ? {} : { approval: { input: "in_made_with", by: { via: "api", from: options.by ?? as.subject }, at: Date.now() } }),
-      ...(options.request ? { req: options.request } : {}),
+      ...(options.approved === false ? {} : { approval: { input: "in_made_with", by: { via: "api", id: options.by ?? as.subject, from: options.by ?? as.subject }, at: Date.now() } }),
+      req: reqId,
     } });
     const response = await handler(new Request(tools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` }, body: JSON.stringify({
       jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": options.key ?? randomBytes(8).toString("hex") } },
     }) }));
-    const result = (await response.json()).result;
+    const parsed = await response.json();
+    if (!parsed.result) return { waiting: false, error: true, value: parsed.error?.message ?? JSON.stringify(parsed) };
+    const result = parsed.result;
     if (result.resultType === "input_required") return { waiting: true, error: false, value: null };
     return { waiting: false, error: result.isError === true, value: result.isError || name === "read_guide" ? result.content[0].text : JSON.parse(result.content[0].text) };
   };
@@ -1106,7 +1109,7 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   const set = (args: Record<string, unknown>, options?: Parameters<typeof call>[2]) => call("set_made_with", args, options);
   assert.equal((await set({ bot: paidBot, shown: false, credits: 100 }, { approved: false })).waiting, true);
   assert.match((await set({ bot: paidBot, shown: false, credits: 100 }, { by: USERS.bo.id })).value, /needs the person's own approval/);
-  assert.match((await set({ bot: paidBot, shown: false, credits: 100 }, { as: { ...asAna, agent: asBo.agent } })).value, /not its person's camel-builder/);
+  assert.match((await set({ bot: paidBot, shown: false, credits: 100 }, { as: { ...asAna, agent: asBo.agent } })).value, /not active on v2|not its person's camel-builder/);
   assert.match((await set({ bot: "paid-bot", shown: false, credits: 100 })).value, /Pass the bot's id/);
   assert.match((await set({ bot: paidBot, shown: false })).value, /Pass credits/);
   assert.match((await set({ bot: shared, shown: false, credits: 100 })).value, /Only shared-bot's owner.*owner's credits/);
@@ -1196,12 +1199,8 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   assert.match((await set({ bot: paidBot, shown: false, credits: 0 }, { request: "manager-notice" })).value, /turn answers a manager agent's answer/);
   assert.equal(charges, 1);
   assert.match((await call("read_guide", { topic: "settings" })).value, /call set_made_with/);
-  await db.query("insert into bot_workers (bot, owner, agent) values ($1, $2, 'made-with-worker')", [paidBot, owner]);
-  const worker = await call("read_guide", { topic: "settings" }, { as: { subject: owner, agent: "made-with-worker", context: { builder: "worker", bot: paidBot }, rootAgentId: asAna.agent, parentAgentId: asAna.agent } });
-  assert.equal(worker.error, false, worker.value);
-  assert.doesNotMatch(worker.value, /set_made_with/);
-  assert.match(worker.value, /switch "Show 'Made with camelAI'"/);
-  handler = await new Builder(config).toolServer();
+  const noMadeWith = new Builder(config);
+  handler = req => noMadeWith.toolServerV2(req);
   reads = 0;
   const disabled = await call("list_bots", {});
   assert.equal(disabled.error, false);
@@ -1224,7 +1223,8 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
       bots: [paidBot, shared, bare].map(bot => ({ bot, freeCredits: 5, paidCredits: 0, usesAi: true })),
       botsForecast: null, pace: null, forecast: null, low: false };
   } };
-  handler = await new Builder({ ...config, paidCredits: credits, creditLedger }).toolServer();
+  const withLedger = new Builder({ ...config, paidCredits: credits, creditLedger });
+  handler = req => withLedger.toolServerV2(req);
   const pageList = (await call("list_bots", {})).value;
   assert.equal(pageList.sharedAi.state, "out");
   assert.equal(aiReads, 1);

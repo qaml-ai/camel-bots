@@ -49,6 +49,7 @@ export interface MockBot {
   secrets?: Record<string, string>;
   secretHosts?: Record<string, string[]>;
   secretInBody?: Record<string, boolean>;
+  secretAsks?: Record<string, { hosts?: string[]; inBody?: boolean }>;
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
   /**

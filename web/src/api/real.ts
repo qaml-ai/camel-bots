@@ -13,10 +13,10 @@ import { ALL_CHANNELS } from "@/lib/binding";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, workerTokenSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTestServersSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
-  templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, voiceTestSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, helloSchema, helloResultSchema, previewServerSchema,
+  templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, helloSchema, helloResultSchema, previewServerSchema,
 } from "./types";
 
 const enc = encodeURIComponent;
@@ -211,11 +211,6 @@ export const realApi: Api = {
   check: (id) => json(checkSchema, "POST", `/api/bots/${enc(id)}/check`, {}),
 
   preview: (id, body) => json(previewRunSchema, "POST", `/api/bots/${enc(id)}/preview`, body),
-  startVoiceTest: (id, options) => json(voiceTestSchema, "POST", `/api/bots/${enc(id)}/preview/voice`, options),
-  voiceTestHeard: (id, session, heard) => json(previewRunSchema, "POST", `/api/bots/${enc(id)}/preview/voice/${enc(session)}/heard`, heard),
-  async endVoiceTest(id, session) {
-    await request("DELETE", `/api/bots/${enc(id)}/preview/voice/${enc(session)}`);
-  },
   async previewVoice(id, voice, text) {
     return (await request("POST", `/api/bots/${enc(id)}/voice/preview`, { voice, ...(text ? { text } : {}) })).blob();
   },
@@ -332,7 +327,6 @@ export const realApi: Api = {
   tokenRequest: (id) => json(tokenRequestSchema, "GET", `/api/builder/token-requests/${enc(id)}`),
   secretRequest: (id) => json(secretRequestSchema, "GET", `/api/builder/secret-requests/${enc(id)}`),
   submitSecretRequest: (id, secret) => json(tokenRequestAnswerSchema, "POST", `/api/builder/secret-requests/${enc(id)}`, { secret }),
-  workerToken: () => json(workerTokenSchema, "POST", "/api/builder/chat", { action: "token" }),
   managerBrief: (briefId) => json(managerBriefStateSchema, "GET", `/api/builder/briefs/${enc(briefId)}`),
   async stopManagerBrief(briefId) {
     await request("POST", `/api/builder/briefs/${enc(briefId)}/stop`);
@@ -386,6 +380,7 @@ export const realApi: Api = {
   testSettings: async (id) => (await json(testSettingsSchema, "GET", `/api/bots/${enc(id)}/config/test-settings`)).settings,
   copyTestSettings: (id, settings) => json(botConfigSchema, "POST", `/api/bots/${enc(id)}/config/test-settings`, { settings }),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
+  botSecretAsk: (id, name) => json(secretAskSchema, "GET", `/api/bots/${enc(id)}/secrets/${enc(name)}/ask`),
   setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),
   async removeBotSecret(id, name) {
     await request("DELETE", `/api/bots/${enc(id)}/secrets/${enc(name)}`);

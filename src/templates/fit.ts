@@ -28,7 +28,7 @@ export const FIT_LIMITS = Object.freeze({ characters: SANDBOX_LIMITS.codeCharact
 /** The characters v8-exec would get to load the bot these files make, from `entry`; null when they don't build (check says why). */
 export async function loadSize(files: Readonly<Record<string, string>>, entry = "bot.ts"): Promise<number | null> {
   try { return loadCharacters(await builds.bundle(codeOf(files), entry)); }
-  catch (error) { if (error instanceof BundleError) return null; throw error; }
+  catch (error) { if (error instanceof BundleError || (error instanceof Error && error.name === "BundleError")) return null; throw error; }
 }
 
 /**

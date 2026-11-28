@@ -1,7 +1,7 @@
 import { announcementRunning } from "@shared/announcements";
 import { FREE_TIER } from "@shared/free-tier";
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, sameConfigValue, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView, type TestSetting } from "@shared/bot-config";
-import { mockSharing } from "./sharing";
+import { mockSharing, mockSharingOf } from "./sharing";
 import { mockPublicLinks } from "./public-links";
 import { mockHistory } from "./history";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
@@ -928,16 +928,6 @@ export const mockApi: Api = {
     find(id);
     return mockRuns.since(id, after, options);
   },
-  // Live voice tests need camelRun's browser calls: mock mode has none, and says so as the server does without them.
-  async startVoiceTest(id) {
-    await latency();
-    find(id);
-    throw new ApiError(409, "voice_test_unavailable", "Live voice tests aren't available yet: type what someone says");
-  },
-  async voiceTestHeard() {
-    throw new ApiError(404, "not_found", "That live call ended: start it again");
-  },
-  async endVoiceTest() {},
   // No camelRun here: a short chime, higher for each voice, stands for its line (the limits are the server's).
   async previewVoice(id, voice, text) {
     await latency();
@@ -1275,6 +1265,12 @@ export const mockApi: Api = {
     const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt, hosts: find(id).secretHosts?.[name] ?? null, inBody: find(id).secretInBody?.[name] ?? false }));
     return { secrets, max: 10, available: true };
   },
+  async botSecretAsk(id, name) {
+    await latency();
+    if (mockSharingOf(id)?.role === "collaborator") return { asked: false };
+    const asks = find(id).secretAsks;
+    return asks && Object.hasOwn(asks, name) ? { asked: true, ...asks[name] } : { asked: false };
+  },
   async setBotSecret(id, name, value, hosts, inBody) {
     await latency();
     const entry = find(id);
@@ -1285,6 +1281,7 @@ export const mockApi: Api = {
     if (hosts !== undefined || !(name in secrets)) (entry.secretHosts ??= {})[name] = hosts ?? [];
     if (inBody !== undefined || !(name in secrets)) (entry.secretInBody ??= {})[name] = inBody ?? false;
     secrets[name] = new Date().toISOString();
+    delete entry.secretAsks?.[name];
     save(state);
     return { name, hosts: entry.secretHosts?.[name] ?? null, inBody: entry.secretInBody?.[name] ?? false, updatedAt: secrets[name] };
   },
@@ -1410,10 +1407,6 @@ export const mockApi: Api = {
   },
   async stopManagerBrief() {
     await latency();
-  },
-  // Mock mode's workers live in its chat only: there is no stream of their own to watch.
-  async workerToken() {
-    throw new Error("No worker streams in mock mode");
   },
   async tokenRequest(id) {
     await latency();

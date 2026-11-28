@@ -138,4 +138,19 @@ test("exportBotData: one database is its file; several are streamed one at a tim
   // Grown past it since its snapshots: the download breaks off instead of ending as if whole.
   const grown = await exportBotData(source(["a", "b"]), db("server"), "bot", { maxBytes: data[""].length + 10 });
   await assert.rejects(new Response(grown.data).arrayBuffer());
+
+  // Logical SQL dumps (Cloudflare Workers fallback) are flagged as sql=true and use .sql inside zip archives.
+  const sqlBytes = new TextEncoder().encode("-- camel-bots logical SQLite export\nBEGIN TRANSACTION;\nCOMMIT;\n");
+  const sqlBuf = sqlBytes.buffer.slice(sqlBytes.byteOffset, sqlBytes.byteOffset + sqlBytes.byteLength) as ArrayBuffer;
+  const sqlSource = (servers: string[]): ExportSource => ({
+    serverDatabases: async () => servers,
+    exportDatabase: async () => sqlBuf.slice(0),
+    exportServerDatabase: async () => sqlBuf.slice(0),
+  });
+  const oneSql = await exportBotData(sqlSource([]), db("bot"), "bot");
+  assert.equal(oneSql.zip, false);
+  assert.equal(oneSql.sql, true);
+  const zipSql = await exportBotData(sqlSource(["g1"]), db("server"), "bot");
+  assert.equal(zipSql.zip, true);
+  assert.deepEqual(Object.keys(unzip(Buffer.from(await new Response(zipSql.data).arrayBuffer())).files), ["shared.sql", "servers/g1.sql"]);
 });

@@ -10,8 +10,10 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import pg from "pg";
+import { S3Client } from "@aws-sdk/client-s3";
 import { bundleBot, workerdExec } from "../src/runtime/index.ts";
 import { INTERNAL_SECRET_HEADER, migrate, Versions } from "../src/app/index.ts";
+import { S3ObjectStore } from "../src/storage/index.ts";
 
 const { positionals: [folder], values } = parseArgs({
   allowPositionals: true,
@@ -32,8 +34,9 @@ workerdExec().close();
 
 const db = new pg.Pool({ connectionString: env.DATABASE_URL });
 await migrate(db);
+const objects = env.S3_BUCKET ? new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" }) : undefined;
 // Its source stays in the folder: a bot's recorded sources are its camelRun project's (the builder's), which this has none of.
-const version = await new Versions(db).create(values.bot, script, manifest, { handlers, sourceMap });
+const version = await new Versions(db, { ...(objects ? { objects } : {}), s3Only: env.BOT_VERSIONS_S3_ONLY === "true" }).create(values.bot, script, manifest, { handlers, sourceMap });
 await db.end();
 console.log(`stored ${values.bot} v${version.version} (${script.length} bytes, ${manifest.commands?.length ?? 0} commands, ${manifest.schedules?.length ?? 0} schedules)`);
 

@@ -90,7 +90,7 @@ function Row({ place, title, hint, error, column, children }: { place: "name" | 
  * it answering shows above the tabs instead, with its fix. How other people get to use it is the Share tab's
  * (share.tsx), and its editors have their own tab.
  */
-export function SettingsPanel({ bot, onSwitchApp, secret, secretHosts, secretInBody }: { bot: Bot; onSwitchApp: () => void; secret?: string | undefined; secretHosts?: string | undefined; secretInBody?: boolean }) {
+export function SettingsPanel({ bot, onSwitchApp, secret }: { bot: Bot; onSwitchApp: () => void; secret?: string | undefined }) {
   // A shared bot's collaborator (src/api/sharing.ts) changes its settings, but not its Discord app, its secrets or
   // webhooks, nor deletes it: those are its owner's.
   const collaborator = collaborates(bot);
@@ -122,7 +122,7 @@ export function SettingsPanel({ bot, onSwitchApp, secret, secretHosts, secretInB
         {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
         <VoiceRow bot={bot} />
         <ConfigRow bot={bot} />
-        <SecretsRow bot={bot} asked={secret} askedHosts={secretHosts} askedInBody={secretInBody} />
+        <SecretsRow key={secret} bot={bot} asked={secret} />
         <SafetyRow bot={bot} />
         <WebhooksRow bot={bot} />
         <MoreRow bot={bot} />

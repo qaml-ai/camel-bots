@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { Agents } from "@camelai/run";
-import { Drafts, CamelFsRepoClient, draftOfRepo } from "../src/api/drafts.ts";
+import { Drafts, draftOfRepo } from "../src/api/drafts.ts";
 import { ENTRY, TEMPLATE, sourceHash } from "../src/api/bots.ts";
 import { Versions } from "../src/app/versions.ts";
-import { backfillBotRepos } from "../scripts/backfill-bot-repos.ts";
-import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 interface FakeRepo {
@@ -223,7 +220,7 @@ test("Drafts backed by CamelFS repos collapses draft/saved/live to HEAD + live c
   const { pool } = await testDatabase();
   const db = pool();
   const cfs = createFakeCamelFs();
-  const drafts = new Drafts(db, {} as never, bot => `bot-${bot}`, { url: cfs.url, apiKey: cfs.apiKey, fetch: cfs.fetcher });
+  const drafts = new Drafts(db, bot => `bot-${bot}`, { url: cfs.url, apiKey: cfs.apiKey, fetch: cfs.fetcher });
   const versions = new Versions(db);
 
   await db.query("insert into users (id, name) values ('100000000000000001', 'Owner')");
@@ -291,66 +288,4 @@ test("Drafts backed by CamelFS repos collapses draft/saved/live to HEAD + live c
 
   await drafts.remove("b_cfs1");
   assert.equal(cfs.repos.has(repoId), false);
-});
-
-test("backfillBotRepos migrates v1 draft_volume + bot_versions snapshots into CamelFS repos idempotently", async () => {
-  const { pool } = await testDatabase();
-  const db = pool();
-  const v1 = await fakeCamelRun();
-  const cfs = createFakeCamelFs();
-  const v1Runtime = new Agents({ url: v1.url, apiKey: v1.apiKey, fetch: v1.fetch }).runtime;
-  const v2Client = new CamelFsRepoClient({ url: cfs.url, apiKey: cfs.apiKey, fetch: cfs.fetcher });
-
-  try {
-    await db.query("insert into users (id, name) values ('200000000000000001', 'Owner')");
-    await db.query("insert into discord_bots (bot, name) values ('b_mig1', 'migrated')");
-    const proj = await v1Runtime.projects.create({ key: "bot-b_mig1", name: "migrated", template: { "bot.ts": "// v1" } });
-    const snap1 = await proj.volume.snapshot({ name: "release:v1", pinned: true });
-    await proj.volume.write("bot.ts", "// v2");
-    await proj.volume.write("lib/util.ts", "export const x = 2;");
-    const snap2 = await proj.volume.snapshot({ name: "release:v2", pinned: true });
-    await proj.volume.write("bot.ts", "// head draft");
-
-    await db.query("insert into app_bots (bot, owner, draft_volume, saved_snapshot) values ('b_mig1', '200000000000000001', $1, $2)", [proj.id, snap2.id]);
-    await db.query("insert into bot_versions (bot, version, script, manifest, snapshot) values ('b_mig1', 1, 's1', '{}', $1), ('b_mig1', 2, 's2', '{}', $2)", [snap1.id, snap2.id]);
-
-    const logs: Record<string, unknown>[] = [];
-    // Dry run touches nothing.
-    const dry = await backfillBotRepos({ db, v1Runtime, v2Client, publicUrl: "https://bots.camelai.com", dryRun: true, log: e => logs.push(e) });
-    assert.equal(dry.total, 1);
-    assert.equal(dry.migrated, 1);
-    assert.equal(cfs.repos.size, 0);
-
-    // Real run migrates both versions + draft HEAD.
-    const run1 = await backfillBotRepos({ db, v1Runtime, v2Client, publicUrl: "https://bots.camelai.com", log: e => logs.push(e) });
-    assert.equal(run1.failed, 0);
-    assert.equal(run1.migrated, 1);
-    assert.equal(run1.versionsMigrated, 2);
-
-    const { rows: [botRow] } = await db.query("select repo_id from app_bots where bot = 'b_mig1'");
-    assert.ok(botRow.repo_id);
-    const { rows: verRows } = await db.query("select version, commit_sha from bot_versions where bot = 'b_mig1' order by version asc");
-    assert.equal(verRows.length, 2);
-    assert.ok(verRows[0].commit_sha);
-    assert.ok(verRows[1].commit_sha);
-    assert.notEqual(verRows[0].commit_sha, verRows[1].commit_sha);
-
-    // Verify historical commits and HEAD content match v1 exactly.
-    const atV1 = await v2Client.readAll(botRow.repo_id, { at: verRows[0].commit_sha });
-    assert.equal(atV1.files.find(f => f.path === "bot.ts")?.content, "// v1");
-    const atV2 = await v2Client.readAll(botRow.repo_id, { at: verRows[1].commit_sha });
-    assert.equal(atV2.files.find(f => f.path === "bot.ts")?.content, "// v2");
-    assert.equal(atV2.files.find(f => f.path === "lib/util.ts")?.content, "export const x = 2;");
-    const atHead = await v2Client.readAll(botRow.repo_id);
-    assert.equal(atHead.files.find(f => f.path === "bot.ts")?.content, "// head draft");
-
-    // Second run is a complete no-op (idempotent).
-    const repoCountBefore = cfs.repos.size;
-    const run2 = await backfillBotRepos({ db, v1Runtime, v2Client, publicUrl: "https://bots.camelai.com", log: e => logs.push(e) });
-    assert.equal(run2.total, 0);
-    assert.equal(run2.migrated, 0);
-    assert.equal(cfs.repos.size, repoCountBefore);
-  } finally {
-    await v1.close();
-  }
 });
