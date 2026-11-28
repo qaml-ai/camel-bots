@@ -444,6 +444,32 @@ function readQualifiedName(
   return { schema: null, name: first.raw, nextIdx: idx + 1 };
 }
 
+/**
+ * Old module cleanup can reach a server that never had that module's tables. Only a plain DELETE,
+ * optionally filtered by one column = literal, can be empty work there. Other SQL must still fail:
+ * a missing input to a subquery, function or trigger is not an absent cleanup target.
+ */
+function missingMigrationCleanupTarget(statement: string, error: unknown): string | null {
+  const message = error instanceof Error ? error.message : String(error);
+  const missing = /^no such table: (.+?)(?:: SQLITE_ERROR)?$/i.exec(message);
+  if (!missing) return null;
+  const tokens = tokenizeSql(statement);
+  if (tokens[0]?.kind !== "word" || tokens[0].upper !== "DELETE"
+    || tokens[1]?.kind !== "word" || tokens[1].upper !== "FROM") return null;
+  const target = readQualifiedName(tokens, 2);
+  if (!target || (target.schema !== null && target.schema.toLowerCase() !== "main")) return null;
+  const named = target.schema ? `${target.schema}.${target.name}` : target.name;
+  if (missing[1]!.toLowerCase() !== named.toLowerCase()) return null;
+  const rest = tokens.slice(target.nextIdx);
+  if (rest.length) {
+    if (rest[0]?.kind !== "word" || rest[0].upper !== "WHERE" || !isNameToken(rest[1])
+      || rest[2]?.raw !== "=" || rest.length !== 4) return null;
+    const value = rest[3]!;
+    if (value.kind !== "string" && !(value.kind === "word" && /^(?:[0-9]+|NULL|TRUE|FALSE)$/i.test(value.raw))) return null;
+  }
+  return target.name;
+}
+
 function assertNotHostTable(name: string): void {
   const lower = name.toLowerCase();
   if (HOST_TABLES.has(lower) || lower.startsWith("_camel_")) {
@@ -2769,7 +2795,17 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 if (isWrite && this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
                   throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
                 }
-                this.ctx.storage.sql.exec(stmt).toArray();
+                try {
+                  this.ctx.storage.sql.exec(stmt).toArray();
+                } catch (error) {
+                  // Keep the original migration text/checksum. Creating obsolete template tables or changing
+                  // an applied prefix would break other servers that already completed this same cleanup.
+                  const target = missingMigrationCleanupTarget(stmt, error);
+                  if (target === null || this.ctx.storage.sql.exec(
+                    "SELECT 1 FROM sqlite_schema WHERE type IN ('table', 'view') AND name = ? COLLATE NOCASE",
+                    target,
+                  ).toArray().length) throw error;
+                }
                 if (isWrite && this.ctx.storage.sql.databaseSize > maxStorageBytes) {
                   throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
                 }

@@ -219,6 +219,11 @@ use the usual DDL recorder; they cannot cause unrecorded writes to other tables 
 actions. Perform those data changes explicitly before changing the schema. Changing or removing applied entries
 fails visibly through the existing event-problem surface.
 
+Removing a module can leave cleanup for tables that some servers never had. In a migration, a plain
+`DELETE FROM table`, optionally with one `WHERE column = literal` filter, does nothing when that target table
+is absent. Its original SQL and checksum are still recorded. This exception does not apply to ordinary handler
+SQL, subqueries, functions, or other statements; their errors still roll back the pending migration batch.
+
 The referenced dispatcher lines have moved: live execution is in `runUncapped`, previews in `previewRun`, and
 selection/migrations in `app/event-stores.ts`. Live and preview schedules retain their guild in Postgres; their
 names and cancellation are per bot, guild and name (null guild remains the shared namespace). Schedule limits count
