@@ -57,6 +57,8 @@ export class RequestScope {
     this.#closed = true;
 
     const drain = async () => {
+      // Yield one microtask so any microtask-scheduled `fork()` registers before finalizers run.
+      await Promise.resolve();
       // Loop in case a forked task forks another task before settling.
       let index = 0;
       while (index < this.#tasks.length) {

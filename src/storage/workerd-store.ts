@@ -10,6 +10,7 @@ import { QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
 import {
   decodeWorkerdSqlRow,
   encodeWorkerdSqlValue,
+  exportLogicalSqlDump,
   reconstructLocalSqlite,
 } from "./sqlite-codec.ts";
 
@@ -98,6 +99,7 @@ export interface BotDatabaseLike extends BotStorage, BotSql {
   pageCall(id: string): Promise<PageCallRecord | null>;
   recordSize?(bytes: number): void;
   exportTo(path: string): Promise<void>;
+  exportSqlDump?(): Promise<Uint8Array>;
   close(): Promise<void>;
 }
 
@@ -600,6 +602,12 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     if (this.closed) throw new Error("The database is closed");
     const client = await this.getClient();
     await reconstructLocalSqlite(path, client, this.bot);
+  }
+
+  async exportSqlDump(): Promise<Uint8Array> {
+    if (this.closed) throw new Error("The database is closed");
+    const client = await this.getClient();
+    return exportLogicalSqlDump(client, this.bot);
   }
 
   async close(): Promise<void> {

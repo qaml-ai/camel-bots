@@ -7,7 +7,7 @@ import { forgetTestServerBot } from "../app/test-server-counts.ts";
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { diffFiles, healDiffReason } from "../ops/heal-verdict.ts";
-import { transaction, type Db, type Sql } from "../db.ts";
+import { retrying, transaction, type Db, type Sql } from "../db.ts";
 import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, ChannelInfo, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
@@ -1441,10 +1441,12 @@ export class Bots {
 
   /** A bot's public picture by its hash: an image of its server profile, or the picture uploaded for it in Camel. */
   async pictureFile(bot: string, hash: string): Promise<{ bytes: Buffer; type: string } | null> {
-    const profile = await this.profiles.picture(bot, hash);
-    if (profile) return profile;
-    const { rows } = await this.deps.db.query("select picture, picture_type from app_bots where bot = $1 and picture_hash = $2", [bot, hash]);
-    return rows[0] ? { bytes: rows[0].picture, type: rows[0].picture_type } : null;
+    return retrying(async () => {
+      const profile = await this.profiles.picture(bot, hash);
+      if (profile) return profile;
+      const { rows } = await this.deps.db.query("select picture, picture_type from app_bots where bot = $1 and picture_hash = $2", [bot, hash]);
+      return rows[0] ? { bytes: rows[0].picture, type: rows[0].picture_type } : null;
+    });
   }
 
   // Its profile in Discord's servers (src/discord/server-profiles.ts): on Camel's app every camel bot in a server is one

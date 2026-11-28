@@ -1933,9 +1933,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/export", async (_request, params, context) => {
     const { bot } = await owned(context, params);
     const exported = await bots.exportData(bot);
-    // A bot with per-server storage: a zip of shared.sqlite and servers/<guild>.sqlite.
+    // A bot with per-server storage: a zip of shared.sqlite and servers/<guild>.sqlite (or .sql on pure Workers).
+    const ext = exported.zip ? "zip" : exported.sql ? "sql" : "sqlite";
+    const contentType = exported.zip
+      ? "application/zip"
+      : exported.sql
+        ? "application/sql; charset=utf-8"
+        : "application/vnd.sqlite3";
     return new Response(exported.data, {
-      headers: { "content-type": exported.zip ? "application/zip" : "application/vnd.sqlite3", "content-disposition": `attachment; filename="${bot}.${exported.zip ? "zip" : "sqlite"}"`, "cache-control": "no-store" },
+      headers: { "content-type": contentType, "content-disposition": `attachment; filename="${bot}.${ext}"`, "cache-control": "no-store" },
     });
   });
 

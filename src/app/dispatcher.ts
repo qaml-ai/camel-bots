@@ -692,12 +692,24 @@ export class Dispatcher {
   /** A consistent copy of a bot's live database (its shared one, with per-server storage). */
   async exportDatabase(bot: string): Promise<ArrayBuffer> {
     const database = await this.options.store.open(bot);
-    const dir = await mkdtemp(join(tmpdir(), "camel-bots-export-"));
     try {
-      await database.exportTo(join(dir, "bot.sqlite"));
-      const file = await readFile(join(dir, "bot.sqlite"));
-      return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
-    } finally { await rm(dir, { recursive: true, force: true }); }
+      const dir = await mkdtemp(join(tmpdir(), "camel-bots-export-"));
+      try {
+        await database.exportTo(join(dir, "bot.sqlite"));
+        const file = await readFile(join(dir, "bot.sqlite"));
+        return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
+      } finally { await rm(dir, { recursive: true, force: true }); }
+    } catch (error) {
+      if (
+        typeof database.exportSqlDump === "function" &&
+        error instanceof Error &&
+        error.message.includes("unavailable in the pure Cloudflare Workers runtime")
+      ) {
+        const dump = await database.exportSqlDump();
+        return dump.buffer.slice(dump.byteOffset, dump.byteOffset + dump.byteLength) as ArrayBuffer;
+      }
+      throw error;
+    }
   }
 
   /** An event given up on without running: tell the user when it is an interaction waiting on "thinking…". */

@@ -398,23 +398,42 @@ export class EndUserCredits {
     await this.local.debit(owner, bucket, billedUsd, key, meta, now);
   }
 
+  readonly #pending = new Set<Promise<unknown>>();
+
+  private trackPending<T>(promise: Promise<T>): Promise<T> {
+    this.#pending.add(promise);
+    void promise.finally(() => { this.#pending.delete(promise); });
+    return promise;
+  }
+
+  /** Wait for all in-flight background v2 tracking/settlement DB calls to finish before closing the DB pool. */
+  async settled(): Promise<void> {
+    while (this.#pending.size > 0) {
+      await Promise.allSettled([...this.#pending]);
+    }
+  }
+
   /** Track a v2 run whose cost must be debited once terminal (survives browser disconnect / node restart). */
-  async trackV2Run(runId: string, agentId: string, owner: string, bucket: string): Promise<void> {
-    if (!runId || !owner) return;
-    await this.options.db.query(
-      "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket) values ($1, $2, $3, $4) on conflict (run_id) do nothing",
-      [runId, agentId, owner, bucket],
+  trackV2Run(runId: string, agentId: string, owner: string, bucket: string): Promise<void> {
+    if (!runId || !owner) return Promise.resolve();
+    return this.trackPending(
+      this.options.db.query(
+        "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket) values ($1, $2, $3, $4) on conflict (run_id) do nothing",
+        [runId, agentId, owner, bucket],
+      ).then(() => undefined),
     );
   }
 
   /** Debit a terminal v2 run idempotently by `v2run:<runId>` and clear it from `end_user_v2_runs`. */
-  async settleV2Run(runId: string, owner: string, bucket: string, costUsd: number, agentId: string, startedAt?: number): Promise<void> {
-    if (!runId || !owner) return;
-    const predatesCutoff = startedAt !== undefined && Number.isFinite(startedAt) && startedAt > 0 && startedAt < V2_RUN_BILLING_CUTOFF_MS;
-    if (costUsd > 0 && !predatesCutoff) {
-      await this.debit(owner, bucket, costUsd, `v2run:${runId}`, { call: "response", agent: agentId });
-    }
-    await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [runId]);
+  settleV2Run(runId: string, owner: string, bucket: string, costUsd: number, agentId: string, startedAt?: number): Promise<void> {
+    if (!runId || !owner) return Promise.resolve();
+    return this.trackPending((async () => {
+      const predatesCutoff = startedAt !== undefined && Number.isFinite(startedAt) && startedAt > 0 && startedAt < V2_RUN_BILLING_CUTOFF_MS;
+      if (costUsd > 0 && !predatesCutoff) {
+        await this.debit(owner, bucket, costUsd, `v2run:${runId}`, { call: "response", agent: agentId });
+      }
+      await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [runId]);
+    })());
   }
 
   private async readV2Run(runtime: V2Runtime, row: TrackedV2Run, timeoutMs: number): Promise<V2RunRead> {

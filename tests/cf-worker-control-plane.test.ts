@@ -10,6 +10,10 @@ import type { CodeExecutor, Guest } from "../src/runtime/codemode.ts";
 import type { WireMessage } from "../src/runtime/rpc.ts";
 import { encodeRgbaToPng } from "../src/runtime/image-render.ts";
 import { SESSION_COOKIE } from "../src/api/auth.ts";
+import { CamelRunAi } from "../src/app/ai.ts";
+import { EndUserCredits } from "../src/app/credits.ts";
+import { exportLogicalSqlDump } from "../src/storage/sqlite-codec.ts";
+import { isLogicalSqlDump } from "../src/app/export.ts";
 import workerDefault, {
   AppGatewayPoolDO,
   SharedGatewayDO,
@@ -1644,5 +1648,91 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok(queries.some((q) => q.sql.includes("insert into camelrun_usage_daily")));
     assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_spend"));
     assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_busy"));
+  });
+
+  it("uses Workers-compatible redirect:manual in CamelRunAi, exports pure-JS SQL dumps, and awaits pending credit settlements", async () => {
+    // 1. CamelRunAi nativeTextRun uses redirect: "manual" (never redirect: "error") and rejects 3xx
+    const db = makeMockDb(() => ({ rows: [] }));
+    const seenRedirects: string[] = [];
+    const ai = new CamelRunAi({
+      db,
+      url: "https://run.camelai.com",
+      apiKey: "k",
+      nativeTextApiKey: "nk",
+      dailyUsd: 1,
+      model: "azure/gpt-6.1-terra",
+      fetch: async (input, init) => {
+        seenRedirects.push(String(input instanceof Request ? input.redirect : init?.redirect));
+        return new Response(null, { status: 302, headers: { location: "https://evil.invalid/" } });
+      },
+    });
+    const origErr = console.error;
+    console.error = () => {};
+    try {
+      await assert.rejects(ai.run("bot-1", { prompt: "hi" }), /AI request failed/);
+    } finally {
+      console.error = origErr;
+    }
+    assert.deepEqual(seenRedirects, ["manual"]);
+
+    // 2. exportLogicalSqlDump emits a valid SQLite script without node:sqlite
+    const dump = await exportLogicalSqlDump(
+      {
+        async shardExport() {
+          return {
+            ok: true,
+            schema: {
+              tables: [{ name: "kv", sql: "CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT, b BLOB)" }],
+              indexes: [{ name: "idx_kv_v", tableName: "kv", sql: "CREATE INDEX idx_kv_v ON kv(v)" }],
+              triggers: [],
+              views: [],
+              sequences: [],
+            },
+            chunks: [
+              {
+                table: "kv",
+                columns: ["k", "v", "b"],
+                rows: [["o'hara", null, { $bytes: Buffer.from([0xde, 0xad]).toString("base64") }]],
+              },
+            ],
+            done: true,
+            nextCursor: null,
+          };
+        },
+      } as never,
+      "bot-1",
+    );
+    assert.equal(isLogicalSqlDump(dump), true);
+    const sqlText = new TextDecoder().decode(dump);
+    assert.match(sqlText, /^-- camel-bots logical SQLite export\n/);
+    assert.match(sqlText, /CREATE TABLE kv/);
+    assert.match(sqlText, /INSERT OR REPLACE INTO "kv" \("k", "v", "b"\) VALUES \('o''hara', NULL, X'dead'\);/);
+    assert.match(sqlText, /CREATE INDEX idx_kv_v/);
+
+    // 3. EndUserCredits.settled() waits for in-flight settleV2Run promises before returning
+    let releaseQuery!: () => void;
+    const delayed = new Promise<void>((resolve) => { releaseQuery = resolve; });
+    let queryFinished = false;
+    const slowDb = {
+      async query() {
+        await delayed;
+        queryFinished = true;
+        return { rows: [], rowCount: 0 };
+      },
+      async connect() {
+        return { query: async () => ({ rows: [], rowCount: 0 }), release() {} };
+      },
+      async end() {},
+    } as unknown as Db;
+    const credits = new EndUserCredits({ db: slowDb, camelRun: { url: "https://run.camelai.com", apiKey: "k" }, builderDailyUsd: 1, botDailyUsd: 1 });
+    credits.settleV2Run("run_123", 500);
+    let settledDone = false;
+    const waiting = credits.settled().then(() => { settledDone = true; });
+    await Promise.resolve();
+    assert.equal(settledDone, false);
+    releaseQuery();
+    await waiting;
+    assert.equal(queryFinished, true);
+    assert.equal(settledDone, true);
   });
 });

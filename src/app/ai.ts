@@ -444,9 +444,13 @@ export class CamelRunAi implements Ai {
       bytes = audio.data;
     } else if (audio.url) {
       const fetched = await doFetch(audio.url, {
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.any([options.signal, AbortSignal.timeout(30_000)]),
       });
+      if (fetched.status >= 300 && fetched.status < 400) {
+        await fetched.body?.cancel().catch(() => {});
+        throw new AgentError(`Could not fetch audio URL (unexpected redirect HTTP ${fetched.status})`, 400);
+      }
       if (!fetched.ok) throw new AgentError(`Could not fetch audio URL (HTTP ${fetched.status})`, 400);
       bytes = await readBoundedBytesWithStatus(fetched, MAX_AUDIO_BYTES, "Audio file is over 25 MiB", 413);
       if (!contentType) contentType = fetched.headers.get("content-type")?.split(";")[0]?.trim() || "";
@@ -473,8 +477,12 @@ export class CamelRunAi implements Ai {
       headers: { authorization: `Bearer ${this.v2ApiKey}` },
       body: form,
       signal: options.signal,
-      redirect: "error",
+      redirect: "manual",
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new TypeError(`Unexpected redirect (${response.status})`);
+    }
     const body = await response.json().catch(() => null) as {
       text?: string; language?: string | null; durationSeconds?: number; costUsd?: number;
       error?: { code?: string; message?: string } | string; code?: string;
@@ -536,7 +544,11 @@ export class CamelRunAi implements Ai {
               ...(image.contentType ? { mediaType: image.contentType } : {}),
             });
           } else {
-            const fetched = await doFetch(image.url, { redirect: "error", signal: AbortSignal.timeout(30_000) });
+            const fetched = await doFetch(image.url, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+            if (fetched.status >= 300 && fetched.status < 400) {
+              await fetched.body?.cancel().catch(() => {});
+              throw new AgentError(`Could not fetch image URL (unexpected redirect HTTP ${fetched.status})`, 400);
+            }
             if (!fetched.ok) throw new AgentError(`Could not fetch image URL (HTTP ${fetched.status})`, 400);
             const bytes = await readBoundedBytesWithStatus(fetched, MAX_EDIT_IMAGE_BYTES, "Image to edit is over 25 MiB", 413);
             const mediaType = fetched.headers.get("content-type")?.split(";")[0]?.trim() || undefined;
@@ -725,7 +737,11 @@ export class CamelRunAi implements Ai {
       if (left < 1_000) throw new HostError(AI_TOO_SLOW);
       let bytes: Buffer;
       try {
-        const response = await fetcher(file.url, { redirect: "error", signal: AbortSignal.timeout(Math.max(1, Math.min(15_000, left))) });
+        const response = await fetcher(file.url, { redirect: "manual", signal: AbortSignal.timeout(Math.max(1, Math.min(15_000, left))) });
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel().catch(() => {});
+          throw new HostError(`The AI request was refused: images[${index}] returned HTTP ${response.status}`);
+        }
         if (!response.ok) throw new HostError(`The AI request was refused: images[${index}] returned HTTP ${response.status}`);
         bytes = await readBoundedBytes(response, AI_IMAGES.bytes, `images[${index}] is over 5 MiB, the most an image the model sees may be`);
       } catch (error) {
@@ -747,9 +763,9 @@ export class CamelRunAi implements Ai {
     images?: Array<{ mediaType: string; data: string }>,
     model?: string,
   ): Promise<NativeTextRun> {
-    // The handoff transport never retries a Request with a body.
-    const request = new Request(this.v2Base + "/runs/text", {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+    // Use redirect: "manual" + explicit 3xx check (Cloudflare Workers' Request/fetch rejects redirect: "error").
+    const response = await (this.options.fetch ?? fetch)(this.v2Base + "/runs/text", {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(timeoutMs),
       headers: {
         authorization: `Bearer ${apiKey}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID(),
       },
@@ -761,7 +777,10 @@ export class CamelRunAi implements Ai {
         ...(model ? { model } : {}),
       }),
     });
-    const response = await (this.options.fetch ?? fetch)(request);
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new TypeError(`Unexpected redirect (${response.status})`);
+    }
     if (response.status === 408) throw new DOMException("The model exceeded its deadline", "TimeoutError");
     if (!response.ok) {
       const errBody = await response.json().catch(() => null) as { error?: { code?: string; message?: string } | string; code?: string } | null;

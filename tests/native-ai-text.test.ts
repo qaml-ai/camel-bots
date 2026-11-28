@@ -213,3 +213,27 @@ test("ctx.ai bounds a native request and its response body by the original deadl
   assert.equal(sent, 1);
   assert.equal((await db.query("select count(*)::int as count from bot_ai_spend")).rows[0].count, 0);
 });
+
+test("ctx.ai uses Workers-compatible redirect: manual and rejects 3xx redirects", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await migrate(db);
+  const redirects: string[] = [];
+  const ai = new CamelRunAi({
+    db, url: "https://legacy.invalid", apiKey: "legacy-key", dailyUsd: 1, nativeTextApiKey: "native-key",
+    model: "azure/gpt-6.1-terra",
+    fetch: async (input, init) => {
+      const redirect = input instanceof Request ? input.redirect : init?.redirect;
+      redirects.push(String(redirect));
+      return new Response(null, { status: 302, headers: { location: "https://evil.invalid/" } });
+    },
+  });
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    await assert.rejects(ai.run("bot", { prompt: "redirect test" }), /AI request failed/);
+  } finally {
+    console.error = errors;
+  }
+  assert.deepEqual(redirects, ["manual"]);
+});

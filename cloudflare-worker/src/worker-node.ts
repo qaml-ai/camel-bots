@@ -1040,9 +1040,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     options.db ??
     (connectionString
       ? createPool(connectionString, {
-          max: options.mode === "dispatch" ? 1 : 2,
+          max: options.mode === "dispatch" ? 2 : 4,
           idleTimeoutMillis: 10_000,
-          connectionTimeoutMillis: 5_000,
+          connectionTimeoutMillis: 10_000,
         })
       : undefined);
 
@@ -2508,6 +2508,7 @@ async function handleSharedInteractions(
     applicationId: node.env.DISCORD_APPLICATION_ID,
     directory: node.directory,
     rest,
+    ...(track ? { onBackground: track } : {}),
     dispatch: async (event) => {
       const key = `int:${event.interaction.id}`;
       const work = node.inbox
@@ -2560,6 +2561,7 @@ async function handleAppInteractions(
   const handler = createAppInteractionHandler({
     directory: node.directory,
     rest,
+    ...(track ? { onBackground: track } : {}),
     ...(node.activityLaunch
       ? { activity: (interaction, app) => node.activityLaunch!.own(interaction, app) }
       : {}),
@@ -3164,8 +3166,9 @@ export async function handleWorkerRequest(
   });
   const scope = new RequestScope(pathname);
   scope.defer(() => node.close());
-  // LIFO: drain any in-process help delivery BEFORE `node.close()` calls `db.end()`.
+  // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
+  scope.defer(() => node.credits?.settled());
   const track = (promise: Promise<unknown>) => scope.fork(promise);
 
   try {
