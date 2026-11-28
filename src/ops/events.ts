@@ -88,6 +88,10 @@ export type OpsEventKind =
   | "bot_first_other_user" | "follow_up_sent" | "first_user_sent" | "tip_answered"
   // The win-back to someone who connected an MCP app and left, once their first bot was built (MCP_WIN_BACK=on).
   | "win_back_sent" | "schedule_paused" | "schedule_resumed"
+  // Repeating schedules' times that were due but never claimed, passed over as a late claim moved each to its next time
+  // (src/app/schedules.ts nextTick): the count, how many schedules, a sample with how late each claim was. None while the
+  // claimers keep up; a count is lag of more than a period. Per claim loop (the Workers cron or a claim job), or per claim on Node.
+  | "schedule_ticks_skipped"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned"

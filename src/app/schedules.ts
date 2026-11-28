@@ -3,6 +3,7 @@ import type pg from "pg";
 import type { BotManifest, ScheduleEvent } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { retrying, transaction } from "../db.ts";
+import { opsEvent } from "../ops/events.ts";
 import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { nextCron, parseCron } from "./cron.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -145,6 +146,45 @@ export function staggeredSpec(bot: string, name: string, schedule: Spec): Spec {
 
 export const next = (schedule: Spec, after = new Date()) => schedule.cron !== null ? nextCron(parseCron(schedule.cron), after) : new Date(after.getTime() + schedule.intervalMs);
 
+/** Skipped cron times are counted up to this many per claim (the count says "at least"); an interval's are arithmetic. */
+const SKIPPED_COUNT_MAX = 1_000;
+
+/**
+ * A repeating schedule's next time after its time `scheduledAt` was claimed at `now`, and how many of its times between
+ * the two went unclaimed. An interval keeps its phase: the next time is `scheduledAt + k·interval`, the first past `now`
+ * (k ≥ 1, so a claimer whose clock trails the database's never claims the same time twice). A cron's is the first its
+ * spec matches after `now`. The times in between are never run: a tick claimed late runs once, late, and the schedule
+ * goes on at its cadence rather than running every missed time in a burst against the bot and its storage caps. Before
+ * this the next time was computed from the claim's time, so every late claim pushed the whole schedule later: a 60 s
+ * schedule claimed 60 s late ran half as often, for good (2026-11-26..28 on Workers, ~290k ticks a day).
+ */
+export function nextTick(schedule: Spec, scheduledAt: Date, now: Date): { nextAt: Date; skipped: number } {
+  if (schedule.cron !== null) {
+    const cron = parseCron(schedule.cron);
+    const nextAt = nextCron(cron, new Date(Math.max(now.getTime(), scheduledAt.getTime())));
+    let skipped = 0;
+    for (let at = nextCron(cron, scheduledAt); at.getTime() <= now.getTime() && skipped < SKIPPED_COUNT_MAX; at = nextCron(cron, at)) skipped++;
+    return { nextAt, skipped };
+  }
+  const k = Math.max(1, Math.floor((now.getTime() - scheduledAt.getTime()) / schedule.intervalMs) + 1);
+  return { nextAt: new Date(scheduledAt.getTime() + k * schedule.intervalMs), skipped: k - 1 };
+}
+
+/**
+ * The ticks a claim (or a loop of claims) skipped: repeating schedules' times that were due but never claimed, now
+ * passed over (`nextTick`). Recorded as one `schedule_ticks_skipped` ops event (`Schedules.recordSkipped`): the
+ * count, how many schedules, and a sample of the latest claims with how late each was. A healthy claimer skips
+ * nothing; a count here is lag between a schedule's time and its claim of more than one period.
+ */
+export interface SkippedTicks {
+  ticks: number;
+  schedules: number;
+  sample: Array<{ bot: string; name: string; guild: string | null; skipped: number; lateMs: number }>;
+}
+
+export const skippedTicks = (): SkippedTicks => ({ ticks: 0, schedules: 0, sample: [] });
+const SKIPPED_SAMPLE = 20;
+
 /**
  * `bot_schedules`: a released manifest's schedules (synced on release), those a bot sets with `ctx.schedule.every`, and
  * its one-time alarms (`ctx.schedule.at`). They share one namespace of names per bot and server (null for shared and legacy storage): setting a name replaces what had
@@ -257,10 +297,13 @@ export class Schedules {
   }
 
   /**
-   * Claim up to `limit` due schedules and alarms: the events to dispatch. A repeating schedule moves to its next time;
-   * an alarm gets a claim token and a lease (or, out of attempts, is dropped).
+   * Claim up to `limit` due schedules and alarms: the events to dispatch. A repeating schedule moves to its next time
+   * (`nextTick`: at its cadence from the time claimed, never from the claim's clock); an alarm gets a claim token and a
+   * lease (or, out of attempts, is dropped). The ticks passed over go into `skipped` when given (a loop of claims records
+   * them once, `recordSkipped`), else are recorded here.
    */
-  async claimDue(limit = CLAIM_BATCH): Promise<ScheduleEvent[]> {
+  async claimDue(limit = CLAIM_BATCH, skipped?: SkippedTicks): Promise<ScheduleEvent[]> {
+    const skips = skipped ?? skippedTicks();
     const { events, waiting } = await transaction(this.db, async client => {
       // With the status of the bot's own app, if it has one.
       const { rows } = await client.query(`
@@ -275,6 +318,9 @@ export class Schedules {
       for (const row of rows) {
         const guildKey = typeof row.guild_key === "string" ? row.guild_key : (row.guild ?? "");
         const base = { kind: "schedule", bot: row.bot, name: row.name, at: now.getTime(), firedAt: now.getTime(), guild: row.guild as string | null, channel: null, user: null, ...(row.data !== null ? { data: row.data } : {}) } as const;
+        // A repeating schedule's spec and the time claimed: its next time keeps the cadence from there (nextTick).
+        const schedule: Spec | null = row.source === "alarm" ? null : row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
+        const scheduledAt = new Date(row.next_at as Date | string);
         // Its own app can't be used (needs a new token, disabled, deleted): nothing could reach Discord, so nothing is
         // dispatched. A repeating schedule skips this time; an alarm waits, unclaimed and without using an attempt, and
         // fires (late) once the app is ready again. Looked at again each APP_WAIT_MS.
@@ -283,17 +329,20 @@ export class Schedules {
         // enqueueing into event_inbox (which would otherwise drop them as `event_dropped`).
         if (row.source === "alarm" && row.paused === true && !row.taken_at) {
           nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: new Date(now.getTime() + APP_WAIT_MS) });
-        } else if (row.source !== "alarm" && row.paused === true) {
-          const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
-          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: next(schedule, now) });
+        } else if (schedule !== null && row.paused === true) {
+          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: nextTick(schedule, scheduledAt, now).nextAt });
         } else if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
-          const later = row.source === "alarm" ? new Date(now.getTime() + APP_WAIT_MS) : next(row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) }, now);
+          const later = schedule === null ? new Date(now.getTime() + APP_WAIT_MS) : nextTick(schedule, scheduledAt, now).nextAt;
           nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: later });
           waiting.push({ bot: row.bot, name: row.name, status: row.app_status });
-        } else if (row.source !== "alarm") {
-          const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
-          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: next(schedule, now) });
-          const scheduledAt = (row.next_at as Date).getTime();
+        } else if (schedule !== null) {
+          const tick = nextTick(schedule, scheduledAt, now);
+          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: tick.nextAt });
+          if (tick.skipped > 0) {
+            skips.ticks += tick.skipped;
+            skips.schedules++;
+            if (skips.sample.length < SKIPPED_SAMPLE) skips.sample.push({ bot: row.bot, name: row.name, guild: row.guild, skipped: tick.skipped, lateMs: now.getTime() - scheduledAt.getTime() });
+          }
           if (row.source === "manifest" && row.scope === "guild" && row.guild === null) {
             const { rows: guilds } = await client.query<{ guild: string }>(`
               select distinct g.guild from (
@@ -307,11 +356,11 @@ export class Schedules {
               order by g.guild`, [row.bot, row.name]);
             for (const { guild } of guilds) {
               const jitterMs = scheduleJitterMs(row.bot, row.name, guild);
-              events.push({ ...base, guild, scheduledAt, ...(jitterMs > 0 ? { jitterMs } : {}) });
+              events.push({ ...base, guild, scheduledAt: scheduledAt.getTime(), ...(jitterMs > 0 ? { jitterMs } : {}) });
             }
           } else {
             const jitterMs = row.source === "manifest" && row.cron !== null ? scheduleJitterMs(row.bot, row.name, row.guild) : 0;
-            events.push({ ...base, scheduledAt, ...(jitterMs > 0 ? { jitterMs } : {}) });
+            events.push({ ...base, scheduledAt: scheduledAt.getTime(), ...(jitterMs > 0 ? { jitterMs } : {}) });
           }
         } else if (row.taken_at) {
           // Taken an hour ago and never done: its retries were given up on.
@@ -360,7 +409,18 @@ export class Schedules {
       return { events, waiting };
     });
     if (waiting.length) console.log(JSON.stringify({ type: "schedules_waiting", reason: "the bot's own Discord app is not ready", schedules: waiting.slice(0, 20), count: waiting.length }));
+    if (!skipped) await this.recordSkipped(skips);
     return events;
+  }
+
+  /**
+   * Record the ticks claims passed over (`SkippedTicks`), when any: a `schedule_ticks_skipped` ops event with the counts
+   * and sample, and a log line. Never throws (opsEvent). `node` names the claimer (the Workers cron, a claim job).
+   */
+  async recordSkipped(skipped: SkippedTicks, node: string | null = null): Promise<void> {
+    if (skipped.ticks === 0) return;
+    console.log(JSON.stringify({ type: "schedule_ticks_skipped", ticks: skipped.ticks, schedules: skipped.schedules, sample: skipped.sample, node }));
+    await opsEvent(this.db, "schedule_ticks_skipped", null, { ticks: skipped.ticks, schedules: skipped.schedules, sample: skipped.sample }, node);
   }
 
   /**

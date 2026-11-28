@@ -152,7 +152,7 @@ import { breakerLimits } from "../../src/discord/breaker.ts";
 import { Versions } from "../../src/app/versions.ts";
 import { autoUpdatesBatchFromEnv, autoUpdatesFromEnv, templateUpdatesOrOff, type TemplateUpdates } from "../../src/templates/update.ts";
 import { TemplateUpdatesSweep } from "../../src/templates/update-sweep.ts";
-import { Schedules } from "../../src/app/schedules.ts";
+import { Schedules, skippedTicks, type SkippedTicks } from "../../src/app/schedules.ts";
 import { nextCron, parseCron } from "../../src/app/cron.ts";
 import { Webhooks } from "../../src/app/webhooks.ts";
 import { Feeds } from "../../src/app/feeds.ts";
@@ -4114,10 +4114,66 @@ export interface ScheduledTickSummary {
   appPoolsReconciled: number;
   byoAppsPartitioned: number;
   schedulesTriggered: number;
+  /** Repeating schedules' due times the cron's claims passed over (src/app/schedules.ts SkippedTicks): lag, when not 0. */
+  schedulesSkipped?: number;
   inboxSwept?: number;
   feedsTicked?: boolean;
   managersSwept?: boolean;
   errors: string[];
+}
+
+/**
+ * Claiming and running schedules on Workers. The cron claims the minute's wave at :00 and leaves `schedule_claim` jobs
+ * every 5 s to the next; each claim loop runs `SCHEDULE_CLAIMERS` claims at once (`for update skip locked` keeps them
+ * apart), packs what it claimed `SCHEDULE_PACK_SIZE` to a queue message, and the consumer runs a message's items
+ * `SCHEDULE_BATCH_CONCURRENCY` at a time rather than one after another. The lag between a schedule's time and its run
+ * is what these bound: before (one claimer, packs of 5 run in sequence) a wave of 2,000 ticks took minutes to run
+ * through the queue's 30 consumers, and `claimDue` moved every late schedule later still (2026-11-26..28).
+ */
+export const SCHEDULE_CLAIMERS = 2;
+export const SCHEDULE_CLAIM_ROWS = 100;
+export const SCHEDULE_PACK_SIZE = 8;
+export const SCHEDULE_BATCH_CONCURRENCY = 8;
+
+/** A claimed event as one queue item, keyed once per schedule time (or alarm claim) so a retry never runs it twice. */
+export function scheduleDispatchItem(event: ScheduleEvent): ScheduleDispatchItem {
+  const key = event.once
+    ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
+    : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
+  return { key, events: [{ ...event, delivery: key }] };
+}
+
+/**
+ * One claim loop: claim what is due, `SCHEDULE_CLAIMERS` claims at a time, and enqueue it packed, until two claims in a
+ * row find nothing, `maxItems` were claimed or `budgetMs` passed. The ticks the claims passed over are recorded once
+ * (`Schedules.recordSkipped`). How many events were claimed, and the skips.
+ */
+export async function claimScheduleWave(
+  schedules: Schedules,
+  queue: QueueProducerLike<WorkerQueueJob>,
+  options: { maxItems: number; budgetMs: number; claimer: string },
+): Promise<{ claimed: number; skipped: SkippedTicks }> {
+  const started = Date.now();
+  const skipped = skippedTicks();
+  let total = 0;
+  let emptyClaims = 0;
+  await runPool<true>({
+    concurrency: SCHEDULE_CLAIMERS,
+    next: () => (total < options.maxItems && emptyClaims < 2 && Date.now() - started < options.budgetMs ? true : null),
+    worker: async () => {
+      const claimed = await schedules.claimDue(SCHEDULE_CLAIM_ROWS, skipped);
+      if (claimed.length === 0) {
+        // `claimDue` filters paused bots and non-ready apps, so one empty claim can be a filtered batch.
+        emptyClaims++;
+        return;
+      }
+      emptyClaims = 0;
+      total += claimed.length;
+      await sendQueueBatches(queue, packScheduleQueueJobs(claimed.map(scheduleDispatchItem), SCHEDULE_PACK_SIZE));
+    },
+  });
+  await schedules.recordSkipped(skipped, options.claimer);
+  return { claimed: total, skipped };
 }
 
 interface DueScheduleRow {
@@ -4170,37 +4226,7 @@ export async function runWorkerScheduled(
     return summary;
   }
 
-  const toScheduleJob = (event: ScheduleEvent): ScheduleDispatchItem => {
-    const key = event.once
-      ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
-      : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
-    return { key, events: [{ ...event, delivery: key }] };
-  };
-
-  const claimAndEnqueueSchedules = async (
-    queue: QueueProducerLike<WorkerQueueJob>,
-    maxItems = 1500,
-    budgetMs = 15_000,
-  ): Promise<number> => {
-    if (!node.schedules) return 0;
-    const started = Date.now();
-    let total = 0;
-    let emptyCalls = 0;
-    while (total < maxItems && Date.now() - started < budgetMs) {
-      const claimed = await node.schedules.claimDue(100);
-      if (claimed.length === 0) {
-        // `claimDue` filters paused bots & non-ready apps; only stop after 2 consecutive empty rounds.
-        emptyCalls++;
-        if (emptyCalls >= 2) break;
-        continue;
-      }
-      emptyCalls = 0;
-      const packed = packScheduleQueueJobs(claimed.map(toScheduleJob), 5);
-      await sendQueueBatches(queue, packed);
-      total += claimed.length;
-    }
-    return total;
-  };
+  const toScheduleJob = scheduleDispatchItem;
 
   try {
     // 0. When `JOBS_QUEUE` is bound (production), enqueue slow housekeeping into `SLOW_QUEUE` (or `JOBS_QUEUE`
@@ -4250,7 +4276,9 @@ export async function runWorkerScheduled(
       }
       if (node.schedules) {
         try {
-          summary.schedulesTriggered += await claimAndEnqueueSchedules(env.JOBS_QUEUE, 1500, 15_000);
+          const wave = await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 15_000, claimer: "cf-worker-cron" });
+          summary.schedulesTriggered += wave.claimed;
+          summary.schedulesSkipped = (summary.schedulesSkipped ?? 0) + wave.skipped.ticks;
         } catch (error) {
           summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -4760,40 +4788,24 @@ export async function handleWorkerQueue(
             }
           } else if (job.kind === "schedule_claim") {
             if (node.schedules && env.JOBS_QUEUE) {
-              const started = Date.now();
-              let total = 0;
-              let emptyCalls = 0;
-              while (total < 1500 && Date.now() - started < 20_000) {
-                const claimed = await node.schedules.claimDue(100);
-                if (claimed.length === 0) {
-                  emptyCalls++;
-                  if (emptyCalls >= 2) break;
-                  continue;
-                }
-                emptyCalls = 0;
-                const items: ScheduleDispatchItem[] = claimed.map((event) => {
-                  const key = event.once
-                    ? `alarm:${event.bot}:${event.name}:${event.guild ?? ""}:${event.claim}`
-                    : `schedule:${event.bot}:${event.name}:${event.guild ?? ""}:${event.scheduledAt}`;
-                  return { key, events: [{ ...event, delivery: key }] };
-                });
-                await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(items, 5));
-                total += claimed.length;
-              }
+              await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 20_000, claimer: `cf-worker-claim-${job.round ?? 0}` });
             }
           } else if (job.kind === "schedule") {
             await runScheduleItem(job, message.attempts);
           } else if (job.kind === "schedule_batch") {
+            // The pack's items run at once (SCHEDULE_BATCH_CONCURRENCY), so one slow bot never holds the others' ticks.
             const failedItems: ScheduleDispatchItem[] = [];
-            for (const item of job.items) {
-              try {
-                await runScheduleItem(item, message.attempts);
-              } catch (itemError) {
+            const pending = [...job.items];
+            await runPool<ScheduleDispatchItem>({
+              concurrency: SCHEDULE_BATCH_CONCURRENCY,
+              next: () => pending.shift() ?? null,
+              worker: (item) => runScheduleItem(item, message.attempts),
+              onError: (itemError, item) => {
                 const msg = itemError instanceof Error ? itemError.message : String(itemError);
                 summary.errors.push(`schedule_batch(${item.key}): ${msg}`);
                 failedItems.push(item);
-              }
-            }
+              },
+            });
             if (failedItems.length > 0) {
               if (env.JOBS_QUEUE) {
                 // Isolate failed items individually so the already-succeeded items in this batch never re-run.
