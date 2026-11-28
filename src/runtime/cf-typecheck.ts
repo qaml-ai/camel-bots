@@ -14,8 +14,6 @@ export const BOT_SDK = BOT_SDK_DTS;
 const ROOT = "/bot/";
 const SDK = "/camel-bots/index.d.ts";
 const LIB_DIR = "/lib";
-const SHARED_VERSION = "shared-v1";
-const BOT_CACHE_MAX = 350;
 
 type VersionedSourceFile = ts.SourceFile & { version?: string };
 
@@ -177,43 +175,21 @@ function sharedFile(fileName: string): VersionedSourceFile | undefined {
   const text = fileName === SDK ? BOT_SDK_DTS : libName !== undefined ? TS_LIB_FILES[libName] : undefined;
   if (text === undefined) return undefined;
   file = ts.createSourceFile(fileName, text, ts.ScriptTarget.ES2023, true) as VersionedSourceFile;
-  file.version = SHARED_VERSION;
   shared.set(fileName, file);
   return file;
 }
 
-// Bounded LRU cache of content-hashed bot SourceFiles so unchanged files are not re-parsed across checks.
-const botFileCache = new Map<string, VersionedSourceFile>();
-function cachedBotFile(normName: string, text: string, hash: string): VersionedSourceFile {
-  const key = `${normName}\0${hash}`;
-  const cached = botFileCache.get(key);
-  if (cached) {
-    botFileCache.delete(key);
-    botFileCache.set(key, cached);
-    return cached;
-  }
-  const file = ts.createSourceFile(normName, text, ts.ScriptTarget.ES2023, true) as VersionedSourceFile;
-  file.version = hash;
-  botFileCache.set(key, file);
-  if (botFileCache.size > BOT_CACHE_MAX) {
-    const oldest = botFileCache.keys().next().value;
-    if (oldest !== undefined) botFileCache.delete(oldest);
-  }
-  return file;
-}
-
-// Reused across checkTypesPure() calls in the isolate so TypeScript incrementally checks only affected files.
-let previousProgram: ts.SemanticDiagnosticsBuilderProgram | undefined;
-
 export type TypeProblem = { file: string; line: number; message: string };
 
-/** Clear cached incremental program and parsed bot ASTs (keeps shared ES2023/SDK ASTs). */
-export function resetTypecheckCache(): void {
-  previousProgram = undefined;
-  botFileCache.clear();
-}
+/**
+ * Retained for API compatibility with `src/runtime/typecheck.ts`.
+ * `checkTypesPure` intentionally does not retain `ts.Program` or bot ASTs across calls so
+ * Cloudflare Workers isolates stay well below the 128 MiB memory limit (while `shared` keeps
+ * the parsed ES2023/SDK `.d.ts` ASTs).
+ */
+export function resetTypecheckCache(): void {}
 
-/** Eagerly parse lib.es2023.*.d.ts + bot-sdk.d.ts and prime the incremental builder program. */
+/** Eagerly parse lib.es2023.*.d.ts + bot-sdk.d.ts into `shared`. */
 export function warmupTypecheckPure(): void {
   checkTypesPure({ "bot.ts": "export default {};" }, 1);
 }
@@ -222,21 +198,34 @@ export function warmupTypecheckPure(): void {
  * Pure-JS in-memory typechecker for a bot's TypeScript files.
  * Returns up to `limit` problems sorted deterministically by file and position.
  * Zero filesystem, zero `createRequire`, zero Node-only APIs.
+ *
+ * Uses a short-lived `ts.createProgram` per call (reusing only the parsed ES2023 + SDK `.d.ts`
+ * ASTs in `shared`) so neither the TypeChecker nor parsed bot ASTs remain pinned in isolate heap
+ * after the check completes.
  */
 export function checkTypesPure(sources: Record<string, string>, limit = 20): TypeProblem[] {
   // Every path is normalized before it is looked up: the bot's own files, the SDK, and the bundled ES2023 libs.
-  const files = new Map<string, { text: string; hash: string }>();
+  const files = new Map<string, string>();
   for (const [path, text] of Object.entries(sources)) {
     const norm = normalizePosix(ROOT + path);
     if (!norm.startsWith(ROOT)) continue;
-    files.set(norm, { text, hash: sha256Hex(text) });
+    files.set(norm, text);
   }
   const bot = (name: string) => files.get(normalizePosix(name));
+  const parsedBotFiles = new Map<string, ts.SourceFile>();
   const host: ts.CompilerHost = {
     getSourceFile: name => {
       const norm = normalizePosix(name);
-      const entry = files.get(norm);
-      return entry !== undefined ? cachedBotFile(norm, entry.text, entry.hash) : sharedFile(norm);
+      const text = files.get(norm);
+      if (text !== undefined) {
+        let sf = parsedBotFiles.get(norm);
+        if (!sf) {
+          sf = ts.createSourceFile(norm, text, ts.ScriptTarget.ES2023, true);
+          parsedBotFiles.set(norm, sf);
+        }
+        return sf;
+      }
+      return sharedFile(norm);
     },
     getDefaultLibFileName: () => `${LIB_DIR}/lib.es2023.d.ts`,
     getDefaultLibLocation: () => LIB_DIR,
@@ -245,15 +234,14 @@ export function checkTypesPure(sources: Record<string, string>, limit = 20): Typ
     getCanonicalFileName: name => name,
     useCaseSensitiveFileNames: () => true,
     getNewLine: () => "\n",
-    createHash: sha256Hex,
     fileExists: name => {
       const norm = normalizePosix(name);
       return files.has(norm) || norm === SDK || libNameOf(norm) !== undefined;
     },
     readFile: name => {
       const norm = normalizePosix(name);
-      const entry = files.get(norm);
-      if (entry !== undefined) return entry.text;
+      const text = files.get(norm);
+      if (text !== undefined) return text;
       if (norm === SDK) return BOT_SDK_DTS;
       const libName = libNameOf(norm);
       return libName !== undefined ? TS_LIB_FILES[libName] : undefined;
@@ -266,21 +254,19 @@ export function checkTypesPure(sources: Record<string, string>, limit = 20): Typ
   };
 
   const roots = [...files.keys()].filter(name => /\.m?ts$/.test(name));
-  const program = ts.createSemanticDiagnosticsBuilderProgram([SDK, ...roots], OPTIONS, host, previousProgram);
+  const program = ts.createProgram([SDK, ...roots], OPTIONS, host);
 
-  // Call getSemanticDiagnostics() with no file argument so the builder program propagates invalidations across
-  // affected importers, then sort deterministically (matching src/runtime/typecheck.ts).
-  const syntactic = [...program.getSyntacticDiagnostics()].filter(
-    diagnostic => diagnostic.file && bot(diagnostic.file.fileName) !== undefined,
-  );
-  const semantic = [...program.getSemanticDiagnostics()].filter(
-    diagnostic => diagnostic.file && bot(diagnostic.file.fileName) !== undefined,
-  );
+  const syntactic: ts.Diagnostic[] = [];
+  const semantic: ts.Diagnostic[] = [];
+  for (const sf of program.getSourceFiles()) {
+    if (bot(sf.fileName) === undefined) continue;
+    syntactic.push(...program.getSyntacticDiagnostics(sf));
+    semantic.push(...program.getSemanticDiagnostics(sf));
+  }
   const diagnostics = [
     ...ts.sortAndDeduplicateDiagnostics(syntactic),
     ...ts.sortAndDeduplicateDiagnostics(semantic),
   ];
-  previousProgram = program;
 
   return diagnostics.slice(0, limit).map(diagnostic => ({
     file: normalizePosix(diagnostic.file!.fileName).slice(ROOT.length),

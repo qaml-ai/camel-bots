@@ -391,6 +391,22 @@ test("checkTypesPure validates camel-bots SDK types, ES2023 libs, strict errors,
 
   // Back to fixed botA (and cache hit).
   assert.deepEqual(await builds.typecheck(botA), []);
+
+  // 5. Distinct multi-bot checks stay isolated and do not retain bot programs/ASTs across calls.
+  for (let i = 0; i < 6; i++) {
+    const clean = checkTypesPure({
+      [`lib/m${i}.ts`]: `export const v${i}: number = ${i};\n`,
+      "bot.ts": `import { v${i} } from "./lib/m${i}.ts";\nexport const out: number = v${i};\nexport default {};\n`,
+    });
+    assert.deepEqual(clean, []);
+  }
+  const errAfterMany = checkTypesPure({
+    "bot.ts": `export const oops: number = "still catches errors";\nexport default {};\n`,
+  });
+  assert.equal(errAfterMany.length, 1);
+  assert.equal(errAfterMany[0]?.file, "bot.ts");
+  assert.equal(errAfterMany[0]?.line, 1);
+
   await builds.close();
 });
 
