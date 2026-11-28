@@ -1,6 +1,9 @@
 import { lstat, readFile, readdir, stat } from "node:fs/promises";
 import { basename, extname, join, normalize, sep } from "node:path";
 import type { ObjectStore } from "../storage/index.ts";
+import { ACTIVITY_CSP, ASSET_NAME } from "./activity-csp.ts";
+
+export { ACTIVITY_CSP } from "./activity-csp.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -16,8 +19,6 @@ const STAGING_ICONS: Record<string, string> = {
 
 /** Where every build's /assets files are kept, by name (hashed names: one name, one content). */
 const ASSETS = "web-assets/";
-export const ACTIVITY_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn.discordapp.com https://media.discordapp.net; connect-src 'self'; font-src 'self' data:; frame-ancestors https://discord.com https://*.discord.com https://discordsays.com https://*.discordsays.com";
-const ASSET_NAME = /^[A-Za-z0-9._-]{1,200}$/;
 /** Older builds' files are kept this long after their last deploy: an open page of one still loads its code. */
 const ASSETS_KEEP_MS = 30 * 24 * 3600_000;
 
