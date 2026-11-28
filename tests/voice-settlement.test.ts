@@ -52,9 +52,15 @@ const camelRun = new CamelRun({
     return Response.json({});
   },
 });
+/** The shared gateway's voice-state commands: a leave is one with no channel. */
+const gateway: Array<{ d?: { guild_id?: string; channel_id?: string | null } }> = [];
+const sharedGateway = {
+  idFromName: (name: string) => name,
+  get: () => ({ fetch: async (_input: unknown, init?: RequestInit) => { gateway.push(JSON.parse(String(init?.body ?? "null"))); return new Response("{}"); } }),
+};
 const controller = createWorkerVoice({
   voiceService: { fetch: async () => Response.json({}) } as never,
-  env: { CAMELRUN_WEBHOOK_SECRET: secret, INTERNAL_SECRET: "internal" } as never,
+  env: { CAMELRUN_WEBHOOK_SECRET: secret, INTERNAL_SECRET: "internal", SHARED_GATEWAY: sharedGateway } as never,
   db,
   directory: {} as never,
   restOf: async () => ({}) as never,
@@ -211,4 +217,29 @@ test("a lost call whose camelRun end fails is logged (voice_v2_end_failed) and k
   assert.deepEqual(await controller.handleCallback({ type: "lost", session, app, guild, payload: { reason: "error" } }), { ok: true });
   assert.deepEqual(ended, [{ session, reason: "error" }]);
   assert.equal((await db.query("select 1 from voice_calls where session = $1", [session])).rows.length, 0);
+});
+
+test("a late lost callback for an earlier call leaves the newer call in that server alone; the newer call's own lost ends it", async () => {
+  // Its own server, so the rows of the tests above don't meet it.
+  const server = "100000000000000002";
+  const newer = "vc_lost_newer";
+  await db.query(
+    "insert into voice_calls (app, guild, bot, channel, state, session, node, v2) values ($1, $2, $3, '200000000000000003', 'live', $4, 'cf-worker-test', true)",
+    [app, server, bot, newer]);
+  ended.splice(0);
+  const rows = async () => (await db.query("select session from voice_calls where app = $1 and guild = $2", [app, server])).rows;
+  const holds = async () => (await db.query("select bot, reason from voice_idle_holds where guild = $1", [server])).rows;
+  const leaves = () => gateway.filter(command => command.d?.guild_id === server && command.d.channel_id === null).length;
+
+  assert.deepEqual(await controller.handleCallback({ type: "lost", session: "vc_lost_earlier", app, guild: server, payload: { reason: "idle" } }), { ok: true });
+  assert.deepEqual(ended.splice(0), [{ session: "vc_lost_earlier", reason: "idle" }], "the earlier call's own session ends with camelRun");
+  assert.deepEqual(await rows(), [{ session: newer }], "the newer call's row stays");
+  assert.equal(leaves(), 0, "the bot stays in the newer call's channel");
+  assert.deepEqual(await holds(), [], "no idle hold on the newer call's bot");
+
+  assert.deepEqual(await controller.handleCallback({ type: "lost", session: newer, app, guild: server, payload: { reason: "idle" } }), { ok: true });
+  assert.deepEqual(ended.splice(0), [{ session: newer, reason: "idle" }]);
+  assert.deepEqual(await rows(), [], "the call's own lost callback ends it");
+  assert.equal(leaves(), 1);
+  assert.deepEqual(await holds(), [{ bot, reason: "idle" }]);
 });
