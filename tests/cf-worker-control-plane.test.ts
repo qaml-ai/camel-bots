@@ -1178,6 +1178,23 @@ describe("Cloudflare Workers pure control plane", () => {
     }
   });
 
+  it("counts a bot's DM, @everyone, create and other Discord caps across requests, not from zero in each", async () => {
+    type Limiter = { limit: number; tryTake(bot: string): boolean };
+    const names = ["limiter", "createLimiter", "moderationLimiter", "deleteLimiter", "dmLimiter", "joinLimiter", "pingLimiter"] as const;
+    const limitersOf = async () => {
+      const node = createWorkerNode({ WORKERD: { fetch: async () => new Response("{}") } }, { db: makeMockDb(() => ({ rows: [] })) });
+      await node.close();
+      return (node.dispatcher as unknown as { options: { discord: Record<(typeof names)[number], Limiter> } }).options.discord;
+    };
+    // Two requests, each with its own node.
+    const [first, second] = [await limitersOf(), await limitersOf()];
+    for (const name of names) {
+      const bot = `caps-test-${name}`;
+      for (let i = 0; i < first[name].limit; i++) assert.equal(first[name].tryTake(bot), true, name);
+      assert.equal(second[name].tryTake(bot), false, `${name}: the next request's event finds the cap full`);
+    }
+  });
+
   it("mounts real opsHandler routes (/ops/storage, /ops/bans) alongside Workers-native /ops/workerd", async () => {
     const db = makeMockDb((sql) => {
       if (sql.includes("from bans")) return { rows: [] };

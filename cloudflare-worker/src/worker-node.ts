@@ -1121,6 +1121,22 @@ const sharedActivityState: ActivityState = {};
 const SHARED_ACTIVITY_MAX_AGE_MS = 10 * 60_000;
 /** How long GET /api/me and camel-builder's tools wait for that read in a new isolate. */
 const SHARED_ACTIVITY_WARM_MS = 1_500;
+/**
+ * A bot's Discord caps (src/discord/host.ts: actions, creates, moderation and role actions, deletes, DMs, people added,
+ * @everyone pings) count across this isolate's requests, as they counted across a node's events. Made per request, as
+ * the node is, each event started at zero and no cap between events ever filled. Isolates don't share them, so a bot
+ * whose events spread over several isolates still gets more than a node allowed; a cap for all of them needs a Durable
+ * Object or Postgres. They hold timestamps only (no I/O), so sharing them across requests is safe.
+ */
+const isolateLimiters = {
+  limiter: new SendLimiter(),
+  createLimiter: createLimiter(),
+  moderationLimiter: moderationLimiter(),
+  deleteLimiter: deleteLimiter(),
+  dmLimiter: dmLimiter(),
+  joinLimiter: joinLimiter(),
+  pingLimiter: pingLimiter(),
+};
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 
@@ -1820,13 +1836,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           rest: effectiveRest,
           applicationId: sharedAppId || "0",
           directory,
-          limiter: new SendLimiter(),
-          createLimiter: createLimiter(),
-          moderationLimiter: moderationLimiter(),
-          deleteLimiter: deleteLimiter(),
-          dmLimiter: dmLimiter(),
-          joinLimiter: joinLimiter(),
-          pingLimiter: pingLimiter(),
+          ...isolateLimiters,
           ...(authorizations ? { authorizations } : {}),
           ...(parsedBreaker ? { breaker: parsedBreaker } : {}),
           threads,
