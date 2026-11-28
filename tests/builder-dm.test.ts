@@ -11,6 +11,7 @@ import { Builder, CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT
 import { APPROVED_TOOLS, typedApproval } from "../src/shared/card-answers.ts";
 import { APPROVALS, BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { ownWords } from "../src/api/team-messages.ts";
+import { BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
 import { BUILDER, MADE_WITH_LINE, WHO_FOR, dmButtonRow } from "../src/discord/index.ts";
@@ -28,6 +29,7 @@ import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  brief: { id: "300000000000000064", username: "brief", global_name: "Brief", avatar: null },
   page: { id: "300000000000000063", username: "page", global_name: "Page", avatar: null },
   delivery: { id: "300000000000000062", username: "delivery", global_name: "Delivery", avatar: null },
   mw: { id: "300000000000000061", username: "mw", global_name: "Mw", avatar: null },
@@ -89,7 +91,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
-  page: "700000000000000063", delivery: "700000000000000062",
+  brief: "700000000000000064", page: "700000000000000063", delivery: "700000000000000062",
   mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
@@ -101,12 +103,14 @@ const DMS: Record<Who, string> = {
   wl: "700000000000000044", wm: "700000000000000045",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw", "wk", "wl", "wm"];
+const AGREED: Who[] = ["brief", "page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw", "wk", "wl", "wm"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
 const gateway = await new FakeGateway().start();
-const camelRun = await fakeCamelRun();
+const COUNTER_PROMPT = "make counter count twice";
+const COUNTER_RUN = "run_counter";
+const camelRun = await fakeCamelRun({ runIdForPrompt: prompt => prompt === COUNTER_PROMPT ? COUNTER_RUN : undefined });
 const keys = ed25519();
 /** Users whose DMs the app can't open (Discord's 50007), and the DM channel /users/@me/channels opens. */
 const closedDms = new Set<string>();
@@ -1305,35 +1309,56 @@ test("/camel create: an account it makes comes from camel-create in the language
 // v1 interactive subagent_start bot_workers were retired (all bots use v2 bot-managers, tested below).
 
 test("a turn that sends a shared bot's manager agent a brief follows it on: a status line, then camel-builder's run with its answer", async () => {
-  // A shared bot of ed's (src/api/sharing.ts), and the brief its camel-builder's work_on_bot sent (src/api/bot-managers.ts).
-  await db.query("insert into app_bots (bot, owner) values ('b00000000000000c5', $1) on conflict do nothing", [USERS.ed.id]);
-  await db.query("insert into discord_bots (bot, name) values ('b00000000000000c5', 'counter') on conflict do nothing");
-  dm("ed", "make counter count twice");
-  const prompt = await prompted("ed", "make counter count twice");
-  const agent = agentOf("ed")!;
-  const manager = (await (await fetch(`${camelRun.url}/v2/agents/bot-manager-counter`, { method: "PUT", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json" }, body: "{}" })).json()).id as string;
-  camelRun.agent(manager)!.requests.set("mb_dm1", { id: "mb_dm1", state: "running" });
-  // Delivered here by hand (the answer's run below): the brief's own follow has nothing to do.
-  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state)
-    values ('mb_dm1', 'b00000000000000c5', $1, $2, $3, $4, 'mb_dm1', 'mb_dm1_answer', 'Count twice', 'Count twice', 'delivered')`, [manager, USERS.ed.id, agent.id, prompt.requestId]);
-  camelRun.tool(agent.id, prompt.requestId, "work_on_bot", { bot: "counter", task: "Count twice" });
-  await until(() => posts("ed").some(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…"), 8000);
-  const line = posts("ed").find(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…")!;
+  const who = "brief";
+  const bot = "b00000000000000c5";
+  await owns(who, bot);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'counter')", [bot]);
+  await db.query("insert into bot_shares (bot) values ($1)", [bot]);
+  dm(who, COUNTER_PROMPT);
+  const prompt = await prompted(who, COUNTER_PROMPT);
+  const agent = agentOf(who)!;
+  assert.match(prompt.requestId, /^dm_/);
+  assert.equal(agent.requests.get(prompt.requestId)?.runId, COUNTER_RUN);
+
+  const args = { bot: "counter", task: "Count twice" };
+  const token = await camelRun.runtime.token({ agent: agent.id, subject: USERS[who].id, context: { builder: "user" } },
+    publicUrl + BUILDER_V2_TOOLS_PATH, { claims: { req: COUNTER_RUN } });
+  const response = await fetch(node.url + BUILDER_V2_TOOLS_PATH, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "work_on_bot", arguments: args } }),
+  });
+  const { result } = await response.json();
+  assert.equal(response.status, 200);
+  assert.ok(result?.content && !result.isError, JSON.stringify(result));
+  const briefId = JSON.parse(result.content[0].text).brief as string;
+  const { rows: [brief] } = await db.query("select * from manager_briefs where id = $1", [briefId]);
+  assert.equal(brief.builder_request, prompt.requestId);
+  assert.equal(brief.words, COUNTER_PROMPT);
+  const managers = node.builderDm!["options"].builder.managers;
+  assert.deepEqual((await managers.sentBy([prompt.requestId], agent.id)).map(brief => brief.id), [briefId]);
+
+  // Wait for the DM watcher to open its stream before emitting the tool events.
+  const streamPath = `/v2/agents/${agent.id}/events?`;
+  await until(() => camelRun.calls.some(call => call.path.startsWith(streamPath) && call.path.endsWith("&follow=1")), 8000);
+  camelRun.tool(agent.id, prompt.requestId, "work_on_bot", args);
+  await until(() => posts(who).some(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…"), 8000);
+  const line = posts(who).find(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…")!;
   await camelRun.say(agent.id, prompt.requestId, "counter's manager is on it.");
   camelRun.end(agent.id, prompt.requestId, { reply: "counter's manager is on it." });
   await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
-  const follow = (await db.query("select * from builder_dm_turns where request = 'mb_dm1_answer'")).rows[0];
+  const follow = (await db.query("select * from builder_dm_turns where request = $1", [brief.notice])).rows[0];
   assert.deepEqual([follow.state, follow.worker.bot, follow.worker.manager], ["queued", "counter", true]);
 
   // The manager agent ends: the line says how; then camel-builder's run with its answer streams in turn.
-  agent.requests.set("mb_dm1_answer", { id: "mb_dm1_answer", state: "running" });
-  camelRun.end(manager, "mb_dm1", { reply: "", output: { summary: "Counts twice now", checks: "passed", saved: true, questions: [], objective: "A counter" } });
-  await until(() => contentOf("ed", line).content === "✅ **@counter** updated · checks passed · saved", 8000);
-  await camelRun.say(agent.id, "mb_dm1_answer", "counter counts twice now, saved and checked.");
-  camelRun.end(agent.id, "mb_dm1_answer", { reply: "counter counts twice now, saved and checked." });
-  await until(() => posts("ed").some(post => contentOf("ed", post).content === "counter counts twice now, saved and checked."), 8000);
+  camelRun.end(brief.agent, brief.request, { reply: "", output: { summary: "Counts twice now", checks: "passed", saved: true, questions: [], objective: "A counter" } });
+  await until(() => contentOf(who, line).content === "✅ **@counter** updated · checks passed · saved", 8000);
+  await until(() => agent.prompts.some(prompt => prompt.requestId === brief.notice), 8000);
+  await camelRun.say(agent.id, brief.notice, "counter counts twice now, saved and checked.");
+  camelRun.end(agent.id, brief.notice, { reply: "counter counts twice now, saved and checked." });
+  await until(() => posts(who).some(post => contentOf(who, post).content === "counter counts twice now, saved and checked."), 8000);
   await eventually(async () => (await turnOf(follow.id))?.state === "ended", 8000);
-  assert.equal(posts("ed").filter(post => post.body.content.startsWith("🧑‍🔧 Sent to **@counter**")).length, 1);
+  assert.equal(posts(who).filter(post => post.body.content.startsWith("🧑‍🔧 Sent to **@counter**")).length, 1);
 });
 
 test("a manager brief that failed before admission and notification ends its DM follower", async () => {

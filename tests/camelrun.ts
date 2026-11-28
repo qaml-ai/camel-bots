@@ -58,8 +58,8 @@ export interface FakePrompt {
   text: string; requestId: string; endUser?: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string;
   files?: Array<{ path?: string; commit?: string; url?: string; data?: string; name?: string; contentType?: string }>;
 }
-/** A request's record, as GET /v1/agents/:id/requests/:id answers it. */
-export interface FakeRequest { id: string; state: "running" | "completed"; startedAt?: number; prompt?: string; text?: string; method?: string; suspension?: string; status?: "completed" | "input_required" | "failed" | "cancelled"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
+/** A request's record. For v2, id is its request key and runId carries a separate run id when set. */
+export interface FakeRequest { id: string; runId?: string; state: "running" | "completed"; startedAt?: number; prompt?: string; text?: string; method?: string; suspension?: string; status?: "completed" | "input_required" | "failed" | "cancelled"; stopped?: string; outcome?: { result?: Record<string, unknown>; error?: string } }
 export interface FakeAgent {
   id: string; key: string;
   /** What its latest upsert asked for (POST /v1/agents). */
@@ -180,7 +180,7 @@ export function realtimeVoiceRefusal(body: any): { error: string } | null {
   return OPENAI_REALTIME_VOICES.includes(realtime.voice) ? null : { error: `realtime.voice must be one of openai's: ${OPENAI_REALTIME_VOICES.join(", ")}` };
 }
 
-export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean } = {}) {
+export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean; runIdForPrompt?: (prompt: string) => string | undefined } = {}) {
   const apiKey = options.apiKey ?? "camelrun-key";
   const calls: FakeCall[] = [];
   /** End users camelRun would not know as a prompt's payer (`endUser`): tests add to it. */
@@ -411,12 +411,13 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       expiresAt: i.expiresAt,
     };
   };
-  const v2EventOf = (ev: { id: number; data: Record<string, unknown> }) => {
+  const v2EventOf = (agent: FakeAgent, ev: { id: number; data: Record<string, unknown> }) => {
     const d = ev.data as any;
     const now = Date.now();
+    const requestId = d?.requestId ?? d?.id ?? null;
+    const runId = agent.requests.get(requestId)?.runId ?? requestId;
     if (d?.type === "event") {
       const inner = d.event;
-      const runId = d.requestId ?? null;
       if (inner?.type === "message_update" && inner.assistantMessageEvent?.type === "text_delta") {
         return { seq: ev.id, runId, type: "text_delta", data: { delta: inner.assistantMessageEvent.delta }, createdAt: now };
       }
@@ -438,7 +439,6 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       return null;
     }
     if (d?.type === "response") {
-      const runId = d.id ?? null;
       if (d.status === "input_required") return null;
       const resObj = d.outcome?.result as Record<string, any> | undefined;
       const errMsg = d.outcome?.error ?? resObj?.error;
@@ -453,7 +453,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       }
       return { seq: ev.id, runId, type: "run_completed", data: { usage: { costUsd: 0 } }, createdAt: now };
     }
-    return { seq: ev.id, runId: d?.requestId ?? d?.id ?? null, type: String(d?.type ?? "event"), data: d, createdAt: now };
+    return { seq: ev.id, runId, type: String(d?.type ?? "event"), data: d, createdAt: now };
   };
   const sseWatchers = new Map<string, Set<(ev: { id: number; data: Record<string, unknown> }) => void>>();
   const publish = (agent: FakeAgent, data: Record<string, unknown>) => {
@@ -1218,7 +1218,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         const pendingInputs = agent.inputs.filter(i => i.requestId === record.id && i.state === "pending").map(v2InputView);
         const errCode = result?.code ?? (stopped === "spend_limit" ? (result?.limit === "end_user" ? "end_user_credit" : "spend_limit") : stopped === "turn_limit" ? "turn_limit" : "error");
         return {
-          id: record.id, idempotencyKey: record.id, agentId: agent.id, startedAt: record.startedAt ?? Date.now(), status,
+          id: record.runId ?? record.id, idempotencyKey: record.id, agentId: agent.id, startedAt: record.startedAt ?? Date.now(), status,
           actor: (record as any).actor ?? null,
           text: result?.reply ?? (record as any).text ?? "", output: result?.output ?? null, batchedInto: null, inputs: pendingInputs,
           ...(Array.isArray(result?.presented) ? { presented: result.presented } : {}),
@@ -1283,7 +1283,8 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         const text = String(body?.prompt ?? body?.text ?? "");
         const requestId = String(body?.idempotencyKey ?? body?.requestId ?? `run_${randomBytes(6).toString("hex")}`);
         const known = agent.prompts.find(prompt => prompt.requestId === requestId);
-        if (known) return [200, { id: requestId, idempotencyKey: requestId, agentId: agent.id, actor: known.actor ?? null, status: "running", usage: { costUsd: 0 } }];
+        if (known) return [200, { id: agent.requests.get(requestId)?.runId ?? requestId, idempotencyKey: requestId, agentId: agent.id, actor: known.actor ?? null, status: "running", usage: { costUsd: 0 } }];
+        const runId = options.runIdForPrompt?.(text) ?? requestId;
         const bucket = body?.bucket ?? agent.bucket ?? agent.body?.bucket ?? "default";
         const payer = typeof body?.endUser === "string" ? body.endUser : typeof body?.actor === "string" ? body.actor : agent.body?.subject;
         if (typeof body?.endUser === "string" && unknownEndUsers.has(body.endUser)) refuse(404, "NOT_FOUND", "Unknown end user");
@@ -1292,14 +1293,16 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         if (body?.supersedeInputs !== false) supersede(agent);
         const promptOutput = body?.output ?? (body?.outputSchema ? { schema: body.outputSchema } : undefined);
         agent.prompts.push({ text, requestId, ...(body?.actor ? { actor: body.actor } : {}), ...(body?.whileRunning ? { whileRunning: body.whileRunning } : {}), ...(promptOutput ? { output: promptOutput } : {}), ...(body?.spendLimitUsd !== undefined ? { spendLimit: { usd: body.spendLimitUsd } } : {}), ...(body?.images ? { files: body.images } : body?.files ? { files: body.files } : {}) });
-        agent.requests.set(requestId, { id: requestId, state: "running", prompt: text, startedAt: Date.now(), ...(body?.actor ? { actor: body.actor } : {}) } as FakeRequest);
-        return [202, { id: requestId, idempotencyKey: requestId, agentId: agent.id, actor: body?.actor ?? null, status: "running", startedAt: Date.now(), usage: { costUsd: 0 } }];
+        agent.requests.set(requestId, { id: requestId, ...(runId !== requestId ? { runId } : {}), state: "running", prompt: text, startedAt: Date.now(), ...(body?.actor ? { actor: body.actor } : {}) } as FakeRequest);
+        return [202, { id: runId, idempotencyKey: requestId, agentId: agent.id, actor: body?.actor ?? null, status: "running", startedAt: Date.now(), usage: { costUsd: 0 } }];
       }
       const v2RunPath = rest && /^runs\/([^/]+)$/.exec(rest);
       if (v2RunPath && method === "GET") {
         const id = decodeURIComponent(v2RunPath[1]!);
-        await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => agent.requests.get(id)?.state !== "running");
-        const record = agent.requests.get(id);
+        const lookup = () => query.get("by") === "idempotency-key" ? agent.requests.get(id)
+          : [...agent.requests.values()].find(record => (record.runId ?? record.id) === id);
+        await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => lookup()?.state !== "running");
+        const record = lookup();
         if (!record) return refuse(404, "run_not_found", "No such run");
         return [200, v2RunView(record)];
       }
@@ -1325,7 +1328,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
           let seq = 1;
           for (const rec of agent.requests.values()) {
             if (typeof rec.prompt === "string") {
-              v2Msgs.push({ seq: seq++, runId: rec.id, role: "user", createdAt: rec.startedAt ?? Date.now(), content: { text: rec.prompt, meta: { v1: { role: "user", content: rec.prompt } } } });
+              v2Msgs.push({ seq: seq++, runId: rec.runId ?? rec.id, role: "user", createdAt: rec.startedAt ?? Date.now(), content: { text: rec.prompt, meta: { v1: { role: "user", content: rec.prompt } } } });
             }
           }
         }
@@ -1347,7 +1350,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
         const pending = () => agent.events.filter(event => event.id > after);
         await waitFor(Math.min(Number(query.get("wait") ?? 0), 2) * 1000, () => pending().length > 0);
         const list = pending();
-        const events = list.map(v2EventOf).filter((e): e is NonNullable<typeof e> => e !== null);
+        const events = list.map(ev => v2EventOf(agent, ev)).filter((e): e is NonNullable<typeof e> => e !== null);
         return [200, { events, nextAfter: list.at(-1)?.id ?? after }];
       }
       if (rest === "schedules" && method === "GET") return [200, { schedules: agent.schedules ?? [] }];
@@ -1599,7 +1602,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write(": connected\n\n");
       const writeEv = (ev: { id: number; data: Record<string, unknown> }) => {
-        const v2Ev = v2EventOf(ev);
+        const v2Ev = v2EventOf(agent, ev);
         if (v2Ev && !res.writableEnded) res.write(`data: ${JSON.stringify(v2Ev)}\n\n`);
       };
       for (const ev of agent.events) if (ev.id > after) writeEv(ev);
@@ -1806,7 +1809,8 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean 
     /** End a run: its record settles with `result` (or `error`, a failed run), and the stream says so. */
     end(agentId: string, requestId: string, result: Record<string, unknown> = {}, extra: Partial<FakeRequest> = {}) {
       const agent = agentById(agentId)!;
-      const record: FakeRequest = { id: requestId, state: "completed", status: "completed", outcome: { result }, ...extra };
+      const runId = agent.requests.get(requestId)?.runId;
+      const record: FakeRequest = { id: requestId, ...(runId ? { runId } : {}), state: "completed", status: "completed", outcome: { result }, ...extra };
       agent.requests.set(requestId, record);
       publish(agent, { type: "response", id: requestId, status: record.status, outcome: record.outcome });
     },
