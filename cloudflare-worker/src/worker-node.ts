@@ -2099,7 +2099,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (builder) {
       builderDm = new BuilderDm({
         db,
-        node: nodeName,
+        // Its own name per invocation: its leases are its own, so one queue job's stop() (drainFor) releases only the
+        // turns it followed, never a turn another job is still following.
+        node: `${nodeName}:${crypto.randomUUID()}`,
         builder,
         bots,
         referrals: referralsMode === "on",
@@ -2876,6 +2878,9 @@ async function handleGatewayDispatch(
               })
             : false;
           if (!heldByAsks) {
+            // The gateway's dispatch node has no BuilderDm. With a queue it counts and enqueues the DM.
+            // The queue's full node (needsFullNode) runs it.
+            const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
             if (dm.to !== null && dm.to !== BUILDER) {
               await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
               node.dms?.add(dm.via === "reply" ? "to_bot_reply" : "to_bot_target");
@@ -2884,7 +2889,7 @@ async function handleGatewayDispatch(
               await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
               node.dms?.add("reply_refused");
               await node.dmChat.refused(rawMsg.channel_id, dm.bot, rawMsg.author.id).catch(() => {});
-            } else if (dm.to === BUILDER && node.builderDm) {
+            } else if (dm.to === BUILDER && (slowQueue || node.builderDm)) {
               await node.directory.dmTyped(rawMsg.author.id).catch(() => {});
               if (dm.via === "fallback") {
                 node.dms?.add("fallback");
@@ -2896,10 +2901,9 @@ async function handleGatewayDispatch(
                 dm.via === "fallback"
                   ? { via: "fallback", from: dm.from }
                   : { via: dm.via === "reply" ? "reply" : "typed" };
-              const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
               if (slowQueue) {
                 await slowQueue.send({ kind: "builder_dm_message", message: rawMsg, via });
-              } else {
+              } else if (node.builderDm) {
                 node.builderDm.start();
                 await node.builderDm.receive(rawMsg, via);
                 await node.builderDm.drainFor(45_000);
@@ -4143,6 +4147,8 @@ export async function handleWorkerQueue(
         m.body?.kind === "managers_sweep" ||
         m.body?.kind === "manager_step" ||
         m.body?.kind === "help_deliver" ||
+        m.body?.kind === "builder_dm_message" ||
+        m.body?.kind === "builder_dm_tick" ||
         m.body?.kind === "turns_sweep" ||
         m.body?.kind === "agent_turn",
     );
@@ -4251,12 +4257,18 @@ export async function handleWorkerQueue(
             }
           } else if (job.kind === "builder_dm_message") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
-            if (node.builderDm && job.message) {
+            // Once per Discord message, as the ECS gateway's claim did: a gateway DO resumes up to 25 s back and replays
+            // that DM, and a job that throws after the prompt went out is retried. Either would be a second turn, a
+            // second answer and a second charge. Claimed first: at most once.
+            const first = node.builderDm && job.message
+              ? !node.db || (await new PgGatewayState(node.db).claim(`builder-dm:MESSAGE_CREATE:${job.message.id}`))
+              : false;
+            if (node.builderDm && job.message && first) {
               node.builderDm.start();
               await node.builderDm.receive(job.message, job.via);
               const { active } = await node.builderDm.drainFor(45_000);
               if (active > 0 && slowQueue) {
-                await slowQueue.send({ kind: "builder_dm_tick" }, { delaySeconds: 2 });
+                await slowQueue.send({ kind: "builder_dm_tick" }, { delaySeconds: 2 }).catch(() => {});
               }
             }
           } else if (job.kind === "builder_dm_tick") {

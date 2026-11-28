@@ -1306,6 +1306,47 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal((voiceForwards[0]!.body as { app: string; type: string }).type, "VOICE_SERVER_UPDATE");
   });
 
+  it("handleGatewayDispatch enqueues a person's DM for camel-builder from a dispatch node", async () => {
+    const queries: Array<{ sql: string; params?: unknown[] }> = [];
+    const db = makeMockDb((sql, params) => {
+      queries.push({ sql, params });
+      return { rows: [] };
+    });
+    const slow: unknown[] = [];
+    const fast: unknown[] = [];
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "gw-dm-sec",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      SLOW_QUEUE: {
+        async send(body) { slow.push(body); },
+        async sendBatch(items) { for (const item of items) slow.push(item.body); },
+      },
+      JOBS_QUEUE: {
+        async send(body) { fast.push(body); },
+        async sendBatch(items) { for (const item of items) fast.push(item.body); },
+      },
+    };
+    const message = {
+      id: "222222222222222222",
+      channel_id: "333333333333333333",
+      author: { id: "444444444444444444", username: "alice" },
+      content: "make me a bot",
+      attachments: [],
+    };
+    const req = new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-internal-secret": "gw-dm-sec" },
+      body: JSON.stringify({ source: "shared", shardId: 0, type: "MESSAGE_CREATE", receivedAt: Date.now(), data: message }),
+    });
+
+    const res = await handleWorkerRequest(req, env, undefined, { db });
+    assert.equal(res.status, 200);
+    assert.deepEqual(slow, [{ kind: "builder_dm_message", message, via: { via: "typed" } }]);
+    assert.deepEqual(fast, []);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(queries.find((q) => q.sql.includes("insert into dm_counts"))?.params, ["to_builder"]);
+  });
+
   it("createWorkerVoice orchestrates full join -> Gateway OP 4 -> wait_connect -> leave and lost callback", async () => {
     const { createWorkerVoice } = await import("../cloudflare-worker/src/index.ts");
     const { CamelRun } = await import("../src/app/camelrun.ts");
@@ -1744,6 +1785,132 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok(queries.some((q) => q.sql.includes("insert into camelrun_usage_daily")));
     assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_spend"));
     assert.ok(queries.some((q) => q.sql.includes("insert into ops_state") && q.params?.[0] === "camelrun_busy"));
+  });
+
+  it("handleWorkerQueue gives a DM to camel-builder once, even when its job comes twice", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const message = {
+      id: "555555555555555555",
+      channel_id: "333333333333333333",
+      author: { id: "444444444444444444", username: "alice" },
+      content: "make me a bot",
+      attachments: [],
+    };
+    const queue = { async send() {}, async sendBatch() {} };
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "dm-once-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      JOBS_QUEUE: queue,
+      SLOW_QUEUE: queue,
+    };
+    const mockFetch: typeof fetch = async () => new Response(null, { status: 404 });
+    // What runs after the claim: nothing when the claim was taken before.
+    const run = async (claimed: boolean) => {
+      const queries: Array<{ sql: string; params?: unknown[] }> = [];
+      const db = makeMockDb((sql, params) => {
+        queries.push({ sql, params });
+        if (sql.includes("insert into discord_gateway_events")) return { rows: [], rowCount: claimed ? 0 : 1 };
+        return { rows: [] };
+      });
+      const result = await handleWorkerQueue(
+        {
+          queue: "camel-bots-slow",
+          messages: [{
+            id: "dm-1", timestamp: new Date(), body: { kind: "builder_dm_message", message, via: { via: "typed" } }, attempts: 1,
+            ack() {}, retry() {},
+          }],
+          ackAll() {}, retryAll() {},
+        },
+        env,
+        undefined,
+        { db, fetch: mockFetch },
+      );
+      const at = queries.findIndex((q) => q.sql.includes("insert into discord_gateway_events"));
+      return { result, claim: queries[at], after: at < 0 ? -1 : queries.length - at - 1 };
+    };
+
+    const fresh = await run(false);
+    assert.deepEqual(fresh.claim?.params, [`builder-dm:MESSAGE_CREATE:${message.id}`]);
+    assert.ok(fresh.after > 0, "a first DM reaches camel-builder's receive path");
+    const again = await run(true);
+    assert.equal(again.result.acked, 1);
+    assert.equal(again.result.retried, 0);
+    assert.equal(again.after, 0, "a DM claimed before goes nowhere");
+  });
+
+  it("handleWorkerQueue runs builder_dm_tick on a full node", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const queries: string[] = [];
+    const db = makeMockDb((sql) => {
+      queries.push(sql);
+      return { rows: [] };
+    });
+    const queue = { async send() {}, async sendBatch() {} };
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "dm-tick-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      JOBS_QUEUE: queue,
+      SLOW_QUEUE: queue,
+    };
+    const mockFetch: typeof fetch = async () => new Response(null, { status: 404 });
+    const result = await handleWorkerQueue(
+      {
+        queue: "camel-bots-slow",
+        messages: [{
+          id: "tick-1", timestamp: new Date(), body: { kind: "builder_dm_tick" }, attempts: 1,
+          ack() {}, retry() {},
+        }],
+        ackAll() {}, retryAll() {},
+      },
+      env,
+      undefined,
+      { db, fetch: mockFetch },
+    );
+
+    assert.equal(result.acked, 1);
+    assert.equal(result.retried, 0);
+    assert.ok(queries.some((sql) => sql.includes("builder_dm_turns")));
+  });
+
+  it("each builder DM queue job releases only its own leases", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const released: unknown[] = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("update builder_dm_turns set lease_until = now() where lease_node = $1")) released.push(params?.[0]);
+      return { rows: [] };
+    });
+    const queue = { async send() {}, async sendBatch() {} };
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "dm-lease-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      JOBS_QUEUE: queue,
+      SLOW_QUEUE: queue,
+    };
+    const mockFetch: typeof fetch = async () => new Response(null, { status: 404 });
+    const tick = (id: string) =>
+      handleWorkerQueue(
+        {
+          queue: "camel-bots-slow",
+          messages: [{ id, timestamp: new Date(), body: { kind: "builder_dm_tick" }, attempts: 1, ack() {}, retry() {} }],
+          ackAll() {}, retryAll() {},
+        },
+        env,
+        undefined,
+        { db, fetch: mockFetch },
+      );
+    await tick("tick-a");
+    await tick("tick-b");
+
+    // Two jobs, two lease names: one job's stop() never releases a turn the other is following.
+    assert.equal(released.length, 2);
+    assert.ok(released.every((node) => typeof node === "string" && node.startsWith("cf-worker:")));
+    assert.notEqual(released[0], released[1]);
   });
 
   it("uses Workers-compatible redirect:manual in CamelRunAi, exports pure-JS SQL dumps, and awaits pending credit settlements", async () => {
