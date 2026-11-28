@@ -1493,13 +1493,16 @@ export class BuilderDm {
   /**
    * A click on a card (custom ids `cb:…`): acknowledged at once (Discord gives 3 s), then answered as the person who
    * clicked, who must be the person the card's agent is for; the card then says how it was answered. Problems are told
-   * privately.
+   * privately. `background`, when given, gets the click's work, which goes on after the acknowledgement.
    */
-  component(interaction: RawInteraction): Response {
-    void this.click(interaction).catch(error => {
+  component(interaction: RawInteraction, background?: (work: Promise<unknown>) => void): Response {
+    const work = this.click(interaction).catch(error => {
       console.error(JSON.stringify({ type: "builder_dm_click_failed", error: (error as Error).message }));
-      void this.followUp(interaction, "Something went wrong. Try again in a moment.");
+      return this.followUp(interaction, "Something went wrong. Try again in a moment.");
     });
+    // A Cloudflare Worker closes its database when the request ends: it keeps the request open until the click is done.
+    if (background) background(work);
+    else void work;
     return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
   }
 

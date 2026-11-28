@@ -2677,14 +2677,14 @@ async function handleSharedInteractions(
             data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL },
           });
         }
-        const res = node.builderDm.component(interaction);
         const q = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
-        if (q) {
-          const enqueue = q.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {});
-          if (track) track(enqueue);
-          else await enqueue;
-        }
-        return res;
+        // The click goes on after its acknowledgement, in this request's scope. This request's BuilderDm doesn't follow
+        // turns (it isn't started): once the click is done, a queue tick follows any it started or answered.
+        return node.builderDm.component(interaction, (work) => {
+          const followed = work.then(() => q?.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {}));
+          if (track) track(followed);
+          else void followed;
+        });
       }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("fu:")) {
         return node.firstUsers

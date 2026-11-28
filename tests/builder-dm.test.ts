@@ -80,6 +80,8 @@ const USERS = {
   sp: { id: "300000000000000040", username: "sp", global_name: "Sp", avatar: null },
   // /camel create's background delivery.
   cw: { id: "300000000000000041", username: "cw", global_name: "Cw", avatar: null },
+  // A card click's background work (they agree in the test).
+  cv: { id: "300000000000000042", username: "cv", global_name: "Cv", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -92,7 +94,7 @@ const DMS: Record<Who, string> = {
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
-  cw: "700000000000000041",
+  cw: "700000000000000041", cv: "700000000000000042",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
 const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw"];
@@ -1863,6 +1865,25 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   dm("jo", "and a /stats command");
   await prompted("jo", "and a /stats command");
   assert.equal(cards("jo").length, 1);
+});
+
+test("I agree hands its click's work to the host when asked, done once what waited reached camel-builder", async () => {
+  // /camel create with an idea before the Terms: the card, and the idea waits.
+  assert.equal(await node.builderDm!.create(USERS.cv, DMS.cv, "a quiz bot", null), CREATE_CARD_ABOVE);
+  assert.deepEqual(await waiting("cv"), [{ kind: "idea", text: "a quiz bot" }]);
+  const token = `token-${snowflake()}`;
+  const given: Promise<unknown>[] = [];
+  const clicked = node.builderDm!.component({
+    id: snowflake(), application_id: APP, type: 3, token, channel_id: DMS.cv, user: USERS.cv, data: { custom_id: `cb:t:${TERMS_VERSION}`, component_type: 2 },
+  } as never, work => given.push(work));
+  assert.equal((await clicked.json()).type, 6);
+  assert.equal(given.length, 1);
+  await given[0];
+  // All done by then, with no waiting: agreed, the card says so, and the idea went to camel-builder.
+  assert.deepEqual(await agreements("cv"), [{ version: TERMS_VERSION, via: "discord" }]);
+  assert.deepEqual(rest.find("PATCH", `/webhooks/${APP}/${token}/messages/@original`).map(edit => edit.body), [agreedCard]);
+  assert.deepEqual(await waiting("cv"), []);
+  assert.ok(agentOf("cv")!.prompts.some(prompt => prompt.text === "a quiz bot" || prompt.text.startsWith("a quiz bot\n\n")));
 });
 
 test("someone who agreed to earlier Terms gets the card with a line saying what changed; I agree records these and sends what waited", async () => {

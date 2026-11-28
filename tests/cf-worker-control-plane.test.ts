@@ -27,6 +27,7 @@ import workerDefault, {
   type WorkerEnv,
   type WorkerExecutionContextLike,
 } from "../cloudflare-worker/src/index.ts";
+import { FakeRest } from "./discord/fakes.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -364,6 +365,82 @@ describe("Cloudflare Workers pure control plane", () => {
       assert.match(reply.data.content, /\/camel create/);
       assert.ok(reply.data.content.includes("https://bots.camelai.com"));
       assert.doesNotMatch(reply.data.content, /isn't available/);
+    }
+  });
+
+  it("a camel-builder card click (cb:) on the Worker keeps the request open until the click is done, then queues the tick", async () => {
+    const kp = makeEd25519Pair();
+    const fake = await new FakeRest().start();
+    try {
+      const app = "123456789012345678";
+      const token = "click-token";
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      let clicking = false;
+      const base = makeMockDb(() => ({ rows: [] }));
+      // The click's agent lookup waits at the gate: the click is under way until it opens.
+      const db = {
+        ...base,
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("from builder_agents")) {
+            clicking = true;
+            await gate;
+          }
+          return base.query(sql, params);
+        },
+      } as unknown as Db;
+      const followUps = () => fake.find("POST", `/webhooks/${app}/${token}`);
+      const queued: Array<{ kind: string; followUps: number }> = [];
+      const env: WorkerEnv = {
+        DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+        DISCORD_APPLICATION_ID: app,
+        DISCORD_TOKEN: "test-token",
+        DISCORD_API_BASE: fake.url,
+        CAMELRUN_API_KEY: "cr_test_key",
+        SLOW_QUEUE: {
+          async send(body) {
+            queued.push({ kind: (body as { kind: string }).kind, followUps: followUps().length });
+          },
+          async sendBatch() {},
+        },
+      };
+      // A card nobody is waiting on: the click looks it up, then says so privately.
+      const body = JSON.stringify({
+        id: "123456789012345682",
+        application_id: app,
+        type: 3,
+        token,
+        channel_id: "700000000000000001",
+        user: { id: "300000000000000001", username: "ana" },
+        data: { custom_id: "cb:a:input-1", component_type: 2 },
+      });
+      const { ctx, promises } = makeMockCtx();
+      const res = await handleWorkerRequest(
+        new Request("https://bots.camelai.com/interactions", { method: "POST", headers: kp.signRequest(body), body }),
+        env,
+        ctx,
+        { db },
+      );
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { type: 6 });
+      let drained = false;
+      void Promise.all(promises).then(() => (drained = true));
+      for (let i = 0; i < 200 && !clicking; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.equal(clicking, true);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Under way: no tick yet, and the request isn't done (its database stays open).
+      assert.deepEqual(queued, []);
+      assert.equal(drained, false);
+      open();
+      await Promise.all(promises);
+      // The click finished (its private answer posted) before the tick was queued.
+      assert.deepEqual(
+        followUps().map((post) => post.body.content),
+        ["This isn't yours to answer."],
+      );
+      assert.deepEqual(queued, [{ kind: "builder_dm_tick", followUps: 1 }]);
+    } finally {
+      await fake.stop();
     }
   });
 
