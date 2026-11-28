@@ -19,8 +19,9 @@
  *   `POST /stop`, and `GET /status`.
  */
 
-import { PresenceFeed, Presences } from "../../src/discord/presences.ts";
+import { PresenceFeed, Presences, presencesOff } from "../../src/discord/presences.ts";
 import { HostError } from "../../src/discord/manage.ts";
+import { limitHit } from "../../src/ops/limit-hits.ts";
 import type { MemberPresence } from "../../src/types.ts";
 import {
   BoundedDispatchQueue,
@@ -64,6 +65,8 @@ const DEFAULT_CONNECT_WAVE_DELAY_MS = 250;
 const MAX_ALARM_RECONNECTS = 32;
 const DEFAULT_MAX_PRESENCES_PER_APP = 500;
 const LOGGED_APP_IDS = 10;
+/** Presence reads one connection asks Discord for (op 8) a minute: half of Discord's 120 messages, so it stays up. */
+export const PRESENCE_ASKS_PER_MINUTE = 60;
 
 /**
  * Deterministic pool assignment (`application_id % poolCount`).
@@ -273,6 +276,8 @@ interface ManagedAppConnection {
   presences: Presences | null;
   /** The bot's released version asks for presences (its manifest's `presence`): what a presence read refusal says. */
   readsPresence: boolean;
+  /** When this connection last asked Discord for a presence (op 8), within the last minute. */
+  presenceAsks: number[];
   botUserId: string | null;
 
   ws: WebSocketLike | null;
@@ -757,19 +762,27 @@ export class AppGatewayPoolController {
 
   /**
    * A member's presence, for ctx.discord.getPresence (src/discord/presences.ts): as this pool's connection keeps it, else
-   * as Discord answers an op 8 on it. `notHere`: this pool doesn't hold the app's connection live.
+   * as Discord answers an op 8 on it, at most PRESENCE_ASKS_PER_MINUTE a minute per connection. `notHere`: this pool
+   * doesn't hold the app's connection live.
    */
   async readPresence(applicationId: string, guild: string, user: string): Promise<PoolPresenceAnswer> {
     const conn = this.#connections.get(applicationId);
     if (!conn || !conn.live || conn.ws?.readyState !== WS_OPEN) return { notHere: true };
-    if (!conn.presences) {
+    if (!conn.presences) return { ok: false, error: presencesOff(applicationId, conn.readsPresence) };
+    const known = conn.presences.get(guild, user);
+    if (known) return { ok: true, presence: known };
+    // Discord closes a connection sent more than 120 messages a minute (4008), heartbeats and presence updates
+    // included: one bot reading many members it doesn't know mustn't take its own app offline.
+    const now = this.#now();
+    const asks = (conn.presenceAsks = conn.presenceAsks.filter((at) => at > now - 60_000));
+    if (asks.length >= PRESENCE_ASKS_PER_MINUTE) {
+      limitHit("rate:presence reads", null, null, PRESENCE_ASKS_PER_MINUTE);
       return {
         ok: false,
-        error: conn.readsPresence
-          ? `Discord gives presences only to an app with its Presence Intent, which this bot's app doesn't have: switch on Bot > Presence Intent in Discord's Developer Portal (https://discord.com/developers/applications/${applicationId}/bot), and camel reconnects with it within 5 minutes`
-          : "This bot's released version doesn't ask for presences: add `presence: true` to its manifest and publish",
+        error: `slow down: camel asks Discord for at most ${PRESENCE_ASKS_PER_MINUTE} presences a minute for one app, since Discord disconnects an app that sends it too much. Try again in ${Math.max(1, Math.ceil((asks[0]! + 60_000 - now) / 1000))} s, or keep what the bot's \`presence\` handler hears`,
       };
     }
+    asks.push(now);
     try {
       const presence = await conn.presences.read(guild, user, (op, d) => {
         if (conn.ws?.readyState !== WS_OPEN) return false;
@@ -887,6 +900,7 @@ export class AppGatewayPoolController {
       presenceUnsent: false,
       presences: (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences({ max: this.#maxPresencesPerApp }) : null,
       readsPresence: spec.readsPresence === true,
+      presenceAsks: [],
       botUserId: spec.botUserId ?? null,
       ws: null,
       state: exhaustedUntil !== null ? "exhausted" : "idle",
@@ -1477,7 +1491,10 @@ function createAppsFetcher(
     if (!res.ok) throw new Error(`Failed to fetch apps for pool ${poolIndex} (${res.status})`);
     const body = (await res.json()) as PoolAppSpec[] | PoolAppsSnapshot;
     // `/_internal/gateway/apps` answers `{ apps, unresolved, complete }`; `complete` is false when it had no database.
-    return Array.isArray(body) ? body : { apps: body.apps ?? [], unresolved: body.unresolved, complete: body.complete };
+    // A bare list (an older answer) never says it is complete, as at POST /reconcile, so an empty one disconnects
+    // nothing.
+    if (Array.isArray(body)) return { apps: body, unresolved: [], complete: false };
+    return { apps: body.apps ?? [], unresolved: body.unresolved, complete: body.complete };
   };
 }
 

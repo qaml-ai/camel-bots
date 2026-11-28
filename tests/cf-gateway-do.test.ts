@@ -24,6 +24,7 @@ import {
   AppGatewayPoolDO,
   DEFAULT_POOL_COUNT,
   DEFAULT_RECONCILE_INTERVAL_MS,
+  PRESENCE_ASKS_PER_MINUTE,
   appPoolIndex,
   appPoolName,
   partitionAppsByPool,
@@ -1864,6 +1865,33 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.equal((sockets[2]!.sent[0]!.d as { intents: number }).intents, EDGE_INTENTS | Intents.GUILD_PRESENCES);
   });
 
+  it("a pull answered with a bare empty list disconnects nothing (a bare list never says it is complete)", async () => {
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    let body: unknown = [];
+    const dispatchService: FetcherLike = { async fetch() { return new Response(JSON.stringify(body), { status: 200 }); } };
+    const poolDo = new AppGatewayPoolDO(ctx, { APP_POOL_COUNT: "1", DISPATCH_SERVICE: dispatchService }, {
+      useInternalTimers: false,
+      jitter: false,
+      reconcileIntervalMs: 0,
+      onDispatch: () => {},
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    await poolDo.controller.reconcile(poolApps(2));
+    await poolDo.controller.onAlarm();
+    assert.equal(poolDo.controller.status().totalApps, 2);
+    assert.deepEqual(sockets.map((ws) => ws.closeCalls.length), [0, 0]);
+    // A bare list with apps in it still reconciles: app 2 is no longer given.
+    body = poolApps(1);
+    await poolDo.controller.onAlarm();
+    assert.equal(poolDo.controller.status().totalApps, 1);
+    assert.equal(sockets[1]!.closeCalls.length, 1);
+  });
+
   it("reads a member's presence for ctx.discord.getPresence: as kept, else by asking Discord over op 8", async () => {
     const ctx = new MockDurableObjectState("app-pool-0");
     const sockets: MockWebSocket[] = [];
@@ -1914,10 +1942,28 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.equal(asked.ok, true);
     assert.equal(asked.presence?.status, "dnd");
 
-    // An app connected without the Presence intent says what to switch on.
+    // At most PRESENCE_ASKS_PER_MINUTE asks a minute on one connection (Discord closes one sent 120 messages a minute):
+    // one asked above, these fill the minute, the next is refused without sending anything. What's kept still answers.
+    const filling = Array.from({ length: PRESENCE_ASKS_PER_MINUTE - 1 }, (_, i) => poolDo.controller.readPresence("1", "12", String(30 + i)));
+    const asks = () => withPresences.sent.filter((payload) => payload.op === GatewayOp.REQUEST_GUILD_MEMBERS).length;
+    assert.equal(asks(), PRESENCE_ASKS_PER_MINUTE);
+    const capped = await poolDo.controller.readPresence("1", "12", "99");
+    assert.equal("ok" in capped && capped.ok, false);
+    assert.match("error" in capped ? capped.error : "", new RegExp(`at most ${PRESENCE_ASKS_PER_MINUTE} presences a minute`));
+    assert.equal(asks(), PRESENCE_ASKS_PER_MINUTE);
+    assert.equal((await read("1", "10", "20")).presence?.status, "idle");
+    for (const payload of withPresences.sent.filter((sent) => sent.op === GatewayOp.REQUEST_GUILD_MEMBERS && (sent.d as { guild_id: string }).guild_id === "12")) {
+      const { nonce: asked12 } = payload.d as { nonce: string };
+      withPresences.receive({ op: GatewayOp.DISPATCH, s: 4, t: "GUILD_MEMBERS_CHUNK", d: { guild_id: "12", nonce: asked12, members: [], presences: [] } });
+    }
+    for (const answered of await Promise.all(filling)) assert.equal("ok" in answered && answered.ok && answered.presence.status, "offline");
+
+    // An app connected without the Presence intent says what to switch on, and how camel picks it up.
     const refused = await read("2", "10", "20");
     assert.equal(refused.ok, false);
     assert.match(refused.error ?? "", /Presence Intent/);
+    assert.match(refused.error ?? "", /press Check again/);
+    assert.doesNotMatch(refused.error ?? "", /within 5 minutes/);
     assert.equal(without.sent.some((payload) => payload.op === GatewayOp.REQUEST_GUILD_MEMBERS), false);
     assert.deepEqual(await read("3", "10", "20"), { notHere: true });
   });
