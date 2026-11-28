@@ -5,6 +5,7 @@ import type { RuntimeIdentity } from "@camelai/run/server";
 import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } from "./camelrun.ts";
 import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
 import { BUILDER_BUCKET, LocalCreditError, creditError, type EndUserCredits } from "./credits.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 
 /** Default per-agent compaction threshold in input tokens for CamelRun v2 builder/worker agents. */
 export const V2_COMPACT_THRESHOLD_TOKENS = 36_000;
@@ -151,6 +152,13 @@ interface V2Event {
 type EventPage = { events: V2Event[]; nextAfter: number };
 type ChatEventPage = { events: EventFrame[]; cursor: string };
 type NativeEventBatch = { events: V2Event[]; comments: string[] };
+const NATIVE_EVENT_READ_BYTES = 64 * 1024;
+const NATIVE_EVENT_BATCH_FRAMES = 64;
+// CamelRun stores events in SQLite-backed Durable Objects (8 MB per row). Leave room for SSE fields.
+const NATIVE_EVENT_MAX_BYTES = 8 * 1024 * 1024;
+// A state response carries the agent config and one run, plus that run's accumulated input records.
+const CHAT_RUN_JSON_MAX_BYTES = 16 * 1024 * 1024;
+type ReadBuilderJson = (response: Response, signal: AbortSignal) => Promise<unknown>;
 
 function eventStreamError(message: string) {
   return new CamelRunError(502, message, "builder_v2_event_stream");
@@ -170,37 +178,79 @@ function isCleanStreamEnd(error: unknown): boolean {
 }
 
 /** The native front Worker writes complete SSE events over its hibernatable Agent connection. */
-async function* readNativeEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal): AsyncGenerator<NativeEventBatch> {
+async function* readNativeEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal, owner: string): AsyncGenerator<NativeEventBatch> {
   const reader = body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
-  let pending = "";
+  let pending: Uint8Array | undefined;
+  let pendingLength = 0;
+  let previous = 0, beforePrevious = 0;
+  const append = (part: Uint8Array) => {
+    const length = pendingLength + part.byteLength;
+    if (length > NATIVE_EVENT_MAX_BYTES) {
+      limitHit("builder_v2_event_frame_bytes", null, owner, length);
+      throw eventStreamError("Builder v2 returned an oversized event. Reload the chat to read its saved history.");
+    }
+    if (!pending || length > pending.byteLength) {
+      const size = Math.min(NATIVE_EVENT_MAX_BYTES, Math.max(length, 2 * (pending?.byteLength ?? 0)));
+      const larger = new Uint8Array(size);
+      if (pending) larger.set(pending.subarray(0, pendingLength));
+      pending = larger;
+    }
+    pending.set(part, pendingLength);
+    pendingLength = length;
+  };
   try {
     for (;;) {
       signal.throwIfAborted();
       const { done, value } = await reader.read();
       signal.throwIfAborted();
       if (done) throw eventStreamError("Builder v2 event stream ended unexpectedly");
-      pending += decoder.decode(value, { stream: true });
-      const events: V2Event[] = [], comments: string[] = [];
-      for (let end: RegExpExecArray | null; (end = /\r?\n\r?\n/.exec(pending));) {
-        const lines = pending.slice(0, end.index).split(/\r?\n/);
-        pending = pending.slice(end.index + end[0].length);
-        const json = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n");
-        if (!json) {
-          comments.push(...lines.filter(line => line.startsWith(":")));
-          continue;
+      // A transport read can coalesce the replay of many events. Decode and project in small batches.
+      for (let offset = 0; offset < value.byteLength; offset += NATIVE_EVENT_READ_BYTES) {
+        const chunk = value.subarray(offset, offset + NATIVE_EVENT_READ_BYTES);
+        let start = 0, count = 0;
+        let events: V2Event[] = [], comments: string[] = [];
+        for (let index = 0; index < chunk.byteLength; index++) {
+          const byte = chunk[index]!;
+          // Scan each byte once, including when LF or CRLF spans reads.
+          const blankLine = byte === 10 && (previous === 10 || (previous === 13 && beforePrevious === 10));
+          beforePrevious = previous;
+          previous = byte;
+          if (!blankLine) continue;
+          const part = chunk.subarray(start, index + 1);
+          if (pending) append(part);
+          const frame = pending?.subarray(0, pendingLength) ?? part;
+          pending = undefined;
+          pendingLength = 0;
+          previous = beforePrevious = 0;
+          start = index + 1;
+          // Native frames have at most three lines (id, event and JSON data), or a heartbeat comment.
+          const lines = decoder.decode(frame).replace(/\r?\n\r?\n$/, "").split(/\r?\n/, 4);
+          if (lines.length === 4) throw eventStreamError("Builder v2 returned an invalid event frame");
+          const json = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n");
+          if (json) {
+            let event: V2Event;
+            try { event = JSON.parse(json) as V2Event; }
+            catch { throw eventStreamError("Builder v2 returned an invalid event"); }
+            if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 || typeof event.type !== "string") {
+              throw eventStreamError("Builder v2 returned an invalid event");
+            }
+            events.push(event);
+          } else {
+            for (const line of lines) if (line.startsWith(":")) comments.push(line);
+          }
+          if (++count === NATIVE_EVENT_BATCH_FRAMES) {
+            if (events.length || comments.length) yield { events, comments };
+            events = [];
+            comments = [];
+            count = 0;
+          }
         }
-        let event: V2Event;
-        try { event = JSON.parse(json) as V2Event; }
-        catch { throw eventStreamError("Builder v2 returned an invalid event"); }
-        if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 || typeof event.type !== "string") {
-          throw eventStreamError("Builder v2 returned an invalid event");
-        }
-        events.push(event);
+        if (start < chunk.byteLength) append(chunk.subarray(start));
+        if (events.length || comments.length) yield { events, comments };
       }
-      if (events.length || comments.length) yield { events, comments };
     }
   } finally {
     signal.removeEventListener("abort", cancel);
@@ -340,7 +390,7 @@ function projectMessage(row: V2Message, requestId?: string): Message {
   return { role: "assistant", content, provider: "camelRun", model: "v2", stopReason: row.content.toolCalls?.length ? "toolUse" : "stop", timestamp };
 }
 
-async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal, baseUrl = BUILDER_V2_RUNTIME): Promise<T> {
+async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal, baseUrl = BUILDER_V2_RUNTIME, readJson: ReadBuilderJson = response => response.json()): Promise<T> {
   const deadline = signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000);
   const request = async () => {
     const response = await fetcher(baseUrl.replace(/\/+$/, "") + path, {
@@ -354,12 +404,12 @@ async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: 
       redirect: "error",
     });
     if (!response.ok) {
-      const payload = await response.json().catch(() => null) as { error?: { code?: string; message?: string } | string; code?: string } | null;
+      const payload = await readJson(response, deadline).catch(() => null) as { error?: { code?: string; message?: string } | string; code?: string } | null;
       const errObj = payload?.error && typeof payload.error === "object" ? payload.error : null;
       const msg = errObj?.message ?? (typeof payload?.error === "string" ? payload.error : undefined) ?? "Builder v2 returned HTTP " + response.status;
       throw new CamelRunError(response.status, msg, errObj?.code ?? payload?.code);
     }
-    return response.json() as Promise<T>;
+    return readJson(response, deadline) as Promise<T>;
   };
   if (method !== "GET") return request();
   const operation = path === "/billing" ? "billing" : path.includes("/history?") ? "history" : path.includes("/runs/") ? "request"
@@ -436,15 +486,37 @@ export class BuilderV2 {
     return builderRequest(fetcher, tenant.apiKey, "POST", `/agents/${encodeURIComponent(idOrKey)}/import-history`, body, undefined, v2RuntimeUrl(tenant));
   }
 
-  private call<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    return builderRequest(this.fetcher, this.config.apiKey, body === undefined ? "GET" : "POST", path, body, signal, this.baseUrl);
+  private call<T>(path: string, body?: unknown, signal?: AbortSignal, readJson?: ReadBuilderJson): Promise<T> {
+    return builderRequest(this.fetcher, this.config.apiKey, body === undefined ? "GET" : "POST", path, body, signal, this.baseUrl, readJson);
   }
 
-  private state(signal?: AbortSignal) {
-    return this.call<V2State>(this.agentPath, undefined, signal);
+  private state(signal?: AbortSignal, readJson?: ReadBuilderJson) {
+    return this.call<V2State>(this.agentPath, undefined, signal, readJson);
   }
 
-  private remember(run: V2Run) {
+  private readonly readChatRunJson: ReadBuilderJson = async (response, signal) => {
+    if (!response.body) return response.json();
+    const tooLarge = (size: number) => {
+      limitHit("builder_v2_chat_run_json_bytes", null, this.config.owner, size);
+      return eventStreamError("Builder v2 returned too much run data. Reload the chat to read its saved history.");
+    };
+    const length = Number(response.headers.get("content-length"));
+    if (length > CHAT_RUN_JSON_MAX_BYTES) {
+      void response.body.cancel().catch(() => {});
+      throw tooLarge(length);
+    }
+    let bytes = 0;
+    const metered = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength;
+        if (bytes > CHAT_RUN_JSON_MAX_BYTES) throw tooLarge(bytes);
+        controller.enqueue(chunk);
+      },
+    });
+    return new Response(response.body.pipeThrough(metered, { signal })).json();
+  };
+
+  private remember(run: Pick<V2Run, "id" | "idempotencyKey">) {
     const key = run.idempotencyKey ?? run.id;
     this.runKeys.set(run.id, key);
     if (this.runKeys.size > 256) this.runKeys.delete(this.runKeys.keys().next().value!);
@@ -456,13 +528,10 @@ export class BuilderV2 {
     if (cached !== undefined) return cached;
     try {
       return this.remember(await this.call<V2Run>(
-        this.agentPath + "/runs/" + encodeURIComponent(id), undefined, signal,
+        this.agentPath + "/runs/" + encodeURIComponent(id), undefined, signal, this.readChatRunJson,
       ));
     } catch (error) {
-      if (error instanceof CamelRunError && error.status === 404) {
-        this.runKeys.set(id, id);
-        return id;
-      }
+      if (error instanceof CamelRunError && error.status === 404) return this.remember({ id, idempotencyKey: null });
       throw error;
     }
   }
@@ -627,10 +696,10 @@ export class BuilderV2 {
     };
   }
 
-  private async active(state: V2State, signal?: AbortSignal) {
+  private async active(state: V2State, signal?: AbortSignal, readJson?: ReadBuilderJson) {
     if (!state.activeRunId) return null;
     const run = state.lastRun?.id === state.activeRunId ? state.lastRun : await this.call<V2Run>(
-      this.agentPath + "/runs/" + encodeURIComponent(state.activeRunId), undefined, signal,
+      this.agentPath + "/runs/" + encodeURIComponent(state.activeRunId), undefined, signal, readJson,
     );
     return record(run, this.remember(run));
   }
@@ -751,11 +820,11 @@ export class BuilderV2 {
     return frames;
   }
 
-  private async firstEvents(signal?: AbortSignal, replayTail = false): Promise<ChatEventPage> {
+  private async firstEvents(signal?: AbortSignal, { replayTail = false, readState }: { replayTail?: boolean; readState?: ReadBuilderJson } = {}): Promise<ChatEventPage> {
     const latestSeq = (await this.eventPage("latest", signal)).nextAfter;
     let cursor = String(latestSeq);
-    const state = await this.state(signal);
-    const active = await this.active(state, signal);
+    const state = await this.state(signal, readState);
+    const active = await this.active(state, signal, readState);
     const last = state.lastRun;
     const targetRunId = active?.id ?? last?.id;
     const events: EventFrame[] = [{
@@ -820,7 +889,7 @@ export class BuilderV2 {
   }
 
   async events(cursor: string | null, wait: number, signal?: AbortSignal, options?: { replayTail?: boolean }): Promise<ChatEventPage> {
-    if (cursor === null) return this.firstEvents(signal, options?.replayTail === true);
+    if (cursor === null) return this.firstEvents(signal, options);
     if (wait <= 0) {
       const page = await this.eventPage(cursor, signal);
       return { cursor: String(page.nextAfter), events: await this.projectEvents(page.events, signal) };
@@ -838,7 +907,7 @@ export class BuilderV2 {
       const body = await this.followEvents(next, polling);
       let fresh: V2Event[] | null = null;
       try {
-        for await (const batch of readNativeEvents(body, polling)) {
+        for await (const batch of readNativeEvents(body, polling, this.config.owner)) {
           const unseen = batch.events.filter(event => event.seq > Number(next));
           if (!unseen.length) continue;
           fresh = unseen;
@@ -979,10 +1048,10 @@ export class BuilderV2 {
     const encoder = new TextEncoder();
     const closed = new AbortController();
     const watching = AbortSignal.any([signal, closed.signal]);
-    const initial = cursor === null ? await this.firstEvents(watching) : { cursor, events: [] };
+    const initial = cursor === null ? await this.firstEvents(watching, { readState: this.readChatRunJson }) : { cursor, events: [] };
     let after = Number(initial.cursor);
     const body = await this.followEvents(initial.cursor, watching);
-    const follow = readNativeEvents(body, watching);
+    const follow = readNativeEvents(body, watching, this.config.owner);
     const stop = () => {
       closed.abort();
       if (!body.locked) void body.cancel().catch(() => {});
@@ -1002,10 +1071,15 @@ export class BuilderV2 {
       const id = frame.id && frames[index + 1]?.id !== frame.id ? "id: " + frame.id + "\n" : "";
       return start + id + "data: " + JSON.stringify(frame.data) + "\n\n";
     }).join("");
+    let initialChunk: Uint8Array | undefined = encoder.encode("event: ready\ndata: {}\n\n" + write(initial.events));
     const stream = new ReadableStream<Uint8Array>({
-      start: controller => controller.enqueue(encoder.encode("event: ready\ndata: {}\n\n" + write(initial.events))),
       pull: async controller => {
         try {
+          if (initialChunk) {
+            controller.enqueue(initialChunk);
+            initialChunk = undefined;
+            return;
+          }
           for (;;) {
             watching.throwIfAborted();
             const { done, value } = await follow.next();
@@ -1037,7 +1111,7 @@ export class BuilderV2 {
         }
       },
       cancel: stop,
-    });
+    }, { highWaterMark: 0 });
     return new Response(stream, { headers: {
       "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no",
     } });

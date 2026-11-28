@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  BoundedDispatchQueue,
   DEFAULT_WATCHDOG_INTERVAL_MS,
   EDGE_INTENTS,
   GatewayOp,
@@ -8,6 +9,7 @@ import {
   SharedGatewayController,
   SharedGatewayDO,
   WS_OPEN,
+  trimGatewayEnvelope,
   type DurableObjectStateLike,
   type DurableObjectStorageLike,
   type FetcherLike,
@@ -29,6 +31,8 @@ import {
   type AppNeedsTokenEvent,
   type PoolAppSpec,
 } from "../cloudflare-worker/src/app-gateway-pool-do.ts";
+import { HIDDEN_CHANNEL_NAME } from "../src/discord/api.ts";
+import { channelVisibility } from "../src/discord/visibility.ts";
 
 class MockWebSocket implements WebSocketLike {
   readonly url: string;
@@ -151,6 +155,156 @@ class MockDurableObjectState implements DurableObjectStateLike {
   }
 }
 
+function dispatchEnvelope(seq: number, type = "MESSAGE_CREATE", data: unknown = {}): GatewayDispatchEnvelope {
+  return { source: "shared", shardId: 0, totalShards: 1, type, data, meta: { session: "test", seq }, receivedAt: 0 };
+}
+
+function guildPayload() {
+  const heavyFields = Object.fromEntries([
+    "members", "presences", "roles", "emojis", "stickers", "threads", "stage_instances",
+    "guild_scheduled_events", "soundboard_sounds",
+  ].map((field) => [field, [{ id: field, name: "x".repeat(256 * 1024) }]]));
+  return {
+    ...heavyFields,
+    id: "100000000000000001",
+    name: "Camel HQ",
+    unavailable: false,
+    member_count: 123,
+    preferred_locale: "en-US",
+    features: ["COMMUNITY"],
+    premium_tier: 2,
+    owner_id: "owner",
+    joined_at: "2026-01-01T00:00:00.000Z",
+    channels: [
+      { id: "100000000000000002", type: 0, flags: 2048, name: "general", permission_overwrites: [{ id: "owner" }] },
+      { id: "100000000000000003", type: 0, name: HIDDEN_CHANNEL_NAME },
+    ],
+  };
+}
+
+describe("BoundedDispatchQueue", () => {
+  it("caps concurrent dispatches and queued events by default, dropping the oldest waiting events", async () => {
+    const ctx = new MockDurableObjectState("test-queue");
+    const dispatched: Array<number | null> = [];
+    const overflow: Array<ReturnType<BoundedDispatchQueue["stats"]>> = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let active = 0;
+    let peak = 0;
+    const queue = new BoundedDispatchQueue({
+      waitUntil: (p) => ctx.waitUntil(p),
+      onOverflow: (stats) => overflow.push(stats),
+      dispatch: async (envelope) => {
+        dispatched.push(envelope.meta.seq);
+        peak = Math.max(peak, ++active);
+        await gate;
+        active--;
+      },
+    });
+    for (let seq = 0; seq < 262; seq++) queue.enqueue(dispatchEnvelope(seq));
+
+    assert.deepEqual(dispatched, [0, 1, 2, 3]);
+    assert.equal(ctx.pending.length, 4);
+    assert.deepEqual(queue.stats(), { inFlight: 4, queued: 256, dropped: 2 });
+    assert.deepEqual(overflow, [
+      { inFlight: 4, queued: 256, dropped: 1 },
+      { inFlight: 4, queued: 256, dropped: 2 },
+    ]);
+
+    release();
+    await ctx.flush();
+    assert.equal(peak, 4);
+    assert.deepEqual(dispatched, [0, 1, 2, 3, ...Array.from({ length: 256 }, (_, i) => i + 6)]);
+    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 2 });
+  });
+
+  it("trims guild arrays and unused channel fields at enqueue time", async () => {
+    const ctx = new MockDurableObjectState("test-queue");
+    const deliveries: GatewayDispatchEnvelope[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const queue = new BoundedDispatchQueue({
+      maxConcurrency: 1,
+      maxQueued: 2,
+      waitUntil: (p) => ctx.waitUntil(p),
+      dispatch: (envelope) => {
+        deliveries.push(envelope);
+        return gate;
+      },
+    });
+
+    const blocker = dispatchEnvelope(0);
+    assert.equal(trimGatewayEnvelope(blocker), blocker);
+    queue.enqueue(blocker);
+    const guilds = ["GUILD_CREATE", "GUILD_UPDATE"].map((type, i) => dispatchEnvelope(i + 1, type, guildPayload()));
+    for (const envelope of guilds) {
+      queue.enqueue(envelope);
+      const raw = envelope.data as ReturnType<typeof guildPayload>;
+      raw.id = "mutated after enqueue";
+      raw.channels[0]!.id = "also mutated";
+    }
+    assert.deepEqual(queue.stats(), { inFlight: 1, queued: 2, dropped: 0 });
+    release();
+    await ctx.flush();
+
+    assert.equal(deliveries[0], blocker);
+    for (const [idx, envelope] of guilds.entries()) {
+      assert.deepEqual(deliveries[idx + 1], {
+        ...envelope,
+        data: {
+          id: "100000000000000001",
+          name: "Camel HQ",
+          unavailable: false,
+          member_count: 123,
+          preferred_locale: "en-US",
+          features: ["COMMUNITY"],
+          premium_tier: 2,
+          owner_id: "owner",
+          joined_at: "2026-01-01T00:00:00.000Z",
+          channels: [
+            { id: "100000000000000002", type: 0, flags: 2048 },
+            { id: "100000000000000003", type: 0, flags: undefined, name: HIDDEN_CHANNEL_NAME },
+          ],
+        },
+      });
+    }
+    assert.deepEqual(channelVisibility("GUILD_CREATE", deliveries[1]!.data), {
+      guild: "100000000000000001",
+      complete: true,
+      hidden: ["100000000000000003"],
+      visible: ["100000000000000002"],
+    });
+  });
+
+  it("releases its slot and continues draining after thrown and rejected dispatches", async () => {
+    const ctx = new MockDurableObjectState("test-queue");
+    const deliveries: Array<number | null> = [];
+    const errors: unknown[] = [];
+    const syncError = new Error("synchronous dispatch error");
+    const asyncError = new Error("asynchronous dispatch error");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const queue = new BoundedDispatchQueue({
+      maxConcurrency: 1,
+      waitUntil: (p) => ctx.waitUntil(p),
+      onError: (error) => errors.push(error),
+      dispatch: (envelope) => {
+        deliveries.push(envelope.meta.seq);
+        if (envelope.meta.seq === 0) return gate;
+        if (envelope.meta.seq === 1) throw syncError;
+        if (envelope.meta.seq === 2) return Promise.reject(asyncError);
+      },
+    });
+    for (let seq = 0; seq < 4; seq++) queue.enqueue(dispatchEnvelope(seq));
+
+    release();
+    await ctx.flush();
+    assert.deepEqual(deliveries, [0, 1, 2, 3]);
+    assert.deepEqual(errors, [syncError, asyncError]);
+    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 0 });
+  });
+});
+
 describe("SharedGatewayController & SharedGatewayDO", () => {
   it("completes Hello -> Identify -> Ready -> Heartbeat/ACK and forwards dispatch events while persisting session state", async () => {
     const storage = new MockDurableObjectStorage();
@@ -256,11 +410,10 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     assert.equal(await storage.get("seq"), 1);
     await controller.onAlarm();
     assert.equal(await storage.get("seq"), 9);
-    assert.equal(dispatches.length, 9); // READY + 8 events
+    assert.equal(dispatches.length, 8);
     assert.deepEqual(
       dispatches.map((d) => d.type),
       [
-        "READY",
         "GUILD_CREATE",
         "MESSAGE_CREATE",
         "MESSAGE_UPDATE",
@@ -271,13 +424,58 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
         "GUILD_DELETE",
       ],
     );
-    assert.equal(dispatches[2]!.source, "shared");
-    assert.equal(dispatches[2]!.shardId, 1);
-    assert.equal(dispatches[2]!.totalShards, 4);
-    assert.deepEqual(dispatches[2]!.meta, { session: "sess-abc-123", seq: 3 });
+    assert.equal(dispatches[1]!.source, "shared");
+    assert.equal(dispatches[1]!.shardId, 1);
+    assert.equal(dispatches[1]!.totalShards, 4);
+    assert.deepEqual(dispatches[1]!.meta, { session: "sess-abc-123", seq: 3 });
 
     await controller.stop();
     assert.equal(storage.alarmAt, null);
+  });
+
+  it("filters ignored events before they can fill the dispatch queue", async (t) => {
+    const ctx = new MockDurableObjectState("shared-shard-1");
+    const socket = new MockWebSocket("wss://gateway.discord.gg");
+    const dispatches: GatewayDispatchEnvelope[] = [];
+    const warnings: unknown[] = [];
+    t.mock.method(console, "warn", (line: string) => warnings.push(JSON.parse(line)));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const controller = new SharedGatewayController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      shardId: 1,
+      token: "shared-token",
+      useInternalTimers: false,
+      createWebSocket: () => socket,
+      dispatchConcurrency: 1,
+      maxQueuedDispatches: 1,
+      onDispatch: (envelope) => {
+        dispatches.push(envelope);
+        return gate;
+      },
+    });
+    await controller.start();
+    socket.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "session" } });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 2, t: "MESSAGE_CREATE", d: { id: "first" } });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 3, t: "MESSAGE_CREATE", d: { id: "drop" } });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 4, t: "GUILD_CREATE", d: guildPayload() });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 5, t: "PRESENCE_UPDATE", d: {} });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 6, t: "TYPING_START", d: {} });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 7, t: "RESUMED", d: {} });
+
+    assert.equal(controller.status().live, true);
+    assert.equal(controller.status().seq, 7);
+    assert.deepEqual(dispatches.map((event) => event.meta.seq), [2]);
+    assert.deepEqual(warnings, [{
+      type: "cf_gateway_dispatch_queue_overflow", shardId: 1, inFlight: 1, queued: 1, dropped: 1,
+    }]);
+    release();
+    await ctx.flush();
+
+    assert.deepEqual(dispatches.map((event) => event.meta.seq), [2, 4]);
+    assert.equal(dispatches[1]?.type, "GUILD_CREATE");
+    assert.equal(JSON.stringify(dispatches[1]).length < 1_000, true);
   });
 
   it("resumes seamlessly with persisted seq & session_id across socket drop and full DO eviction/restart", async () => {
@@ -579,6 +777,281 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
 });
 
 describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
+  function poolApps(count: number, intents = EDGE_INTENTS): PoolAppSpec[] {
+    return Array.from({ length: count }, (_, i) => ({ applicationId: String(i + 1), token: "tok", generation: 1, intents }));
+  }
+
+  it("bounds dispatches across apps and the presence feed, drops the oldest queued event, and trims guild data", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_700_000_000_000 });
+    const warn = t.mock.method(console, "warn", () => {});
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    const dispatches: GatewayDispatchEnvelope[] = [];
+    let release!: () => void;
+    const block = new Promise<void>((resolve) => { release = resolve; });
+    const pool = new AppGatewayPoolController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      dispatchConcurrency: 2,
+      maxQueuedDispatches: 2,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      onDispatch: async (envelope) => {
+        dispatches.push(envelope);
+        await block;
+      },
+    });
+    await pool.reconcile(poolApps(2, EDGE_INTENTS | Intents.GUILD_PRESENCES));
+    const [a, b] = sockets as [MockWebSocket, MockWebSocket];
+    a.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "session-a" } });
+    a.receive({
+      op: GatewayOp.DISPATCH, t: "GUILD_CREATE", s: 2,
+      d: { id: "guild-a", presences: [{ user: { id: "user-a" }, status: "online" }] },
+    });
+    b.receive({ op: GatewayOp.DISPATCH, t: "MESSAGE_CREATE", s: 1, d: { id: "running" } });
+    b.receive({ op: GatewayOp.DISPATCH, t: "MESSAGE_CREATE", s: 2, d: { id: "dropped" } });
+    b.receive({
+      op: GatewayOp.DISPATCH, t: "GUILD_CREATE", s: 3,
+      d: {
+        id: "guild-b", name: "Guild B", channels: [{ id: "channel", type: 0, name: "unused" }],
+        members: [{}], presences: [{}], roles: [{}], emojis: [{}], stickers: [{}], threads: [{}],
+        stage_instances: [{}], guild_scheduled_events: [{}], soundboard_sounds: [{}],
+      },
+    });
+    a.receive({
+      op: GatewayOp.DISPATCH, t: "PRESENCE_UPDATE", s: 3,
+      d: { guild_id: "guild-a", user: { id: "user-a" }, status: "offline" },
+    });
+    t.mock.timers.tick(10_000);
+
+    assert.deepEqual(dispatches.map((envelope) => envelope.type), ["GUILD_CREATE", "MESSAGE_CREATE"]);
+    assert.equal(pool.status().dispatchInFlight, 2);
+    assert.equal(pool.status().dispatchQueued, 2);
+    assert.equal(pool.status().dispatchDropped, 1);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(String(warn.mock.calls[0]?.arguments[0]), /"type":"cf_gateway_dispatch_queue_overflow"/);
+
+    release();
+    await ctx.flush();
+    const [, , guild, presence] = dispatches;
+    assert.equal(guild?.applicationId, "2");
+    assert.deepEqual(JSON.parse(JSON.stringify(guild?.data)), {
+      id: "guild-b", name: "Guild B", channels: [{ id: "channel", type: 0 }],
+    });
+    assert.deepEqual(presence, {
+      source: "app", applicationId: "1", shardId: 0, totalShards: 1, type: "PRESENCE_CHANGE",
+      data: {
+        key: "1:PRESENCE:guild-a:user-a:170000000",
+        change: {
+          guild: "guild-a", user: "user-a",
+          before: { status: "online", activities: [], customStatus: null },
+          after: { status: "offline", activities: [], customStatus: null },
+        },
+      },
+      meta: { session: "session-a", seq: 3 }, receivedAt: 1_700_000_010_000,
+    });
+    assert.equal(pool.status().dispatchInFlight, 0);
+    assert.equal(pool.status().dispatchQueued, 0);
+    assert.equal(pool.status().dispatchDropped, 1);
+  });
+
+  it("opens four sockets per 250 ms wave on reconcile and after simultaneous closes", async (t) => {
+    const start = 1_700_000_000_000;
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start });
+    const sockets: MockWebSocket[] = [];
+    const openedAt: number[] = [];
+    const pool = new AppGatewayPoolController({
+      storage: new MockDurableObjectStorage(),
+      poolCount: 1,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        openedAt.push(Date.now() - start);
+        return ws;
+      },
+    });
+    const reconciled = pool.reconcile(poolApps(9));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(openedAt, [0, 0, 0, 0]);
+    t.mock.timers.tick(249);
+    assert.equal(openedAt.length, 4);
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    assert.deepEqual(openedAt.slice(4), [250, 250, 250, 250]);
+    t.mock.timers.tick(250);
+    await reconciled;
+    assert.deepEqual(openedAt.slice(8), [500]);
+
+    for (const ws of sockets.slice()) ws.simulateClose(1006);
+    t.mock.timers.tick(0);
+    assert.equal(openedAt.length, 9);
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.tick(250);
+      await Promise.resolve();
+    }
+    assert.deepEqual(openedAt.slice(9), [750, 750, 750, 750, 1000, 1000, 1000, 1000, 1250]);
+    await pool.stop();
+  });
+
+  it("paces alarm reconnects and leaves more than 32 sockets to the next alarm", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_700_000_000_000 });
+    const sockets: MockWebSocket[] = [];
+    const pool = new AppGatewayPoolController({
+      storage: new MockDurableObjectStorage(),
+      poolCount: 1,
+      connectBatchSize: 16,
+      connectWaveDelayMs: 25,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    const reconciled = pool.reconcile(poolApps(33));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(sockets.length, 16);
+    t.mock.timers.tick(25);
+    await Promise.resolve();
+    assert.equal(sockets.length, 32);
+    t.mock.timers.tick(25);
+    await reconciled;
+    assert.equal(sockets.length, 33);
+
+    // Let the watchdog find dropped sockets with no close callbacks or per-app reconnect timers.
+    for (const ws of sockets) ws.readyState = 3;
+    t.mock.timers.tick(DEFAULT_RECONCILE_INTERVAL_MS);
+    const alarm = pool.onAlarm();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(sockets.length, 33 + 16);
+    t.mock.timers.tick(24);
+    assert.equal(sockets.length, 33 + 16);
+    t.mock.timers.tick(1);
+    await alarm;
+    assert.equal(sockets.length, 33 + 32);
+    t.mock.timers.tick(DEFAULT_RECONCILE_INTERVAL_MS);
+    await pool.onAlarm();
+    assert.equal(sockets.length, 33 + 33);
+    await pool.stop();
+  });
+
+  it("cancels pending waves and leaves the alarm off when stopped during reconcile", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_700_000_000_000 });
+    const storage = new MockDurableObjectStorage();
+    const sockets: MockWebSocket[] = [];
+    const pool = new AppGatewayPoolController({
+      storage,
+      poolCount: 1,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    const reconciled = pool.reconcile(poolApps(5));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(sockets.length, 4);
+    await pool.stop();
+    await reconciled;
+    t.mock.timers.tick(250);
+    await Promise.resolve();
+    assert.equal(sockets.length, 4);
+    assert.ok(sockets.every((ws) => ws.closeCalls[0]?.reason === "pool_stopped"));
+    assert.equal(storage.alarmAt, null);
+  });
+
+  it("does not open a second socket when an alarm connects an app during reconcile", async () => {
+    let release!: () => void;
+    const block = new Promise<void>((resolve) => { release = resolve; });
+    class DelayedStorage extends MockDurableObjectStorage {
+      override async get<T>(key: string): Promise<T | undefined> {
+        if (key === "app_session:2") await block;
+        return super.get<T>(key);
+      }
+    }
+    const sockets: MockWebSocket[] = [];
+    const pool = new AppGatewayPoolController({
+      storage: new DelayedStorage(),
+      poolCount: 1,
+      useInternalTimers: false,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    const reconciled = pool.reconcile(poolApps(2));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await pool.onAlarm();
+    assert.equal(sockets.length, 1);
+    release();
+    await reconciled;
+    assert.equal(sockets.length, 2);
+    await pool.stop();
+  });
+
+  for (const maxPresencesPerApp of [undefined, 1]) {
+    const cap = maxPresencesPerApp ?? 500;
+    it(`keeps ${cap} cached presences per app and releases queued changes when connections stop`, async (t) => {
+      t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_700_000_000_000 });
+      const sockets: MockWebSocket[] = [];
+      const presenceApps: Array<string | undefined> = [];
+      const pool = new AppGatewayPoolController({
+        storage: new MockDurableObjectStorage(),
+        poolCount: 1,
+        useInternalTimers: false,
+        maxPresencesPerApp,
+        createWebSocket: (url) => {
+          const ws = new MockWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        onDispatch: (envelope) => {
+          if (envelope.type === "PRESENCE_CHANGE") presenceApps.push(envelope.applicationId);
+        },
+      });
+      const apps = poolApps(2, EDGE_INTENTS | Intents.GUILD_PRESENCES);
+      await pool.reconcile(apps);
+      const seed = (ws: MockWebSocket, id: string, count: number) => ws.receive({
+        op: GatewayOp.DISPATCH, t: "GUILD_CREATE",
+        d: {
+          id,
+          presences: Array.from({ length: count }, (_, i) => ({ user: { id: String(i) }, status: "online" })),
+        },
+      });
+      const update = (ws: MockWebSocket, guild: string, status: string) => ws.receive({
+        op: GatewayOp.DISPATCH, t: "PRESENCE_UPDATE",
+        d: { guild_id: guild, user: { id: "0" }, status },
+      });
+      const [a, b] = sockets as [MockWebSocket, MockWebSocket];
+      seed(a, "oversized", cap + 1);
+      update(a, "oversized", "offline");
+      a.receive({ op: GatewayOp.DISPATCH, t: "GUILD_DELETE", d: { id: "oversized" } });
+      seed(a, "fits", cap);
+      update(a, "fits", "offline");
+      seed(b, "fits", cap);
+      update(b, "fits", "offline");
+      await Promise.resolve();
+      t.mock.timers.tick(10_000);
+      assert.deepEqual(presenceApps, ["1", "2"]);
+
+      update(a, "fits", "online");
+      update(b, "fits", "online");
+      await pool.reconcile([apps[1]!]);
+      t.mock.timers.tick(10_000);
+      assert.deepEqual(presenceApps, ["1", "2", "2"]);
+
+      update(b, "fits", "offline");
+      await pool.stop();
+      t.mock.timers.tick(10_000);
+      assert.deepEqual(presenceApps, ["1", "2", "2"]);
+    });
+  }
+
   it("shards BYO apps deterministically across 16 pools", () => {
     const sampleApps: Array<{ applicationId: string }> = [];
     for (let i = 0; i < 320; i++) {

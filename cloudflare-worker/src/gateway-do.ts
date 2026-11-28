@@ -6,17 +6,19 @@
  *
  * - Holds ONE persistent outbound Discord Gateway WebSocket (`wss://gateway.discord.gg?v=10&encoding=json`).
  * - Persists `session_id`, `resume_gateway_url`, and last `seq` in DO storage (`ctx.storage`) so restarts,
- *   deployments, or evictions send OP 6 RESUME and recover with zero dropped Discord events.
+ *   deployments, or evictions can send OP 6 RESUME and receive Discord's replay.
  * - Uses DO `alarm()` every 25 s as a watchdog: ensures the WebSocket is alive, sends overdue heartbeats,
  *   detects zombie sockets (unacked heartbeats), reconnects with exponential backoff, and refreshes presence.
- * - Forwards received Discord dispatch events directly to a service binding (`DISPATCH_SERVICE`) or internal
- *   HTTP endpoint (`POST /_internal/gateway/dispatch` authenticated with `INTERNAL_SECRET`).
+ * - Forwards supported Discord dispatch events through a bounded queue to a service binding (`DISPATCH_SERVICE`)
+ *   or internal HTTP endpoint (`POST /_internal/gateway/dispatch` authenticated with `INTERNAL_SECRET`).
  * - Exposes `POST /start`, `POST /command` (presence updates, OP 8 guild member chunking, OP 4 voice state),
  *   `POST /reconnect`, `POST /stop`, and `GET /status`.
  *
  * Structural DO interfaces are used instead of a runtime `cloudflare:workers` import so the module runs
  * identically in Cloudflare Workers (`wrangler`) and Node 22 unit tests (`--experimental-strip-types`).
  */
+
+import { HIDDEN_CHANNEL_NAME } from "../../src/discord/api.ts";
 
 export const API_VERSION = 10;
 export const DEFAULT_GATEWAY_URL = "wss://gateway.discord.gg";
@@ -284,6 +286,8 @@ export interface SharedGatewayControllerOptions {
   now?: () => number;
   createWebSocket?: WebSocketFactory;
   onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
+  dispatchConcurrency?: number;
+  maxQueuedDispatches?: number;
   onError?: (error: unknown) => void;
 }
 
@@ -322,7 +326,7 @@ export class SharedGatewayController {
   readonly #waitUntil: (promise: Promise<unknown>) => void;
   readonly #now: () => number;
   readonly #createWebSocket: WebSocketFactory;
-  readonly #onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
+  readonly #dispatchQueue?: BoundedDispatchQueue;
   readonly #onError: (error: unknown) => void;
   readonly #watchdogIntervalMs: number;
   readonly #handshakeTimeoutMs: number;
@@ -374,8 +378,21 @@ export class SharedGatewayController {
     this.#waitUntil = options.waitUntil ?? ((p) => { void p.catch(() => {}); });
     this.#now = options.now ?? (() => Date.now());
     this.#createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
-    this.#onDispatch = options.onDispatch;
     this.#onError = options.onError ?? ((err) => console.error(JSON.stringify({ type: "cf_shared_gateway_error", shardId: this.#shardId, error: err instanceof Error ? err.message : String(err) })));
+    if (options.onDispatch) {
+      this.#dispatchQueue = new BoundedDispatchQueue({
+        dispatch: options.onDispatch,
+        maxConcurrency: options.dispatchConcurrency,
+        maxQueued: options.maxQueuedDispatches,
+        waitUntil: this.#waitUntil,
+        onError: this.#onError,
+        onOverflow: (stats) => console.warn(JSON.stringify({
+          type: "cf_gateway_dispatch_queue_overflow",
+          shardId: this.#shardId,
+          ...stats,
+        })),
+      });
+    }
     this.#watchdogIntervalMs = options.watchdogIntervalMs ?? DEFAULT_WATCHDOG_INTERVAL_MS;
     this.#handshakeTimeoutMs = options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
     this.#reconnectBaseMs = options.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS;
@@ -738,8 +755,8 @@ export class SharedGatewayController {
           }
         }
 
-        if (payload.t && this.#onDispatch) {
-          const envelope: GatewayDispatchEnvelope = {
+        if (payload.t && this.#dispatchQueue && FORWARDED_GATEWAY_EVENTS.has(payload.t)) {
+          this.#dispatchQueue.enqueue({
             source: "shared",
             shardId: this.#shardId,
             totalShards: this.#totalShards,
@@ -747,8 +764,7 @@ export class SharedGatewayController {
             data: payload.d,
             meta: { session: this.#sessionId, seq: typeof payload.s === "number" ? payload.s : this.#seq },
             receivedAt: this.#lastDispatchAt,
-          };
-          this.#track(Promise.resolve(this.#onDispatch(envelope)));
+          });
         }
         return;
       }
@@ -963,8 +979,11 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
   "PRESENCE_CHANGE",
 ]);
 
-/** Strips multi-MB guild arrays (`members`, `presences`, `emojis`, `stickers`, `roles`) before forwarding over RPC. */
-function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+/**
+ * Keeps the guild and channel fields used by dispatch. The allowlist excludes heavy arrays such as
+ * members, presences, roles, emojis, stickers, threads, stage instances, scheduled events, and sounds.
+ */
+export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
   if ((envelope.type !== "GUILD_CREATE" && envelope.type !== "GUILD_UPDATE") || !envelope.data || typeof envelope.data !== "object") {
     return envelope;
   }
@@ -974,6 +993,7 @@ function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatch
         id: c.id,
         type: c.type,
         flags: c.flags,
+        ...(c.name === HIDDEN_CHANNEL_NAME ? { name: c.name } : {}),
       }))
     : undefined;
   return {
@@ -993,7 +1013,89 @@ function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatch
   };
 }
 
-/** Creates a dispatch forwarder that posts GatewayDispatchEnvelope to DISPATCH_SERVICE or HTTP endpoint. */
+export interface GatewayDispatchQueueStats {
+  inFlight: number;
+  queued: number;
+  dropped: number;
+}
+
+interface DispatchQueueOptions {
+  dispatch: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
+  maxConcurrency?: number;
+  maxQueued?: number;
+  waitUntil?: (promise: Promise<unknown>) => void;
+  onError?: (error: unknown) => void;
+  onOverflow?: (stats: GatewayDispatchQueueStats) => void;
+}
+
+/** Holds only trimmed envelopes and replaces the oldest waiting dispatch on overflow. */
+export class BoundedDispatchQueue {
+  readonly #dispatch: DispatchQueueOptions["dispatch"];
+  readonly #maxConcurrency: number;
+  readonly #maxQueued: number;
+  readonly #waitUntil: NonNullable<DispatchQueueOptions["waitUntil"]>;
+  readonly #onError: NonNullable<DispatchQueueOptions["onError"]>;
+  readonly #onOverflow: NonNullable<DispatchQueueOptions["onOverflow"]>;
+  readonly #queued: GatewayDispatchEnvelope[] = [];
+  #inFlight = 0;
+  #dropped = 0;
+
+  constructor(options: DispatchQueueOptions) {
+    this.#dispatch = options.dispatch;
+    this.#maxConcurrency = options.maxConcurrency ?? 4;
+    this.#maxQueued = options.maxQueued ?? 256;
+    if (!Number.isSafeInteger(this.#maxConcurrency) || this.#maxConcurrency < 1) {
+      throw new RangeError("maxConcurrency must be a positive integer");
+    }
+    if (!Number.isSafeInteger(this.#maxQueued) || this.#maxQueued < 0) {
+      throw new RangeError("maxQueued must be a non-negative integer");
+    }
+    this.#onError = options.onError ?? ((error) => console.error("Gateway dispatch failed:", error));
+    this.#waitUntil = options.waitUntil ?? ((promise) => { void promise.catch(this.#onError); });
+    this.#onOverflow = options.onOverflow ?? ((stats) => console.warn(JSON.stringify({
+      type: "cf_gateway_dispatch_queue_overflow",
+      ...stats,
+    })));
+  }
+
+  enqueue(envelope: GatewayDispatchEnvelope): void {
+    const trimmed = trimGatewayEnvelope(envelope);
+    if (this.#inFlight < this.#maxConcurrency) {
+      this.#waitUntil(this.#drain(trimmed));
+      return;
+    }
+
+    const overflow = this.#queued.length >= this.#maxQueued;
+    if (overflow) {
+      this.#queued.shift();
+      this.#dropped++;
+    }
+    if (this.#maxQueued > 0) this.#queued.push(trimmed);
+    if (overflow) this.#onOverflow(this.stats());
+  }
+
+  stats(): GatewayDispatchQueueStats {
+    return { inFlight: this.#inFlight, queued: this.#queued.length, dropped: this.#dropped };
+  }
+
+  async #drain(envelope: GatewayDispatchEnvelope | undefined): Promise<void> {
+    this.#inFlight++;
+    try {
+      while (envelope) {
+        try {
+          await this.#dispatch(envelope);
+        } catch (error) {
+          this.#onError(error);
+        }
+        envelope = this.#queued.shift();
+      }
+    } finally {
+      this.#inFlight--;
+    }
+  }
+}
+
+/** Creates a dispatch forwarder that posts GatewayDispatchEnvelope to DISPATCH_SERVICE or the HTTP endpoint. */
 export function createDispatchForwarder(
   env: { INTERNAL_SECRET?: string; DISPATCH_URL?: string; WORKER_ORIGIN?: string; DISPATCH_SERVICE?: FetcherLike },
   fetchImpl: typeof fetch = fetch,

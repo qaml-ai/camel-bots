@@ -693,12 +693,141 @@ function nativeStream(signal?: AbortSignal, genericAbort = false) {
   if (genericAbort) signal?.addEventListener("abort", () => stream.error(new Error("generic upstream abort")), { once: true });
   return {
     response: new Response(body, { headers: { "content-type": "text/event-stream; charset=utf-8" } }),
-    write(text: string) { stream.enqueue(streamEncoder.encode(text)); },
+    write(data: string | Uint8Array) { stream.enqueue(typeof data === "string" ? streamEncoder.encode(data) : data); },
     end() { stream.close(); },
     cancelled: () => cancelled,
     cancellation,
   };
 }
+
+test("the browser snapshot streams a coalesced replay in bounded batches under backpressure", async t => {
+  const stream = nativeStream();
+  const paths: string[] = [];
+  const lookups: string[] = [];
+  const v2 = new BuilderV2(config, async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("/runs/")) {
+      const runId = url.pathname.split("/").at(-1)!;
+      lookups.push(runId);
+      return Response.json({ id: runId, idempotencyKey: runId });
+    }
+    paths.push(url.pathname + url.search);
+    if (url.searchParams.get("after") === "latest") return Response.json({ events: [], nextAfter: 0 });
+    if (url.searchParams.get("follow") === "1") return stream.response;
+    assert.equal(url.pathname, "/v2/agents/" + config.agentId);
+    return Response.json({ activeRunId: null, lastRun: null });
+  });
+  const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1");
+  assert.equal(res.status, 200);
+  const reader = res.body!.getReader();
+  t.after(() => reader.cancel().catch(() => {}));
+  const decoder = new TextDecoder();
+  const eventIds = Array.from({ length: 140 }, (_, index) => index + 1);
+  stream.write(eventIds.map(seq => packet(nativeEvent(seq, "run_" + seq, "text_delta", { delta: "text " + seq }))).join(""));
+  stream.end();
+
+  assert.match(decoder.decode((await reader.read()).value), /event: ready[\s\S]*id: 0\ndata: {"type":"snapshot"}/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lookups.length, 0);
+  const first = decoder.decode((await reader.read()).value);
+  assert.match(first, /"type":"message_start"/);
+  assert.ok(lookups.length > 0 && lookups.length <= 64, `Projected ${lookups.length} runs in the first batch`);
+  const afterFirst = lookups.length;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lookups.length, afterFirst);
+
+  let text = first;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value);
+  }
+  assert.deepEqual([...text.matchAll(/^id: (\d+)$/gm)].map(match => Number(match[1])), eventIds);
+  assert.deepEqual(lookups, eventIds.map(seq => "run_" + seq));
+  const base = "/v2/agents/" + config.agentId;
+  assert.deepEqual(paths, [base + "/events?after=latest", base, base + "/events?after=0&follow=1"]);
+});
+
+test("the browser event stream preserves UTF-8 and CRLF across chunks", async () => {
+  const stream = nativeStream();
+  const v2 = new BuilderV2(config, async input => {
+    if (new URL(String(input)).searchParams.get("follow") === "1") return stream.response;
+    return Response.json({ id: "run_split", idempotencyKey: "req_split" });
+  });
+  const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1", { headers: { "last-event-id": "1" } });
+  const delta = "x".repeat(70 * 1024) + "café 🐪";
+  const frame = streamEncoder.encode((": connected\n\n" + packet(nativeEvent(2, "run_split", "text_delta", { delta }))).replaceAll("\n", "\r\n"));
+  const middle = frame.indexOf(0xf0) + 1;
+  stream.write(frame.subarray(0, middle));
+  stream.write(frame.subarray(middle, frame.byteLength - 1));
+  stream.write(frame.subarray(frame.byteLength - 1));
+  stream.write(": heartbeat\r\n\r\n");
+  stream.end();
+  const text = await res.text();
+  assert.match(text, /: connected\n\n[\s\S]*id: 2\ndata: /);
+  assert.ok(text.includes('"delta":' + JSON.stringify(delta)));
+  assert.match(text, /: heartbeat\n\n$/);
+});
+
+test("the browser event stream cancels an oversized unterminated native frame", async () => {
+  const fragment = new Uint8Array(1024 * 1024).fill(0x61);
+  let reads = 0, cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (++reads <= 9) controller.enqueue(fragment);
+      else controller.close();
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const v2 = new BuilderV2(config, async input => {
+    assert.equal(new URL(String(input)).searchParams.get("follow"), "1");
+    return new Response(body, { headers: { "content-type": "text/event-stream" } });
+  });
+  const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1", { headers: { "last-event-id": "0" } });
+  const reader = res.body!.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), "event: ready\ndata: {}\n\n");
+  await assert.rejects(reader.read(), /returned an oversized event/);
+  assert.equal(reads, 9);
+  assert.equal(cancelled, true);
+});
+
+test("the browser snapshot bounds both state and active run response bodies", async t => {
+  for (const stage of ["state", "active run"] as const) await t.test(stage, async () => {
+    const fragment = new Uint8Array(1024 * 1024).fill(0x61);
+    let reads = 0;
+    let didCancel!: () => void;
+    const cancellation = new Promise<void>(resolve => { didCancel = resolve; });
+    const oversized = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++reads <= 20) controller.enqueue(fragment);
+        else controller.close();
+      },
+      cancel() { didCancel(); },
+    }, { highWaterMark: 0 }), {
+      headers: stage === "active run" ? { "content-length": String(20 * fragment.byteLength) } : {},
+    });
+    const v2 = new BuilderV2(config, async input => {
+      const url = new URL(String(input));
+      const base = "/v2/agents/" + config.agentId;
+      if (url.searchParams.get("after") === "latest") return Response.json({ events: [], nextAfter: 7 });
+      if (url.pathname === base) {
+        return stage === "state" ? oversized : Response.json({ activeRunId: "run_active", lastRun: null });
+      }
+      assert.equal(stage, "active run");
+      assert.equal(url.pathname, base + "/runs/run_active");
+      return oversized;
+    });
+    const res = await v2.chatFetch(eventsUrl + "?snapshot=1&subagents=1");
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), {
+      error: "Builder v2 returned too much run data. Reload the chat to read its saved history.",
+      code: "builder_v2_event_stream",
+    });
+    await cancellation;
+    if (stage === "active run") assert.equal(reads, 0);
+    else assert.ok(reads >= 17 && reads < 20, `Read ${reads} fragments before cancellation`);
+  });
+});
 
 test("the app event proxy forwards a real idle heartbeat and resumes across two predecessors", { timeout: 25_000 }, async t => {
   const runId = "run_native";
