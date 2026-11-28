@@ -252,6 +252,7 @@ test("a missing person has null ownerRoles; missing role lists give no highest a
 test("a 403 or 404 copy is cached for 30 seconds, with its remembered name and no names in logs", async t => {
   const logs: string[] = [];
   t.mock.method(console, "error", (line: string) => logs.push(line));
+  t.mock.method(console, "warn", (line: string) => logs.push(line)); // where a gone server's failure goes
   await pick(GUILD);
   await installed(GUILD);
   failures.set(`/guilds/${GUILD}/members/${OWNER}`, { body: { roles: [ADMIN] } });

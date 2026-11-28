@@ -25,13 +25,13 @@ const auth = new Auth({
   apiBase: `http://127.0.0.1:${(discord.address() as AddressInfo).port}`,
 });
 
-/** Runs `run` with console.error captured: its lines, parsed. */
+/** Runs `run` with console.error and console.warn (where a 429 goes) captured: their lines, parsed, in order. */
 async function logged<T>(run: () => Promise<T>): Promise<{ result: T | ApiError; lines: Array<Record<string, unknown>> }> {
   const lines: Array<Record<string, unknown>> = [];
-  const original = console.error;
-  console.error = (line: string) => void lines.push(JSON.parse(line));
+  const { error, warn } = console;
+  console.error = console.warn = (line: string) => void lines.push(JSON.parse(line));
   try { return { result: await run().catch(error => error as ApiError), lines }; }
-  finally { console.error = original; }
+  finally { console.error = error; console.warn = warn; }
 }
 
 const reset = (...next: Answer[]) => { answers = next; calls = 0; };
