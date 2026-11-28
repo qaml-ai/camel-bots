@@ -2082,8 +2082,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     botsRef = bots;
     previewDeliver = (event, preview, costUsd) => bots!.previewAgentEvent(event, preview, costUsd);
 
-    templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions,
-      enabled: () => autoUpdatesFromEnv(envMap) });
+    // Lightweight routes (/api/me, /healthz, /events, /p/*) skip ensureTemplatesLoaded() on cold isolates;
+    // only construct TemplateUpdates when the templates bundle is loaded (or in non-R2 test environments).
+    if (!env.BLOBS || hasBundledTemplates()) {
+      templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions,
+        enabled: () => autoUpdatesFromEnv(envMap) });
+    }
     if (templateUpdates) {
       const updates = templateUpdates;
       runTemplateUpdatesSweep = async () => {
