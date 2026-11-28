@@ -2836,7 +2836,10 @@ export interface ReadyByoApps {
 /**
  * Loads ready BYO Discord applications from Postgres (over Hyperdrive) and unseals their tokens via
  * `WorkerAesTokenVault`. A database error throws (the caller then reconciles nothing); a token that will not open
- * puts its app in `unresolved` instead of dropping it, so one bad row cannot disconnect a running bot.
+ * puts its app in `unresolved` instead of dropping it, so one bad row cannot disconnect a running bot. No ready app at
+ * all throws too: the cron calls its list complete, and production has thousands, so none means a bad read (the wrong
+ * database, a broken join), not "disconnect every bot". The cost: the very last own app of all, once it stops being
+ * ready, stays connected until another is ready.
  */
 export async function loadReadyByoApps(
   db: Db,
@@ -2861,6 +2864,7 @@ export async function loadReadyByoApps(
     inner join discord_bots b on b.app = a.application_id
     where a.status = 'ready'
   `);
+  if (!rows.length) throw new Error("Postgres listed no ready own apps; their connections are kept as they are");
 
   const specs: PoolAppSpec[] = [];
   const unresolved: string[] = [];

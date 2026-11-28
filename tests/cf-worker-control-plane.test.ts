@@ -789,6 +789,32 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual((pool0!.body as { apps: unknown[]; unresolved: string[]; complete: boolean }), { poolIndex: 0, poolCount: 4, apps: [], unresolved: [], complete: true } as unknown);
   });
 
+  it("scheduled() reconciles no pool when Postgres lists no ready own app at all, and the pull route answers no list", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const keyHex = "a".repeat(64);
+    const db = makeMockDb(() => ({ rows: [] }));
+    const poolDo = makeMockDoNamespace(async () => new Response(JSON.stringify({ ok: true })));
+    const env: WorkerEnv = { INTERNAL_SECRET: "cron-secret", TOKEN_ENCRYPTION_KEY: keyHex, APP_GATEWAY_POOLS: "4", APP_GATEWAY_POOL: poolDo.ns };
+    const nowMs = Date.UTC(2026, 10, 28, 2, 0, 0);
+
+    // A read that answers none would go out as a complete empty list, disconnecting every own app's bot.
+    const empty = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: nowMs }, env, undefined, { db, now: () => nowMs });
+    assert.equal(empty.appPoolsReconciled, 0);
+    assert.ok(empty.errors.some((e) => e.startsWith("load_byo_apps: Postgres listed no ready own apps")), empty.errors.join("; "));
+    assert.deepEqual(poolDo.calls.filter((c) => c.path === "/reconcile"), []);
+
+    // The pull route fails as it does on a database error (the Worker answers 500), so the pool's pull changes nothing.
+    await assert.rejects(
+      handleWorkerRequest(
+        new Request("https://bots.camelai.com/_internal/gateway/apps?pool=0&poolCount=4", { headers: { "x-internal-secret": "cron-secret" } }),
+        env,
+        undefined,
+        { db },
+      ),
+      /Postgres listed no ready own apps/,
+    );
+  });
+
   it("clears the refused intent's flags on intent_refused and forwards a fresh reconnect to a shared shard", async (t) => {
     t.mock.method(console, "error", () => {});
     const writes: Array<{ sql: string; params?: unknown[] }> = [];
