@@ -1156,9 +1156,10 @@ export class BuilderDm {
    *
    * An account it makes comes from /camel create (signup_ref `camel-create`), in the language of their Discord app
    * (`locale`, the interaction's), and each run is kept with the server it was run in (`guild`, null in DMs), for the
-   * About me line test's readout (src/discord/bio-test.ts).
+   * About me line test's readout (src/discord/bio-test.ts). `background`, when given, gets the idea's delivery to
+   * camel-builder, which goes on after the answer.
    */
-  async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null, locale?: string): Promise<string> {
+  async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null, locale?: string, background?: (delivery: Promise<void>) => void): Promise<string> {
     const account = await this.accountFor(user, null, { ref: CAMEL_CREATE_REF, locale });
     if (!account) return ACCOUNT_BANNED;
     const { created } = account;
@@ -1198,7 +1199,10 @@ export class BuilderDm {
     // To camel-builder once the interaction is answered: the idea (and anything that waited) as the first message.
     if (going) {
       const sending = going;
-      void this.deliver(user, sending).catch(error => console.error(JSON.stringify({ type: "builder_dm_idea_failed", user: user.id, error: (error as Error).message })));
+      const delivery = this.deliver(user, sending).catch(error => console.error(JSON.stringify({ type: "builder_dm_idea_failed", user: user.id, error: (error as Error).message })));
+      // A Cloudflare Worker closes its database when the request ends: it keeps the request open until this is sent.
+      if (background) background(delivery);
+      else void delivery;
     }
     return channel === dm ? "camel-builder is listening. Just write here." : elsewhere;
   }

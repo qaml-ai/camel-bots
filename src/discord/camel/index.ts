@@ -129,6 +129,11 @@ export function createCamelHandler(options: {
   /** How long a subcommand may take before it answers through a deferral instead. */
   budgetMs?: number;
   onError?: (error: unknown) => void;
+  /**
+   * Work that goes on after the answer (a slow subcommand's late reply, an autocomplete past the budget), for a host
+   * whose request closes its database pool once it ends (a Cloudflare Worker) to keep it open until that work is done.
+   */
+  onBackground?: (promise: Promise<unknown>) => void;
 }): (interaction: RawInteraction) => Promise<Response | null> {
   const budget = options.budgetMs ?? 2000;
   const onError = options.onError ?? (error => console.error(JSON.stringify({ type: "camel_command_failed", error: error instanceof Error ? error.message : String(error) })));
@@ -147,8 +152,10 @@ export function createCamelHandler(options: {
       if (sub?.autocomplete && invocation && focused) {
         let timer: NodeJS.Timeout | undefined;
         try {
-          const found = await Promise.race([sub.autocomplete(invocation, { name: focused.name, value: String(focused.value ?? "") }), new Promise<null>(resolve => (timer = setTimeout(resolve, budget, null)))]);
-          choices = (found ?? []).slice(0, 25);
+          const found = sub.autocomplete(invocation, { name: focused.name, value: String(focused.value ?? "") });
+          options.onBackground?.(found.catch(() => {}));
+          const withinBudget = await Promise.race([found, new Promise<null>(resolve => (timer = setTimeout(resolve, budget, null)))]);
+          choices = (withinBudget ?? []).slice(0, 25);
         } catch (error) { onError(error); }
         finally { clearTimeout(timer); }
       }
@@ -165,10 +172,11 @@ export function createCamelHandler(options: {
     clearTimeout(timer);
     if (reply !== null) return json({ type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: message(reply) });
     // Too slow to answer now: a private "thinking…", edited with the answer.
-    void running.then(late => {
+    const edit = running.then(late => {
       const { flags: _flags, ...body } = message(late);
       return options.rest.patch(`/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, dmSource: { kind: "notice", notice: `camel_${sub.def.name}`, person: invocation.user.id }, auth: false, body });
     }).catch(onError);
+    options.onBackground?.(edit);
     return json({ type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
   };
 }

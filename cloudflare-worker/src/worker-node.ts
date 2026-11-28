@@ -70,6 +70,7 @@ import {
   SendLimiter,
   ServerProfiles,
   ThreadMap,
+  appInstallUrl,
   botCommand,
   createAppInteractionHandler,
   createInteractionHandler,
@@ -88,6 +89,11 @@ import {
 import { AppDmStops } from "../../src/discord/dm-stops.ts";
 import { BotAuthorizations } from "../../src/discord/authorizations.ts";
 import { createActivityLaunch } from "../../src/discord/activity-launch.ts";
+import { createCamelHandler, type CamelSubcommand } from "../../src/discord/camel/index.ts";
+import { addCommand, removeCommand, type ChannelBots } from "../../src/discord/camel/channels.ts";
+import { createCommand } from "../../src/discord/camel/create.ts";
+import { helpCommand } from "../../src/discord/camel/help.ts";
+import { inviteCommand } from "../../src/discord/camel/invite.ts";
 import { channelAs, postAsBot } from "../../src/discord/post-as.ts";
 import {
   BUILDER,
@@ -203,6 +209,7 @@ import { Auth, sealWith } from "../../src/api/auth.ts";
 import { OAuth } from "../../src/api/oauth.ts";
 import { OAuthCounts } from "../../src/api/oauth-counts.ts";
 import { Bots, type BotsDeps } from "../../src/api/bots.ts";
+import { changesVia } from "../../src/api/bot-changes.ts";
 import {
   BUILDER_LIMITS,
   Builder,
@@ -982,6 +989,12 @@ export interface WorkerNode {
   readonly dmChat?: DmChat;
   readonly dms?: DmCounts;
   readonly builderDm?: BuilderDm;
+  /**
+   * `/camel`, the shared app's own command (src/discord/camel/), as src/app/node.ts answers it: null for any other
+   * interaction. `track` keeps the request open for what it leaves running (a late reply, /camel create's first message
+   * to camel-builder).
+   */
+  readonly camel?: (interaction: RawInteraction, track?: (promise: Promise<unknown>) => void) => Promise<Response | null>;
   readonly asks?: DmAsks;
   readonly firstUsers?: FirstUsers;
   readonly activityLaunch?: ReturnType<typeof createActivityLaunch>;
@@ -1270,6 +1283,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let dmChat: DmChat | undefined;
   let dms: DmCounts | undefined;
   let builderDm: BuilderDm | undefined;
+  let camel: WorkerNode["camel"];
   let asks: DmAsks | undefined;
   let firstUsers: FirstUsers | undefined;
   let activityLaunch: ReturnType<typeof createActivityLaunch> | undefined;
@@ -2127,6 +2141,56 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       });
     }
 
+    // `/camel`, the shared app's own command, as src/app/node.ts builds it (handleSharedInteractions answers it).
+    const camelBots = bots, hellos = firstUsers, dmBuilder = builderDm, making = builder;
+    const channelBots: ChannelBots = {
+      owned: (user) => camelBots.list(user),
+      alreadyHere: (guild, user) => publicLinks.alreadyHere(guild, user),
+      addPublic: (user, bot, guild, channel) => changesVia("discord", () => publicLinks.bindHere(bot, guild, channel, user)),
+      // /camel add and remove: changes made in Discord (src/api/bot-changes.ts).
+      add: async (user, bot, guild, channel) => {
+        if ((await db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) {
+          await changesVia("discord", () => publicLinks.bindHere(bot, guild, channel, user));
+          return;
+        }
+        await changesVia("discord", () => camelBots.add(user, bot, guild, channel));
+        // camel-builder isn't waiting on this add: its hello (if any) is offered in /camel add's private answer.
+        const hello = await hellos.offerHere(user, bot).catch((error) => {
+          console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
+          return null;
+        });
+        return hello ? { hello } : {};
+      },
+      inChannel: (guild, channel) => camelBots.inChannel(guild, channel),
+      remove: (bot, guild, channel, by) => changesVia("discord", () => camelBots.unbind(bot, guild, channel, by)),
+      appInstallUrl,
+      permissions: (bot, on) => camelBots.permissions(bot, on),
+      serverPermissions: (guild, bot) => camelBots.serverPermissions(guild, bot),
+      sharedAppId: sharedAppId || "0",
+      publicUrl,
+    };
+    // Not synced here: Discord keeps the global command the ECS nodes registered. Invite is answered whether or not
+    // it's listed, as there.
+    const subcommands: CamelSubcommand[] = [addCommand(channelBots), removeCommand(channelBots), helpCommand(publicUrl)];
+    if (making) subcommands.push(inviteCommand(referrals, making, publicUrl));
+    // The handler is made per call, so what it leaves running (a late reply, /camel create's idea) is that request's.
+    camel = (interaction, track) => {
+      const create = dmBuilder && createCommand({
+        create: (user, channel, idea, guild, locale) => dmBuilder.create(user, channel, idea, guild, locale, (delivery) => {
+          // This request's BuilderDm doesn't follow turns (it isn't started): a queue tick follows the idea's, as for `cb:`.
+          const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+          const work = delivery.then(() => q?.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {}));
+          if (track) track(work);
+          else void work;
+        }),
+      });
+      return createCamelHandler({
+        subcommands: create ? [create, ...subcommands] : subcommands,
+        rest: effectiveRest,
+        ...(track ? { onBackground: track } : {}),
+      })(interaction);
+    };
+
     let agentToolsImpl: ((request: Request, bot: string) => Promise<Response>) | undefined;
     agentTools = (request: Request, bot: string) => {
       agentToolsImpl ??= agentToolsHandler({
@@ -2393,6 +2457,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     dmChat,
     dms,
     builderDm,
+    camel,
     asks,
     firstUsers,
     activityLaunch,
@@ -2627,7 +2692,7 @@ async function handleSharedInteractions(
               data: { content: "This isn't available here.", flags: MessageFlags.EPHEMERAL },
             });
       }
-      return null;
+      return node.camel ? node.camel(interaction, track) : null;
     },
   });
   return handler(request);
