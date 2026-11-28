@@ -696,12 +696,16 @@ export class BuilderV2 {
     };
   }
 
-  private async active(state: V2State, signal?: AbortSignal, readJson?: ReadBuilderJson) {
+  private async activeRun(state: V2State, signal?: AbortSignal, readJson?: ReadBuilderJson): Promise<V2Run | null> {
     if (!state.activeRunId) return null;
-    const run = state.lastRun?.id === state.activeRunId ? state.lastRun : await this.call<V2Run>(
+    return state.lastRun?.id === state.activeRunId ? state.lastRun : this.call<V2Run>(
       this.agentPath + "/runs/" + encodeURIComponent(state.activeRunId), undefined, signal, readJson,
     );
-    return record(run, this.remember(run));
+  }
+
+  private async active(state: V2State, signal?: AbortSignal) {
+    const run = await this.activeRun(state, signal);
+    return run ? record(run, this.remember(run)) : null;
   }
 
   async busy(signal?: AbortSignal): Promise<boolean> {
@@ -824,8 +828,12 @@ export class BuilderV2 {
     const latestSeq = (await this.eventPage("latest", signal)).nextAfter;
     let cursor = String(latestSeq);
     const state = await this.state(signal, readState);
-    const active = await this.active(state, signal, readState);
-    const last = state.lastRun;
+    const run = await this.activeRun(state, signal, readState);
+    // camelRun records a run's end, then settles its usage and only then clears activeRunId. A run it still names active
+    // but that has ended is the last run: its end is already behind latestSeq, so a browser told it is running would show
+    // "working" until the next run ends.
+    const active = run && (run.status === "queued" || run.status === "running") ? record(run, this.remember(run)) : null;
+    const last = run && !active ? run : state.lastRun;
     const targetRunId = active?.id ?? last?.id;
     const events: EventFrame[] = [{
       id: cursor, data: {

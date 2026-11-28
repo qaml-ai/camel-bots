@@ -734,6 +734,47 @@ function nativeStream(signal?: AbortSignal, genericAbort = false) {
   };
 }
 
+test("the browser's first snapshot ends a run camelRun still names active after recording its end", async t => {
+  function builder(error: { code: string; message: string } | null = null) {
+    const ended = {
+      id: "run_ended", idempotencyKey: "notice-ended", startedAt: 1000, status: error ? "failed" : "completed",
+      text: "Done.", output: null, batchedInto: null, inputs: [], usage: { costUsd: 0 }, error,
+    };
+    const base = "/v2/agents/" + config.agentId;
+    return new BuilderV2(config, async input => {
+      const url = new URL(String(input));
+      if (url.pathname === base) return Response.json({
+        id: config.agentId, repoId: null, branch: "main", activeRunId: ended.id, lastRun: ended,
+      });
+      if (url.pathname === base + "/runs/" + ended.id) return Response.json(ended);
+      assert.equal(url.pathname, base + "/events");
+      if (url.searchParams.get("after") === "latest") return Response.json({ nextAfter: 7, events: [] });
+      assert.equal(url.searchParams.get("after"), "7");
+      assert.equal(url.searchParams.get("follow"), "1");
+      return nativeStream().response;
+    });
+  }
+
+  const v2 = builder();
+  const { events } = await v2.events(null, 0);
+  assert.deepEqual(events.map(({ data }) => data.type), ["snapshot", "response"]);
+  assert.ok(!("turn" in events[0].data));
+  assert.equal(events[1].id, "7");
+  assert.equal(events[1].data.id, "notice-ended");
+
+  const res = await v2.chatFetch(eventsUrl);
+  const reader = res.body!.getReader();
+  t.after(() => reader.cancel());
+  const chunk = new TextDecoder().decode((await reader.read()).value);
+  assert.match(chunk, /event: ready/);
+  assert.match(chunk, /id: 7\ndata: {"type":"response","id":"notice-ended"/);
+  assert.doesNotMatch(chunk, /"turn"/);
+
+  const failed = builder({ code: "provider_error", message: "Upstream 500" });
+  const initial = await failed.events(null, 0);
+  assert.deepEqual(initial.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "builder_run_failed", "response"]);
+});
+
 test("the browser snapshot streams a coalesced replay in bounded batches under backpressure", async t => {
   const stream = nativeStream();
   const paths: string[] = [];
