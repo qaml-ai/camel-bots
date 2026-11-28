@@ -91,11 +91,12 @@ test("overdue manager cancellation retains the writer until completion, then del
   assert.equal(delivered, 1);
 });
 
-test("manager sweep eventually visits rows past its 200 row batch", async () => {
+test("manager sweep eventually visits rows past its 40 row batch", async () => {
   const seen: string[] = [];
   const ids = Array.from({ length: 401 }, (_, i) => String(i).padStart(3, "0"));
-  const managers = new BotManagers({ db: { query: async (_sql: string, [after]: [string | null]) => ({ rows: ids.filter(id => after === null || id > after).slice(0, 200).map(id => ({ id })) }) } } as unknown as ManagersConfig);
+  const managers = new BotManagers({ db: { query: async (_sql: string, [after, limit]: [string | null, number]) => ({ rows: ids.filter(id => after === null || id > after).slice(0, limit).map(id => ({ id })) }) } } as unknown as ManagersConfig);
   managers.step = async id => { seen.push(id); return false; };
-  await managers.sweep(); await managers.sweep(); await managers.sweep();
+  // 10 full batches of 40, then the last row (a short batch starts the next sweep over).
+  for (let i = 0; i < 11; i++) await managers.sweep();
   assert.deepEqual(seen, ids);
 });
