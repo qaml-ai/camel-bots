@@ -271,6 +271,45 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(await okRes.json(), { type: 1 });
   });
 
+  it("the Worker's shared /interactions path answers /camel help in servers and DMs before bots can answer 'not available'", async () => {
+    const kp = makeEd25519Pair();
+    const db = makeMockDb(() => ({ rows: [] }));
+    const env: WorkerEnv = {
+      DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+      DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_TOKEN: "test-token",
+    };
+    const node = createWorkerNode(env, { db });
+    assert.equal(typeof node.camel, "function");
+    await node.close();
+
+    const user = { id: "300000000000000001", username: "ana" };
+    for (const where of [
+      { guild_id: "100000000000000001", channel_id: "200000000000000001", member: { user, permissions: "0" } },
+      { channel_id: "700000000000000001", user },
+    ]) {
+      const body = JSON.stringify({
+        id: "123456789012345679",
+        application_id: env.DISCORD_APPLICATION_ID,
+        type: 2,
+        token: "test-interaction-token",
+        ...where,
+        data: { id: "600000000000000009", name: "camel", type: 1, options: [{ type: 1, name: "help" }] },
+      });
+      const request = new Request("https://bots.camelai.com/interactions", { method: "POST", headers: kp.signRequest(body), body });
+      const { ctx, promises } = makeMockCtx();
+      const res = await handleWorkerRequest(request, env, ctx, { db });
+      await Promise.all(promises);
+      assert.equal(res.status, 200);
+      const reply = (await res.json()) as { type: number; data: { flags: number; content: string } };
+      assert.equal(reply.type, 4);
+      assert.equal(reply.data.flags, 64);
+      assert.match(reply.data.content, /\/camel create/);
+      assert.ok(reply.data.content.includes("https://bots.camelai.com"));
+      assert.doesNotMatch(reply.data.content, /isn't available/);
+    }
+  });
+
   it("POST /interactions/:appId verifies BYO app Ed25519 key loaded from Hyperdrive PG and answers PING", async () => {
     const kp = makeEd25519Pair();
     const appId = "999888777666555444";

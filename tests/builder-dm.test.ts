@@ -78,6 +78,8 @@ const USERS = {
   pc: { id: "300000000000000038", username: "pc", global_name: "Pc", avatar: null },
   lo: { id: "300000000000000039", username: "lo", global_name: "Lo", avatar: null },
   sp: { id: "300000000000000040", username: "sp", global_name: "Sp", avatar: null },
+  // /camel create's background delivery.
+  cw: { id: "300000000000000041", username: "cw", global_name: "Cw", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -90,9 +92,10 @@ const DMS: Record<Who, string> = {
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
+  cw: "700000000000000041",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
+const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -1078,6 +1081,18 @@ test("routing: a DM goes to who the person talks to, a reply to camel-builder co
   assert.match(closed.data.content, /^I can't DM you\. .*integration_type=1.*\. Or build your bot on the website: <https:\/\/bots\.example>$/);
   assert.equal(closed.data.flags, 64);
   closedDms.delete("bo");
+});
+
+test("/camel create hands over the idea's delivery when asked", async () => {
+  const given: Promise<void>[] = [];
+  const answer = await node.builderDm!.create(USERS.cw, DMS.cw, "a coin flip bot", null, undefined, delivery => given.push(delivery));
+  assert.equal(answer, "camel-builder is listening. Just write here.");
+  assert.equal(given.length, 1);
+  await given[0];
+  assert.ok(agentOf("cw")!.prompts.some(p => p.text === "a coin flip bot" || p.text.startsWith("a coin flip bot\n\n")));
+
+  await node.builderDm!.create(USERS.cw, DMS.cw, "let it roll dice too");
+  await prompted("cw", "let it roll dice too");
 });
 
 test("camel-builder's <dm> block: how a DM came and the bots in the picture, whose each is, only when there's something to say", () => {

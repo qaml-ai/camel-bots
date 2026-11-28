@@ -278,6 +278,33 @@ test("/camel: a slow subcommand answers through a private deferral; a failing on
   assert.equal(await handle({ ...i, type: InteractionType.MESSAGE_COMPONENT, data: { name: CAMEL, custom_id: "x" } }), null);
 });
 
+test("/camel tracks a deferred answer through its edit and an autocomplete past the budget", async () => {
+  let release!: () => void, rejectSearch!: (error: Error) => void;
+  const slow: CamelSubcommand = {
+    def: { type: OptionType.SUB_COMMAND, name: "slow", description: "Slow" },
+    run: () => new Promise(resolve => (release = () => resolve("done at last"))),
+    autocomplete: () => new Promise((_resolve, reject) => (rejectSearch = reject)),
+  };
+  const given: Promise<unknown>[] = [];
+  const handle = createCamelHandler({ subcommands: [slow, helpCommand("https://bots.test")], rest, budgetMs: 50, onBackground: work => given.push(work) });
+  assert.equal((await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "help", []))).type, ResponseType.CHANNEL_MESSAGE_WITH_SOURCE);
+  assert.equal(given.length, 0);
+
+  const i = interaction(InteractionType.APPLICATION_COMMAND, "slow", []);
+  assert.deepEqual(await answer(handle, i), { type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
+  assert.equal(given.length, 1);
+  release();
+  await given.pop();
+  assert.deepEqual(fake.find("PATCH", `/webhooks/${APP}/${i.token}/messages/@original`).map(edit => edit.body.content), ["done at last"]);
+
+  const search = interaction(InteractionType.AUTOCOMPLETE, "slow", [{ name: "bot", value: "", focused: true }]);
+  assert.deepEqual(await answer(handle, search), { type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices: [] } });
+  assert.equal(given.length, 1);
+  assert.equal(await Promise.race([given[0], Promise.resolve("pending")]), "pending");
+  rejectSearch(new Error("late autocomplete"));
+  await given[0];
+});
+
 test("the shared app's endpoint answers /camel after verifying the signature, and still routes bot commands", async () => {
   const keys = ed25519();
   const { bots } = fakeBots();
