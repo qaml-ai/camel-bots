@@ -80,6 +80,11 @@ const USERS = {
   sp: { id: "300000000000000040", username: "sp", global_name: "Sp", avatar: null },
   // /camel create's background delivery.
   cw: { id: "300000000000000041", username: "cw", global_name: "Cw", avatar: null },
+  // A card click's background work (they agree in the test).
+  cv: { id: "300000000000000042", username: "cv", global_name: "Cv", avatar: null },
+  wk: { id: "300000000000000043", username: "wk", global_name: "Wk", avatar: null },
+  wl: { id: "300000000000000044", username: "wl", global_name: "Wl", avatar: null },
+  wm: { id: "300000000000000045", username: "wm", global_name: "Wm", avatar: null },
 };
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
@@ -92,10 +97,11 @@ const DMS: Record<Who, string> = {
   yy: "700000000000000028", yz: "700000000000000029",
   za: "700000000000000030", zb: "700000000000000031", zc: "700000000000000032", zd: "700000000000000033", ze: "700000000000000034",
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
-  cw: "700000000000000041",
+  cw: "700000000000000041", cv: "700000000000000042", wk: "700000000000000043",
+  wl: "700000000000000044", wm: "700000000000000045",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw"];
+const AGREED: Who[] = ["page", "delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp", "cw", "wk", "wl", "wm"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -1865,6 +1871,25 @@ test("a DM from someone who hasn't agreed to the Terms: the card, and nothing to
   assert.equal(cards("jo").length, 1);
 });
 
+test("I agree hands its click's work to the host when asked, done once what waited reached camel-builder", async () => {
+  // /camel create with an idea before the Terms: the card, and the idea waits.
+  assert.equal(await node.builderDm!.create(USERS.cv, DMS.cv, "a quiz bot", null), CREATE_CARD_ABOVE);
+  assert.deepEqual(await waiting("cv"), [{ kind: "idea", text: "a quiz bot" }]);
+  const token = `token-${snowflake()}`;
+  const given: Promise<unknown>[] = [];
+  const clicked = node.builderDm!.component({
+    id: snowflake(), application_id: APP, type: 3, token, channel_id: DMS.cv, user: USERS.cv, data: { custom_id: `cb:t:${TERMS_VERSION}`, component_type: 2 },
+  } as never, work => given.push(work));
+  assert.equal((await clicked.json()).type, 6);
+  assert.equal(given.length, 1);
+  await given[0];
+  // All done by then, with no waiting: agreed, the card says so, and the idea went to camel-builder.
+  assert.deepEqual(await agreements("cv"), [{ version: TERMS_VERSION, via: "discord" }]);
+  assert.deepEqual(rest.find("PATCH", `/webhooks/${APP}/${token}/messages/@original`).map(edit => edit.body), [agreedCard]);
+  assert.deepEqual(await waiting("cv"), []);
+  assert.ok(agentOf("cv")!.prompts.some(prompt => prompt.text === "a quiz bot" || prompt.text.startsWith("a quiz bot\n\n")));
+});
+
 test("someone who agreed to earlier Terms gets the card with a line saying what changed; I agree records these and sends what waited", async () => {
   await db.query("insert into users (id, name) values ($1, 'zh') on conflict do nothing", [USERS.zh.id]);
   await db.query("insert into terms_agreements (user_id, version, via) values ($1, '2026-10-19', 'discord')", [USERS.zh.id]);
@@ -2305,6 +2330,52 @@ test("during a stop incoming builder DMs spend no AI, hold nothing for Terms and
     assert.equal(log.mock.calls.filter(call => String(call.arguments[0]).includes('"type":"builder_dm_skipped"')).length, 1);
   } finally {
     await resumeDmStop(node.db);
+  }
+});
+
+test("a queue job's turn keeps its lease while it drains", async () => {
+  const options = (node.builderDm as unknown as { options: ConstructorParameters<typeof BuilderDm>[0] }).options;
+  const job = new BuilderDm({ ...options, node: "dm-job", tickMs: 600_000, gatherMs: 0 });
+  job.start();
+  await job.receive({ id: snowflake(), channel_id: DMS.wk, author: USERS.wk, content: "a slow send" }, { via: "typed" });
+  const prompt = await prompted("wk", "a slow send");
+  let draining;
+  try {
+    assert.equal((await turnOf(prompt.requestId)).lease_node, "dm-job");
+    await db.query("update builder_dm_turns set lease_until = now() + interval '1 second' where id = $1", [prompt.requestId]);
+    draining = job.drainFor(4000);
+    await new Promise(resolve => setTimeout(resolve, 1600));
+    assert.equal((await turnOf(prompt.requestId)).lease_node, "dm-job");
+  } finally {
+    camelRun.end(agentOf("wk")!.id, prompt.requestId, { reply: "Done." });
+    await (draining ?? job.stop());
+  }
+});
+
+test("a turn whose run camelRun no longer has ends without a post", async () => {
+  const id = `dm_${randomBytes(12).toString("hex")}`;
+  await db.query(`insert into builder_dm_turns (id, owner, agent, channel, request, state, lease_node, lease_until)
+    values ($1, $2, 'agt_gone', $3, $1, 'running', 'gone-node', now() - interval '1 minute')`, [id, USERS.wl.id, DMS.wl]);
+  await eventually(async () => (await turnOf(id)).state === "ended", 5000);
+  assert.equal((await turnOf(id)).lease_node, null);
+  assert.equal(posts("wl").length, 0);
+});
+
+test("a running turn untouched for a day ends at the next tick, without a post", async () => {
+  dm("wm", "build a long one");
+  const prompt = await prompted("wm", "build a long one");
+  try {
+    await eventually(async () => (await turnOf(prompt.requestId)).lease_node === "dm-a");
+    const before = posts("wm").length;
+    const beforeEdits = edits("wm").length;
+    await db.query(`update builder_dm_turns set lease_node = 'gone-node', lease_until = now() - interval '1 minute',
+      updated_at = now() - interval '27 hours' where id = $1`, [prompt.requestId]);
+    await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 5000);
+    assert.equal((await turnOf(prompt.requestId)).lease_node, null);
+    assert.equal(posts("wm").length, before);
+    assert.equal(edits("wm").length, beforeEdits);
+  } finally {
+    camelRun.end(agentOf("wm")!.id, prompt.requestId, { reply: "Done." });
   }
 });
 

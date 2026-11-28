@@ -2179,9 +2179,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     camel = (interaction, track) => {
       const create = dmBuilder && createCommand({
         create: (user, channel, idea, guild, locale) => dmBuilder.create(user, channel, idea, guild, locale, (delivery) => {
-          // This request's BuilderDm doesn't follow turns (it isn't started): a queue tick follows the idea's, as for `cb:`.
-          const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
-          const work = delivery.then(() => q?.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {}));
+          // A queue tick follows the idea's turn, as for `cb:`.
+          const work = tickAfter(env, dmBuilder, delivery);
           if (track) track(work);
           else void work;
         }),
@@ -2189,6 +2188,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       return createCamelHandler({
         subcommands: create ? [create, ...subcommands] : subcommands,
         rest: effectiveRest,
+        // Under Discord's 3 s with room for a cold isolate.
+        budgetMs: 1500,
         ...(track ? { onBackground: track } : {}),
       })(interaction);
     };
@@ -2619,6 +2620,16 @@ async function handleHealthz(request: Request, node: WorkerNode): Promise<Respon
   );
 }
 
+/**
+ * Once `work` that may have started or answered a camel-builder turn is done (/camel create's idea, a `cb:` click):
+ * this invocation's BuilderDm, never started, follows no turns, so its leases are let go (under its own name: only this
+ * invocation's turns), and a queue tick takes them over at once instead of after their 60 s lease.
+ */
+function tickAfter(env: WorkerEnv, builderDm: BuilderDm, work: Promise<unknown>): Promise<unknown> {
+  const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+  return work.then(() => builderDm.stop()).then(() => q?.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 })).catch(() => {});
+}
+
 async function handleSharedInteractions(
   request: Request,
   node: WorkerNode,
@@ -2654,9 +2665,11 @@ async function handleSharedInteractions(
     camel: async (interaction) => {
       const launched = await node.activityLaunch?.shared(interaction);
       if (launched) return launched;
+      // Each button's work after its answer (a pick's delivery, a switch box, a hello posted) stays in this request's
+      // scope (`track`), so the database isn't closed under it.
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(ASK_PREFIX)) {
         return node.asks
-          ? node.asks.component(interaction)
+          ? node.asks.component(interaction, track)
           : jsonResponse({
               type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
               data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
@@ -2664,7 +2677,7 @@ async function handleSharedInteractions(
       }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) {
         return node.dmChat
-          ? node.dmChat.component(interaction)
+          ? node.dmChat.component(interaction, track)
           : jsonResponse({
               type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
               data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
@@ -2677,18 +2690,18 @@ async function handleSharedInteractions(
             data: { content: "camel-builder isn't available here.", flags: MessageFlags.EPHEMERAL },
           });
         }
-        const res = node.builderDm.component(interaction);
-        const q = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
-        if (q) {
-          const enqueue = q.send({ kind: "builder_dm_tick" }, { delaySeconds: 1 }).catch(() => {});
-          if (track) track(enqueue);
-          else await enqueue;
-        }
-        return res;
+        const builderDm = node.builderDm;
+        // The click goes on after its acknowledgement, in this request's scope; once it's done, a queue tick follows any
+        // turn it started or answered.
+        return builderDm.component(interaction, (work) => {
+          const followed = tickAfter(node.env, builderDm, work);
+          if (track) track(followed);
+          else void followed;
+        });
       }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("fu:")) {
         return node.firstUsers
-          ? node.firstUsers.component(interaction)
+          ? node.firstUsers.component(interaction, track)
           : jsonResponse({
               type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
               data: { content: "This isn't available here.", flags: MessageFlags.EPHEMERAL },
@@ -4161,6 +4174,8 @@ export async function handleWorkerQueue(
     });
     const scope = new RequestScope(`queue:${batch.queue}`);
     scope.defer(() => node.close());
+    // LIFO: finish credit settlements before node.close() ends the pool.
+    scope.defer(() => node.credits?.settled());
 
     const summary: QueueBatchSummary = {
       queue: batch.queue,

@@ -322,6 +322,15 @@ test("camelBot's DM card: one a day per owner, its buttons, a reply's note for c
   await click(ids.cy, "fu:h:n:b000000000000001", "t-1");
   await until(() => !!followUp("t-1"));
   assert.deepEqual(followUp("t-1"), { content: "This isn't yours to answer.", allowed_mentions: { parse: [] }, flags: 64 });
+  // A host that keeps its request open for the click (a Cloudflare Worker) gets its work: done once that settles.
+  const given: Promise<unknown>[] = [];
+  hellos.component({
+    id: "800000000000000002", application_id: APP, type: 3, token: "t-0", channel_id: `9${ids.cy}`, user: { id: ids.cy, username: "u" },
+    message: { id: cardId, content: card!.body.content }, data: { custom_id: "fu:h:n:b000000000000001", component_type: 2 },
+  } as unknown as RawInteraction, work => given.push(work));
+  assert.equal(given.length, 1);
+  await given[0];
+  assert.deepEqual(followUp("t-0"), { content: "This isn't yours to answer.", allowed_mentions: { parse: [] }, flags: 64 });
   // Not now: kept, and nothing posted after it (a Post it on the same card only says so).
   await click(ids.ana, "fu:h:n:b000000000000001", "t-2");
   await until(() => !!settled("t-2"));

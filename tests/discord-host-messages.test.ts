@@ -775,6 +775,25 @@ test("a click switches the person and flips the clicked message's button; the sw
   assert.equal((await talk()).to, "@builder");
 });
 
+test("a click hands what it set off after its answer to the host when asked: the switch box is posted once that is done", async () => {
+  keepDm();
+  await directory.setManifest("mod1", { dmChat: true });
+  const user = "300000000000000016";
+  const chat = new DmChat({ rest, directory, publicUrl: "https://bots.example" });
+  const said = await host(inDm({ user: { id: user, name: "Gu" } }), { dmLine: LINE, dmChat: chat }).send(DM_CHANNEL, "hi");
+  await chat.settled();
+  const given: Promise<unknown>[] = [];
+  const answer = await chat.component({
+    id: snowflake(), application_id: APP, type: 3, token: "t", channel_id: DM_CHANNEL, user: { id: user, username: "gu" },
+    message: { id: said.id, components: stored.get(said.id)?.components, flags: stored.get(said.id)?.flags }, data: { custom_id: "dm:t:mod1", component_type: 2 },
+  }, work => given.push(work));
+  assert.equal((await answer.json()).type, 7);
+  assert.equal(given.length, 1);
+  await given[0];
+  assert.deepEqual(dmPosts().at(-1).embeds, [{ author: { name: "mod", icon_url: "https://bots.example/apple-touch-icon.png" }, description: "You're talking to mod now." }]);
+  await directory.switchDm(user, "@builder");
+});
+
 test("a layout that shows its own files has no room for the button (it would have to be sent back); a failed move is counted", async () => {
   keepDm();
   await directory.setManifest("mod1", { dmChat: true });

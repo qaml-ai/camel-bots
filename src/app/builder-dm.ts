@@ -70,7 +70,10 @@ export const BUILDER_DM_LIMITS = Object.freeze({
   /** Files a DM sends along at most (Discord allows 10), and the largest (camelRun fetches up to 64 MiB). */
   files: 10,
   fileBytes: 25 * 1024 * 1024,
-  /** How long a turn waits on its cards (camel-builder's questions expire after a day). */
+  /**
+   * How long a turn waits on its cards (camel-builder's questions expire after a day), and how long a running turn may
+   * go untouched before it is ended unposted (its node died; no run lasts a day).
+   */
   waitMs: 26 * 3600_000,
   /** How long an answered input's resuming run may take to appear before the turn is taken as closed. */
   resumeGraceMs: 30_000,
@@ -612,6 +615,9 @@ const row = (components: Component[]): Component => ({ type: ComponentType.ACTIO
 const button = (label: string, style: number, target: { customId: string } | { url: string }): Component =>
   ({ type: ComponentType.BUTTON, label: clipText(label, 80), style, ...("url" in target ? { url: target.url } : { custom_id: target.customId }) });
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+
+/** camelRun has no such agent or run (deleted, or lost in a move). */
+const runGone = (error: unknown) => error instanceof CamelRunError && error.status === 404;
 
 /** What a question input's card asks: each question with its options, up to the card's limits. */
 type Question = { question: string; header?: string; options: { label: string; description?: string }[]; multiSelect: boolean; allowOther: boolean };
@@ -1493,13 +1499,16 @@ export class BuilderDm {
   /**
    * A click on a card (custom ids `cb:…`): acknowledged at once (Discord gives 3 s), then answered as the person who
    * clicked, who must be the person the card's agent is for; the card then says how it was answered. Problems are told
-   * privately.
+   * privately. `background`, when given, gets the click's work, which goes on after the acknowledgement.
    */
-  component(interaction: RawInteraction): Response {
-    void this.click(interaction).catch(error => {
+  component(interaction: RawInteraction, background?: (work: Promise<unknown>) => void): Response {
+    const work = this.click(interaction).catch(error => {
       console.error(JSON.stringify({ type: "builder_dm_click_failed", error: (error as Error).message }));
-      void this.followUp(interaction, "Something went wrong. Try again in a moment.");
+      return this.followUp(interaction, "Something went wrong. Try again in a moment.");
     });
+    // A Cloudflare Worker closes its database when the request ends: it keeps the request open until the click is done.
+    if (background) background(work);
+    else void work;
     return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
   }
 
@@ -1609,21 +1618,27 @@ export class BuilderDm {
     this.timer.unref();
   }
 
-  /** Renew this node's leases, take over live turns whose lease ran out, and end turns that waited too long. */
+  /** Renew the turns this node follows and stop following any it lost. */
+  private async renew(ms: number) {
+    const { db, node } = this.options;
+    const mine = [...this.following.keys()];
+    if (!mine.length) return;
+    const { rows } = await db.query(`
+      update builder_dm_turns set lease_until = now() + $3 * interval '1 millisecond'
+      where id = any($1) and lease_node = $2 and state <> 'ended' returning id`, [mine, node, ms]);
+    const kept = new Set(rows.map(entry => entry.id));
+    for (const id of mine) if (!kept.has(id)) this.following.get(id)?.controller.abort();
+  }
+
+  /** Renew this node's leases, end stale turns, and take over live turns whose lease ran out. */
   async tick() {
     const { db, node } = this.options;
     try {
-      const mine = [...this.following.keys()];
-      if (mine.length) {
-        const { rows } = await db.query(`
-          update builder_dm_turns set lease_until = now() + $3 * interval '1 millisecond'
-          where id = any($1) and lease_node = $2 and state <> 'ended' returning id`, [mine, node, BUILDER_DM_LIMITS.leaseMs]);
-        const kept = new Set(rows.map(entry => entry.id));
-        for (const id of mine) if (!kept.has(id)) this.following.get(id)?.controller.abort();
-      }
+      await this.renew(BUILDER_DM_LIMITS.leaseMs);
       await db.query(`
         update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
-        where state in ('waiting', 'queued') and created_at < now() - $1 * interval '1 millisecond'`, [BUILDER_DM_LIMITS.waitMs]);
+        where (state in ('waiting', 'queued') and created_at < now() - $1 * interval '1 millisecond')
+           or (state = 'running' and updated_at < now() - $1 * interval '1 millisecond')`, [BUILDER_DM_LIMITS.waitMs]);
       // Stopped meanwhile: take over nothing it wouldn't follow.
       if (this.stopped) return;
       const { rows } = await db.query(`
@@ -1656,8 +1671,10 @@ export class BuilderDm {
     const done = this.run(turn, controller.signal)
       .catch(async error => {
         if (controller.signal.aborted) return;
-        if (dmDeliveryRefused(error)) {
-          await this.endRefused(turn);
+        const gone = runGone(error);
+        if (dmDeliveryRefused(error) || gone) {
+          await this.endQuietly(turn);
+          if (gone) console.log(JSON.stringify({ type: "builder_dm_run_gone", turn: turn.id }));
           return;
         }
         console.error(JSON.stringify({ type: "builder_dm_follow_failed", turn: turn.id, error: (error as Error).message }));
@@ -1680,7 +1697,8 @@ export class BuilderDm {
     });
   }
 
-  private async endRefused(turn: TurnRow) {
+  /** End without posting anything more when the DM was refused or the run is gone. */
+  private async endQuietly(turn: TurnRow) {
     turn.state = "ended";
     await this.options.db.query(`update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
       where id = $1 and lease_node = $2`, [turn.id, this.options.node]);
@@ -1950,7 +1968,7 @@ export class BuilderDm {
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
       await stream.finish(dmReply(streamed, this.options.publicUrl));
-      if (stream.dmFailed) return this.endRefused(turn);
+      if (stream.dmFailed) return this.endQuietly(turn);
       const shown = new Set(stream.presented);
       turn.state = "waiting";
       turn.stream = null;
@@ -1983,7 +2001,7 @@ export class BuilderDm {
     // Its free AI nearly used up: a footnote on an answer that finished, once a day. For the person, never the model.
     const note = shown.note || (used ? "" : await this.options.builder.freeLow(turn.owner) ?? "");
     await stream.finish(written, note);
-    if (stream.dmFailed) return this.endRefused(turn);
+    if (stream.dmFailed) return this.endQuietly(turn);
     // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
     // without a word.
     if (!stream.messages.length && !stream.hasFiles && (written || note)) {
@@ -2187,6 +2205,10 @@ export class BuilderDm {
    * Designed for stateless Cloudflare Workers Queue invocations.
    */
   async drainFor(maxMs: number): Promise<{ active: number }> {
+    // Held for the whole wait, as Turns.runOne holds its turn: in a Worker job no tick renews them (send took part of the
+    // lease before watch), and a lease that ran out while it waits is taken over, the turn then followed twice.
+    await this.renew(Math.max(BUILDER_DM_LIMITS.leaseMs, maxMs + 15_000))
+      .catch(error => console.error(JSON.stringify({ type: "builder_dm_renew_failed", error: (error as Error).message })));
     const pending = [...this.following.values()].map(entry => entry.done);
     if (pending.length) {
       await Promise.race([

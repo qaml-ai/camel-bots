@@ -552,6 +552,25 @@ test("clicks: only by its person in their DM, never a bot that stopped chatting 
   assert.deepEqual(a.toBuilder.map((m) => m.content), ["hey yourself"]);
 });
 
+test("a pick hands its delivery to the host when asked: what it held went on once that is done", { skip }, async () => {
+  const a = await node("background-a");
+  const ra = person("ra");
+  await a.says(ra, ARIA, "Coming to the party?");
+  await a.type(ra, "on my way");
+  const [question] = questions(ra);
+  const custom = question!.body.components[0].components.find((b: any) => b.custom_id.endsWith(":aria1")).custom_id;
+  const given: Promise<unknown>[] = [];
+  const response = await (await a.asks.component({
+    id: snowflake(), application_id: "500000000000000001", type: 3, token: "t", channel_id: ra.dm, user: { id: ra.id, username: "ra" },
+    message: { id: question!.id }, data: { custom_id: custom, component_type: 2 },
+  } as any, work => given.push(work))).json();
+  assert.equal(response.type, 7);
+  assert.equal(given.length, 1);
+  await given[0];
+  assert.deepEqual(contents(a.events), [["aria1", "on my way"]]);
+  assert.equal(await held(ra), undefined);
+});
+
 test("a bot that can't read DMs wrote: what someone talking to camel-builder types goes there after camelBot's note, once per that bot's message; someone talking to a bot goes on", { skip }, async () => {
   const a = await node("cant-a");
   const rr = person("rr");

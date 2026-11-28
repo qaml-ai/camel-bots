@@ -27,6 +27,7 @@ import workerDefault, {
   type WorkerEnv,
   type WorkerExecutionContextLike,
 } from "../cloudflare-worker/src/index.ts";
+import { FakeRest } from "./discord/fakes.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -364,6 +365,166 @@ describe("Cloudflare Workers pure control plane", () => {
       assert.match(reply.data.content, /\/camel create/);
       assert.ok(reply.data.content.includes("https://bots.camelai.com"));
       assert.doesNotMatch(reply.data.content, /isn't available/);
+    }
+  });
+
+  it("a camel-builder card click (cb:) on the Worker keeps the request open until the click is done, then queues the tick", async () => {
+    const kp = makeEd25519Pair();
+    const fake = await new FakeRest().start();
+    try {
+      const app = "123456789012345678";
+      const token = "click-token";
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      let clicking = false;
+      /** Whose leases on builder_dm_turns were let go (BuilderDm.stop), in order. */
+      const released: string[] = [];
+      const base = makeMockDb((sql, params) => {
+        if (sql.startsWith("update builder_dm_turns set lease_until = now() where lease_node = $1")) released.push(String(params?.[0]));
+        return { rows: [] };
+      });
+      // The click's agent lookup waits at the gate: the click is under way until it opens.
+      const db = {
+        ...base,
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("from builder_agents")) {
+            clicking = true;
+            await gate;
+          }
+          return base.query(sql, params);
+        },
+      } as unknown as Db;
+      const followUps = () => fake.find("POST", `/webhooks/${app}/${token}`);
+      const queued: Array<{ kind: string; followUps: number; released: number }> = [];
+      const env: WorkerEnv = {
+        DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+        DISCORD_APPLICATION_ID: app,
+        DISCORD_TOKEN: "test-token",
+        DISCORD_API_BASE: fake.url,
+        CAMELRUN_API_KEY: "cr_test_key",
+        SLOW_QUEUE: {
+          async send(body) {
+            queued.push({ kind: (body as { kind: string }).kind, followUps: followUps().length, released: released.length });
+          },
+          async sendBatch() {},
+        },
+      };
+      // A card nobody is waiting on: the click looks it up, then says so privately.
+      const body = JSON.stringify({
+        id: "123456789012345682",
+        application_id: app,
+        type: 3,
+        token,
+        channel_id: "700000000000000001",
+        user: { id: "300000000000000001", username: "ana" },
+        data: { custom_id: "cb:a:input-1", component_type: 2 },
+      });
+      const { ctx, promises } = makeMockCtx();
+      const res = await handleWorkerRequest(
+        new Request("https://bots.camelai.com/interactions", { method: "POST", headers: kp.signRequest(body), body }),
+        env,
+        ctx,
+        { db },
+      );
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { type: 6 });
+      let drained = false;
+      void Promise.all(promises).then(() => (drained = true));
+      for (let i = 0; i < 200 && !clicking; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.equal(clicking, true);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Under way: no tick yet, no lease let go, and the request isn't done (its database stays open).
+      assert.deepEqual([queued, released], [[], []]);
+      assert.equal(drained, false);
+      open();
+      await Promise.all(promises);
+      // The click finished (its private answer posted), then this invocation's own leases were let go (its own name,
+      // so the tick takes its turns at once and no other invocation's), then the tick was queued.
+      assert.deepEqual(
+        followUps().map((post) => post.body.content),
+        ["This isn't yours to answer."],
+      );
+      assert.deepEqual(queued, [{ kind: "builder_dm_tick", followUps: 1, released: 1 }]);
+      assert.match(released[0]!, /^cf-worker:[0-9a-f-]{36}$/);
+    } finally {
+      await fake.stop();
+    }
+  });
+
+  it("hello card (fu:) and DM button (dm:) clicks on the Worker keep the request open until their work is done", async () => {
+    const kp = makeEd25519Pair();
+    const fake = await new FakeRest().start();
+    try {
+      const app = "123456789012345678";
+      const dm = "700000000000000001";
+      const env: WorkerEnv = {
+        DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+        DISCORD_APPLICATION_ID: app,
+        DISCORD_TOKEN: "test-token",
+        DISCORD_API_BASE: fake.url,
+      };
+      /** A click whose query matching `held` waits until let go: its answer, and whether the request was done meanwhile. */
+      const click = async (id: string, token: string, data: Record<string, unknown>, held: string, extra: Record<string, unknown> = {}) => {
+        let open!: () => void;
+        const gate = new Promise<void>((resolve) => (open = resolve));
+        let holding = false;
+        const base = makeMockDb(() => ({ rows: [] }));
+        const db = {
+          ...base,
+          async query(sql: string, params?: unknown[]) {
+            if (sql.includes(held)) {
+              holding = true;
+              await gate;
+            }
+            return base.query(sql, params);
+          },
+        } as unknown as Db;
+        const body = JSON.stringify({
+          id,
+          application_id: app,
+          type: 3,
+          token,
+          channel_id: dm,
+          user: { id: "300000000000000001", username: "ana" },
+          data,
+          ...extra,
+        });
+        const { ctx, promises } = makeMockCtx();
+        const res = await handleWorkerRequest(
+          new Request("https://bots.camelai.com/interactions", { method: "POST", headers: kp.signRequest(body), body }),
+          env,
+          ctx,
+          { db },
+        );
+        let drained = false;
+        void Promise.all(promises).then(() => (drained = true));
+        for (let i = 0; i < 200 && !holding; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const doneMeanwhile = drained;
+        open();
+        await Promise.all(promises);
+        return { type: ((await res.json()) as { type: number }).type, holding, doneMeanwhile };
+      };
+
+      // Someone else's hello card: looked up after the acknowledgement (held), then said privately.
+      const hello = await click("123456789012345683", "fu-token", { custom_id: "fu:h:n:bot1", component_type: 2 }, "left join bot_go_lives");
+      assert.deepEqual(hello, { type: 6, holding: true, doneMeanwhile: false });
+      assert.deepEqual(
+        fake.find("POST", `/webhooks/${app}/fu-token`).map((post) => post.body.content),
+        ["This isn't yours to answer."],
+      );
+
+      // Talk to a bot that doesn't chat in DMs: the answer takes its button off; the note is posted and recorded after (held).
+      const talk = await click("123456789012345684", "dm-token", { custom_id: "dm:t:bot1", component_type: 2 }, "insert into discord_sent", {
+        message: { id: "900000000000000001", components: [] },
+      });
+      assert.deepEqual(talk, { type: 7, holding: true, doneMeanwhile: false });
+      assert.deepEqual(
+        fake.find("POST", `/channels/${dm}/messages`).map((post) => post.body.content),
+        ["-# That bot can't read messages now."],
+      );
+    } finally {
+      await fake.stop();
     }
   });
 
@@ -1874,6 +2035,47 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(result.acked, 1);
     assert.equal(result.retried, 0);
     assert.ok(queries.some((sql) => sql.includes("builder_dm_turns")));
+  });
+
+  it("handleWorkerQueue waits for credit settlements before it returns", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const db = makeMockDb(() => ({ rows: [] }));
+    const queue = { async send() {}, async sendBatch() {} };
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "dm-tick-sec",
+      CAMELRUN_URL: "https://run.camelai.com",
+      CAMELRUN_API_KEY: "cr_test_key",
+      DISCORD_APPLICATION_ID: "111111111111111111",
+      JOBS_QUEUE: queue,
+      SLOW_QUEUE: queue,
+    };
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let called = false, returned = false;
+    const original = EndUserCredits.prototype.settled;
+    const asked = new Promise<void>(resolve => {
+      EndUserCredits.prototype.settled = () => { called = true; resolve(); return pending; };
+    });
+    const handling = handleWorkerQueue(
+      {
+        queue: "camel-bots-slow",
+        messages: [{ id: "tick-1", timestamp: new Date(), body: { kind: "builder_dm_tick" }, attempts: 1, ack() {}, retry() {} }],
+        ackAll() {}, retryAll() {},
+      },
+      env,
+      undefined,
+      { db, fetch: async () => new Response(null, { status: 404 }) },
+    ).then(result => { returned = true; return result; });
+    try {
+      // Until the job asks for the settlements, or returns without having asked.
+      await Promise.race([asked, handling]);
+      assert.equal(called, true);
+      assert.equal(returned, false);
+    } finally {
+      EndUserCredits.prototype.settled = original;
+      release();
+    }
+    assert.equal((await handling).acked, 1);
   });
 
   it("each builder DM queue job releases only its own leases", async () => {
