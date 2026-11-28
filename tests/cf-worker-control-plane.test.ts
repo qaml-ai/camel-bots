@@ -726,6 +726,140 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(new Uint8Array(await picRes.arrayBuffer()), new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
   });
 
+  it("scheduled() reconciles no pool when the BYO load fails, and names an app whose token will not open as unresolved", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const keyHex = "a".repeat(64);
+    const vault = new WorkerAesTokenVault(keyHex);
+    const goodApp = "100000000000000001"; // % 4 === 1
+    const badApp = "100000000000000005"; // % 4 === 1
+    const sealed = await vault.seal(goodApp, "good-token");
+    const row = (application_id: string, token: string) => ({
+      application_id,
+      bot_user_id: null,
+      name: "bot",
+      owner: "user-1",
+      flags: 0,
+      token,
+      token_generation: 1,
+      activity: null,
+      presence_status: null,
+      activity_type: null,
+      activity_url: null,
+      reads_presence: false,
+    });
+
+    let dbMode: "throw" | "rows" = "throw";
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from discord_apps")) {
+        if (dbMode === "throw") throw new Error("Hyperdrive: connection reset by peer");
+        return { rows: [row(goodApp, sealed), row(badApp, "not-a-sealed-token")] };
+      }
+      return { rows: [] };
+    });
+    const poolDo = makeMockDoNamespace(async () => new Response(JSON.stringify({ ok: true })));
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "cron-secret",
+      TOKEN_ENCRYPTION_KEY: keyHex,
+      APP_GATEWAY_POOLS: "4",
+      APP_GATEWAY_POOL: poolDo.ns,
+    };
+    const nowMs = Date.UTC(2026, 10, 28, 2, 0, 0);
+
+    // 1. The database fails: no pool hears anything (before this, every pool got `apps: []` and dropped every bot).
+    const failed = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: nowMs }, env, undefined, { db, now: () => nowMs });
+    assert.equal(failed.appPoolsReconciled, 0);
+    assert.equal(failed.byoAppsPartitioned, 0);
+    assert.ok(failed.errors.some((e) => e.startsWith("load_byo_apps: Hyperdrive")), failed.errors.join("; "));
+    assert.deepEqual(poolDo.calls.filter((c) => c.path === "/reconcile"), []);
+
+    // 2. One token will not open: the pool is told to keep that app, and that the list is otherwise complete.
+    dbMode = "rows";
+    const ok = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: nowMs }, env, undefined, { db, now: () => nowMs });
+    assert.equal(ok.appPoolsReconciled, 4);
+    assert.equal(ok.byoAppsPartitioned, 1);
+    const pool1 = poolDo.calls.find((c) => c.name === "app-pool-1" && c.path === "/reconcile");
+    assert.ok(pool1);
+    const body = pool1.body as { apps: Array<{ applicationId: string; token: string }>; unresolved: string[]; complete: boolean };
+    assert.deepEqual(body.apps.map((a) => [a.applicationId, a.token]), [[goodApp, "good-token"]]);
+    assert.deepEqual(body.unresolved, [badApp]);
+    assert.equal(body.complete, true);
+    const pool0 = poolDo.calls.find((c) => c.name === "app-pool-0" && c.path === "/reconcile");
+    assert.deepEqual((pool0!.body as { apps: unknown[]; unresolved: string[]; complete: boolean }), { poolIndex: 0, poolCount: 4, apps: [], unresolved: [], complete: true } as unknown);
+  });
+
+  it("clears the refused intent's flags on intent_refused and forwards a fresh reconnect to a shared shard", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const writes: Array<{ sql: string; params?: unknown[] }> = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("update discord_apps")) writes.push({ sql, params });
+      return { rows: [], rowCount: 1 };
+    });
+    const sharedDo = makeMockDoNamespace(async (_name, req) => {
+      const body = (await req.json()) as { fresh?: boolean };
+      return new Response(JSON.stringify({ ok: body.fresh === true, status: { state: body.fresh ? "reconnecting" : "fatal" } }), {
+        status: body.fresh ? 200 : 409,
+      });
+    });
+    const env: WorkerEnv = { INTERNAL_SECRET: "s", SHARED_SHARD_COUNT: "1", SHARED_GATEWAY: sharedDo.ns };
+    const headers = { "content-type": "application/json", "x-internal-secret": "s" };
+
+    const refused = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/gateway/app-status", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          event: "intent_refused",
+          applicationId: "100000000000000001",
+          generation: 2,
+          refusedIntent: "GUILD_PRESENCES",
+          previousIntents: 0,
+          nextIntents: 0,
+          code: 4014,
+        }),
+      }),
+      env,
+      undefined,
+      { db },
+    );
+    assert.equal(refused.status, 200);
+    assert.equal(writes.length, 1);
+    assert.match(writes[0]!.sql, /set flags = coalesce\(flags, 0\) & ~\(\$3::int\)/);
+    // GATEWAY_PRESENCE (1 << 12) and GATEWAY_PRESENCE_LIMITED (1 << 13): what makes `appIntents` ask for presences.
+    assert.deepEqual(writes[0]!.params, ["100000000000000001", "Refused intent GUILD_PRESENCES (4014)", (1 << 12) | (1 << 13)]);
+
+    const plain = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/gateway/shared/reconnect", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ shardId: 0 }),
+      }),
+      env,
+    );
+    assert.equal(plain.status, 409);
+    const fresh = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/gateway/shared/reconnect", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ shardId: 0, fresh: true }),
+      }),
+      env,
+    );
+    assert.equal(fresh.status, 200);
+    assert.deepEqual((await fresh.json()) as unknown, { name: "shared-shard-0", ok: true, status: { state: "reconnecting" } });
+    assert.deepEqual(
+      sharedDo.calls.map((c) => [c.name, c.path, c.body]),
+      [
+        ["shared-shard-0", "/reconnect", { fresh: false }],
+        ["shared-shard-0", "/reconnect", { fresh: true }],
+      ],
+    );
+    const denied = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/gateway/shared/reconnect", { method: "POST", body: "{}" }),
+      env,
+    );
+    assert.equal(denied.status, 403);
+  });
+
   it("scheduled() wakes SharedGatewayDO shards, reconciles AppGatewayPoolDO with unsealed BYO tokens, and triggers due schedules", async () => {
     const keyHex = "a".repeat(64);
     const vault = new WorkerAesTokenVault(keyHex);

@@ -289,11 +289,12 @@ import {
   type ScheduleDispatchItem,
   type WorkerQueueJob,
 } from "./request-scope.ts";
-import type {
-  ActivityType,
-  FetcherLike,
-  GatewayDispatchEnvelope,
-  PresenceStatus,
+import {
+  refusedIntentFlagBits,
+  type ActivityType,
+  type FetcherLike,
+  type GatewayDispatchEnvelope,
+  type PresenceStatus,
 } from "./gateway-do.ts";
 
 // Register pure-Workers PNG encoder & SVG renderer globally so `src/runtime/run.ts` NEVER loads native `sharp`.
@@ -2768,12 +2769,22 @@ interface ReadyAppRow {
   reads_presence: boolean | null;
 }
 
-/** Loads ready BYO Discord applications from Postgres (over Hyperdrive) and unseals their tokens via `WorkerAesTokenVault`. */
+export interface ReadyByoApps {
+  apps: PoolAppSpec[];
+  /** Ready apps whose token could not be unsealed this time: the pools keep their current connections for these. */
+  unresolved: string[];
+}
+
+/**
+ * Loads ready BYO Discord applications from Postgres (over Hyperdrive) and unseals their tokens via
+ * `WorkerAesTokenVault`. A database error throws (the caller then reconciles nothing); a token that will not open
+ * puts its app in `unresolved` instead of dropping it, so one bad row cannot disconnect a running bot.
+ */
 export async function loadReadyByoApps(
   db: Db,
   vault: WorkerAesTokenVault,
   filter?: { poolIndex: number; poolCount: number },
-): Promise<PoolAppSpec[]> {
+): Promise<ReadyByoApps> {
   const { rows } = await db.query<ReadyAppRow>(`
     select
       a.application_id,
@@ -2794,6 +2805,7 @@ export async function loadReadyByoApps(
   `);
 
   const specs: PoolAppSpec[] = [];
+  const unresolved: string[] = [];
   for (const row of rows) {
     if (filter && appPoolIndex(row.application_id, filter.poolCount) !== filter.poolIndex) {
       continue;
@@ -2820,16 +2832,18 @@ export async function loadReadyByoApps(
             : null,
       });
     } catch (err) {
+      unresolved.push(row.application_id);
       console.error(
         JSON.stringify({
           type: "cf_worker_app_token_open_failed",
           applicationId: row.application_id,
+          generation: row.token_generation,
           error: err instanceof Error ? err.message : String(err),
         }),
       );
     }
   }
-  return specs;
+  return { apps: specs, unresolved };
 }
 
 async function handleHealthz(request: Request, node: WorkerNode): Promise<Response> {
@@ -3675,6 +3689,7 @@ export async function handleWorkerRequest(
     pathname === "/_internal/gateway/apps" ||
     pathname === "/_internal/gateway/app-status" ||
     pathname === "/_internal/gateway/status" ||
+    pathname === "/_internal/gateway/shared/reconnect" ||
     pathname === "/_internal/schedule/dispatch" ||
     pathname === "/_internal/schedules/claim" ||
     pathname === "/_internal/feeds/tick" ||
@@ -3746,7 +3761,8 @@ export async function handleWorkerRequest(
 
       if (request.method === "GET" && pathname === "/_internal/gateway/apps") {
         if (!node.db || !node.vault) {
-          return jsonResponse({ apps: [] });
+          // Not a list of apps, an absence of one: the pool must not disconnect anything over it.
+          return jsonResponse({ apps: [], unresolved: [], complete: false });
         }
         const poolParam = url.searchParams.get("pool");
         const countParam = url.searchParams.get("poolCount");
@@ -3757,8 +3773,29 @@ export async function handleWorkerRequest(
                 poolCount: parsePositiveInt(countParam ?? env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64),
               }
             : undefined;
-        const apps = await loadReadyByoApps(node.db, node.vault, filter);
-        return jsonResponse({ apps });
+        const { apps, unresolved } = await loadReadyByoApps(node.db, node.vault, filter);
+        return jsonResponse({ apps, unresolved, complete: true });
+      }
+
+      // Operator: clear a shared shard's persisted fatal state and IDENTIFY afresh (`{ shardId, fresh: true }`).
+      // Without `fresh: true` a fatal shard answers 409 and stays down; this is the only path out of fatal.
+      if (request.method === "POST" && pathname === "/_internal/gateway/shared/reconnect") {
+        if (!env.SHARED_GATEWAY) return jsonResponse({ ok: false, error: "shared_gateway_not_bound" }, 503);
+        const body = (await request.json().catch(() => null)) as { shardId?: number; fresh?: boolean } | null;
+        const shardId = body?.shardId ?? 0;
+        if (!Number.isInteger(shardId) || shardId < 0) return jsonResponse({ ok: false, error: "invalid_shard" }, 400);
+        const name = `shared-shard-${shardId}`;
+        const stub = env.SHARED_GATEWAY.get(env.SHARED_GATEWAY.idFromName(name));
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+        const res = await stub.fetch("https://gateway.internal/reconnect", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ fresh: body?.fresh === true }),
+        });
+        const result = await res.json().catch(() => null);
+        console.error(JSON.stringify({ type: "cf_shared_gateway_reconnect_requested", shardId, fresh: body?.fresh === true, status: res.status }));
+        return jsonResponse({ name, ...(result && typeof result === "object" ? result : { ok: res.ok }) }, res.status);
       }
 
       if (request.method === "POST" && pathname === "/_internal/gateway/app-status") {
@@ -3786,11 +3823,31 @@ export async function handleWorkerRequest(
               [body.applicationId, body.generation ?? 1, body.detail ?? "Discord refused the bot token (4004)"],
             );
           } else if (body.event === "intent_refused") {
+            // As the Node gateways did: Discord won't give the app that intent (the portal's switch is off), so the
+            // record stops asking for it. That makes the downgrade durable across pool DO evictions, and the next
+            // reconcile adopts it without another IDENTIFY. Re-reading the app in the web app sets the flag again
+            // once the switch is on.
+            const refused = body.refusedIntent;
+            const bits =
+              refused === "GUILD_PRESENCES" || refused === "GUILD_MEMBERS" || refused === "MESSAGE_CONTENT"
+                ? refusedIntentFlagBits(refused)
+                : 0;
             await node.db.query(
               `update discord_apps
-               set gateway_detail = $2, updated_at = now()
+               set flags = coalesce(flags, 0) & ~($3::int),
+                   gateway_detail = $2,
+                   updated_at = now()
                where application_id = $1`,
-              [body.applicationId, `Refused intent ${body.refusedIntent ?? "privileged"} (4014)`],
+              [body.applicationId, `Refused intent ${refused ?? "privileged"} (4014)`, bits],
+            );
+            console.error(
+              JSON.stringify({
+                type: "cf_worker_app_intent_refused",
+                applicationId: body.applicationId,
+                generation: body.generation ?? null,
+                refusedIntent: refused ?? null,
+                flagsCleared: bits,
+              }),
             );
           }
         }
@@ -4222,35 +4279,63 @@ export async function runWorkerScheduled(
     }
 
     // 2. Reconcile all AppGatewayPoolDO pools (`app-pool-0..P-1`) with ready BYO apps.
+    //    Only a list that was actually loaded is sent: a failed load used to reach every pool as `apps: []`, which
+    //    disconnected every BYO bot. The pools keep running on their own alarms until the next good tick.
     if (env.APP_GATEWAY_POOL) {
-      let allApps: PoolAppSpec[] = [];
-      if (node.db && node.vault) {
+      let loaded: ReadyByoApps | null = null;
+      if (!node.db || !node.vault) {
+        summary.errors.push("load_byo_apps: no database or token vault; pools left as they are");
+      } else {
         try {
-          allApps = await loadReadyByoApps(node.db, node.vault);
-          summary.byoAppsPartitioned = allApps.length;
+          loaded = await loadReadyByoApps(node.db, node.vault);
+          summary.byoAppsPartitioned = loaded.apps.length;
         } catch (error) {
-          summary.errors.push(`load_byo_apps: ${error instanceof Error ? error.message : String(error)}`);
+          const message = error instanceof Error ? error.message : String(error);
+          summary.errors.push(`load_byo_apps: ${message}`);
+          console.error(
+            JSON.stringify({ type: "cf_worker_byo_apps_load_failed", poolCount: appPoolCount, error: message }),
+          );
         }
       }
-      const buckets = partitionAppsByPool(allApps, appPoolCount);
-      await Promise.all(
-        Array.from({ length: appPoolCount }, async (_, poolIndex) => {
-          const name = `app-pool-${poolIndex}`;
-          const apps = buckets.get(poolIndex) ?? [];
-          try {
-            const stub = env.APP_GATEWAY_POOL!.get(env.APP_GATEWAY_POOL!.idFromName(name));
-            const res = await stub.fetch("https://gateway.internal/reconcile", {
-              method: "POST",
-              headers,
-              body: JSON.stringify({ poolIndex, poolCount: appPoolCount, apps }),
-            });
-            if (res.ok) summary.appPoolsReconciled++;
-            else summary.errors.push(`${name}: HTTP ${res.status}`);
-          } catch (error) {
-            summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }),
-      );
+      if (loaded) {
+        const buckets = partitionAppsByPool(loaded.apps, appPoolCount);
+        const unresolvedBuckets = new Map<number, string[]>();
+        for (const applicationId of loaded.unresolved) {
+          const poolIndex = appPoolIndex(applicationId, appPoolCount);
+          const list = unresolvedBuckets.get(poolIndex) ?? [];
+          list.push(applicationId);
+          unresolvedBuckets.set(poolIndex, list);
+        }
+        if (loaded.unresolved.length > 0) {
+          console.error(
+            JSON.stringify({
+              type: "cf_worker_byo_apps_unresolved",
+              unresolved: loaded.unresolved.length,
+              loaded: loaded.apps.length,
+              applicationIds: loaded.unresolved.slice(0, 10),
+            }),
+          );
+        }
+        await Promise.all(
+          Array.from({ length: appPoolCount }, async (_, poolIndex) => {
+            const name = `app-pool-${poolIndex}`;
+            const apps = buckets.get(poolIndex) ?? [];
+            const unresolved = unresolvedBuckets.get(poolIndex) ?? [];
+            try {
+              const stub = env.APP_GATEWAY_POOL!.get(env.APP_GATEWAY_POOL!.idFromName(name));
+              const res = await stub.fetch("https://gateway.internal/reconcile", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ poolIndex, poolCount: appPoolCount, apps, unresolved, complete: true }),
+              });
+              if (res.ok) summary.appPoolsReconciled++;
+              else summary.errors.push(`${name}: HTTP ${res.status}`);
+            } catch (error) {
+              summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+            }
+          }),
+        );
+      }
     }
 
     // 2b. Service Binding fallback for feeds/managers when `JOBS_QUEUE` is not bound (local/tests).

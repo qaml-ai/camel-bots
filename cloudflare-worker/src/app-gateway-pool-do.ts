@@ -21,6 +21,7 @@
 import { PresenceFeed, Presences } from "../../src/discord/presences.ts";
 import {
   BoundedDispatchQueue,
+  DAY_MS,
   DEFAULT_GATEWAY_URL,
   DEFAULT_HANDSHAKE_TIMEOUT_MS,
   DEFAULT_RECONNECT_BASE_MS,
@@ -59,7 +60,7 @@ export const DEFAULT_IDENTIFIES_PER_DAY = 50;
 const DEFAULT_CONNECT_WAVE_DELAY_MS = 250;
 const MAX_ALARM_RECONNECTS = 32;
 const DEFAULT_MAX_PRESENCES_PER_APP = 500;
-const DAY_MS = 86_400_000;
+const LOGGED_APP_IDS = 10;
 
 /**
  * Deterministic pool assignment (`application_id % poolCount`).
@@ -113,6 +114,25 @@ export interface PoolAppSpec {
   gatewayUrl?: string;
 }
 
+/**
+ * What a reconcile is told, beyond the specs it could build. `unresolved` names apps that are ready but whose token
+ * could not be opened this time: their connections are kept as they are. `complete: true` says the list is the whole
+ * truth, so an empty list may disconnect everything; without it an empty list against live connections is refused
+ * (a failed load must not look like "no apps").
+ */
+export interface PoolAppsSnapshot {
+  apps: PoolAppSpec[];
+  unresolved?: string[];
+  complete?: boolean;
+}
+
+export interface AppPoolReconcileOptions {
+  poolIndex?: number;
+  poolCount?: number;
+  unresolved?: readonly string[];
+  complete?: boolean;
+}
+
 export interface PersistedAppSession {
   sessionId: string;
   resumeGatewayUrl: string;
@@ -120,6 +140,14 @@ export interface PersistedAppSession {
   generation: number;
   intents: number;
   updatedAt: number;
+}
+
+/** Per-app IDENTIFY budget, persisted so an eviction cannot refill it (Discord resets a token at 1,000 IDENTIFYs/day). */
+export interface PersistedAppBudget {
+  /** IDENTIFY timestamps in the last day, oldest first. */
+  identifies: number[];
+  /** When the app may IDENTIFY again after exhausting its budget, or null. */
+  exhaustedUntil: number | null;
 }
 
 export type AppConnectionState = GatewayConnectionState | "needs_token" | "exhausted";
@@ -136,6 +164,10 @@ export interface AppConnectionStatus {
   lastCloseCode: number | null;
   statusDetail: string | null;
   reconnectAttempts: number;
+  /** When the next connect may happen (backoff, or the end of an exhausted IDENTIFY budget). */
+  nextReconnectAt: number | null;
+  /** IDENTIFYs in the last day (persisted across evictions). */
+  identifiesToday: number;
   dispatchCount: number;
   lastDispatchAt: number | null;
   presence: Presence | null;
@@ -149,8 +181,12 @@ export interface AppPoolReconcileResult {
   reconnected: string[];
   presenceUpdated: string[];
   unchanged: string[];
+  /** Apps named `unresolved` whose existing connection was left as it was. */
+  kept: string[];
   ignoredOtherPool: number;
   total: number;
+  /** True when the reconcile changed nothing because an empty list arrived without `complete: true`. */
+  skipped: boolean;
 }
 
 export interface AppPoolStatus {
@@ -206,8 +242,11 @@ export interface AppGatewayPoolControllerOptions {
   useInternalTimers?: boolean;
   now?: () => number;
   createWebSocket?: WebSocketFactory;
-  /** Optional pull-based source of ready BYO apps for this pool, invoked on each 60 s alarm(). */
-  fetchApps?: (poolIndex: number, poolCount: number) => Promise<PoolAppSpec[]>;
+  /**
+   * Optional pull-based source of ready BYO apps for this pool, invoked from the alarm. A bare array is treated as a
+   * complete list; a `PoolAppsSnapshot` says so itself.
+   */
+  fetchApps?: (poolIndex: number, poolCount: number) => Promise<PoolAppSpec[] | PoolAppsSnapshot>;
   onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
   onNeedsToken?: (event: AppNeedsTokenEvent) => void | Promise<void>;
   onIntentRefused?: (event: AppIntentRefusedEvent) => void | Promise<void>;
@@ -252,6 +291,11 @@ interface ManagedAppConnection {
   statusDetail: string | null;
   dispatchCount: number;
   lastDispatchAt: number | null;
+
+  /** IDENTIFYs in the last day, oldest first (persisted under `app_budget:<id>`). */
+  identifies: number[];
+  /** Set while the app waits for IDENTIFY budget; the alarm reconnects it once this passes. */
+  exhaustedUntil: number | null;
 }
 
 interface PendingSocketOpen {
@@ -261,9 +305,23 @@ interface PendingSocketOpen {
 
 const POOL_CONFIG_KEY = "pool_config";
 const SESSION_PREFIX = "app_session:";
+const BUDGET_PREFIX = "app_budget:";
 
 function sessionStorageKey(applicationId: string): string {
   return `${SESSION_PREFIX}${applicationId}`;
+}
+
+function budgetStorageKey(applicationId: string): string {
+  return `${BUDGET_PREFIX}${applicationId}`;
+}
+
+function normalizeAppsSnapshot(result: PoolAppSpec[] | PoolAppsSnapshot): Required<PoolAppsSnapshot> {
+  if (Array.isArray(result)) return { apps: result, unresolved: [], complete: true };
+  return {
+    apps: Array.isArray(result.apps) ? result.apps : [],
+    unresolved: Array.isArray(result.unresolved) ? result.unresolved : [],
+    complete: result.complete === true,
+  };
 }
 
 function resolveIntents(spec: PoolAppSpec): number {
@@ -274,6 +332,10 @@ function resolveIntents(spec: PoolAppSpec): number {
 
 function presenceSignature(presence: Presence | null | undefined): string {
   return JSON.stringify(presence ?? null);
+}
+
+function exhaustedDetail(until: number): string {
+  return `Daily IDENTIFY budget exhausted for this app; connects again after ${new Date(until).toISOString()}`;
 }
 
 function refusedIntentName(previousIntents: number): "GUILD_PRESENCES" | "GUILD_MEMBERS" | "MESSAGE_CONTENT" {
@@ -290,7 +352,7 @@ export class AppGatewayPoolController {
   readonly #waitUntil: (promise: Promise<unknown>) => void;
   readonly #now: () => number;
   readonly #createWebSocket: WebSocketFactory;
-  readonly #fetchApps?: (poolIndex: number, poolCount: number) => Promise<PoolAppSpec[]>;
+  readonly #fetchApps?: (poolIndex: number, poolCount: number) => Promise<PoolAppSpec[] | PoolAppsSnapshot>;
   readonly #dispatchQueue?: BoundedDispatchQueue;
   readonly #onNeedsToken?: (event: AppNeedsTokenEvent) => void | Promise<void>;
   readonly #onIntentRefused?: (event: AppIntentRefusedEvent) => void | Promise<void>;
@@ -319,7 +381,6 @@ export class AppGatewayPoolController {
   readonly #pendingSocketOpens = new Map<ManagedAppConnection, PendingSocketOpen>();
   #openingSockets = false;
   #nextConnectWaveAt = 0;
-  readonly #identifyHistory = new Map<string, number[]>();
   readonly #presenceFeed: PresenceFeed;
 
   constructor(options: AppGatewayPoolControllerOptions) {
@@ -419,10 +480,13 @@ export class AppGatewayPoolController {
   /**
    * Reconciles active connections against the desired ready BYO apps list.
    * Automatically filters to apps owned by `this.#poolIndex` (`appPoolIndex(id, poolCount) === poolIndex`).
+   *
+   * Two guards keep a failed load from reading as "no apps": an app in `options.unresolved` keeps whatever connection it
+   * has, and an empty list against live connections changes nothing unless `options.complete` is true.
    */
   async reconcile(
     apps: readonly PoolAppSpec[],
-    options?: { poolIndex?: number; poolCount?: number },
+    options?: AppPoolReconcileOptions,
   ): Promise<AppPoolReconcileResult> {
     this.#stopped = false;
     await this.load();
@@ -447,20 +511,70 @@ export class AppGatewayPoolController {
       owned.set(app.applicationId, app);
     }
 
+    const unresolved = new Set<string>();
+    for (const appId of options?.unresolved ?? []) {
+      if (appPoolIndex(appId, this.#poolCount) === this.#poolIndex) unresolved.add(appId);
+    }
+
     const added: string[] = [];
     const removed: string[] = [];
     const reconnected: string[] = [];
     const presenceUpdated: string[] = [];
     const unchanged: string[] = [];
+    const kept: string[] = [];
 
-    // 1. Disconnect apps no longer owned / ready.
+    const result = (skipped: boolean): AppPoolReconcileResult => ({
+      poolIndex: this.#poolIndex,
+      poolCount: this.#poolCount,
+      added,
+      removed,
+      reconnected,
+      presenceUpdated,
+      unchanged,
+      kept,
+      ignoredOtherPool,
+      total: this.#connections.size,
+      skipped,
+    });
+
+    // 0. An empty list while apps are connected is what a failed load looks like. Only a caller that says the list is
+    //    complete may disconnect every app (the legitimate "no ready apps left" case).
+    if (owned.size === 0 && unresolved.size === 0 && this.#connections.size > 0 && options?.complete !== true) {
+      console.error(
+        JSON.stringify({
+          type: "cf_app_gateway_pool_reconcile_suspect",
+          poolIndex: this.#poolIndex,
+          connections: this.#connections.size,
+          reason: "empty_list_not_complete",
+        }),
+      );
+      if (!this.#stopped) await this.#armAlarm();
+      return result(true);
+    }
+
+    // 1. Disconnect apps no longer owned / ready. An unresolved app (its token could not be opened this time) keeps
+    //    its connection and the spec it was connected with.
     for (const [appId, conn] of [...this.#connections.entries()]) {
-      if (!owned.has(appId)) {
-        this.#teardownConnection(conn, 1000, "removed");
-        this.#connections.delete(appId);
-        await this.#storage.delete(sessionStorageKey(appId));
-        removed.push(appId);
+      if (owned.has(appId)) continue;
+      if (unresolved.has(appId)) {
+        kept.push(appId);
+        continue;
       }
+      this.#teardownConnection(conn, 1000, "removed");
+      this.#connections.delete(appId);
+      await this.#storage.delete(sessionStorageKey(appId));
+      removed.push(appId);
+    }
+    if (unresolved.size > 0) {
+      console.error(
+        JSON.stringify({
+          type: "cf_app_gateway_pool_apps_unresolved",
+          poolIndex: this.#poolIndex,
+          unresolved: unresolved.size,
+          kept: kept.length,
+          applicationIds: [...unresolved].slice(0, LOGGED_APP_IDS),
+        }),
+      );
     }
 
     // 2. Compare desired apps against existing connections.
@@ -482,7 +596,13 @@ export class AppGatewayPoolController {
       }
 
       const tokenOrGenChanged = existing.generation !== spec.generation || existing.token !== spec.token;
-      const requestedIntentsChanged = existing.requestedIntents !== desiredIntents;
+      let requestedIntentsChanged = existing.requestedIntents !== desiredIntents;
+      if (requestedIntentsChanged && !tokenOrGenChanged && desiredIntents === existing.intents) {
+        // The record caught up with a 4014 downgrade (`refusedIntentFlagBits` cleared the flag): the connection already
+        // runs without that intent, so adopt the request rather than IDENTIFY again for the same intents.
+        existing.requestedIntents = desiredIntents;
+        requestedIntentsChanged = false;
+      }
 
       if (tokenOrGenChanged || requestedIntentsChanged) {
         this.#teardownConnection(existing, 1000, "reconfigured");
@@ -520,17 +640,7 @@ export class AppGatewayPoolController {
     this.#lastReconcileAt = this.#now();
     if (!this.#stopped) await this.#armAlarm();
 
-    return {
-      poolIndex: this.#poolIndex,
-      poolCount: this.#poolCount,
-      added,
-      removed,
-      reconnected,
-      presenceUpdated,
-      unchanged,
-      ignoredOtherPool,
-      total: this.#connections.size,
-    };
+    return result(false);
   }
 
   /**
@@ -552,14 +662,34 @@ export class AppGatewayPoolController {
       this.#fetchApps &&
       (this.#lastReconcileAt === null || now - this.#lastReconcileAt >= this.#reconcileIntervalMs * 2)
     ) {
-      const apps = await this.#fetchApps(this.#poolIndex, this.#poolCount);
+      // A database or control-plane error must not skip the heartbeat and zombie loop below: the connections are
+      // fine, the list is not. The next alarm pulls again.
+      let snapshot: Required<PoolAppsSnapshot> | null = null;
+      try {
+        snapshot = normalizeAppsSnapshot(await this.#fetchApps(this.#poolIndex, this.#poolCount));
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            type: "cf_app_gateway_pool_fetch_apps_failed",
+            poolIndex: this.#poolIndex,
+            connections: this.#connections.size,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
       if (this.#stopped) return;
-      await this.reconcile(apps);
+      if (snapshot) {
+        await this.reconcile(snapshot.apps, { unresolved: snapshot.unresolved, complete: snapshot.complete });
+      }
     }
 
     const dueReconnects: ManagedAppConnection[] = [];
     for (const conn of this.#connections.values()) {
-      if (conn.stopped || conn.state === "needs_token" || conn.state === "fatal" || conn.state === "exhausted") {
+      if (conn.stopped || conn.state === "needs_token" || conn.state === "fatal") {
+        continue;
+      }
+      // Exhausted: waits for the oldest IDENTIFY to age out, then falls through to the reconnect branch below.
+      if (conn.state === "exhausted" && conn.exhaustedUntil !== null && now < conn.exhaustedUntil) {
         continue;
       }
 
@@ -663,6 +793,8 @@ export class AppGatewayPoolController {
         lastCloseCode: conn.lastCloseCode,
         statusDetail: conn.statusDetail,
         reconnectAttempts: conn.reconnectAttempts,
+        nextReconnectAt: conn.nextReconnectAt,
+        identifiesToday: conn.identifies.length,
         dispatchCount: conn.dispatchCount,
         lastDispatchAt: conn.lastDispatchAt,
         presence: conn.presence,
@@ -688,7 +820,16 @@ export class AppGatewayPoolController {
   }
 
   async #createConnection(spec: PoolAppSpec, intents: number): Promise<ManagedAppConnection> {
-    const saved = await this.#storage.get<PersistedAppSession>(sessionStorageKey(spec.applicationId));
+    const [saved, savedBudget] = await Promise.all([
+      this.#storage.get<PersistedAppSession>(sessionStorageKey(spec.applicationId)),
+      this.#storage.get<PersistedAppBudget>(budgetStorageKey(spec.applicationId)),
+    ]);
+    const now = this.#now();
+    const identifies = Array.isArray(savedBudget?.identifies)
+      ? savedBudget.identifies.filter((t) => typeof t === "number" && t > now - DAY_MS).sort((a, b) => a - b)
+      : [];
+    const exhaustedUntil =
+      typeof savedBudget?.exhaustedUntil === "number" && savedBudget.exhaustedUntil > now ? savedBudget.exhaustedUntil : null;
     const canRestore =
       saved !== undefined &&
       saved.generation === spec.generation &&
@@ -710,7 +851,7 @@ export class AppGatewayPoolController {
       presences: (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences({ max: this.#maxPresencesPerApp }) : null,
       botUserId: spec.botUserId ?? null,
       ws: null,
-      state: "idle",
+      state: exhaustedUntil !== null ? "exhausted" : "idle",
       live: false,
       stopped: false,
       sessionId: canRestore ? saved.sessionId : null,
@@ -725,19 +866,23 @@ export class AppGatewayPoolController {
       lastHeartbeatAckAt: null,
       handshakeStartedAt: null,
       reconnectAttempts: 0,
-      nextReconnectAt: null,
+      nextReconnectAt: exhaustedUntil,
       lastCloseCode: null,
-      statusDetail: null,
+      statusDetail: exhaustedUntil !== null ? exhaustedDetail(exhaustedUntil) : null,
       dispatchCount: 0,
       lastDispatchAt: null,
+      identifies,
+      exhaustedUntil,
     };
   }
 
   async #connectBatch(list: readonly ManagedAppConnection[]): Promise<void> {
     if (list.length === 0 || this.#stopped) return;
     const attempts: Promise<void>[] = [];
+    const now = this.#now();
     for (const conn of list) {
       if (conn.stopped || conn.ws?.readyState === WS_OPEN || conn.ws?.readyState === WS_CONNECTING) continue;
+      if (conn.exhaustedUntil !== null && now < conn.exhaustedUntil) continue;
       let pending = this.#pendingSocketOpens.get(conn);
       if (!pending) {
         let complete!: () => void;
@@ -928,11 +1073,30 @@ export class AppGatewayPoolController {
       return;
     }
 
-    // Protect against Discord's 1,000 IDENTIFY/day token reset limit.
-    if (!this.#consumeIdentifyBudget(conn.applicationId)) {
-      this.#teardownConnection(conn, 1000, "identify_budget_exhausted");
+    // Protect against Discord's 1,000 IDENTIFY/day token reset limit. The app is not stopped: it waits until the
+    // oldest IDENTIFY ages out (`exhaustedUntil`, persisted), and the alarm connects it again then.
+    if (!this.#consumeIdentifyBudget(conn)) {
+      const until = conn.exhaustedUntil!;
+      this.#clearTimers(conn);
+      const ws = conn.ws;
+      conn.ws = null;
+      conn.live = false;
+      conn.handshakeStartedAt = null;
+      try {
+        ws?.close(1000, "identify_budget_exhausted");
+      } catch {}
       conn.state = "exhausted";
-      conn.statusDetail = "Daily IDENTIFY budget exhausted for this app";
+      conn.nextReconnectAt = until;
+      conn.statusDetail = exhaustedDetail(until);
+      console.error(
+        JSON.stringify({
+          type: "cf_app_gateway_identify_budget",
+          poolIndex: this.#poolIndex,
+          applicationId: conn.applicationId,
+          identifies: conn.identifies.length,
+          until: new Date(until).toISOString(),
+        }),
+      );
       return;
     }
 
@@ -1154,17 +1318,23 @@ export class AppGatewayPoolController {
     }
   }
 
-  #consumeIdentifyBudget(applicationId: string): boolean {
+  /** Spends one IDENTIFY of the app's daily budget, or marks it exhausted until the oldest one ages out. Persisted. */
+  #consumeIdentifyBudget(conn: ManagedAppConnection): boolean {
     const now = this.#now();
-    const list = this.#identifyHistory.get(applicationId) ?? [];
+    const list = conn.identifies;
     while (list.length > 0 && list[0]! <= now - DAY_MS) list.shift();
+    let allowed: boolean;
     if (list.length >= this.#identifiesPerDay) {
-      this.#identifyHistory.set(applicationId, list);
-      return false;
+      conn.exhaustedUntil = list[0]! + DAY_MS;
+      allowed = false;
+    } else {
+      list.push(now);
+      conn.exhaustedUntil = null;
+      allowed = true;
     }
-    list.push(now);
-    this.#identifyHistory.set(applicationId, list);
-    return true;
+    const data: PersistedAppBudget = { identifies: [...list], exhaustedUntil: conn.exhaustedUntil };
+    this.#track(this.#storage.put(budgetStorageKey(conn.applicationId), data));
+    return allowed;
   }
 
   async #persistSession(conn: ManagedAppConnection): Promise<void> {
@@ -1251,7 +1421,7 @@ function createAppStatusReporter(
 function createAppsFetcher(
   env: AppGatewayPoolEnv,
   fetchImpl: typeof fetch = fetch,
-): ((poolIndex: number, poolCount: number) => Promise<PoolAppSpec[]>) | undefined {
+): ((poolIndex: number, poolCount: number) => Promise<PoolAppSpec[] | PoolAppsSnapshot>) | undefined {
   if (!env.DISPATCH_SERVICE && !env.APPS_RECONCILE_URL) return undefined;
   return async (poolIndex, poolCount) => {
     const headers: Record<string, string> = {};
@@ -1263,8 +1433,9 @@ function createAppsFetcher(
       : await fetchImpl(`${env.APPS_RECONCILE_URL!}?${query}`, { method: "GET", headers });
 
     if (!res.ok) throw new Error(`Failed to fetch apps for pool ${poolIndex} (${res.status})`);
-    const body = (await res.json()) as PoolAppSpec[] | { apps?: PoolAppSpec[] };
-    return Array.isArray(body) ? body : body.apps ?? [];
+    const body = (await res.json()) as PoolAppSpec[] | PoolAppsSnapshot;
+    // `/_internal/gateway/apps` answers `{ apps, unresolved, complete }`; `complete` is false when it had no database.
+    return Array.isArray(body) ? body : { apps: body.apps ?? [], unresolved: body.unresolved, complete: body.complete };
   };
 }
 
@@ -1340,7 +1511,7 @@ export class AppGatewayPoolDO {
 
     if (request.method === "POST" && pathname === "/reconcile") {
       const body = (await request.json().catch(() => null)) as
-        | { apps?: PoolAppSpec[]; poolIndex?: number; poolCount?: number }
+        | ({ poolIndex?: number; poolCount?: number } & PoolAppsSnapshot)
         | PoolAppSpec[]
         | null;
       if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
@@ -1348,9 +1519,17 @@ export class AppGatewayPoolDO {
       const apps = Array.isArray(body) ? body : body.apps;
       if (!Array.isArray(apps)) return jsonResponse({ ok: false, error: "missing_apps" }, 400);
 
+      // A bare array never says it is complete, so an empty one cannot disconnect a live pool.
       const result = await this.controller.reconcile(
         apps,
-        Array.isArray(body) ? undefined : { poolIndex: body.poolIndex, poolCount: body.poolCount },
+        Array.isArray(body)
+          ? undefined
+          : {
+              poolIndex: body.poolIndex,
+              poolCount: body.poolCount,
+              unresolved: Array.isArray(body.unresolved) ? body.unresolved : [],
+              complete: body.complete === true,
+            },
       );
       return jsonResponse({ ok: true, ...result });
     }

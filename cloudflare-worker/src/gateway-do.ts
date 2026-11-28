@@ -27,6 +27,12 @@ export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 15_000;
 export const DEFAULT_RECONNECT_BASE_MS = 1_000;
 export const DEFAULT_RECONNECT_MAX_MS = 30_000;
 export const DEFAULT_PRESENCE_REFRESH_MS = 15 * 60_000;
+/**
+ * IDENTIFYs one shared shard may send in a rolling day. Discord resets a token that identifies 1,000 times in a day;
+ * a healthy shard identifies a handful of times, so a shard that reaches this is looping and must wait.
+ */
+export const DEFAULT_SHARED_IDENTIFIES_PER_DAY = 50;
+export const DAY_MS = 86_400_000;
 
 export const GatewayOp = {
   DISPATCH: 0,
@@ -98,6 +104,21 @@ export function withoutRefusedIntent(intents: number): number {
   if ((intents & Intents.GUILD_PRESENCES) !== 0) return intents & ~Intents.GUILD_PRESENCES;
   if ((intents & Intents.GUILD_MEMBERS) !== 0) return intents & ~Intents.GUILD_MEMBERS;
   return intents & ~Intents.MESSAGE_CONTENT;
+}
+
+/**
+ * The `discord_apps.flags` bits that make `appIntents` ask for a privileged intent. Cleared after a 4014, so the
+ * next reconcile (and every one after an eviction) asks without it; re-reading the app in the web app sets them again.
+ */
+export function refusedIntentFlagBits(refusedIntent: "GUILD_PRESENCES" | "GUILD_MEMBERS" | "MESSAGE_CONTENT"): number {
+  switch (refusedIntent) {
+    case "GUILD_PRESENCES":
+      return AppFlags.GATEWAY_PRESENCE | AppFlags.GATEWAY_PRESENCE_LIMITED;
+    case "GUILD_MEMBERS":
+      return AppFlags.GATEWAY_GUILD_MEMBERS | AppFlags.GATEWAY_GUILD_MEMBERS_LIMITED;
+    case "MESSAGE_CONTENT":
+      return AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_MESSAGE_CONTENT_LIMITED;
+  }
 }
 
 /** Close codes after which reconnecting with the same config cannot succeed. */
@@ -239,6 +260,8 @@ export type GatewayConnectionState =
   | "connected"
   | "reconnecting"
   | "fatal"
+  /** Out of IDENTIFYs for the day: waits for the oldest to age out, then connects again. */
+  | "exhausted"
   | "stopped";
 
 export interface SharedGatewayStatus {
@@ -263,6 +286,16 @@ export interface SharedGatewayStatus {
   dispatchCount: number;
   presence: Presence | null;
   alarmScheduledAt: number | null;
+  /** The close code that made the shard fatal, and when; persisted, so a cron `/start` cannot undo it. */
+  fatal: { code: number; at: number } | null;
+  /** IDENTIFYs sent in the last day (persisted). */
+  identifiesToday: number;
+}
+
+/** Persisted under `fatal`: the shard stays down across evictions and cron starts until `/reconnect {fresh:true}`. */
+export interface PersistedFatal {
+  code: number;
+  at: number;
 }
 
 export interface SharedGatewayControllerOptions {
@@ -279,6 +312,8 @@ export interface SharedGatewayControllerOptions {
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
   presenceRefreshMs?: number;
+  /** IDENTIFYs this shard may send per rolling day before it waits (default 50). */
+  identifiesPerDay?: number;
   /** Disable random jitter on first heartbeat & invalid session backoff (useful in deterministic tests). */
   jitter?: boolean;
   /** Whether to manage internal setInterval heartbeats in addition to alarm() watchdog (default true). */
@@ -297,6 +332,8 @@ const STORAGE_KEYS = {
   SEQ: "seq",
   CONFIG: "shard_config",
   PRESENCE: "presence",
+  FATAL: "fatal",
+  IDENTIFIES: "identify_history",
 } as const;
 
 export function buildGatewayUrl(baseUrl: string): string {
@@ -333,6 +370,7 @@ export class SharedGatewayController {
   readonly #reconnectBaseMs: number;
   readonly #reconnectMaxMs: number;
   readonly #presenceRefreshMs: number;
+  readonly #identifiesPerDay: number;
   readonly #jitter: boolean;
   readonly #useInternalTimers: boolean;
 
@@ -372,6 +410,9 @@ export class SharedGatewayController {
   #nextReconnectAt: number | null = null;
   #lastCloseCode: number | null = null;
   #alarmScheduledAt: number | null = null;
+  #fatal: PersistedFatal | null = null;
+  /** IDENTIFY timestamps in the last day, oldest first; persisted so an eviction does not refill the budget. */
+  #identifyHistory: number[] = [];
 
   constructor(options: SharedGatewayControllerOptions) {
     this.#storage = options.storage;
@@ -398,6 +439,10 @@ export class SharedGatewayController {
     this.#reconnectBaseMs = options.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS;
     this.#reconnectMaxMs = options.reconnectMaxMs ?? DEFAULT_RECONNECT_MAX_MS;
     this.#presenceRefreshMs = options.presenceRefreshMs ?? DEFAULT_PRESENCE_REFRESH_MS;
+    this.#identifiesPerDay = options.identifiesPerDay ?? DEFAULT_SHARED_IDENTIFIES_PER_DAY;
+    if (!Number.isSafeInteger(this.#identifiesPerDay) || this.#identifiesPerDay < 1) {
+      throw new RangeError("identifiesPerDay must be a positive integer");
+    }
     this.#jitter = options.jitter ?? true;
     this.#useInternalTimers = options.useInternalTimers ?? true;
 
@@ -413,13 +458,23 @@ export class SharedGatewayController {
   async load(): Promise<void> {
     if (this.#loaded) return;
     this.#loaded = true;
-    const [sessionId, resumeUrl, seq, savedConfig, savedPresence] = await Promise.all([
+    const [sessionId, resumeUrl, seq, savedConfig, savedPresence, savedFatal, savedIdentifies] = await Promise.all([
       this.#storage.get<string>(STORAGE_KEYS.SESSION_ID),
       this.#storage.get<string>(STORAGE_KEYS.RESUME_URL),
       this.#storage.get<number>(STORAGE_KEYS.SEQ),
       this.#storage.get<PersistedShardConfig>(STORAGE_KEYS.CONFIG),
       this.#storage.get<Presence | null>(STORAGE_KEYS.PRESENCE),
+      this.#storage.get<PersistedFatal>(STORAGE_KEYS.FATAL),
+      this.#storage.get<number[]>(STORAGE_KEYS.IDENTIFIES),
     ]);
+    if (savedFatal && typeof savedFatal.code === "number") {
+      this.#fatal = { code: savedFatal.code, at: typeof savedFatal.at === "number" ? savedFatal.at : 0 };
+      this.#state = "fatal";
+      this.#lastCloseCode = savedFatal.code;
+    }
+    if (Array.isArray(savedIdentifies)) {
+      this.#identifyHistory = savedIdentifies.filter((t) => typeof t === "number" && Number.isFinite(t)).sort((a, b) => a - b);
+    }
     if (typeof sessionId === "string" && sessionId.length > 0) this.#sessionId = sessionId;
     if (typeof resumeUrl === "string" && resumeUrl.length > 0) this.#resumeGatewayUrl = resumeUrl;
     if (typeof seq === "number" && Number.isFinite(seq)) {
@@ -437,7 +492,11 @@ export class SharedGatewayController {
     }
   }
 
-  /** Configures (or reconfigures) the shard, persists config, starts connection, and arms the 25 s watchdog alarm. */
+  /**
+   * Configures (or reconfigures) the shard, persists config, starts connection, and arms the 25 s watchdog alarm.
+   * Returns false, connecting nothing, while the shard is fatal: the cron calls this every minute, and re-IDENTIFYing
+   * after a 4004/4010-4014 close only burns the token's daily IDENTIFY allowance. `reconnect({ fresh: true })` clears it.
+   */
   async start(config?: {
     shardId?: number;
     totalShards?: number;
@@ -445,8 +504,20 @@ export class SharedGatewayController {
     intents?: number;
     gatewayUrl?: string;
     presence?: Presence | null;
-  }): Promise<void> {
+  }): Promise<boolean> {
     await this.load();
+    if (this.#fatal) {
+      console.error(
+        JSON.stringify({
+          type: "cf_shared_gateway_start_refused_fatal",
+          shardId: this.#shardId,
+          totalShards: this.#totalShards,
+          code: this.#fatal.code,
+          fatalAt: new Date(this.#fatal.at).toISOString(),
+        }),
+      );
+      return false;
+    }
     this.#stopped = false;
     if (config) {
       if (config.shardId !== undefined) this.#shardId = config.shardId;
@@ -468,15 +539,20 @@ export class SharedGatewayController {
     }
     await this.#armWatchdogAlarm();
     if (!this.#ws || (this.#ws.readyState !== WS_OPEN && this.#ws.readyState !== WS_CONNECTING)) {
-      this.connect();
+      // An exhausted shard waits for its IDENTIFY budget; the alarm connects it once `nextReconnectAt` passes.
+      if (this.#state !== "exhausted" || this.#nextReconnectAt === null || this.#now() >= this.#nextReconnectAt) {
+        this.connect();
+      }
     }
+    return true;
   }
 
-  /** Opens a new outbound WebSocket to Discord (resuming when session_id & seq are persisted). */
+  /** Opens a new outbound WebSocket to Discord (resuming when session_id & seq are persisted). No-op while fatal. */
   connect(): void {
     if (!this.#token) {
       throw new Error("SharedGatewayController cannot connect without a Discord bot token");
     }
+    if (this.#fatal) return;
     this.#stopped = false;
     this.#clearReconnectTimer();
     this.#stopHeartbeat();
@@ -521,7 +597,8 @@ export class SharedGatewayController {
    */
   async onAlarm(): Promise<void> {
     await this.load();
-    if (this.#stopped) {
+    if (this.#stopped || this.#fatal) {
+      // Fatal: nothing to watch, and re-arming would only wake the DO every 25 s. `/reconnect {fresh:true}` re-arms.
       this.#alarmScheduledAt = null;
       return;
     }
@@ -613,13 +690,33 @@ export class SharedGatewayController {
     return true;
   }
 
-  /** Forces a reconnect. With `fresh: true`, clears persisted session so it IDENTIFYs afresh. */
-  async reconnect(options?: { fresh?: boolean }): Promise<void> {
+  /**
+   * Forces a reconnect. With `fresh: true`, clears the persisted session so it IDENTIFYs afresh, and clears a fatal
+   * state (the only thing that does). Without `fresh`, a fatal shard stays fatal and this returns false.
+   */
+  async reconnect(options?: { fresh?: boolean }): Promise<boolean> {
     await this.load();
+    if (this.#fatal) {
+      if (!options?.fresh) return false;
+      console.error(
+        JSON.stringify({
+          type: "cf_shared_gateway_fatal_cleared",
+          shardId: this.#shardId,
+          totalShards: this.#totalShards,
+          code: this.#fatal.code,
+        }),
+      );
+      this.#fatal = null;
+      this.#state = "idle";
+      this.#reconnectAttempts = 0;
+      await this.#storage.delete(STORAGE_KEYS.FATAL);
+      await this.#armWatchdogAlarm();
+    }
     if (options?.fresh) {
       await this.#clearSession();
     }
     this.#reconnect(!options?.fresh, 0);
+    return true;
   }
 
   /** Stops the shard permanently (closes with 1000 and deletes the watchdog alarm). */
@@ -661,6 +758,8 @@ export class SharedGatewayController {
       dispatchCount: this.#dispatchCount,
       presence: this.#presence,
       alarmScheduledAt: this.#alarmScheduledAt,
+      fatal: this.#fatal,
+      identifiesToday: this.#pruneIdentifyHistory(this.#now()),
     };
   }
 
@@ -785,6 +884,35 @@ export class SharedGatewayController {
       return;
     }
 
+    // Discord resets a token that IDENTIFYs 1,000 times in a day. A shard looping through INVALID_SESSION or closes
+    // without ever reaching READY identifies on every attempt, so it stops at the budget and waits for room.
+    const now = this.#now();
+    if (this.#pruneIdentifyHistory(now) >= this.#identifiesPerDay) {
+      const until = this.#identifyHistory[0]! + DAY_MS;
+      const ws = this.#ws;
+      this.#ws = null;
+      this.#stopHeartbeat();
+      this.#live = false;
+      this.#handshakeStartedAt = null;
+      try {
+        ws?.close(1000, "identify_budget_exhausted");
+      } catch {}
+      this.#state = "exhausted";
+      this.#nextReconnectAt = until;
+      console.error(
+        JSON.stringify({
+          type: "cf_shared_gateway_identify_budget",
+          shardId: this.#shardId,
+          totalShards: this.#totalShards,
+          identifies: this.#identifyHistory.length,
+          until: new Date(until).toISOString(),
+        }),
+      );
+      return;
+    }
+    this.#identifyHistory.push(now);
+    this.#track(this.#storage.put(STORAGE_KEYS.IDENTIFIES, this.#identifyHistory));
+
     this.#state = "identifying";
     this.#presenceUnsent = false;
     this.#send({
@@ -797,6 +925,12 @@ export class SharedGatewayController {
         ...(this.#presence ? { presence: presencePayload(this.#presence) } : {}),
       },
     });
+  }
+
+  /** Drops IDENTIFYs older than a day; returns how many remain. */
+  #pruneIdentifyHistory(now: number): number {
+    while (this.#identifyHistory.length > 0 && this.#identifyHistory[0]! <= now - DAY_MS) this.#identifyHistory.shift();
+    return this.#identifyHistory.length;
   }
 
   #startHeartbeat(intervalMs: number): void {
@@ -871,8 +1005,20 @@ export class SharedGatewayController {
       return;
     }
     if (FATAL_CLOSE_CODES.has(code)) {
+      // Persisted: `start()` (the cron, every minute) and a fresh isolate must not IDENTIFY again with the same token
+      // and intents. Only `reconnect({ fresh: true })` clears it.
       this.#state = "fatal";
-      this.#track(this.#clearSession());
+      this.#fatal = { code, at: this.#now() };
+      console.error(
+        JSON.stringify({
+          type: "cf_shared_gateway_fatal",
+          shardId: this.#shardId,
+          totalShards: this.#totalShards,
+          code,
+          intents: this.#intents,
+        }),
+      );
+      this.#track(Promise.all([this.#storage.put(STORAGE_KEYS.FATAL, this.#fatal), this.#clearSession()]));
       return;
     }
     if (NEW_SESSION_CLOSE_CODES.has(code)) {
@@ -886,11 +1032,13 @@ export class SharedGatewayController {
 
   #scheduleReconnect(delayOverrideMs?: number): void {
     if (this.#stopped) return;
-    const delayMs =
-      delayOverrideMs ??
-      (this.#reconnectAttempts === 0
+    // The override (OP 7, INVALID_SESSION's 1-5 s) is a floor, not a replacement: `reconnectAttempts` only resets on a
+    // dispatch, so a shard that never reaches READY backs off to `reconnectMaxMs` instead of retrying every few seconds.
+    const backoffMs =
+      this.#reconnectAttempts === 0
         ? 0
-        : Math.min(this.#reconnectMaxMs, this.#reconnectBaseMs * 2 ** (this.#reconnectAttempts - 1)));
+        : Math.min(this.#reconnectMaxMs, this.#reconnectBaseMs * 2 ** (this.#reconnectAttempts - 1));
+    const delayMs = Math.max(delayOverrideMs ?? 0, backoffMs);
     this.#reconnectAttempts++;
     this.#state = "reconnecting";
     this.#nextReconnectAt = this.#now() + delayMs;
@@ -1208,10 +1356,13 @@ export class SharedGatewayDO {
         gatewayUrl?: string;
         presence?: Presence | null;
       };
-      await this.controller.start({
+      const started = await this.controller.start({
         ...body,
         token: body.token ?? this.#env.DISCORD_TOKEN,
       });
+      if (!started) {
+        return jsonResponse({ ok: false, error: "fatal", status: this.controller.status() }, 409);
+      }
       return jsonResponse({ ok: true, status: this.controller.status() });
     }
 
@@ -1253,7 +1404,10 @@ export class SharedGatewayDO {
 
     if (request.method === "POST" && pathname === "/reconnect") {
       const body = (await request.json().catch(() => ({}))) as { fresh?: boolean };
-      await this.controller.reconnect({ fresh: body.fresh === true });
+      const reconnected = await this.controller.reconnect({ fresh: body.fresh === true });
+      if (!reconnected) {
+        return jsonResponse({ ok: false, error: "fatal_needs_fresh", status: this.controller.status() }, 409);
+      }
       return jsonResponse({ ok: true, status: this.controller.status() });
     }
 

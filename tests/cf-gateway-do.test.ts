@@ -649,17 +649,182 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     await controller.onAlarm();
     assert.equal(sockets.length, 3);
 
-    // Non-resumable INVALID_SESSION (d: false) clears persisted session and forces fresh IDENTIFY.
+    // Non-resumable INVALID_SESSION (d: false) clears persisted session and forces fresh IDENTIFY. Its 1 s floor
+    // stacks with the backoff (this is attempt 3 without a READY -> 2 s), so a shard that never reaches READY slows.
     sockets[2]!.receive({ op: GatewayOp.INVALID_SESSION, d: false });
     await ctx.flush();
     assert.equal(await storage.get("session_id"), undefined);
     assert.equal(await storage.get("seq"), undefined);
+    assert.equal(controller.status().nextReconnectAt, clock + 2_000);
 
+    clock += 1_000;
+    await controller.onAlarm();
+    assert.equal(sockets.length, 3);
     clock += 1_000;
     await controller.onAlarm();
     assert.equal(sockets.length, 4);
     sockets[3]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 20_000 } });
     assert.equal(sockets[3]!.sent[0]!.op, GatewayOp.IDENTIFY);
+  });
+
+  it("keeps a fatal shard down across cron /start calls and evictions until /reconnect {fresh:true}", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const storage = new MockDurableObjectStorage();
+    const sockets: MockWebSocket[] = [];
+    let clock = 1_700_000_000_000;
+    const authHeaders = { "x-internal-secret": "s", "content-type": "application/json" };
+    const makeDo = (ctx: MockDurableObjectState) =>
+      new SharedGatewayDO(
+        ctx,
+        { DISCORD_TOKEN: "shared-tok", INTERNAL_SECRET: "s" },
+        {
+          useInternalTimers: false,
+          jitter: false,
+          now: () => clock,
+          createWebSocket: (url) => {
+            const ws = new MockWebSocket(url);
+            sockets.push(ws);
+            return ws;
+          },
+        },
+      );
+    const start = (gateway: SharedGatewayDO) =>
+      gateway.fetch(
+        new Request("https://do/start", {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ shardId: 0, totalShards: 1 }),
+        }),
+      );
+
+    const ctx1 = new MockDurableObjectState("shared-shard-0", storage);
+    const do1 = makeDo(ctx1);
+    assert.equal((await start(do1)).status, 200);
+    assert.equal(sockets.length, 1);
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal(sockets[0]!.sent[0]!.op, GatewayOp.IDENTIFY);
+
+    // Discord refuses the token: fatal, persisted, logged once with its code.
+    sockets[0]!.simulateClose(4004, "Authentication failed");
+    await ctx1.flush();
+    assert.deepEqual(await storage.get("fatal"), { code: 4004, at: clock });
+    assert.equal(await storage.get("session_id"), undefined);
+    const fatalLogs = errors.mock.calls
+      .map((c) => JSON.parse(String(c.arguments[0])) as { type: string; code?: number })
+      .filter((e) => e.type === "cf_shared_gateway_fatal");
+    assert.deepEqual(fatalLogs.map((e) => e.code), [4004]);
+
+    // The cron's /start every minute: refused, nothing connects, and the watchdog alarm goes quiet.
+    const refused = await start(do1);
+    assert.equal(refused.status, 409);
+    assert.equal(((await refused.json()) as { error: string }).error, "fatal");
+    assert.equal(sockets.length, 1);
+    clock += 25_000;
+    await do1.alarm();
+    assert.equal(sockets.length, 1);
+    assert.equal(do1.controller.status().alarmScheduledAt, null);
+
+    // A fresh isolate on the same storage (eviction) reads the fatal back: still refused.
+    const ctx2 = new MockDurableObjectState("shared-shard-0", storage);
+    const do2 = makeDo(ctx2);
+    assert.equal((await start(do2)).status, 409);
+    assert.equal(sockets.length, 1);
+    assert.equal(do2.controller.status().state, "fatal");
+    assert.deepEqual(do2.controller.status().fatal, { code: 4004, at: clock - 25_000 });
+
+    // /reconnect without fresh does not clear it; with fresh it does, and a new socket opens.
+    const plain = await do2.fetch(new Request("https://do/reconnect", { method: "POST", headers: authHeaders, body: "{}" }));
+    assert.equal(plain.status, 409);
+    assert.equal(sockets.length, 1);
+    const fresh = await do2.fetch(
+      new Request("https://do/reconnect", { method: "POST", headers: authHeaders, body: JSON.stringify({ fresh: true }) }),
+    );
+    assert.equal(fresh.status, 200);
+    await ctx2.flush();
+    assert.equal(await storage.get("fatal"), undefined);
+    assert.equal(do2.controller.status().state, "reconnecting");
+    assert.equal(storage.alarmAt, clock + DEFAULT_WATCHDOG_INTERVAL_MS);
+    await do2.alarm();
+    assert.equal(sockets.length, 2);
+    assert.equal((await start(do2)).status, 200);
+  });
+
+  it("backs off, stops IDENTIFYing at the daily budget, and keeps the budget across eviction", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const storage = new MockDurableObjectStorage();
+    const sockets: MockWebSocket[] = [];
+    let clock = 1_700_000_000_000;
+    const makeController = (ctx: MockDurableObjectState) =>
+      new SharedGatewayController({
+        storage,
+        waitUntil: (p) => ctx.waitUntil(p),
+        token: "tok",
+        identifiesPerDay: 3,
+        reconnectBaseMs: 1_000,
+        useInternalTimers: false,
+        jitter: false,
+        now: () => clock,
+        createWebSocket: (url) => {
+          const ws = new MockWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+      });
+
+    const ctx1 = new MockDurableObjectState("shared-shard-0", storage);
+    const c1 = makeController(ctx1);
+    await c1.start();
+    const firstIdentifyAt = clock;
+    const delays: number[] = [];
+    // Three INVALID_SESSION loops: each IDENTIFY counts and the wait grows (1 s floor, then the backoff).
+    for (let i = 0; i < 3; i++) {
+      const ws = sockets.at(-1)!;
+      ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+      assert.equal(ws.sent[0]!.op, GatewayOp.IDENTIFY, `attempt ${i + 1} identifies`);
+      ws.receive({ op: GatewayOp.INVALID_SESSION, d: false });
+      const next = c1.status().nextReconnectAt!;
+      delays.push(next - clock);
+      clock = next;
+      await c1.onAlarm();
+      assert.equal(sockets.length, i + 2);
+    }
+    assert.deepEqual(delays, [1_000, 1_000, 2_000]);
+    await ctx1.flush();
+    assert.equal((await storage.get<number[]>("identify_history"))!.length, 3);
+
+    // The fourth HELLO finds the budget spent: no IDENTIFY, the socket closes, and the shard waits for the oldest to age.
+    sockets[3]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal(sockets[3]!.sent.length, 0);
+    assert.deepEqual(sockets[3]!.closeCalls, [{ code: 1000, reason: "identify_budget_exhausted" }]);
+    assert.equal(c1.status().state, "exhausted");
+    assert.equal(c1.status().nextReconnectAt, firstIdentifyAt + 86_400_000);
+    assert.equal(c1.status().identifiesToday, 3);
+    const budgetLogs = errors.mock.calls
+      .map((c) => JSON.parse(String(c.arguments[0])) as { type: string; identifies?: number })
+      .filter((e) => e.type === "cf_shared_gateway_identify_budget");
+    assert.deepEqual(budgetLogs.map((e) => e.identifies), [3]);
+    clock += 25_000;
+    await c1.onAlarm();
+    assert.equal(sockets.length, 4);
+
+    // Evicted and restarted by the cron: the persisted history still says no.
+    const ctx2 = new MockDurableObjectState("shared-shard-0", storage);
+    const c2 = makeController(ctx2);
+    await c2.start();
+    assert.equal(sockets.length, 5);
+    sockets[4]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal(sockets[4]!.sent.length, 0);
+    assert.equal(c2.status().state, "exhausted");
+    clock += 25_000;
+    await c2.onAlarm();
+    assert.equal(sockets.length, 5);
+
+    // A day after the first IDENTIFY there is room again.
+    clock = firstIdentifyAt + 86_400_000;
+    await c2.onAlarm();
+    assert.equal(sockets.length, 6);
+    sockets[5]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal(sockets[5]!.sent[0]!.op, GatewayOp.IDENTIFY);
   });
 
   it("exposes SharedGatewayDO HTTP endpoints (POST /start, POST /command, GET /status) and service-binding dispatch", async () => {
@@ -1450,5 +1615,252 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.equal(statusJson.poolIndex, 5);
     assert.equal(statusJson.totalApps, 1);
     assert.equal(statusJson.needsTokenCount, 1);
+  });
+
+  it("refuses an empty list that is not complete, keeps unresolved apps, and disconnects all only on complete:true", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("app-pool-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const appA = String(160000000000000000n); // % 16 === 0
+    const appB = String(160000000000000016n); // % 16 === 0
+    const poolDo = new AppGatewayPoolDO(
+      ctx,
+      { APP_POOL_COUNT: "16", INTERNAL_SECRET: "pool-secret" },
+      {
+        useInternalTimers: false,
+        jitter: false,
+        createWebSocket: (url) => {
+          const ws = new MockWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+      },
+    );
+    const pool = poolDo.controller;
+    const specA: PoolAppSpec = { applicationId: appA, token: "tok-a", generation: 1, intents: EDGE_INTENTS };
+    const specB: PoolAppSpec = { applicationId: appB, token: "tok-b", generation: 1, intents: EDGE_INTENTS };
+    await pool.reconcile([specA, specB], { complete: true });
+    assert.equal(sockets.length, 2);
+    for (const ws of sockets) {
+      ws.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: `s-${ws.url.length}` } });
+    }
+    await ctx.flush();
+    assert.equal((await storage.list({ prefix: "app_session:" })).size, 2);
+
+    // 1. What a failed load looks like: an empty list, not said to be complete. Nothing changes, and it is logged.
+    const authHeaders = { "x-internal-secret": "pool-secret", "content-type": "application/json" };
+    const emptyRes = await poolDo.fetch(
+      new Request("https://do/reconcile", { method: "POST", headers: authHeaders, body: JSON.stringify({ apps: [] }) }),
+    );
+    assert.equal(emptyRes.status, 200);
+    const empty = (await emptyRes.json()) as { ok: boolean; skipped: boolean; removed: string[]; total: number };
+    assert.equal(empty.skipped, true);
+    assert.deepEqual(empty.removed, []);
+    assert.equal(empty.total, 2);
+    assert.deepEqual(sockets.map((ws) => ws.closeCalls), [[], []]);
+    assert.equal((await storage.list({ prefix: "app_session:" })).size, 2);
+    assert.equal(pool.status().connectedCount, 2);
+    const suspect = errors.mock.calls
+      .map((c) => JSON.parse(String(c.arguments[0])) as { type: string; connections?: number })
+      .filter((e) => e.type === "cf_app_gateway_pool_reconcile_suspect");
+    assert.deepEqual(suspect.map((e) => e.connections), [2]);
+    // A bare array body never counts as complete either.
+    const bareRes = await poolDo.fetch(
+      new Request("https://do/reconcile", { method: "POST", headers: authHeaders, body: "[]" }),
+    );
+    assert.equal(((await bareRes.json()) as { skipped: boolean }).skipped, true);
+    assert.equal(pool.status().connectedCount, 2);
+
+    // 2. App B's token would not open this time: it is `unresolved`, and keeps its connection and session.
+    const kept = await pool.reconcile([specA], { unresolved: [appB], complete: true });
+    assert.deepEqual(kept.kept, [appB]);
+    assert.deepEqual(kept.removed, []);
+    assert.deepEqual(kept.unchanged, [appA]);
+    assert.deepEqual(sockets.map((ws) => ws.closeCalls), [[], []]);
+    assert.equal(pool.status().connectedCount, 2);
+    assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes('"type":"cf_app_gateway_pool_apps_unresolved"')));
+
+    // 3. A complete empty list is the real "no ready apps left": everything goes.
+    const all = await pool.reconcile([], { complete: true });
+    assert.equal(all.skipped, false);
+    assert.deepEqual(all.removed.sort(), [appA, appB].sort());
+    assert.deepEqual(sockets.map((ws) => ws.closeCalls), [[{ code: 1000, reason: "removed" }], [{ code: 1000, reason: "removed" }]]);
+    assert.equal((await storage.list({ prefix: "app_session:" })).size, 0);
+    assert.equal(pool.status().totalApps, 0);
+  });
+
+  it("runs the heartbeat loop when the alarm's app fetch fails, and keeps apps when it answers incomplete", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("app-pool-0", storage);
+    const sockets: MockWebSocket[] = [];
+    let clock = 1_700_000_000_000;
+    let fetchMode: "throw" | "incomplete" | "complete" = "throw";
+    let fetches = 0;
+    const pool = new AppGatewayPoolController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      jitter: false,
+      now: () => clock,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      fetchApps: async () => {
+        fetches++;
+        if (fetchMode === "throw") throw new Error("hyperdrive: connection reset");
+        return { apps: [], unresolved: [], complete: fetchMode === "complete" };
+      },
+    });
+    await pool.reconcile([{ applicationId: "1", token: "tok", generation: 1, intents: EDGE_INTENTS }]);
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 20_000 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s1" } });
+    assert.equal(sockets[0]!.sent.length, 1); // the IDENTIFY
+
+    // Two reconcile intervals later the alarm pulls, the pull fails, and the heartbeat still goes out.
+    clock += 2 * DEFAULT_RECONCILE_INTERVAL_MS;
+    await pool.onAlarm();
+    assert.equal(fetches, 1);
+    assert.equal(sockets[0]!.sent.at(-1)?.op, GatewayOp.HEARTBEAT);
+    assert.equal(pool.status().connectedCount, 1);
+    assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes('"type":"cf_app_gateway_pool_fetch_apps_failed"')));
+
+    // An answer without a database (`complete: false`) leaves the app alone too.
+    fetchMode = "incomplete";
+    sockets[0]!.receive({ op: GatewayOp.HEARTBEAT_ACK });
+    clock += 2 * DEFAULT_RECONCILE_INTERVAL_MS;
+    await pool.onAlarm();
+    assert.equal(fetches, 2);
+    assert.equal(pool.status().connectedCount, 1);
+    assert.deepEqual(sockets[0]!.closeCalls, []);
+
+    // A complete empty answer is authoritative.
+    fetchMode = "complete";
+    clock += 2 * DEFAULT_RECONCILE_INTERVAL_MS;
+    await pool.onAlarm();
+    assert.equal(pool.status().totalApps, 0);
+    assert.deepEqual(sockets[0]!.closeCalls, [{ code: 1000, reason: "removed" }]);
+  });
+
+  it("persists each app's IDENTIFY budget across eviction and connects again when it frees", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const storage = new MockDurableObjectStorage();
+    const sockets: MockWebSocket[] = [];
+    let clock = 1_700_000_000_000;
+    const spec: PoolAppSpec = { applicationId: "7", token: "tok", generation: 1, intents: EDGE_INTENTS };
+    const makePool = (ctx: MockDurableObjectState) =>
+      new AppGatewayPoolController({
+        storage,
+        waitUntil: (p) => ctx.waitUntil(p),
+        poolCount: 1,
+        identifiesPerDay: 2,
+        reconnectBaseMs: 1_000,
+        useInternalTimers: false,
+        jitter: false,
+        now: () => clock,
+        createWebSocket: (url) => {
+          const ws = new MockWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+      });
+
+    const ctx1 = new MockDurableObjectState("app-pool-0", storage);
+    const p1 = makePool(ctx1);
+    await p1.reconcile([spec]);
+    const firstIdentifyAt = clock;
+    for (let i = 0; i < 2; i++) {
+      const ws = sockets.at(-1)!;
+      ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+      assert.equal(ws.sent[0]!.op, GatewayOp.IDENTIFY, `attempt ${i + 1} identifies`);
+      ws.simulateClose(1006);
+      clock = p1.status().apps["7"]!.nextReconnectAt ?? clock;
+      await p1.onAlarm();
+      assert.equal(sockets.length, i + 2);
+    }
+    await ctx1.flush();
+    assert.deepEqual(await storage.get("app_budget:7"), { identifies: [firstIdentifyAt, firstIdentifyAt], exhaustedUntil: null });
+
+    // The third HELLO has no budget: closed, exhausted until the oldest IDENTIFY ages, persisted and logged.
+    sockets[2]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal(sockets[2]!.sent.length, 0);
+    assert.deepEqual(sockets[2]!.closeCalls, [{ code: 1000, reason: "identify_budget_exhausted" }]);
+    await ctx1.flush();
+    const until = firstIdentifyAt + 86_400_000;
+    assert.equal(p1.status().apps["7"]!.state, "exhausted");
+    assert.equal(p1.status().fatalCount, 1);
+    assert.deepEqual(await storage.get("app_budget:7"), { identifies: [firstIdentifyAt, firstIdentifyAt], exhaustedUntil: until });
+    assert.ok(errors.mock.calls.some((c) => String(c.arguments[0]).includes('"type":"cf_app_gateway_identify_budget"')));
+    clock += 60_000;
+    await p1.onAlarm();
+    assert.equal(sockets.length, 3);
+
+    // Evicted: the new instance reads the budget back and does not open a socket for the app.
+    const ctx2 = new MockDurableObjectState("app-pool-0", storage);
+    const p2 = makePool(ctx2);
+    const result = await p2.reconcile([spec]);
+    assert.deepEqual(result.added, ["7"]);
+    assert.equal(sockets.length, 3);
+    assert.equal(p2.status().apps["7"]!.state, "exhausted");
+    assert.match(p2.status().apps["7"]!.statusDetail ?? "", /connects again after/);
+    clock += 60_000;
+    await p2.onAlarm();
+    assert.equal(sockets.length, 3);
+
+    // Once the oldest IDENTIFY is a day old, the alarm connects it and the IDENTIFY goes out.
+    clock = until;
+    await p2.onAlarm();
+    assert.equal(sockets.length, 4);
+    sockets[3]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal(sockets[3]!.sent[0]!.op, GatewayOp.IDENTIFY);
+    await ctx2.flush();
+    assert.deepEqual(await storage.get("app_budget:7"), { identifies: [until], exhaustedUntil: null });
+  });
+
+  it("adopts a record that caught up with a 4014 downgrade without another IDENTIFY", async () => {
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("app-pool-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const pool = new AppGatewayPoolController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      jitter: false,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    const withPresence: PoolAppSpec = {
+      applicationId: "9", token: "tok", generation: 1, intents: EDGE_INTENTS | Intents.GUILD_PRESENCES,
+    };
+    await pool.reconcile([withPresence]);
+    sockets[0]!.simulateClose(4014, "Disallowed intent");
+    await pool.onAlarm();
+    assert.equal(sockets.length, 2);
+    sockets[1]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal((sockets[1]!.sent[0]!.d as { intents: number }).intents, EDGE_INTENTS);
+    sockets[1]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s9" } });
+
+    // The app-status callback cleared the presence flag, so the next cron sends the lower intents: no reconnect.
+    const caughtUp = await pool.reconcile([{ ...withPresence, intents: EDGE_INTENTS }]);
+    assert.deepEqual(caughtUp.unchanged, ["9"]);
+    assert.deepEqual(caughtUp.reconnected, []);
+    assert.equal(sockets.length, 2);
+    assert.deepEqual(sockets[1]!.closeCalls, []);
+    assert.equal(pool.status().apps["9"]!.state, "connected");
+
+    // The owner switches it on in the portal and the record is re-read: a real change, so it reconnects with it.
+    const restored = await pool.reconcile([withPresence]);
+    assert.deepEqual(restored.reconnected, ["9"]);
+    assert.equal(sockets.length, 3);
+    sockets[2]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.equal((sockets[2]!.sent[0]!.d as { intents: number }).intents, EDGE_INTENTS | Intents.GUILD_PRESENCES);
   });
 });
