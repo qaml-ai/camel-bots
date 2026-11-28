@@ -1480,6 +1480,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       token: env.DISCORD_TOKEN ?? "unconfigured",
       ...(env.DISCORD_API_BASE ? { baseUrl: env.DISCORD_API_BASE } : {}),
     });
+  // Discord quarantined camelBot for DM spam on 2026-11-17. Owner notices and first-user tips pace their backlog
+  // after an outage: one request a second sends a two-request DM about every two seconds.
+  const noticeRest = new DiscordRest({
+    ...(db ? { dmStops: new AppDmStops(db, "camel") } : {}),
+    token: env.DISCORD_TOKEN ?? "unconfigured",
+    ...(env.DISCORD_API_BASE ? { baseUrl: env.DISCORD_API_BASE } : {}),
+    globalPerSecond: 1,
+  });
 
   // Fed by the gateway dispatches this isolate handles (handleGatewayDispatch); a channel or role it hasn't seen is
   // looked up within ROUTING_LOOKUP_MS. Hosts and personas look threads up with their own clients (they pass them).
@@ -2792,7 +2800,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (apps) {
       const noticeSettings = ownerNoticesFromEnv(envMap);
       const tips = new FirstUserNotices({
-        db, rest: effectiveRest, publicUrl, hellos: firstUsers,
+        db, rest: noticeRest, publicUrl, hellos: firstUsers,
         ...(mailer ? { mail: mailer } : {}),
         idea: camelRunIdeas({ ...camelRunConfig, ...(env.BOT_MODEL ? { model: env.BOT_MODEL } : {}) }),
         stopUrl: (user) => tipsStopUrl(publicUrl, user, (value) => auth!.seal(value)),
@@ -2800,7 +2808,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         winBack: noticeSettings.winBack,
       });
       const notices = (lease: Ownership) => new OwnerNotices({
-        db, ownership: lease, rest: effectiveRest, publicUrl,
+        db, ownership: lease, rest: noticeRest, publicUrl,
         send: noticeSettings.send, tips, sendTips: noticeSettings.tips,
         referrals: referralsMode === "on",
         ...(mailer ? { mail: mailer } : {}),

@@ -168,6 +168,22 @@ test("dispatch wires the round services; the money jobs and owner notices stay w
   await full.close();
 });
 
+test("owner notices and first-user tips send through the paced REST client, not the node's own", async () => {
+  const env: WorkerEnv = {
+    DISCORD_APPLICATION_ID: "111222333444555666", DISCORD_TOKEN: "test-token", TOKEN_ENCRYPTION_KEY: "ab".repeat(32),
+  };
+  const full = createWorkerNode(env, { db: makeMockDb(), mode: "full" });
+  // OwnerNotices keeps its options private; the REST client it was given is what's checked.
+  const notices = full.ownerNotices as unknown as { options: { rest: { globalPerSecond: number }; tips?: { options: { rest: unknown } } } };
+  assert.ok(notices?.options.tips);
+  const paced = notices.options.rest;
+  assert.equal(paced.globalPerSecond, 1);
+  assert.equal(notices.options.tips.options.rest, paced);
+  assert.notEqual(paced, full.rest);
+  assert.ok(full.rest!.globalPerSecond > 1);
+  await full.close();
+});
+
 test("a shared GUILD_CREATE enqueues guild commands only when camel just joined", async () => {
   const db = makeMockDb(), slow = mockQueue(), fast = mockQueue(), guild = "111222333444555666";
   const env: WorkerEnv = { INTERNAL_SECRET: "internal-test", SLOW_QUEUE: slow.queue, JOBS_QUEUE: fast.queue };
