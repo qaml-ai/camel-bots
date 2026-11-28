@@ -4,7 +4,10 @@
   "compatibility_date": "2026-04-01",
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 1,
+    "issues": {
+      "enabled": true
+    }
   },
   "durable_objects": {
     "bindings": [
