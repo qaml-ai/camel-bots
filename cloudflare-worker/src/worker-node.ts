@@ -2654,9 +2654,11 @@ async function handleSharedInteractions(
     camel: async (interaction) => {
       const launched = await node.activityLaunch?.shared(interaction);
       if (launched) return launched;
+      // Each button's work after its answer (a pick's delivery, a switch box, a hello posted) stays in this request's
+      // scope (`track`), so the database isn't closed under it.
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(ASK_PREFIX)) {
         return node.asks
-          ? node.asks.component(interaction)
+          ? node.asks.component(interaction, track)
           : jsonResponse({
               type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
               data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
@@ -2664,7 +2666,7 @@ async function handleSharedInteractions(
       }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) {
         return node.dmChat
-          ? node.dmChat.component(interaction)
+          ? node.dmChat.component(interaction, track)
           : jsonResponse({
               type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
               data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
@@ -2688,7 +2690,7 @@ async function handleSharedInteractions(
       }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith("fu:")) {
         return node.firstUsers
-          ? node.firstUsers.component(interaction)
+          ? node.firstUsers.component(interaction, track)
           : jsonResponse({
               type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
               data: { content: "This isn't available here.", flags: MessageFlags.EPHEMERAL },

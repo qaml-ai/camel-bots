@@ -571,13 +571,17 @@ export class FirstUsers {
    * went. Problems, and in a server the words to copy, are told privately. The custom ids: the hello at go-live
    * `fu:h:<p|c|n>:<bot>` (Post it, Copy it, Not now); the day-3 follow-up `fu:f:<p|n>:<bot>` (Post it, Not now); the
    * first user besides the owner `fu:u:<i|o>:<bot>` (its idea, or something else: camel-builder, in this DM); and each
-   * tip's Stop these, `fu:s:<f|u|w>:<bot>` (w: the win-back).
+   * tip's Stop these, `fu:s:<f|u|w>:<bot>` (w: the win-back). `background`, when given, gets the click's work, which
+   * goes on after the acknowledgement.
    */
-  component(interaction: RawInteraction): Response {
-    void this.click(interaction).catch(error => {
+  component(interaction: RawInteraction, background?: (work: Promise<unknown>) => void): Response {
+    const work = this.click(interaction).catch(error => {
       console.error(JSON.stringify({ type: "hello_click_failed", error: (error as Error).message }));
-      void this.followUp(interaction, "Something went wrong. Try again in a moment.", true);
+      return this.followUp(interaction, "Something went wrong. Try again in a moment.", true);
     });
+    // A Cloudflare Worker closes its database when the request ends: it keeps the request open until the click is done.
+    if (background) background(work);
+    else void work;
     return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
   }
 

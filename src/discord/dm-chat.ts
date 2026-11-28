@@ -403,9 +403,16 @@ export class DmChat {
    * their next DM goes there. The answer edits the clicked message, its button flipped: after Talk to aria it says Back
    * to camel-builder, after Back, Talk to aria, so a mistaken click is one click to undo. When that was a change, the
    * switch box follows, and the bot they talked to before gets its button's new label. Talk to on a bot that has stopped
-   * chatting in DMs takes the button off and says so instead.
+   * chatting in DMs takes the button off and says so instead. `background`, when given, gets what the click set off
+   * after its answer (the switch box, relabels, Chat in DMs' event for the bot: `settled`).
    */
-  async component(interaction: RawInteraction): Promise<Response> {
+  async component(interaction: RawInteraction, background?: (work: Promise<unknown>) => void): Promise<Response> {
+    try { return await this.#click(interaction); }
+    // A Cloudflare Worker closes its database when the request ends: it keeps the request open until this is done.
+    finally { background?.(this.settled()); }
+  }
+
+  async #click(interaction: RawInteraction): Promise<Response> {
     const chat = parseDmButtonCustomId(interaction.data?.custom_id ?? "");
     if (chat) return this.#chatButton(interaction, chat.bot, chat.id);
     const user = interaction.user ?? interaction.member?.user;

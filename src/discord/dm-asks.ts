@@ -447,9 +447,10 @@ export class DmAsks {
    * A click on a question's button (`dm:w:…`), by its person in their own DM, answered at once (Discord gives 3 s): the
    * row is taken (once, whichever node, held by this node while it lives), the question says where it went, and what
    * it held goes there after. A second click, here or on another node, changes nothing; one on a question answered or
-   * dropped is out of date; a bot that has stopped chatting in DMs since can't be picked.
+   * dropped is out of date; a bot that has stopped chatting in DMs since can't be picked. `background`, when given,
+   * gets the pick's delivery, which goes on after the answer.
    */
-  async component(interaction: RawInteraction): Promise<Response> {
+  async component(interaction: RawInteraction, background?: (work: Promise<unknown>) => void): Promise<Response> {
     const user = interaction.user ?? interaction.member?.user;
     const channel = interaction.channel_id ?? interaction.channel?.id;
     const [, first, to] = ASK_ID.exec(interaction.data?.custom_id ?? "") ?? [];
@@ -469,7 +470,10 @@ export class DmAsks {
     if (!rowCount) return json({ type: ResponseType.DEFERRED_UPDATE_MESSAGE });
     await directory.dmPicked(user.id, pick.kind === "once" ? to : null).catch((error) => this.#error("dm_picked_failed", error));
     this.#count(`picked_${pick.kind}`);
-    this.#track(this.#deliver({ ...held, picked: to, switches: pick.switches }));
+    const delivery = this.#deliver({ ...held, picked: to, switches: pick.switches });
+    this.#track(delivery);
+    // A Cloudflare Worker closes its database when the request ends: it keeps the request open until this is done.
+    background?.(delivery);
     return json({ type: ResponseType.UPDATE_MESSAGE, data: { content: sentTo(name!), components: [], allowed_mentions: NONE } });
   }
 

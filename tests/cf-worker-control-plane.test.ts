@@ -444,6 +444,83 @@ describe("Cloudflare Workers pure control plane", () => {
     }
   });
 
+  it("hello card (fu:) and DM button (dm:) clicks on the Worker keep the request open until their work is done", async () => {
+    const kp = makeEd25519Pair();
+    const fake = await new FakeRest().start();
+    try {
+      const app = "123456789012345678";
+      const dm = "700000000000000001";
+      const env: WorkerEnv = {
+        DISCORD_PUBLIC_KEY: kp.publicKeyHex,
+        DISCORD_APPLICATION_ID: app,
+        DISCORD_TOKEN: "test-token",
+        DISCORD_API_BASE: fake.url,
+      };
+      /** A click whose query matching `held` waits until let go: its answer, and whether the request was done meanwhile. */
+      const click = async (id: string, token: string, data: Record<string, unknown>, held: string, extra: Record<string, unknown> = {}) => {
+        let open!: () => void;
+        const gate = new Promise<void>((resolve) => (open = resolve));
+        let holding = false;
+        const base = makeMockDb(() => ({ rows: [] }));
+        const db = {
+          ...base,
+          async query(sql: string, params?: unknown[]) {
+            if (sql.includes(held)) {
+              holding = true;
+              await gate;
+            }
+            return base.query(sql, params);
+          },
+        } as unknown as Db;
+        const body = JSON.stringify({
+          id,
+          application_id: app,
+          type: 3,
+          token,
+          channel_id: dm,
+          user: { id: "300000000000000001", username: "ana" },
+          data,
+          ...extra,
+        });
+        const { ctx, promises } = makeMockCtx();
+        const res = await handleWorkerRequest(
+          new Request("https://bots.camelai.com/interactions", { method: "POST", headers: kp.signRequest(body), body }),
+          env,
+          ctx,
+          { db },
+        );
+        let drained = false;
+        void Promise.all(promises).then(() => (drained = true));
+        for (let i = 0; i < 200 && !holding; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const doneMeanwhile = drained;
+        open();
+        await Promise.all(promises);
+        return { type: ((await res.json()) as { type: number }).type, holding, doneMeanwhile };
+      };
+
+      // Someone else's hello card: looked up after the acknowledgement (held), then said privately.
+      const hello = await click("123456789012345683", "fu-token", { custom_id: "fu:h:n:bot1", component_type: 2 }, "left join bot_go_lives");
+      assert.deepEqual(hello, { type: 6, holding: true, doneMeanwhile: false });
+      assert.deepEqual(
+        fake.find("POST", `/webhooks/${app}/fu-token`).map((post) => post.body.content),
+        ["This isn't yours to answer."],
+      );
+
+      // Talk to a bot that doesn't chat in DMs: the answer takes its button off; the note is posted and recorded after (held).
+      const talk = await click("123456789012345684", "dm-token", { custom_id: "dm:t:bot1", component_type: 2 }, "insert into discord_sent", {
+        message: { id: "900000000000000001", components: [] },
+      });
+      assert.deepEqual(talk, { type: 7, holding: true, doneMeanwhile: false });
+      assert.deepEqual(
+        fake.find("POST", `/channels/${dm}/messages`).map((post) => post.body.content),
+        ["-# That bot can't read messages now."],
+      );
+    } finally {
+      await fake.stop();
+    }
+  });
+
   it("POST /interactions/:appId verifies BYO app Ed25519 key loaded from Hyperdrive PG and answers PING", async () => {
     const kp = makeEd25519Pair();
     const appId = "999888777666555444";
