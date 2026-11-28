@@ -1575,6 +1575,13 @@ export async function voice(db: Db, seconds: number) {
     db.query("select bot, count(*)::int as speech from bot_events where kind = 'speech' and at > now() - make_interval(secs => $1) group by bot", [seconds]),
     db.query("select bot, count(*)::int as live from voice_calls where state = 'live' group by bot"),
   ]);
+  // Calls whose cost could not be charged or whose row could not be written as they ended (ops_events
+  // voice_settlement_failed, src/app/voice-v2/spend.ts): a money path, so the newest 20 with their words.
+  const { rows: failures } = await db.query<{ bot: string; step: string; session: string | null; error: string | null; at: Date; n: number }>(`
+    select subject as bot, detail->>'step' as step, detail->>'session' as session, detail->>'error' as error, at,
+      count(*) over ()::int as n
+    from ops_events where kind = 'voice_settlement_failed' and at > now() - make_interval(secs => $1)
+    order by id desc limit 20`, [seconds]);
   const bots = new Set([...sessions.rows, ...turns.rows, ...heard.rows, ...live.rows].map(row => row.bot as string));
   const names = new Map((await db.query("select bot, name from discord_bots where bot = any($1)", [[...bots]])).rows.map(row => [row.bot as string, row.name as string]));
   const by = <T extends { bot: string }>(rows: T[]) => new Map(rows.map(row => [row.bot, row]));
@@ -1627,8 +1634,9 @@ export async function voice(db: Db, seconds: number) {
   }));
   const sum = (key: "live" | "calls" | "failed" | "minutes" | "speech_minutes" | "speech_events") => Math.round(rows.reduce((total, row) => total + row[key], 0) * 10) / 10;
   return {
-    total: { bots: rows.length, live: sum("live"), calls: sum("calls"), failed: sum("failed"), minutes: sum("minutes"), speech_minutes: sum("speech_minutes"), speech_events: sum("speech_events"), answers: all.answers, latency_p50_ms: ms(all.p50), latency_p95_ms: ms(all.p95) },
+    total: { bots: rows.length, live: sum("live"), calls: sum("calls"), failed: sum("failed"), minutes: sum("minutes"), speech_minutes: sum("speech_minutes"), speech_events: sum("speech_events"), answers: all.answers, latency_p50_ms: ms(all.p50), latency_p95_ms: ms(all.p95), settlement_failures: failures[0]?.n ?? 0 },
     bots: rows,
+    settlement_failures: failures.map(row => ({ bot: row.bot, step: row.step, session: row.session, error: row.error, at: iso(row.at) })),
     listening,
   };
 }

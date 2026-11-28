@@ -41,6 +41,7 @@ import type { BotAgents } from "../../src/app/agents.ts";
 import { callVoice, DEFAULT_VOICE } from "../../src/shared/voices.ts";
 import { addressNames, names, transcriptionPrompt, type VoiceJoinOptions } from "../../src/app/voice-options.ts";
 import { limitHit } from "../../src/ops/limit-hits.ts";
+import { recordVoiceTurnSpend, settleVoiceSession, type VoiceSpendDeps } from "../../src/app/voice-v2/spend.ts";
 import type { AnalyticsSink } from "../../src/analytics/index.ts";
 import type { R2ObjectStore } from "../../src/storage/r2-object-store.ts";
 import { appPoolIndex, DEFAULT_POOL_COUNT } from "./app-gateway-pool-do.ts";
@@ -319,6 +320,30 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     ...(env.INTERNAL_SECRET ? { "x-internal-secret": env.INTERNAL_SECRET } : {}),
   });
 
+  /**
+   * camelRun's end of a call. A failure is logged as the Node process logs it (`voice_v2_end_failed`) and answered
+   * false: the caller keeps the voice_calls row then, so camelRun's session, still live and billing, is not forgotten
+   * (a later leave, lost or the joining sweep ends it; camelRun's own max_duration is the backstop). Never swallowed.
+   */
+  const endCamelRunCall = async (call: Pick<VoiceCallRow, "bot" | "guild">, session: string, reason: string): Promise<boolean> => {
+    try {
+      await camelRun.endVoiceCall(session, reason);
+      return true;
+    } catch (error) {
+      console.error(JSON.stringify({ type: "voice_v2_end_failed", bot: call.bot, guild: call.guild, session, reason, error: (error as Error).message?.slice(0, 300) ?? String(error) }));
+      return false;
+    }
+  };
+
+  /** The gateway's leave of the channel; a failure is logged as the Node process logs it (`voice_v2_gateway_leave_failed`), never swallowed. */
+  const leaveGatewayChannel = async (call: Pick<VoiceCallRow, "app" | "guild" | "bot">): Promise<void> => {
+    const sent = await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch((error: unknown) => {
+      console.error(JSON.stringify({ type: "voice_v2_gateway_leave_failed", bot: call.bot, guild: call.guild, error: (error as Error).message?.slice(0, 300) ?? String(error) }));
+      return true;
+    });
+    if (!sent) console.log(JSON.stringify({ type: "voice_v2_gateway_leave_failed", bot: call.bot, guild: call.guild }));
+  };
+
   const voicePost = async <T = unknown>(
     path: string,
     guild: string,
@@ -445,11 +470,12 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
   const leave = async (bot: string, guild: string | null): Promise<{ left: boolean }> => {
     const call = await findCall(bot, guild, true);
     if (!call) return { left: false };
-    if (call.session) {
-      await voiceRpc(call, { op: "leave", reason: "requested" }).catch(() => {});
-      await camelRun.endVoiceCall(call.session, "requested").catch(() => {});
+    if (call.session) await voiceRpc(call, { op: "leave", reason: "requested" }).catch(() => {});
+    await leaveGatewayChannel(call);
+    if (call.session && !(await endCamelRunCall(call, call.session, "requested"))) {
+      // The row stays, as the Node process keeps its call: the next leave ends camelRun's session.
+      throw new HostError("The voice call could not be ended with camelRun; try leaving again");
     }
-    await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
     await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]);
     return { left: true };
   };
@@ -765,13 +791,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             })
             .catch(() => {});
         }
-        if (gatewaySent) {
-          await sendGatewayVoiceState(env, sharedAppId, app, guild, null, false).catch(() => {});
+        if (gatewaySent) await leaveGatewayChannel({ app, guild, bot });
+        // camelRun's session ended, or the joining row stays for the sweep above to end it with the next join.
+        if (!camelRunSession || await endCamelRunCall({ bot, guild }, camelRunSession, "error")) {
+          await db.query("delete from voice_calls where app = $1 and guild = $2", [app, guild]).catch(() => {});
         }
-        if (camelRunSession) {
-          await camelRun.endVoiceCall(camelRunSession, "error").catch(() => {});
-        }
-        await db.query("delete from voice_calls where app = $1 and guild = $2", [app, guild]).catch(() => {});
         throw error instanceof HostError ? error : new HostError(`Could not start voice v2: ${(error as Error).message}`);
       }
     },
@@ -964,9 +988,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       if (type === "lost") {
         const reason = typeof payload.reason === "string" ? payload.reason : "error";
         if (call) {
-          await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
-          await camelRun.endVoiceCall(session, reason).catch(() => {});
-          await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          await leaveGatewayChannel(call);
+          // camelRun's session ended, or the row stays so the call is not forgotten while camelRun still bills it.
+          if (await endCamelRunCall(call, session, reason)) {
+            await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          }
           if (reason === "empty" || reason === "idle") {
             await db
               .query(
@@ -1044,6 +1070,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         return new Response("invalid json", { status: 400 });
       }
       const data = event?.data;
+      const spend: VoiceSpendDeps = { db, credits, node: nodeName };
       const session =
         typeof data?.session === "string"
           ? data.session
@@ -1052,6 +1079,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             : null;
       if (session && session.startsWith("vc_")) {
         if (event?.type === "usage.recorded") {
+          // A turn's cost, on the books at once (src/app/voice-v2/spend.ts, as the Node process): the call ends when
+          // the owner's credit is out.
           const botId =
             typeof data?.metadata?.botId === "string"
               ? data.metadata.botId
@@ -1059,17 +1088,9 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
                 ? data.context.bot
                 : null;
           const costUsd = Number(data?.cost?.usd ?? 0);
-          if (botId && costUsd > 0 && credits) {
-            const { credit } = await botCreditNow(db, botId).catch(() => ({ credit: null }));
-            if (credit) {
-              await credits
-                .debit(credit.subject, credit.bucket, costUsd, `voice:${session}:${event.id ?? randomUUID()}`, {
-                  call: "voice_v2",
-                  bot: botId,
-                  session,
-                })
-                .catch(() => {});
-            }
+          if (botId && costUsd > 0) {
+            const { refused } = await recordVoiceTurnSpend(spend, botId, session, costUsd, event.id ?? randomUUID());
+            if (refused) await endCamelRunCall({ bot: botId, guild: typeof data?.metadata?.guild === "string" ? data.metadata.guild : "" }, session, "budget");
           }
         } else if (event?.type === "voice.session.ended") {
           const { rows: [call] } = await db
@@ -1078,24 +1099,32 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
               [session],
             )
             .catch(() => ({ rows: [] as VoiceCallRow[] }));
-          const botId = call?.bot ?? (typeof data?.metadata?.botId === "string" ? data.metadata.botId : null);
-          const costUsd = Number(data?.cost?.usd ?? data?.costUsd ?? 0);
-          if (botId && costUsd > 0 && credits) {
-            const { credit } = await botCreditNow(db, botId).catch(() => ({ credit: null }));
-            if (credit) {
-              await credits
-                .debit(credit.subject, credit.bucket, costUsd, `voice_end:${session}`, {
-                  call: "voice_v2_end",
-                  bot: botId,
-                  session,
-                })
-                .catch(() => {});
-            }
-          }
           if (call) {
             await voiceRpc(call, { op: "leave", reason: "ended", ended: true }).catch(() => {});
-            await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch(() => {});
+            await leaveGatewayChannel(call);
             await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          }
+          // The call's total, charged once (the rest after its turns, by a key the total fixes) and its
+          // voice_sessions_ended row for `/ops/voice`: the same settlement as the Node process
+          // (src/app/voice-v2/spend.ts). After the teardown above, so a slow database never holds the channel; it
+          // never throws (a failed charge or row is logged and in ops_events as `voice_settlement_failed`).
+          const botId = call?.bot ?? (typeof data?.metadata?.botId === "string" ? data.metadata.botId : null);
+          const guildId = call?.guild ?? (typeof data?.metadata?.guild === "string" ? data.metadata.guild : null);
+          if (botId) {
+            const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+            const voiceOpt = call?.options?.voice;
+            await settleVoiceSession(spend, {
+              bot: botId,
+              guild: guildId,
+              session,
+              provider: data?.provider === "elevenlabs" || (typeof voiceOpt === "object" && voiceOpt !== null && voiceOpt.provider === "elevenlabs") ? "elevenlabs" : "openai",
+              reason: String(data?.reason ?? "error"),
+              costUsd: number(data?.costUsd) ?? number(data?.cost?.usd) ?? 0,
+              startedAt: number(data?.startedAt),
+              endedAt: number(data?.endedAt) ?? Date.now(),
+              turns: number(data?.turns),
+              audioSeconds: number(data?.audioSeconds),
+            });
           }
         } else if (event?.type === "voice.agent.replied" || event?.type === "voice.utterance") {
           const { rows: [call] } = await db
