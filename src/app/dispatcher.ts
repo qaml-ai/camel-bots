@@ -425,6 +425,8 @@ export function sameSecret(given: string | null, secret: string) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const OTHERS_SERVER_COLUMNS = `exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2) as added, ${strangerSql("$1", "$2")}`;
+
 /**
  * Runs each event on the node that owns its bot: this one (opening the bot's database, which acquires it when nobody
  * live holds it) or the owner, over internal HTTP. On the owner: begin the database's event, run the handler with a
@@ -966,11 +968,27 @@ export class Dispatcher {
     // Only for code that names it, in a server: else it is false and costs nothing (a shared-app bot with no other
     // servers reads nothing either).
     const readsOthers = !!event.guild && readsOthersServer(version);
-    let othersServer = false;
+    let othersServer: boolean | undefined;
+    let probing: Promise<boolean> | undefined;
+    // Other people share half of each bot's and owner's watches and follows (feeds.ts and twitch.ts).
+    // In a server, use ctx.othersServer's test, read once even for code that never names it. In a DM, count a
+    // person who is neither the owner nor an editor (as the team block below reads one). Events with neither a server
+    // nor a person (a global-storage bot's alarms, feed and twitch events) count as the owner's. A failed read fails
+    // the watch or follow, and the next one reads again.
+    const dmUser = !event.guild && "user" in event ? event.user?.id ?? null : null;
+    const forOthers = (): Promise<boolean> => {
+      if (othersServer !== undefined) return Promise.resolve(othersServer);
+      if (!event.guild && !dmUser) return Promise.resolve(false);
+      return probing ??= (event.guild
+        ? this.options.db.query<{ others: boolean }>(`select added or stranger as others from (select ${OTHERS_SERVER_COLUMNS}) s`, [event.bot, event.guild])
+        : this.options.db.query<{ others: boolean }>(`select not exists (select 1 from app_bots b where b.bot = $1 and b.owner = $2)
+            and not exists (select 1 from bot_collaborators c where c.bot = $1 and c.person = $2) as others`, [event.bot, dmUser])
+      ).then(({ rows: [row] }) => row!.others === true).catch(error => { probing = undefined; throw error; });
+    };
     const host: BotHost = {
       config: () => new BotConfig(this.options.db).snapshot(event.bot, "live", version.manifest.config, event.guild, true),
       commandPrefix: () => discord.commandPrefix(),
-      othersServer: async () => othersServer,
+      othersServer: async () => othersServer ?? false,
       discord,
       ...(this.options.webhooks ? { webhooks: {
         create: name => working(this.options.webhooks!.create(event.bot, name)),
@@ -981,7 +999,7 @@ export class Dispatcher {
       sql: database.sql,
       shared: { sql: stores.sharedSql(database) },
       games: { status: query => working(this.gameStatus(event.bot, query)) },
-      feeds: this.feeds.host(event.bot),
+      feeds: this.feeds.host(event.bot, false, forOthers),
       fetch: (url, init) => timed(outbound.fetch(event.bot, url, init)),
       ai: (request, options) => timed(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => timed(ai.transcribe(event.bot, audio, options)),
@@ -996,7 +1014,7 @@ export class Dispatcher {
       // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
       ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, discord, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
       ...(this.options.roblox ? { roblox: this.liveRoblox(event, version.manifest, discord, working) } : {}),
-      ...(this.options.twitch ? { twitch: this.options.twitch.host(event.bot, version.manifest, working) } : {}),
+      ...(this.options.twitch ? { twitch: this.options.twitch.host(event.bot, version.manifest, working, forOthers) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
       log: () => {},
       ...(this.options.secrets ? { secrets: this.options.secrets.host(event.bot) } : {}),
@@ -1026,7 +1044,7 @@ export class Dispatcher {
       // event (a one-database bot's turn, begun already, is ended first). Other bots' events read nothing more.
       if (metadata.hasOtherServers || metadata.publicBlocked || (readsOthers && !shared)) {
         const read = this.options.db.query<{ added?: boolean; stranger?: boolean; blocked: boolean }>(`select
-          ${readsOthers ? `exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2) as added, ${strangerSql("$1", "$2")},` : ""}
+          ${readsOthers ? `${OTHERS_SERVER_COLUMNS},` : ""}
           exists (select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
             and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
               or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team')
@@ -1040,7 +1058,7 @@ export class Dispatcher {
           return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
         }
         // strangerSql counts a missing app_guilds row as a stranger's, so a server is needed first (readsOthers).
-        othersServer = readsOthers && (other?.added === true || other?.stranger === true);
+        if (readsOthers) othersServer = other!.added === true || other!.stranger === true;
       }
       if (queue) {
         // An idle server handle can be evicted while its event waits. Open and bind it only in the granted turn.

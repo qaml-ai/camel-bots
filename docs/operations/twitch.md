@@ -26,9 +26,10 @@ channels, streams, clips and videos (`ctx.twitch`), all through one Twitch appli
 - **Reads**: cached on each node (users 10 min, channel info 1 min, streams 30 s, clips and videos 5 min), and each
   bot makes at most 60 calls to Twitch a minute. Twitch gives the app 800 calls a minute across every node: below
   100 left, reads wait and the subscriptions and alerts keep the rest.
-- **Limits**: 100 channels a bot (the manifest's and its code's), 300 across one owner's bots. A release past them
-  is refused, saying why. Twitch caps the app's subscriptions without authorization at a total cost of 10,000 (one
-  each): past it a pass stops and logs `twitch_subscriptions_full`.
+- **Limits**: 100 channels a bot (the manifest's and its code's), 300 across one owner's bots. Other people's
+  servers and DMs share 50 per bot and 150 across the owner's bots. A release past the bot or owner limit is refused, saying why.
+  Twitch caps the app's subscriptions without authorization at a total cost of 10,000 (one each).
+  Past it a pass stops and logs `twitch_subscriptions_full`.
 - **Off**: without the three settings a node logs `twitch_off`, `/webhooks/twitch` is a 404, ctx.twitch says Twitch
   isn't set up, a release whose manifest has `twitch` is refused, and camel-builder's prompt leaves its Twitch line
   out. A preview's `twitch` event (made up) works either way.

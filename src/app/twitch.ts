@@ -26,6 +26,10 @@ export const TWITCH_LIMITS = Object.freeze({
   channelsPerBot: 100,
   /** Channels all of one owner's bots hear together. */
   channelsPerOwner: 300,
+  /** Other people's servers and DMs share half of one bot's channels. */
+  channelsOthersPerBot: 50,
+  /** Other people's servers and DMs share half across one owner's bots. */
+  channelsOthersPerOwner: 150,
   /** Calls to Twitch a bot's reads make a minute (cached answers are free). */
   readsPerMinute: 60,
   /** Clips and videos one read lists. */
@@ -301,19 +305,20 @@ export class Twitch {
     await sql.query("delete from twitch_follows where bot = $1 and source = 'manifest' and login <> all($2::text[])", [bot, wanted.channels]);
     // The manifest takes a channel its code followed over; every follow takes the manifest's events.
     await sql.query(`
-      insert into twitch_follows (bot, login, source, events)
-      select $1, login, 'manifest', $3::text[] from unnest($2::text[]) login
-      on conflict (bot, login) do update set source = 'manifest'`, [bot, wanted.channels, wanted.events]);
+      insert into twitch_follows (bot, login, source, events, others)
+      select $1, login, 'manifest', $3::text[], false from unnest($2::text[]) login
+      on conflict (bot, login) do update set source = 'manifest', others = false`, [bot, wanted.channels, wanted.events]);
     await sql.query("update twitch_follows set events = $2::text[] where bot = $1", [bot, wanted.events]);
-    await this.#withinLimits(sql, bot, () => `its manifest has ${wanted.channels.length}`);
+    await this.#withinLimits(sql, bot, false, () => `its manifest has ${wanted.channels.length}`);
     await this.#knownIds(sql, bot);
   }
 
   /** Throws when the bot, or its owner's bots together, hear more channels than they may. */
-  async #withinLimits(sql: pg.Pool | pg.PoolClient, bot: string, why: () => string) {
+  async #withinLimits(sql: pg.Pool | pg.PoolClient, bot: string, others: boolean, why: () => string) {
     const { rows: [counts] } = await sql.query(`
-      select (select count(*) from twitch_follows where bot = $1)::int as bot,
-        (select count(*) from twitch_follows f join app_bots b using (bot) where b.owner = (select owner from app_bots where bot = $1))::int as owner`, [bot]);
+      select (select count(*) from twitch_follows where bot = $1)::int as bot, count(*)::int as owner,
+        count(*) filter (where f.others and f.bot = $1)::int as bot_others, count(*) filter (where f.others)::int as owner_others
+      from twitch_follows f join app_bots b using (bot) where b.owner = (select owner from app_bots where bot = $1)`, [bot]);
     if (counts.bot > this.limits.channelsPerBot) {
       limitHit("twitch_channels", bot, null, this.limits.channelsPerBot);
       throw new HostError(`a bot hears ${this.limits.channelsPerBot} Twitch channels at most, and this one would hear ${counts.bot} (${why()}): unfollow some (ctx.twitch.unfollow)`);
@@ -321,6 +326,17 @@ export class Twitch {
     if (counts.owner > this.limits.channelsPerOwner) {
       limitHit("twitch_channels_owner", bot, null, this.limits.channelsPerOwner);
       throw new HostError(`one person's bots hear ${this.limits.channelsPerOwner} Twitch channels at most together, and theirs would hear ${counts.owner}: unfollow some`);
+    }
+    const { channelsOthersPerBot, channelsOthersPerOwner, channelsPerBot, channelsPerOwner } = this.limits;
+    if (others && counts.bot_others > channelsOthersPerBot) {
+      limitHit("twitch_channels_others_bot", bot, null, channelsOthersPerBot);
+      // The streams template matches /a bot hears \d+ Twitch channels/ and /Twitch channels at most/.
+      throw new HostError(`Twitch limit reached for other people (their servers and DMs). For them, a bot hears ${channelsOthersPerBot} Twitch channels at most, half of its ${channelsPerBot}, so the owner's own servers always have room. This follow would make ${counts.bot_others}. Unfollow some of theirs first.`);
+    }
+    if (others && counts.owner_others > channelsOthersPerOwner) {
+      limitHit("twitch_channels_others", bot, null, channelsOthersPerOwner);
+      // The streams template matches /person's bots hear/ and /Twitch channels at most/.
+      throw new HostError(`Twitch limit reached for other people (their servers and DMs). For them, one person's bots hear ${channelsOthersPerOwner} Twitch channels at most together, half of the owner's ${channelsPerOwner}, so the owner's own servers always have room. This follow would make ${counts.owner_others}. Unfollow some of theirs first.`);
     }
   }
 
@@ -333,20 +349,26 @@ export class Twitch {
   }
 
   /** ctx.twitch.follow: hear one more channel, with the manifest's events. False: it heard it already. */
-  async follow(bot: string, manifest: BotManifest, given: unknown): Promise<{ followed: boolean }> {
+  async follow(bot: string, manifest: BotManifest, given: unknown, forOthers: () => Promise<boolean> = async () => false): Promise<{ followed: boolean }> {
     const twitch = manifestTwitch(manifest);
     if (!twitch) throw new HostError("ctx.twitch.follow needs `twitch` in the manifest (`twitch: { events: [\"online\"] }`, with or without channels) and a twitch handler");
     const login = twitchLogin(given);
-    const { rowCount } = await this.#options.db.query("select 1 from twitch_follows where bot = $1 and login = $2", [bot, login]);
-    if (rowCount) return { followed: false };
+    const others = await forOthers();
+    const claimForOwner = (sql: pg.Pool | pg.PoolClient) => sql.query("update twitch_follows set others = false where bot = $1 and login = $2 and others", [bot, login]);
+    const { rows: [existing] } = await this.#options.db.query("select others from twitch_follows where bot = $1 and login = $2", [bot, login]);
+    if (existing) {
+      if (existing.others && !others) await claimForOwner(this.#options.db);
+      return { followed: false };
+    }
     const user = await this.#user(bot, login);
     if (!user) throw new HostError(`there's no Twitch channel "${login}"`);
     const followed = await transaction(this.#options.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtext('twitch-follows:' || $1))", [bot]);
+      await sql.query("select pg_advisory_xact_lock(hashtext('twitch-follows:' || coalesce((select owner from app_bots where bot = $1), $1)))", [bot]);
       const { rowCount: added } = await sql.query(`
-        insert into twitch_follows (bot, login, source, events, broadcaster_id, resolved_at) values ($1, $2, 'dynamic', $3::text[], $4, now())
-        on conflict (bot, login) do nothing`, [bot, login, twitch.events, user.id]);
-      if (added) await this.#withinLimits(sql, bot, () => "with this one");
+        insert into twitch_follows (bot, login, source, events, broadcaster_id, resolved_at, others) values ($1, $2, 'dynamic', $3::text[], $4, now(), $5)
+        on conflict (bot, login) do nothing`, [bot, login, twitch.events, user.id, others]);
+      if (added) await this.#withinLimits(sql, bot, others, () => "with this one");
+      else if (!others) await claimForOwner(sql); // Another follow won the insert during the Twitch lookup.
       return !!added;
     });
     if (followed) this.kick();
@@ -454,13 +476,13 @@ export class Twitch {
   }
 
   /** ctx.twitch for a live event of `bot`; `working` marks the event as having done work. */
-  host(bot: string, manifest: BotManifest, working: <T>(call: Promise<T>) => Promise<T> = call => call): TwitchHost {
+  host(bot: string, manifest: BotManifest, working: <T>(call: Promise<T>) => Promise<T> = call => call, forOthers?: () => Promise<boolean>): TwitchHost {
     return {
       channel: login => working(this.channel(bot, login)),
       stream: login => working(this.stream(bot, login)),
       clips: (login, options) => working(this.clips(bot, login, options)),
       videos: (login, options) => working(this.videos(bot, login, options)),
-      follow: login => working(this.follow(bot, manifest, login)),
+      follow: login => working(this.follow(bot, manifest, login, forOthers)),
       unfollow: login => working(this.unfollow(bot, login)),
       following: () => this.following(bot),
     };

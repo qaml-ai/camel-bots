@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { FakeRest, ed25519, until } from "./discord/fakes.ts";
+import { FakeRest, ed25519, snowflake, until } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { FakeTwitch, SECRET, signed } from "./twitch-fake.ts";
 
@@ -20,15 +20,18 @@ const publicUrl = "https://bots.example";
 
 const source = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = { twitch: { channels: ["shroud"], events: ["online", "offline"] } } satisfies Manifest;
+  export const manifest = { storage: "server", twitch: { channels: ["shroud"], events: ["online", "offline"] } } satisfies Manifest;
   export default {
+    async message(event, ctx) {
+      await ctx.twitch.follow(event.message.content);
+    },
     async twitch(event, ctx) {
       if (event.action === "offline") return;
       await ctx.discord.send("${CHANNEL}", event.streamer.name + " is live: " + event.stream?.title + " (" + event.stream?.game + ") " + event.streamer.url);
     },
   } satisfies Bot;`;
 
-test("a release with `twitch` subscribes; Twitch's challenge and its signed go-live run the bot's twitch handler", { skip, timeout: 120_000 }, async () => {
+test("a release with `twitch` subscribes; Twitch's challenge and its signed go-live run the bot's twitch handler", { skip, timeout: 120_000 }, async t => {
   const discord = await new FakeRest().start();
   discord.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const v8 = new LocalWorkerdExec();
@@ -85,6 +88,31 @@ test("a release with `twitch` subscribes; Twitch's challenge and its signed go-l
   assert.deepEqual(row, { kind: "twitch", name: "online shroud", ok: true });
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(sent().length, 1);
+
+  await t.test("message follows count by server in a guild and by sender in a DM", async () => {
+    const linked = "100000000000000002", linkedChannel = "200000000000000002";
+    await node.directory.bind("streamping", linked, [linkedChannel]);
+    await node.db.query("insert into bot_public_servers (bot, guild) values ('streamping', $1)", [linked]);
+    const viewer = { id: "300000000000000001", name: "viewer" };
+    const owner = { id: "ana", name: "Ana" };
+    for (const [guild, channel, user, login, twitchId] of [
+      [linked, linkedChannel, viewer, "guest", "1002"],
+      [GUILD, CHANNEL, viewer, "home", "1003"],
+      [null, "210000000000000001", viewer, "dmguest", "1004"],
+      [null, "210000000000000002", owner, "dmowner", "1005"],
+    ] as const) {
+      twitch.user(login, twitchId);
+      const result = await node.dispatcher.dispatch({
+        kind: "message", bot: "streamping", guild, channel, user,
+        at: Date.now(), message: { id: snowflake(), content: login, mentionsBot: true },
+      });
+      assert.ok(result.ran && result.outcome.ok, JSON.stringify(result));
+    }
+    assert.deepEqual((await node.db.query("select login, others from twitch_follows where bot = 'streamping' and source = 'dynamic' order by login")).rows, [
+      { login: "dmguest", others: true }, { login: "dmowner", others: false },
+      { login: "guest", others: true }, { login: "home", others: false },
+    ]);
+  });
 
   // Without Twitch's settings: no route, and a release with `twitch` is refused.
   const off = await start("no-twitch-node", false);

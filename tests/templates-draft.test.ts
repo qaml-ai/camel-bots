@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { assembleTemplate, botTs, isOffered, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
 import { SANDBOX_LIMITS } from "../src/runtime/codemode.ts";
-import { BUNDLE_LIMITS } from "../src/runtime/build.ts";
+import { BUNDLE_LIMITS, filesTooBigWords } from "../src/runtime/build.ts";
 import { EVENT_RESERVE, FIT_LIMITS, FORMS_ALREADY, largest, loadSize, templateForms, TOO_BIG_ALREADY } from "../src/templates/fit.ts";
 import { ALL_IN_ONE } from "./template-harness.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
@@ -257,7 +257,9 @@ test("files past their total are refused in the total's own words, before the lo
   const total = Object.values(made.files).reduce((sum, text) => sum + Buffer.byteLength(text), 0);
   assert.ok(total > BUNDLE_LIMITS.totalBytes, `${total} bytes`);
   assert.ok((await loadSize(Object.fromEntries(Object.entries(made.files).filter(([path]) => !path.endsWith(".md")))))! <= FIT_LIMITS.characters, "its code loads");
-  assert.equal(await refusal(fit.plan({ "bot.ts": TEMPLATE }, ["bignotes"])), `The files add up to ${total} bytes: a bot's are ${BUNDLE_LIMITS.totalBytes} at most`);
+  const words = await refusal(fit.plan({ "bot.ts": TEMPLATE }, ["bignotes"]));
+  assert.equal(words, filesTooBigWords(made.files));
+  assert.match(words, /^The bot's files are too big\. They're \d+ KB over the 2\.5 MB a bot's files can be\. The biggest are lib\/bignotes\//);
 });
 
 test("modules with more forms together than a bot may have are refused in words of their own; 25 is the line", async t => {

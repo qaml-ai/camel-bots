@@ -263,6 +263,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/src/pages/discord/bot/page/markdown.test.ts exceeded its 50 ms limit on the busy pool at 52.6 ms and 67 ms.
+  Both cases passed alone. The test counts regex and string searches and how far `indexOf` scans as the input
+  doubles. At 60,000 characters the parser's 6,000-character cut keeps all three counts bounded by the 6,000 case.
+  A 1-second check at 6,000 characters still guards against backtracking inside a regex.
+
 - web/e2e/discord-bot-page.spec.ts, "kit 2: keyboard only, a row's window…" (2026-11-22, on the dev server on a
   Mac): the Case window's record comes one mock call after it opens (30 ms with `fast`, about 90 ms there), and until
   then its cross is its only stop, so Radix's focus trap keeps Tab on it. The test's thirty Tabs took 66 ms and all
