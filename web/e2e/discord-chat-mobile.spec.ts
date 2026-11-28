@@ -46,7 +46,9 @@ test("phone: a card's buttons and the suggestions fit", async ({ page }) => {
   await noSideScroll(page);
   await box(page).fill("@mochi publish it");
   await page.getByRole("button", { name: "Send" }).tap();
-  const publish = page.getByRole("button", { name: "Publish", exact: true });
+  // camel-builder's card (penny's own Publish card, never published, says just "Publish" too).
+  await expect(page.getByText("Publish mochi's changes?").first()).toBeVisible();
+  const publish = page.getByRole("article", { name: "camel-builder" }).last().getByRole("button", { name: "Publish", exact: true });
   await expect(publish).toBeVisible();
   const button = (await publish.boundingBox())!;
   expect(button.x + button.width).toBeLessThanOrEqual(390);

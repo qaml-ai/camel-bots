@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { api, type Bot, type Version } from "@/api";
 import { errorText, keys, useVersions } from "@/api/queries";
 import { botBehind, pendingChanges, versionsBehind } from "@/lib/release-state";
+import type { TestSetting } from "@shared/bot-config";
+import { copiedWords, useReleaseAndCopy, useTestSettingsOffer } from "@/pages/discord/bot/test-settings";
 
 /**
  * What publishing would change: versions newer than the live one (a release that didn't go out), and the draft when it
@@ -48,18 +50,25 @@ function rollBack(client: QueryClient, bot: Bot, version: number) {
   });
 }
 
-/** Release a version (the draft, bundled into a new one, when none is given); with an undo, which rolls back. */
+/**
+ * Release a version (the draft, bundled into a new one, when none is given); with an undo, which rolls back. `copy`:
+ * test settings chosen to go live too (usePublishDraft).
+ */
 export function useRelease(bot: Bot) {
   const client = useQueryClient();
+  const releaseAndCopy = useReleaseAndCopy();
   return useMutation({
-    mutationFn: ({ version }: { version?: number }) => api.release(bot.id, version),
-    onSuccess: () => {
+    mutationFn: ({ version, copy = [] }: { version?: number; copy?: TestSetting[] }) => releaseAndCopy(bot, copy, version),
+    onSuccess: ({ copied, refused }) => {
       const previous = bot.releasedVersion;
       // Undo rolls back to what ran before, when its code was kept.
       const undoable = client.getQueryData<Version[]>(keys.versions(bot.id))?.find((version) => version.version === previous)?.hasSources;
       invalidateReleased(client, bot.id);
+      // One toast a press: a refused copy's says it was published already.
+      if (refused) return;
       // In no channel, nobody sees it yet: the bot's page says so, with Add to Discord.
       toast.success(bot.bindings.length ? translateText("{value1} is updated in Discord", { value1: String(bot.name) }) : translateText("{value1} is published. It answers once it's in a channel.", { value1: String(bot.name) }), {
+        description: copied ? copiedWords(copied) : undefined,
         action: previous !== null && undoable
           ? {
               label: "Undo",
@@ -74,6 +83,23 @@ export function useRelease(bot: Bot) {
     },
     onError: (error) => toast.error(errorText(error)),
   });
+}
+
+/**
+ * Publish the saved code (the bot page's Publish changes, its preview's Publish): at its first publish with settings,
+ * a window asks first which test settings go live too (test-settings.tsx), titled "Publish @name?". `publish(action)`:
+ * the window's green button says `action`. `pending`: reading what it would publish, or publishing (its button shows its
+ * spinner). Render `dialog`. A version of its own
+ * (the Versions tab's) is released with useRelease, and never offers them: the offer is the saved code's.
+ */
+export function usePublishDraft(bot: Bot) {
+  const release = useRelease(bot);
+  const offer = useTestSettingsOffer(bot);
+  return {
+    publish: (action: string) => offer.ask({ title: translateText("Publish @{name}?", { name: bot.name }), action, run: (copy) => release.mutateAsync({ copy }) }),
+    pending: release.isPending || offer.checking,
+    dialog: offer.dialog,
+  };
 }
 
 export function useRollback(bot: Bot) {

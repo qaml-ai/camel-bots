@@ -27,7 +27,8 @@ import { botsUsage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
 import { useLive } from "../../bot/dashboard/use-live";
-import { usePending, useRelease } from "../../bot/use-publish";
+import { usePending, usePublishDraft } from "../../bot/use-publish";
+import { copiedWords, refusedToast, useInstallOffer, useOpenSettings } from "./test-settings";
 import { buildInChat } from "../chat/chat-store";
 import { ActivityPanel } from "./activity";
 import type { Setup } from "./page/in-discord/logic";
@@ -135,6 +136,16 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
   const [adding, setAdding] = useState(!!returned || !!search.pick);
   // Add to Discord opened by following the invite link (Share): it watches for the app to join a server.
   const [invited, setInvited] = useState(false);
+  // Back from Discord's screen, where the install published it and copied the test settings its link carried (a bot
+  // that needs no channel): how that went, said once (the server's `testSettings`: how many, or "failed").
+  const openSettings = useOpenSettings();
+  useEffect(() => {
+    const copied = search.testSettings;
+    if (copied === undefined) return;
+    if (copied === "failed") refusedToast(bot.id, () => openSettings(bot.id));
+    else if (Number(copied) > 0) toast.success(copiedWords(Number(copied)), { id: `test-settings-${bot.id}` });
+    void navigate({ search: (prev) => ({ ...prev, testSettings: undefined }), replace: true });
+  }, [search.testSettings, bot.id, navigate, openSettings]);
   // From a link that asks camel-builder about it (a hello's DM card): the chat, with the words in its box.
   useEffect(() => {
     if (search.ask === undefined) return;
@@ -342,7 +353,7 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
                 setAdding(true);
               }}
               onAdd={addToDiscord.start}
-              adding={addToDiscord.go.isPending}
+              adding={addToDiscord.busy}
             />
           </TabsContent>
           <TabsContent value="editors">
@@ -389,6 +400,7 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
         }}
       />
       <SwitchAppDialog bot={bot} open={switching} onOpenChange={setSwitching} />
+      {addToDiscord.dialog}
     </div>
   );
 }
@@ -404,15 +416,15 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
 function HeaderActions({ bot, onPick, leave }: { bot: Bot; onPick: () => void; leave: (go: () => void) => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const pending = usePending(bot);
-  const release = useRelease(bot);
+  const release = usePublishDraft(bot);
   const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
   const ready = commands > 0 || bot.releasedVersion !== null;
   const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
-  const { go, start } = useAddToDiscord(bot, onPick, leave);
+  const { busy, start, dialog } = useAddToDiscord(bot, onPick, leave);
   if (bot.banned) return null;
   const add = (
-    <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={start}>
-      {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
+    <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || busy} onClick={start}>
+      {busy ? <Loader2 className="animate-spin" /> : <Plug />}
       <span className="max-sm:hidden"><T source={"Add to Discord"} /></span>
       <span className="sm:hidden"><T source={"Add"} /></span>
     </Button>
@@ -428,8 +440,8 @@ function HeaderActions({ bot, onPick, leave }: { bot: Bot; onPick: () => void; l
         </Tooltip>
       )}
       {bot.releasedVersion !== null && pending ? (
-        <Button variant="green" size="sm" className="px-3.5" disabled={release.isPending} onClick={() => release.mutate({})}>
-          <Rocket />
+        <Button variant="green" size="sm" className="px-3.5" disabled={release.pending} onClick={() => release.publish(translateMessage("Publish"))}>
+          {release.pending ? <Loader2 className="animate-spin" /> : <Rocket />}
           <span className="max-sm:hidden"><T source={"Publish changes"} /></span>
           <span className="sm:hidden"><T source={"Publish"} /></span>
           <span className="rounded-full bg-white/20 px-1.5 text-xs tabular-nums" aria-label={translateMessage("{value1} unpublished {value2}", { value1: pending, value2: pending === 1 ? "change" : "changes" })}>{pending}</span>
@@ -440,17 +452,22 @@ function HeaderActions({ bot, onPick, leave }: { bot: Bot; onPick: () => void; l
           <span className="max-sm:hidden"><T source={"Up to date"} /></span>
         </Button>
       ) : null}
+      {release.dialog}
+      {dialog}
     </div>
   );
 }
 
 /**
  * Add to Discord: Discord's own screen, or (its own app without a client secret) the picker here. Going to Discord
- * leaves the page: held back while the Settings tab has unsaved edits (`leave`, the bar shakes).
+ * leaves the page: held back while the Settings tab has unsaved edits (`leave`, the bar shakes). An install that
+ * publishes the bot itself (one never published that picks no channel) asks first which test settings go live too,
+ * and its link carries them (test-settings.tsx, `useInstallOffer`). `busy`: getting the link; render `dialog`.
  */
 function useAddToDiscord(bot: Bot, onPick: () => void, leave: (go: () => void) => void) {
+  const { t } = useI18n();
   const go = useMutation({
-    mutationFn: () => api.installUrl(bot.id),
+    mutationFn: (testSettings: string[]) => api.installUrl(bot.id, undefined, testSettings.length ? testSettings : undefined),
     onSuccess: (url) => window.location.assign(url),
     onError: (error) => {
       // Its own app isn't ready for Discord's screen (no redirect yet): pick the channel here, saying why.
@@ -458,7 +475,14 @@ function useAddToDiscord(bot: Bot, onPick: () => void, leave: (go: () => void) =
       toast.error(errorText(error));
     },
   });
-  return { go, start: () => (!bot.app || bot.app.oneScreenInstall ? leave(() => go.mutate()) : onPick()) };
+  const offer = useInstallOffer(bot);
+  return {
+    busy: go.isPending || offer.checking,
+    start: () => (!bot.app || bot.app.oneScreenInstall
+      ? leave(() => offer.open({ title: t("Add {name} to Discord?", { name: bot.name }), action: t("Add to Discord"), go: (testSettings) => go.mutateAsync(testSettings) }))
+      : onPick()),
+    dialog: offer.dialog,
+  };
 }
 
 /**
@@ -469,7 +493,8 @@ function useAddToDiscord(bot: Bot, onPick: () => void, leave: (go: () => void) =
  */
 function NotInDiscord({ bot, onPick, leave }: { bot: Bot; onPick: () => void; leave: (go: () => void) => void }) {
   const { t: translateMessage } = useMessageTranslation();
-  const { go, start } = useAddToDiscord(bot, onPick, leave);
+  const { busy, start } = useAddToDiscord(bot, onPick, leave);
+  // Published already: its Add to Discord never asks, so it has no window to show.
   if (bot.releasedVersion === null || bot.bindings.length > 0 || botProblem(bot) || (bot.app && bot.app.status !== "ready")) return null;
   return (
     <div role="status" className="flex flex-wrap items-center gap-3 rounded-md border border-brand/35 bg-brand/12 px-4 py-3 text-sm text-foreground">
@@ -479,8 +504,8 @@ function NotInDiscord({ bot, onPick, leave }: { bot: Bot; onPick: () => void; le
           ? translateMessage("{value1} is published. You can talk to it in your Discord DMs with camelBot. It isn't in a server channel yet, so nobody in a server can use it. Add it to a server and pick its channel.", { value1: bot.name })
           : translateMessage("{value1} is published, but it isn't in a Discord channel yet, so nobody can use it: a bot only answers in the channels it's added to. Add it to a server and pick its channel.", { value1: bot.name })}
       </p>
-      <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" disabled={go.isPending} onClick={start}>
-        {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
+      <Button variant="blurple" size="sm" className="h-7 gap-1.5 px-2.5 text-[13px]" disabled={busy} onClick={start}>
+        {busy ? <Loader2 className="animate-spin" /> : <Plug />}
          <T source={"Add to Discord"} /></Button>
     </div>
   );

@@ -1,11 +1,15 @@
-import { ConfigPatchSchema } from "../runtime/config-schema.ts";
+import { createHash } from "node:crypto";
+import { ConfigPatchSchema, CopyTestSettingsSchema, type CopyTestSettings } from "../runtime/config-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest, ConfigChangedEvent } from "../types.ts";
-import { configValuesTooLarge, isServerField, layerValueProblem, resolveConfigLayers, sameConfigValue, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type ConfigValues } from "../shared/bot-config.ts";
+import { configValuesTooLarge, isPickerField, isServerField, layerValueProblem, resolveConfigLayers, sameConfigValue, type BotConfigView, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type ConfigValues, type TestSetting } from "../shared/bot-config.ts";
 import { ApiError, badRequest } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
 export const previewConfigScope = (generation: number) => `preview:${generation}`;
+type TestSettingsCopy = CopyTestSettings | { keys: string[]; hash: string };
+export type ConfigEdit = ConfigPatch | TestSettingsCopy;
+type ConfigDeclaration = { schema: ConfigSchema; version: string };
 const conflict = () => new ApiError(409, "config_conflict", "Configuration or code changed. Reload the settings and try again.");
 
 /**
@@ -100,6 +104,65 @@ function view(schema: ConfigSchema, schemaVersion: string, base: ConfigRow, laye
     revision: layer?.revision ?? base.revision, baseRevision: base.revision, schemaVersion, guild: guild ?? null, guilds: [], overflowingGuilds: [] };
 }
 
+/** Read both bot-wide rows and the current test generation in one snapshot. */
+async function testSettingsRows(sql: Pick<Sql, "query">, bot: string) {
+  const { rows: [row] } = await sql.query<{ test: ConfigOverrides | null; live: ConfigOverrides | null }>(`
+    select t.overrides as test, l.overrides as live from app_bots b
+    left join bot_config t on t.bot = b.bot and t.scope = 'preview:' || b.preview_generation
+    left join bot_config l on l.bot = b.bot and l.scope = 'live' where b.bot = $1`, [bot]);
+  return row;
+}
+
+export async function testSettings(sql: Pick<Sql, "query">, bot: string, { schema }: ConfigDeclaration): Promise<TestSetting[]> {
+  if (!Object.keys(schema).length) return [];
+  const row = await testSettingsRows(sql, bot);
+  if (!row?.test) return [];
+  const { overrides } = resolveConfigLayers(schema, row.test);
+  const { values } = resolveConfigLayers(schema, row.live ?? {});
+  return Object.entries(schema).flatMap(([key, field]) => {
+    if (isPickerField(field) || !Object.hasOwn(overrides, key) || sameConfigValue(overrides[key], values[key])) return [];
+    return [{ key, field, value: overrides[key], live: values[key] }];
+  });
+}
+
+/** Whether all the selected bot-wide settings already have their current test values. */
+export async function testSettingsAreLive(sql: Pick<Sql, "query">, bot: string, { schema }: ConfigDeclaration, keys: string[]): Promise<boolean> {
+  const row = await testSettingsRows(sql, bot);
+  if (!row) return false;
+  const test = resolveConfigLayers(schema, row.test ?? {}).values;
+  const live = resolveConfigLayers(schema, row.live ?? {}).values;
+  return keys.every(key => Object.hasOwn(schema, key) && !isPickerField(schema[key]!) && sameConfigValue(live[key], test[key]));
+}
+
+const testSettingsConflict = () => new ApiError(409, "config_conflict", "Test settings changed. Reload and try again.");
+export const copyKeys = (copy: TestSettingsCopy) => "keys" in copy ? copy.keys : copy.settings.map(setting => setting.key);
+
+/** Keep the selection in request order, including when the released schema lists the fields in a different order. */
+export function selectedTestSettings(offer: TestSetting[], keys: string[]): TestSetting[] {
+  const offered = new Map(offer.map(setting => [setting.key, setting]));
+  return keys.map(key => {
+    const setting = offered.get(key);
+    if (!setting) throw testSettingsConflict();
+    return setting;
+  });
+}
+
+/** Keep the values out of the OAuth URL. Include the live value the selection would replace. */
+export function testSettingsHash(settings: TestSetting[]): string {
+  return createHash("sha256").update(JSON.stringify(settings.map(({ key, value, live }) => [key, value, live])))
+    .digest().subarray(0, 16).toString("base64url");
+}
+
+async function copyTestPatch(sql: Sql, bot: string, live: ConfigDeclaration, revision: number, copy: TestSettingsCopy): Promise<ConfigPatch> {
+  if (live.version === "0") throw new ApiError(409, "not_published", "Publish the bot before copying test settings.");
+  const selected = selectedTestSettings(await testSettings(sql, bot, live), copyKeys(copy));
+  const matches = "settings" in copy
+    ? selected.every((setting, i) => sameConfigValue(setting.value, copy.settings[i].value))
+    : testSettingsHash(selected) === copy.hash;
+  if (!matches) throw testSettingsConflict();
+  return { values: Object.fromEntries(selected.map(({ key, value }) => [key, value])), revision, schemaVersion: live.version };
+}
+
 export class BotConfig {
   private readonly db: Db;
   constructor(db: Db) { this.db = db; }
@@ -133,13 +196,16 @@ export class BotConfig {
   }
 
   async update(options: {
-    bot: string; actor: ConfigActor; scope: string; patch: ConfigPatch; guild?: string;
+    bot: string; actor: ConfigActor; scope: string; patch: ConfigEdit; guild?: string;
     // Called under the bot lock. Live schemas also hold a lock on the release pointer until commit.
-    declaration: (sql: Sql) => Promise<{ schema: ConfigSchema; version: string; notify: boolean; activeGuilds?: string[] }>;
+    declaration: (sql: Sql) => Promise<ConfigDeclaration & { notify: boolean; activeGuilds?: string[] }>;
   }): Promise<BotConfigView> {
     const { bot, actor, scope, guild, declaration } = options;
-    const patch = ConfigPatchSchema.parse(options.patch);
-    if (guild && patch.baseRevision === undefined) throw badRequest("Server settings need baseRevision. Reload the settings and try again.");
+    const edit = "keys" in options.patch ? { keys: options.patch.keys, hash: options.patch.hash }
+      : "settings" in options.patch ? CopyTestSettingsSchema.parse(options.patch) : ConfigPatchSchema.parse(options.patch);
+    if (!("values" in edit)) {
+      if (guild || scope !== "live") throw badRequest("Test settings can only be copied to the live bot's defaults.");
+    } else if (guild && edit.baseRevision === undefined) throw badRequest("Server settings need baseRevision. Reload the settings and try again.");
     return transaction(this.db, async sql => {
       // `for no key update`: this transaction never changes app_bots' key columns, and a plain `for update` would make
       // child tables' foreign-key inserts (preview_runs', say) wait on the bot's row for the whole save.
@@ -159,7 +225,8 @@ export class BotConfig {
       if (guild && scope === "live" && actor.rights === "owner" && (await sql.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) {
         throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
       }
-      const { schema, version, notify, activeGuilds } = await declaration(sql);
+      const declared = await declaration(sql);
+      const { schema, version, notify, activeGuilds } = declared;
       await sql.query("insert into bot_config (bot, scope) values ($1, $2) on conflict do nothing", [bot, scope]);
       const { rows: [base] } = await sql.query<ConfigRow>("select overrides, revision from bot_config where bot = $1 and scope = $2 for update", [bot, scope]);
       let row = base!;
@@ -168,6 +235,8 @@ export class BotConfig {
         const { rows: [found] } = await sql.query<ConfigRow>("select overrides, revision from bot_guild_config where bot = $1 and scope = $2 and guild = $3 for update", [bot, scope, guild]);
         row = found!;
       }
+      // The same bot lock serializes preview resets, preview edits and live writes. Read the offer after taking it.
+      const patch = "values" in edit ? edit : ConfigPatchSchema.parse(await copyTestPatch(sql, bot, declared, base!.revision, edit));
       if (row.revision !== patch.revision || version !== patch.schemaVersion || (guild && base!.revision !== patch.baseRevision)) throw conflict();
       const before = resolveConfigLayers(schema, base!.overrides, guild ? row.overrides : undefined).values;
       const overrides: ConfigOverrides = patch.resetAll ? {} : { ...row.overrides };

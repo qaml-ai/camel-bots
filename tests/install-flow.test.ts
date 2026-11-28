@@ -3,6 +3,10 @@
 // before webhook.incoming was dropped still finish) and `/camel add` and `/camel remove`.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { draftKey } from "../src/api/builder.ts";
+import { Bots, sourceHash } from "../src/api/bots.ts";
+import { Drafts } from "../src/api/drafts.ts";
+import { ApiError } from "../src/api/http.ts";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -29,7 +33,7 @@ const USERS = {
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
 };
 
-test("Add to Discord in one screen, and /camel add and remove", { skip, timeout: 120_000 }, async () => {
+test("Add to Discord in one screen, and /camel add and remove", { skip, timeout: 120_000 }, async t => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new LocalWorkerdExec();
@@ -119,6 +123,23 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.equal(first.searchParams.get("scope"), "bot applications.commands identify");
   assert.equal(first.searchParams.get("guild_id"), null);
 
+  await t.test("the install link accepts one list of up to 20 distinct offered config keys", async t => {
+    const keys = ["a".repeat(64), ...Array.from({ length: 19 }, (_, i) => `setting_${i}A`)];
+    const stateOf = (url: URL) => JSON.parse(Buffer.from(url.searchParams.get("state")!.split(".")[0]!, "base64url").toString());
+    assert.equal(Object.hasOwn(stateOf(first), "t"), false);
+    assert.equal(Object.hasOwn(stateOf(first), "th"), false);
+    // The full list is well-formed, but this bot has never offered these keys.
+    const unavailable = await call(ana, "GET", `/api/bots/${bot.id}/install?testSettings=${keys.join(",")}`);
+    assert.deepEqual([unavailable.status, unavailable.body.error.code], [409, "config_conflict"]);
+    t.mock.method(Bots.prototype, "testSettings", async () => keys.map(key => ({ key, value: true, live: false, field: { type: "boolean", label: key, default: false } })));
+    assert.deepEqual(stateOf(await link(`?testSettings=${keys.join(",")}`)).t, keys);
+    for (const value of ["", "a,", "a,a", "Upper", "a-b", "a,%20b", "a".repeat(65), [...keys, "extra"].join(","), "a&testSettings=b"]) {
+      const answer = await call(ana, "GET", `/api/bots/${bot.id}/install?testSettings=${value}`);
+      assert.deepEqual([answer.status, answer.body.error.code], [400, "invalid_request"], value);
+      assert.match(answer.body.error.message, /testSettings/);
+    }
+  });
+
   // Back from it: the app is in the server, and the bot's page opens its channel picker there, suggesting the server's
   // system channel. Nothing is released or bound until the channel is picked.
   install = { guild: GUILD, system: GENERAL };
@@ -186,8 +207,8 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   // Back in another browser (Discord's own, say), signed in as nobody or as someone else: the Discord account that
   // authorized must be the owner's. Then a page of its own says how it went, needing no session: which server (so a
   // wrong pick shows), the channel to pick next, and a way to add it to another server instead.
-  const page = async (cookie: string | null, state: string) => {
-    const response = await fetch(`${base}/auth/install/callback?code=install-2&state=${encodeURIComponent(state)}&guild_id=${GUILD}`, { headers: cookie ? { cookie } : {}, redirect: "manual" });
+  const page = async (cookie: string | null, state: string, code = "install-2", guild = GUILD) => {
+    const response = await fetch(`${base}/auth/install/callback?code=${code}&state=${encodeURIComponent(state)}&guild_id=${guild}`, { headers: cookie ? { cookie } : {}, redirect: "manual" });
     return { status: response.status, location: response.headers.get("location"), text: await response.text(), cache: response.headers.get("cache-control") };
   };
   install = { guild: GUILD, system: GENERAL };
@@ -378,4 +399,136 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1 and guild = $2", [echo.id, OTHER_GUILD])).rows, [{ all_channels: true, all_auto: true }]);
   assert.equal((await pool().query("select added_by from bot_public_servers where bot = $1 and guild = $2", [echo.id, OTHER_GUILD])).rows[0].added_by, USERS.bo.id);
 
+  await t.test("a server-side install copies chosen test settings after release and tolerates a stale selection", async t => {
+    const made = await call(ana, "POST", "/api/bots", { name: "greeter", description: "Greets members" });
+    assert.equal(made.status, 201);
+    const id = made.body.id, path = `/api/bots/${id}`, preview = `${path}/config?preview=true`;
+    const db = pool();
+    const drafts = new Drafts(db, bot => draftKey(publicUrl, bot), camelRun.v2DraftsConfig);
+    const repoId = await drafts.ensureRepo(id);
+    const source = `export const manifest = { storage: "server", config: {
+      greeting: { type: "text", label: "Greeting", default: "Hello" }, enabled: { type: "boolean", label: "Enabled", default: true },
+      farewell: { type: "text", label: "Farewell", default: "Bye" }
+    } }; export default { async message() {} };`;
+    await drafts.write(id, [{ path: "bot.ts", content: source }]);
+    await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [id, camelRun.commitRepo(repoId, { "bot.ts": source }), sourceHash({ "bot.ts": source })]);
+    const { revision, schemaVersion } = (await call(ana, "GET", preview)).body;
+    assert.equal((await call(ana, "PATCH", preview, { values: { greeting: "Welcome!", enabled: false, farewell: "See you!" }, revision, schemaVersion })).status, 200);
+    const state = async (query = "") => {
+      const link = await call(ana, "GET", `${path}/install${query}`);
+      assert.equal(link.status, 200);
+      return new URL(link.body.url).searchParams.get("state")!;
+    };
+    const overrides = async () => (await call(ana, "GET", `${path}/config`)).body.overrides;
+    const stale = await state("?testSettings=greeting,enabled");
+    const chosen = await state("?testSettings=enabled");
+    const sealed = JSON.parse(Buffer.from(stale.split(".")[0], "base64url").toString());
+    assert.deepEqual(sealed.t, ["greeting", "enabled"]);
+    assert.match(sealed.th, /^[A-Za-z0-9_-]{22}$/);
+    assert.ok(!JSON.stringify(sealed).includes("Welcome!"));
+    assert.equal((await call(ana, "GET", path)).body.releasedVersion, null);
+    const logs = t.mock.method(console, "log");
+    const errors = t.mock.method(console, "error");
+    const atBind: unknown[] = [];
+    let bindError: ApiError | undefined;
+    const bind = Bots.prototype.bind;
+    t.mock.method(Bots.prototype, "bind", async function (this: Bots, ...args: Parameters<Bots["bind"]>) {
+      if (args[0] === id) {
+        atBind.push(await overrides());
+        if (bindError) throw bindError;
+      }
+      return bind.apply(this, args);
+    });
+    installer = USERS.ana;
+    install = { guild: GUILD, webhook: { id: "700000000000000010", token: "t10", channel_id: GENERAL, guild_id: GUILD } };
+    const addedTo = (channel: string) => `/bots/${id}?added=1&guildId=${GUILD}&channelId=${channel}`;
+    assert.equal(await back(ana, chosen), `${addedTo(GENERAL)}&testSettings=1`);
+    assert.deepEqual(atBind, [{ enabled: false }], "the first bind already sees the chosen value");
+    assert.equal((await call(ana, "GET", path)).body.releasedVersion, 1);
+    assert.deepEqual(await overrides(), { enabled: false });
+    install = { guild: GUILD, webhook: { id: "700000000000000011", token: "t11", channel_id: PLAYGROUND, guild_id: GUILD } };
+    assert.equal(await back(ana, stale), `${addedTo(PLAYGROUND)}&testSettings=failed`);
+    const current = (await call(ana, "GET", path)).body;
+    assert.deepEqual(current.bindings.map((binding: { channelId: string }) => binding.channelId), [GENERAL, PLAYGROUND]);
+    assert.deepEqual(await overrides(), { enabled: false }, "enabled is stale, so greeting is not copied either");
+    assert.equal(await back(ana, await state()), addedTo(PLAYGROUND));
+    assert.deepEqual(await overrides(), { enabled: false });
+    const copies = logs.mock.calls.map(call => call.arguments[0]).filter(line => String(line).includes('"install_test_settings_copied"'));
+    assert.deepEqual(copies.map(line => JSON.parse(line)), [{ type: "install_test_settings_copied", bot: id, count: 1 }]);
+    const failures = errors.mock.calls.map(call => call.arguments[0]).filter(line => String(line).includes('"install_test_settings_failed"'));
+    assert.deepEqual(failures.map(line => JSON.parse(line)), [{ type: "install_test_settings_failed", bot: id, count: 2,
+      code: "config_conflict", error: "Test settings changed. Reload and try again." }]);
+
+    // The web owner picks next. Even an offered setting on an already released bot stays out of live config.
+    install = { guild: GUILD };
+    const greetingState = await state("?testSettings=greeting");
+    assert.equal(await back(ana, greetingState), `/bots/${id}?installed=1&guildId=${GUILD}`);
+    assert.deepEqual(await overrides(), { enabled: false });
+    // In Discord's browser, the callback's own picker completes the add as the person who made the link.
+    const picker = await page(null, greetingState);
+    assert.equal(picker.status, 200);
+    assert.deepEqual(await overrides(), { enabled: false });
+    const token = /name="t" value="([^"]+)"/.exec(picker.text)![1]!;
+    const hidden = await pick(HIDDEN, publicUrl, token);
+    assert.equal(hidden.status, 200);
+    assert.match(hidden.text, /class="notice" role="alert">the camel bots app can&#39;t see that channel: it&#39;s private/);
+    assert.doesNotMatch(hidden.text, /didn&#39;t go live/);
+    assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!" });
+    const retry = /name="t" value="([^"]+)"/.exec(hidden.text)![1]!;
+    const retryClaim = JSON.parse(Buffer.from(retry.split(".")[0], "base64url").toString());
+    assert.equal(retryClaim.tc, 1);
+    assert.ok(!("t" in retryClaim) && !("th" in retryClaim));
+    for (const form of [retry, token]) {
+      const picked = await pick(PLAYGROUND, publicUrl, form);
+      assert.equal(picked.status, 200);
+      assert.match(picked.text, /@greeter is live in #playground/);
+      assert.equal(picked.text.match(/<p>Your test setting is live too\.<\/p>/g)?.length, 1);
+      assert.doesNotMatch(picked.text, /didn&#39;t go live/);
+    }
+    // The original form is stale again if its selection no longer matches the current test values.
+    const beforeReplay = (await call(ana, "GET", preview)).body;
+    assert.equal((await call(ana, "PATCH", preview, { values: { greeting: "Hello again!" }, revision: beforeReplay.revision, schemaVersion: beforeReplay.schemaVersion })).status, 200);
+    const replayed = await pick(PLAYGROUND, publicUrl, token);
+    assert.match(replayed.text, /Your test settings didn&#39;t go live/);
+    assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!" });
+    assert.deepEqual((await db.query("select changed_keys from bot_config_audit where bot = $1 and scope = 'live' order by revision", [id])).rows,
+      [{ changed_keys: ["enabled"] }, { changed_keys: ["greeting"] }]);
+    assert.deepEqual((await db.query("select detail->'fields' as fields from bot_changes where bot = $1 and kind = 'settings' order by id", [id])).rows,
+      [{ fields: ["enabled"] }, { fields: ["greeting"] }]);
+    assert.equal(logs.mock.calls.filter(call => String(call.arguments[0]).includes('"install_test_settings_copied"')).length, 2);
+    assert.equal(errors.mock.calls.filter(call => String(call.arguments[0]).includes('"install_test_settings_failed"')).length, 2);
+
+    // A voice bot that reads no channel goes straight back to its page after the install.
+    await db.query(`update bot_versions set handlers = '{speech}', manifest = manifest || '{"listen": true}' where bot = $1`, [id]);
+    install = { guild: OTHER_GUILD };
+    const addedAll = `/bots/${id}?added=1&guildId=${OTHER_GUILD}&allChannels=1`;
+    const farewellState = await state("?testSettings=farewell");
+    // The key is still offered, but the test value changed during Discord authorization.
+    const edited = (await call(ana, "GET", preview)).body;
+    assert.equal((await call(ana, "PATCH", preview, { values: { farewell: "Goodnight!" }, revision: edited.revision, schemaVersion: edited.schemaVersion })).status, 200);
+    assert.equal(await back(ana, farewellState, "install-6", OTHER_GUILD), `${addedAll}&testSettings=failed`);
+    assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!" });
+    assert.ok((await call(ana, "GET", path)).body.bindings.some((binding: { guildId: string; allChannels?: boolean }) => binding.guildId === OTHER_GUILD && binding.allChannels));
+    // A live edit can leave the key on offer. The install still preserves what the owner just saved.
+    const beforeLiveEdit = await state("?testSettings=farewell");
+    const live = (await call(ana, "GET", `${path}/config`)).body;
+    assert.equal((await call(ana, "PATCH", `${path}/config`, { values: { farewell: "Later!" }, revision: live.revision, schemaVersion: live.schemaVersion })).status, 200);
+    assert.equal(await back(ana, beforeLiveEdit, "install-edited", OTHER_GUILD), `${addedAll}&testSettings=failed`);
+    assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!", farewell: "Later!" });
+    const currentState = await state("?testSettings=farewell");
+    assert.equal(await back(ana, currentState, "install-7", OTHER_GUILD), `${addedAll}&testSettings=1`);
+    assert.deepEqual(await overrides(), { enabled: false, greeting: "Welcome!", farewell: "Goodnight!" });
+    assert.equal(await back(ana, currentState, "install-8", OTHER_GUILD), `${addedAll}&testSettings=1`);
+
+    // The callback reports the copy even when the direct bind fails, in both browsers.
+    const latest = (await call(ana, "GET", preview)).body;
+    assert.equal((await call(ana, "PATCH", preview, { values: { greeting: "Good morning!", enabled: true }, revision: latest.revision, schemaVersion: latest.schemaVersion })).status, 200);
+    bindError = new ApiError(403, "channel_hidden", "That channel is private.");
+    const failedRedirect = await back(ana, await state("?testSettings=greeting"), "install-bind-failed", OTHER_GUILD);
+    assert.equal(failedRedirect, `/bots/${id}?installed=1&guildId=${OTHER_GUILD}&installError=That%20channel%20is%20private.&testSettings=1`);
+    const failedPage = await page(null, await state("?testSettings=enabled"), "install-bind-failed-page", OTHER_GUILD);
+    assert.equal(failedPage.status, 400);
+    assert.match(failedPage.text, /<p>That channel is private\.<\/p><p>Your test setting is live too\.<\/p>/);
+    assert.deepEqual(await overrides(), { enabled: true, greeting: "Good morning!", farewell: "Goodnight!" });
+  });
 });

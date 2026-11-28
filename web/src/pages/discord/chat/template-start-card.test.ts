@@ -11,14 +11,17 @@ vi.mock("react", async original => ({ ...await original<typeof import("react")>(
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
 vi.mock("@tanstack/react-query", () => ({ useMutation: (options: { mutationFn: () => Promise<string>; onSuccess: (url: string) => void }) => ({
-  mutate: () => options.mutationFn().then(options.onSuccess), isPending: false, isError: false,
+  mutate: () => options.mutationFn().then(options.onSuccess), mutateAsync: () => options.mutationFn().then(options.onSuccess), isPending: false, isError: false,
 }) }));
+// Its bot, and no test settings to offer: the install link at once, as before.
+vi.mock("@/api/queries", () => ({ errorText: String, useBot: () => ({ data: undefined }) }));
+vi.mock("@/pages/discord/bot/test-settings", () => ({ useInstallOffer: () => ({ open: ({ go }: { go: (keys: string[]) => Promise<unknown> }) => void go([]), checking: false, dialog: null }) }));
 const card = templateStartCard({ id: "s1", bot: "b1", slug: "dnd" }, "clatter");
 const buttons = (element: ReactElement) => {
   const rows = (element.props as { children: ReactElement[] }).children;
   const options = (rows[0].props as { children: ReactElement[] }).children;
   const install = (rows[1].props as { children: ReactElement }).children;
-  return { options: options.map(button => button.props as { disabled: boolean; onClick: () => void; children: string }), install: install.props as { onClick: () => Promise<void> } };
+  return { options: options.map(button => button.props as { disabled: boolean; onClick: () => void; children: string }), install: install.props as { onClick: () => void } };
 };
 
 it("a tap sends @name message once while sending, and busy buttons are disabled", async () => {
@@ -42,8 +45,9 @@ it("picked is the first clickable answer and Add it as it is opens the install U
   const view = buttons(TemplateStartActions({ card, answers, busy: false, send }));
   view.options[0].onClick();
   expect(send).toHaveBeenCalledExactlyOnceWith(`@clatter ${answers[0].message}`);
-  await view.install.onClick();
-  expect(mocks.install).toHaveBeenCalledWith("b1");
-  expect(mocks.open).toHaveBeenCalledWith("https://discord.test/install", "_blank", "noopener");
+  view.install.onClick();
+  // No test settings to carry: the link as ever.
+  expect(mocks.install).toHaveBeenCalledWith("b1", undefined, undefined);
+  await vi.waitFor(() => expect(mocks.open).toHaveBeenCalledWith("https://discord.test/install", "_blank", "noopener"));
   vi.unstubAllGlobals();
 });

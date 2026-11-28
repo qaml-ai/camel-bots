@@ -197,7 +197,10 @@ test("Configuration is one row on the tab; its window shows \"Values for\" only 
     const drafted = window(true, without, withSettings, 1, startOnDraft);
     expect(drafted).not.toContain(">Values for</label>");
     expect(drafted).toContain(">Server</label>");
-    expect(drafted).toContain("These are only for testing. After you publish, set the live settings here.");
+    expect(drafted).toContain("These are only for testing. When you publish, you can choose which ones to use live.");
+    // Its values are test values: the bot-wide choice says so.
+    expect(drafted).toContain("<span>Test defaults</span>");
+    expect(drafted).not.toContain("Bot defaults");
     expect(drafted).toContain("<form");
     expect(drafted).not.toContain("See them in Preview");
   }
@@ -206,7 +209,12 @@ test("Configuration is one row on the tab; its window shows \"Values for\" only 
   const unpublished = window(true, undefined, withSettings, null, true);
   expect(unpublished).not.toContain(">Values for</label>");
   expect(unpublished).toContain(">Server</label>");
-  expect(unpublished).toContain("These are only for testing. After you publish, set the live settings here.");
+  expect(unpublished).toContain("These are only for testing. When you publish, you can choose which ones to use live.");
+  expect(unpublished).toContain("<span>Test defaults</span>");
+  // The live bot's values: its bot-wide choice is the bot's defaults, and nothing reads the test settings' offer yet.
+  expect(live).toContain("<span>Bot defaults</span>");
+  expect(live).not.toContain("Test defaults");
+  expect(live).not.toContain("from testing");
   expect(unpublished).not.toMatch(/go live|goes live/);
   // A draft with none: the window says so.
   expect(window(true, undefined, without, null, true)).toContain("No settings yet. Ask camel-builder to add some");

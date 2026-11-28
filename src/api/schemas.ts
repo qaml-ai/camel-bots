@@ -1,7 +1,7 @@
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, VIDEO_STATES, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
 import { PUBLIC_TEXT_KINDS, PUBLIC_TEXT_MAX } from "../shared/bot-legal.ts";
-import { BotConfigViewSchema, ConfigPatchSchema, ConfigSchemaSchema } from "../runtime/config-schema.ts";
+import { BotConfigViewSchema, ConfigOptionSchema, ConfigPatchSchema, ConfigSchemaSchema, ConfigValueSchema, CopyTestSettingsSchema } from "../runtime/config-schema.ts";
 import { CONFIG_CHANNEL_KINDS } from "../shared/bot-config.ts";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
@@ -645,6 +645,9 @@ export const AppCheck = z.object({
 
 const botToken = z.string().trim().min(1).max(200);
 export const AppToken = z.object({ token: botToken }).meta({ id: "AppToken" });
+const TestSetting = z.object({
+  key: z.string(), field: ConfigOptionSchema, value: ConfigValueSchema, live: ConfigValueSchema,
+}).meta({ id: "TestSetting" });
 export const BotChanges = z.object({
   live: z.number().int().nullable().describe("The live version, or null"),
   liveLabel: z.string().nullable().describe("The live version's label, or null"),
@@ -654,6 +657,7 @@ export const BotChanges = z.object({
     .describe("What the saved code's manifest asks of Discord: channels (makes and manages threads and channels; its servers are asked for Manage Channels and Manage Threads), history (reads its channels' messages), moderation (kicks, bans, times out and renames members; Kick Members, Ban Members, Moderate Members and Manage Nicknames), roles (gives, takes and makes roles, and changes who may use the channels it made; Manage Roles), messages (deletes anyone's messages in its channels and DMs its servers' members; Manage Messages), manageChannels (reads, edits, locks, hides, copies and deletes any channel in its servers, and sets anyone's permissions there; Manage Channels and Manage Roles), manageRoles (edits and deletes any role in its servers below the app's own; Manage Roles), reactions (hears reactions in its channels and on its messages), members (hears members join and leave its servers, and lists their members; Discord's Server Members intent), presence (reads members' statuses and custom statuses and hears them change; Discord's Presence intent), edits (hears messages edited and deleted in its channels), voice (hears members join, leave and move between voice channels), boosts (hears its servers boosted), audit (reads its servers' audit logs and hears new entries; View Audit Log), invites (reads its servers' invites and their uses; Manage Server), listen (joins voice channels and hears what people say there, transcribed; Connect), speak (talks in the voice channels it joins, through a realtime voice model as its persona; Speak), playAudio (plays audio, music or sounds, from URLs or files in the voice channels it talks in), recordVoice (records the voice calls it is in when its code asks: camel says so in the channel), joinServers (asks people to authorize its own app and adds those who did to its servers; Create Invite), mentionEveryone (its messages ping @everyone and @here, 3 per channel an hour; Mention Everyone), mentionRoles (its messages ping the roles they mention), moveMembers (moves members between voice channels and disconnects them; Move Members and Connect), robloxRanks (changes people's ranks in Roblox groups with the group owner's Open Cloud key from its secrets), erlcCommands (runs commands in its ER:LC private server with the server's key from its secrets), manageExpressions (makes and deletes its servers' emojis and stickers; Create Expressions and Manage Expressions), pins (pins and unpins messages in its channels; Pin Messages), scheduledEvents (makes scheduled events in its servers, and changes and deletes its own; Create Events), manageEvents (changes and deletes anyone's scheduled events in its servers; Manage Events)"),
   commands: z.object({ added: z.array(z.string()), removed: z.array(z.string()) })
     .describe("Its commands (manifest names, in manifest order) the saved code adds and removes since the live version: all added when nothing is live, none either way when the saved code doesn't bundle or the live manifest isn't kept"),
+  testSettings: z.array(TestSetting).describe("Bot-wide test settings available to copy when publishing the first version with settings"),
 }).meta({ id: "BotChanges" });
 export const ResetDraft = z.object({
   target: z.union([z.enum(["live", "pre_brief"]), z.number().int().min(1)]).optional()
@@ -712,6 +716,8 @@ export const BotReach = z.object({
 }).meta({ id: "BotReach", description: "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot" });
 export const BotConfig = BotConfigViewSchema.meta({ id: "BotConfig" });
 export const SetBotConfig = ConfigPatchSchema.meta({ id: "SetBotConfig" });
+export const TestSettings = z.object({ settings: z.array(TestSetting) }).meta({ id: "TestSettings" });
+export const CopyTestSettings = CopyTestSettingsSchema.meta({ id: "CopyTestSettings" });
 export const ConfigurableBot = z.object({
   id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(),
   rights: z.enum(["owner", "manager"]).describe("owner: the caller owns the bot; manager: they manage this server"),
