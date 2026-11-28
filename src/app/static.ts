@@ -92,6 +92,7 @@ export function serveWeb(dir: string, options: {
     }
     if (SERVER_PATHS.test(path)) return null;
     const file = normalize(join(root, (options.staging && STAGING_ICONS[path]) || path));
+    if (file === join(root, "_headers")) return missing();
     if (!file.startsWith(root + sep) && file !== root) return null;
     const asset = file.startsWith(join(root, "assets") + sep);
     // Activity files and their assets directory must be inside this build, including when a path is a symlink.

@@ -1,0 +1,17 @@
+# Prevent clickjacking by denying framing for the main app.
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+# Keep the invite token out of every Referer.
+/join/*
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+
+# Discord frames the Activity. The Worker also deletes X-Frame-Options
+# from Activity responses fetched through the ASSETS binding.
+/activity
+  ! X-Frame-Options
+/activity/*
+  ! X-Frame-Options
