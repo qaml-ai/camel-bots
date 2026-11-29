@@ -101,9 +101,9 @@ describe("template Quick-Start", () => {
     expect(view.querySelectorAll("input[name=quick-start-app]")).toHaveLength(2);
     expect(view.querySelector("textarea")?.value).toBe("");
     expect(view.textContent).toContain("Create & Add to Discord");
-    // Progressive disclosure: picture picker & Look checkbox stay collapsed until the user taps Edit or the avatar.
+    // Progressive disclosure: picture picker & Look checkbox stay collapsed until the user taps Change picture or the avatar.
     expect(view.querySelector("input[type=file]")).toBeNull();
-    const edit = [...view.querySelectorAll("button")].find((button) => button.textContent === "Edit");
+    const edit = [...view.querySelectorAll("button")].find((button) => button.textContent === "Change picture");
     expect(edit).toBeDefined();
     edit!.click();
     await vi.waitFor(() => expect(view.querySelector("input[type=file]")).not.toBeNull());

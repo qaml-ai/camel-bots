@@ -12,8 +12,8 @@ export function mockRewards(state: MockState, search: string): Rewards {
   const now = new Date(), empty = !enabled || !live || mode === "empty";
   const people = empty ? 0 : mode === "cap" ? REWARDS.person.cap : Math.min(8, REWARDS.person.cap);
   const servers = empty ? 0 : mode === "cap" ? REWARDS.server.cap : Math.min(2, REWARDS.server.cap);
-  const waiting = !empty && mode === "waiting" ? 3 : 0;
-  const paidPeople = Math.max(0, people * REWARDS.person.credits - (waiting ? 1 : 0));
+  const waiting = !empty && mode === "waiting" ? 7 : 0;
+  const paidPeople = Math.max(0, people * REWARDS.person.credits - (waiting ? 5 : 0));
   const paidServers = Math.max(0, servers * REWARDS.server.credits - (waiting ? 2 : 0));
   const codeCredits = (state.redeemedCodes?.length ?? 0) * REWARDS.code.credits;
   return { enabled, live, totalCredits: paidPeople + paidServers + codeCredits, waitingCredits: waiting,
