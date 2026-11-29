@@ -187,6 +187,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   ISSUE_REPORT_FROM: off("Sets the production sender address."),
   MAIL: off("Controls operational mail delivery."),
   MCP_WIN_BACK: off("Controls owner win-back notices."),
+  MONEY_JOBS: off("Controls the Worker's money jobs: credit expiry, v2 run settlement, free tier, made-with, creators, rewards and referrals. The eval node omits these ticks."),
   OPS_ALERT_TO: off("Routes production alerts."),
   OPS_READ_TOKEN: off("Authenticates read-only operator requests."),
   OPS_TOKEN: off("Authenticates production operators."),
