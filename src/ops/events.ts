@@ -48,6 +48,9 @@ export type OpsEventKind =
   | "smoke_ok" | "smoke_failed" | "smoke_skipped"
   // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
   | "ai_calls"
+  // A bot crossed a SQLite usage cap (observe-only, nothing is refused; src/storage/cap-observed.ts): the bot, the cap
+  // (daily_write, daily_read, event_read), its limit and the value, once per bot, cap and UTC day.
+  | "sqlite_cap_observed"
   // A node could not configure camelRun's end-user credits as it started (still trying), and its
   // success after (src/app/node.ts startCredits): the watcher's end_user_credits.
   | "end_user_credits_unconfigured" | "end_user_credits_configured"

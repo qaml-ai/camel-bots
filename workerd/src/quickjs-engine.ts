@@ -105,6 +105,8 @@ export interface ExecuteResult {
   databaseSizeBytes?: number;
   /** Per-execution DO SQLite row metering reported by `BotShardDO` when native SQL ran. */
   sqlStats?: SqlExecStats;
+  /** First crossings of SQLite usage caps today (observe-only; see shard-quota.ts), for the node to record. */
+  capsObserved?: Array<{ cap: string; limit: number; value: number; day: string }>;
 }
 
 export type WireMessage =
