@@ -219,6 +219,8 @@ export interface StartSessionRequest {
   settings: CallWorkerSettings;
   callbackUrl?: string;
   occupants?: VoiceOccupantInput[];
+  /** True ONLY when `occupants` is a complete channel snapshot (e.g. from GUILD_CREATE-seeded gateway VoiceStates). */
+  occupantsComplete?: boolean;
 }
 
 export interface WorkerLike {
@@ -365,7 +367,8 @@ class ManagedCallWorker {
   private readonly baseIgnore: string[];
   private readonly baseSpeakers: Record<string, string>;
   private readonly occupants = new Map<string, TrackedOccupant>();
-  private occupantStateKnown = false;
+  private readonly leftUsers = new Set<string>();
+  private readonly occupantsComplete: boolean;
   private lastPeopleKey = "";
   private emptyTimer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
@@ -410,8 +413,8 @@ class ManagedCallWorker {
     };
     void this.credentialsReady.promise.catch(() => {});
 
+    this.occupantsComplete = input.occupantsComplete === true;
     if (Array.isArray(input.occupants)) {
-      this.occupantStateKnown = true;
       for (const occ of input.occupants) {
         if (!occ || typeof occ.userId !== "string" || !occ.userId) continue;
         if (this.botUserId && occ.userId === this.botUserId) continue;
@@ -492,21 +495,26 @@ class ManagedCallWorker {
   private computePeople(): { speakers: Record<string, string>; ignore: string[] } {
     const speakers: Record<string, string> = {};
     const ignore = new Set<string>(this.baseIgnore);
-    if (!this.occupantStateKnown) {
+    if (!this.occupantsComplete) {
       for (const [id, name] of Object.entries(this.baseSpeakers)) {
+        if (this.botUserId && id === this.botUserId) continue;
+        if (this.leftUsers.has(id)) continue;
         if (Object.keys(speakers).length < MAX_SPEAKERS) speakers[id] = name;
       }
     }
     for (const [id, member] of this.occupants) {
       if (this.botUserId && id === this.botUserId) continue;
       if (member.bot) {
+        delete speakers[id];
         ignore.add(id);
       } else if (
         (!this.channelId || member.channelId === this.channelId) &&
         member.name &&
-        Object.keys(speakers).length < MAX_SPEAKERS
+        (id in speakers || Object.keys(speakers).length < MAX_SPEAKERS)
       ) {
         speakers[id] = member.name;
+      } else if (this.channelId && member.channelId !== this.channelId) {
+        delete speakers[id];
       }
     }
     return { speakers, ignore: [...ignore] };
@@ -530,7 +538,7 @@ class ManagedCallWorker {
   }
 
   private scheduleEmptyCheck(): void {
-    if (this.closed || this.leavingLocally || !this.connected || !this.channelId || !this.occupantStateKnown) {
+    if (this.closed || this.leavingLocally || !this.connected || !this.channelId || !this.occupantsComplete) {
       this.clearEmptyTimer();
       return;
     }
@@ -630,10 +638,12 @@ class ManagedCallWorker {
         const name = memberDisplayName(member) || before?.name || "";
         if (!channelId) {
           this.occupants.delete(userId);
+          this.leftUsers.add(userId);
         } else {
           this.occupants.set(userId, { channelId, name, bot: isOtherBot });
+          if (this.channelId && channelId === this.channelId) this.leftUsers.delete(userId);
+          else if (this.channelId && channelId !== this.channelId) this.leftUsers.add(userId);
         }
-        this.occupantStateKnown = true;
         const joinedHuman = Boolean(
           this.channelId &&
             channelId === this.channelId &&
@@ -981,8 +991,9 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
     type: "lost" | "transcript" | "recording" | "turn" | "people",
     payload: unknown,
   ): Promise<void> {
+    const session = managed.session;
     if (options.onEvent) {
-      await options.onEvent({ type, session: managed.session, app: managed.app, guild: managed.guild, payload });
+      await options.onEvent({ type, session, app: managed.app, guild: managed.guild, payload });
     }
     if (!managed.callbackUrl) return;
     try {
@@ -994,7 +1005,7 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
         },
         body: serializeVoiceJson({
           type,
-          session: managed.session,
+          session,
           app: managed.app,
           guild: managed.guild,
           payload,
@@ -1004,7 +1015,7 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
     } catch (error) {
       log("voice_worker_callback_failed", {
         type,
-        session: managed.session,
+        session,
         guild: managed.guild,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -1112,6 +1123,7 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
         settings,
         ...(typeof input.callbackUrl === "string" ? { callbackUrl: input.callbackUrl } : {}),
         ...(Array.isArray(input.occupants) ? { occupants: input.occupants } : {}),
+        ...(typeof input.occupantsComplete === "boolean" ? { occupantsComplete: input.occupantsComplete } : {}),
       },
       workerFactory,
       callTimeoutMs,

@@ -20,7 +20,7 @@
  */
 
 import { PresenceFeed, Presences, presencesOff } from "../../src/discord/presences.ts";
-import { VoiceStates, type VoiceChange } from "../../src/discord/server-events.ts";
+import { VoiceStates, type VoiceChange, type VoiceOccupant } from "../../src/discord/server-events.ts";
 import { HostError } from "../../src/discord/manage.ts";
 import { limitHit } from "../../src/ops/limit-hits.ts";
 import type { MemberPresence } from "../../src/types.ts";
@@ -1247,9 +1247,16 @@ export class AppGatewayPoolController {
 
         let voiceObserved = false;
         let voiceChange: VoiceChange | null = null;
+        let channelOccupants: VoiceOccupant[] | null = null;
         if (payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE" || payload.t === "VOICE_STATE_UPDATE") {
           voiceChange = conn.voiceStates.observe(payload.t, payload.d);
           voiceObserved = payload.t === "VOICE_STATE_UPDATE";
+          if (voiceObserved && payload.d && typeof payload.d === "object") {
+            const vs = payload.d as { guild_id?: unknown; channel_id?: unknown };
+            if (typeof vs.guild_id === "string" && typeof vs.channel_id === "string" && vs.channel_id) {
+              channelOccupants = conn.voiceStates.channelOccupants(vs.guild_id, vs.channel_id);
+            }
+          }
         }
 
         if (payload.t && this.#dispatchQueue && FORWARDED_GATEWAY_EVENTS.has(payload.t)) {
@@ -1263,6 +1270,7 @@ export class AppGatewayPoolController {
             meta: { session: conn.sessionId, seq: typeof payload.s === "number" ? payload.s : conn.seq },
             receivedAt: conn.lastDispatchAt,
             ...(voiceObserved ? { voiceObserved: true, voiceChange } : {}),
+            ...(channelOccupants ? { channelOccupants } : {}),
           };
           this.#dispatchQueue.enqueue(envelope);
         }

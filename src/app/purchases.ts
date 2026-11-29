@@ -94,6 +94,10 @@ export interface PurchasesOptions {
   reconcileMs?: number;
   /** How far back the reconciler lists packs, in days (31). */
   packWindowDays?: number;
+  /** How long the `ops_state` serialization lease stays valid without renewal (120 s). */
+  leaseSeconds?: number;
+  /** How often an active `exclusive()` run renews its `ops_state` lease (40 s). */
+  leaseRenewMs?: number;
 }
 
 /** A credit_purchases row, as read. */
@@ -114,6 +118,21 @@ interface MonthRow {
 /** A product whose SKU id Discord doesn't list with its type: its purchases wait (checkSkus). */
 class Held extends Error {
   constructor(product: CreditProduct) { super(`${product}'s SKU is not confirmed in Discord (credit_skus_wrong): its purchases wait`); this.name = "Held"; }
+}
+
+/** Thrown when `Purchases.exclusive()` loses its `ops_state` lease (renewal failed, expired, or taken by another worker). */
+export class PurchasesLeaseLostError extends Error {
+  constructor(message = "Purchases lease lost") {
+    super(message);
+    this.name = "PurchasesLeaseLostError";
+  }
+}
+
+interface ActiveLease {
+  token: string;
+  leaseSeconds: number;
+  lost: boolean;
+  controller: AbortController;
 }
 
 const utcDay = (at: Date | number) => new Date(at).toISOString().slice(0, 10);
@@ -146,6 +165,8 @@ export class Purchases implements PaidCredits {
   private readonly confirmed = new Set<CreditProduct>();
   /** Stopped (a drain): no round starts, an event received included; the one under way finishes (settled). */
   private stopped = false;
+  /** Currently held `ops_state` serialization lease for an in-flight `exclusive()` call. */
+  private activeLease?: ActiveLease;
 
   constructor(options: PurchasesOptions) {
     this.options = options;
@@ -192,6 +213,38 @@ export class Purchases implements PaidCredits {
     }).finally(() => { this.running = undefined; });
   }
 
+  private markLeaseLost(lease: ActiveLease, reason: string): void {
+    if (lease.lost) return;
+    lease.lost = true;
+    lease.controller.abort(new PurchasesLeaseLostError(reason));
+    console.error(JSON.stringify({ type: "purchases_lease_lost", node: this.options.node, reason }));
+  }
+
+  private assertLeaseHeld(): void {
+    const lease = this.activeLease;
+    if (!lease) return;
+    if (lease.lost || lease.controller.signal.aborted) {
+      const reason = lease.controller.signal.reason;
+      throw reason instanceof PurchasesLeaseLostError
+        ? reason
+        : new PurchasesLeaseLostError(typeof reason === "string" ? reason : "Purchases lease lost");
+    }
+  }
+
+  private async verifyLeaseHeld(): Promise<void> {
+    this.assertLeaseHeld();
+    const lease = this.activeLease;
+    if (!lease) return;
+    const { rowCount } = await this.options.db.query(
+      `select 1 from ops_state where key = $1 and value = $2 and updated_at >= now() - make_interval(secs => $3)`,
+      [PURCHASES_LEASE_KEY, lease.token, lease.leaseSeconds],
+    );
+    if (!rowCount) {
+      this.markLeaseLost(lease, "lease row missing, expired, or taken by another worker");
+      throw new PurchasesLeaseLostError("lease row missing, expired, or taken by another worker");
+    }
+  }
+
   /**
    * Support repair and the background round must not race a grant against a refund on another node or Worker.
    * Uses an expiring `ops_state` row lease with separate short queries (matching `worker-rounds.ts`) instead of an
@@ -200,23 +253,40 @@ export class Purchases implements PaidCredits {
    */
   private async exclusive<T>(work: () => Promise<T>): Promise<T | undefined> {
     const token = randomUUID();
+    const leaseSeconds = this.options.leaseSeconds ?? PURCHASES_LEASE_SECONDS;
+    const renewMs = this.options.leaseRenewMs ?? PURCHASES_LEASE_RENEW_MS;
     const { rows } = await this.options.db.query(
       `insert into ops_state (key, value, updated_at) values ($1, $2, now())
        on conflict (key) do update set value = excluded.value, updated_at = now()
        where ops_state.updated_at < now() - make_interval(secs => $3)
        returning key`,
-      [PURCHASES_LEASE_KEY, token, PURCHASES_LEASE_SECONDS],
+      [PURCHASES_LEASE_KEY, token, leaseSeconds],
     );
     if (!rows.length) return undefined;
+    const lease: ActiveLease = { token, leaseSeconds, lost: false, controller: new AbortController() };
+    this.activeLease = lease;
     let renewing: Promise<unknown> | undefined;
     let done = false;
     const timer = setInterval(() => {
-      if (done || renewing) return;
+      if (done || lease.lost || renewing) return;
       renewing = this.options.db
-        .query("update ops_state set updated_at = now() where key = $1 and value = $2", [PURCHASES_LEASE_KEY, token])
-        .catch(() => {})
+        .query(
+          `update ops_state set updated_at = now()
+           where key = $1 and value = $2 and updated_at >= now() - make_interval(secs => $3)`,
+          [PURCHASES_LEASE_KEY, token, leaseSeconds],
+        )
+        .then((res) => {
+          if (!res.rowCount) {
+            clearInterval(timer);
+            this.markLeaseLost(lease, "lease renewal returned 0 rows (expired or taken by another worker)");
+          }
+        })
+        .catch((error) => {
+          clearInterval(timer);
+          this.markLeaseLost(lease, `lease renewal failed: ${clip(error)}`);
+        })
         .finally(() => { renewing = undefined; });
-    }, PURCHASES_LEASE_RENEW_MS);
+    }, renewMs);
     (timer as { unref?: () => void }).unref?.();
     try {
       return await work();
@@ -224,6 +294,7 @@ export class Purchases implements PaidCredits {
       done = true;
       clearInterval(timer);
       await renewing;
+      if (this.activeLease === lease) this.activeLease = undefined;
       await this.options.db.query("delete from ops_state where key = $1 and value = $2", [PURCHASES_LEASE_KEY, token]).catch(() => {});
     }
   }
@@ -259,18 +330,31 @@ export class Purchases implements PaidCredits {
     }
     const reconcile = Date.now() - lastReconciledMs >= reconcileMs;
     if (!reconcile && lastReconciledMs > this.reconciledAt) this.reconciledAt = lastReconciledMs;
-    if (this.confirmed.size < CREDIT_PRODUCTS.length && (reconcile || !this.skusChecked)) await this.checkSkus();
+    if (this.confirmed.size < CREDIT_PRODUCTS.length && (reconcile || !this.skusChecked)) {
+      await this.verifyLeaseHeld();
+      await this.checkSkus();
+    }
+    await this.verifyLeaseHeld();
     const events = await this.handleEvents();
+    await this.verifyLeaseHeld();
     await this.consumeDue();
+    await this.verifyLeaseHeld();
     await this.endDue();
     if (reconcile) {
+      await this.verifyLeaseHeld();
       await this.reconcile();
+      await this.verifyLeaseHeld();
       const finishedAt = Date.now();
       this.reconciledAt = finishedAt;
+      const lease = this.activeLease;
       await this.options.db.query(
-        `insert into ops_state (key, value, updated_at) values ($1, $2, now())
+        `insert into ops_state (key, value, updated_at)
+         select $1, $2, now()
+         where $3::text is null or exists (
+           select 1 from ops_state where key = $4 and value = $3 and updated_at >= now() - make_interval(secs => $5)
+         )
          on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
-        [PURCHASES_RECONCILED_AT_KEY, String(finishedAt)],
+        [PURCHASES_RECONCILED_AT_KEY, String(finishedAt), lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
       );
     }
     return { events };
@@ -314,12 +398,28 @@ export class Purchases implements PaidCredits {
    */
   private async handleEvents(): Promise<number> {
     const { db, node } = this.options;
+    await this.verifyLeaseHeld();
     const { rows } = await db.query("select id, type, data, tries from credit_events where done_at is null and next_at <= now() order by id limit 50");
     for (const row of rows) {
+      await this.verifyLeaseHeld();
       try {
         await this.handle(row.type, row.data);
-        await db.query("update credit_events set done_at = now(), error = null where id = $1", [row.id]);
+        await this.verifyLeaseHeld();
+        const lease = this.activeLease;
+        const done = await db.query(
+          `update credit_events set done_at = now(), error = null
+           where id = $1 and ($2::text is null or exists (
+             select 1 from ops_state where key = $3 and value = $2 and updated_at >= now() - make_interval(secs => $4)
+           ))`,
+          [row.id, lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
+        );
+        if (lease && !done.rowCount) {
+          this.markLeaseLost(lease, "lease lost before marking credit_events done");
+          throw new PurchasesLeaseLostError("lease lost before marking credit_events done");
+        }
       } catch (error) {
+        if (error instanceof PurchasesLeaseLostError) throw error;
+        await this.verifyLeaseHeld();
         const held = error instanceof Held;
         const tries = row.tries + (held ? 0 : 1);
         if (tries >= EVENT_TRIES) {
@@ -363,6 +463,7 @@ export class Purchases implements PaidCredits {
 
   /** Write what Discord says of an entitlement (deleted stays deleted; a subscription once known is kept); the row. */
   private async record(e: Entitlement, product: CreditProduct): Promise<PurchaseRow> {
+    await this.verifyLeaseHeld();
     const { rows: [row] } = await this.options.db.query(`
       insert into credit_purchases (entitlement, owner, sku, product, type, test, subscription, starts_at, ends_at, deleted, deleted_at, consumed_at)
       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, case when $10 then now() end, case when $11 then now() end)
@@ -379,6 +480,28 @@ export class Purchases implements PaidCredits {
   /** A pack's credits, once (key `discord:<entitlement>`). */
   private async grantPack(row: PurchaseRow): Promise<void> {
     if (row.granted_at) return;
+    await this.verifyLeaseHeld();
+    const lease = this.activeLease;
+    const { rows: [fence] } = await this.options.db.query<{
+      deleted: boolean;
+      granted_at: Date | null;
+      clawed_back_at: Date | null;
+      lease_ok: boolean;
+    }>(
+      `select p.deleted, p.granted_at, p.clawed_back_at,
+         ($2::text is null or exists (
+           select 1 from ops_state
+           where key = $3 and value = $2 and updated_at >= now() - make_interval(secs => $4)
+         )) as lease_ok
+       from credit_purchases p
+       where p.entitlement = $1`,
+      [row.entitlement, lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
+    );
+    if (lease && !fence?.lease_ok) {
+      this.markLeaseLost(lease, "lease lost before pack grant");
+      throw new PurchasesLeaseLostError("lease lost before pack grant");
+    }
+    if (!fence || fence.deleted || fence.granted_at || fence.clawed_back_at) return;
     const credits = PRODUCT_CREDITS[row.product];
     await this.options.credits.grant(row.owner, {
       amount: microOfCredits(credits), key: `discord:${row.entitlement}`, reference: `${credits} credits bought in Discord${row.test ? " (test)" : ""}`,
@@ -395,12 +518,15 @@ export class Purchases implements PaidCredits {
    */
   private async consume(row: PurchaseRow): Promise<void> {
     if (row.consumed_at || !row.granted_at || row.deleted || row.product === "plan") return;
+    await this.verifyLeaseHeld();
     const { db, rest } = this.options;
     try {
       await rest.post(`/applications/${this.applicationId}/entitlements/${row.entitlement}/consume`);
       await db.query("update credit_purchases set consumed_at = now(), consume_error = null where entitlement = $1", [row.entitlement]);
       row.consumed_at = new Date();
     } catch (error) {
+      if (error instanceof PurchasesLeaseLostError) throw error;
+      this.assertLeaseHeld();
       const tries = row.consume_tries + 1;
       const waitS = Math.min(1800, 30 * 2 ** (tries - 1));
       await db.query("update credit_purchases set consume_tries = $2, consume_after = now() + make_interval(secs => $3), consume_error = $4 where entitlement = $1", [row.entitlement, tries, waitS, clip(error)]);
@@ -410,18 +536,27 @@ export class Purchases implements PaidCredits {
 
   /** Packs granted and not consumed whose next try is due. */
   private async consumeDue(): Promise<void> {
+    await this.verifyLeaseHeld();
     const { rows } = await this.options.db.query(`
       select * from credit_purchases where granted_at is not null and consumed_at is null and not deleted and product <> 'plan'
         and (consume_after is null or consume_after <= now()) order by granted_at limit 20`);
-    for (const row of rows as PurchaseRow[]) if (this.confirmed.has(row.product)) await this.consume(row);
+    for (const row of rows as PurchaseRow[]) {
+      await this.verifyLeaseHeld();
+      if (this.confirmed.has(row.product)) await this.consume(row);
+    }
   }
 
   /** Plans whose end passed, ended (the reconciler would see them too; this needs no Discord read). */
   private async endDue(): Promise<void> {
     if (!this.confirmed.has("plan")) return;
+    await this.verifyLeaseHeld();
     const { rows } = await this.options.db.query("select * from credit_purchases where product = 'plan' and ended_at is null and not deleted and ends_at <= now() order by ends_at limit 20");
     for (const row of rows as PurchaseRow[]) {
-      await this.endPlan(row).catch(error => console.error(JSON.stringify({ type: "plan_end_failed", entitlement: row.entitlement, error: clip(error) })));
+      await this.verifyLeaseHeld();
+      await this.endPlan(row).catch(error => {
+        if (error instanceof PurchasesLeaseLostError) throw error;
+        console.error(JSON.stringify({ type: "plan_end_failed", entitlement: row.entitlement, error: clip(error) }));
+      });
     }
   }
 
@@ -469,6 +604,7 @@ export class Purchases implements PaidCredits {
 
   /** Shared status and entitlement links: support repairs must give the wallet the same state as events. */
   private async recordSubscription(s: Subscription): Promise<void> {
+    await this.verifyLeaseHeld();
     const { db } = this.options;
     await db.query(`
       insert into credit_subscriptions (subscription, owner, status, period_end) values ($1, $2, $3, $4)
@@ -486,6 +622,7 @@ export class Purchases implements PaidCredits {
    * it ran) gets nothing: its credits would expire as they came. Earlier months not yet ended are marked ended.
    */
   private async grantMonth(s: Subscription, entitlement: PurchaseRow, start: string, end: string | null): Promise<void> {
+    await this.verifyLeaseHeld();
     const { db, credits } = this.options;
     const { rows: [month] } = await db.query("select * from credit_plan_months where subscription = $1 and period_start = $2", [s.id, start]);
     if (month?.granted_at) {
@@ -502,6 +639,30 @@ export class Purchases implements PaidCredits {
     [s.user_id, s.id, start]);
     for (const earlier of open as MonthRow[]) await this.expireMonth(earlier);
     const amount = PRODUCT_CREDITS.plan;
+    await this.verifyLeaseHeld();
+    const lease = this.activeLease;
+    const { rows: [fence] } = await db.query<{
+      deleted: boolean;
+      ended_at: Date | null;
+      clawed_back_at: Date | null;
+      month_granted: boolean;
+      lease_ok: boolean;
+    }>(
+      `select p.deleted, p.ended_at, p.clawed_back_at,
+         exists (select 1 from credit_plan_months m where m.subscription = $2 and m.period_start = $3 and m.granted_at is not null) as month_granted,
+         ($4::text is null or exists (
+           select 1 from ops_state
+           where key = $5 and value = $4 and updated_at >= now() - make_interval(secs => $6)
+         )) as lease_ok
+       from credit_purchases p
+       where p.entitlement = $1`,
+      [entitlement.entitlement, s.id, start, lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
+    );
+    if (lease && !fence?.lease_ok) {
+      this.markLeaseLost(lease, "lease lost before plan month grant");
+      throw new PurchasesLeaseLostError("lease lost before plan month grant");
+    }
+    if (!fence || fence.deleted || fence.ended_at || fence.clawed_back_at || fence.month_granted) return;
     await db.query(`
       insert into credit_plan_months (subscription, period_start, owner, entitlement, test, period_end, credits) values ($1, $2, $3, $4, $5, $6, $7)
       on conflict (subscription, period_start) do update set period_end = coalesce(excluded.period_end, credit_plan_months.period_end)`,
@@ -524,6 +685,7 @@ export class Purchases implements PaidCredits {
 
   /** A plan month over (the next came, or the plan ended): recorded. camelRun takes what is left of its lot away at its end. */
   private async expireMonth(month: MonthRow): Promise<void> {
+    await this.verifyLeaseHeld();
     await this.options.db.query("update credit_plan_months set expired_at = now() where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, month.period_start]);
   }
 
@@ -531,12 +693,14 @@ export class Purchases implements PaidCredits {
   private async endPlan(row: PurchaseRow): Promise<void> {
     if (row.ended_at) return;
     this.hold("plan");
+    await this.verifyLeaseHeld();
     const { db } = this.options;
     // Its months by subscription; before Discord said which, the person's months from before the end (a later plan's are after it).
     const { rows } = row.subscription
       ? await db.query("select * from credit_plan_months where subscription = $1 and granted_at is not null and expired_at is null", [row.subscription])
       : await db.query("select * from credit_plan_months where owner = $1 and granted_at is not null and expired_at is null and period_start < $2", [row.owner, row.ends_at]);
     for (const month of rows as MonthRow[]) await this.expireMonth(month);
+    await this.verifyLeaseHeld();
     await db.query("update credit_purchases set ended_at = now() where entitlement = $1 and ended_at is null", [row.entitlement]);
     console.log(JSON.stringify({ type: "plan_ended", owner: row.owner, entitlement: row.entitlement, months: rows.length, test: row.test }));
     this.onPlan?.(row.owner);
@@ -551,6 +715,7 @@ export class Purchases implements PaidCredits {
    */
   private async clawback(row: PurchaseRow): Promise<void> {
     if (row.clawed_back_at) return;
+    await this.verifyLeaseHeld();
     const { db, credits } = this.options;
     let months: MonthRow[] = [];
     let total = 0;
@@ -562,12 +727,25 @@ export class Purchases implements PaidCredits {
       total = months.reduce((sum, month) => sum + microOfCredits(month.credits), 0);
     } else if (row.granted_at) total = microOfCredits(row.credits ?? PRODUCT_CREDITS[row.product]);
     // What to take, and what is owed, decided before camelRun is asked: a retry, or another node, asks the same.
-    await db.query("update credit_purchases set clawback = $2 where entitlement = $1 and clawback is null", [row.entitlement, total]);
-    const { rows: [decided] } = await db.query("select clawback, unrecovered from credit_purchases where entitlement = $1", [row.entitlement]);
+    await this.verifyLeaseHeld();
+    const lease = this.activeLease;
+    await db.query(
+      `update credit_purchases set clawback = $2
+       where entitlement = $1 and clawback is null and clawed_back_at is null
+         and ($3::text is null or exists (
+           select 1 from ops_state
+           where key = $4 and value = $3 and updated_at >= now() - make_interval(secs => $5)
+         ))`,
+      [row.entitlement, total, lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
+    );
+    await this.verifyLeaseHeld();
+    const { rows: [decided] } = await db.query("select clawback, unrecovered, clawed_back_at from credit_purchases where entitlement = $1", [row.entitlement]);
+    if (!decided || decided.clawed_back_at) return;
     let amount = Number(decided.clawback);
     let owed = Number(decided.unrecovered ?? 0);
     const product = row.product === "plan" ? "camelBot Plus" : `${row.credits ?? PRODUCT_CREDITS[row.product]} credits`;
     for (let attempt = 0; amount > 0; attempt++) {
+      await this.verifyLeaseHeld();
       // A refunded plan takes its month's lot first; a pack, credit that never expires (camelRun's order for a refund).
       const lotMonth = months.find(month => month.lot);
       const posted = await credits.refund(row.owner, {
@@ -580,14 +758,17 @@ export class Purchases implements PaidCredits {
       const less = Math.min(amount, posted.refundable);
       owed += amount - less;
       amount = less;
+      await this.verifyLeaseHeld();
       await db.query("update credit_purchases set clawback = $2, unrecovered = $3 where entitlement = $1", [row.entitlement, amount, owed]);
     }
     if (owed > 0) {
+      await this.verifyLeaseHeld();
       await credits.adjust(row.owner, {
         amount: -owed, key: `discord-refund-debt:${row.entitlement}`, reference: `Refunded in Discord: ${product}, credits already spent`,
         metadata: { entitlement: row.entitlement, product: row.product, test: row.test, owed: true },
       });
     }
+    await this.verifyLeaseHeld();
     await db.query(`update credit_purchases set clawed_back_at = now(), clawed_back = $2, unrecovered = $3, ended_at = case when product = 'plan' then coalesce(ended_at, now()) end
       where entitlement = $1 and clawed_back_at is null`, [row.entitlement, amount, owed]);
     for (const month of months) {
@@ -651,6 +832,7 @@ export class Purchases implements PaidCredits {
     }
     await this.checkSkus(true);
     this.hold(product!);
+    await this.verifyLeaseHeld();
     const row = await this.record(e, product!);
     if (row.deleted || row.clawed_back_at || row.ended_at || row.owner !== owner || row.sku !== e.sku_id) fail("Recorded entitlement changed or was revoked during verification");
     if (subscription) {
@@ -667,18 +849,23 @@ export class Purchases implements PaidCredits {
    * subscription read. Events handled a month ago go.
    */
   async reconcile(): Promise<void> {
+    await this.verifyLeaseHeld();
     const packs = CREDIT_PRODUCTS.filter(product => product !== "plan" && this.confirmed.has(product)).map(product => this.skus.sku[product]);
     const listed = [
       ...packs.length ? await this.list(packs, snowflakeAt(Date.now() - (this.options.packWindowDays ?? 31) * DAY_MS)) : [],
       ...this.confirmed.has("plan") ? await this.list([this.skus.sku.plan], "0") : [],
     ];
+    await this.verifyLeaseHeld();
     let failed = 0;
     for (const e of listed) {
+      await this.verifyLeaseHeld();
       await this.entitlement(e).catch(error => {
+        if (error instanceof PurchasesLeaseLostError) throw error;
         failed++;
         console.error(JSON.stringify({ type: "purchase_reconcile_failed", entitlement: e.id, error: clip(error) }));
       });
     }
+    await this.verifyLeaseHeld();
     await this.options.db.query("delete from credit_events where done_at < now() - interval '30 days'");
     console.log(JSON.stringify({ type: "metric", name: "purchases_reconciled", entitlements: listed.length, failed }));
   }

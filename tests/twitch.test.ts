@@ -79,9 +79,95 @@ test("bots' channels become one subscription per channel and event, verified by 
   assert.deepEqual(await twitch.reconcile(), { created: 0, deleted: 2, resolved: 0, full: false });
   assert.deepEqual(fake.wanted(), ["stream.online:1001"]);
   assert.deepEqual((await db.query("select type, broadcaster_id from twitch_subscriptions")).rows, [{ type: "stream.online", broadcaster_id: "1001" }]);
-  // Another node's turn: it does nothing while this one holds the lease.
-  const other = new Twitch({ db, api: new TwitchApi({ clientId: "client-id", clientSecret: "client-secret", fetch: fake.fetch }), node: "n2", callbackUrl: CALLBACK, eventsubSecret: SECRET, dispatch: async () => {} });
-  assert.equal(await other.reconcile(), null);
+  // Lease is released once n1's reconcile finishes, so a fresh Worker invocation (`n2`) can reconcile immediately
+  // without waiting 2 minutes — while overlapping/concurrent reconciles remain strictly serialized!
+  const { rows: leaseAfter } = await db.query("select node from twitch_lease where id = 1");
+  assert.equal(leaseAfter.length, 0, "reconcile() must release twitch_lease in finally");
+  const other = new Twitch({ db, api: new TwitchApi({ clientId: "client-id", clientSecret: "client-secret", apiBase: "https://api.twitch.test/helix", authBase: "https://id.twitch.test/oauth2", fetch: fake.fetch }), node: "n2", callbackUrl: CALLBACK, eventsubSecret: SECRET, dispatch: async () => {} });
+  assert.deepEqual(await other.reconcile(), { created: 0, deleted: 0, resolved: 0, full: false });
+});
+
+test("twitch_lease serializes concurrent Worker reconciles, releases immediately on completion, and never deletes another owner's lease", async () => {
+  const { db, fake, release } = await world();
+  fake.user("shroud", "1001");
+  fake.user("pokimane", "1002");
+  await release("alerts", { twitch: { channels: ["shroud"] } });
+
+  let releaseFirstFetch!: () => void;
+  const firstFetchGate = new Promise<void>(resolve => { releaseFirstFetch = resolve; });
+  let enteredFirstFetch!: () => void;
+  const firstFetchEntered = new Promise<void>(resolve => { enteredFirstFetch = resolve; });
+  let gatedOnce = false;
+  const gatedFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (!gatedOnce && url.includes("/helix/users")) {
+      gatedOnce = true;
+      enteredFirstFetch();
+      await firstFetchGate;
+    }
+    return fake.fetch(input, init);
+  };
+
+  const w1 = new Twitch({
+    db,
+    api: new TwitchApi({ clientId: "client-id", clientSecret: "client-secret", apiBase: "https://api.twitch.test/helix", authBase: "https://id.twitch.test/oauth2", fetch: gatedFetch }),
+    node: "cf-worker:uuid-1",
+    callbackUrl: CALLBACK,
+    eventsubSecret: SECRET,
+    dispatch: async () => {},
+  });
+  const w2 = new Twitch({
+    db,
+    api: new TwitchApi({ clientId: "client-id", clientSecret: "client-secret", apiBase: "https://api.twitch.test/helix", authBase: "https://id.twitch.test/oauth2", fetch: fake.fetch }),
+    node: "cf-worker:uuid-2",
+    callbackUrl: CALLBACK,
+    eventsubSecret: SECRET,
+    dispatch: async () => {},
+  });
+
+  // 1) While w1 is actively reconciling, concurrent w2 sees twitch_lease held and returns null.
+  const run1 = w1.reconcile({ audit: false });
+  await firstFetchEntered;
+  assert.equal(await w2.reconcile({ audit: false }), null, "concurrent reconcile on another Worker must stay serialized");
+
+  // 2) Once w1 finishes, twitch_lease is released in finally so follow-triggered w2 runs immediately!
+  releaseFirstFetch();
+  assert.deepEqual(await run1, { created: 1, deleted: 0, resolved: 1, full: false });
+  assert.equal((await db.query("select 1 from twitch_lease where id = 1")).rowCount, 0);
+
+  await release("alerts", { twitch: { channels: ["shroud", "pokimane"] } });
+  assert.deepEqual(await w2.reconcile({ audit: false }), { created: 1, deleted: 0, resolved: 1, full: false }, "subsequent unique-owner Worker must not be blocked for 2 minutes");
+
+  // 3) If w1's lease expired and w2 took it over, w1's finally (`where id = 1 and node = $1`) must NOT delete w2's lease!
+  let releaseStale!: () => void;
+  const staleGate = new Promise<void>(resolve => { releaseStale = resolve; });
+  let enteredStale!: () => void;
+  const staleEntered = new Promise<void>(resolve => { enteredStale = resolve; });
+  let stalePaused = false;
+  const staleFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (!stalePaused && url.includes("/helix/eventsub/subscriptions")) {
+      stalePaused = true;
+      enteredStale();
+      await staleGate;
+    }
+    return fake.fetch(input, init);
+  };
+  const wStale = new Twitch({
+    db,
+    api: new TwitchApi({ clientId: "client-id", clientSecret: "client-secret", apiBase: "https://api.twitch.test/helix", authBase: "https://id.twitch.test/oauth2", fetch: staleFetch }),
+    node: "cf-worker:uuid-stale",
+    callbackUrl: CALLBACK,
+    eventsubSecret: SECRET,
+    dispatch: async () => {},
+  });
+  const staleRun = wStale.reconcile({ audit: true });
+  await staleEntered;
+  await db.query("update twitch_lease set node = 'cf-worker:uuid-newer', until = now() + interval '2 minutes' where id = 1");
+  releaseStale();
+  await staleRun;
+  const { rows: [held] } = await db.query<{ node: string }>("select node from twitch_lease where id = 1");
+  assert.equal(held?.node, "cf-worker:uuid-newer", "stale Worker finally must not delete another Worker's twitch_lease");
 });
 
 test("a notification is one inbox row with an event per bot that hears it; forged, stale and repeated messages run nothing new", async () => {

@@ -3985,8 +3985,12 @@ async function handleGatewayDispatch(
       }
     }
     if (envelope.type === "VOICE_STATE_UPDATE" && appId && node.voiceController) {
+      const completeOccupants = Array.isArray(envelope.channelOccupants) ? envelope.channelOccupants : undefined;
       const autoJoin = node.voiceController
-        .maybeAutoJoinVoice(appId, envelope.data, { hasActiveCall })
+        .maybeAutoJoinVoice(appId, envelope.data, {
+          hasActiveCall,
+          ...(completeOccupants ? { occupants: completeOccupants, occupantsComplete: true } : {}),
+        })
         .catch((err) =>
           console.error(
             JSON.stringify({

@@ -383,7 +383,12 @@ export interface WorkerVoiceController extends WorkerVoiceProxy {
   maybeAutoJoinVoice(
     app: Snowflake,
     data: unknown,
-    options?: { hasActiveCall?: boolean; botUserId?: Snowflake },
+    options?: {
+      hasActiveCall?: boolean;
+      botUserId?: Snowflake;
+      occupants?: VoiceOccupantSeed[];
+      occupantsComplete?: boolean;
+    },
   ): Promise<boolean>;
   handleCallback(body: Record<string, unknown>): Promise<{ ok: boolean }>;
   handleWebhook(request: Request): Promise<Response>;
@@ -662,7 +667,13 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
 
   const markRecordingFailed = async (id: string, session?: string | null): Promise<void> => {
     await db
-      .query("update voice_recordings set state = 'failed', ended_at = now() where id = $1 and state = 'recording'", [id])
+      .query(
+        `update voice_recordings
+         set state = 'failed', ended_at = now(),
+             expires_at = coalesce(expires_at, now() + $2 * interval '1 day')
+         where id = $1 and state = 'recording'`,
+        [id, RECORDING.retentionDays],
+      )
       .catch(() => {});
     if (session) {
       await db
@@ -719,6 +730,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         ...(file.speaker ? { speaker: file.speaker } : {}),
       })),
     };
+    // Persist a durable retention deadline BEFORE uploading any R2 objects so partial uploads on failure are swept.
+    await db.query(
+      "update voice_recordings set expires_at = coalesce(expires_at, $2) where id = $1",
+      [id, new Date(view.expiresAt)],
+    );
     for (const file of decodedFiles) {
       await blobsStore.put(RECORDING_PREFIX(id) + file.name, file.bytes);
     }
@@ -777,9 +793,19 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         throw new HostError("The voice call is ending");
       }
       await sql.query(
-        `insert into voice_recordings (id, bot, guild, channel, session, tracks, max_minutes, started_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [id, call.bot, call.guild, call.channel, call.session, tracks, maxMinutes, new Date(startedAt)],
+        `insert into voice_recordings (id, bot, guild, channel, session, tracks, max_minutes, started_at, expires_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [
+          id,
+          call.bot,
+          call.guild,
+          call.channel,
+          call.session,
+          tracks,
+          maxMinutes,
+          new Date(startedAt),
+          new Date(startedAt + RECORDING.retentionDays * 86_400_000),
+        ],
       );
     });
     try {
@@ -798,7 +824,12 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     const call = await liveCall(bot, guild, false);
     if (!call.recording) throw new HostError("The bot isn't recording that call");
     const recorded = await voiceRpc<WireRecorded>(call, { op: "recordStop" });
-    return saveRecording(call, call.recording, recorded, false, false);
+    try {
+      return await saveRecording(call, call.recording, recorded, false, false);
+    } catch (error) {
+      await markRecordingFailed(call.recording, call.session);
+      throw error;
+    }
   };
 
   const sweepRecordings = async (): Promise<number> => {
@@ -824,7 +855,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     if (hold) await recordAutoJoinHold(call.bot, call.guild, "left");
     // Tell camelRun `requested` BEFORE closing the media worker's WebRTC/WS peer, otherwise OpenAI/ElevenLabs
     // observes the abrupt peer close first and records the session as `reason = 'error'`.
-    const camelRunEnded = !call.session || (await endCamelRunCall(call, call.session, "requested"));
+    const isPending = Boolean(call.session?.startsWith("pending_"));
+    const camelRunEnded = !call.session || isPending || (await endCamelRunCall(call, call.session, "requested"));
     const leaveRes = call.session
       ? await voiceRpc<{ left?: boolean; recording?: WireRecorded }>(call, { op: "leave", reason: "requested" }).catch(() => null)
       : null;
@@ -866,6 +898,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         unasked = false,
         records = false,
         occupants,
+        occupantsComplete = false,
         callerUserId,
       } = joinOpts as {
         speak?: boolean;
@@ -874,6 +907,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         unasked?: boolean;
         records?: boolean;
         occupants?: VoiceOccupantSeed[];
+        occupantsComplete?: boolean;
         callerUserId?: Snowflake;
       };
       if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
@@ -1014,6 +1048,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           ? voiceChoice.id
           : callVoice(typeof voiceChoice === "string" ? voiceChoice : voiceChoice.id || DEFAULT_VOICE);
 
+      const tempSession = `pending_${randomUUID()}`;
       const { claimed, swept } = await transaction(db, async (sql) => {
         const { rows: [payer] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
         if (credit.subject && credit.subject !== (payer?.owner ?? `bot:${bot}`)) throw new HostError("The bot changed owner. Try joining again.");
@@ -1032,8 +1067,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           [app, guild, nodeName],
         );
         const claimedRes = await sql.query<VoiceCallRow>(
-          `insert into voice_calls (app, guild, bot, channel, state, node, speak, realtime, agent_id, options, v2)
-           values ($1, $2, $3, $4, 'joining', $5, $6, true, $7, $8, true)
+          `insert into voice_calls (app, guild, bot, channel, state, session, node, speak, realtime, agent_id, options, v2)
+           values ($1, $2, $3, $4, 'joining', $5, $6, $7, true, $8, $9, true)
            on conflict (app, guild) do nothing
            returning app, guild, bot, channel, state, session, speak, options, created_at, v2, recording, realtime`,
           [
@@ -1041,6 +1076,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             guild,
             bot,
             channel,
+            tempSession,
             nodeName,
             speak,
             persona.agent,
@@ -1072,7 +1108,6 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         throw new HostError("Leave the current call in this server before joining another channel");
       }
 
-      const tempSession = `pending_${randomUUID()}`;
       let activeSession = tempSession;
       let camelRunSession: string | null = null;
       let sessionSaved = false;
@@ -1084,6 +1119,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         : callerUserId && isSnowflake(callerUserId) && callerUserId !== botUserId
           ? [{ userId: callerUserId, channelId: channel, bot: false }]
           : undefined;
+      const initialOccupantsComplete = occupantsComplete === true && Array.isArray(occupants);
       const initialSpeakers: Record<string, string> = {};
       const initialIgnore = new Set<string>(Array.isArray(options.ignore) ? options.ignore : []);
       for (const occ of initialOccupants ?? []) {
@@ -1107,6 +1143,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           channelId: channel,
           callbackUrl: `${publicUrl.replace(/\/+$/, "")}/_internal/voice/callback`,
           ...(initialOccupants ? { occupants: initialOccupants } : {}),
+          occupantsComplete: initialOccupantsComplete,
           settings: {
             speak,
             bargeIn: options.bargeIn !== false,
@@ -1154,8 +1191,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         activeSession = created.id;
 
         const updated = await db.query(
-          "update voice_calls set session = $3, updated_at = now() where app = $1 and guild = $2 and v2 and node = $4",
-          [app, guild, created.id, nodeName],
+          "update voice_calls set session = $3, updated_at = now() where app = $1 and guild = $2 and session = $5 and v2 and node = $4",
+          [app, guild, created.id, nodeName, tempSession],
         );
         if (!updated.rowCount) throw new HostError("The voice call was cancelled");
         sessionSaved = true;
@@ -1201,8 +1238,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         });
 
         const live = await db.query(
-          "update voice_calls set state = 'live', voice_session = $2, updated_at = now() where session = $1",
-          [activeSession, connected.sessionId],
+          "update voice_calls set state = 'live', voice_session = $2, updated_at = now() where app = $3 and guild = $4 and session = $1 and state = 'joining'",
+          [activeSession, connected.sessionId, app, guild],
         );
         if (!live.rowCount) throw new HostError("The voice call was cancelled");
         await db.query("delete from voice_idle_holds where bot = $1 and guild = $2", [bot, guild]);
@@ -1224,11 +1261,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         if (gatewaySent) await leaveGatewayChannel({ app, guild, bot });
         // camelRun's session ended, or the joining row stays for the sweep above to end it with the next join.
         if (camelRunEnded) {
-          const savedSession = sessionSaved ? camelRunSession : null;
+          const rowSession = sessionSaved ? camelRunSession! : tempSession;
           await db
             .query(
-              "delete from voice_calls where app = $1 and guild = $2 and (session = $3 or ($3::text is null and session is null and state = 'joining'))",
-              [app, guild, savedSession],
+              "delete from voice_calls where app = $1 and guild = $2 and session = $3",
+              [app, guild, rowSession],
             )
             .catch(() => {});
         }
@@ -1563,6 +1600,31 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
 
         try {
           const initialName = memberDisplayName(state.member);
+          let seedOccupants: VoiceOccupantSeed[];
+          let occupantsComplete = false;
+          if (Array.isArray(options.occupants)) {
+            occupantsComplete = options.occupantsComplete === true;
+            const byUser = new Map<Snowflake, VoiceOccupantSeed>();
+            for (const occ of options.occupants) {
+              if (!occ || !isSnowflake(occ.userId)) continue;
+              byUser.set(occ.userId, {
+                userId: occ.userId,
+                channelId: occ.channelId ?? channelId,
+                ...(occ.name ? { name: occ.name } : {}),
+                ...(occ.bot !== undefined ? { bot: occ.bot } : {}),
+              });
+            }
+            const trigger = byUser.get(userId);
+            byUser.set(userId, {
+              userId,
+              channelId,
+              ...(initialName ? { name: initialName } : trigger?.name ? { name: trigger.name } : {}),
+              bot: false,
+            });
+            seedOccupants = [...byUser.values()];
+          } else {
+            seedOccupants = [{ userId, channelId, ...(initialName ? { name: initialName } : {}), bot: false }];
+          }
           await (
             join as (
               bot: string,
@@ -1573,7 +1635,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             speak: chosen.manifest.speak === true,
             wakeWords: chosen.manifest.wakeWords ?? [],
             records: chosen.manifest.recordVoice === true,
-            occupants: [{ userId, channelId, ...(initialName ? { name: initialName } : {}), bot: false }],
+            occupants: seedOccupants,
+            occupantsComplete,
           });
           console.log(JSON.stringify({ type: "voice_auto_joined", bot: chosen.bot, app, guild: guildId, channel: channelId }));
           return true;
@@ -1638,30 +1701,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             ...(rawReason !== reason ? { detail: rawReason.slice(0, 200) } : {}),
           }),
         );
-        // The row is matched by session or by server: a late callback for an earlier call finds the newer call that took
-        // the server since, and must not leave its channel, delete its row or hold its bot. Only its own session ends.
+        // The row is matched by session or by server: a late callback for an earlier call (including a delayed
+        // `pending_*` callback from a failed join) finds the newer call that took the server since, and must not
+        // leave its channel, delete its row or hold its bot. Only its own non-pending CamelRun session ends.
         if (call && call.session !== session) {
-          if (isPendingSession) {
-            if (!call.session && call.state === "joining") {
-              try {
-                await db.query("delete from voice_calls where app = $1 and guild = $2 and session is null and state = 'joining'", [
-                  call.app,
-                  call.guild,
-                ]);
-              } catch (error) {
-                console.error(
-                  JSON.stringify({
-                    type: "voice_v2_delete_call_failed",
-                    bot: call.bot,
-                    guild: call.guild,
-                    session,
-                    error: error instanceof Error ? error.message.slice(0, 300) : String(error),
-                  }),
-                );
-                throw error;
-              }
-            }
-          } else {
+          if (!isPendingSession) {
             await endCamelRunCall(call, session, reason);
           }
         } else if (call) {

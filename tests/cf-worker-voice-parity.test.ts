@@ -6,6 +6,7 @@ import type { WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { R2ObjectStore, type R2BucketLike } from "../src/storage/r2-object-store.ts";
+import { VoiceStates } from "../src/discord/server-events.ts";
 import type { BotEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -17,10 +18,11 @@ const WEBHOOK_SECRET = "voice-parity-webhook-secret";
 
 await db.query("insert into users (id, name) values ('owner-parity', 'Owner Parity') on conflict (id) do nothing");
 
-function createMemoryR2(): { store: R2ObjectStore; objects: Map<string, Uint8Array> } {
+function createMemoryR2(onPut?: (key: string) => void): { store: R2ObjectStore; objects: Map<string, Uint8Array> } {
   const objects = new Map<string, Uint8Array>();
   const bucket: R2BucketLike = {
     async put(key, value) {
+      onPut?.(key);
       objects.set(key, Uint8Array.from(value));
     },
     async get(key) {
@@ -79,6 +81,8 @@ let sessionSeq = 0;
 function makeHarness(opts: {
   guildChannelMap: Record<string, { guild_id: string; type?: number; name?: string }>;
   onVoiceRpc?: (op: string, body: any) => Response | Promise<Response> | undefined;
+  onVoiceStart?: (body: any) => Response | Promise<Response> | undefined;
+  onR2Put?: (key: string) => void;
   dbOverride?: typeof db;
 }) {
   const voiceOps: Array<{ method: string; path: string; body: any }> = [];
@@ -88,7 +92,7 @@ function makeHarness(opts: {
   const camelRunUpdates: Array<{ session: string; body: Record<string, unknown> }> = [];
   const camelRunEnds: Array<{ session: string; reason: string }> = [];
   const acceptedEvents: Array<{ key: string; events: BotEvent[] }> = [];
-  const { store: blobsStore, objects } = createMemoryR2();
+  const { store: blobsStore, objects } = createMemoryR2(opts.onR2Put);
 
   const env: WorkerEnv = {
     INTERNAL_SECRET: "int-sec",
@@ -112,6 +116,8 @@ function makeHarness(opts: {
       const body = req.method === "POST" ? await req.json() : null;
       voiceOps.push({ method: req.method, path, body });
       if (path === "/voice/v2/sessions" && req.method === "POST") {
+        const customStart = await opts.onVoiceStart?.(body);
+        if (customStart) return customStart;
         return Response.json({ ok: true, activeCalls: 1 });
       }
       if (path === "/voice/v2/rpc") {
@@ -249,6 +255,7 @@ test("P0 #9: maybeAutoJoinVoice seeds initial occupant snapshot into voice-worke
   assert.deepEqual(startOp.body.occupants, [
     { userId: "830000000000000001", channelId: channel, name: "Alice Nick", bot: false },
   ]);
+  assert.equal(startOp.body.occupantsComplete, false, "partial auto-join without DO VoiceStates snapshot must set occupantsComplete=false");
   assert.deepEqual(startOp.body.settings.speakers, { "830000000000000001": "Alice Nick" });
   assert.deepEqual(camelRunCreates[0]?.speakers, { "830000000000000001": "Alice Nick" });
 
@@ -609,4 +616,241 @@ test("P1 #17: handleCallback('lost') and handleWebhook('voice.session.ended') do
     camelRunEnds.some((e) => e.session === "vc_aged_100m" && e.reason === "error"),
     "Sweeping aged live cf-worker call must end its stranded CamelRun session",
   );
+});
+
+test("Finding 2: maybeAutoJoinVoice forwards complete DO VoiceStates snapshot with occupantsComplete=true and marks unseeded joins occupantsComplete=false", async () => {
+  const guildSeeded = "810000000000000010";
+  const chanSeeded = "820000000000000010";
+  await seedBot({
+    id: "parity-complete-occ-bot",
+    name: "Complete Occ Bot",
+    guild: guildSeeded,
+    manifest: { listen: true, speak: true, autoJoin: true },
+  });
+
+  // VoiceStates returns null before GUILD_CREATE, and complete [Alice, Bob] after GUILD_CREATE + Bob join.
+  const voiceStates = new VoiceStates();
+  assert.equal(voiceStates.channelOccupants(guildSeeded, chanSeeded), null, "unseeded guild must return null");
+  voiceStates.observe("GUILD_CREATE", {
+    id: guildSeeded,
+    members: [{ nick: "Alice", user: { id: "830000000000000011", username: "alice", bot: false } }],
+    voice_states: [{ user_id: "830000000000000011", channel_id: chanSeeded }],
+  });
+  voiceStates.observe("VOICE_STATE_UPDATE", {
+    guild_id: guildSeeded,
+    channel_id: chanSeeded,
+    user_id: "830000000000000012",
+    member: { nick: "Bob", user: { id: "830000000000000012", username: "bob", bot: false } },
+  });
+  const complete = voiceStates.channelOccupants(guildSeeded, chanSeeded);
+  assert.ok(Array.isArray(complete));
+  assert.equal(complete.length, 2);
+
+  const { controller, voiceOps, camelRunCreates } = makeHarness({
+    guildChannelMap: { [chanSeeded]: { guild_id: guildSeeded } },
+  });
+  const joined = await controller.maybeAutoJoinVoice(
+    SHARED_APP,
+    {
+      guild_id: guildSeeded,
+      channel_id: chanSeeded,
+      user_id: "830000000000000012",
+      member: { nick: "Bob", user: { id: "830000000000000012", username: "bob", bot: false } },
+    },
+    { occupants: complete, occupantsComplete: true },
+  );
+  assert.equal(joined, true);
+
+  const startOp = voiceOps.find((op) => op.path === "/voice/v2/sessions");
+  assert.ok(startOp);
+  assert.equal(startOp.body.occupantsComplete, true);
+  assert.deepEqual(
+    startOp.body.occupants.map((o: { userId: string; name?: string }) => ({ userId: o.userId, name: o.name })),
+    [
+      { userId: "830000000000000011", name: "Alice" },
+      { userId: "830000000000000012", name: "Bob" },
+    ],
+  );
+  assert.deepEqual(camelRunCreates[0]?.speakers, {
+    "830000000000000011": "Alice",
+    "830000000000000012": "Bob",
+  });
+});
+
+test("Finding 3: failed recording upload sets durable expires_at before R2 writes so sweepRecordings cleans partial R2 objects", async () => {
+  const guild = "810000000000000011";
+  const channel = "820000000000000011";
+  await seedBot({
+    id: "parity-rec-fail-bot",
+    name: "Rec Fail Bot",
+    guild,
+    manifest: { listen: true, speak: true, recordVoice: true },
+  });
+
+  const ogg1 = Buffer.from("OggS-part-1");
+  const ogg2 = Buffer.from("OggS-part-2");
+  const { controller, objects } = makeHarness({
+    guildChannelMap: { [channel]: { guild_id: guild } },
+    onR2Put: (key) => {
+      if (key.endsWith("/u2.ogg")) throw new Error("simulated R2 mid-upload failure");
+    },
+    onVoiceRpc: (op) => {
+      if (op === "recordStop") {
+        return Response.json({
+          result: {
+            seconds: 9,
+            reason: "stopped",
+            files: [
+              { name: "u1.ogg", bytes: ogg1.byteLength, seconds: 9, speakerId: "u1", data: { voiceBytes: ogg1.toString("base64") } },
+              { name: "u2.ogg", bytes: ogg2.byteLength, seconds: 9, speakerId: "u2", data: { voiceBytes: ogg2.toString("base64") } },
+            ],
+          },
+        });
+      }
+      return undefined;
+    },
+  });
+
+  await controller.join("parity-rec-fail-bot", channel, { speak: true, records: true });
+  const started = await controller.recordStart("parity-rec-fail-bot", guild, { tracks: "speakers", maxMinutes: 10 });
+
+  // expires_at must already be populated at insert time!
+  const { rows: [atStart] } = await db.query<{ state: string; expires_at: Date | null }>(
+    "select state, expires_at from voice_recordings where id = $1",
+    [started.id],
+  );
+  assert.equal(atStart?.state, "recording");
+  assert.ok(atStart?.expires_at instanceof Date, "recordStart must persist a non-null expires_at deadline");
+
+  // Mid-upload failure leaves partial R2 object (u1.ogg) and marks row state='failed' with non-null expires_at!
+  await assert.rejects(() => controller.recordStop("parity-rec-fail-bot", guild), /simulated R2 mid-upload failure/);
+  assert.ok(objects.has(`voice-v2/${started.id}/u1.ogg`), "first track was uploaded before failure");
+  assert.equal(objects.has(`voice-v2/${started.id}/u2.ogg`), false);
+
+  const { rows: [afterFail] } = await db.query<{ state: string; expires_at: Date | null }>(
+    "select state, expires_at from voice_recordings where id = $1",
+    [started.id],
+  );
+  assert.equal(afterFail?.state, "failed");
+  assert.ok(afterFail?.expires_at instanceof Date, "failed recording must retain non-null expires_at for 30-day sweep");
+
+  // Also verify markRecordingFailed backfills expires_at even if a legacy row had expires_at = NULL.
+  await db.query("update voice_recordings set state = 'recording', expires_at = null where id = $1", [started.id]);
+  const { rows: [call] } = await db.query<{ session: string }>(
+    "select session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  await assert.rejects(
+    () =>
+      controller.handleCallback({
+        type: "recording",
+        session: call!.session,
+        app: SHARED_APP,
+        guild,
+        payload: {
+          seconds: 9,
+          reason: "max_duration",
+          files: [
+            { name: "u1.ogg", bytes: ogg1.byteLength, seconds: 9, data: { voiceBytes: ogg1.toString("base64") } },
+            { name: "u2.ogg", bytes: ogg2.byteLength, seconds: 9, data: { voiceBytes: ogg2.toString("base64") } },
+          ],
+        },
+      }),
+    /simulated R2 mid-upload failure/,
+  );
+  const { rows: [afterCbFail] } = await db.query<{ state: string; expires_at: Date | null }>(
+    "select state, expires_at from voice_recordings where id = $1",
+    [started.id],
+  );
+  assert.equal(afterCbFail?.state, "failed");
+  assert.ok(afterCbFail?.expires_at instanceof Date, "saveRecording/markRecordingFailed must set expires_at before R2 writes");
+
+  // Once expires_at passes, sweepRecordings() deletes the partial R2 objects and the failed row!
+  await db.query("update voice_recordings set expires_at = now() - interval '1 hour' where id = $1", [started.id]);
+  const swept = await controller.sweepRecordings();
+  assert.equal(swept, 1);
+  assert.equal(objects.has(`voice-v2/${started.id}/u1.ogg`), false, "partial R2 object must be deleted by sweepRecordings");
+  assert.equal((await db.query("select 1 from voice_recordings where id = $1", [started.id])).rowCount, 0);
+});
+
+test("Finding 4: delayed pending_* lost callback from an old join cannot delete a newer join's claim in voice_calls", async () => {
+  const guild = "810000000000000012";
+  const channel = "820000000000000012";
+  await seedBot({
+    id: "parity-pending-race-bot",
+    name: "Pending Race Bot",
+    guild,
+    manifest: { listen: true, speak: true },
+  });
+
+  let releaseSecondJoin!: () => void;
+  const secondJoinGate = new Promise<void>((resolve) => { releaseSecondJoin = resolve; });
+  let enteredSecondStart!: () => void;
+  const secondStartEntered = new Promise<void>((resolve) => { enteredSecondStart = resolve; });
+
+  const seenPendingTokens: string[] = [];
+  let startCount = 0;
+  const { controller, gatewayCommands } = makeHarness({
+    guildChannelMap: { [channel]: { guild_id: guild } },
+    onVoiceStart: async (body) => {
+      startCount++;
+      seenPendingTokens.push(String(body.session));
+      if (startCount === 1) {
+        // First join fails after claiming a pending_<uuid> token.
+        return Response.json({ error: "transient voice start error" }, { status: 500 });
+      }
+      // Second join pauses while state='joining' and session=pending_<uuid-2>.
+      enteredSecondStart();
+      await secondJoinGate;
+      return Response.json({ ok: true, activeCalls: 1 });
+    },
+  });
+
+  // 1) First join fails and cleans up its own pending token.
+  await assert.rejects(() => controller.join("parity-pending-race-bot", channel, { speak: true }));
+  assert.equal(seenPendingTokens.length, 1);
+  const oldPending = seenPendingTokens[0]!;
+  assert.match(oldPending, /^pending_/);
+
+  // 2) Second join claims (app, guild) with a NEW pending_<uuid> stored directly in voice_calls.session!
+  const secondJoinPromise = controller.join("parity-pending-race-bot", channel, { speak: true });
+  await secondStartEntered;
+  assert.equal(seenPendingTokens.length, 2);
+  const newPending = seenPendingTokens[1]!;
+  assert.match(newPending, /^pending_/);
+  assert.notEqual(newPending, oldPending);
+
+  const { rows: [joiningRow] } = await db.query<{ state: string; session: string | null }>(
+    "select state, session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  assert.deepEqual(joiningRow, { state: "joining", session: newPending });
+
+  // 3) Delayed `lost` callback for the OLD pending token arrives while the new join is still `joining`!
+  const gwBefore = gatewayCommands.length;
+  await controller.handleCallback({
+    type: "lost",
+    session: oldPending,
+    app: SHARED_APP,
+    guild,
+    payload: { reason: "Voice worker exited (1)" },
+  });
+
+  // Must NOT delete the newer join's row and must NOT leave the gateway channel!
+  const { rows: [stillJoining] } = await db.query<{ state: string; session: string | null }>(
+    "select state, session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  assert.deepEqual(stillJoining, { state: "joining", session: newPending }, "old pending_* lost callback must not delete newer join's claim");
+  assert.equal(gatewayCommands.length, gwBefore, "old pending_* lost callback must not send gateway leave");
+
+  // 4) Second join finishes and transitions cleanly to state='live'!
+  releaseSecondJoin();
+  await secondJoinPromise;
+  const { rows: [liveRow] } = await db.query<{ state: string; session: string | null }>(
+    "select state, session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  assert.equal(liveRow?.state, "live");
+  assert.match(String(liveRow?.session), /^vc_parity_/);
 });

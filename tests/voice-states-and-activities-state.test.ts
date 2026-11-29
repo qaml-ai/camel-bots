@@ -231,8 +231,14 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
     await Promise.all(pending);
     const afterVoice = dispatches.filter((e) => e.type === "VOICE_STATE_UPDATE");
     assert.equal(afterVoice[5]!.voiceChange, null, "RESUMED preserves voice occupancy");
+    assert.deepEqual(
+      afterVoice[5]!.channelOccupants?.map((o) => o.userId),
+      [ANA],
+      "seeded guild attaches complete channelOccupants snapshot on VOICE_STATE_UPDATE",
+    );
     assert.equal(afterVoice[6]!.voiceChange?.from, undefined, "fresh READY clears stale voice occupancy");
     assert.equal(afterVoice[6]!.voiceChange?.to, LOUNGE);
+    assert.equal(afterVoice[6]!.channelOccupants, undefined, "unseeded guild after READY must omit channelOccupants");
   });
 
   it("AppGatewayPoolController tracks per-app VoiceStates cleanly across GUILD_CREATE, toggles, moves, leaves, and READY", async () => {
@@ -286,6 +292,11 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
     assert.equal(voiceEnvelopes[2]!.voiceChange?.to, null);
     assert.equal(voiceEnvelopes[3]!.voiceChange?.from, undefined);
     assert.equal(voiceEnvelopes[3]!.voiceChange?.to, LOUNGE);
+    assert.deepEqual(
+      voiceEnvelopes[3]!.channelOccupants?.map((o) => o.userId),
+      [ANA],
+      "AppGatewayPoolController attaches complete channelOccupants when guild is seeded by GUILD_CREATE",
+    );
   });
 
   it("handleWorkerRequest routes DO-observed VOICE_STATE_UPDATE envelopes accurately for shared and BYO apps (no spurious joins)", async () => {

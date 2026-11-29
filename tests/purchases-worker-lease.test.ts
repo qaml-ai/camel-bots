@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { CREDIT_MICRO_USD, parseCreditSkus } from "../src/app/credit-skus.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
-import { PURCHASES_LEASE_KEY, PURCHASES_RECONCILED_AT_KEY, Purchases } from "../src/app/purchases.ts";
+import { PURCHASES_LEASE_KEY, PURCHASES_RECONCILED_AT_KEY, Purchases, PurchasesLeaseLostError } from "../src/app/purchases.ts";
 import { migrate } from "../src/db.ts";
 import { DiscordRest } from "../src/discord/index.ts";
 import { Ownership } from "../src/storage/index.ts";
@@ -215,4 +215,130 @@ test("/_internal/gateway/dispatch records ENTITLEMENT_CREATE without inline reco
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.done_at, null);
   assert.deepEqual(sent, [{ body: { kind: "purchases_reconcile" }, delaySeconds: undefined }]);
+});
+
+test("Purchases aborts immediately on lease loss so a stale holder cannot grant credits after a new holder refunds/deletes the entitlement", async () => {
+  await db.query("delete from ops_state where key in ($1, $2)", [PURCHASES_RECONCILED_AT_KEY, PURCHASES_LEASE_KEY]);
+  await db.query("delete from bot_owners where bot = 'ops:purchases'");
+  await db.query("delete from credit_events");
+
+  // Seed fresh purchases_reconciled_at so p1 focuses on handleEvents() after checkSkus().
+  await db.query(
+    "insert into ops_state (key, value, updated_at) values ($1, $2, now())",
+    [PURCHASES_RECONCILED_AT_KEY, String(Date.now())],
+  );
+
+  const user = "300000000000000904";
+  const pack = store.buy(IDS.pack500, user);
+
+  let releaseP1Skus!: () => void;
+  const p1SkusGate = new Promise<void>((resolve) => { releaseP1Skus = resolve; });
+  let enteredP1Skus!: () => void;
+  const p1SkusEntered = new Promise<void>((resolve) => { enteredP1Skus = resolve; });
+
+  const prevHandler = discord.handler;
+  let pausedOnce = false;
+  discord.handler = async (req) => {
+    if (!pausedOnce && req.path === `/applications/${APP}/skus`) {
+      pausedOnce = true;
+      enteredP1Skus();
+      await p1SkusGate;
+    }
+    return store.handle(req);
+  };
+
+  const own1 = new Ownership(db, { node: "cf-worker-stale-1" });
+  const own2 = new Ownership(db, { node: "cf-worker-new-2" });
+  const p1 = new Purchases({
+    db, ownership: own1, rest: new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 }),
+    credits, skus: SKUS, applicationId: APP, node: "cf-worker-stale-1",
+    leaseSeconds: 120, leaseRenewMs: 25,
+  });
+  const p2 = new Purchases({
+    db, ownership: own2, rest: new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 }),
+    credits, skus: SKUS, applicationId: APP, node: "cf-worker-new-2",
+  });
+
+  try {
+    // Enqueue ENTITLEMENT_CREATE (pack purchase) and start p1, which pauses during checkSkus().
+    assert.equal(await p1.receive("ENTITLEMENT_CREATE", { ...pack }, { run: false }), true);
+    const run1 = p1.run();
+    await p1SkusEntered;
+
+    // Simulate p1's lease expiring (>120s) and p2 taking over to process ENTITLEMENT_DELETE (0 clawback).
+    await db.query(
+      "update ops_state set updated_at = now() - interval '3 minutes' where key = $1",
+      [PURCHASES_LEASE_KEY],
+    );
+    // Allow p1's renewal timer to tick and observe rowCount === 0 (lease lost).
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // Delete the entitlement in store + deliver ENTITLEMENT_DELETE on p2 after taking ownership.
+    await own1.close();
+    pack.deleted = true;
+    await db.query("delete from credit_events where data->>'id' = $1", [pack.id]);
+    assert.equal(await p2.receive("ENTITLEMENT_DELETE", { ...pack, deleted: true }, { run: false }), true);
+    assert.ok(await p2.run(), "p2 takes over expired lease and processes ENTITLEMENT_DELETE");
+
+    // Verify p2 recorded deleted=true with 0 clawback and 0 balance.
+    const { rows: [afterDelete] } = await db.query<{ deleted: boolean; granted_at: Date | null; clawed_back_at: Date | null }>(
+      "select deleted, granted_at, clawed_back_at from credit_purchases where entitlement = $1",
+      [pack.id],
+    );
+    assert.equal(afterDelete?.deleted, true);
+    assert.equal(afterDelete?.granted_at, null);
+    assert.ok(afterDelete?.clawed_back_at, "p2 finalized 0-credit clawback on deleted ungranted pack");
+    assert.equal(await balance(user), 0);
+
+    // Put another active holder's lease in ops_state to verify stale p1's finally does not delete it.
+    await db.query(
+      "insert into ops_state (key, value, updated_at) values ($1, 'other-active-holder', now()) on conflict (key) do update set value = excluded.value, updated_at = now()",
+      [PURCHASES_LEASE_KEY],
+    );
+
+    // Resume stale p1: it must abort with lease lost and NEVER grant credits or touch p2's lease!
+    releaseP1Skus();
+    const res1 = await run1;
+    assert.equal(res1, undefined, "stale holder run() must abort and return undefined on lease loss");
+    assert.equal(await balance(user), 0, "stale holder must NOT grant credits after losing lease");
+
+    const { rows: [stillHeld] } = await db.query<{ value: string }>(
+      "select value from ops_state where key = $1",
+      [PURCHASES_LEASE_KEY],
+    );
+    assert.equal(stillHeld?.value, "other-active-holder", "stale holder must not delete another worker's lease");
+
+    // Also test direct reconcilePurchase() losing its lease mid-flight before grantPack().
+    await db.query("delete from ops_state where key = $1", [PURCHASES_LEASE_KEY]);
+    const user2 = "300000000000000905";
+    const pack2 = store.buy(IDS.pack500, user2);
+    let releaseRepair!: () => void;
+    const repairGate = new Promise<void>((resolve) => { releaseRepair = resolve; });
+    let enteredRepair!: () => void;
+    const repairEntered = new Promise<void>((resolve) => { enteredRepair = resolve; });
+    let pausedRepair = false;
+    discord.handler = async (req) => {
+      if (!pausedRepair && req.path === `/applications/${APP}/entitlements/${pack2.id}`) {
+        pausedRepair = true;
+        enteredRepair();
+        await repairGate;
+      }
+      return store.handle(req);
+    };
+    const repairPromise = p2.reconcilePurchase(user2, pack2.id);
+    await repairEntered;
+    // Another worker takes the lease while repairPurchase is awaiting Discord REST!
+    await db.query(
+      "update ops_state set value = 'stolen-by-other-worker', updated_at = now() where key = $1",
+      [PURCHASES_LEASE_KEY],
+    );
+    releaseRepair();
+    await assert.rejects(repairPromise, (error: unknown) => error instanceof PurchasesLeaseLostError);
+    assert.equal(await balance(user2), 0, "stale reconcilePurchase must NOT grant credits after lease loss");
+  } finally {
+    discord.handler = prevHandler;
+    await db.query("delete from ops_state where key = $1", [PURCHASES_LEASE_KEY]);
+    await own1.close();
+    await own2.close();
+  }
 });

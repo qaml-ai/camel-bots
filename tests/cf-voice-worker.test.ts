@@ -1029,6 +1029,7 @@ test("voice-worker/server.ts tracks speaker names, ignores other Discord bots, a
         botUserId,
         channelId: channel,
         occupants: [{ userId: "u_alice", channelId: channel, name: "Alice", bot: false }],
+        occupantsComplete: true,
         settings: { speak: true, bargeIn: true, speakers: {}, ignore: ["u_manual_ignore"] },
       }),
     });
@@ -1168,6 +1169,179 @@ test("voice-worker/server.ts tracks speaker names, ignores other Discord bots, a
     const lost = emittedEvents.find((e) => e.type === "lost");
     assert.ok(lost, "Empty channel auto-leave must emit lost event");
     assert.equal(lost.payload.reason, "idle");
+  } finally {
+    await handle.close();
+  }
+});
+
+test("voice-worker/server.ts never falsely disconnects on partial occupant lists (occupantsComplete: false/omitted), and only disconnects once all humans leave a complete snapshot", async () => {
+  const createdWorkers: FakeCallWorker[] = [];
+  const emittedEvents: Array<{ type: string; session: string; payload: any }> = [];
+  const handle = createVoiceServer({
+    internalSecret: "occ-secret",
+    host: "127.0.0.1",
+    port: 0,
+    emptyCallMs: 60,
+    workerFactory: (settings) => {
+      const w = new FakeCallWorker(settings);
+      createdWorkers.push(w);
+      return w;
+    },
+    onEvent: (event) => {
+      emittedEvents.push(event);
+    },
+  });
+  const { port } = await handle.listen();
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { "content-type": "application/json", "x-internal-secret": "occ-secret" };
+  const botUserId = "999888777666555001";
+
+  const connectSession = async (session: string, app: string, guild: string, channel: string) => {
+    const waitPromise = fetch(`${base}/voice/v2/rpc`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ session, app, guild, command: { op: "wait_connect", timeoutMs: 2_000 } }),
+    });
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app,
+        guild,
+        data: { guild_id: guild, channel_id: channel, user_id: botUserId, session_id: `disc_${session}` },
+      }),
+    });
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_SERVER_UPDATE",
+        app,
+        guild,
+        data: { guild_id: guild, endpoint: "us-east.discord.media:443", token: `tok_${session}` },
+      }),
+    });
+    assert.equal((await waitPromise).status, 200);
+  };
+
+  try {
+    // (a) Partial occupant list (`occupantsComplete: false`): Bob triggers auto-join while Alice is unseen.
+    //     When Bob leaves, the call MUST stay alive past emptyCallMs while still tracking speakers/bots!
+    const guildPartial = "444555666777888001";
+    const channelPartial = "111222333444555001";
+    const startPartial = await fetch(`${base}/voice/v2/sessions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: "vc_partial_1",
+        app: "app_a",
+        guild: guildPartial,
+        botUserId,
+        channelId: channelPartial,
+        occupants: [{ userId: "u_bob", channelId: channelPartial, name: "Bob", bot: false }],
+        occupantsComplete: false,
+        settings: { speak: true, bargeIn: true, speakers: { u_bob: "Bob" }, ignore: [] },
+      }),
+    });
+    assert.equal(startPartial.status, 200);
+    await connectSession("vc_partial_1", "app_a", guildPartial, channelPartial);
+
+    // Another bot joins (still tracked in ignore) and Bob leaves.
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_a",
+        guild: guildPartial,
+        data: {
+          guild_id: guildPartial,
+          channel_id: channelPartial,
+          user_id: "u_bot2",
+          member: { user: { id: "u_bot2", username: "helperbot", bot: true } },
+        },
+      }),
+    });
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_a",
+        guild: guildPartial,
+        data: { guild_id: guildPartial, channel_id: null, user_id: "u_bob" },
+      }),
+    });
+
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(handle.activeCalls(), 1, "Partial occupant list (occupantsComplete: false) must never falsely disconnect after emptyCallMs");
+    assert.equal(emittedEvents.filter((e) => e.type === "lost" && e.session === "vc_partial_1").length, 0);
+    const partialPeople = createdWorkers[0]!.receivedCommands
+      .filter((m) => m.command?.op === "people")
+      .map((m) => m.command)
+      .at(-1);
+    assert.ok(partialPeople?.ignore?.includes("u_bot2"), "Partial mode must still track ignored bots from VOICE_STATE_UPDATE");
+
+    // Clean up partial session before testing complete snapshot.
+    await fetch(`${base}/voice/v2/sessions/vc_partial_1`, { method: "DELETE", headers });
+    assert.equal(handle.activeCalls(), 0);
+
+    // (b) Complete occupant snapshot (`[Alice, Bob]`, `occupantsComplete: true`):
+    //     Bob leaving keeps the call alive past emptyCallMs; ONLY after Alice also leaves does it disconnect!
+    const guildComplete = "444555666777888002";
+    const channelComplete = "111222333444555002";
+    const startComplete = await fetch(`${base}/voice/v2/sessions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: "vc_complete_1",
+        app: "app_a",
+        guild: guildComplete,
+        botUserId,
+        channelId: channelComplete,
+        occupants: [
+          { userId: "u_alice", channelId: channelComplete, name: "Alice", bot: false },
+          { userId: "u_bob", channelId: channelComplete, name: "Bob", bot: false },
+        ],
+        occupantsComplete: true,
+        settings: { speak: true, bargeIn: true, speakers: { u_alice: "Alice", u_bob: "Bob" }, ignore: [] },
+      }),
+    });
+    assert.equal(startComplete.status, 200);
+    await connectSession("vc_complete_1", "app_a", guildComplete, channelComplete);
+
+    // Bob leaves -> Alice is still present, so call stays alive well past emptyCallMs.
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_a",
+        guild: guildComplete,
+        data: { guild_id: guildComplete, channel_id: null, user_id: "u_bob" },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(handle.activeCalls(), 1, "Complete snapshot must stay alive while Alice remains after Bob leaves");
+    assert.equal(emittedEvents.filter((e) => e.type === "lost" && e.session === "vc_complete_1").length, 0);
+
+    // Now Alice leaves too -> emptyCallMs timer fires and disconnects cleanly!
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_a",
+        guild: guildComplete,
+        data: { guild_id: guildComplete, channel_id: null, user_id: "u_alice" },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(handle.activeCalls(), 0, "Complete snapshot must disconnect after emptyCallMs once Alice also leaves");
+    const completeLost = emittedEvents.find((e) => e.type === "lost" && e.session === "vc_complete_1");
+    assert.ok(completeLost);
+    assert.equal(completeLost.payload.reason, "idle");
   } finally {
     await handle.close();
   }

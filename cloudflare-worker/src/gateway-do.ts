@@ -21,7 +21,7 @@
  */
 
 import { HIDDEN_CHANNEL_NAME } from "../../src/discord/api.ts";
-import { VoiceStates, type VoiceChange } from "../../src/discord/server-events.ts";
+import { VoiceStates, type VoiceChange, type VoiceOccupant } from "../../src/discord/server-events.ts";
 
 export const API_VERSION = 10;
 export const DEFAULT_GATEWAY_URL = "wss://gateway.discord.gg";
@@ -282,6 +282,8 @@ export interface GatewayDispatchEnvelope {
   voiceObserved?: boolean;
   /** The VoiceChange derived by VoiceStates.observe() (null for non-channel updates like mute/deafen/stream). */
   voiceChange?: VoiceChange | null;
+  /** Complete voice channel occupant snapshot from DO VoiceStates when the guild was seeded by GUILD_CREATE. */
+  channelOccupants?: VoiceOccupant[];
 }
 
 export interface PersistedShardConfig {
@@ -1075,9 +1077,16 @@ export class SharedGatewayController {
 
         let voiceObserved = false;
         let voiceChange: VoiceChange | null = null;
+        let channelOccupants: VoiceOccupant[] | null = null;
         if (payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE" || payload.t === "VOICE_STATE_UPDATE") {
           voiceChange = this.#voiceStates.observe(payload.t, payload.d);
           voiceObserved = payload.t === "VOICE_STATE_UPDATE";
+          if (voiceObserved && payload.d && typeof payload.d === "object") {
+            const vs = payload.d as { guild_id?: unknown; channel_id?: unknown };
+            if (typeof vs.guild_id === "string" && typeof vs.channel_id === "string" && vs.channel_id) {
+              channelOccupants = this.#voiceStates.channelOccupants(vs.guild_id, vs.channel_id);
+            }
+          }
         }
 
         if (payload.t && this.#dispatchQueue && FORWARDED_GATEWAY_EVENTS.has(payload.t)) {
@@ -1090,6 +1099,7 @@ export class SharedGatewayController {
             meta: { session: this.#sessionId, seq: typeof payload.s === "number" ? payload.s : this.#seq },
             receivedAt: this.#lastDispatchAt,
             ...(voiceObserved ? { voiceObserved: true, voiceChange } : {}),
+            ...(channelOccupants ? { channelOccupants } : {}),
           });
         }
         return;
