@@ -772,7 +772,7 @@ export class LocalEndUserCredits {
     metadata?: Record<string, unknown>;
     expiresAt?: number | Date;
     lot?: string;
-  }): Promise<{ entry: LocalLedgerEntry; replayed: boolean }> {
+  }, existingSql?: Sql): Promise<{ entry: LocalLedgerEntry; replayed: boolean }> {
     endUserInput(id);
     const kind = input.kind;
     if (!ENTRY_KINDS.includes(kind)) throw new LocalCreditError(400, `kind must be one of ${ENTRY_KINDS.join(", ")}`);
@@ -787,7 +787,7 @@ export class LocalEndUserCredits {
     }
     const lots: LotMove | undefined = expiresAtMs !== undefined ? { expiresAt: expiresAtMs } : input.lot !== undefined ? { first: input.lot } : undefined;
     const key = `entry:${input.key}`;
-    return transaction(this.db, async sql => {
+    const run = async (sql: Sql): Promise<{ entry: LocalLedgerEntry; replayed: boolean }> => {
       const user = await lockEndUser(sql, this.tenant, id, now);
       const existing = (await sql.query("select * from end_user_ledger where tenant = $1 and idempotency_key = $2", [this.tenant, key])).rows[0];
       if (existing) {
@@ -820,7 +820,8 @@ export class LocalEndUserCredits {
         ...(lots ? { lots } : {}),
       }, Number(user.balance), now);
       return { entry, replayed: false };
-    });
+    };
+    return existingSql ? run(existingSql) : transaction(this.db, run);
   }
 
   async markLot(id: string, input: { key: string; amount: number; expiresAt: number }, now = Date.now()): Promise<{ lot: LocalLot; replayed: boolean }> {

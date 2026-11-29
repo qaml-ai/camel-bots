@@ -1556,3 +1556,175 @@ test("voice-worker/server.ts guards downloadSource against SSRF across schemes, 
     await handle.close();
   }
 });
+
+test("voice-worker/server.ts sync_occupants reconciles mid-autojoin users while preserving live gateway events", async () => {
+  const createdWorkers: FakeCallWorker[] = [];
+  const emittedEvents: Array<{ type: string; session: string; payload: any }> = [];
+  const handle = createVoiceServer({
+    internalSecret: "sync-secret",
+    host: "127.0.0.1",
+    port: 0,
+    emptyCallMs: 50,
+    workerFactory: (settings) => {
+      const w = new FakeCallWorker(settings);
+      createdWorkers.push(w);
+      return w;
+    },
+    onEvent: (event) => {
+      emittedEvents.push(event);
+    },
+  });
+  const { port } = await handle.listen();
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { "content-type": "application/json", "x-internal-secret": "sync-secret" };
+  const guild = "444555666777888099";
+  const channel = "111222333444555099";
+  const botUserId = "999888777666555099";
+
+  try {
+    // 1. Start session with only Alice (pre-insert snapshot) and occupantsComplete: false.
+    const startRes = await fetch(`${base}/voice/v2/sessions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: "vc_sync_1",
+        app: "app_sync",
+        guild,
+        botUserId,
+        channelId: channel,
+        occupants: [{ userId: "u_alice", channelId: channel, name: "Alice", bot: false }],
+        occupantsComplete: false,
+        settings: { speak: true, bargeIn: true, speakers: { u_alice: "Alice" }, ignore: [] },
+      }),
+    });
+    assert.equal(startRes.status, 200);
+
+    // 2. Before sync_occupants arrives, Dave joins and Eve leaves via live VOICE_STATE_UPDATE.
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_sync",
+        guild,
+        data: {
+          guild_id: guild,
+          channel_id: channel,
+          user_id: "u_dave",
+          member: { nick: "Dave", user: { id: "u_dave", username: "dave", bot: false } },
+        },
+      }),
+    });
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_sync",
+        guild,
+        data: { guild_id: guild, channel_id: null, user_id: "u_eve" },
+      }),
+    });
+
+    // 3. Reconcile post-insert snapshot [Alice, Bob, Eve] (Bob joined during autojoin awaits; Eve left after snapshot).
+    const syncRes = await fetch(`${base}/voice/v2/rpc`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: "vc_sync_1",
+        app: "app_sync",
+        guild,
+        command: {
+          op: "sync_occupants",
+          occupants: [
+            { userId: "u_alice", channelId: channel, name: "Alice", bot: false },
+            { userId: "u_bob", channelId: channel, name: "Bob", bot: false },
+            { userId: "u_eve", channelId: channel, name: "Eve", bot: false },
+          ],
+          occupantsComplete: true,
+        },
+      }),
+    });
+    assert.equal(syncRes.status, 200);
+
+    // Connect session.
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_sync",
+        guild,
+        data: { guild_id: guild, channel_id: channel, user_id: botUserId, session_id: "sess_sync" },
+      }),
+    });
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_SERVER_UPDATE",
+        app: "app_sync",
+        guild,
+        data: { guild_id: guild, endpoint: "voice.discord.media:443", token: "tok_sync" },
+      }),
+    });
+    const waitRes = await fetch(`${base}/voice/v2/rpc`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ session: "vc_sync_1", app: "app_sync", guild, command: { op: "wait_connect", timeoutMs: 2000 } }),
+    });
+    assert.equal(waitRes.status, 200);
+
+    // Verify Eve was NOT resurrected, and Alice + Bob + Dave are tracked!
+    const lastPeople = createdWorkers[0]!.receivedCommands
+      .filter((m) => m.command?.op === "people")
+      .map((m) => m.command.speakers)
+      .at(-1);
+    assert.deepEqual(lastPeople, { u_alice: "Alice", u_bob: "Bob", u_dave: "Dave" });
+
+    // 4. Alice leaves -> Bob and Dave still remain, so call MUST stay alive past emptyCallMs!
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_sync",
+        guild,
+        data: { guild_id: guild, channel_id: null, user_id: "u_alice" },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(handle.activeCalls(), 1, "call must stay alive while Bob and Dave remain");
+
+    // 5. Bob leaves -> Dave still remains!
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_sync",
+        guild,
+        data: { guild_id: guild, channel_id: null, user_id: "u_bob" },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(handle.activeCalls(), 1, "call must stay alive while live-joined Dave remains");
+
+    // 6. Dave leaves -> now empty, disconnects cleanly after emptyCallMs!
+    await fetch(`${base}/voice/v2/gateway-event`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        type: "VOICE_STATE_UPDATE",
+        app: "app_sync",
+        guild,
+        data: { guild_id: guild, channel_id: null, user_id: "u_dave" },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(handle.activeCalls(), 0, "call must disconnect once Alice, Bob, and Dave have all left");
+    assert.ok(emittedEvents.some((e) => e.type === "lost" && e.session === "vc_sync_1" && e.payload.reason === "idle"));
+  } finally {
+    await handle.close();
+  }
+});

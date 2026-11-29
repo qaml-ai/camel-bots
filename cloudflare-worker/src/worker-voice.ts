@@ -338,6 +338,71 @@ export async function sendGatewayVoiceState(
   return Boolean(res?.ok);
 }
 
+/**
+ * Fetches a fresh, authoritative voice channel occupant snapshot from the owning Gateway DO's stateful
+ * `VoiceStates`. Returns `null` when the guild is not seeded by `GUILD_CREATE` or the DO cannot answer.
+ */
+export async function fetchGatewayVoiceOccupants(
+  env: Pick<WorkerEnv, "SHARED_GATEWAY" | "APP_GATEWAY_POOL" | "INTERNAL_SECRET" | "SHARED_SHARD_COUNT" | "APP_GATEWAY_POOLS" | "APP_POOL_COUNT">,
+  sharedAppId: Snowflake,
+  app: Snowflake,
+  guild: Snowflake,
+  channel: Snowflake,
+): Promise<VoiceOccupantSeed[] | null> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+
+  let res: Response | null = null;
+  if (app === sharedAppId) {
+    if (!env.SHARED_GATEWAY) return null;
+    const shardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
+    const shardId = sharedShardForGuild(guild, shardCount);
+    const stub = env.SHARED_GATEWAY.get(env.SHARED_GATEWAY.idFromName(`shared-shard-${shardId}`));
+    res = await stub
+      .fetch("https://gateway.internal/voice/occupants", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ guild, channel }),
+      })
+      .catch(() => null);
+  } else {
+    if (!env.APP_GATEWAY_POOL) return null;
+    const poolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+    const poolIndex = appPoolIndex(app, poolCount);
+    const stub = env.APP_GATEWAY_POOL.get(env.APP_GATEWAY_POOL.idFromName(`app-pool-${poolIndex}`));
+    res = await stub
+      .fetch("https://gateway.internal/voice/occupants", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ applicationId: app, guild, channel }),
+      })
+      .catch(() => null);
+  }
+
+  if (!res?.ok) return null;
+  const parsed = (await res.json().catch(() => null)) as {
+    ok?: unknown;
+    complete?: unknown;
+    occupants?: unknown;
+  } | null;
+  if (!parsed || parsed.ok !== true || parsed.complete !== true || !Array.isArray(parsed.occupants)) {
+    return null;
+  }
+  const valid: VoiceOccupantSeed[] = [];
+  for (const item of parsed.occupants) {
+    if (!item || typeof item !== "object") continue;
+    const occ = item as { userId?: unknown; channelId?: unknown; name?: unknown; bot?: unknown };
+    if (typeof occ.userId !== "string" || !isSnowflake(occ.userId)) continue;
+    valid.push({
+      userId: occ.userId,
+      channelId: typeof occ.channelId === "string" && isSnowflake(occ.channelId) ? occ.channelId : channel,
+      ...(typeof occ.name === "string" && occ.name ? { name: occ.name } : {}),
+      ...(typeof occ.bot === "boolean" ? { bot: occ.bot } : {}),
+    });
+  }
+  return valid;
+}
+
 interface VoiceCallRow {
   app: Snowflake;
   guild: Snowflake;
@@ -899,6 +964,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         records = false,
         occupants,
         occupantsComplete = false,
+        reconcileOccupants = false,
         callerUserId,
       } = joinOpts as {
         speak?: boolean;
@@ -908,6 +974,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         records?: boolean;
         occupants?: VoiceOccupantSeed[];
         occupantsComplete?: boolean;
+        reconcileOccupants?: boolean;
         callerUserId?: Snowflake;
       };
       if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
@@ -1119,20 +1186,25 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         : callerUserId && isSnowflake(callerUserId) && callerUserId !== botUserId
           ? [{ userId: callerUserId, channelId: channel, bot: false }]
           : undefined;
-      const initialOccupantsComplete = occupantsComplete === true && Array.isArray(occupants);
-      const initialSpeakers: Record<string, string> = {};
-      const initialIgnore = new Set<string>(Array.isArray(options.ignore) ? options.ignore : []);
-      for (const occ of initialOccupants ?? []) {
-        if (!occ || occ.userId === botUserId) continue;
-        if (occ.bot) {
-          initialIgnore.add(occ.userId);
-        } else {
-          const cleanName = sanitizeSpeakerName(occ.name);
-          if (cleanName && (!occ.channelId || occ.channelId === channel) && Object.keys(initialSpeakers).length < 50) {
-            initialSpeakers[occ.userId] = cleanName;
+      const initialOccupantsComplete = occupantsComplete === true && !reconcileOccupants && Array.isArray(occupants);
+      const buildPeople = (list: VoiceOccupantSeed[] | undefined) => {
+        const speakers: Record<string, string> = {};
+        const ignore = new Set<string>(Array.isArray(options.ignore) ? options.ignore : []);
+        for (const occ of list ?? []) {
+          if (!occ || occ.userId === botUserId) continue;
+          if (occ.bot) {
+            ignore.add(occ.userId);
+          } else {
+            const cleanName = sanitizeSpeakerName(occ.name);
+            if (cleanName && (!occ.channelId || occ.channelId === channel) && Object.keys(speakers).length < 50) {
+              speakers[occ.userId] = cleanName;
+            }
           }
         }
-      }
+        return { speakers, ignore: [...ignore] };
+      };
+      const { speakers: seededSpeakers, ignore: initialIgnore } = buildPeople(initialOccupants);
+      let initialSpeakers = seededSpeakers;
 
       try {
         await voicePost("/voice/v2/sessions", guild, {
@@ -1148,11 +1220,37 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             speak,
             bargeIn: options.bargeIn !== false,
             speakers: initialSpeakers,
-            ignore: [...initialIgnore],
+            ignore: initialIgnore,
             provider,
           },
         });
         workerStarted = true;
+
+        // Reconcile occupants AFTER both `voice_calls` is committed AND the voice-worker session exists,
+        // so any user who joined during pre-insert awaits is included and every subsequent VOICE_STATE_UPDATE
+        // is already forwarded to `voice-worker`. Only mark `occupantsComplete: true` once reconciled.
+        if (reconcileOccupants) {
+          const freshOccupants = await fetchGatewayVoiceOccupants(env, sharedAppId, app, guild, channel);
+          if (freshOccupants) {
+            initialSpeakers = buildPeople(freshOccupants).speakers;
+            await voicePost("/voice/v2/rpc", guild, {
+              session: tempSession,
+              app,
+              guild,
+              command: { op: "sync_occupants", occupants: freshOccupants, occupantsComplete: true },
+            }).catch((error) => {
+              console.error(
+                JSON.stringify({
+                  type: "voice_v2_sync_occupants_failed",
+                  bot,
+                  guild,
+                  channel,
+                  error: error instanceof Error ? error.message.slice(0, 200) : String(error),
+                }),
+              );
+            });
+          }
+        }
 
         const callBody = {
           agent: persona.agent,
@@ -1601,9 +1699,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         try {
           const initialName = memberDisplayName(state.member);
           let seedOccupants: VoiceOccupantSeed[];
-          let occupantsComplete = false;
           if (Array.isArray(options.occupants)) {
-            occupantsComplete = options.occupantsComplete === true;
             const byUser = new Map<Snowflake, VoiceOccupantSeed>();
             for (const occ of options.occupants) {
               if (!occ || !isSnowflake(occ.userId)) continue;
@@ -1636,7 +1732,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             wakeWords: chosen.manifest.wakeWords ?? [],
             records: chosen.manifest.recordVoice === true,
             occupants: seedOccupants,
-            occupantsComplete,
+            occupantsComplete: false,
+            reconcileOccupants: true,
           });
           console.log(JSON.stringify({ type: "voice_auto_joined", bot: chosen.bot, app, guild: guildId, channel: channelId }));
           return true;

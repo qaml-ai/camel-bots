@@ -915,6 +915,17 @@ export class AppGatewayPoolController {
     }
   }
 
+  /** Complete voice channel occupant snapshot from an app's stateful VoiceStates, or null when unseeded. */
+  channelOccupants(
+    applicationId: string,
+    guild: string,
+    channel: string,
+  ): { found: boolean; occupants: VoiceOccupant[] | null } {
+    const conn = this.#connections.get(applicationId);
+    if (!conn) return { found: false, occupants: null };
+    return { found: true, occupants: conn.voiceStates.channelOccupants(guild, channel) };
+  }
+
   /** Sends a gateway command (e.g. OP 4 voice state or OP 8 guild members) on a BYO app's live socket. */
   sendCommand(applicationId: string, op: number, d: unknown): { found: boolean; sent: boolean } {
     const conn = this.#connections.get(applicationId);
@@ -1989,6 +2000,29 @@ export class AppGatewayPoolDO {
         return jsonResponse({ ok: false, error: "a presence read takes an app, a server and a user" }, 400);
       }
       return jsonResponse(await this.controller.readPresence(body.applicationId, body.guild, body.user));
+    }
+
+    if (request.method === "POST" && pathname === "/voice/occupants") {
+      await this.controller.load();
+      const body = (await request.json().catch(() => null)) as {
+        applicationId?: unknown;
+        guild?: unknown;
+        channel?: unknown;
+      } | null;
+      if (
+        typeof body?.applicationId !== "string" ||
+        typeof body.guild !== "string" ||
+        typeof body.channel !== "string"
+      ) {
+        return jsonResponse({ ok: false, error: "invalid_voice_occupants_query" }, 400);
+      }
+      const res = this.controller.channelOccupants(body.applicationId, body.guild, body.channel);
+      if (!res.found) return jsonResponse({ ok: false, error: "app_not_found" }, 404);
+      return jsonResponse({
+        ok: true,
+        complete: res.occupants !== null,
+        ...(res.occupants !== null ? { occupants: res.occupants } : {}),
+      });
     }
 
     if (request.method === "POST" && pathname === "/command") {

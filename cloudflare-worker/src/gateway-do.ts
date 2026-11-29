@@ -799,6 +799,11 @@ export class SharedGatewayController {
     }
   }
 
+  /** Complete voice channel occupant snapshot from stateful VoiceStates, or null when the guild is unseeded. */
+  channelOccupants(guild: string, channel: string): VoiceOccupant[] | null {
+    return this.#voiceStates.channelOccupants(guild, channel);
+  }
+
   /** Sends OP 1 HEARTBEAT with the current sequence number. */
   sendHeartbeat(): boolean {
     if (!this.#ws || this.#ws.readyState !== WS_OPEN) return false;
@@ -1838,6 +1843,20 @@ export class SharedGatewayDO {
         return jsonResponse({ ok: false, error: "fatal", status: this.controller.status() }, 409);
       }
       return jsonResponse({ ok: true, status: this.controller.status() });
+    }
+
+    if (request.method === "POST" && pathname === "/voice/occupants") {
+      await this.controller.load();
+      const body = (await request.json().catch(() => null)) as { guild?: unknown; channel?: unknown } | null;
+      if (typeof body?.guild !== "string" || typeof body.channel !== "string") {
+        return jsonResponse({ ok: false, error: "invalid_voice_occupants_query" }, 400);
+      }
+      const occupants = this.controller.channelOccupants(body.guild, body.channel);
+      return jsonResponse({
+        ok: true,
+        complete: occupants !== null,
+        ...(occupants !== null ? { occupants } : {}),
+      });
     }
 
     if (request.method === "POST" && pathname === "/command") {

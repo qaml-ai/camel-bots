@@ -1694,36 +1694,6 @@ export class NativeSqlSession {
   }
 
   /**
-   * Records a delivery key alone into `_camel_deliveries` after a failed handler's writes are rolled back,
-   * while still holding the DO execution lock so any queued replay skips immediately.
-   */
-  recordDelivery(
-    delivery: string,
-    options?: {
-      deliveriesReady?: boolean;
-      onDeliveriesReady?: () => void;
-      pruneDeliveries?: boolean;
-      onDeliveriesPruned?: (now: number) => void;
-    },
-  ): boolean {
-    if (this.readOnly) return false;
-    let initializedDeliveries = false;
-    let prunedDeliveriesAt: number | null = null;
-    this.storage.transactionSync(() => {
-      const res = this.persistDeliveryInTx(delivery, options);
-      initializedDeliveries = res.initializedDeliveries;
-      prunedDeliveriesAt = res.prunedDeliveriesAt;
-    });
-    if (initializedDeliveries) {
-      options?.onDeliveriesReady?.();
-    }
-    if (prunedDeliveriesAt !== null) {
-      options?.onDeliveriesPruned?.(prunedDeliveriesAt);
-    }
-    return true;
-  }
-
-  /**
    * Atomically commits all staged writes (and optional delivery key into `_camel_deliveries`) for this event
    * in a single synchronous SQLite transaction.
    * Any nested `ctx.sql.transaction()` left open by the handler is rolled back first (matching LocalDatabase).
@@ -2344,10 +2314,16 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               releaseTurn = await this.acquireTurn();
               if (signal.aborted) return;
               if (delivery && this.hasDelivery(delivery)) {
+                // Include a legacy-compatible no-op prelude result alongside `alreadyDelivered: true` so older
+                // control-plane callers during a rolling deploy (which ignore `alreadyDelivered` and parse
+                // `output[returned.index]`) treat the short-circuit as a clean no-op with `deliveryRecorded: true`
+                // instead of throwing "The sandbox returned no result".
                 return {
-                  output: [],
+                  output: [JSON.stringify({ ok: true, handled: false })],
                   truncated: false,
+                  returned: { index: 0, json: true, truncated: false },
                   cpuMs: 0,
+                  deliveryRecorded: true,
                   alreadyDelivered: true,
                 };
               }
@@ -2355,37 +2331,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
           : undefined,
         onAfterExecute: sqlSession
           ? (outcome) => {
-              if (!outcome.ok || readOnly) {
+              if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
                 sqlSession.abortAll();
-              } else if (shouldRollbackFromResult(outcome.result)) {
-                sqlSession.abortAll();
-                if (delivery) {
-                  const now = Date.now();
-                  const shouldPrune =
-                    this.lastDeliveryPruneAt === 0 ||
-                    this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
-                    now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
-                  try {
-                    const deliveryRecorded = sqlSession.recordDelivery(delivery, {
-                      deliveriesReady: this.deliveriesReady,
-                      onDeliveriesReady: () => {
-                        this.deliveriesReady = true;
-                      },
-                      pruneDeliveries: shouldPrune,
-                      onDeliveriesPruned: (prunedAt) => {
-                        this.lastDeliveryPruneAt = prunedAt;
-                        this.deliveryWritesSincePrune = 0;
-                      },
-                    });
-                    if (deliveryRecorded) {
-                      this.rememberDelivery(delivery);
-                      if (!shouldPrune) this.deliveryWritesSincePrune++;
-                      outcome.result.deliveryRecorded = true;
-                    }
-                  } catch {
-                    // Fall back to Dispatcher's delivery recording without masking the handler's own error.
-                  }
-                }
               } else {
                 const now = Date.now();
                 const shouldPrune =

@@ -4061,11 +4061,11 @@ async function handleGatewayDispatch(
       }
     }
     if (envelope.type === "VOICE_STATE_UPDATE" && appId && node.voiceController) {
-      const completeOccupants = Array.isArray(envelope.channelOccupants) ? envelope.channelOccupants : undefined;
+      const initialOccupants = Array.isArray(envelope.channelOccupants) ? envelope.channelOccupants : undefined;
       const autoJoin = node.voiceController
         .maybeAutoJoinVoice(appId, envelope.data, {
           hasActiveCall,
-          ...(completeOccupants ? { occupants: completeOccupants, occupantsComplete: true } : {}),
+          ...(initialOccupants ? { occupants: initialOccupants } : {}),
         })
         .catch((err) =>
           console.error(
