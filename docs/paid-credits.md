@@ -216,6 +216,7 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
   stale list, two rounds, or a plan's end found mid-round never pay twice. A place the plan no longer backs is let go
   there (no paid days left: the line comes back, free). A refused renewal switches the bot back on only if it still
   needs that period: a click that paid meanwhile keeps its days.
+  After five minutes without a payment result, the round looks up the original spend key. A recorded debit pays for the period. A missing debit clears the pending payment. Accepting an ownership transfer waits for that marker to clear. Paid days stay with the bot. Renewal from the recipient’s credits starts only if they switch the line off themselves.
 - **The plan starts** (the wallet had no plan and now has one; never at a month's renewal, so a bot switched back on
   stays on): its 3 places go first to bots switched off and paid for (the longest off first; their paid days stay),
   then to live bots that still show the line (a look on Camel's app, or an own app), the ones in the most servers

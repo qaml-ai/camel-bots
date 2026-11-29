@@ -191,9 +191,23 @@ test("connect: seals the token, points the interactions endpoint at us, and a ne
 
   // Someone else can't take it over, even with its token.
   await assert.rejects(apps().connect(BO, app.token), (error: AppError) => error.code === "not_owner");
+  const transferable = () => apps().onTransferTeam(pg!.db, app.id, ANA, BO, "transfer-bot");
+  assert.equal(await transferable(), false);
+  app.team = { owner_user_id: ANA, members: [{ user: { id: BO }, membership_state: 1, role: "admin" }] };
+  assert.equal(await transferable(), false);
+  app.team.members[0]!.membership_state = 2;
+  assert.equal(await transferable(), true);
+  app.team.members[0]!.role = "read_only";
+  assert.equal(await transferable(), false);
   app.team = { owner_user_id: BO, members: [] };
+  assert.equal(await transferable(), true);
   await assert.rejects(apps().connect(BO, app.token), (error: AppError) => error.code === "taken" && error.status === 409);
   delete app.team;
+  const previousHandler = rest.handler;
+  try {
+    rest.handler = () => ({ status: 503, body: { message: "Unavailable" } });
+    await assert.rejects(transferable(), { status: 503 });
+  } finally { rest.handler = previousHandler; }
 
   // The token is reset in the portal: the old one stops working, the new one bumps the generation.
   fakes.apps.delete(app.token);

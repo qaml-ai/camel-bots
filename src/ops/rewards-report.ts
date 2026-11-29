@@ -1,3 +1,5 @@
+import { hasTransferSchema, neverTransferred } from "../app/transfer-schema.ts";
+import { hasRewardBot } from "../app/referrals.ts";
 /** Earned credits, paid credits and the queue (docs/rewards.md). Team earnings stay apart from growth. */
 import type { Db } from "../db.ts";
 import { DEFAULT_REWARDS } from "../shared/rewards.ts";
@@ -8,6 +10,7 @@ export async function rewardsReport(db: Db, team: string[], days = 30, settings 
   const end = new Date(now); end.setUTCHours(0, 0, 0, 0); end.setUTCDate(end.getUTCDate() + 1);
   const start = new Date(end); start.setUTCDate(start.getUTCDate() - days);
   const month = now.toISOString().slice(0, 7) + "-01";
+  const transfers = await hasTransferSchema(db);
   const [daily, budget, waiting, top, person, touches, makers] = await Promise.all([
     db.query(`with events as (
       select user_id, kind, credits, earned_at as at, 'earned' as state from credit_rewards where earned_at >= $2 and earned_at < $3
@@ -33,10 +36,10 @@ export async function rewardsReport(db: Db, team: string[], days = 30, settings 
     db.query(`select to_char(u.created_at at time zone 'utc', 'YYYY-MM-DD') as day, ${TEAM_SQL("u.id")} as team,
       count(*)::int as total, count(*) filter (where t.person is not null or r.key is not null)::int as touched
       from users u left join reward_touches t on t.person = encode(sha256(('reward-touch-v1:' || u.id)::bytea), 'hex')
-        and t.at <= u.created_at and t.owner <> u.id
+        and t.at <= u.created_at and t.owner <> u.id and ${neverTransferred(transfers, "t.bot", "t.at")}
       left join credit_rewards r on r.key = 'maker:' || encode(sha256(('reward-touch-v1:' || u.id)::bytea), 'hex')
       where u.created_at >= $2 and u.created_at < $3
-        and exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner = u.id)
+        and ${hasRewardBot(transfers, "u.id")}
       group by 1,2`, [team, start, end]),
   ]);
   const kinds = [...new Set(["person", "server", "maker", "friend_bot", "code", ...daily.rows.map(row => row.kind as string)])];

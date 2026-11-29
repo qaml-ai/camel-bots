@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { toast } from "sonner";
 import { errorText } from "@/lib/errors";
 import { sendHelpRequest } from "@/lib/help";
@@ -134,6 +135,20 @@ export const useServerProfile = (id: string, enabled = true) =>
   });
 /** Its secrets' names. */
 export const useBotSecrets = (id: string, enabled = true) => useQuery({ queryKey: keys.secrets(id), queryFn: () => api.botSecrets(id), enabled });
+/**
+ * Its secrets as this person may see them now: an owner's whole list, an editor's own (`mine`). A list kept from before
+ * their role changed (a transfer) is never shown as theirs: it's read again, and `data` is empty till then.
+ */
+export function useBotSecretsAs(bot: Pick<Bot, "id" | "sharing">, enabled = true) {
+  const read = useBotSecrets(bot.id, enabled);
+  const editor = bot.sharing?.role === "collaborator";
+  const fits = !read.data || (read.data.mine === true) === editor;
+  const { refetch } = read;
+  useEffect(() => {
+    if (!fits) void refetch();
+  }, [fits, refetch]);
+  return { read, data: fits ? read.data : undefined };
+}
 export const useVersions = (id: string) => useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id), refetchOnWindowFocus: true });
 /** Its newest events; switching `hideIgnored` keeps the bot's last list showing until the other one comes (never another bot's). */
 export const useEvents = (id: string, { hideIgnored = false } = {}) =>

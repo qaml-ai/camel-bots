@@ -16,6 +16,16 @@ async function fixture(t: TestContext, legacy = false) {
   await pg.exec(`create table users (id text primary key, name text, username text, avatar_url text);
     create table app_bots (bot text primary key, owner text not null references users(id), avatar_emoji text, avatar_color text, picture_hash text);
     create table discord_bots (bot text primary key references app_bots(bot), name text);
+    create table bot_feeds (bot text, others boolean);
+    create table twitch_follows (bot text, others boolean);
+    create table bot_webhooks (bot text);
+    create table nodes (node text, expires_at timestamptz);
+    create table voice_calls (bot text, state text, session text, node text, updated_at timestamptz default now());
+    create table bot_agents (bot text, name text, key text, agent_id text);
+    create table credit_rewards (bot text, kind text);
+    create table bot_ai_spend (bot text, day date, usd numeric);
+    create table bot_releases (bot text primary key, version integer);
+    create table bot_profiles (bot text);
     insert into users (id, name, username) values ('owner', 'Owner', 'rowan'), ('friend', 'Friend', 'Leo_Builds'), ('wrong', 'Wrong', 'kai_plays'), ('missing', 'Missing', null);
     insert into app_bots values ('mochi', 'owner', '🎲');
     insert into discord_bots values ('mochi', 'mochi');`);
@@ -29,6 +39,11 @@ async function fixture(t: TestContext, legacy = false) {
   await pg.exec(migration);
   await pg.exec(readFileSync(new URL("../migrations/202611091807_bot_changes.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/202611171744_bans.sql", import.meta.url), "utf8"));
+  await pg.exec(readFileSync(new URL("../migrations/006_discord_apps.sql", import.meta.url), "utf8"));
+  await pg.exec(readFileSync(new URL("../migrations/135_made_with_off.sql", import.meta.url), "utf8"));
+  await pg.exec(readFileSync(new URL("../migrations/140_bot_secrets.sql", import.meta.url), "utf8"));
+  await pg.exec(readFileSync(new URL("../migrations/122_bot_installs.sql", import.meta.url), "utf8"));
+  await pg.exec(readFileSync(new URL("../migrations/202611282219_bot_transfers.sql", import.meta.url), "utf8"));
   let inTransaction = false;
   const query = async (sql: string, params?: unknown[]) => {
     const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;

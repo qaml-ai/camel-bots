@@ -7,7 +7,7 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
   creatorMeSchema, creatorCodeCheckSchema, creditsTodaySchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
-  activitySchema, botHistorySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
+  activitySchema, botHistorySchema, botSharingSchema, botTransferSchema, transferCheckSchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   botChangesSchema, testSettingsSchema, templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, ProfilePatch, serverBotsSchema, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
 
@@ -40,6 +40,14 @@ export type Contract = [
   Check<Fits<{ action: HelloAction }, S["HelloEvent"]>>,
   Check<Fits<S["Bot"], z.input<typeof botSchema>>>,
   Check<Fits<S["BotHistory"], z.input<typeof botHistorySchema>>>,
+  // Transferring a bot's ownership (src/api/bot-transfers.ts): its sharing's waiting transfer, the send and the answers.
+  Check<Fits<S["BotSharing"], z.input<typeof botSharingSchema>>>,
+  Check<Fits<S["BotTransfer"], z.input<typeof botTransferSchema>>>,
+  Check<Fits<S["TransferCheck"], z.input<typeof transferCheckSchema>>>,
+  Check<Fits<S["SentTransfer"], { transfer: z.input<typeof botTransferSchema> }>>,
+  Check<Fits<S["AcceptedTransfer"], { bot: z.input<typeof botSchema> }>>,
+  Check<Fits<{ to: string; confirm: string }, S["SendTransfer"]>>,
+  Check<Fits<{ id: string }, S["AnswerTransfer"]>>,
   Check<Fits<S["FileEntry"], z.input<typeof botFileSchema>>>,
   Check<Fits<S["FileContent"], z.input<typeof fileContentSchema>>>,
   Check<Fits<S["CheckResult"], z.input<typeof checkSchema>>>,

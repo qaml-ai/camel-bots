@@ -1,3 +1,4 @@
+import { hasTransferSchema } from "./transfer-schema.ts";
 import { dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
@@ -292,6 +293,40 @@ export class BotAgents {
     return new AgentRefusedError(`camelRun refused agent "${name}": ${maskModel(message, this.model)}`);
   }
 
+  /** A transfer changes the subject of each live agent. Its definition and history stay in place. */
+  async ownershipChanged(bot: string) {
+    const live = await this.options.versions.releasedManifest(bot);
+    for (const name of Object.keys(live?.manifest.agents ?? {})) await this.applyLiveAgents(bot, name);
+  }
+
+  private async applyLiveAgents(bot: string, name: string) {
+    const version = await this.options.versions.releasedManifest(bot);
+    const config = version?.manifest.agents?.[name];
+    if (config) {
+      const profile = await this.options.db.query("select name from discord_bots where bot = $1", [bot]);
+      const botName = profile.rows[0]?.name ?? bot;
+      const owner: string | undefined = (await this.options.db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+      const { rows: live } = await this.options.db.query<{ key: string; agent_id: string }>(
+        "select key, agent_id from bot_agents where bot = $1 and name = $2 and agent_id like 'agt_%'", [bot, name]);
+      const subject = botSubject(bot, owner);
+      const tracksSubject = await hasTransferSchema(this.options.db);
+      const rows = live.values();
+      const applyNext = async () => {
+        for (const row of rows) {
+          const setup = this.v2AgentSetup(bot, botName, name, config, version!.manifest, subject, { bot, agent: name, key: row.key });
+          try {
+            const { id } = await this.upsertV2Agent(this.agentKey(bot, name, row.key), setup);
+            if (tracksSubject && id === row.agent_id) await this.options.db.query(
+              "update bot_agents set subject = $2 where agent_id = $1", [id, subject]);
+          } catch (error) {
+            console.error(JSON.stringify({ type: "agent_v2_apply_failed", bot, name, agent: row.agent_id, error: (error as Error).message }));
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, live.length) }, applyNext));
+    }
+  }
+
   /**
    * After the release: record the agent configurations (and the model they were made with), and sync each live v2 agent.
    */
@@ -301,21 +336,7 @@ export class BotAgents {
         insert into bot_agent_definitions (bot, name, definition_id, revision, model) values ($1, $2, $3, $4, $5)
         on conflict (bot, name) do update set definition_id = excluded.definition_id, revision = excluded.revision, model = excluded.model,
           model_failed = null, model_failed_at = null`, [bot, name, id, revision, this.model]);
-      const version = await this.options.versions.releasedManifest(bot);
-      const config = version?.manifest.agents?.[name];
-      if (config) {
-        const profile = await this.options.db.query("select name from discord_bots where bot = $1", [bot]);
-        const botName = profile.rows[0]?.name ?? bot;
-        const owner: string | undefined = (await this.options.db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
-        const { rows: live } = await this.options.db.query<{ key: string; agent_id: string }>(
-          "select key, agent_id from bot_agents where bot = $1 and name = $2 and agent_id like 'agt_%'", [bot, name]);
-        for (const row of live) {
-          const setup = this.v2AgentSetup(bot, botName, name, config, version!.manifest, botSubject(bot, owner), { bot, agent: name, key: row.key });
-          await this.upsertV2Agent(this.agentKey(bot, name, row.key), setup).catch(error => {
-            console.error(JSON.stringify({ type: "agent_v2_apply_failed", bot, name, agent: row.agent_id, error: (error as Error).message }));
-          });
-        }
-      }
+      await this.applyLiveAgents(bot, name);
     }
     await this.prune(bot, prepared.map(entry => entry.name));
   }
@@ -525,9 +546,7 @@ export class BotAgents {
     const provisioned = await this.upsertV2Agent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), prepared);
     const sessionId = provisioned.id;
     const agentToken = provisioned.agentToken;
-    await db.query(`
-      insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
-      on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, voice.name, key, sessionId]);
+    await this.rememberAgent(bot, voice.name, key, sessionId, botSubject(bot, owner));
     // One made from the agent's definition before: replaced by this one.
     const before = known.rows[0]?.agent_id;
     if (before && before !== sessionId) {
@@ -537,25 +556,37 @@ export class BotAgents {
     return { agent: sessionId, ...(agentToken ? { agentToken } : {}), instructions: voice.persona, abilities: voice.abilities };
   }
 
+  private async rememberAgent(bot: string, name: string, key: string, id: string, subject: string) {
+    const db = this.options.db;
+    const tracksSubject = await hasTransferSchema(db);
+    await db.query(`insert into bot_agents (bot, name, key, agent_id${tracksSubject ? ", subject" : ""})
+      values ($1, $2, $3, $4${tracksSubject ? ", $5" : ""})
+      on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()
+        ${tracksSubject ? ", subject = excluded.subject" : ""}`, [bot, name, key, id, ...(tracksSubject ? [subject] : [])]);
+  }
+
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
   private async agentFor(bot: string, name: string, key: string, manifest: BotManifest): Promise<string> {
     const { db } = this.options;
-    const known = await db.query("update bot_agents set last_used_at = now() where bot = $1 and name = $2 and key = $3 returning agent_id", [bot, name, key]);
-    if (known.rows[0]) return known.rows[0].agent_id;
-    const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
-    if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) {
-      limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
-      throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+    const tracksSubject = await hasTransferSchema(db);
+    const known = await db.query(`update bot_agents set last_used_at = now() where bot = $1 and name = $2 and key = $3
+      returning agent_id${tracksSubject ? ", subject, (select owner from app_bots where bot = $1) as owner" : ""}`, [bot, name, key]);
+    const row = known.rows[0];
+    if (row && (!tracksSubject || row.subject === botSubject(bot, row.owner))) return row.agent_id;
+    if (!row) {
+      const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
+      if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) {
+        limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
+        throw new HostError(`This bot has ${TURN_LIMITS.agentsPerBot} agents; reset some (agent.reset()) or reuse their keys`);
+      }
     }
     const config = manifest.agents![name];
     const profile = await db.query("select name from discord_bots where bot = $1", [bot]);
     const botName = profile.rows[0]?.name ?? bot;
-    const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
+    const owner = row ? row.owner : (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     const prepared = this.v2AgentSetup(bot, botName, name, config, manifest, botSubject(bot, owner), { bot, agent: name, key });
     const { id: agentId } = await this.upsertV2Agent(this.agentKey(bot, name, key), prepared);
-    await db.query(`
-      insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
-      on conflict (bot, name, key) do update set agent_id = excluded.agent_id, last_used_at = now()`, [bot, name, key, agentId]);
+    await this.rememberAgent(bot, name, key, agentId, botSubject(bot, owner));
     return agentId;
   }
 

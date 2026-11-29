@@ -4227,7 +4227,7 @@
     },
     "/api/bots/{id}/secrets": {
       "get": {
-        "summary": "The bot's secrets (ctx.secrets): their names and when each was set, never a value",
+        "summary": "List secret metadata. Owners see every secret and who set it. Editors see only secrets they set.",
         "operationId": "getApiBotsBy_idSecrets",
         "parameters": [
           {
@@ -4365,7 +4365,7 @@
         }
       },
       "delete": {
-        "summary": "Remove a secret",
+        "summary": "Remove a secret as the bot owner or an editor who set it",
         "operationId": "deleteApiBotsBy_idSecretsBy_name",
         "parameters": [
           {
@@ -6103,9 +6103,222 @@
         }
       }
     },
+    "/api/bots/{id}/transfer/check": {
+      "get": {
+        "summary": "Owner only. Preview name_taken, not_on_app_team and too_soon, plus voice_live and made_with_renewing for this bot. Editor account limits are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable.",
+        "operationId": "getApiBotsBy_idTransferCheck",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "User id of a current editor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferCheck"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/transfer": {
+      "post": {
+        "summary": "Offer ownership to a current editor for seven days. The owner confirms with the editor’s Discord username or the bot name if no username is saved. Success lists current blockers to accepting by code. Send can return 400 confirm_mismatch, 409 not_editor, banned, too_soon, transfer_exists, rate_limited or discord_unavailable, or 503 transfers_unavailable.",
+        "operationId": "postApiBotsBy_idTransfer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendTransfer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentTransfer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Cancel the current owner's waiting transfer. Returns 404 if none is waiting.",
+        "operationId": "deleteApiBotsBy_idTransfer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/transfer/accept": {
+      "post": {
+        "summary": "Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A cap refusal includes count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable.",
+        "operationId": "postApiBotsBy_idTransferAccept",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerTransfer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedTransfer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/transfer/decline": {
+      "post": {
+        "summary": "Decline a waiting transfer as its recipient.",
+        "operationId": "postApiBotsBy_idTransferDecline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerTransfer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/sharing": {
       "get": {
-        "summary": "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else",
+        "summary": "Whether the bot is shared, its editors and their usernames. The owner sees pending named invites oldest first, transfer problems for each editor and whether the bot’s Made with camelAI line is hidden now. The sender and recipient see their waiting transfer, its current problems and facts.",
         "operationId": "getApiBotsBy_idSharing",
         "parameters": [
           {
@@ -7413,7 +7626,8 @@
             "type": "object",
             "properties": {
               "code": {
-                "type": "string"
+                "type": "string",
+                "description": "Transfer send and accept return 409 discord_unavailable when Discord cannot verify the app team."
               },
               "message": {
                 "type": "string"
@@ -7424,6 +7638,32 @@
                 "items": {
                   "$ref": "#/components/schemas/Problem"
                 }
+              },
+              "count": {
+                "description": "Transfer accept only. The recipient’s total including this bot.",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "limit": {
+                "description": "Transfer accept only. The applicable cap.",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "adds": {
+                "description": "Transfer accept only. This bot’s contribution to the applicable cap.",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "scope": {
+                "description": "Transfer accept only, for over_feeds and over_twitch. The account-wide cap or the cap for other people's servers and DMs.",
+                "type": "string",
+                "enum": [
+                  "all",
+                  "others"
+                ]
               },
               "retryAfter": {
                 "description": "A 429: whole seconds until asking again works (also the Retry-After header)",
@@ -8842,6 +9082,252 @@
           "name"
         ]
       },
+      "TransferProblem": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "name_taken",
+              "over_feeds",
+              "over_twitch",
+              "over_webhooks",
+              "not_on_app_team",
+              "voice_live",
+              "made_with_renewing",
+              "over_apps",
+              "too_soon"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "scope": {
+            "description": "Incoming over_feeds and over_twitch only. The account-wide cap or the cap for other people's servers and DMs.",
+            "type": "string",
+            "enum": [
+              "all",
+              "others"
+            ]
+          },
+          "adds": {
+            "description": "Incoming cap problems only. This bot’s contribution to count under the applicable limit.",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "BotTransfer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "outgoing",
+              "incoming"
+            ]
+          },
+          "from": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "nullable": true,
+                "type": "string"
+              },
+              "username": {
+                "nullable": true,
+                "type": "string"
+              },
+              "avatarUrl": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "username",
+              "avatarUrl"
+            ]
+          },
+          "to": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "nullable": true,
+                "type": "string"
+              },
+              "username": {
+                "nullable": true,
+                "type": "string"
+              },
+              "avatarUrl": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "username",
+              "avatarUrl"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransferProblem"
+            },
+            "description": "Current blockers to accepting. Outgoing has code only. Incoming cap problems include count, limit and adds."
+          },
+          "facts": {
+            "type": "object",
+            "properties": {
+              "credits7d": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "secrets": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Total number of secrets on this bot."
+              },
+              "senderSecrets": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Number of this bot's secrets set by the sender."
+              },
+              "appName": {
+                "nullable": true,
+                "description": "Name of the bot's own Discord app, or null on Camel's app.",
+                "type": "string"
+              },
+              "madeWithHidden": {
+                "description": "Outgoing only. The bot’s Made with camelAI line is hidden now.",
+                "type": "boolean"
+              },
+              "madeWithReturns": {
+                "description": "Incoming only. A hidden Made with camelAI line would show again if the recipient accepted now.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "credits7d",
+              "secrets",
+              "senderSecrets",
+              "appName"
+            ],
+            "description": "Current facts about the transfer, visible to its sender and recipient."
+          }
+        },
+        "required": [
+          "id",
+          "direction",
+          "from",
+          "to",
+          "createdAt",
+          "expiresAt",
+          "problems",
+          "facts"
+        ]
+      },
+      "TransferCheck": {
+        "type": "object",
+        "properties": {
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "name_taken",
+                    "not_on_app_team",
+                    "too_soon",
+                    "voice_live",
+                    "made_with_renewing"
+                  ]
+                }
+              },
+              "required": [
+                "code"
+              ]
+            }
+          }
+        },
+        "required": [
+          "problems"
+        ]
+      },
+      "SendTransfer": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confirm": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "confirm"
+        ]
+      },
+      "AnswerTransfer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "SentTransfer": {
+        "type": "object",
+        "properties": {
+          "transfer": {
+            "$ref": "#/components/schemas/BotTransfer"
+          }
+        },
+        "required": [
+          "transfer"
+        ]
+      },
       "Bot": {
         "type": "object",
         "properties": {
@@ -9067,12 +9553,50 @@
               "ownerName": {
                 "nullable": true,
                 "type": "string"
+              },
+              "transfer": {
+                "nullable": true,
+                "type": "object",
+                "properties": {
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "outgoing",
+                      "incoming"
+                    ]
+                  },
+                  "person": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ]
+                  },
+                  "expiresAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "direction",
+                  "person",
+                  "expiresAt"
+                ]
               }
             },
             "required": [
               "role",
               "owner",
-              "ownerName"
+              "ownerName",
+              "transfer"
             ]
           },
           "updatedAt": {
@@ -9099,6 +9623,17 @@
           "chatsInDms",
           "voice",
           "updatedAt"
+        ]
+      },
+      "AcceptedTransfer": {
+        "type": "object",
+        "properties": {
+          "bot": {
+            "$ref": "#/components/schemas/Bot"
+          }
+        },
+        "required": [
+          "bot"
         ]
       },
       "BotSharing": {
@@ -9143,6 +9678,104 @@
               "avatarUrl"
             ]
           },
+          "madeWithHidden": {
+            "description": "Owner only. The bot’s Made with camelAI line is hidden now.",
+            "type": "boolean"
+          },
+          "transferAvailableAt": {
+            "description": "Owner only. When this bot can be transferred again.",
+            "nullable": true,
+            "type": "string"
+          },
+          "transfer": {
+            "nullable": true,
+            "description": "The waiting transfer for its sender or recipient, otherwise null.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BotTransfer"
+              }
+            ]
+          },
+          "lastTransfer": {
+            "nullable": true,
+            "description": "The bot’s latest transfer if it ended within the last seven days and the viewer was its sender or recipient. Null while an offer is open and for every other viewer.",
+            "type": "object",
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "declined",
+                  "cancelled",
+                  "expired"
+                ]
+              },
+              "from": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "username": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "avatarUrl": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "username",
+                  "avatarUrl"
+                ]
+              },
+              "to": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "username": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "avatarUrl": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "username",
+                  "avatarUrl"
+                ]
+              },
+              "endedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "description": "When the transfer ended. An unanswered offer ends at its expiry."
+              }
+            },
+            "required": [
+              "outcome",
+              "from",
+              "to",
+              "endedAt"
+            ]
+          },
           "collaborators": {
             "type": "array",
             "items": {
@@ -9165,6 +9798,31 @@
                 },
                 "joinedAt": {
                   "type": "string"
+                },
+                "secrets": {
+                  "description": "How many of this bot’s secrets the editor set. Visible to the owner and that editor.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "transferProblems": {
+                  "description": "Owner only. A conflicting name or a cached negative Discord team check. Omitted when the bot or either account is banned.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "type": "string",
+                        "enum": [
+                          "name_taken",
+                          "not_on_app_team"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ]
+                  }
                 }
               },
               "required": [
@@ -9214,6 +9872,8 @@
           "shared",
           "role",
           "owner",
+          "transfer",
+          "lastTransfer",
           "collaborators",
           "invites"
         ]
@@ -15349,12 +16009,63 @@
       "BotSecrets": {
         "type": "object",
         "properties": {
+          "mine": {
+            "description": "Present for editors. The list contains only secrets they set. Omitted for owners, who see all secrets.",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
           "secrets": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/BotSecret"
+              "type": "object",
+              "properties": {
+                "hosts": {
+                  "nullable": true,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "inBody": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "As the bot's code reads it: ctx.secrets.NAME"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "description": "When its value was last set"
+                },
+                "setBy": {
+                  "description": "Owner list only. The account that set the secret, with its current name if known. Null when no setter was recorded.",
+                  "nullable": true,
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ]
+                }
+              },
+              "required": [
+                "hosts",
+                "inBody",
+                "name",
+                "updatedAt"
+              ]
             },
-            "description": "Names only: a value is never sent back"
+            "description": "Secret metadata. Values are never returned."
           },
           "max": {
             "type": "integer",

@@ -104,7 +104,7 @@ export const TOPICS = {
   "voice-character": { code: true, parts: [{ doc: "guides", section: "Voice characters" }] },
   voice: { code: true, parts: [{ doc: "guides", section: "Talking in voice" }, { doc: "authoring", section: MODERATION, bullets: ["Voice:"] }] },
   "voice-bots": { code: true, parts: [{ doc: "guides", section: "Voice bots: characters, hosts, companions" }] },
-  settings: { code: false, parts: [B("Settings", { intro: true, bullets: ["A name with spaces", "A name refused", "`set_bot_profile`", "Camel ends"] })] },
+  settings: { code: false, parts: [B("Settings", { intro: true, bullets: ["Transfer ownership", "A name with spaces", "A name refused", "`set_bot_profile`", "Camel ends"] })] },
   installs: { code: false, parts: [B("Settings", { bullets: ["Who can add a bot", "\"It doesn't get my messages\"", "A bot answering messages where", "A bot posts only", "Channels are theirs"] })] },
   "own-apps": { code: false, parts: [B("Settings", { bullets: ["`switch_app`", "An own-app bot's", "Offer their own Discord app"] }), B("Tokens and other people's text")] },
   pictures: { code: false, parts: [B("Settings", { bullets: ["`draw_picture`", "`set_bot_profile`"] })] },

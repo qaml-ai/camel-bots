@@ -35,7 +35,7 @@ What it does:
 - Sets `users.banned_at`. In the same transaction it deletes the account's sessions and its MCP grants (ChatGPT and
   other clients; their tokens go with them), and revokes the editor invite links it made that weren't used.
 - Stops its camel-builder turn, if one is running.
-- Bans every bot it owns, as above. These are "banned with the account".
+- Bans every bot it owns and every bot it transferred away in the past 30 days. The receiving account keeps its access to camelBots. Only the transferred bot is banned. The history records these bots under `detail.transferred`.
 - Takes it off other people's shared bots as an editor.
 - Stops its earned credits (`rewards_blocked_at`), ends its creator membership and turns off its referral code.
 - It can't sign in with Discord, build with camel-builder (web, DMs, MCP) or make an account again (by DM or
@@ -101,7 +101,7 @@ Unbanning clears `banned_at`. The history stays in `bans`, every ban and unban, 
   to servers again. `scripts/ops.ts public unblock <bot>` lifts the link's block.
 - An account can sign in and build again. Its sessions and MCP grants don't come back: it signs in and connects
   again.
-- The bots banned with the account are unbanned, and stay paused. A bot banned on its own stays banned until it is
+- Unbanning the sender also lifts its account-linked bans on transferred bots when their current owner is in good standing. To lift one separately, use `scripts/ops.ts unban bot <id> [reason...]`. Unbanned bots stay paused. A bot banned on its own stays banned until it is
   unbanned itself.
 - Its referral code and earned credits come back on only when the ban turned them off. If they were off before the
   ban, they stay off.

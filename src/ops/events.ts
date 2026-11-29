@@ -1,5 +1,6 @@
 /// <reference lib="es2024.string" />
 
+import { hasTransferSchema } from "../app/transfer-schema.ts";
 import type { Db } from "../db.ts";
 import type { AnalyticsSink } from "../analytics/index.ts";
 import { redactTokens } from "../discord/apps.ts";
@@ -319,6 +320,34 @@ export async function pruneBotLogs(db: Db): Promise<void> {
 }
 
 /**
+ * What a bot event (bot_events `e`) was, for the usage figures: the one definition the operator API, the team's tools
+ * and dashboard page, and the watcher's digest read. Each event is one of:
+ *  - 'failed': its handler failed, whatever the event was. Failures are counted apart (failed_7d, the charts' red),
+ *    never as use nor as chatter.
+ *  - 'used': a command, or a button, menu or form (interaction): a person chose to use the bot. Any other event in
+ *    which the bot did something people see in Discord (bot_events.acted: it replied, posted, reacted, moderated, or
+ *    started an agent turn).
+ *  - 'quiet': a message, reaction, member join or leave, or schedule (or a kind not named here) in which the bot did
+ *    nothing people see but did work (bot_events.worked: saved rows in its database, called an outside service, used
+ *    AI, set or cancelled a schedule): an XP counter, a logger. Use: every usage figure counts used and quiet together
+ *    (`in ('used', 'quiet')`), and the tools say quiet apart (quiet_7d, the hours' and days' `quiet`). But people
+ *    reached are the ones who saw the bot do something ('used' alone): an XP bot doesn't reach everyone who chats.
+ *  - 'ai': an agent turn's end (agent) or a call of the bot's tools by its agent (tool): the bot's AI at work on what
+ *    an event that counted already asked (the command, or the message that started the turn, acted), so one question
+ *    counts once. Its own layer on the chart, in no usage figure.
+ *  - 'heard': one of those the bot ran on and did nothing for, visible or not: how chatty its servers are, which no
+ *    usage figure counts. One recorded before worked was (migrations/065) but after acted is heard unless it acted.
+ *  - 'untracked': one of those from before acted was recorded (migrations/063): in no figure, and said apart
+ *    (untracked_7d). They age out of the 7-day windows a week after the release that records it; nothing guesses what
+ *    they did.
+ */
+export const USAGE_SQL = (e: string) => `(case when not ${e}.ok then 'failed'
+  when ${e}.kind in ('agent', 'tool') then 'ai'
+  when ${e}.kind in ('command', 'interaction') or ${e}.acted then 'used'
+  when not ${e}.acted and ${e}.worked then 'quiet'
+  when ${e}.acted is null then 'untracked' else 'heard' end)`;
+
+/**
  * How long a bot event keeps who it was for (bot_events.user_id, user_name: a Discord member's id and name). After it,
  * the row stays for the usage figures without them (docs/operations/data-handling.md); people_reached is null for
  * days older than this (Q.daily).
@@ -346,6 +375,7 @@ export async function forgetEventMembers(db: Db, options: { batch?: number; maxB
   const { rows: [range] } = await db.query<{ cutoff: Date; from: Date }>(`
     select now() - interval '${MEMBER_RETENTION_DAYS} days' as cutoff, now() - make_interval(days => ${MEMBER_RETENTION_DAYS} + $1::int) as from`, [lookbackDays]);
   await db.query("delete from bot_choosers where last_at < $1", [range.cutoff]);
+  const transfers = await hasTransferSchema(db);
   let from = range.from;
   let cleared = 0;
   for (let round = 0; round < maxBatches; round++) {
@@ -354,7 +384,15 @@ export async function forgetEventMembers(db: Db, options: { batch?: number; maxB
       select id, at from bot_events where at >= $1 and at < $2 and (user_id is not null or user_name is not null)
       order by at limit $3`, [from, range.cutoff, batch]);
     if (rows.length) {
-      const { rowCount } = await db.query("update bot_events set user_id = null, user_name = null where id = any($1::bigint[])", [rows.map(row => row.id)]);
+      // Keep the earliest use for reward deduplication before erasing the member id, in the same statement.
+      const { rowCount } = await db.query(`${transfers ? `with remembered as (
+        insert into reward_past_people(bot, person, first_at)
+        select e.bot, sha256(convert_to('reward-bot-person:' || e.bot || ':' || e.user_id, 'UTF8')), min(e.at)
+        from bot_events e join app_bots b using (bot) where e.id = any($1::bigint[])
+          and e.user_id is not null and e.user_chose and ${USAGE_SQL("e")} = 'used' group by 1, 2
+        on conflict (bot, person) do update set first_at = excluded.first_at
+        where excluded.first_at < reward_past_people.first_at)` : ""}
+        update bot_events set user_id = null, user_name = null where id = any($1::bigint[])`, [rows.map(row => row.id)]);
       cleared += rowCount ?? 0;
     }
     if (rows.length < batch) break;

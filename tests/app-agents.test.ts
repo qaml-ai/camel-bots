@@ -940,6 +940,24 @@ test("the tool endpoint: only this bot's agents, in this tenant, for its owner, 
   assert.deepEqual(listed.result.tools.map((tool: { name: string }) => tool.name), ["lookup_order"]);
 });
 
+test("an ownership change updates the existing live agent's tool identity", { skip, timeout: 120_000 }, async () => {
+  const { a, camelRun, message, delivered } = await setup();
+  await a.dispatcher.dispatch(message("hello"));
+  await delivered(1);
+  const live = () => [...camelRun.agents.values()].find(entry => entry.key.startsWith(`cb-${BOT}-`))!;
+  const before = live().id;
+  await a.db.query("insert into users(id,name) values('new-owner','New owner')");
+  await a.db.query("insert into app_bots(bot,owner) values($1,'new-owner') on conflict(bot) do update set owner=excluded.owner", [BOT]);
+  // Simulate a missed post-commit hook. The next use repairs the existing agent in place.
+  await a.dispatcher.dispatch(message("hello again"));
+  await delivered(2);
+  assert.equal((await a.db.query("select subject from bot_agents where agent_id=$1", [before])).rows[0].subject, "new-owner");
+  await a.agents.ownershipChanged(BOT);
+  assert.equal(live().id, before);
+  const last = camelRun.calls.filter(call => call.method === "PUT" && call.path.startsWith("/v2/agents/")).at(-1)!;
+  assert.equal((last.body as { toolIdentity: { subject: string } }).toolIdentity.subject, "new-owner");
+});
+
 test("every bot's agents run on the bots' model; a new one reaches them at their next send; one camelRun refuses isn't named", { skip, timeout: 120_000 }, async () => {
   const env = await setup({ botModel: "bots/model-a" });
   const { camelRun, a } = env;

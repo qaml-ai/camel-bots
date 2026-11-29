@@ -348,7 +348,9 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
     if ((input.detail.arguments as { bot: string }).bot === bot.id) assert.equal(input.state, "pending");
     else {
       assert.equal(input.state, "declined");
-      assert.match((input.answer?.content as { reason: string }).reason, /^Only the bot's owner can .*\. Ask its owner\.$/);
+      const reason = (input.answer?.content as { reason: string }).reason;
+      if (String(input.detail.tool).endsWith("remove_bot_secret")) assert.equal(reason, "Editors can remove only secrets they set.");
+      else assert.match(reason, /^Only the bot's owner can .*\. Ask its owner\.$/);
     }
   }
   await db.query("delete from app_bots where bot = $1", [edited]);

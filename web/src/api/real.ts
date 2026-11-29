@@ -5,7 +5,7 @@ import { waitForLanguageSave } from "@/i18n/preference-save";
 import { apiAuth, apiPath, apiUnauthorized } from "./runtime";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
-import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicBotTextSchema, publicDashboardSchema, publicLinkSchema, publicServersSchema } from "./types";
+import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, botTransferSchema, publicBotSchema, transferCheckSchema, publicBotTextSchema, publicDashboardSchema, publicLinkSchema, publicServersSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -46,7 +46,8 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
     // A page call's field_invalid may name the field it is about (kit 3).
-    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile, error && "field" in error ? error.field : undefined);
+    // A transfer's refusal carries its counts (src/api/bot-transfers.ts): kept on the error for the words.
+    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile, error && "field" in error ? error.field : undefined, error);
   }
   return response;
 }
@@ -166,6 +167,15 @@ export const realApi: Api = {
   cancelInvite: (id, inviteId) => json(botSharingSchema, "DELETE", `/api/bots/${enc(id)}/invites/${enc(inviteId)}`),
   async removeCollaborator(id, user) {
     await request("DELETE", `/api/bots/${enc(id)}/collaborators/${enc(user)}`);
+  },
+  transferCheck: async (id, to) => (await json(transferCheckSchema, "GET", `/api/bots/${enc(id)}/transfer/check?to=${enc(to)}`)).problems,
+  sendTransfer: async (id, to, confirm) => (await json(z.object({ transfer: botTransferSchema }), "POST", `/api/bots/${enc(id)}/transfer`, { to, confirm })).transfer,
+  async cancelTransfer(id) {
+    await request("DELETE", `/api/bots/${enc(id)}/transfer`);
+  },
+  acceptTransfer: async (id, transfer) => (await json(z.object({ bot: botSchema }), "POST", `/api/bots/${enc(id)}/transfer/accept`, { id: transfer })).bot,
+  async declineTransfer(id, transfer) {
+    await request("POST", `/api/bots/${enc(id)}/transfer/decline`, { id: transfer });
   },
   botActivity: id => json(botActivitySchema, "GET", `/api/bots/${enc(id)}/activity`),
   botHistory: (id, cursor) => json(botHistorySchema, "GET", `/api/bots/${enc(id)}/history${cursor ? `?cursor=${enc(cursor)}` : ""}`),

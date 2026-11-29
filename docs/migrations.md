@@ -12,7 +12,11 @@ the same minute is an error. Don't add numbered files, and never rename or edit 
 
 ## How they run
 
-When a node starts, `migrate` in `src/db.ts` takes a per-schema advisory lock and, in one transaction, runs every
+In production, the Deploy workflow runs pending migrations (`npm run migrate`, scripts/migrate.ts) before any wrangler
+deploy; the Workers never run them themselves. Ship a migration with the code that needs it. Old code must still work
+after the migration, since it keeps serving until the new code is live.
+
+When the local Node process starts, `migrate` in `src/db.ts` takes a per-schema advisory lock and, in one transaction, runs every
 file not yet in `schema_migrations` in this order:
 
 1. The numbered files `001_…` to `147_…`, by number (then name, for the numbers used twice).
@@ -26,3 +30,7 @@ A migration runs if its name is missing from `schema_migrations`, not if its tim
 run, so one that merges after a newer one has already run still runs. Merge order can differ from timestamp order:
 a migration must not depend on another branch's unmerged migration. Since each runs inside the transaction,
 `CREATE INDEX CONCURRENTLY` can't be used.
+
+A migration that alters a busy table can set `set local lock_timeout` (the ownership-transfer one uses five seconds) so
+it fails fast instead of queueing behind long transactions. An index build inside the transaction blocks writes to that
+table until commit; for a large table, build the same index `concurrently if not exists` outside the migration first.

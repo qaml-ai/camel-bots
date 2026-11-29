@@ -192,7 +192,7 @@ test("sharing a bot keeps direct editing and saving available alongside its mana
   assert.equal(opened.value.shared, sharedOpenNote("mochi"));
   assert.equal(await openBotOf("ana"), mochi);
   assert.deepEqual((await call("list_bots", {}, builders.ana)).value.bots.find((entry: { id: string }) => entry.id === mochi).shared, { role: "owner" });
-  assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}`)).body.sharing, { role: "owner", owner: USERS.ana.id, ownerName: "Ana" });
+  assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}`)).body.sharing, { role: "owner", owner: USERS.ana.id, ownerName: "Ana", transfer: null });
   // Sharing again changes nothing; nobody else sees it.
   assert.equal((await api("ana", "PUT", `/api/bots/${mochi}/sharing`)).status, 200);
   for (const path of ["", "/sharing", "/activity", "/versions"]) assert.equal((await api("bo", "GET", `/api/bots/${mochi}${path}`)).status, 404, path);
@@ -239,7 +239,7 @@ test("a named invite shares the bot only when its editor joins, and works once",
   // Anyone but the named person hears only that it isn't theirs, used or not.
   assert.deepEqual((await api("cy", "GET", `/api/bot-invites/${token}`)).body, { status: "not_for_you", you: "cy" });
   const theirs = (await api("bo", "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === mochi);
-  assert.deepEqual(theirs.sharing, { role: "collaborator", owner: USERS.ana.id, ownerName: "Ana" });
+  assert.deepEqual(theirs.sharing, { role: "collaborator", owner: USERS.ana.id, ownerName: "Ana", transfer: null });
   await api("bo", "DELETE", `/api/bots/${mochi}/collaborators/${USERS.bo.id}`);
   const again = await api("bo", "POST", `/api/bot-invites/${token}/join`);
   assert.deepEqual([again.status, again.body.error.code, again.body.error.message], [410, "invite_used", "This invite was already used. Each one works once."]);
@@ -597,8 +597,8 @@ test("what only the owner may do is refused to a collaborator, in their camel-bu
     assert.equal(refused.error, true, name);
     assert.match(refused.value, /Only mochi's owner can/, name);
   }
-  for (const [method, path] of [["DELETE", ""], ["GET", "/secrets"], ["PUT", "/secrets/API_KEY"], ["GET", "/webhooks"], ["PUT", "/app"], ["DELETE", "/sharing"], ["POST", "/invites"], ["DELETE", "/invites/missing"], ["DELETE", `/collaborators/${USERS.ana.id}`], ["PUT", "/made-with"]] as const) {
-    const answer = await api("cy", method, `/api/bots/${mochi}${path}`, method === "PUT" || method === "POST" ? (path === "/app" ? { appId: null } : path.startsWith("/secrets") ? { value: "x" } : path === "/made-with" ? { shown: false } : path === "/invites" ? { username: "dee" } : {}) : undefined);
+  for (const [method, path] of [["DELETE", ""], ["PUT", "/secrets/API_KEY"], ["GET", "/webhooks"], ["PUT", "/app"], ["DELETE", "/sharing"], ["DELETE", "/transfer"], ["POST", "/transfer"], ["POST", "/invites"], ["DELETE", "/invites/missing"], ["DELETE", `/collaborators/${USERS.ana.id}`], ["PUT", "/made-with"]] as const) {
+    const answer = await api("cy", method, `/api/bots/${mochi}${path}`, method === "PUT" || method === "POST" ? (path === "/app" ? { appId: null } : path.startsWith("/secrets") ? { value: "x" } : path === "/made-with" ? { shown: false } : path === "/transfer" ? { to: USERS.ana.id, confirm: "ana" } : path === "/invites" ? { username: "dee" } : {}) : undefined);
     assert.equal(answer.status, 403, `${method} ${path}: ${JSON.stringify(answer.body)}`);
     assert.equal(answer.body.error.code, "owner_only", `${method} ${path}`);
   }
@@ -971,7 +971,6 @@ test("approval admission uses current collaborator access and asks names to retr
   assert.equal(read.value.secrets, undefined);
   for (const [name, args, why] of [
     ["invite_editor", { username: "cy" }, "invite an editor"],
-    ["remove_bot_secret", { name: "SCORE_KEY" }, "remove its secrets"],
     ["turn_off_public_link", { leaveServers: true }, "turn off its public link"],
   ] as const) {
     const refused = await call(name, { bot, ...args }, builders.bo, { approved: true });
@@ -993,6 +992,16 @@ test("approval admission uses current collaborator access and asks names to retr
   assert.ok(retry.card === made.value.card && retry.link === made.value.link && !JSON.stringify(retry).includes("/join/"));
   const secret = await api("ana", "PUT", `/api/bots/${bot}/secrets/SCORE_KEY`, { hosts: ["api.example"], value: randomBytes(16).toString("hex") });
   assert.equal(secret.status, 200);
+  const removeAsBo = (name: string) => call("remove_bot_secret", { bot, name }, builders.bo, { approved: true });
+  assert.equal((await removeAsBo("SCORE_KEY")).error, true);
+  await api("ana", "PUT", `/api/bots/${bot}/secrets/BO_KEY`, { value: "test-value", hosts: ["example.org"] });
+  await db.query("update bot_secrets set set_by=$2 where bot=$1 and name='BO_KEY'", [bot, USERS.bo.id]);
+  const editorPage = (await call("bot_page", { bot }, builders.bo)).value;
+  assert.deepEqual(editorPage.secrets, { names: ["BO_KEY"], link: `${publicUrl}/bots/${bot}?tab=settings&open=secrets` });
+  assert.ok(!JSON.stringify(editorPage).includes("SCORE_KEY"));
+  const ownKey = await removeAsBo(editorPage.secrets.names[0]);
+  assert.equal(ownKey.error, false);
+  assert.deepEqual(ownKey.value.remaining, []);
   const removed = await call("remove_bot_secret", { bot, name: "SCORE_KEY" }, builders.ana, { approved: true });
   assert.equal(removed.error, false);
   assert.deepEqual(removed.value.remaining, []);

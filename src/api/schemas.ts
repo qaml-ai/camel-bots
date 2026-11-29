@@ -24,7 +24,10 @@ const snowflake = z.string().regex(/^\d{15,21}$/, "a Discord id");
 export const Problem = z.object({ file: z.string().optional(), line: z.number().int().optional(), message: z.string() }).meta({ id: "Problem" });
 export const ApiErrorBody = z.object({
   error: z.object({
-    code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
+    code: z.string().describe("Transfer send and accept return 409 discord_unavailable when Discord cannot verify the app team."), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
+    count: z.number().int().optional().describe("Transfer accept only. The recipient’s total including this bot."), limit: z.number().int().optional().describe("Transfer accept only. The applicable cap."),
+    adds: z.number().int().optional().describe("Transfer accept only. This bot’s contribution to the applicable cap."),
+    scope: z.enum(["all", "others"]).optional().describe("Transfer accept only, for over_feeds and over_twitch. The account-wide cap or the cap for other people's servers and DMs."),
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
     addUrl: z.string().optional().describe("not_added: Discord's screen that adds the bot's app to that server"),
     profile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).optional(),
@@ -237,6 +240,30 @@ export const BotSafetyLimits = SafetyLimitsInput.extend({
 export const Webhook = z.object({ name: z.string(), url: z.string() }).meta({ id: "Webhook" });
 export const NewWebhook = z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/) }).meta({ id: "NewWebhook" });
 
+const TransferPerson = z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable() });
+const TransferDirection = z.enum(["outgoing", "incoming"]);
+export const TransferProblem = z.object({ code: z.enum(["name_taken", "over_feeds", "over_twitch", "over_webhooks", "not_on_app_team", "voice_live", "made_with_renewing", "over_apps", "too_soon"]),
+  count: z.number().int().optional(), limit: z.number().int().optional(),
+  scope: z.enum(["all", "others"]).optional().describe("Incoming over_feeds and over_twitch only. The account-wide cap or the cap for other people's servers and DMs."),
+  adds: z.number().int().optional().describe("Incoming cap problems only. This bot’s contribution to count under the applicable limit."),
+}).meta({ id: "TransferProblem" });
+export const BotTransfer = z.object({
+  id: z.string(), direction: TransferDirection, from: TransferPerson, to: TransferPerson,
+  createdAt: z.string(), expiresAt: z.string(), problems: z.array(TransferProblem).describe("Current blockers to accepting. Outgoing has code only. Incoming cap problems include count, limit and adds."),
+  facts: z.object({
+    credits7d: z.number().int().nonnegative(),
+    secrets: z.number().int().nonnegative().describe("Total number of secrets on this bot."),
+    senderSecrets: z.number().int().nonnegative().describe("Number of this bot's secrets set by the sender."),
+    appName: z.string().nullable().describe("Name of the bot's own Discord app, or null on Camel's app."),
+    madeWithHidden: z.boolean().optional().describe("Outgoing only. The bot’s Made with camelAI line is hidden now."),
+    madeWithReturns: z.boolean().optional().describe("Incoming only. A hidden Made with camelAI line would show again if the recipient accepted now."),
+  }).describe("Current facts about the transfer, visible to its sender and recipient."),
+}).meta({ id: "BotTransfer" });
+export const TransferCheck = z.object({ problems: z.array(z.object({ code: z.enum(["name_taken", "not_on_app_team", "too_soon", "voice_live", "made_with_renewing"]) })) }).meta({ id: "TransferCheck" });
+export const SendTransfer = z.object({ to: z.string().min(1), confirm: z.string() }).meta({ id: "SendTransfer" });
+export const AnswerTransfer = z.object({ id: z.string().min(1) }).meta({ id: "AnswerTransfer" });
+export const SentTransfer = z.object({ transfer: BotTransfer }).meta({ id: "SentTransfer" });
+
 export const Bot = z.object({
   id: z.string(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
@@ -264,9 +291,12 @@ export const Bot = z.object({
   sharing: z.object({
     role: z.enum(["owner", "collaborator"]).describe("owner: the signed-in user's; collaborator: someone else's, shared with them"),
     owner: z.string().describe("Its owner's user id"), ownerName: z.string().nullable(),
+    transfer: z.object({ direction: TransferDirection, person: TransferPerson.pick({ id: true, name: true }), expiresAt: z.string() }).nullable(),
   }).optional().describe("A shared bot (its manager agent writes its code; GET /api/bots/{id}/sharing): absent for one nobody shared"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
+
+export const AcceptedTransfer = z.object({ bot: Bot }).meta({ id: "AcceptedTransfer" });
 
 /** A bot's sharing and pending named invites, including before its first editor joins. */
 const PendingBotInvite = z.object({
@@ -275,8 +305,19 @@ const PendingBotInvite = z.object({
 });
 export const BotSharing = z.object({
   bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
-  owner: z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable() }),
-  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
+  owner: TransferPerson,
+  madeWithHidden: z.boolean().optional().describe("Owner only. The bot’s Made with camelAI line is hidden now."),
+  transferAvailableAt: z.string().nullable().optional().describe("Owner only. When this bot can be transferred again."),
+  transfer: BotTransfer.nullable().describe("The waiting transfer for its sender or recipient, otherwise null."),
+  lastTransfer: z.object({
+    outcome: z.enum(["accepted", "declined", "cancelled", "expired"]), from: TransferPerson, to: TransferPerson,
+    endedAt: z.iso.datetime().describe("When the transfer ended. An unanswered offer ends at its expiry."),
+  }).nullable().describe("The bot’s latest transfer if it ended within the last seven days and the viewer was its sender or recipient. Null while an offer is open and for every other viewer."),
+  collaborators: z.array(TransferPerson.extend({
+    joinedAt: z.string(),
+    secrets: z.number().int().nonnegative().optional().describe("How many of this bot’s secrets the editor set. Visible to the owner and that editor."),
+    transferProblems: z.array(z.object({ code: z.enum(["name_taken", "not_on_app_team"]) })).optional().describe("Owner only. A conflicting name or a cached negative Discord team check. Omitted when the bot or either account is banned."),
+  })),
   invites: z.array(PendingBotInvite).describe("Unused invites, oldest first (never their tokens), live or ended in the last 7 days: the owner's only; empty for collaborators"),
 }).meta({ id: "BotSharing" });
 export const BotInviteInput = z.object({
@@ -744,7 +785,11 @@ export const BotSecret = z.object({
   updatedAt: z.string().describe("When its value was last set"),
 }).meta({ id: "BotSecret" });
 export const BotSecrets = z.object({
-  secrets: z.array(BotSecret).describe("Names only: a value is never sent back"),
+  mine: z.literal(true).optional().describe("Present for editors. The list contains only secrets they set. Omitted for owners, who see all secrets."),
+  secrets: z.array(BotSecret.extend({
+    setBy: z.object({ id: z.string(), name: z.string().nullable() }).nullable().optional()
+      .describe("Owner list only. The account that set the secret, with its current name if known. Null when no setter was recorded."),
+  })).describe("Secret metadata. Values are never returned."),
   max: z.number().int().describe("The most a bot may have"),
   available: z.boolean().describe("false: this server has no vault to keep secrets in"),
 }).meta({ id: "BotSecrets" });

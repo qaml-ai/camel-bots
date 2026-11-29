@@ -30,6 +30,8 @@ const COPY: Record<string, (message: string) => string> = {
   // A banned bot: everything that would turn it back on, publish, share or add it (docs/operations/bans.md).
   bot_banned: () => translate("This bot is banned by the camelBots team, so it stays off."),
   discord_unavailable: () => translate("Discord didn't answer. Try again in a moment."),
+  // Transfers of ownership on a server that hasn't its table yet (src/api/bot-transfers.ts): calm, it passes.
+  transfers_unavailable: () => translate("Transfers aren't available right now. Try again later."),
   rate_limited: (message) => translate("Discord asked us to slow down. Try again in {time}.", { time: message.replace(/^Discord is rate limiting this; try again in\s*/, "") }),
   // A code that couldn't be emailed, or a server that sends no email: its own words, though it's a 5xx.
   email_send_failed: (message) => message,

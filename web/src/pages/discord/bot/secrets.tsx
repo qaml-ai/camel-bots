@@ -5,7 +5,7 @@ import { KeyRound, Lock, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type BotSecret, type BotSecrets } from "@/api";
-import { errorText, keys, useBotSecrets } from "@/api/queries";
+import { errorText, keys, useBotSecretsAs } from "@/api/queries";
 import { Checkbox, fieldLabel } from "@/components/discord/controls";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
@@ -32,7 +32,9 @@ export const SECRETS_ROW_ID = "secrets";
  */
 export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefined }) {
   const { t: translateMessage } = useMessageTranslation();
-  const secrets = useBotSecrets(bot.id);
+  // The owner's whole list (never one kept from when they were an editor).
+  const { read, data } = useBotSecretsAs(bot);
+  const secrets = { ...read, data };
   const name = secretName(asked ?? "");
   const ask = useQuery({ queryKey: keys.secretAsk(bot.id, name), queryFn: () => api.botSecretAsk(bot.id, name), enabled: !!asked, staleTime: 0 });
   const [editing, setEditing] = useState<{ name: string; fixed: boolean; requested?: boolean } | null>(asked ? { name, fixed: true, requested: true } : null);
@@ -79,7 +81,7 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
         ) : null
       ) : (
         <div>
-          <Tip text={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : null}>
+          <Tip text={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max ?? 0 }) : null}>
             <Button variant="grey" className={small} disabled={!secrets.data || full} onClick={() => setEditing({ name: "", fixed: false })}>
               <Plus aria-hidden />
                <T source={"Add a secret"} /></Button>
@@ -95,7 +97,31 @@ export function SecretsRow({ bot, asked }: { bot: Bot; asked?: string | undefine
   );
 }
 
-function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name: string; hosts: string[] | null; updatedAt: string; onReplace: () => void }) {
+/**
+ * For an editor: the secrets they set themselves (after a transfer, the old owner's keys), which they can remove while
+ * they can open the bot (src/app/bot-secrets.ts). Never a value, never anyone else's (the server sends only theirs).
+ * Shown only when there are some.
+ */
+export function YourSecretsRow({ bot }: { bot: Bot }) {
+  const { t } = useI18n();
+  // Their own list (`mine`): never the owner-wide one kept from when they owned it.
+  const { data } = useBotSecretsAs(bot);
+  const list = data?.available ? data.secrets : [];
+  if (!list.length) return null;
+  return (
+    <div id="your-secrets" className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+      <div className="grid gap-0.5 text-sm">
+        <b data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none">{t("Secrets you added")}</b>
+        <span className="text-[13px] text-pretty text-muted-foreground">{t("{name} keeps using these keys until you or its owner remove them. Nobody can see their values.", { name: bot.name })}</span>
+      </div>
+      <ul className="grid gap-1.5">
+        {list.map((secret) => <SecretItem key={secret.name} bot={bot} name={secret.name} hosts={secret.hosts} updatedAt={secret.updatedAt} />)}
+      </ul>
+    </div>
+  );
+}
+
+function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name: string; hosts: string[] | null; updatedAt: string; onReplace?: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const { locale } = useI18n();
   const client = useQueryClient();
@@ -117,9 +143,11 @@ function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name
         <span className="min-w-0 text-xs wrap-anywhere text-muted-foreground">{hosts?.length ? hosts.join(", ") : hosts === null ? <T source={"Add the hosts this secret is for"} /> : <T source={"HMAC or platform use only"} />}</span>
       </div>
       <div className="flex flex-none items-center">
-        <Button variant="ghost" className={small} onClick={onReplace}>
-           <T source={"Edit"} /><span className="sr-only"> {name}</span>
-        </Button>
+        {onReplace ? (
+          <Button variant="ghost" className={small} onClick={onReplace}>
+             <T source={"Edit"} /><span className="sr-only"> {name}</span>
+          </Button>
+        ) : null}
         <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("Remove {value1}", { value1: name })} disabled={remove.isPending} onClick={() => remove.mutate()}>
           <Trash2 />
         </Button>

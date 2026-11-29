@@ -1,4 +1,6 @@
 /** Creator accounts (docs/creators.md): approvals, weekly videos, allowances and claimed-before-send DMs. */
+import { hasRewardBot } from "./referrals.ts";
+import { hasTransferSchema } from "./transfer-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { isSnowflake, snowflakeTime } from "../discord/api.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
@@ -130,7 +132,7 @@ export class Creators {
   }
   async status(user: string) {
     const { db } = this.options, enabled = this.covered(user);
-    const { rows: [account] } = await db.query(`select name, ${FIRST_LIVE_SQL}, ${CREATOR_ACTIVE_DAYS_SQL} as active_days from users where id = $1`, [user]);
+    const { rows: [account] } = await db.query(`select name, ${FIRST_LIVE_SQL(await hasTransferSchema(db))}, ${CREATOR_ACTIVE_DAYS_SQL} as active_days from users where id = $1`, [user]);
     const base = { enabled, status: "locked" as CreatorStatus, activeDays: account?.active_days ?? 0, needDays: CREATORS.minActiveDays,
       live: !!account?.first_live, code: null as string | null, link: null as string | null, socialUrl: null as string | null, videoUrl: null as string | null,
       appliedAt: null as string | null, activeUntil: null as string | null, declineReason: null as DeclineReason | null, declineNote: null as string | null, suggestedCode: null as string | null,
@@ -461,10 +463,13 @@ export class Creators {
   private readonly expiringSql = `select user_id from creators c
       where (limits_on or discord_role is not null) and not ${creatorLimitsOnSql("c", "$1")} order by user_id`;
   /** Approved creators' referred friends who published and aren't counted as their makers yet: the round's candidates. */
-  private readonly makersSql = `select r.friend, r.referrer from referrals r join creators c on c.user_id=r.referrer
+  /** New makers: a received bot never qualifies anyone (hasRewardBot), once the transfers table exists. */
+  private makersSql(transfers: boolean): string {
+    return `select r.friend, r.referrer from referrals r join creators c on c.user_id=r.referrer
       where c.status='approved' and r.state <> 'void' and r.claimed_at >= c.applied_at
-      and exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner=r.friend)
+      and ${hasRewardBot(transfers, "r.friend")}
       and not exists(select 1 from creator_makers m where m.friend=r.friend) order by r.claimed_at,r.friend`;
+  }
   /** Everyone a round looks at (reconcile). */
   private readonly reconcileSql = "select user_id from creators where status='approved' or limits_on or limits_dirty or discord_role is not null order by user_id";
 
@@ -477,7 +482,7 @@ export class Creators {
     if (this.options.mode === "off") return { mode: "off", expiring: 0, makers: 0, looked: 0, wouldSetAllowances: 0 };
     const now = this.now();
     const { rows: expiring } = await db.query<{ user_id: string }>(this.expiringSql, [now]);
-    const { rows: makers } = await db.query<{ friend: string; referrer: string }>(this.makersSql);
+    const { rows: makers } = await db.query<{ friend: string; referrer: string }>(this.makersSql(await hasTransferSchema(db)));
     const { rows: looked } = await db.query<{ user_id: string }>(this.reconcileSql);
     const { rows: [{ n }] } = await db.query<{ n: number }>(`select count(*)::int as n from creators c
       where (status='approved' or limits_on or limits_dirty or discord_role is not null) and (limits_on <> ${creatorLimitsOnSql("c", "$1")} or limits_dirty)`, [now]);
@@ -498,7 +503,7 @@ export class Creators {
   async round(): Promise<void> {
     if (this.options.mode === "off") return;
     const { db } = this.options;
-    const candidates = await db.query(this.makersSql);
+    const candidates = await db.query(this.makersSql(await hasTransferSchema(db)));
     this.lastRound = { makers: candidates.rows.length };
     for (const candidate of candidates.rows) {
       if (!this.covered(candidate.referrer)) continue;

@@ -1,3 +1,4 @@
+import { lockOwnerNotice } from "../app/transfer-schema.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
@@ -1034,9 +1035,11 @@ export class OwnerNotices {
     let opened = 0;
     for (const app of down) {
       const { rows } = await db.query(`
-        insert into app_incidents (app, owner, bot, reason, since) values ($1, $2, $3, $4, $5)
-        on conflict (app) where resolved_at is null do update set reason = excluded.reason, bot = excluded.bot
-        returning (xmax = 0) as inserted`, [app.app, app.owner, app.bot, app.reason, app.since]);
+        with current_app as (select application_id, owner from discord_apps where application_id = $1 for share)
+        insert into app_incidents (app, owner, bot, reason, since)
+        select application_id, owner, $2, $3, $4 from current_app
+        on conflict (app) where resolved_at is null do update set owner = excluded.owner, reason = excluded.reason, bot = excluded.bot
+        returning (xmax = 0) as inserted`, [app.app, app.bot, app.reason, app.since]);
       if (rows[0]?.inserted) opened++;
     }
     const { rowCount } = await db.query(`
@@ -1410,7 +1413,7 @@ export class OwnerNotices {
       const { rows: attempts } = await db.query<{ via: string; result: string; detail: string | null }>(
         "select via, result, detail from permission_notices where kind = 'template_update' and incident = $1 and bot = $2 order by id", [row.id, row.bot]);
       // No claim means quiet hours: leave it for a later round. An opt-out is a completed attempt.
-      if (!attempts.length) continue;
+      if (!attempts.length || attempts.some(attempt => attempt.result === "pending")) continue;
       tried++;
       const notice = attempts.map(attempt => `${attempt.via}: ${attempt.result}${attempt.detail ? ` (${attempt.detail})` : ""}`).join(", ");
       await db.query("update template_updates set notified_at = now(), notice = $2 where id = $1 and notified_at is null", [row.id, notice]);
@@ -1421,8 +1424,8 @@ export class OwnerNotices {
   /** First five public servers, queued at the successful channel bind. */
   async deliverPublicAdds(): Promise<number> {
     const { db, publicUrl } = this.options;
-    const { rows } = await db.query(`select q.bot, q.user_id as owner, q.incident as guild, q.at, d.name, g.name as server, g.member_count
-      from permission_notices q join discord_bots d on d.bot = q.bot left join discord_guilds g on g.guild = q.incident
+    const { rows } = await db.query(`select q.bot, b.owner, q.incident as guild, q.at, d.name, g.name as server, g.member_count
+      from permission_notices q join app_bots b on b.bot = q.bot join discord_bots d on d.bot = q.bot left join discord_guilds g on g.guild = q.incident
       where q.kind = 'public_add_queue' and q.result = 'pending'
       order by q.id`);
     let sent = 0;
@@ -1431,7 +1434,7 @@ export class OwnerNotices {
         firstAt: row.at, channels: [], permission: null, incident: row.guild,
         notice: publicAddNotice({ id: row.bot, name: row.name }, row.server ?? "a server", row.member_count ?? null, publicUrl) }, "public_add");
       await db.query(`update permission_notices set result = 'sent' where kind = 'public_add_queue' and bot = $1 and incident = $2
-        and exists (select 1 from permission_notices where kind = 'public_add' and bot = $1 and incident = $2)`, [row.bot, row.guild]);
+        and exists (select 1 from permission_notices where kind = 'public_add' and bot = $1 and incident = $2 and result <> 'pending')`, [row.bot, row.guild]);
     }
     return sent;
   }
@@ -1469,6 +1472,8 @@ export class OwnerNotices {
     // Claim both delivery channels under the owner's lock. Candidates are rechecked here because another bot
     // in this round (or another node) may already have claimed the owner's six-hour slot.
     const claims = await transaction(db, async sql => {
+      // An offer may have been accepted since this batch of notices was read.
+      if (!(await sql.query("select 1 from app_bots where bot = $1 and owner = $2 for share", [bot, owner])).rowCount) return [];
       const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
       if (!user) return [];
       due.optedOut = user.notify_offline === false;
@@ -1480,34 +1485,41 @@ export class OwnerNotices {
       const recent = await sql.query("select 1 from permission_notices where user_id = $1 and kind <> 'public_add_queue' and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
         [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update", FREE_AI_USED, "template_update"]);
       if (kind !== "public_add" && recent.rowCount) return [];
-      const claims: Array<{ id: number; via: Channel }> = [];
+      const claims: string[] = [];
       skipped = due.optedOut ? "opted out" : due.skip ?? null;
       for (const via of ["dm", "email"] as const) {
         if (via === "email" && (!email || !mail)) continue;
         const { rows } = await sql.query(`insert into permission_notices (bot, user_id, channels, permission, via, result, detail, kind, incident)
           values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict do nothing returning id`,
           [bot, owner, channels, permission, via, skipped ? "skipped" : "pending", skipped, kind, due.incident ?? null]);
-        if (rows.length) claims.push({ id: rows[0].id, via });
+        if (rows.length) claims.push(rows[0].id);
       }
       return claims;
     });
-    let sent = 0;
-    for (const { id, via } of claims) {
-      if (skipped) continue;
-      let result = "sent", detail: string | null = null;
-      try {
-        if (via === "dm") await this.dm(owner, kind, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
-        else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
-        sent++;
-        console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
-      } catch (error) {
-        result = via === "dm" && dmUnreachable(error) ? "unreachable" : "failed";
-        detail = clip(error, 200);
-        console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, bot, kind, channel: via, error: detail }));
+    if (skipped || !claims.length) return 0;
+    // Acceptance takes the same advisory lock. Other bot updates can proceed while Discord or mail replies.
+    return transaction(db, async sql => {
+      await lockOwnerNotice(sql, bot);
+      const { rows: pending } = await sql.query<{ id: string; via: Channel }>(`select n.id, n.via
+        from permission_notices n join app_bots b on b.bot = n.bot and b.owner = n.user_id
+        where n.id = any($1) and n.result = 'pending' order by n.id`, [claims]);
+      let sent = 0;
+      for (const { id, via } of pending) {
+        let result = "sent", detail: string | null = null;
+        try {
+          if (via === "dm") await this.dm(owner, kind, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
+          else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
+          sent++;
+          console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
+        } catch (error) {
+          result = via === "dm" && dmUnreachable(error) ? "unreachable" : "failed";
+          detail = clip(error, 200);
+          console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, bot, kind, channel: via, error: detail }));
+        }
+        await sql.query("update permission_notices set result = $2, detail = $3 where id = $1", [id, result, detail]);
       }
-      await db.query("update permission_notices set result = $2, detail = $3 where id = $1", [id, result, detail]);
-    }
-    return sent;
+      return sent;
+    });
   }
 
   /**

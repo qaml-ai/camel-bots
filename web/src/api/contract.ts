@@ -118,6 +118,25 @@ export interface Api {
   cancelInvite(id: string, inviteId: string): Promise<import("./types").BotSharing>;
   /** Remove someone from a shared bot (its owner), or leave it (a collaborator, as themselves). */
   removeCollaborator(id: string, user: string): Promise<void>;
+  /**
+   * What would stop the editor `to` accepting now, for its owner before sending: a name clash, its app's team, a
+   * recent owner change, a call, a payment. Codes only, never the editor's limits (those are theirs). 404 for someone
+   * who isn't an editor.
+   */
+  transferCheck(id: string, to: string): Promise<import("./types").TransferProblem[]>;
+  /**
+   * Offer its ownership to one of its editors (`to`, their user id) for 7 days, their Discord username typed to confirm
+   * (`confirm`; the bot's name for someone without one). Its owner only. 400 confirm_mismatch; 409 not_editor,
+   * transfer_exists, banned, rate_limited or too_soon, 409 discord_unavailable and 503 transfers_unavailable when it
+   * can't be sent (what only the editor can fix never stops it).
+   */
+  sendTransfer(id: string, to: string, confirm: string): Promise<import("./types").BotTransfer>;
+  /** Cancel its waiting transfer (its owner). 404 when none is waiting. */
+  cancelTransfer(id: string): Promise<void>;
+  /** Accept the waiting transfer `transfer` (the editor it's for): the bot, theirs now. 409 transfer_ended or a problem. */
+  acceptTransfer(id: string, transfer: string): Promise<Bot>;
+  /** Decline the waiting transfer `transfer` (the editor it's for): it stays its owner's. */
+  declineTransfer(id: string, transfer: string): Promise<void>;
   /** Who asked its manager agent for what (a shared bot): never anyone's words. */
   botActivity(id: string): Promise<import("./types").BotActivity>;
   /** Who changed what on it, newest first, 50 at a time (`cursor`: the last page's nextCursor). Its owner and editors. */

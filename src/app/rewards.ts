@@ -1,9 +1,10 @@
 /** Earned credits (docs/rewards.md). Postgres keeps earnings and reservations; camelRun keeps the balance. */
+import { hasTransferSchema, neverTransferred } from "./transfer-schema.ts";
 import { createHash } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { isSnowflake, snowflakeTime } from "../discord/api.ts";
 import { ApiError } from "../api/http.ts";
-import { FIRST_LIVE_SQL } from "../api/community-card.ts";
+import { hasRewardBot } from "./referrals.ts";
 import { TEAM_SQL, USAGE_SQL } from "../ops/queries.ts";
 import { clip } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -49,7 +50,7 @@ export interface RewardsPreview {
 }
 interface Event {
   id: string; bot: string; owner: string | null; user_id: string | null; guild: string | null;
-  at: Date; used: boolean; user_chose: boolean | null;
+  at: Date; received_at: string | null; transferred: boolean; used: boolean; user_chose: boolean | null;
 }
 const DAY = 86_400_000;
 const BATCH = 500;
@@ -63,10 +64,15 @@ const oldEnough = (person: string, at: Date) => isSnowflake(person) && at.getTim
 const coveredSql = (user: string) => `($2 = 'on' or ($2 = 'team' and ${TEAM_SQL(user)}))`;
 
 /** Bound the primary-key read before joining. Keep ineligible rows too: the cursor must cross those ids. */
-export const REWARDS_SCAN_SQL = `with batch as materialized (
+export const rewardsScanSql = (enabled: boolean) => `with batch as materialized (
   select e.id, e.bot, e.user_id, e.guild, e.at, e.user_chose, ${USAGE_SQL("e")} = 'used' as used
   from bot_events e where e.id > $1 order by e.id limit $2
-) select e.*, b.owner from batch e left join app_bots b on b.bot = e.bot order by e.id`;
+) select e.*, ${enabled ? `coalesce((select x.from_owner from bot_transfers x where x.bot = b.bot and x.outcome = 'accepted'
+    and x.ended_at > e.at order by x.ended_at limit 1), b.owner)` : "b.owner"} as owner,
+    ${enabled ? `(select max(x.ended_at)::text from bot_transfers x where x.bot = b.bot and x.outcome = 'accepted' and x.ended_at <= e.at)` : "null::text"} as received_at,
+    not ${neverTransferred(enabled, "b.bot")} as transferred
+  from batch e left join app_bots b on b.bot = e.bot order by e.id`;
+export const REWARDS_SCAN_SQL = rewardsScanSql(true);
 
 export class Rewards {
   readonly options: RewardsOptions;
@@ -80,8 +86,8 @@ export class Rewards {
   }
   async summary(user: string) {
     const now = this.now(), enabled = this.covered(user);
-    const { rows: [account] } = await this.options.db.query(`select ${FIRST_LIVE_SQL} from users where id = $1`, [user]);
-    const base = { enabled, live: !!account?.first_live, totalCredits: 0, waitingCredits: 0,
+    const { rows: [account] } = await this.options.db.query(`select ${hasRewardBot(await hasTransferSchema(this.options.db), "users.id")} as live from users where id = $1`, [user]);
+    const base = { enabled, live: !!account?.live, totalCredits: 0, waitingCredits: 0,
       resetsOn: nextMonth(now).toISOString().slice(0, 10),
       people: { ...REWARDS.person, thisMonth: 0, earnedCredits: 0 },
       servers: { ...REWARDS.server, thisMonth: 0, earnedCredits: 0, recent: [] as { name: string; at: string }[] },
@@ -149,7 +155,7 @@ export class Rewards {
         on conflict do nothing returning event_id`);
       if (initialized.rowCount) return false; // Launch starts here, without paying for old use.
       const { rows: [cursor] } = await sql.query("select event_id from credit_rewards_cursor where singleton for update");
-      const { rows } = await sql.query<Event>(REWARDS_SCAN_SQL, [cursor.event_id, BATCH]);
+      const { rows } = await sql.query<Event>(rewardsScanSql(await hasTransferSchema(this.options.db, sql)), [cursor.event_id, BATCH]);
       // Do not jump past a recent lower id to an older higher one. Give out-of-order commits a minute to settle.
       const end = rows.findIndex(row => row.at.getTime() >= this.now().getTime() - 60_000);
       const mature = end < 0 ? rows : rows.slice(0, end);
@@ -172,7 +178,7 @@ export class Rewards {
       for (const event of events) {
         if (!allowed.has(event.owner)) continue;
         const since = signedUp.get(event.user_id!);
-        if ((!since || event.at <= since) && event.at.getTime() >= this.now().getTime() - 30 * DAY) {
+        if (!event.received_at && (!since || event.at <= since) && event.at.getTime() >= this.now().getTime() - 30 * DAY) {
           await sql.query(`insert into reward_touches(person,owner,bot,at) values($1,$2,$3,$4)
             on conflict (person) do update set owner=excluded.owner, bot=excluded.bot, at=excluded.at
             where reward_touches.at < excluded.at`, [rewardTouch(event.user_id!), event.owner, event.bot, event.at]);
@@ -185,13 +191,29 @@ export class Rewards {
       return rows.length === BATCH && end < 0;
     });
   }
-  private async earn(sql: Sql, event: Pick<Event, "owner" | "bot" | "at">, kind: "person" | "server" | "maker", subject: string, name: string | null) {
+  private async earn(sql: Sql, event: Pick<Event, "owner" | "bot" | "at"> & Partial<Pick<Event, "transferred" | "received_at" | "user_id">>, kind: "person" | "server" | "maker", subject: string, name: string | null) {
     const key = kind === "maker" ? `maker:${subject}` : `${kind}:${event.owner}:${subject}`;
     if ((await sql.query("select 1 from credit_rewards where key = $1", [key])).rowCount) return;
+    // Existing person subjects are salted by the earning owner. Compare with that same
+    // salt so historical payouts still count without storing a Discord member id.
+    if (event.transferred && (await sql.query(`select 1 from credit_rewards where bot = $1 and kind = $2
+      and subject = case when $2 = 'person' then left(encode(sha256(convert_to('reward-person-v1:' || user_id || ':' || $3, 'UTF8')), 'hex'), 32)
+        else $3 end limit 1`, [event.bot, kind, kind === "person" ? event.user_id : subject])).rowCount) return;
+    if (event.received_at && kind !== "maker") {
+      const person = kind === "person";
+      const { rowCount } = await sql.query(`select 1 from bot_events e where e.bot = $1 and e.at < $2
+        and e.${person ? "user_id" : "guild"} = $3 and e.user_chose and ${USAGE_SQL("e")} = 'used'
+        ${person ? `union all select 1 from reward_past_people where bot = $1 and first_at < $2
+          and person = sha256(convert_to('reward-bot-person:' || $1 || ':' || $3, 'UTF8'))` : ""}
+        limit 1`, [event.bot, event.received_at, person ? event.user_id : subject]);
+      if (rowCount) return;
+    }
     const rule = REWARDS[kind];
-    const count = Number((await sql.query(`select count(*) from credit_rewards where user_id = $1 and kind = $2
-      and earned_at >= $3 and earned_at < $4`, [event.owner, kind, `${monthOf(event.at)}T00:00:00Z`, nextMonth(event.at)])).rows[0].count);
-    if (count >= rule.cap) {
+    const { rows: [counts] } = await sql.query(`select count(*) filter (where user_id = $1) as owner_count,
+      count(*) filter (where bot = $5 and kind in ('person', 'server')) as bot_count from credit_rewards
+      where (user_id = $1 or (bot = $5 and kind in ('person', 'server'))) and kind = $2
+      and earned_at >= $3 and earned_at < $4`, [event.owner, kind, `${monthOf(event.at)}T00:00:00Z`, nextMonth(event.at), event.bot]);
+    if (Number(counts.owner_count) >= rule.cap || Number(counts.bot_count) >= rule.cap) {
       limitHit(kind === "person" ? "reward_people" : kind === "server" ? "reward_servers" : "reward_makers", event.bot, event.owner, rule.cap);
       return;
     }
@@ -205,16 +227,18 @@ export class Rewards {
       await sql.query("select event_id from credit_rewards_cursor where singleton for update");
       const now = this.now(), cutoff = new Date(now.getTime() - 30 * DAY);
       await sql.query("delete from reward_touches where at < $1", [cutoff]);
+      const enabled = await hasTransferSchema(this.options.db, sql);
       const makers = await sql.query(`select t.* from users u
         join reward_touches t on t.person = encode(sha256(('reward-touch-v1:' || u.id)::bytea), 'hex')
         where u.created_at >= $1 and u.created_at <= $2 and t.at <= u.created_at and t.owner <> u.id
-        and exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner = u.id)
+        and ${hasRewardBot(enabled, "u.id")}
+        and ${neverTransferred(enabled, "t.bot", "t.at")}
         and not exists(select 1 from credit_rewards r where r.key = 'maker:' || t.person)
         order by u.created_at, u.id`, [cutoff, now]);
       const friends = await sql.query(`select r.friend, r.referrer, f.name as friend_name, u.name as referrer_name, first.bot
         from referrals r join users f on f.id = r.friend join users u on u.id = r.referrer
         cross join lateral (select b.bot from app_bots b join bot_versions v using(bot)
-          where b.owner = r.friend order by v.created_at, b.bot, v.version limit 1) first
+          where b.owner = r.friend and ${neverTransferred(enabled, "b.bot")} order by v.created_at, b.bot, v.version limit 1) first
         where r.state not in ('void','pending') and (not exists(select 1 from credit_rewards c where c.key = 'friend_bot:' || r.friend || ':friend')
           or not exists(select 1 from credit_rewards c where c.key = 'friend_bot:' || r.friend || ':referrer'))
         order by r.claimed_at, r.friend for update of r`);

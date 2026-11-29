@@ -17,7 +17,7 @@
  */
 
 import { AppDmStops } from "./dm-stops.ts";
-import type { Db } from "../db.ts";
+import type { Db, Sql } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { CommandType, EDGE_INTENTS, Intents, isSnowflake, type RawApplicationCommand } from "./api.ts";
@@ -50,6 +50,8 @@ export const AppFlags = {
 } as const;
 
 export const MAX_APPS_PER_OWNER = 25;
+export const lockAppOwner = (sql: Sql, owner: string) =>
+  sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-apps:' || $1))", [owner]);
 /** Discord's limit for avatars and banners is larger; ours keeps a request under the server's 1 MB body limit. */
 export const MAX_IMAGE_BYTES = 700 * 1024;
 /** Discord's custom status text limit, kept for every activity's text. */
@@ -441,6 +443,12 @@ interface RawBotUser {
   bot?: boolean;
 }
 
+function applicationOwners(app: RawApplication) {
+  return app.team
+    ? [app.team.owner_user_id, ...app.team.members.filter((m) => m.membership_state === 2 && (m.role === "admin" || m.role === "developer")).map((m) => m.user.id)]
+    : app.owner ? [app.owner.id] : [];
+}
+
 /** Ask Discord what a bot token belongs to. Throws `AppError` (invalid_token, discord, rate_limited). */
 export async function inspectToken(token: string, options: { apiBase?: string } = {}): Promise<AppInspection> {
   const clean = normalizeToken(token);
@@ -455,9 +463,7 @@ export async function inspectToken(token: string, options: { apiBase?: string } 
     throw new AppError("discord", 502, discordFailure("Discord couldn't check the token", error));
   }
   if (!user.bot || !isSnowflake(app.id) || (app.bot && app.bot.id !== user.id)) throw new AppError("invalid_token", 400, "This token isn't an application's bot token.");
-  const owners = app.team
-    ? [app.team.owner_user_id, ...app.team.members.filter((m) => m.membership_state === 2 && (m.role === "admin" || m.role === "developer")).map((m) => m.user.id)]
-    : app.owner ? [app.owner.id] : [];
+  const owners = applicationOwners(app);
   const flags = app.flags ?? 0;
   return {
     applicationId: app.id,
@@ -601,6 +607,22 @@ export class DiscordApps {
     return new URL(`/interactions/${applicationId}`, this.#options.publicUrl).toString();
   }
 
+  /** Ask Discord for a transfer verdict before the caller takes any locks. The sealed token stays inside this service. */
+  async onTransferTeam(sql: Db | Sql, app: string, owner: string, person: string, bot: string): Promise<boolean | undefined> {
+    const { rows: [row] } = await sql.query("select token, token_generation from discord_apps where application_id = $1 and owner = $2 and status = 'ready'", [app, owner]);
+    if (!row) return undefined;
+    try {
+      const token = await this.#options.vault.open(app, row.token);
+      const rest = new DiscordRest({ token, baseUrl: this.#options.apiBase, maxRetries: 1, deadlineMs: 10_000 });
+      const found = await rest.get<RawApplication>("/applications/@me", { who: () => bot, actor: () => owner });
+      return found.id === app && applicationOwners(found).includes(person);
+    } catch (error) {
+      if (error instanceof DiscordApiError && error.status === 401) await this.markNeedsToken(app, row.token_generation, TOKEN_RESET_DETAIL);
+      console.error(JSON.stringify({ type: "bot_transfer_team_check_failed", app, status: error instanceof DiscordApiError ? error.status : null }));
+      throw error;
+    }
+  }
+
   /** What a token belongs to, and whether `owner` may connect it (throws `AppError` when not). Nothing is saved. */
   async inspect(owner: string, token: string): Promise<AppInspection> {
     const found = await inspectToken(token, this.#options.apiBase ? { apiBase: this.#options.apiBase } : {});
@@ -626,7 +648,7 @@ export class DiscordApps {
     if (!expect && (await this.counted(owner, found.applicationId)) >= MAX_APPS_PER_OWNER) await this.checkOwner(owner);
     const created = await transaction(this.#options.db, async (sql) => {
       // One connect per owner at a time, so two can't both pass the limit.
-      await sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-apps:' || $1))", [owner]);
+      await lockAppOwner(sql, owner);
       const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2 and status <> 'deleted'", [owner, found.applicationId]);
       const existing = (await sql.query("select owner from discord_apps where application_id = $1 for update", [found.applicationId])).rows[0];
       if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) {

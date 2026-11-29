@@ -50,9 +50,10 @@ export async function removeBotSecret(deps: BotPageDeps, { person, bot, name, ap
     throw new Error("Couldn't confirm the change. Check Secrets on the bot's page.");
   }
   // A failed listing after a successful deletion must not make a retry delete a newly added key.
-  const remaining = await deps.bots.secrets(person, bot.id).then(list => list.secrets.map(secret => secret.name)).catch(() => null);
+  const list = await deps.bots.secrets(person, bot.id).catch(() => null);
+  const remaining = list?.secrets.map(secret => secret.name) ?? null;
   const left = remaining === null ? "Open Secrets to see what's left." : remaining.length
-    ? `${remaining.join(", ")} ${remaining.length === 1 ? "is" : "are"} still saved.` : "No secrets are left.";
+    ? `${remaining.join(", ")} ${remaining.length === 1 ? "is" : "are"} still saved.` : list?.mine ? "You have no secrets left on this bot." : "No secrets are left.";
   return { bot, name, remaining, link, whatHappened: left };
 }
 

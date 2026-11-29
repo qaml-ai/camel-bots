@@ -37,6 +37,9 @@ const tabsListVariants = cva(
         // the fade. FADE in useScrollRow matches the fade's lengths. contain: its tabs never widen what holds it.
         underline: cn(
           "relative -mx-2 -mt-1 w-[calc(100%+1rem)] justify-start [contain:inline-size] gap-5 overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-none bg-transparent p-0 px-2 pt-1 pb-0 [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-auto [&::-webkit-scrollbar]:hidden max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:px-4",
+          // A row scrolled to its end keeps room after the last tab (its count, its ring): a scroll box leaves its own end
+          // padding out, so a spacer holds it, exactly the padding (the gap before it, its 1px, less a margin).
+          "after:-ms-[13px] after:block after:w-px after:flex-none after:content-[''] max-sm:after:-ms-[5px]",
           "bg-[linear-gradient(var(--border),var(--border))] bg-[length:100%_1px] bg-bottom bg-no-repeat bg-clip-content",
           "data-[fade]:[mask-image:var(--fade),linear-gradient(#000,#000)] data-[fade]:[mask-size:100%_100%,100%_2px] data-[fade]:[mask-position:0_0,0_100%] data-[fade]:[mask-repeat:no-repeat]",
           "data-[fade=both]:[--fade:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-32px),transparent)] data-[fade=end]:[--fade:linear-gradient(to_right,#000_calc(100%-32px),transparent)] data-[fade=start]:[--fade:linear-gradient(to_right,transparent,#000_24px)]",

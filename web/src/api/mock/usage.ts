@@ -3,6 +3,7 @@ import { botsForecast, creditsForecast } from "@shared/credits-forecast";
 import { creditsOfCostUsd } from "@shared/paywall";
 import type { BuilderBudget, CreditsToday } from "../types";
 import type { MockState } from "./db";
+import { mockSharingOf } from "./sharing";
 
 /** Approved bolt moments: ?mock=pool&mockUsage=moment1|moment2|moment3|moment4|no-credits|out. */
 export const USAGE_SCENARIOS = ["busy", "fresh", "low", "out", "nearly", "moment1", "moment2", "moment3", "moment4", "no-credits"] as const;
@@ -47,7 +48,10 @@ export function mockCreditsToday(state: MockState, search: string, balance?: num
   const { scenario, explicit } = usageScenario(search), shape = SHAPES[scenario];
   const held = explicit || balance === undefined ? shape.balance : balance;
   const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
-  const bots = state.bots.map((entry, i) => ({ bot: entry.bot.id, freeCredits: shape.free[i] ?? 0, paidCredits: shape.paid[i] ?? 0, usesAi: i < 3 && entry.bot.status !== "draft" }));
+  // As the server (src/app/credit-ledger.ts): only the bots you own spend your free AI and credits, never one you
+  // edit (each keeps its place's numbers).
+  const bots = state.bots.map((entry, i) => ({ bot: entry.bot.id, freeCredits: shape.free[i] ?? 0, paidCredits: shape.paid[i] ?? 0, usesAi: i < 3 && entry.bot.status !== "draft" }))
+    .filter((row) => mockSharingOf(row.bot)?.role !== "collaborator");
   const used = bots.reduce((sum, bot) => sum + bot.freeCredits, 0), left = Math.max(0, FREE_TIER.botCredits - used);
   const pools = [{ pool: "builder", freeCredits: FREE_TIER.builderCredits, leftCredits: shape.builder, usedCredits: FREE_TIER.builderCredits - shape.builder, paidCredits: 0 }, ...bots.map(bot => ({ pool: `bot:${bot.bot}`, freeCredits: FREE_TIER.botCredits, leftCredits: left, usedCredits: bot.freeCredits, paidCredits: bot.paidCredits }))];
   const pace = left > 0 ? 0 : shape.botPace;

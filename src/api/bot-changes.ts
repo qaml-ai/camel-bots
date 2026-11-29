@@ -39,6 +39,7 @@ export type BotChangeKind =
   | "code_saved" | "released" | "rolled_back" | "draft_reset" | "version_label"
   // Sharing (src/api/sharing.ts): on and off, named invites made and cancelled, editors joining, removed and leaving.
   | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left"
+  | "transfer_sent" | "transfer_cancelled" | "transfer_declined" | "owner_changed"
   // Banned and unbanned by the camelBots team (src/app/bans.ts): the team's reason stays in the detail, never shown to its owner.
   | "banned" | "unbanned"
   // The team put back database steps its live version dropped (src/app/migration-repair.ts), or patched its sources
@@ -268,8 +269,11 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
     case "settings": return only({ ...where(), fields: strings(detail.fields).map(key => names.labels[key] ?? key), reset: on(detail.reset), manager: on(detail.rights === "manager") });
     case "server_commands": case "server_forms": return { ...where(), names: strings(detail.names) };
     case "safety_limits": return only({ raised: typeof detail.raised === "string" ? detail.raised : undefined });
-    // Secret names are the owner's alone, as in Settings.
-    case "secret_set": case "secret_removed": return only({ secret: names.owner && typeof detail.name === "string" ? detail.name : undefined });
+    // Only the owner sees secret names in history.
+    case "secret_set": case "secret_removed": return only({
+      secret: names.owner && typeof detail.name === "string" ? detail.name : undefined,
+      why: kind === "secret_removed" && typeof detail.why === "string" && ["editor_left", "editor_removed", "unshared", "editor_banned"].includes(detail.why) ? detail.why : undefined,
+    });
     case "webhook_added": case "webhook_rotated": case "webhook_removed": return only({ webhook: typeof detail.name === "string" ? detail.name : undefined });
     case "made_with": return only({ shown: typeof detail.shown === "boolean" ? detail.shown : undefined });
     case "channel_added": case "channel_removed": return only({
@@ -290,6 +294,7 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
     case "unshared": return only({ editors: typeof detail.editors === "number" ? detail.editors : undefined });
     case "invite_made": return only({ username: typeof detail.username === "string" ? detail.username : undefined });
     case "invite_cancelled": return only({ username: names.invited ?? undefined });
+    case "transfer_sent": case "transfer_cancelled": case "transfer_declined": case "owner_changed":
     case "editor_removed": return { editor: names.editor };
     default: return {};
   }

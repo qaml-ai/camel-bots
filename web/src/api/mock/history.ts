@@ -9,6 +9,8 @@ import { mockSharingOf } from "./sharing";
  * `?mockHistory=busy`: 150+ over three weeks, with a stranger who joined by a link, renamed it and changed its
  * picture before being removed (as on 2026-11-09); `empty`: nothing in 90 days; `error`: it doesn't load. As the
  * server: 50 a page, newest first; an editor (`&mockRole=collaborator`) sees no invites and no secret names.
+ * `?mockTransfer=outgoing` or `incoming` (./sharing) adds the transfer that waits; `?mockHistory=transfers` is a bot
+ * Sam made and gave you, which you then tried to give back: each of the four transfer rows.
  */
 const PAGE = 50;
 const MINUTE = 60_000;
@@ -24,7 +26,8 @@ export function mockHistory(latency: () => Promise<unknown>, bots: () => Array<{
     if (!changes) {
       const bot = bots().find((entry) => entry.id === id);
       if (!bot) throw new ApiError(404, "not_found", "No such bot");
-      changes = mode === "empty" ? [] : made(bot.name, mockSharingOf(id)?.role === "collaborator", mode === "busy");
+      const waiting = mockSharingOf(id)?.transfer?.direction ?? null;
+      changes = mode === "empty" ? [] : mode === "transfers" ? handedOver(bot.name) : made(bot.name, mockSharingOf(id)?.role === "collaborator", mode === "busy", waiting);
       cache.set(id, changes);
     }
     return changes;
@@ -42,11 +45,14 @@ export function mockHistory(latency: () => Promise<unknown>, bots: () => Array<{
 }
 
 /** The changes, newest first, numbered as the server's rows are. */
-function made(name: string, editor: boolean, busy: boolean): BotHistoryChange[] {
+function made(name: string, editor: boolean, busy: boolean, waiting: "outgoing" | "incoming" | null = null): BotHistoryChange[] {
   const person = (fields: Omit<HistoryPerson, "you" | "avatarUrl">, you = false): HistoryPerson => ({ ...fields, avatarUrl: null, you });
   // Whose bot it is: yours, or (as an editor) Sam's.
   const you = person({ name: ME.name, username: ME.username, role: editor ? "editor" : "owner" }, true);
-  const sam = person({ name: "Sam", username: "sam_rolls", role: editor ? "owner" : "editor" });
+  // The other person: Sam, or (receiving a transfer, where you are Sam: ./sharing) Rowan, the owner.
+  const sam = ME.username === "sam_rolls"
+    ? person({ name: "Rowan", username: "rowan", role: editor ? "owner" : "editor" })
+    : person({ name: "Sam", username: "sam_rolls", role: editor ? "owner" : "editor" });
   const kai = person({ name: "Kai", username: "kai_plays", role: null });
   const nova = person({ name: "nova ✦", username: "nova_tt", role: null });
   const owner = editor ? sam : you;
@@ -75,6 +81,8 @@ function made(name: string, editor: boolean, busy: boolean): BotHistoryChange[] 
     { ago: at(0, 0, 12), by: owner, via: "web", kind: "channel_added", detail: { server: "Cozy Corner", channel: "general" } },
   ];
   if (busy) drafts.push(...crowd(name, { kai, nova, owner }));
+  // The transfer that waits, sent an hour ago (./sharing): to Sam, or (as Sam's editor) to you.
+  if (waiting) drafts.push({ ago: at(0, 1), by: owner, via: "web", kind: "transfer_sent", detail: { editor: waiting === "outgoing" ? sam : you } });
   const shown = drafts
     // As the server: an editor sees no invites, and no secret's name.
     .filter((draft) => !editor || (draft.kind !== "invite_made" && draft.kind !== "invite_cancelled"))
@@ -85,6 +93,32 @@ function made(name: string, editor: boolean, busy: boolean): BotHistoryChange[] 
     const { ago, ...change } = draft;
     return { ...change, id: String(1000 + index), at: new Date(now - ago).toISOString() };
   }).reverse();
+}
+
+/**
+ * Sam made it and gave it to you two weeks ago, and Sam edits it. This week you tried to give it back: you canceled
+ * the first transfer, and Sam declined the second. Its owner's view, as the Editors tab's.
+ */
+function handedOver(name: string): BotHistoryChange[] {
+  const you: HistoryPerson = { name: ME.name, username: ME.username, avatarUrl: null, you: true, role: "owner" };
+  const sam: HistoryPerson = { name: "Sam", username: "sam_rolls", avatarUrl: null, you: false, role: "editor" };
+  const at = (days: number, hours = 0) => days * DAY + hours * 3_600_000;
+  const drafts: Draft[] = [
+    { ago: at(15, 5), by: sam, via: "camel-builder", kind: "created", detail: { name } },
+    { ago: at(15, 4), by: sam, via: "web", kind: "released", detail: { version: 1 } },
+    { ago: at(14, 2), by: sam, via: "web", kind: "invite_made", detail: { username: ME.username } },
+    { ago: at(14, 1), by: you, via: "web", kind: "editor_joined", detail: {} },
+    // Only ever sent on the website: camel-builder can't send one.
+    { ago: at(13, 3), by: sam, via: "web", kind: "transfer_sent", detail: { editor: you } },
+    { ago: at(13, 1), by: you, via: "web", kind: "owner_changed", detail: { editor: sam } },
+    { ago: at(6, 5), by: you, via: "web", kind: "released", detail: { version: 2 } },
+    { ago: at(3, 2), by: you, via: "web", kind: "transfer_sent", detail: { editor: sam } },
+    { ago: at(3, 1), by: you, via: "web", kind: "transfer_cancelled", detail: { editor: sam } },
+    { ago: at(2, 4), by: you, via: "web", kind: "transfer_sent", detail: { editor: sam } },
+    { ago: at(2, 2), by: sam, via: "web", kind: "transfer_declined", detail: { editor: you } },
+  ];
+  const now = Date.now();
+  return drafts.sort((a, b) => a.ago - b.ago).map(({ ago, ...change }, index) => ({ ...change, id: String(2000 - index), at: new Date(now - ago).toISOString() }));
 }
 
 /** `count` code changes one after another, a few minutes apart, ending at `ago`. */

@@ -29,7 +29,6 @@ const mochi = botSchema.parse({
 
 const cases = [
   ["invite_editor", "invite an editor", "Create link"],
-  ["remove_bot_secret", "remove its secrets", "Remove it"],
   ["turn_off_public_link", "turn off its public link", "Turn off"],
   ["delete_bot", "delete it", "Delete mochi"],
   ["set_made_with", "change its Made with camelAI line", "Take it off"],
@@ -63,7 +62,6 @@ it.each(cases)("%s is declined once for an editor and stays pending for its owne
           expect(html).toContain('href="/bots/b1?tab=settings&amp;open=secrets"');
         }
         if (tool === "turn_off_public_link") expect(html).not.toContain("<svg");
-        if (tool === "remove_bot_secret") expect(html).toContain("<svg");
       } else expect(html).toBe("");
       // The first render already withheld the buttons. Re-running effects must still send one decline.
       for (const effect of effects) { effect(); effect(); }
@@ -73,6 +71,30 @@ it.each(cases)("%s is declined once for an editor and stays pending for its owne
         expect(answer).toHaveBeenCalledWith(input, { action: "decline", content: { reason: `Only the bot's owner can ${action}. Ask its owner.` } });
       }
     }
+  }
+});
+
+// Editors may remove the secrets they set (camel-builder checks who set it before asking, the server again when it runs),
+// so the card stays pending for an editor as it does for the owner.
+it("remove_bot_secret stays pending for its owner and for an editor", () => {
+  for (const role of ["owner", "collaborator"] as const) {
+    const input = { id: "input", agent: "agent", requestId: "request", toolCallId: "call", kind: "approval" as const,
+      state: "pending" as const, message: "Allow?", detail: { tool: "remove_bot_secret", arguments: { bot: mochi.id, name: "WEATHER_KEY" } },
+      createdAt: 0, expiresAt: 60_000, responders: {}, answering: false };
+    const part: CardProps["part"] = { id: "call", name: "remove_bot_secret", args: input.detail.arguments, type: "tool", state: "input_required", input };
+    const bot = { ...mochi, app: null, sharing: { role, owner: "ana", ownerName: "Ana" } };
+    const answer = vi.fn();
+    const chat = { answer, getSnapshot: () => ({ inputs: [input] }) } as unknown as BuilderChat;
+    const Approval = CARDS.approval;
+    effects.length = 0;
+    const client = new QueryClient();
+    const html = renderToStaticMarkup(<QueryClientProvider client={client}>
+      <Approval part={part} bots={[bot]} chat={chat} onMention={() => {}} />
+    </QueryClientProvider>);
+    expect(html).toContain(">Remove it</button>");
+    expect(html).toContain("<svg");
+    for (const effect of effects) { effect(); effect(); }
+    expect(answer).not.toHaveBeenCalled();
   }
 });
 

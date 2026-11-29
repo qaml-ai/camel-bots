@@ -60,7 +60,7 @@ const ROLLUP_MAX_DAYS = 31;
  * and anonymizeDeletedBots'), so no two overlap: a statement that read a bot before it was deleted can't write its id
  * again after the bot's rows were anonymized, since its read begins after the lock is taken.
  */
-const lockBotDays = (sql: Sql) => sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-bot-days:' || coalesce(current_schema(), '')))");
+export const lockBotDays = (sql: Sql) => sql.query("select pg_advisory_xact_lock(hashtext('camel-bots-bot-days:' || coalesce(current_schema(), '')))");
 
 /**
  * bot_lifetimes from app_bots: every bot not kept yet, and the first-live time (its first version) of each kept one

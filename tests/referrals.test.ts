@@ -578,3 +578,18 @@ test("claims stay pending without a human message; the first message and sweep q
   assert.equal((await row(missed)).qualified_by, "message");
   assert.equal((await grants(missed)).length, 1);
 });
+
+test("receiving a published bot neither qualifies a referral nor unlocks a referral code", async () => {
+  const f = await fixture(), friend = await person();
+  await f.claim(friend);
+  const received = await live(friend);
+  await db.query("insert into bot_transfers(id,bot,from_owner,to_person,ended_at,outcome) values($1,$2,$3,$4,now(),'accepted')",
+    [randomUUID(), received, f.referrer, friend]);
+  await f.service.qualify(friend);
+  await f.service.round();
+  assert.equal((await row(friend)).state, "pending");
+  assert.equal(await f.service.codeFor(friend), null);
+  await live(friend);
+  await f.service.qualify(friend);
+  assert.equal((await row(friend)).qualified_by, "publish");
+});

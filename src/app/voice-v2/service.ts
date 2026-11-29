@@ -1,3 +1,4 @@
+import { staleVoiceJoin } from "./join-claim.ts";
 import { deferred } from "./deferred.ts";
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
@@ -223,15 +224,15 @@ export class VoiceService {
       }
     }
     const claimed = await transaction(this.db, async sql => {
+      const { rows: [payer] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+      if (request.subject && request.subject !== (payer?.owner ?? `bot:${bot}`)) throw new HostError("The bot changed owner. Try joining again.");
       await lockPublicBot(sql, bot);
       const allowed = await sql.query(`select 1 from discord_bindings b where b.bot = $1 and b.guild = $2
         and not exists (select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
           and (exists (select 1 from bot_public_servers s where s.bot = l.bot and s.guild = $2)
             or exists (select 1 from bot_public_blocks s where s.bot = l.bot and s.guild = $2 and s.blocked_by = 'team')))`, [bot, guild]);
       if (!allowed.rowCount) throw new HostError("The bot can no longer join voice in that server");
-      await sql.query(`delete from voice_calls c where c.app = $1 and c.guild = $2 and c.v2 and c.session is null
-        and c.updated_at < now() - interval '1 minute'
-        and not exists (select 1 from nodes n where n.node = c.node and n.expires_at > now())`, [app, guild]);
+      await sql.query(`delete from voice_calls c where c.app = $1 and c.guild = $2 and c.v2 and c.session is null and ${staleVoiceJoin}`, [app, guild]);
       return sql.query<Call>(`insert into voice_calls (app, guild, bot, channel, state, node, speak, realtime, agent_id, options, v2)
         values ($1, $2, $3, $4, 'joining', $5, $6, true, $7, $8, true) on conflict (app, guild) do nothing returning *`,
         [app, guild, bot, channel, this.deps.node, speak, agent, JSON.stringify({ ...options, voice: provider === "elevenlabs" ? voice : selectedVoice })]);

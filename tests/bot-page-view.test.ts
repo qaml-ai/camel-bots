@@ -168,6 +168,20 @@ test("owner and editor read the same bot through the page services", async t => 
   }
   await assert.rejects(() => botPageView(deps, { person: editor, bot, access: ownerAccess }), /No such/);
 
+  await t.test("a long transfer notice leaves room for an editor", async () => {
+    const offer = await sharing.transfers.send(owner, bot.id, editor, "leo");
+    await db.query(`insert into bot_webhooks(bot,name,token,source) select $1,'bulk'||i,'unused','dynamic' from generate_series(1,100) i`, [bot.id]);
+    try {
+      const view = await read(owner);
+      assert.equal(view.editors.transfer.direction, "outgoing");
+      assert.deepEqual(view.editors.transfer.problems, [{ code: "over_webhooks" }]);
+      assert.deepEqual((await read(editor)).editors.transfer.problems, [{ code: "over_webhooks", count: 101, limit: 100, adds: 101 }]);
+      assert.deepEqual(view.editors.editors, [{ name: "Leo", username: "leo" }]);
+    } finally {
+      await sharing.transfers.respond(editor, bot.id, offer.id, false);
+      await db.query("delete from bot_webhooks where bot=$1 and name like 'bulk%'", [bot.id]);
+    }
+  });
   await t.test("a template without bot-wide settings sends staff to its dashboard and /mochi settings", async () => {
     await db.query("update bot_versions set manifest = '{\"storage\":\"server\"}' where bot = $1", [bot.id]);
     await recordCopies(db, bot.id, { "lib/core/settings.ts": "// settings" }, ["lib/core/settings.ts"], 1);
@@ -198,6 +212,17 @@ test("owner and editor read the same bot through the page services", async t => 
     const offline = await read(owner);
     assert.equal(offline.app.profileLink, undefined);
     assert.equal(offline.publicLink.inviteUrl, undefined);
+  });
+  await t.test("the former owner's editor page lists their own names after transfer", async () => {
+    await directory.setApp(bot.id, null);
+    const offer = await sharing.transfers.send(owner, bot.id, editor, "leo");
+    await sharing.transfers.respond(editor, bot.id, offer.id, true);
+    await secrets.set(bot.id, "NEW_OWNER_KEY", "fixture-new", ["private.example"], true, editor);
+    const page = await read(owner);
+    assert.deepEqual(page.secrets, { names: ["SCORE_KEY"], link: botPageUrl(publicUrl, bot.id, "secrets") });
+    for (const hidden of ["NEW_OWNER_KEY", "scores.example", "private.example", secretValue, "fixture-new"]) {
+      assert.ok(!JSON.stringify(page).includes(hidden));
+    }
   });
 });
 
@@ -297,14 +322,18 @@ test("editor reads never touch owner services, even when an own app has private 
   const listed = { ...bot, app: { id: appId, name: "Mochi App", status: "ready", oneScreenInstall: true, activity: "Private status" },
     status: "live", draftChanged: false, releasedVersion: 1, voice: "aria", description: "Daily trivia", avatarEmoji: "🎲",
     pausedSchedules: [], bindings: [{ guildId: server, guildName: "Someone else’s server", other: true }],
-    sharing: { role: "collaborator", ownerName: "Ada", owner } };
+    sharing: { role: "collaborator", ownerName: "Ada", owner, transfer: null } };
   const bots = {
     get: async (who: string) => { assert.equal(who, editor); return listed; },
     config: async (who: string) => {
       assert.equal(who, editor);
       return { schema: { score: { type: "boolean", label: "Keep score", default: true } }, values: { score: false }, overrides: { score: false } };
     },
-    secrets: forbidden("secrets"), webhooks: { list: forbidden("webhooks") }, profiles: { get: forbidden("look") },
+    secrets: async (who: string, id: string) => {
+      assert.deepEqual([who, id], [editor, bot.id]);
+      return { mine: true, available: true, secrets: [{ name: "MY_KEY", hosts: ["private.example"], inBody: true }] };
+    },
+    webhooks: { list: forbidden("webhooks") }, profiles: { get: forbidden("look") },
     permissions: forbidden("invite"), madeWithViews: forbidden("wallet"), listVersions: async () => [],
   } as unknown as Bots;
   t.mock.method(Sharing.prototype, "view", async (who: string) => {
@@ -318,11 +347,12 @@ test("editor reads never touch owner services, even when an own app has private 
   const result = await botPageView(deps, { bot, person: editor, access: { ...ownerAccess, role: "collaborator" } });
   assert.deepEqual(calls, []);
   assert.deepEqual(result.app, { name: "Mochi App", status: "ready" });
+  assert.deepEqual(result.secrets, { names: ["MY_KEY"], link: botPageUrl(publicUrl, bot.id, "secrets") });
   assert.equal(result.channels.servers, 0);
   assert.deepEqual(result.editors, { owner: "Ada", editors: [{ name: "Leo", username: "leo" }], you: "editor",
     link: botPageUrl(publicUrl, bot.id, "editors"), historyLink: botPageUrl(publicUrl, bot.id, "history") });
   for (const value of ["owner-only-invite", "Private status", "Someone else’s server", server, "tab=share", "add-editor", "open=name", "open=app",
-    "one-screen", "developers/applications", "open=profile", "open=picture", "open=more", '"sharedAi"', '"madeWith"', '"secrets"', '"webhooks"']) {
+    "one-screen", "developers/applications", "open=profile", "open=picture", "open=more", '"sharedAi"', '"madeWith"', 'private.example', '"inBody"', '"webhooks"']) {
     assert.ok(!JSON.stringify(result).includes(value), value);
   }
 });

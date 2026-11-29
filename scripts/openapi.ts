@@ -23,7 +23,7 @@ export function openapi() {
   for (const route of API_ROUTES) {
     const operation: Record<string, unknown> = { summary: route.summary, operationId: `${route.method.toLowerCase()}${route.path.replace(/\{(\w+)\}/g, "By_$1").split("/").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join("").replace(/[^A-Za-z0-9_]/g, "")}` };
     const parameters = [...route.path.matchAll(/\{(\w+)\}/g)].map(([, name]) => ({ name, in: "path", required: true, schema: { type: "string" } }));
-    for (const [name, description] of Object.entries(route.query ?? {})) parameters.push({ name, in: "query", required: false, schema: { type: "string" }, description } as (typeof parameters)[number]);
+    for (const [name, description] of Object.entries(route.query ?? {})) parameters.push({ name, in: "query", required: route.requiredQuery?.includes(name) ?? false, schema: { type: "string" }, description } as (typeof parameters)[number]);
     if (parameters.length) operation.parameters = parameters;
     if (route.body) operation.requestBody = { required: true, content: { "application/json": { schema: toSchema(route.body) } } };
     const status = String(route.status ?? 200);

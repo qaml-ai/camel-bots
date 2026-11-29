@@ -100,7 +100,7 @@ export class MoveIncomplete extends Error {
  * app, the old app), and `MoveIncomplete` says which failed first. Moving the bot where it already is syncs its
  * commands there again (a resync sends only what differs), which repairs all but the old app's.
  */
-export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake | null): Promise<SyncResult[]> {
+export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake | null, owner?: string): Promise<SyncResult[]> {
   const before = await admin.directory.bot(bot);
   if (!before) throw new ManifestError([`unknown bot ${bot}`]);
   const manifest = await admin.directory.manifest(bot);
@@ -118,7 +118,7 @@ export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake |
       // Refused before anything changes when the app can't be used.
       await admin.apps.client(app);
     }
-    await admin.directory.setApp(bot, app);
+    await admin.directory.setApp(bot, app, owner);
     results = await attempt("servers", () => admin.registrar.registerBot(bot));
     if (app) await attempt("app", () => syncApp(admin, { ...before, app }, manifest));
     if (before.app) await attempt("old app", () => syncApp(admin, before, null, { install: false }));

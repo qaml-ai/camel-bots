@@ -12,7 +12,8 @@ import {
 } from "../analytics/index.ts";
 import type { BotManifest } from "../types.ts";
 import { providerRefusal } from "../app/refusal.ts";
-import { clip, MEMBER_RETENTION_DAYS } from "./events.ts";
+export { USAGE_SQL } from "./events.ts";
+import { clip, MEMBER_RETENTION_DAYS, USAGE_SQL } from "./events.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { commandPath } from "../discord/commands.ts";
 import { raisedText, safetyLimitsChanged, safetyLimitsFrom } from "../shared/safety-limits.ts";
@@ -37,34 +38,6 @@ export function sinceSeconds(value: string | null, fallback: string): number {
 /** An error's kind: its first line, numbers and ids folded, so the same failure groups together. */
 export const ERROR_KIND_SQL = (column: string) =>
   `left(regexp_replace(regexp_replace(split_part(coalesce(${column}, ''), E'\\n', 1), '[0-9a-f]{8,}', 'X', 'gi'), '[0-9]+', 'N', 'g'), 100)`;
-
-/**
- * What a bot event (bot_events `e`) was, for the usage figures: the one definition the operator API, the team's tools
- * and dashboard page, and the watcher's digest read. Each event is one of:
- *  - 'failed': its handler failed, whatever the event was. Failures are counted apart (failed_7d, the charts' red),
- *    never as use nor as chatter.
- *  - 'used': a command, or a button, menu or form (interaction): a person chose to use the bot. Any other event in
- *    which the bot did something people see in Discord (bot_events.acted: it replied, posted, reacted, moderated, or
- *    started an agent turn).
- *  - 'quiet': a message, reaction, member join or leave, or schedule (or a kind not named here) in which the bot did
- *    nothing people see but did work (bot_events.worked: saved rows in its database, called an outside service, used
- *    AI, set or cancelled a schedule): an XP counter, a logger. Use: every usage figure counts used and quiet together
- *    (`in ('used', 'quiet')`), and the tools say quiet apart (quiet_7d, the hours' and days' `quiet`). But people
- *    reached are the ones who saw the bot do something ('used' alone): an XP bot doesn't reach everyone who chats.
- *  - 'ai': an agent turn's end (agent) or a call of the bot's tools by its agent (tool): the bot's AI at work on what
- *    an event that counted already asked (the command, or the message that started the turn, acted), so one question
- *    counts once. Its own layer on the chart, in no usage figure.
- *  - 'heard': one of those the bot ran on and did nothing for, visible or not: how chatty its servers are, which no
- *    usage figure counts. One recorded before worked was (migrations/065) but after acted is heard unless it acted.
- *  - 'untracked': one of those from before acted was recorded (migrations/063): in no figure, and said apart
- *    (untracked_7d). They age out of the 7-day windows a week after the release that records it; nothing guesses what
- *    they did.
- */
-export const USAGE_SQL = (e: string) => `(case when not ${e}.ok then 'failed'
-  when ${e}.kind in ('agent', 'tool') then 'ai'
-  when ${e}.kind in ('command', 'interaction') or ${e}.acted then 'used'
-  when not ${e}.acted and ${e}.worked then 'quiet'
-  when ${e}.acted is null then 'untracked' else 'heard' end)`;
 
 /**
  * bot_days' rows (migrations/105_bot_days.sql) from the bot_events `where` picks (on `e`): each bot's UTC days with a used

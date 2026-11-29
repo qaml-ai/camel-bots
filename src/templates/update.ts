@@ -534,8 +534,9 @@ export class TemplateUpdates {
       : "on conflict do nothing";
     const { rows: [row] } = await sql.query<UpdateRow>(`
       insert into template_updates (bot, owner, mode, status, from_version, to_version, from_templates, to_templates, fixes, files, reason, detail)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ${conflict} returning *`,
-      [plan.bot.id, plan.owner, mode, status, plan.liveVersion, toVersion, plan.fromTemplates, plan.toTemplates,
+      select b.bot, b.owner, $2,$3,$4,$5,$6,$7,$8,$9,$10,$11
+      from (select bot, owner from app_bots where bot = $1 for share) b ${conflict} returning *`,
+      [plan.bot.id, mode, status, plan.liveVersion, toVersion, plan.fromTemplates, plan.toTemplates,
         plan.pending.map(fix => fix.version), plan.files.map(file => file.path), reason, JSON.stringify({ ...detail, reasonCode })]);
     return { plan, status, reasonCode, reason, ...(row ? { row } : {}) };
   }

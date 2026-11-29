@@ -138,14 +138,14 @@ test("the bot page actions use the owner's web services", async t => {
   await secrets.set(bot.id, "OTHER_KEY", randomBytes(16).toString("hex"), []);
   const secretLink = botPageUrl(publicUrl, bot.id, "secrets");
 
-  await t.test("every action refuses a shared editor and leaves the bot alone", async () => {
+  await t.test("an editor cannot remove another person’s secret or change owner-only settings", async () => {
     const asEditor = { bot, person: editor };
     const before = await secrets.list(bot.id);
     for (const act of [
       () => inviteEditor(deps, { ...asEditor, username: "kai" }),
-      () => removeBotSecret(deps, { ...asEditor, name, approvedAt: Date.now() }),
       () => turnOffPublicLink(deps, { ...asEditor, leaveServers: true }),
     ]) await assert.rejects(act, { status: 403, code: "owner_only", message: /Only the bot's owner can/ });
+    await assert.rejects(removeBotSecret(deps, { ...asEditor, name, approvedAt: Date.now() }), { status: 404, code: "not_found" });
     assert.deepEqual(await secrets.list(bot.id), before);
     assert.equal(await count("invite_made"), 1);
     for (const kind of ["public_link_on", "public_link_off", "secret_set", "secret_removed"]) assert.equal(await count(kind), 0);
@@ -232,6 +232,26 @@ test("the bot page actions use the owner's web services", async t => {
     await assert.rejects(remove, { code: "secret_changed", message: /saved again after you approved/ });
     assert.deepEqual(await secrets.names(bot.id), [name]);
     assert.equal(await count("secret_removed"), before + 1);
+  });
+
+  await t.test("an editor gets a removal card only for their own secret", async sub => {
+    const name = "PERSONAL_KEY", foreign = "OWNER_KEY";
+    await secrets.set(bot.id, foreign, value, [], false, owner);
+    await secrets.set(bot.id, name, value, []);
+    await db.query("update bot_secrets set set_by = $3 where bot = $1 and name = $2", [bot.id, name, editor]);
+    const answer = sub.mock.method(builder, "answerInput", async () => {});
+    const declined = (name: string) => builder.declineUnknownBot(editor, {
+      id: "card", agent: "builder-sam", kind: "approval", detail: { tool: "bot__remove_bot_secret", arguments: { bot: bot.id, name } },
+    });
+    assert.equal(await declined(name), false);
+    assert.equal(await declined(foreign), true);
+    assert.equal(answer.mock.callCount(), 1);
+    const remove = (name: string) => removeBotSecret(deps, { person: editor, bot, name, approvedAt: Date.now() + 1000 });
+    await assert.rejects(() => remove(foreign), { code: "not_found" });
+    const removed = await remove(name);
+    assert.deepEqual(removed.remaining, []);
+    assert.equal(removed.whatHappened, "You have no secrets left on this bot.");
+    assert.ok((await secrets.names(bot.id)).includes(foreign));
   });
 
   // The owner turns it on through Share. Only turning it off is a builder action.

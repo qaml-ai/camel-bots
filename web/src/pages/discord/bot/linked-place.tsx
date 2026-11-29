@@ -13,7 +13,7 @@ export function placeAccess(place: BotPagePlace, bot: Pick<Bot, "app" | "sharing
   if (bot.app && (place === "look" || place === "public-link")) return "absent";
   if (place === "one-screen" && !bot.app) return "absent";
   if (place === "profile" && bot.app?.status !== "ready") return "absent";
-  if (bot.banned && (BOT_PAGE_PLACES[place].tab === "share" || place === "add-editor")) return "absent";
+  if (bot.banned && (BOT_PAGE_PLACES[place].tab === "share" || place === "add-editor" || place === "transfer")) return "absent";
   const ownAppIdentity = bot.app && (place === "name" || place === "picture");
   return collaborates(bot) && (ownerPlaces.has(place) || ownAppIdentity) ? "owner" : "available";
 }
@@ -23,7 +23,9 @@ const loadingWindows = new Set<BotPagePlace>(["config", "look", "webhooks", "one
 
 /** A tab takes focus once its trigger is shown. Other places fall back to their row at the deadline. */
 export function placeWait(place: BotPagePlace, elapsed: number) {
-  return isTabPlace(place) ? undefined : Math.max(0, (loadingWindows.has(place) ? 8000 : 3000) - elapsed);
+  // Transfer waits for its sharing read, however long (a failed read opens it with Try again): no deadline.
+  if (isTabPlace(place) || place === "transfer") return undefined;
+  return Math.max(0, (loadingWindows.has(place) ? 8000 : 3000) - elapsed);
 }
 
 export type PlaceOptions = { server?: string; stop?: SafetyKind };

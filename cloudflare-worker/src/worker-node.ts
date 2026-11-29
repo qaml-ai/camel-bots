@@ -30,6 +30,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createPool, transaction, type Db } from "../../src/db.ts";
+import { pruneTransferLimits } from "../../src/app/transfer-schema.ts";
 import { R2ObjectStore, type R2BucketLike } from "../../src/storage/r2-object-store.ts";
 import { Ownership, WorkerdBotStore, type BotStoreLike } from "../../src/storage/index.ts";
 import { CfWorkerdClient, CfWorkerdExec, type ServiceBindingFetcher } from "../../src/runtime/cf-workerd-client.ts";
@@ -2436,6 +2437,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       }
       builder = new Builder({
         background: options.background,
+        afterTransfer: bot => [agents!.ownershipChanged(bot), madeWithOff?.apply([bot])],
         sharedActivity: activityLaunch.sharedKnown,
         qualifyReferral,
         templateUpdates,
@@ -5159,6 +5161,7 @@ export async function runWorkerScheduled(
       await prune("authorizations", () => node.authorizations?.sweep() ?? Promise.resolve(0));
       await prune("activities", () => sweepActivities(db));
       await prune("preview_files", () => node.previewFiles?.sweep() ?? Promise.resolve(0));
+      await prune("transfer_limits", () => pruneTransferLimits(db));
     }
 
     return summary;

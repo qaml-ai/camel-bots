@@ -192,11 +192,14 @@ export function pagePausedSchedules(rows: Listed["pausedSchedules"]) {
 
 async function editorList(deps: BotPageDeps, person: string, bot: Listed, mine: boolean, link: Link) {
   const view = await new Sharing(deps).view(person, bot.id);
-  const { items: editors, more } = take(view.collaborators, 8, 360, ({ name, username }) => ({
+  const other = view.transfer?.direction === "incoming" ? view.transfer.from : view.transfer?.to;
+  const transfer = view.transfer && other ? { direction: view.transfer.direction, person: short(other.name ?? other.username ?? "Discord user", 64),
+    expiresAt: view.transfer.expiresAt, problems: view.transfer.problems, link: link("transfer") } : null;
+  const { items: editors, more } = take(view.collaborators, 8, Math.max(224, 360 - (transfer ? Buffer.byteLength(JSON.stringify(transfer)) : 0)), ({ name, username }) => ({
     name: name && short(name, 64), username,
   }));
   const people = { owner: short(view.owner.name ?? (view.owner.username ? `@${view.owner.username}` : "Discord user"), 64),
-    editors, ...(more ? { more } : {}), link: link("editors"), historyLink: link("history") };
+    editors, ...(transfer ? { transfer } : {}), ...(more ? { more } : {}), link: link("editors"), historyLink: link("history") };
   if (!mine || view.role !== "owner") return { ...people, you: "editor" };
   const invites = take(view.invites, 6, 200, ({ username, ended }) => ({ username, ...(ended ? { ended: true } : {}) }));
   return { ...people, invites: invites.items, ...(invites.more ? { moreInvites: invites.more } : {}), ...(!bot.banned ? { addLink: link("add-editor") } : {}) };
@@ -227,9 +230,12 @@ function publicDashboard(info: PublicLink, ownApp: boolean) {
   } : {}) };
 }
 
-async function secretList(bots: Bots, person: string, id: string, link: Link) {
+async function secretList(bots: Bots, person: string, id: string, mine: boolean, link: Link) {
   const result = await bots.secrets(person, id);
   if (!result.available) return null;
+  // The secrets read checks the current role under lock. An editor sees only the names they can remove.
+  if (result.mine) return result.secrets.length ? { names: result.secrets.map(secret => secret.name), link: link("secrets") } : null;
+  if (!mine) return null;
   const entries = take(result.secrets, 6, 550, ({ name, hosts, inBody }) => {
     const sites = hosts && take(hosts, 5, 270, host => host);
     return { name, sites: sites?.items ?? null, ...(sites?.more ? { moreSites: sites.more } : {}), inBody };
@@ -253,7 +259,7 @@ async function ownApp(deps: BotPageDeps, person: string, listed: NonNullable<Lis
 }
 
 /** The authorized person's bot page. Owner-only reads are never started for an editor. */
-export async function botPageView(deps: BotPageDeps, { person, bot: ref, access }: { person: string; bot: { id: string; name: string }; access: BotAccess }) {
+export async function botPageView(deps: BotPageDeps, { person, bot: ref, access, open }: { person: string; bot: { id: string; name: string }; access: BotAccess; open?: "transfer" }) {
   const { bots, publicUrl } = deps;
   const { id } = ref;
   if (access.bot !== id || (access.role === "owner" && access.owner !== person)) throw notFound("No such bot");
@@ -271,7 +277,7 @@ export async function botPageView(deps: BotPageDeps, { person, bot: ref, access 
         picture: !!profile.avatarUrl, banner: !!profile.bannerUrl, link: link("look") } : { none: true, link: link("look") };
     }),
     mine && app && part("Couldn’t read its Discord app.", () => ownApp(deps, person, app, link)),
-    mine && part("Couldn’t read its secret names and sites.", () => secretList(bots, person, id, link)),
+    part("Couldn’t read its secret names.", () => secretList(bots, person, id, mine, link)),
     mine && part("Couldn’t read its webhook names.", async () => {
       const hooks = await bots.webhooks.list(id);
       return hooks.length ? { ...take(hooks, 10, 220, hook => hook.name), link: link("webhooks") } : null;
@@ -299,7 +305,7 @@ export async function botPageView(deps: BotPageDeps, { person, bot: ref, access 
   const schedules = pagePausedSchedules(bot.pausedSchedules);
   const bindings = bot.bindings.filter(binding => !binding.other);
   const result = {
-    bot: { id, name: bot.name }, page: link(), status: bot.status, ...(bot.banned ? { banned: true } : {}),
+    bot: { id, name: bot.name }, page: link(open === "transfer" && (mine || bot.sharing?.transfer?.direction === "incoming") ? "transfer" : undefined), status: bot.status, ...(bot.banned ? { banned: true } : {}),
     about: { name: bot.name, description: short(bot.description, 180), picture: picture ? "uploaded" : `emoji ${bot.avatarEmoji}`,
       ...(!picture && bot.avatarColor ? { color: bot.avatarColor } : {}), ...aboutLinks },
     activity: { usesLast24h: bot.usesLast24h, lastUsedAt: bot.lastActivityAt, link: link("activity") },

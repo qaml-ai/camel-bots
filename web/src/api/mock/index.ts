@@ -1,7 +1,7 @@
 import { announcementRunning } from "@shared/announcements";
 import { FREE_TIER } from "@shared/free-tier";
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, sameConfigValue, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView, type TestSetting } from "@shared/bot-config";
-import { mockSharing, mockSharingOf } from "./sharing";
+import { mockEditorSecrets, mockSharing, mockSharingOf } from "./sharing";
 import { mockPublicLinks } from "./public-links";
 import { mockHistory } from "./history";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
@@ -202,6 +202,16 @@ if (new URLSearchParams(window.location.search).get("mockSend") === "fail") fail
 let channelsMode = new URLSearchParams(window.location.search).get("mockChannels");
 const latency = () => new Promise((resolve) => setTimeout(resolve, fast() ? 30 : 180 + Math.random() * 220));
 const clone = <T>(value: T): T => structuredClone(value);
+
+/**
+ * Who set a secret: as recorded, else whoever owned the bot before any transfer (Rowan, the mock's own account; when
+ * you're Sam, receiving it, Rowan still).
+ */
+/** The mock's people by id, for who set a secret. */
+const MOCK_NAMES: Record<string, string> = { "200000000000000001": "Rowan", "200000000000000002": "Sam", "200000000000000003": "Leo", "200000000000000004": "Mia" };
+function secretSetter(id: string, name: string) {
+  return find(id).secretSetBy?.[name] ?? "200000000000000001";
+}
 
 function find(id: string): MockBot {
   const entry = state.bots.find((candidate) => candidate.bot.id === id);
@@ -550,6 +560,14 @@ let userChat: BuilderChat | null = null;
 
 const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
 const sharing = mockSharing(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
+mockEditorSecrets({
+  count: (id, user) => Object.keys(find(id).secrets ?? {}).filter((name) => secretSetter(id, name) === user).length,
+  drop: (id, user) => {
+    const entry = find(id);
+    for (const name of Object.keys(entry.secrets ?? {})) if (secretSetter(id, name) === user) delete entry.secrets![name];
+    save(state);
+  },
+});
 const { pagesAt: publicPagesAt, ...publicLinks } = mockPublicLinks(latency, () => state.bots.map((entry) => entry.bot), window.location.search, () => state.signedIn);
 /**
  * A public bot's pages, asked for by its code (PageScope.code): the bot's own pages as the person looking sees them in
@@ -588,6 +606,11 @@ export const mockApi: Api = {
   },
   ...help,
   ...sharing,
+  // As the server: the bot, its new owner's now.
+  async acceptTransfer(id, transfer) {
+    await sharing.acceptTransfer(id, transfer);
+    return botView(state, find(id).bot);
+  },
   ...publicLinks,
   ...history,
   mode: "mock",
@@ -1262,8 +1285,15 @@ export const mockApi: Api = {
   },
   async botSecrets(id) {
     await latency();
-    const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt, hosts: find(id).secretHosts?.[name] ?? null, inBody: find(id).secretInBody?.[name] ?? false }));
-    return { secrets, max: 10, available: true };
+    // An editor gets only the secrets they set (after a transfer, the old owner's keys), never anyone else's, marked
+    // `mine`; its owner gets every one, with who set it.
+    const editor = mockSharingOf(id)?.role === "collaborator";
+    const secrets = Object.entries(find(id).secrets ?? {}).filter(([name]) => !editor || secretSetter(id, name) === ME.id)
+      .sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({
+        name, updatedAt, hosts: find(id).secretHosts?.[name] ?? null, inBody: find(id).secretInBody?.[name] ?? false,
+        ...(editor ? {} : { setBy: { id: secretSetter(id, name), name: MOCK_NAMES[secretSetter(id, name)] ?? null } }),
+      }));
+    return { secrets, max: 10, available: true, ...(editor ? { mine: true } : {}) };
   },
   async botSecretAsk(id, name) {
     await latency();
@@ -1281,6 +1311,7 @@ export const mockApi: Api = {
     if (hosts !== undefined || !(name in secrets)) (entry.secretHosts ??= {})[name] = hosts ?? [];
     if (inBody !== undefined || !(name in secrets)) (entry.secretInBody ??= {})[name] = inBody ?? false;
     secrets[name] = new Date().toISOString();
+    (entry.secretSetBy ??= {})[name] = ME.id;
     delete entry.secretAsks?.[name];
     save(state);
     return { name, hosts: entry.secretHosts?.[name] ?? null, inBody: entry.secretInBody?.[name] ?? false, updatedAt: secrets[name] };
@@ -1289,6 +1320,8 @@ export const mockApi: Api = {
     await latency();
     const entry = find(id);
     if (!entry.secrets?.[name]) throw new ApiError(404, "not_found", `No secret ${name}`);
+    // Whoever set it can remove it while they can open the bot; an editor, only theirs.
+    if (mockSharingOf(id)?.role === "collaborator" && secretSetter(id, name) !== ME.id) throw new ApiError(403, "owner_only", "Only the bot's owner can remove secrets");
     delete entry.secrets[name];
     save(state);
   },

@@ -1439,7 +1439,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The bot's secrets (ctx.secrets): their names and when each was set, never a value */
+        /** List secret metadata. Owners see every secret and who set it. Editors see only secrets they set. */
         get: operations["getApiBotsBy_idSecrets"];
         put?: never;
         post?: never;
@@ -1477,7 +1477,7 @@ export interface paths {
         /** Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault */
         put: operations["putApiBotsBy_idSecretsBy_name"];
         post?: never;
-        /** Remove a secret */
+        /** Remove a secret as the bot owner or an editor who set it */
         delete: operations["deleteApiBotsBy_idSecretsBy_name"];
         options?: never;
         head?: never;
@@ -2018,6 +2018,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/transfer/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Owner only. Preview name_taken, not_on_app_team and too_soon, plus voice_live and made_with_renewing for this bot. Editor account limits are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable. */
+        get: operations["getApiBotsBy_idTransferCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offer ownership to a current editor for seven days. The owner confirms with the editor’s Discord username or the bot name if no username is saved. Success lists current blockers to accepting by code. Send can return 400 confirm_mismatch, 409 not_editor, banned, too_soon, transfer_exists, rate_limited or discord_unavailable, or 503 transfers_unavailable. */
+        post: operations["postApiBotsBy_idTransfer"];
+        /** Cancel the current owner's waiting transfer. Returns 404 if none is waiting. */
+        delete: operations["deleteApiBotsBy_idTransfer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/transfer/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A cap refusal includes count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable. */
+        post: operations["postApiBotsBy_idTransferAccept"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/transfer/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decline a waiting transfer as its recipient. */
+        post: operations["postApiBotsBy_idTransferDecline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/sharing": {
         parameters: {
             query?: never;
@@ -2025,7 +2094,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else */
+        /** Whether the bot is shared, its editors and their usernames. The owner sees pending named invites oldest first, transfer problems for each editor and whether the bot’s Made with camelAI line is hidden now. The sender and recipient see their waiting transfer, its current problems and facts. */
         get: operations["getApiBotsBy_idSharing"];
         /** Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator */
         put: operations["putApiBotsBy_idSharing"];
@@ -2509,10 +2578,22 @@ export interface components {
         };
         Error: {
             error: {
+                /** @description Transfer send and accept return 409 discord_unavailable when Discord cannot verify the app team. */
                 code: string;
                 message: string;
                 /** @description draft_invalid: what check found */
                 problems?: components["schemas"]["Problem"][];
+                /** @description Transfer accept only. The recipient’s total including this bot. */
+                count?: number;
+                /** @description Transfer accept only. The applicable cap. */
+                limit?: number;
+                /** @description Transfer accept only. This bot’s contribution to the applicable cap. */
+                adds?: number;
+                /**
+                 * @description Transfer accept only, for over_feeds and over_twitch. The account-wide cap or the cap for other people's servers and DMs.
+                 * @enum {string}
+                 */
+                scope?: "all" | "others";
                 /** @description A 429: whole seconds until asking again works (also the Retry-After header) */
                 retryAfter?: number;
                 /** @description not_added: Discord's screen that adds the bot's app to that server */
@@ -2994,6 +3075,70 @@ export interface components {
         NewWebhook: {
             name: string;
         };
+        TransferProblem: {
+            /** @enum {string} */
+            code: "name_taken" | "over_feeds" | "over_twitch" | "over_webhooks" | "not_on_app_team" | "voice_live" | "made_with_renewing" | "over_apps" | "too_soon";
+            count?: number;
+            limit?: number;
+            /**
+             * @description Incoming over_feeds and over_twitch only. The account-wide cap or the cap for other people's servers and DMs.
+             * @enum {string}
+             */
+            scope?: "all" | "others";
+            /** @description Incoming cap problems only. This bot’s contribution to count under the applicable limit. */
+            adds?: number;
+        };
+        BotTransfer: {
+            id: string;
+            /** @enum {string} */
+            direction: "outgoing" | "incoming";
+            from: {
+                id: string;
+                name: string | null;
+                username: string | null;
+                avatarUrl: string | null;
+            };
+            to: {
+                id: string;
+                name: string | null;
+                username: string | null;
+                avatarUrl: string | null;
+            };
+            createdAt: string;
+            expiresAt: string;
+            /** @description Current blockers to accepting. Outgoing has code only. Incoming cap problems include count, limit and adds. */
+            problems: components["schemas"]["TransferProblem"][];
+            /** @description Current facts about the transfer, visible to its sender and recipient. */
+            facts: {
+                credits7d: number;
+                /** @description Total number of secrets on this bot. */
+                secrets: number;
+                /** @description Number of this bot's secrets set by the sender. */
+                senderSecrets: number;
+                /** @description Name of the bot's own Discord app, or null on Camel's app. */
+                appName: string | null;
+                /** @description Outgoing only. The bot’s Made with camelAI line is hidden now. */
+                madeWithHidden?: boolean;
+                /** @description Incoming only. A hidden Made with camelAI line would show again if the recipient accepted now. */
+                madeWithReturns?: boolean;
+            };
+        };
+        TransferCheck: {
+            problems: {
+                /** @enum {string} */
+                code: "name_taken" | "not_on_app_team" | "too_soon" | "voice_live" | "made_with_renewing";
+            }[];
+        };
+        SendTransfer: {
+            to: string;
+            confirm: string;
+        };
+        AnswerTransfer: {
+            id: string;
+        };
+        SentTransfer: {
+            transfer: components["schemas"]["BotTransfer"];
+        };
         Bot: {
             id: string;
             /** @description Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there) */
@@ -3070,9 +3215,21 @@ export interface components {
                 /** @description Its owner's user id */
                 owner: string;
                 ownerName: string | null;
+                transfer: {
+                    /** @enum {string} */
+                    direction: "outgoing" | "incoming";
+                    person: {
+                        id: string;
+                        name: string | null;
+                    };
+                    expiresAt: string;
+                } | null;
             };
             /** @description ISO 8601 */
             updatedAt: string;
+        };
+        AcceptedTransfer: {
+            bot: components["schemas"]["Bot"];
         };
         BotSharing: {
             bot: string;
@@ -3085,12 +3242,47 @@ export interface components {
                 username: string | null;
                 avatarUrl: string | null;
             };
+            /** @description Owner only. The bot’s Made with camelAI line is hidden now. */
+            madeWithHidden?: boolean;
+            /** @description Owner only. When this bot can be transferred again. */
+            transferAvailableAt?: string | null;
+            /** @description The waiting transfer for its sender or recipient, otherwise null. */
+            transfer: components["schemas"]["BotTransfer"] | null;
+            /** @description The bot’s latest transfer if it ended within the last seven days and the viewer was its sender or recipient. Null while an offer is open and for every other viewer. */
+            lastTransfer: {
+                /** @enum {string} */
+                outcome: "accepted" | "declined" | "cancelled" | "expired";
+                from: {
+                    id: string;
+                    name: string | null;
+                    username: string | null;
+                    avatarUrl: string | null;
+                };
+                to: {
+                    id: string;
+                    name: string | null;
+                    username: string | null;
+                    avatarUrl: string | null;
+                };
+                /**
+                 * Format: date-time
+                 * @description When the transfer ended. An unanswered offer ends at its expiry.
+                 */
+                endedAt: string;
+            } | null;
             collaborators: {
                 id: string;
                 name: string | null;
                 username: string | null;
                 avatarUrl: string | null;
                 joinedAt: string;
+                /** @description How many of this bot’s secrets the editor set. Visible to the owner and that editor. */
+                secrets?: number;
+                /** @description Owner only. A conflicting name or a cached negative Discord team check. Omitted when the bot or either account is banned. */
+                transferProblems?: {
+                    /** @enum {string} */
+                    code: "name_taken" | "not_on_app_team";
+                }[];
             }[];
             /** @description Unused invites, oldest first (never their tokens), live or ended in the last 7 days: the owner's only; empty for collaborators */
             invites: {
@@ -4578,8 +4770,25 @@ export interface components {
             updatedAt: string;
         };
         BotSecrets: {
-            /** @description Names only: a value is never sent back */
-            secrets: components["schemas"]["BotSecret"][];
+            /**
+             * @description Present for editors. The list contains only secrets they set. Omitted for owners, who see all secrets.
+             * @enum {boolean}
+             */
+            mine?: true;
+            /** @description Secret metadata. Values are never returned. */
+            secrets: {
+                hosts: string[] | null;
+                inBody: boolean;
+                /** @description As the bot's code reads it: ctx.secrets.NAME */
+                name: string;
+                /** @description When its value was last set */
+                updatedAt: string;
+                /** @description Owner list only. The account that set the secret, with its current name if known. Null when no setter was recorded. */
+                setBy?: {
+                    id: string;
+                    name: string | null;
+                } | null;
+            }[];
             /** @description The most a bot may have */
             max: number;
             /** @description false: this server has no vault to keep secrets in */
@@ -10048,6 +10257,172 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PublicBotReport"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idTransferCheck: {
+        parameters: {
+            query: {
+                /** @description User id of a current editor */
+                to: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferCheck"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendTransfer"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentTransfer"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idTransfer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idTransferAccept: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerTransfer"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedTransfer"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idTransferDecline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerTransfer"];
             };
         };
         responses: {

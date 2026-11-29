@@ -118,7 +118,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   const [row] = (await pool().query("select sealed from bot_secrets where bot = $1", [bot])).rows;
   assert.ok(row.sealed.startsWith("aes:") && !row.sealed.includes(KEY));
   // Bound to its bot and name: the sealed value copied to another name doesn't open.
-  await pool().query("insert into bot_secrets (bot, name, sealed) values ($1, 'OTHER', $2)", [bot, row.sealed]);
+  await pool().query("insert into bot_secrets (bot, name, sealed, set_by) values ($1, 'OTHER', $2, $3)", [bot, row.sealed, USERS.ana.id]);
   await assert.rejects(store.values(bot, ["OTHER"]), /does not open/);
   await pool().query("delete from bot_secrets where bot = $1 and name = 'OTHER'", [bot]);
   assert.deepEqual(await store.values(bot, ["STRIPE_KEY", "NOPE"]), { STRIPE_KEY: KEY });
@@ -150,6 +150,12 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   await assert.rejects(sharedEvent.fill(sharedRequest), /owner must add its hosts.*shared bot/);
   await store.set(bot, "STRIPE_KEY", undefined, ["api.example"]);
   assert.equal((await sharedEvent.fill(sharedRequest)).headers!.key, KEY);
+  // A value from another person keeps working on its allowed hosts. Only a replacement can change its policy.
+  await pool().query("update bot_secrets set set_by = $2 where bot = $1", [bot, USERS.bo.id]);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["other.example"] })).body.error.code, "invalid_value");
+  assert.equal((await sharedEvent.fill(sharedRequest)).headers!.key, KEY);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["api.example"], value: KEY })).status, 200);
+  assert.equal((await pool().query("select set_by from bot_secrets where bot = $1", [bot])).rows[0].set_by, USERS.ana.id);
   assert.equal(warnings.length, 0);
   assert.ok(!JSON.stringify(warnings).includes(KEY));
   await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["api.example"] });

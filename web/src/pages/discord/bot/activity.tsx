@@ -171,7 +171,8 @@ function Row({ bot, event, open, onOpen, onFix }: { bot: Bot; event: Activity; o
         {event.ok ? null : (
           <>
             <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
-              <Button variant="grey" className={small} onClick={onFix}>
+              {/* Its words wrap rather than push a phone's page sideways (longer in other languages). */}
+              <Button variant="grey" className={cn(small, "h-auto min-h-8 max-w-full py-1 text-left whitespace-normal pointer-coarse:h-auto pointer-coarse:min-h-10")} onClick={onFix}>
                  <T source={"Ask camel-builder to fix"} /></Button>
               <button type="button" aria-expanded={open} aria-controls={open ? details : undefined} onClick={onOpen} className="rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
                  <T source={"Details"} /></button>
