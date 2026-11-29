@@ -89,11 +89,11 @@ function freeOf(user: EndUser, bucket: string) {
 export function historyKind(entry: Pick<EndUserLedgerEntry, "kind" | "key" | "metadata">): HistoryKind {
   const kind = entry.kind as string;
   const key = entry.key;
-  if (kind === "expiry" || key.startsWith("discord-plan-expire:")) return "expiry";
+  if (kind === "expiry" || key.startsWith("discord-plan-expire:") || key.startsWith("stripe-plan-expire:")) return "expiry";
   if (kind === "spend" || entry.metadata?.spend === true || key.startsWith("made-with:")) return "spend";
-  if (key.startsWith("discord-refund")) return "refund";
-  if (key.startsWith("discord-plan:")) return "plan";
-  if (key.startsWith("discord:")) return "purchase";
+  if (key.startsWith("discord-refund") || key.startsWith("stripe-refund")) return "refund";
+  if (key.startsWith("discord-plan:") || key.startsWith("stripe-plan:")) return "plan";
+  if (key.startsWith("discord:") || key.startsWith("stripe:")) return "purchase";
   if (key.startsWith("referral")) return "referral";
   if (key.startsWith("reward:")) return "reward";
   if (kind === "refund") return "refund";
@@ -258,7 +258,7 @@ export class CreditLedger {
     const rawLots = (user as (EndUser & { lots?: Array<{ remaining?: number; expiresAt?: number | null; key?: string | null }> }) | null)?.lots;
     const lots = Array.isArray(rawLots) ? rawLots.filter(lot => Number(lot.remaining) > 0).map(lot => ({
       credits: Math.floor(Number(lot.remaining) / CREDIT_MICRO_USD), expiresAt: typeof lot.expiresAt === "number" ? iso(lot.expiresAt) : null,
-      plan: typeof lot.key === "string" && lot.key.startsWith("discord-plan:"),
+      plan: typeof lot.key === "string" && (lot.key.startsWith("discord-plan:") || lot.key.startsWith("stripe-plan:")),
     })) : null;
     const soonest = lots?.filter(lot => lot.expiresAt).sort((a, b) => a.expiresAt!.localeCompare(b.expiresAt!))[0];
     const expiring = soonest ? { credits: lots!.filter(lot => lot.expiresAt === soonest.expiresAt).reduce((sum, lot) => sum + lot.credits, 0), at: soonest.expiresAt! } : null;

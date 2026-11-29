@@ -105,7 +105,7 @@ interface MonthRow {
   subscription: string; period_start: Date; owner: string; entitlement: string | null; test: boolean; period_end: Date | null; credits: number;
   granted_at: Date | null; expired: string | null; expired_at: Date | null;
   /** Its credits are a camelRun lot that expires at the period's end: every month since the plan-lots migration (2026-11-03). */
-  lot: boolean;
+  lot: boolean; lot_key?: string | null; provider?: string;
 }
 
 /** A product whose SKU id Discord doesn't list with its type: its purchases wait (checkSkus). */
@@ -115,7 +115,8 @@ class Held extends Error {
 
 const utcDay = (at: Date | number) => new Date(at).toISOString().slice(0, 10);
 /** A plan month's grant key in camelRun, which is its lot's too. */
-const monthKey = (month: Pick<MonthRow, "subscription" | "period_start">) => `discord-plan:${month.subscription}:${month.period_start.toISOString()}`;
+const monthKey = (month: Pick<MonthRow, "subscription" | "period_start" | "lot_key" | "provider">) =>
+  month.lot_key ?? `${month.provider ?? "discord"}-plan:${month.subscription}:${month.period_start.toISOString()}`;
 const upgradeKey = (subscription: string, start: string) => `discord-plan-upgrade:${subscription}:${start}:pro`;
 const iso = (value: string | Date | null | undefined) => {
   if (!value) return null;
@@ -277,7 +278,7 @@ export class Purchases implements PaidCredits {
    */
   private async handleEvents(): Promise<number> {
     const { db, node } = this.options;
-    const { rows } = await db.query("select id, type, data, tries from credit_events where done_at is null and next_at <= now() order by id limit 50");
+    const { rows } = await db.query("select id, type, data, tries from credit_events where done_at is null and key not like 'stripe:%' and next_at <= now() order by id limit 50");
     for (const row of rows) {
       try {
         await this.handle(row.type, row.data);
@@ -374,7 +375,7 @@ export class Purchases implements PaidCredits {
   /** Packs granted and not consumed whose next try is due. */
   private async consumeDue(): Promise<void> {
     const { rows } = await this.options.db.query(`
-      select * from credit_purchases where granted_at is not null and consumed_at is null and not deleted and product not in ('plan', 'pro')
+      select * from credit_purchases where granted_at is not null and consumed_at is null and not deleted and provider = 'discord' and product not in ('plan', 'pro')
         and (consume_after is null or consume_after <= now()) order by granted_at limit 20`);
     for (const row of rows as PurchaseRow[]) if (this.confirmed.has(row.product)) await this.consume(row);
   }
@@ -383,7 +384,7 @@ export class Purchases implements PaidCredits {
   private async endDue(): Promise<void> {
     const plans = [...this.confirmed].filter(isPlanProduct);
     if (!plans.length) return;
-    const { rows } = await this.options.db.query("select * from credit_purchases where product = any($1) and ended_at is null and not deleted and ends_at <= now() order by ends_at limit 20", [plans]);
+    const { rows } = await this.options.db.query("select * from credit_purchases where product = any($1) and provider = 'discord' and ended_at is null and not deleted and ends_at <= now() order by ends_at limit 20", [plans]);
     for (const row of rows as PurchaseRow[]) {
       await this.endPlan(row).catch(error => console.error(JSON.stringify({ type: "plan_end_failed", entitlement: row.entitlement, error: clip(error) })));
     }
@@ -644,6 +645,7 @@ export class Purchases implements PaidCredits {
     if (e.deleted || (e.ends_at && (!Number.isFinite(Date.parse(e.ends_at)) || Date.parse(e.ends_at) <= Date.now()))
       || (e.starts_at && (!Number.isFinite(Date.parse(e.starts_at)) || Date.parse(e.starts_at) > Date.now()))) fail("Entitlement is revoked, expired or not started");
     const { rows: [known] } = await this.options.db.query("select * from credit_purchases where entitlement = $1", [id]);
+    if (known?.provider && known.provider !== "discord") fail("Only Discord purchases can be reconciled here");
     if (known && (known.owner !== owner || known.sku !== e.sku_id || known.product !== product || known.type !== e.type || known.deleted || known.clawed_back_at || known.ended_at)) fail("Recorded entitlement is mismatched, revoked or ended");
     if (e.consumed && !known?.granted_at && !isPlanProduct(product)) fail("Consumed entitlement has no confirmed local grant; manual investigation required");
     let subscription: Subscription | undefined;
@@ -734,14 +736,15 @@ export class Purchases implements PaidCredits {
     if (!plan) return { credits: signedCreditsOf(user.balance), plan: null };
     const ending = plan.status === ENDING;
     const endsAt = plan.ends_at;
-    const { rows: [month] } = await db.query(`select * from credit_plan_months where owner = $1
-      and (entitlement = $2 or (subscription = $3 and coalesce(tier, 'plus') = $4))
+    const provider = plan.provider === "stripe" ? "stripe" : "discord";
+    const { rows: [month] } = await db.query(`select * from credit_plan_months where owner = $1 and provider = $2
+      and (entitlement = $3 or (subscription = $4 and coalesce(tier, 'plus') = $5) or ($2 = 'stripe' and subscription = $4))
       and granted_at is not null and expired_at is null order by period_start desc limit 1`,
-    [owner, plan.entitlement, plan.subscription, tierOfProduct(plan.product)]);
+    [owner, provider, plan.entitlement, plan.subscription, tierOfProduct(plan.product)]);
     return {
       credits: signedCreditsOf(user.balance),
       plan: {
-        tier: tierOfProduct(plan.product), provider: "discord",
+        tier: tierOfProduct(plan.product), provider,
         left: month ? creditsOf(await this.leftover(month, user)) : 0,
         renewsAt: endsAt || ending ? null : (plan.period_end ?? month?.period_end)?.toISOString() ?? null,
         endsAt: endsAt?.toISOString() ?? (ending ? (plan.period_end ?? month?.period_end)?.toISOString() ?? null : null),
@@ -807,7 +810,7 @@ export async function purchasesReport(db: Db, days: number, team: string[] = [])
       (select count(*)::int from credit_events where done_at is null) as events_waiting,
       (select count(*)::int from credit_events where done_at is null and tries > 0) as events_failing,
       (select error from credit_events where done_at is null and tries > 0 order by id desc limit 1) as event_error,
-      (select count(*)::int from credit_purchases where granted_at is not null and consumed_at is null and not deleted and product not in ('plan', 'pro')) as unconsumed,
+      (select count(*)::int from credit_purchases where granted_at is not null and consumed_at is null and not deleted and provider = 'discord' and product not in ('plan', 'pro')) as unconsumed,
       (select max(at) from ops_events where kind = 'credit_skus_wrong' and at > now() - interval '1 day') as skus_wrong_at`, [team]),
   ]);
   const credits = (micro: unknown) => Math.round(Number(micro) / CREDIT_MICRO_USD * 100) / 100;

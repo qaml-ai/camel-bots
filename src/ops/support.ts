@@ -35,9 +35,9 @@ export function supportTools(db: Db, options: SupportOptions, team: readonly str
       const by = authorize(user);
       await audit("support_purchases_read", args.user, { by, reason: scrub(args.reason, 200), limit: args.limit, via: "mcp" });
       const [purchases, periods, discord] = await Promise.all([
-        db.query(`select entitlement, sku, product, type, test, subscription, starts_at, ends_at, deleted, credits, granted_at, consumed_at, ended_at, clawed_back_at
+        db.query(`select provider, payment_method, amount_cents, fee_cents, entitlement, sku, product, type, test, subscription, starts_at, ends_at, deleted, credits, granted_at, consumed_at, ended_at, clawed_back_at
           from credit_purchases where owner=$1 order by received_at desc, entitlement desc limit $2`, [args.user, args.limit]),
-        db.query(`select entitlement, subscription, period_start, period_end, credits, test, granted_at, expired_at, clawed_back
+        db.query(`select provider, lot_key, entitlement, subscription, period_start, period_end, credits, test, granted_at, expired_at, clawed_back
           from credit_plan_months where owner=$1 order by period_start desc, subscription desc limit $2`, [args.user, args.limit]),
         options.purchases?.customerEntitlements(args.user, args.limit) ?? Promise.resolve(null),
       ]);
@@ -85,13 +85,15 @@ export function supportTools(db: Db, options: SupportOptions, team: readonly str
   if (options.purchases) tools.push({
     name: "purchase_reconcile", title: "Reconcile one missing purchase",
     description: "WRITE on explicit operator request: verify one exact entitlement live with Discord for one exact customer and retry its original grant/consume path. No supplied amounts or guessed credits. Refuses mismatched, revoked, expired, future or unverified purchases and inactive/expired plan periods. Original entitlement/period keys prevent duplicate credits across retries and gateway reconciliation. Requires team OAuth; all three production ops operators have equal access. Attempts and outcomes are audited. A failed/uncertain response may have granted credits: inspect the ledger and retry the SAME entitlement, never compensate with a new code.",
-    input: z.object({ ...account, entitlement: id }).strict(),
+    input: z.object({ ...account, entitlement: z.union([id, z.string().regex(/^stripe:[A-Za-z0-9_]{1,200}$/)]) }).strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     async run(args, user) {
       const by = authorize(user, true);
       const detail = { by, via: "mcp", entitlement: args.entitlement, reason: scrub(args.reason, 200) };
       await audit("support_purchase_reconcile_attempt", args.user, detail);
       try {
+        const { rows: [purchase] } = await db.query("select provider from credit_purchases where entitlement = $1", [args.entitlement]);
+        if (args.entitlement.startsWith("stripe:") || (purchase && purchase.provider !== "discord")) throw new ApiError(409, "wrong_provider", "Only Discord purchases can be reconciled here");
         const result = await options.purchases!.reconcilePurchase(args.user, args.entitlement);
         await audit("support_purchase_reconcile_ok", args.user, detail);
         return { ...result, status: "reconciled", note: "Inspect purchases and ledger for grant and consumption state" };

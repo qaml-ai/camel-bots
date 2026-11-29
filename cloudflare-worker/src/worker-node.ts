@@ -184,6 +184,9 @@ import {
 } from "../../src/app/credits.ts";
 import { CreditLedger } from "../../src/app/credit-ledger.ts";
 import { parseCreditSkus, type PaidCredits } from "../../src/app/credit-skus.ts";
+import { StripePurchases } from "../../src/app/stripe-purchases.ts";
+import { StripeClient, parseStripePrices } from "../../src/app/stripe-client.ts";
+import { parseRolloutMode, type TierRolloutMode } from "../../src/shared/tiers.ts";
 import { Purchases } from "../../src/app/purchases.ts";
 import { BuilderDm } from "../../src/app/builder-dm.ts";
 import { MadeWithOff } from "../../src/app/made-with-off.ts";
@@ -568,6 +571,11 @@ export interface WorkerEnv {
   REFERRALS?: string;
   REFERRALS_MONTHLY_USD?: string;
   CREDIT_SKUS?: string;
+  STRIPE_CHECKOUT?: string;
+  STRIPE_PRICES?: string;
+  STRIPE_PORTAL_CONFIGURATION?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
   SHARED_SHARD_COUNT?: string;
   APP_GATEWAY_POOLS?: string;
   APP_POOL_COUNT?: string;
@@ -1282,6 +1290,8 @@ export interface WorkerNode {
   readonly previewFiles?: PreviewFiles;
   readonly credits?: EndUserCredits;
   readonly purchases?: Purchases;
+  readonly stripePurchases?: StripePurchases;
+  readonly madeWithOff?: MadeWithOff;
   readonly ai?: CamelRunAi;
   readonly agents?: BotAgents;
   readonly turns?: Turns;
@@ -1670,6 +1680,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   } catch {
     paidSkus = null;
   }
+  let stripePrices: ReturnType<typeof parseStripePrices> = null;
+  let stripeMode: TierRolloutMode = "off";
+  if (env.STRIPE_SECRET_KEY) {
+    try { stripePrices = parseStripePrices(env.STRIPE_PRICES); } catch { console.error("Invalid STRIPE_PRICES"); }
+    try { stripeMode = parseRolloutMode(env.STRIPE_CHECKOUT, "off"); } catch { console.error("Invalid STRIPE_CHECKOUT"); }
+  }
   const paidOn = paidSkus !== null;
   const opsAccess = productionOpsAccess();
   const team = opsAccess.mcpUsers ?? OPS_MCP_USERS;
@@ -1711,6 +1727,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let previewFiles: PreviewFiles | undefined;
   let credits: EndUserCredits | undefined;
   let purchases: Purchases | undefined;
+  let stripePurchases: StripePurchases | undefined;
+  let madeWithOff: MadeWithOff | undefined;
   let ai: CamelRunAi | undefined;
   let agents: BotAgents | undefined;
   let turns: Turns | undefined;
@@ -1965,7 +1983,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       botDailyUsd: dailyUsd,
       decideDailyUsd,
       triageDailyUsd: TRIAGE_DAILY_USD,
-      paid: paidOn,
+      paid: paidOn || !!stripePrices,
       creatorCovered: (user) => creatorsRef.covered(user),
       team,
       gptCostMultiplier,
@@ -2045,9 +2063,21 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           })
         : undefined;
     const paidCredits: PaidCredits | undefined = purchases;
-    const madeWithOff = paidCredits
+    madeWithOff = paidCredits
       ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
       : undefined;
+    if (env.STRIPE_SECRET_KEY && stripePrices) {
+      stripePurchases = new StripePurchases({ db, credits, prices: stripePrices, team, publicUrl, node: nodeName, mode: stripeMode,
+        client: new StripeClient({ secretKey: env.STRIPE_SECRET_KEY, fetch: options.fetch }),
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+        portalConfiguration: env.STRIPE_PORTAL_CONFIGURATION?.trim() || undefined });
+      const madeWith = madeWithOff;
+      if (madeWith) stripePurchases.onPlan = owner => {
+        const refresh = madeWith.refreshOwner(owner);
+        if (options.background) options.background(refresh, "stripe-plan-refresh");
+        else void refresh.catch(() => {});
+      };
+    }
     rounds = { serverProfiles, registrar, serverCommands: createServerCommandWorker(db, registrar, apps, directory) };
 
     // A builder turn's referral qualification (src/api/builder.ts `counted`) runs in the background: kept here so the
@@ -2425,7 +2455,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: msg }));
         }
 
-        if (paidOn) {
+        if (paidOn || stripePrices) {
           const creditSignal = AbortSignal.timeout(20_000);
           try {
             const done = await captureCreditDays(
@@ -2920,6 +2950,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     api = createApi({
+      stripePurchases,
       ...(activity ? { activity } : {}),
       sharedActivity: activityLaunch.sharedKnown,
       publicLinks,
@@ -3216,6 +3247,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     previewFiles,
     credits,
     purchases,
+    stripePurchases,
+    madeWithOff,
     ai,
     agents,
     turns,
@@ -4277,12 +4310,13 @@ export async function handleWorkerRequest(
     pathname === "/_internal/feeds/tick" ||
     pathname === "/_internal/ops/refresh-spend" ||
     pathname === "/_internal/voice/callback" ||
-    pathname === "/webhooks/camelrun";
+    pathname === "/webhooks/camelrun" || pathname === "/webhooks/stripe";
   const needsTemplates =
     !isLightweightGatewayInternal &&
     !pathname.endsWith("/events") &&
     !pathname.endsWith("/live") &&
     !pathname.startsWith("/p/") &&
+    !pathname.startsWith("/api/billing") &&
     !pathname.startsWith("/api/credits") &&
     pathname !== "/api/me" &&
     pathname !== "/healthz" &&
@@ -4301,6 +4335,7 @@ export async function handleWorkerRequest(
   // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
   scope.defer(() => node.credits?.settled());
+  scope.defer(() => node.madeWithOff?.settled());
   scope.defer(() => node.purchases?.settled());
   scope.defer(() => node.referralsSettled?.());
   const track = (promise: Promise<unknown>) => scope.fork(promise);
@@ -4630,6 +4665,12 @@ export async function handleWorkerRequest(
     }
 
     // 5. External webhooks: CamelRun voice webhooks (`/webhooks/camelrun`) & Twitch EventSub (`/webhooks/twitch`)
+    if (pathname === "/webhooks/stripe") {
+      if (!node.stripePurchases) return new Response("not found", { status: 404 });
+      return await node.stripePurchases.receiveWebhook(request, { onRetryNeeded: async () => {
+        await (env.SLOW_QUEUE ?? env.JOBS_QUEUE)?.send({ kind: "purchases_reconcile" }, { delaySeconds: 10 });
+      } });
+    }
     if (pathname === "/webhooks/camelrun") {
       if (node.voiceController) return await node.voiceController.handleWebhook(request);
       return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -5471,6 +5512,7 @@ export async function handleWorkerQueue(
     scope.defer(() => node.flushCounters?.());
     // LIFO: finish credit settlements and referral qualifications before node.close() ends the pool.
     scope.defer(() => node.credits?.settled());
+    scope.defer(() => node.madeWithOff?.settled());
     scope.defer(() => node.referralsSettled?.());
 
     const summary: QueueBatchSummary = {
@@ -5588,6 +5630,7 @@ export async function handleWorkerQueue(
               await node.purchases.run();
               await node.purchases.settled();
             }
+            await node.stripePurchases?.reconcileRecent();
           } else if (job.kind === "builder_dm_message") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             // Once per Discord message, as the ECS gateway's claim did: a gateway DO resumes up to 25 s back and replays
