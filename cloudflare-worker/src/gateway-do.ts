@@ -146,8 +146,11 @@ export function shardPair(shardId: number, totalShards: number): string {
 
 /** The deploy's shard count: SHARED_SHARD_COUNT (wrangler.jsonc), else DISCORD_TOTAL_SHARDS; undefined when neither is 1..64. */
 export function configuredShardCount(env: Pick<SharedGatewayEnv, "SHARED_SHARD_COUNT" | "DISCORD_TOTAL_SHARDS">): number | undefined {
-  const count = Number(env.SHARED_SHARD_COUNT?.trim() || env.DISCORD_TOTAL_SHARDS);
-  return Number.isInteger(count) && count >= 1 && count <= 64 ? count : undefined;
+  // A var can be a number (an unquoted wrangler value) or anything else at runtime, whatever its type says.
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "");
+  const raw = text(env.SHARED_SHARD_COUNT) || text(env.DISCORD_TOTAL_SHARDS);
+  const count = Number(raw);
+  return raw && Number.isInteger(count) && count >= 1 && count <= 64 ? count : undefined;
 }
 
 export const WS_CONNECTING = 0;
@@ -555,17 +558,21 @@ export class SharedGatewayController {
     const sessionShard = await this.#storage.get<string>(STORAGE_KEYS.SESSION_SHARD);
     // The deploy's count wins over the saved one.
     if (this.#pinnedTotalShards !== undefined) this.#totalShards = this.#pinnedTotalShards;
-    // The pair every /start saved: what a session or fatal close kept before they named theirs was made as.
+    // The pair every /start saved: what a fatal close kept before it named its pair was made as (a fatal shard's
+    // /start saves no config, so this one holds).
     const savedPair = typeof savedConfig?.shardId === "number" && typeof savedConfig.totalShards === "number"
       ? shardPair(savedConfig.shardId, savedConfig.totalShards)
       : null;
     if (this.#sessionId !== null) {
       if (typeof sessionShard === "string") {
         this.#sessionShard = sessionShard;
-      } else if (savedPair) {
-        // Kept at once, so a later /start's config can't change it.
-        this.#sessionShard = savedPair;
-        await this.#storage.put(STORAGE_KEYS.SESSION_SHARD, this.#sessionShard);
+      } else {
+        // Saved before session_shard: its pair is unknown. shard_config doesn't say it, since a /start on the code before
+        // this one rewrote the config (say to 0/3, during a deploy's rollout) and kept its 0/1 session; resumed, that
+        // session would keep every server's events while the other shards got theirs. So it goes, and the shard
+        // identifies as its pair.
+        console.log(JSON.stringify({ type: "cf_shared_gateway_reshard", shardId: this.#shardId, from: "unknown", to: this.#shardPair() }));
+        await this.#clearSession();
       }
     }
     if (this.#fatal) {
@@ -590,9 +597,12 @@ export class SharedGatewayController {
     presence?: Presence | null;
   }): Promise<boolean> {
     await this.load();
+    // The deploy's count (SHARED_SHARD_COUNT) wins over a /start's: during a rollout, a cron on the code before can
+    // still send the old count.
+    const totalShards = this.#pinnedTotalShards ?? config?.totalShards;
     // A fatal close as the old pair doesn't hold a /start that names a new one (the count raised after a 4011).
     if (config && this.#fatal) {
-      await this.#clearFatalOfOtherShard(shardPair(config.shardId ?? this.#shardId, config.totalShards ?? this.#totalShards));
+      await this.#clearFatalOfOtherShard(shardPair(config.shardId ?? this.#shardId, totalShards ?? this.#totalShards));
     }
     if (this.#fatal) {
       console.error(
@@ -610,8 +620,13 @@ export class SharedGatewayController {
     const pairBefore = this.#shardPair();
     if (config) {
       if (config.shardId !== undefined) this.#shardId = config.shardId;
-      if (config.totalShards !== undefined) this.#totalShards = config.totalShards;
+      if (totalShards !== undefined) this.#totalShards = totalShards;
       if (config.token !== undefined) this.#token = config.token;
+      if (config.intents !== undefined && config.intents !== this.#intents && this.#refused) {
+        // New intents (the camel app's flags changed): a refusal of the old ones says nothing of these, so ask afresh.
+        this.#refused = null;
+        await this.#storage.delete(STORAGE_KEYS.REFUSED_INTENTS);
+      }
       if (config.intents !== undefined) this.#intents = config.intents;
       if (config.gatewayUrl !== undefined) this.#gatewayUrl = config.gatewayUrl;
       if (config.presence !== undefined) this.#presence = config.presence;

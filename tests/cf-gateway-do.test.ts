@@ -11,6 +11,7 @@ import {
   SharedGatewayDO,
   type SharedGatewayStatusEvent,
   WS_OPEN,
+  configuredShardCount,
   trimGatewayEnvelope,
   type DurableObjectStateLike,
   type DurableObjectStorageLike,
@@ -1025,6 +1026,28 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     assert.equal(await storage.get("refused_intents"), undefined);
   });
 
+  it("new intents from a /start (the camel app's flags changed) ask afresh: a refusal of the old ones is let go", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const storage = new MockDurableObjectStorage();
+    const sockets: MockWebSocket[] = [];
+    const controller = new SharedGatewayController({
+      storage, token: "tok", useInternalTimers: false, jitter: false,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+    });
+    const withMembers = EDGE_INTENTS | Intents.GUILD_MEMBERS;
+    await controller.start({ shardId: 0, totalShards: 1, intents: withMembers });
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[0]!.simulateClose(4014);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(controller.status().refusedIntents, Intents.GUILD_MEMBERS);
+
+    await controller.start({ shardId: 0, totalShards: 1, intents: withMembers });
+    assert.equal(controller.status().refusedIntents, Intents.GUILD_MEMBERS, "the same intents keep the refusal");
+    await controller.start({ shardId: 0, totalShards: 1, intents: withMembers | Intents.GUILD_PRESENCES });
+    assert.equal(controller.status().refusedIntents, 0);
+    assert.equal(await storage.get("refused_intents"), undefined);
+  });
+
   it("forwards thread events, cut to each thread's id, type and parent", async () => {
     const ctx = new MockDurableObjectState("shared-shard-0");
     const socket = new MockWebSocket("wss://gateway.discord.gg");
@@ -1165,17 +1188,40 @@ describe("shared gateway shard count", () => {
     assert.deepEqual(sockets[1]!.sent[0], { op: GatewayOp.RESUME, d: { token: "tok", session_id: "s3", seq: 1 } });
   });
 
-  it("deploying with the same count keeps the session: it resumes, and its pair is saved", async () => {
-    const storage = await oldSession();
+  it("a session saved before session_shard is dropped whatever shard_config says: the old code's /start may have rewritten it", async () => {
+    // The rollout's mix: the new cron's /start {0, 3} reached shard 0 still on the old code, which saved 0/3 and kept
+    // its 0/1 session; then shard 0 restarted on this code. Resumed, that session would get every server's events.
+    for (const [saved, count] of [[3, "3"], [1, "1"]] as const) {
+      const storage = await oldSession(0, saved);
+      const { sockets, options } = mockSockets();
+      const gatewayDo = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0", storage),
+        { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: count }, options);
+      await gatewayDo.alarm();
+      assert.equal(sockets.length, 1);
+      assert.equal(sockets[0]!.url, "wss://gateway.discord.gg/?v=10&encoding=json", "not the old session's resume URL");
+      hello(sockets[0]!);
+      assertIdentifies(sockets[0]!, [0, Number(count)]);
+      assert.equal(await storage.get("session_id"), undefined);
+    }
+  });
+
+  it("the deploy's SHARED_SHARD_COUNT wins over a /start's count (a cron on the code before, during the rollout)", async () => {
     const { sockets, options } = mockSockets();
-    const gatewayDo = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0", storage),
-      { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "1" }, options);
-    await gatewayDo.alarm();
-    assert.equal(sockets.length, 1);
-    assert.equal(sockets[0]!.url, "wss://resume.example/?v=10&encoding=json");
+    const gatewayDo = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0"), { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "3" }, options);
+    const res = await gatewayDo.fetch(new Request("https://do/start", { method: "POST", body: JSON.stringify({ shardId: 0, totalShards: 1 }) }));
+    assert.equal(res.status, 200);
     hello(sockets[0]!);
-    assert.deepEqual(sockets[0]!.sent[0], { op: GatewayOp.RESUME, d: { token: "tok", session_id: "s1", seq: 900 } });
-    assert.equal(await storage.get("session_shard"), "0/1");
+    assertIdentifies(sockets[0]!, [0, 3]);
+    assert.equal(gatewayDo.controller.status().totalShards, 3);
+  });
+
+  it("configuredShardCount reads a number or a string, and anything else as unset", () => {
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: " 3 " }), 3);
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: 2 as unknown as string }), 2);
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: {} as unknown as string, DISCORD_TOTAL_SHARDS: "4" }), 4);
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: "", DISCORD_TOTAL_SHARDS: "4" }), 4);
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: "0" }), undefined);
+    assert.equal(configuredShardCount({}), undefined);
   });
 
   it("a /start with a new count ends the live session and identifies afresh", async () => {
