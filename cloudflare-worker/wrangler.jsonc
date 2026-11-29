@@ -243,7 +243,8 @@
     "TRIAGE": "on",
     "TRIAGE_WRITES": "on",
     "TRIAGE_DIGEST": "email",
-    "SHARED_SHARD_COUNT": "1",
+    // camelBot's gateway shards: Discord refuses a shard of more than 2,500 servers (4011). A change makes every shard IDENTIFY afresh (about a minute of lost gateway events): deploy at a quiet hour.
+    "SHARED_SHARD_COUNT": "3",
     "APP_GATEWAY_POOLS": "16",
     "GATEWAY_CRON_ENABLED": "true",
     "APP_POOL_COUNT": "16",

@@ -118,6 +118,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   builder_mistakes: "product_signal",
   /** At 95 servers (5 from Discord's cap), a platform_fault. */
   guild_count: "product_signal",
+  /** At THRESHOLDS.sharedShards.critical, a platform_fault. */
+  shared_shards: "product_signal",
   /** At 9,000 users (1,000 from Discord's review line), a platform_fault. */
   privileged_intents: "product_signal",
   silent_bot: "quiet",
@@ -166,6 +168,11 @@ export const THRESHOLDS = Object.freeze({
   appLoop: { windowMin: 30, changes: 5 },
   /** The shared gateway: any stall or fatal close, or `closes` closes, in `windowMin`. */
   gateway: { windowMin: 15, closes: 5 },
+  /**
+   * The shared app's busiest gateway shard (SHARED_SHARD_COUNT shards; a server is on (id >> 22) % count), in servers:
+   * Discord refuses a shard past `limit` (close 4011), so raise the count well before.
+   */
+  sharedShards: { warn: 2_000, critical: 2_250, limit: 2_500 },
   /**
    * Missing across checks for longer than a normal handover: ECS drains for at most 120 s (docs/operations/deploy-safety.md),
    * versus a 30 s heartbeat, 15 s orphan wait and 2 s lease tick (ownership.ts, gateway-leases.ts, app/node.ts).
@@ -384,7 +391,7 @@ export async function dmAlerts(db: Db): Promise<Finding[]> {
  * Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. `team`: the
  * team's Discord user ids (OPS_MCP_USERS), whose accounts aren't sign-ups.
  */
-export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date; team?: string[]; rewards?: RewardsSettings; referrals?: ReferralSettings } = {}): Promise<Finding[]> {
+export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date; team?: string[]; rewards?: RewardsSettings; referrals?: ReferralSettings; sharedShards?: number } = {}): Promise<Finding[]> {
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
@@ -421,6 +428,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
     ["paying_person_limited", () => payingPersonLimited(db)],
     ["bot_storage", () => botStorage(db)],
     ["guilds", () => guilds(db)],
+    ["shared_shards", () => sharedShards(db, options.sharedShards)],
     ["reach", () => reach(db)],
     ["hidden_channels", () => hiddenChannels(db)],
     ["voice_latency", () => voiceLatency(db)],
@@ -1187,12 +1195,15 @@ async function gateway(db: Db, now: Date): Promise<Finding[]> {
   const findings: Finding[] = [];
   const { rows: [counts] } = await db.query(`
     select count(*) filter (where kind = 'gateway_closed')::int as closed, count(*) filter (where kind = 'gateway_stalled')::int as stalled,
-      count(*) filter (where kind = 'gateway_fatal')::int as fatal
+      count(*) filter (where kind = 'gateway_fatal')::int as fatal,
+      array_remove(array_agg(distinct detail->>'code') filter (where kind = 'gateway_fatal'), null) as codes
     from ops_events where kind in ('gateway_closed', 'gateway_stalled', 'gateway_fatal') and at > now() - make_interval(mins => $1)`, [windowMin]);
   if (counts.fatal || counts.stalled || counts.closed >= closes) {
     findings.push({
       key: "gateway:shared", check: "gateway", severity: counts.fatal ? "critical" : "warn",
-      summary: `Shared gateway: ${counts.closed} closes, ${counts.stalled} stalls, ${counts.fatal} fatal in ${windowMin} min`, detail: counts,
+      summary: `Shared gateway: ${counts.closed} closes, ${counts.stalled} stalls, ${counts.fatal} fatal in ${windowMin} min`
+        + (counts.codes?.includes("4011") ? ": Discord requires more shards (4011), raise SHARED_SHARD_COUNT and deploy" : ""),
+      detail: counts,
     });
   }
   // Only once nodes report it (node_started): until then, no node says either way.
@@ -1692,6 +1703,28 @@ export async function guilds(db: Db): Promise<Finding[]> {
   }];
 }
 
+/**
+ * The shared app's busiest gateway shard at THRESHOLDS.sharedShards.warn servers or more (`discord_guilds`, installed):
+ * Discord closes a shard past `limit` with 4011 and it stays dark, so SHARED_SHARD_COUNT (cloudflare-worker/wrangler.jsonc)
+ * goes up before then. Nothing without a count (a Node deploy).
+ */
+export async function sharedShards(db: Db, count?: number): Promise<Finding[]> {
+  if (!count) return [];
+  const { warn, critical, limit } = THRESHOLDS.sharedShards;
+  const { rows: [busiest] } = await db.query<{ shard: number; guilds: number }>(`
+    select ((guild::bigint >> 22) % $1)::int as shard, count(*)::int as guilds
+    from discord_guilds where installed and guild ~ '^[0-9]{1,19}$'
+    group by 1 order by 2 desc, 1 limit 1`, [count]);
+  if (!busiest || busiest.guilds < warn) return [];
+  const { shard, guilds } = busiest;
+  return [{
+    key: "shards:shared", check: "shared_shards", severity: guilds >= critical ? "critical" : "warn",
+    ...(guilds >= critical ? { class: "platform_fault" as const } : {}),
+    summary: `The camel app's gateway shard ${shard} of ${count} is in ${guilds} servers: Discord refuses a shard past ${limit} (4011), so raise SHARED_SHARD_COUNT and deploy`,
+    detail: { shards: count, shard, guilds, limit },
+  }];
+}
+
 /** The shared app nearing Discord's privileged-intent review line (THRESHOLDS.reach): apply for the review in time. */
 export async function reach(db: Db): Promise<Finding[]> {
   const { warn, critical, review } = THRESHOLDS.reach;
@@ -1894,7 +1927,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
     case "referral_spike": return "scripts/ops.ts referrals";
     case "heal_errors": return "scripts/ops.ts heal --attempts";
     case "voice_latency": case "voice_errors": return "scripts/ops.ts voice --since 1h";
-    case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "camelrun_busy": case "guild_count": case "privileged_intents": return "scripts/ops.ts health";
+    case "gateway": case "gateway_missing": case "slow_drain": case "camelrun_spend": case "camelrun_busy": case "guild_count": case "shared_shards": case "privileged_intents": return "scripts/ops.ts health";
     default: return "scripts/ops.ts findings";
   }
 }
@@ -2069,6 +2102,8 @@ export interface WatcherOptions {
   paid?: boolean;
   rewards?: RewardsSettings;
   referrals?: ReferralSettings;
+  /** The shared app's gateway shards (SHARED_SHARD_COUNT), for the shared_shards check. */
+  sharedShards?: number;
   /** The team's Discord user ids (OPS_MCP_USERS): their accounts aren't sign-ups. */
   team?: string[];
   /**
@@ -2168,7 +2203,10 @@ export class OpsWatcher {
     this.startSpendCapture();
     this.startBotRollup();
     this.startHeal();
-    const found = await detect(db, { referrals: this.options.referrals, rewards: this.options.rewards, ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}) });
+    const found = await detect(db, {
+      referrals: this.options.referrals, rewards: this.options.rewards, ...(camelRun ? { camelRun } : {}), ...(team ? { team } : {}),
+      ...(this.options.sharedShards ? { sharedShards: this.options.sharedShards } : {}),
+    });
     const { opened, resolved } = await reconcile(db, found);
     let emailed = { opened: 0, resolved: 0 };
     try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }

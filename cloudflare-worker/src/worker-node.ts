@@ -306,8 +306,10 @@ import {
   type WorkerQueueJob,
 } from "./request-scope.ts";
 import {
+  SHARDING_REQUIRED_ACTION,
   refusedIntentFlagBits,
   type ActivityType,
+  type PersistedFatal,
   type FetcherLike,
   type GatewayDispatchEnvelope,
   type PresenceStatus,
@@ -2923,6 +2925,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       // No `credits`/`usage` reads here: the `ops_spend_refresh` job keeps camelrun_spend, the meter and builder spend.
       const watcher = new OpsWatcher({
         db,
+        sharedShards: parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64),
         ownership: lease,
         camelRun: opsCamelRun,
         referrals: referrals.options,
@@ -4811,7 +4814,19 @@ export async function runWorkerScheduled(
             });
             const res = await start({});
             if (!res.ok) {
-              summary.errors.push(`${name}: HTTP ${res.status}`);
+              // A fatal shard refuses the start (409) with its persisted close, which is for this pair: a /start naming
+              // another pair (a raised count) lifts it first. The watcher's gateway check emails a critical finding.
+              const refused = (await res.json().catch(() => null)) as { status?: { fatal?: PersistedFatal | null } } | null;
+              const fatal = refused?.status?.fatal;
+              if (!fatal) {
+                summary.errors.push(`${name}: HTTP ${res.status}`);
+                return;
+              }
+              summary.errors.push(`${name}: fatal close ${fatal.code}` + (fatal.code === 4011 ? ` (sharding required: ${SHARDING_REQUIRED_ACTION})` : ""));
+              if (node.db) await opsEvent(node.db, "gateway_fatal", "shared", {
+                shard: shardId, total: sharedShardCount, code: fatal.code, since: new Date(fatal.at).toISOString(),
+                ...(fatal.code === 4011 ? { reason: "sharding_required" } : {}),
+              }, WORKER_NODE_NAME);
               return;
             }
             summary.sharedShardsWoken++;

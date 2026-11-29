@@ -18,7 +18,7 @@ import type { Db } from "../src/db.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
-import { CHECK_CLASS, camelRunBusy, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { CHECK_CLASS, camelRunBusy, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, sharedShards, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
 import { TEST_SERVER_KINDS } from "../src/app/test-server-counts.ts";
 import { OPS_MCP_USERS } from "../src/ops/mcp.ts";
 import { DM_KINDS, MADE_WITH_GATE_SQL, MADE_WITH_LINE } from "../src/discord/index.ts";
@@ -903,6 +903,47 @@ test("the camel app's server count is read once a day, and found at 75 (critical
   const health = await (await ops("health")).json() as any;
   assert.equal(health.guilds.count, 96);
   assert.equal(health.guilds.userInstalls, 7);
+});
+
+test("the camel app's busiest gateway shard is found at 2,000 servers (critical at 2,250), by SHARED_SHARD_COUNT", async () => {
+  const insertGuilds = (first: number, last: number) => db.query(`
+    insert into discord_guilds (guild, name, installed)
+    select ((g * 3)::bigint << 22)::text, 'shard test ' || g, true from generate_series($1::int, $2::int) g`, [first, last]);
+  try {
+    await insertGuilds(1, 2000);
+    const findings = await sharedShards(db, 3);
+    assert.equal(findings.length, 1);
+    const [finding] = findings;
+    assert.equal(finding.key, "shards:shared");
+    assert.equal(finding.check, "shared_shards");
+    assert.equal(finding.severity, "warn");
+    assert.equal(classOf(finding), "product_signal");
+    assert.match(finding.summary, /shard 0 of 3 is in \d+ servers/);
+    assert.match(finding.summary, /SHARED_SHARD_COUNT/);
+    assert.deepEqual(await sharedShards(db), []);
+    assert.deepEqual(await sharedShards(db, 6), []);
+
+    await insertGuilds(2001, 2250);
+    const [critical] = await sharedShards(db, 3);
+    assert.equal(critical.severity, "critical");
+    assert.equal(critical.class, "platform_fault");
+  } finally {
+    await db.query("delete from discord_guilds where name like 'shard test %'");
+  }
+});
+
+test("a fatal 4011 on the shared gateway says Discord requires more shards", async () => {
+  const { rows: [event] } = await db.query(`
+    insert into ops_events (kind, subject, detail, at) values ('gateway_fatal', 'shared', '{"shard":0,"total":1,"code":4011}', now()) returning id`);
+  try {
+    const finding = (await detect(db)).find(f => f.key === "gateway:shared");
+    assert.ok(finding);
+    assert.equal(finding.severity, "critical");
+    assert.match(finding.summary, /Discord requires more shards \(4011\)/);
+    assert.match(finding.summary, /SHARED_SHARD_COUNT/);
+  } finally {
+    await db.query("delete from ops_events where id = $1", [event.id]);
+  }
 });
 
 test("the shared app's reach: its servers' members (GUILD_CREATE) summed, found at 7,500 and critical at 9,000 of the 10,000 review line", async () => {

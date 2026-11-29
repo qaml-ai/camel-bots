@@ -711,7 +711,7 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     // Discord refuses the token: fatal, persisted, logged once with its code.
     sockets[0]!.simulateClose(4004, "Authentication failed");
     await ctx1.flush();
-    assert.deepEqual(await storage.get("fatal"), { code: 4004, at: clock });
+    assert.deepEqual(await storage.get("fatal"), { code: 4004, at: clock, shard: "0/1" });
     assert.equal(await storage.get("session_id"), undefined);
     const fatalLogs = errors.mock.calls
       .map((c) => JSON.parse(String(c.arguments[0])) as { type: string; code?: number })
@@ -734,7 +734,7 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     assert.equal((await start(do2)).status, 409);
     assert.equal(sockets.length, 1);
     assert.equal(do2.controller.status().state, "fatal");
-    assert.deepEqual(do2.controller.status().fatal, { code: 4004, at: clock - 25_000 });
+    assert.deepEqual(do2.controller.status().fatal, { code: 4004, at: clock - 25_000, shard: "0/1" });
 
     // /reconnect without fresh does not clear it; with fresh it does, and a new socket opens.
     const plain = await do2.fetch(new Request("https://do/reconnect", { method: "POST", headers: authHeaders, body: "{}" }));
@@ -1102,6 +1102,182 @@ describe("SharedGatewayController status events", () => {
     try { last.simulateClose(4004); await ctx.flush(); } finally { console.error = errors; }
     assert.deepEqual(status.slice(2), [{ kind: "fatal", code: 4004, intents: EDGE_INTENTS, shardId: 0, totalShards: 1 }]);
     assert.equal(controller.status().state, "fatal");
+  });
+});
+
+describe("shared gateway shard count", () => {
+  // A session saved before session_shard, as production's shard 0 has it: only its shard pair decides here.
+  async function oldSession(shardId = 0, totalShards = 1) {
+    const storage = new MockDurableObjectStorage();
+    await storage.put("session_id", "s1");
+    await storage.put("resume_gateway_url", "wss://resume.example");
+    await storage.put("seq", 900);
+    await storage.put("shard_config", { shardId, totalShards, intents: EDGE_INTENTS, gatewayUrl: "wss://gateway.discord.gg" });
+    return storage;
+  }
+
+  function mockSockets() {
+    const sockets: MockWebSocket[] = [];
+    const options = {
+      useInternalTimers: false, jitter: false,
+      createWebSocket(url: string) {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    };
+    return { sockets, options };
+  }
+
+  function hello(ws: MockWebSocket) {
+    ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+  }
+
+  function ready(ws: MockWebSocket, session: string) {
+    ws.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: session, resume_gateway_url: "wss://resume.example" } });
+  }
+
+  function assertIdentifies(ws: MockWebSocket, shard: [number, number]) {
+    assert.equal(ws.sent[0]?.op, GatewayOp.IDENTIFY);
+    assert.deepEqual((ws.sent[0]!.d as { shard: number[] }).shard, shard);
+  }
+
+  it("a session saved for one shard is dropped when the count goes to 3: the shard identifies as 0 of 3", async () => {
+    const storage = await oldSession();
+    const ctx = new MockDurableObjectState("shared-shard-0", storage);
+    const { sockets, options } = mockSockets();
+    const env = { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "3" };
+    const gatewayDo = new SharedGatewayDO(ctx, env, options);
+    await gatewayDo.alarm();
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0]!.url, "wss://gateway.discord.gg/?v=10&encoding=json");
+    hello(sockets[0]!);
+    assertIdentifies(sockets[0]!, [0, 3]);
+    assert.equal(await storage.get("session_id"), undefined);
+
+    ready(sockets[0]!, "s3");
+    await ctx.flush();
+    assert.equal(await storage.get("session_shard"), "0/3");
+    const restarted = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0", storage), env, options);
+    await restarted.alarm();
+    assert.equal(sockets.length, 2);
+    hello(sockets[1]!);
+    assert.deepEqual(sockets[1]!.sent[0], { op: GatewayOp.RESUME, d: { token: "tok", session_id: "s3", seq: 1 } });
+  });
+
+  it("deploying with the same count keeps the session: it resumes, and its pair is saved", async () => {
+    const storage = await oldSession();
+    const { sockets, options } = mockSockets();
+    const gatewayDo = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0", storage),
+      { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "1" }, options);
+    await gatewayDo.alarm();
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0]!.url, "wss://resume.example/?v=10&encoding=json");
+    hello(sockets[0]!);
+    assert.deepEqual(sockets[0]!.sent[0], { op: GatewayOp.RESUME, d: { token: "tok", session_id: "s1", seq: 900 } });
+    assert.equal(await storage.get("session_shard"), "0/1");
+  });
+
+  it("a /start with a new count ends the live session and identifies afresh", async () => {
+    const storage = new MockDurableObjectStorage();
+    const { sockets, options } = mockSockets();
+    const controller = new SharedGatewayController({ storage, token: "tok", now: () => 1_700_000_000_000, ...options });
+    await controller.start({ shardId: 0, totalShards: 1 });
+    hello(sockets[0]!);
+    ready(sockets[0]!, "s1");
+
+    await controller.start({ shardId: 0, totalShards: 2 });
+    assert.equal(sockets[0]!.closeCalls[0]?.code, 1000);
+    assert.equal(sockets.length, 2);
+    hello(sockets[1]!);
+    assertIdentifies(sockets[1]!, [0, 2]);
+    ready(sockets[1]!, "s2");
+    await controller.start({ shardId: 0, totalShards: 2 });
+    assert.equal(sockets.length, 2);
+  });
+
+  it("a socket still between IDENTIFY and READY when the count changes is let go, so its READY isn't taken for the new pair", async () => {
+    const storage = new MockDurableObjectStorage();
+    const { sockets, options } = mockSockets();
+    const controller = new SharedGatewayController({ storage, token: "tok", now: () => 1_700_000_000_000, ...options });
+    await controller.start({ shardId: 0, totalShards: 1 });
+    hello(sockets[0]!);
+    assertIdentifies(sockets[0]!, [0, 1]);
+
+    await controller.start({ shardId: 0, totalShards: 2 });
+    assert.equal(sockets[0]!.closeCalls[0]?.code, 1000);
+    assert.equal(sockets.length, 2);
+    hello(sockets[1]!);
+    assertIdentifies(sockets[1]!, [0, 2]);
+    ready(sockets[1]!, "s2");
+    assert.equal(controller.status().sessionShard, "0/2");
+  });
+
+  it("a 4011 keeps the shard down as its pair and names the fix; a /start with a raised count identifies at once", async (t) => {
+    const logged = t.mock.method(console, "error", () => {});
+    const storage = new MockDurableObjectStorage();
+    const { sockets, options } = mockSockets();
+    const clock = 1_700_000_000_000;
+    const config = { storage, token: "tok", now: () => clock, ...options };
+    const pair = { shardId: 0, totalShards: 1 };
+    const controller = new SharedGatewayController(config);
+    await controller.start(pair);
+    hello(sockets[0]!);
+    sockets[0]!.simulateClose(4011);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(controller.status().state, "fatal");
+    assert.deepEqual(controller.status().fatal, { code: 4011, at: clock, shard: "0/1" });
+    const line = logged.mock.calls.map((call) => JSON.parse(String(call.arguments[0]))).find((l) => l.type === "cf_shared_gateway_fatal");
+    assert.equal(line?.code, 4011);
+    assert.match(line?.action, /SHARED_SHARD_COUNT/);
+
+    // The cron's /start each minute and a restart don't IDENTIFY again as the same pair.
+    assert.equal(await controller.start(pair), false);
+    await controller.onAlarm();
+    const restarted = new SharedGatewayController(config);
+    assert.equal(await restarted.start(pair), false);
+    await restarted.onAlarm();
+    assert.equal(sockets.length, 1);
+
+    // The raised count's /start is another pair: it identifies as that pair.
+    assert.equal(await restarted.start({ shardId: 0, totalShards: 2 }), true);
+    assert.equal(sockets.length, 2);
+    hello(sockets[1]!);
+    assertIdentifies(sockets[1]!, [0, 2]);
+    assert.equal(restarted.status().fatal, null);
+    assert.equal(await storage.get("fatal"), undefined);
+  });
+
+  it("a deploy that raises SHARED_SHARD_COUNT brings back a shard a 4011 kept down (one kept before fatal named its pair too)", async () => {
+    const storage = await oldSession();
+    await storage.delete(["session_id", "resume_gateway_url", "seq"]);
+    // A fatal close as kept before it named its pair: shard_config says which.
+    await storage.put("fatal", { code: 4011, at: 1_700_000_000_000 });
+    const { sockets, options } = mockSockets();
+    const held = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0", storage), { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "1" }, options);
+    await held.alarm();
+    assert.equal(sockets.length, 0, "the same count stays down");
+
+    const raised = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0", storage), { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "3" }, options);
+    await raised.alarm();
+    assert.equal(sockets.length, 1);
+    hello(sockets[0]!);
+    assertIdentifies(sockets[0]!, [0, 3]);
+    assert.equal(await storage.get("fatal"), undefined);
+  });
+
+  it("a shard past SHARED_SHARD_COUNT stops itself", async () => {
+    const storage = await oldSession(2, 3);
+    await storage.setAlarm(1_700_000_000_000);
+    const { sockets, options } = mockSockets();
+    const env = { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "2" };
+    const retired = new SharedGatewayDO(new MockDurableObjectState("shared-shard-2", storage), env, options);
+    await retired.alarm();
+    assert.equal(sockets.length, 0);
+    assert.equal(storage.alarmAt, null);
+    const active = new SharedGatewayDO(new MockDurableObjectState("shared-shard-1", await oldSession(1, 3)), env, options);
+    await active.alarm();
+    assert.equal(sockets.length, 1);
   });
 });
 
