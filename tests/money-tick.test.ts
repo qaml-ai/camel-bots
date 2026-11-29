@@ -34,8 +34,8 @@ class NoPaidCredits implements PaidCredits {
   async spend(): Promise<boolean> { return false; }
 }
 
-const dms: Array<{ user: string; kind?: string }> = [];
-const notices = { publicUrl: "https://bots.example", dm: async (user: string, _text: string, kind?: string) => { dms.push({ user, kind }); } };
+const dms: Array<{ user: string; kind?: string; text?: string }> = [];
+const notices = { publicUrl: "https://bots.example", dm: async (user: string, text: string, kind?: string) => { dms.push({ user, kind, text }); } };
 const rewards = new Rewards({ db, credits, team: [], ...DEFAULT_REWARDS, notices });
 const referrals = new Referrals({ db, credits, mode: "on", team: [], monthlyUsd: 100_000, notices });
 const creators = new Creators({ db, credits, mode: "on", team: [], notices });
@@ -181,7 +181,7 @@ test("an on tick runs the rounds: the lot expires, the run settles, the reward a
   assert.equal(Number(await balance(friend)), microOfCredits(100));
   assert.equal(Number(await balance(referrer)), microOfCredits(100));
   // No DM for the stale reward; the referrer's reward notice goes out as the round sends it.
-  assert.deepEqual(dms, [{ user: referrer, kind: "referral_reward" }]);
+  assert.deepEqual(dms.map(({ user, kind }) => ({ user, kind })), [{ user: referrer, kind: "referral_reward" }]);
   const { rows: [state] } = await db.query("select key from ops_state");
   assert.equal(state.key, MONEY_STATE_KEY);
 });
@@ -281,4 +281,54 @@ test("a timed-out rewards round finishes its grant and releases its lease before
     release();
     await scope.close();
   }
+});
+
+test("weekly reward DM includes timely-paid rewards earned > 2 days before the digest and never marks them notified early", async () => {
+  const maker = await person({ live: true });
+  await db.query("insert into credit_rewards_cursor(singleton, event_id) values (true, 0)");
+  let now = new Date("2026-11-20T12:00:00Z");
+  const weeklyDms: Array<{ user: string; text: string; kind?: string }> = [];
+  const clockRewards = new Rewards({
+    db, credits, team: [], ...DEFAULT_REWARDS, now: () => now,
+    notices: { publicUrl: "https://bots.example", dm: async (user, text, kind) => { weeklyDms.push({ user, text, kind }); } },
+  });
+  const staleBefore = () => new Date(now.getTime() - 48 * 3600_000);
+
+  // Day 0: initial reward paid and first DM sent, starting the 7-day weekly digest clock.
+  await db.query("insert into credit_rewards(key,user_id,kind,subject,credits,earned_at) values($1,$2,'person','d0',1,$3)", [`person:${maker}:d0`, maker, now]);
+  assert.deepEqual(await clockRewards.round({ staleNoticesBefore: staleBefore() }), { scans: 1, paid: 1, waiting: 0, staleNotices: 0 });
+  assert.equal(weeklyDms.length, 1);
+  assert.equal(weeklyDms[0]!.kind, "reward_first");
+
+  // Day 1: 5 credits earned and paid promptly; waits for the weekly digest.
+  now = new Date(now.getTime() + 1 * DAY);
+  await db.query("insert into credit_rewards(key,user_id,kind,subject,credits,earned_at) values($1,$2,'person','d1',5,$3)", [`person:${maker}:d1`, maker, now]);
+  assert.deepEqual(await clockRewards.round({ staleNoticesBefore: staleBefore() }), { scans: 1, paid: 1, waiting: 0, staleNotices: 0 });
+  assert.equal(weeklyDms.length, 1);
+
+  // Day 4 (> 48h after Day 1): preview & round with staleNoticesBefore MUST NOT mark Day 1's waiting reward notified!
+  now = new Date(now.getTime() + 3 * DAY);
+  await db.query("insert into credit_rewards(key,user_id,kind,subject,credits,earned_at) values($1,$2,'server','d4',10,$3)", [`server:${maker}:d4`, maker, now]);
+  const midPreview = await clockRewards.preview(readOnlyDb(db), { staleNoticesBefore: staleBefore() });
+  assert.equal(midPreview.notices.staleSkipped, 0);
+  assert.equal(midPreview.notices.digestPeople, 1);
+  assert.deepEqual(await clockRewards.round({ staleNoticesBefore: staleBefore() }), { scans: 1, paid: 1, waiting: 0, staleNotices: 0 });
+  assert.equal(weeklyDms.length, 1);
+  const { rows: stillWaiting } = await db.query("select key, notified_at from credit_rewards where user_id = $1 and key <> $2 order by key", [maker, `person:${maker}:d0`]);
+  assert.deepEqual(stillWaiting.map(r => [r.key, r.notified_at]), [[`person:${maker}:d1`, null], [`server:${maker}:d4`, null]]);
+
+  // Day 6: 2 more credits earned and paid promptly.
+  now = new Date(now.getTime() + 2 * DAY);
+  await db.query("insert into credit_rewards(key,user_id,kind,subject,credits,earned_at) values($1,$2,'person','d6',2,$3)", [`person:${maker}:d6`, maker, now]);
+  assert.deepEqual(await clockRewards.round({ staleNoticesBefore: staleBefore() }), { scans: 1, paid: 1, waiting: 0, staleNotices: 0 });
+  assert.equal(weeklyDms.length, 1);
+
+  // Day 7: weekly digest is due; DM includes ALL 17 credits from Days 1, 4, and 6 (not just the last 2 days).
+  now = new Date(now.getTime() + 1 * DAY);
+  assert.deepEqual(await clockRewards.round({ staleNoticesBefore: staleBefore() }), { scans: 1, paid: 0, waiting: 0, staleNotices: 0 });
+  assert.equal(weeklyDms.length, 2);
+  assert.equal(weeklyDms[1]!.kind, "reward_weekly");
+  assert.match(weeklyDms[1]!.text, /17 more free credits/);
+  const { rows: allNotified } = await db.query("select key, notified_at is not null as notified from credit_rewards where user_id = $1", [maker]);
+  assert.ok(allNotified.every(r => r.notified));
 });

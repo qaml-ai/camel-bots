@@ -286,17 +286,26 @@ export class Rewards {
     await sql.query("update credit_rewards set month = $2 where key = $1", [key, month]);
     return { ...row, month };
   }
-  /** `paid`; `nothing` (granted already, blocked, not covered); `full` (the month's budget has no room: the queue stops here). */
-  private async pay(key: string): Promise<"paid" | "nothing" | "full"> {
+  /** `paid` (or `paid_stale` when paid past `staleNoticesBefore`); `nothing` (granted already, blocked, not covered); `full` (the month's budget has no room: the queue stops here). */
+  private async pay(key: string, staleNoticesBefore?: Date): Promise<"paid" | "paid_stale" | "nothing" | "full"> {
     const row = await transaction(this.options.db, sql => this.reserve(sql, key));
     if (row === false) return "full";
     if (!row) return "nothing";
     await this.options.credits.grant(row.user_id, { amount: microOfCredits(row.credits), key: `reward:${row.key}`,
       expiresAt: this.now().getTime() + FREE_CREDIT_DAYS * DAY,
       reference: `Earned credits: ${row.kind}`, metadata: { reward: row.key, kind: row.kind } });
-    const marked = await this.options.db.query("update credit_rewards set granted_at = $2, notified_at = case when kind = 'code' then $2 else notified_at end where key = $1 and granted_at is null", [key, this.now()]);
+    // Mark a backlog reward paid long after it was earned as notified right when it is granted (never touching
+    // already-granted person/server rewards that are waiting for their 7-day weekly digest DM).
+    const marked = await this.options.db.query<{ stale_notice: boolean }>(
+      `update credit_rewards
+       set granted_at = $2,
+           notified_at = case when kind = 'code' or ($3::timestamptz is not null and earned_at < $3) then $2 else notified_at end
+       where key = $1 and granted_at is null
+       returning kind <> 'code' and notified_at is not null as stale_notice`,
+      [key, this.now(), staleNoticesBefore ?? null],
+    );
     if (marked.rowCount) console.log(JSON.stringify({ type: "reward_granted", key, owner: row.user_id, credits: row.credits, month: row.month }));
-    return "paid";
+    return marked.rows[0]?.stale_notice ? "paid_stale" : "paid";
   }
   /**
    * One round. Unbounded on Node (its timer drains the scan and pays everything due); the Workers tick (money-tick.ts)
@@ -326,21 +335,16 @@ export class Rewards {
           if (options.pay !== undefined && tried >= options.pay) { result.waiting++; full = true; break; }
           tried++;
           try {
-            const outcome = await this.pay(row.key);
+            const outcome = await this.pay(row.key, options.staleNoticesBefore);
             if (outcome === "full") { result.waiting++; full = true; break; }
-            if (outcome === "paid") result.paid++;
+            if (outcome === "paid" || outcome === "paid_stale") result.paid++;
+            if (outcome === "paid_stale") result.staleNotices++;
           }
           catch (error) { console.error(JSON.stringify({ type: "reward_grant_failed", key: row.key, error: clip(error) })); }
         }
         if (full || due.rows.length < BATCH) break;
         const last = due.rows.at(-1)!; after = { at: last.earned_at, key: last.key };
       }
-    }
-    if (options.staleNoticesBefore) {
-      const stale = await this.options.db.query(
-        "update credit_rewards set notified_at = $1 where granted_at is not null and notified_at is null and earned_at < $2",
-        [this.now(), options.staleNoticesBefore]);
-      result.staleNotices = stale.rowCount ?? 0;
     }
     await this.sendNotices();
     return result;
@@ -373,7 +377,7 @@ export class Rewards {
       wouldPay: 0, wouldPayCredits: 0, waitingPays: 0, waitingCredits: 0, notices: { immediate: 0, digestPeople: 0, staleSkipped: 0 },
     };
     let tried = 0, ahead = 0, full = false;
-    const stale = (row: { earned_at: Date; kind: string }) => options.staleNoticesBefore !== undefined && row.earned_at < options.staleNoticesBefore;
+    const stale = (row: { earned_at: Date; kind: string }) => row.kind !== "code" && options.staleNoticesBefore !== undefined && row.earned_at < options.staleNoticesBefore;
     for (const row of reserved) {
       if (options.pay !== undefined && tried >= options.pay) { preview.waitingPays++; preview.waitingCredits += row.credits; continue; }
       tried++; preview.wouldPay++; preview.wouldPayCredits += row.credits;
@@ -387,15 +391,13 @@ export class Rewards {
       tried++; ahead += row.credits; preview.wouldPay++; preview.wouldPayCredits += row.credits;
       if (stale(row)) preview.notices.staleSkipped++;
     }
-    const { rows: [pending] } = await db.query<{ immediate: number; digest_people: number; stale: number }>(`select
+    const { rows: [pending] } = await db.query<{ immediate: number; digest_people: number }>(`select
       count(*) filter (where kind in ('maker','friend_bot'))::int as immediate,
-      count(distinct user_id) filter (where kind in ('person','server'))::int as digest_people,
-      count(*) filter (where $3::timestamptz is not null and earned_at < $3)::int as stale
+      count(distinct user_id) filter (where kind in ('person','server'))::int as digest_people
       from credit_rewards r where granted_at is not null and notified_at is null and ${coveredSql("r.user_id")}`,
-    [this.options.team, this.options.mode, options.staleNoticesBefore ?? null]);
+    [this.options.team, this.options.mode]);
     preview.notices.immediate = pending.immediate;
     preview.notices.digestPeople = pending.digest_people;
-    preview.notices.staleSkipped += pending.stale;
     preview.wouldPayUsd = preview.wouldPayCredits / 100;
     preview.waitingUsd = preview.waitingCredits / 100;
     return preview;

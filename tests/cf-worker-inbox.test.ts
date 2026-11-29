@@ -208,23 +208,93 @@ test("runClaimed settles a row the sweep claimed by the dispatcher's answer, and
   assert.deepEqual(seen.slice(4), ["gw:never-written"]);
 });
 
-test("an alarm whose owner could not run it is released, and its inbox row is done", async (t) => {
+test("a one-off alarm whose answer is lost keeps its claim and retries under the same delivery key without firing twice", async (t) => {
+  const delivered = new Set<string>();
+  const deliveriesSeen: string[] = [];
+  let handlerRuns = 0;
+  let attempt = 0;
+  let nodeRef!: ReturnType<typeof createWorkerNode>;
   const node = createWorkerNode({}, {
     db, mode: "dispatch",
-    onDispatchEvent: async () => ({ ran: false, retry: true, reason: "workerd unavailable" }),
+    onDispatchEvent: async (event, deliveryKey) => {
+      const delivery = ("delivery" in event && event.delivery) || deliveryKey;
+      deliveriesSeen.push(delivery);
+      assert.equal(event.kind, "schedule");
+      assert.equal(await nodeRef.schedules!.take(event), true, "claim still matches across inbox retries");
+      if (delivered.has(delivery)) {
+        await nodeRef.schedules!.done(event);
+        return { ran: false, reason: "the event was delivered already", skipped: true };
+      }
+      attempt++;
+      // Attempt 1: handler executes and commits its delivery in BotShardDO, then the response is lost.
+      handlerRuns++;
+      delivered.add(delivery);
+      if (attempt === 1) return { ran: false, retry: true, reason: "Workerd sandbox connection closed (1006)" };
+      await nodeRef.schedules!.done(event);
+      return RAN;
+    },
   });
+  nodeRef = node;
   t.after(() => node.close());
   assert.ok(node.schedules && node.inbox);
-  await node.schedules.at("alarm-bot", "chain", 1_000);
-  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'chain'");
+  await node.schedules.at("alarm-bot", "giveaway:end", 1_000);
+  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'giveaway:end'");
   const [alarm] = await node.schedules.claimDue(1);
   assert.ok(alarm?.once && alarm.claim);
-  assert.equal(await node.schedules.take(alarm), true);
 
   const item = scheduleDispatchItem(alarm);
   await node.inbox.accept(item.key, item.events);
-  const { rows } = await db.query("select claim, taken_at from bot_schedules where bot = 'alarm-bot' and name = 'chain'");
-  assert.deepEqual(rows, [{ claim: null, taken_at: null }]);
+  // After the lost answer: claim stays held (NOT released to a new claim) and inbox stays pending for retry.
+  const { rows: afterLoss } = await db.query("select claim, taken_at is not null as taken, attempts from bot_schedules where bot = 'alarm-bot' and name = 'giveaway:end'");
+  assert.deepEqual(afterLoss, [{ claim: alarm.claim, taken: true, attempts: 1 }]);
+  const pending = await row(item.key);
+  assert.equal(pending.done_at, null);
+  assert.equal(pending.session, null);
+
+  // Retry through WorkerInbox carries the exact same claim and delivery key: sees delivered=true, deletes alarm, never runs twice.
+  assert.equal(await node.inbox.retry(item.key, 1), "ran");
+  assert.equal(handlerRuns, 1, "one-off alarm handler must run once, never twice after a lost answer");
+  assert.deepEqual(deliveriesSeen, [item.key, item.key]);
+  assert.equal((await db.query("select count(*)::int as n from bot_schedules where bot = 'alarm-bot' and name = 'giveaway:end'")).rows[0].n, 0);
+  assert.ok((await row(item.key)).done_at);
+});
+
+test("a thrown one-off alarm dispatch keeps its claim for inbox retry under the same delivery key", async (t) => {
+  let calls = 0;
+  let nodeRef!: ReturnType<typeof createWorkerNode>;
+  const seenClaims: Array<string | undefined> = [];
+  const seenDeliveries: string[] = [];
+  const node = createWorkerNode({}, {
+    db, mode: "dispatch",
+    onDispatchEvent: async (event, deliveryKey) => {
+      calls++;
+      assert.equal(event.kind, "schedule");
+      seenClaims.push(event.claim);
+      seenDeliveries.push(("delivery" in event && event.delivery) || deliveryKey);
+      assert.equal(await nodeRef.schedules!.take(event), true);
+      if (calls === 1) throw new Error("network reset after commit");
+      await nodeRef.schedules!.done(event);
+      return { ran: false, reason: "the event was delivered already", skipped: true };
+    },
+  });
+  nodeRef = node;
+  t.after(() => node.close());
+  assert.ok(node.schedules && node.inbox);
+  await node.schedules.at("alarm-bot", "reminder:42", 1_000);
+  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'reminder:42'");
+  const [alarm] = await node.schedules.claimDue(1);
+  assert.ok(alarm?.once && alarm.claim);
+
+  const item = scheduleDispatchItem(alarm);
+  await assert.rejects(() => node.inbox!.accept(item.key, item.events), /network reset after commit/);
+  const { rows: afterThrow } = await db.query("select claim, taken_at is not null as taken from bot_schedules where bot = 'alarm-bot' and name = 'reminder:42'");
+  assert.deepEqual(afterThrow, [{ claim: alarm.claim, taken: true }]);
+  assert.equal((await row(item.key)).done_at, null);
+
+  assert.equal(await node.inbox.runClaimed(item.key, item.events), "ran");
+  assert.deepEqual(seenClaims, [alarm.claim, alarm.claim]);
+  assert.deepEqual(seenDeliveries, [item.key, item.key]);
+  assert.equal((await db.query("select count(*)::int as n from bot_schedules where bot = 'alarm-bot' and name = 'reminder:42'")).rows[0].n, 0);
   assert.ok((await row(item.key)).done_at);
 });
 

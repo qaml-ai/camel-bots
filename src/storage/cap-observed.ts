@@ -15,8 +15,9 @@ export function setCapObservedSink(next: Sink | null): void {
 }
 
 /** Called with the shard (the bot's id) and a result's `capsObserved`; once per bot, cap and day, never throws. */
-export function reportCapsObserved(bot: string | undefined, raw: unknown): void {
+export function reportCapsObserved(bot: string | undefined, raw: unknown, overrideSink?: Sink): void {
   if (!bot || !Array.isArray(raw)) return;
+  const target = overrideSink ?? sink;
   for (const item of raw) {
     try {
       const o = item as Partial<CapObservation>;
@@ -27,7 +28,7 @@ export function reportCapsObserved(bot: string | undefined, raw: unknown): void 
       seen.add(key);
       const observation = { cap: o.cap, limit: Number(o.limit) || 0, value: Number(o.value) || 0, day: o.day };
       console.log(JSON.stringify({ type: "sqlite_cap_observed", bot, ...observation }));
-      sink?.(bot, observation);
+      target?.(bot, observation);
     } catch (error) {
       console.error(JSON.stringify({ type: "sqlite_cap_report_failed", error: (error as Error).message }));
     }

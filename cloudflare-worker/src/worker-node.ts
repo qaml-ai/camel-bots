@@ -51,6 +51,7 @@ import {
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
+import type { CapObservation } from "../../src/storage/cap-observed.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
 import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
@@ -1598,6 +1599,19 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     : undefined;
 
   const workerdToken = env.CF_WORKERD_AUTH_TOKEN?.trim() || env.WORKERD_AUTH_TOKEN?.trim();
+  const onCapObserved = db
+    ? (bot: string, o: CapObservation) => {
+        const work = opsEvent(
+          db,
+          "sqlite_cap_observed",
+          bot,
+          { cap: o.cap, limit: o.limit, value: o.value, day: o.day },
+          WORKER_NODE_NAME,
+        );
+        if (options.background) options.background(work, "sqlite_cap_observed");
+        else void work;
+      }
+    : undefined;
   const workerd =
     env.WORKERD || env.CF_WORKERD_URL?.trim()
       ? new CfWorkerdClient({
@@ -1605,6 +1619,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
           ...(workerdToken ? { authToken: workerdToken } : {}),
           ...(options.fetch ? { fetch: options.fetch } : {}),
+          ...(onCapObserved ? { onCapObserved } : {}),
         })
       : undefined;
 
@@ -1615,6 +1630,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
           ...(workerdToken ? { authToken: workerdToken } : {}),
           ...(options.fetch ? { fetch: options.fetch } : {}),
+          ...(onCapObserved ? { onCapObserved } : {}),
         })
       : undefined;
 
@@ -1834,26 +1850,17 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const flushes: Array<{ name: string; flush: () => Promise<void> }> = [];
 
   // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
+  // Throws and `{ ran: false, retry: true }` outcomes (including one-off alarms after a lost workerd/network answer)
+  // stay with `WorkerInbox`, which retries the exact same claim and delivery key — matching Node's `Inbox` — so
+  // `BotDatabase.delivered(delivery)` sees an already-committed alarm handler and deletes it instead of firing twice.
   const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<Dispatched | void> => {
     if (options.onDispatchEvent || dispatcher) {
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
-      let result: Dispatched | void;
-      try {
-        result = options.onDispatchEvent
-          ? await options.onDispatchEvent(event, deliveryKey)
-          : await dispatcher?.dispatch(eventWithDelivery);
-      } catch (error) {
-        // A throw is the platform's (the bot's own failures come back as outcomes): an alarm is released to fire again
-        // rather than left claimed or taken, to be dropped an hour on; the inbox row is done with (no retry of this claim).
-        if (await settleThrownAlarm(schedules, event, error)) return;
-        throw error;
-      }
+      const result = options.onDispatchEvent
+        ? await options.onDispatchEvent(event, deliveryKey)
+        : await dispatcher?.dispatch(eventWithDelivery);
       if (!result || result.ran) return result;
-      if (result.retry) {
-        // An alarm its owner could not run is released the same way: its claim cleared, it fires again.
-        // Any other `retry` is the inbox's (WorkerInbox, which logs `event_retry`), not a drop.
-        if (await settleThrownAlarm(schedules, event, new Error(result.reason))) return;
-      } else if (!result.skipped && !result.recorded) {
+      if (!result.retry && !result.skipped && !result.recorded) {
         const expectedDrop =
           result.reason === "the bot is paused" ||
           result.reason === "the bot has no released version" ||
