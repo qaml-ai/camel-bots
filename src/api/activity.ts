@@ -25,6 +25,7 @@ import { PageGuard, PageSummary, PageView, type PageRoutes } from "./page-routes
 import { hasPageAt, releasedPageAvailability } from "./pages.ts";
 import { getVersionBlobStore, loadVersionPages } from "../app/version-blobs.ts";
 import { managesGuild } from "./signup-context.ts";
+import { deleteBatched } from "../storage/batched-delete.ts";
 
 const snowflake = z.string().regex(SNOWFLAKE);
 const ActivityInstance = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
@@ -570,11 +571,10 @@ async function rememberInstance(sql: Sql, place: Place, bot: string, page: strin
 
 /** Each hourly sweep removes expired sessions with their sealed tokens. Launches and unused instances keep their day. */
 export async function sweepActivities(db: Db): Promise<{ sessions: number; launches: number; instances: number }> {
-  return transaction(db, async sql => {
-    const sessions = await sql.query("delete from activity_sessions where expires_at < now()");
-    const launches = await sql.query("delete from activity_launches where at < now() - interval '1 day'");
-    const instances = await sql.query(`delete from activity_instances i where i.at < now() - interval '1 day'
-      and not exists (select 1 from activity_sessions s where s.app = i.app and s.instance = i.instance)`);
-    return { sessions: sessions.rowCount!, launches: launches.rowCount!, instances: instances.rowCount! };
-  });
+  // Batched (deleteBatched), each its own statement: the three are independent.
+  const sessions = await deleteBatched(db, "activity_sessions", "s.expires_at < now()");
+  const launches = await deleteBatched(db, "activity_launches", "s.at < now() - interval '1 day'");
+  const instances = await deleteBatched(db, "activity_instances", `s.at < now() - interval '1 day'
+    and not exists (select 1 from activity_sessions a where a.app = s.app and a.instance = s.instance)`);
+  return { sessions, launches, instances };
 }

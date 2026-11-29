@@ -42,6 +42,18 @@ test("ctx.ai failing across bots, from each node's minute counts; a few failures
   await db.query("delete from ops_events where kind = 'ai_calls'");
 });
 
+test("ai_calls_failing reads the per-minute counts the Workers flush, with the same rate rule", async () => {
+  const row = (node: string, ok: number, failed: number, bots: string[], kinds: Record<string, number>) =>
+    db.query("insert into ai_call_minutes (node, minute, ok, failed, bots, kinds) values ($1, date_trunc('minute', now()), $2, $3, $4, $5)", [node, ok, failed, JSON.stringify(bots), JSON.stringify(kinds)]);
+  await row("n1", 1, 3, BOTS.slice(0, 2), { refused_500: 3 });
+  await row("n2", 0, 3, BOTS.slice(1, 3), { run_model_error: 3 });
+  const [found] = await find("ai_calls_failing");
+  assert.equal(found?.summary, "ctx.ai failing: 6 of 7 calls failed in 15 min, on 3 bots of 3 owners");
+  await row("n3", 20, 0, [], {});
+  assert.equal((await find("ai_calls_failing")).length, 0, "6 of 27");
+  await db.query("delete from ai_call_minutes");
+});
+
 test("ctx.ai's counts: answers and failures of ours counted; a budget used or the bot's own request isn't a failure", async () => {
   const stats = new AiCallStats();
   const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 10 });
@@ -67,9 +79,19 @@ test("ctx.ai's counts: answers and failures of ours counted; a budget used or th
   assert.equal(stats.take(), null, "zero again");
   stats.failure(BOTS[0], "timeout");
   await stats.flush(db, "n1");
-  const { rows } = await db.query("select detail from ops_events where kind = 'ai_calls'");
-  assert.deepEqual(rows.map(row => row.detail), [{ ok: 0, failed: 1, bots: [BOTS[0]], kinds: { timeout: 1 } }]);
-  await db.query("delete from ops_events where kind = 'ai_calls'");
+  const { rows } = await db.query("select ok, failed, bots, kinds from ai_call_minutes");
+  assert.deepEqual(rows, [{ ok: 0, failed: 1, bots: [BOTS[0]], kinds: { timeout: 1 } }]);
+  assert.equal((await db.query("select 1 from ops_events where kind = 'ai_calls'")).rowCount, 0, "no row per flush");
+  // Later flushes in the same minute add to the one row.
+  stats.answered(); stats.answered(); stats.failure(BOTS[1], "timeout"); stats.failure(BOTS[1], "refused_500");
+  await stats.flush(db, "n1");
+  const { rows: added } = await db.query("select count(*) over ()::int as n, ok, failed, bots, kinds from ai_call_minutes");
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0].n, added[0].ok, added[0].failed, [...added[0].bots].sort(), added[0].kinds], [1, 2, 3, [BOTS[0], BOTS[1]].sort(), { timeout: 2, refused_500: 1 }]);
+  // A flush of nothing writes nothing, and the watcher reads these counts.
+  await stats.flush(db, "n1");
+  assert.equal((await db.query("select sum(ok + failed)::int as n from ai_call_minutes")).rows[0].n, 5);
+  await db.query("delete from ai_call_minutes");
 });
 
 test("many owners' bots failing at once: critical and ours, whatever each bot's own (user_fault) finding says", async () => {

@@ -52,6 +52,7 @@ import {
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync } from "./bot-limits-do.ts";
+import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
 import { sweepActivities } from "../../src/api/activity.ts";
 import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
@@ -5018,9 +5019,12 @@ export async function runWorkerScheduled(
           console.error(JSON.stringify({ type: "cf_worker_prune_failed", name, error: error instanceof Error ? error.message : String(error) }));
         }
       };
-      await prune("event_inbox", () => db.query("delete from event_inbox where done_at < now() - interval '23 hours'").then((r) => r.rowCount ?? 0));
-      await prune("webhook_budgets", () => db.query("delete from webhook_budgets where day < current_date - 1").then((r) => r.rowCount ?? 0));
-      await prune("discord_sent", () => node.directory?.pruneSent(SENT_RETENTION_MS) ?? Promise.resolve(0));
+      // Every one batched (deleteBatched: PRUNE_BATCH rows a statement, PRUNE_BUDGET_MS a prune), so the first run after
+      // a backlog neither times out the invocation nor holds long locks; the rest goes next hour.
+      await prune("event_inbox", () => deleteBatched(db, "event_inbox", "s.done_at < now() - interval '23 hours'"));
+      await prune("webhook_budgets", () => deleteBatched(db, "webhook_budgets", "s.day < current_date - 1"));
+      await prune("ai_call_minutes", () => deleteBatched(db, "ai_call_minutes", "s.minute < now() - interval '2 days'"));
+      await prune("discord_sent", () => node.directory?.pruneSent(SENT_RETENTION_MS, PRUNE_BATCH) ?? Promise.resolve(0));
       await prune("gateway_events", () => new PgGatewayState(db).prune(24 * 3600_000));
       await prune("authorizations", () => node.authorizations?.sweep() ?? Promise.resolve(0));
       await prune("activities", () => sweepActivities(db));
