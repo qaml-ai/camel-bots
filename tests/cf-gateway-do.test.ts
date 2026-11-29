@@ -29,6 +29,7 @@ import {
   AppGatewayPoolDO,
   DEFAULT_POOL_COUNT,
   DEFAULT_RECONCILE_INTERVAL_MS,
+  DEFAULT_RECONNECT_REPORT_DELAY_MS,
   PRESENCE_ASKS_PER_MINUTE,
   appPoolIndex,
   appPoolName,
@@ -1691,6 +1692,346 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     await ctx.flush();
     assert.deepEqual(states.at(-1), { applicationId: "100000000000000001", generation: 3, state: "offline", detail: "Discord closed the connection with fatal code 4010" });
     assert.equal(states.length, 4);
+  });
+
+  it("serializes per-connection gateway state reports and coalesces transitions so a slow reconnecting POST never overtakes connected", async () => {
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    const started: AppGatewayStateEvent[] = [];
+    const committed: AppGatewayStateEvent[] = [];
+    let activeForApp1 = 0;
+    let peakForApp1 = 0;
+    let releaseSlowReconnect!: () => void;
+    const slowReconnectGate = new Promise<void>((resolve) => { releaseSlowReconnect = resolve; });
+
+    const pool = new AppGatewayPoolController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      reconnectBaseMs: 1_000,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      onGatewayState: async (event) => {
+        started.push(event);
+        if (event.applicationId === "1") {
+          peakForApp1 = Math.max(peakForApp1, ++activeForApp1);
+          try {
+            if (event.state === "reconnecting") await slowReconnectGate;
+            committed.push(event);
+          } finally {
+            activeForApp1--;
+          }
+          return;
+        }
+        committed.push(event);
+      },
+    });
+
+    await pool.reconcile([
+      { applicationId: "1", token: "tok-1", generation: 1, intents: EDGE_INTENTS },
+      { applicationId: "2", token: "tok-2", generation: 1, intents: EDGE_INTENTS },
+    ]);
+    const [ws1, ws2] = sockets as [MockWebSocket, MockWebSocket];
+    ws1.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    ws1.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "s1", resume_gateway_url: "wss://r1" } });
+    await ctx.flush();
+    assert.deepEqual(committed.map((e) => [e.applicationId, e.state]), [["1", "connected"]]);
+
+    // Trigger reconnecting (slow POST stays in flight), then immediately resume to connected + bounce again before it finishes.
+    ws1.receive({ op: GatewayOp.RECONNECT });
+    assert.equal(activeForApp1, 1);
+    assert.deepEqual(started.map((e) => [e.applicationId, e.state]), [["1", "connected"], ["1", "reconnecting"]]);
+
+    // App 2 is independent and must not be blocked by app 1's slow POST.
+    ws2.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    ws2.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "s2", resume_gateway_url: "wss://r2" } });
+    await Promise.resolve();
+    assert.ok(committed.some((e) => e.applicationId === "2" && e.state === "connected"));
+
+    // App 1 opens replacement socket and completes RESUMED while reconnecting POST is still in flight.
+    await pool.onAlarm();
+    const ws1b = sockets[2]!;
+    ws1b.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    ws1b.receive({ op: GatewayOp.DISPATCH, t: "RESUMED", s: 2, d: {} });
+    // Even if another close + resume occurs before the first POST settles, intermediate states coalesce to connected.
+    ws1b.simulateClose(1006);
+    await pool.onAlarm();
+    const ws1c = sockets[3]!;
+    ws1c.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    ws1c.receive({ op: GatewayOp.DISPATCH, t: "RESUMED", s: 3, d: {} });
+
+    // No concurrent call was started for app 1 while the first reconnecting POST was in flight.
+    assert.equal(activeForApp1, 1);
+    assert.equal(peakForApp1, 1);
+    assert.deepEqual(
+      started.filter((e) => e.applicationId === "1").map((e) => e.state),
+      ["connected", "reconnecting"],
+    );
+
+    // Release the slow reconnecting POST: connected flushes strictly afterward, never inverted.
+    releaseSlowReconnect();
+    await ctx.flush();
+    assert.equal(peakForApp1, 1);
+    assert.deepEqual(
+      committed.filter((e) => e.applicationId === "1").map((e) => [e.state, e.detail]),
+      [
+        ["connected", null],
+        ["reconnecting", "Discord asked for a reconnect"],
+        ["connected", null],
+      ],
+    );
+  });
+
+  it("does not update reportedState optimistically on failure, retries drifted state on onAlarm(), and guards stale/4004 connections", async () => {
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    const reported: AppGatewayStateEvent[] = [];
+    const errors: unknown[] = [];
+    const needsToken: AppNeedsTokenEvent[] = [];
+    let failCount = 2;
+    let clock = 1_700_000_000_000;
+
+    const pool = new AppGatewayPoolController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      now: () => clock,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      onError: (err) => { errors.push(err); },
+      onNeedsToken: (ev) => { needsToken.push(ev); },
+      onGatewayState: async (event) => {
+        if (failCount > 0) {
+          failCount--;
+          throw new Error("503 Hyperdrive unavailable");
+        }
+        reported.push(event);
+      },
+    });
+
+    await pool.reconcile([{ applicationId: "1", token: "tok-1", generation: 1, intents: EDGE_INTENTS }]);
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "s1" } });
+    await ctx.flush();
+
+    // First attempt failed -> nothing persisted, error surfaced, no tight retry loop.
+    assert.equal(reported.length, 0);
+    assert.equal(errors.length, 1);
+
+    // First alarm retries and fails again; second alarm retries and succeeds.
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.equal(reported.length, 0);
+    assert.equal(errors.length, 2);
+
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.deepEqual(reported, [{ applicationId: "1", generation: 1, state: "connected", detail: null }]);
+
+    // Once acknowledged, subsequent alarms do not re-report the same state.
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.equal(reported.length, 1);
+
+    // Fatal close (offline) also retries on onAlarm() if its first POST fails transiently.
+    failCount = 1;
+    sockets[0]!.simulateClose(4010);
+    await ctx.flush();
+    assert.equal(reported.length, 1);
+    assert.equal(errors.length, 3);
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.deepEqual(reported.at(-1), {
+      applicationId: "1",
+      generation: 1,
+      state: "offline",
+      detail: "Discord closed the connection with fatal code 4010",
+    });
+
+    // Stale connection guard: if generation bumps while a failed state is pending, old connection stops retrying.
+    failCount = 1;
+    await pool.reconcile([{ applicationId: "1", token: "tok-2", generation: 2, intents: EDGE_INTENTS }]);
+    const gen2Ws = sockets[1]!;
+    gen2Ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    gen2Ws.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "s2" } });
+    await ctx.flush();
+    assert.equal(reported.length, 2); // gen 2 READY failed transiently
+
+    // Bump to gen 3 before alarm runs: gen 2 must never retry or report after replacement.
+    await pool.reconcile([{ applicationId: "1", token: "tok-3", generation: 3, intents: EDGE_INTENTS }]);
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.equal(reported.length, 2);
+    assert.ok(reported.every((e) => e.generation !== 2));
+
+    // If 4004 arrives while a reconnecting POST is in flight, needs_token waits for it so offline is never overwritten.
+    const order: string[] = [];
+    let releaseInFlight!: () => void;
+    const inFlightGate = new Promise<void>((resolve) => { releaseInFlight = resolve; });
+    const ctx2 = new MockDurableObjectState("app-pool-0");
+    const sockets2: MockWebSocket[] = [];
+    const pool2 = new AppGatewayPoolController({
+      storage: ctx2.storage,
+      waitUntil: (p) => ctx2.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets2.push(ws); return ws; },
+      onGatewayState: async (ev) => {
+        order.push(`gateway:start:${ev.state}`);
+        if (ev.state === "reconnecting") await inFlightGate;
+        order.push(`gateway:done:${ev.state}`);
+      },
+      onNeedsToken: async () => {
+        order.push("needs_token");
+      },
+    });
+    await pool2.reconcile([{ applicationId: "1", token: "tok", generation: 1, intents: EDGE_INTENTS }]);
+    sockets2[0]!.simulateClose(1006);
+    await pool2.onAlarm();
+    sockets2[1]!.simulateClose(4004);
+    await Promise.resolve();
+    assert.deepEqual(order, ["gateway:start:reconnecting"]);
+    releaseInFlight();
+    await ctx2.flush();
+    assert.deepEqual(order, ["gateway:start:reconnecting", "gateway:done:reconnecting", "needs_token"]);
+    assert.equal(needsToken.length, 0);
+  });
+
+  it("skips noisy reconnecting reports on fast 0 ms OP 7 reconnects and flushes reconnecting if stalled or backed off", async (t) => {
+    const start = 1_700_000_000_000;
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start });
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    const states: AppGatewayStateEvent[] = [];
+
+    const pool = new AppGatewayPoolController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      jitter: false,
+      connectWaveDelayMs: 0,
+      reconnectBaseMs: 1_000,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      onGatewayState: (ev) => { states.push(ev); },
+    });
+
+    await pool.reconcile([{ applicationId: "1", token: "tok", generation: 1, intents: EDGE_INTENTS }]);
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "s1", resume_gateway_url: "wss://r" } });
+    await ctx.flush();
+    assert.deepEqual(states, [{ applicationId: "1", generation: 1, state: "connected", detail: null }]);
+
+    // 1. Routine OP 7 RECONNECT resumes in 150 ms -> zero noisy reconnecting/connected writes!
+    sockets[0]!.receive({ op: GatewayOp.RECONNECT });
+    t.mock.timers.tick(0);
+    await Promise.resolve();
+    assert.equal(sockets.length, 2);
+    t.mock.timers.tick(150);
+    sockets[1]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[1]!.receive({ op: GatewayOp.DISPATCH, t: "RESUMED", s: 2, d: {} });
+    t.mock.timers.tick(DEFAULT_RECONNECT_REPORT_DELAY_MS + 1_000);
+    await ctx.flush();
+    assert.equal(states.length, 1, "fast 0 ms OP 7 resume emits no transient reconnecting or redundant connected");
+
+    // 2. Stalled 0 ms OP 7 reconnect -> grace timer flushes reconnecting after DEFAULT_RECONNECT_REPORT_DELAY_MS (5 s).
+    sockets[1]!.receive({ op: GatewayOp.RECONNECT });
+    t.mock.timers.tick(0);
+    await Promise.resolve();
+    assert.equal(sockets.length, 3);
+    t.mock.timers.tick(DEFAULT_RECONNECT_REPORT_DELAY_MS - 1);
+    await ctx.flush();
+    assert.equal(states.length, 1, "still inside grace period");
+    t.mock.timers.tick(1);
+    await ctx.flush();
+    assert.deepEqual(states.slice(1), [
+      { applicationId: "1", generation: 1, state: "reconnecting", detail: "Discord asked for a reconnect" },
+    ]);
+
+    // Once it later resumes, connected is reported.
+    sockets[2]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[2]!.receive({ op: GatewayOp.DISPATCH, t: "RESUMED", s: 3, d: {} });
+    await ctx.flush();
+    assert.deepEqual(states.at(-1), { applicationId: "1", generation: 1, state: "connected", detail: null });
+
+    // 3. Fast 0 ms reconnect followed immediately by a second close (backoff > 0) reports reconnecting right away.
+    sockets[2]!.receive({ op: GatewayOp.RECONNECT });
+    t.mock.timers.tick(0);
+    await Promise.resolve();
+    assert.equal(sockets.length, 4);
+    t.mock.timers.tick(200);
+    sockets[3]!.simulateClose(1006);
+    await ctx.flush();
+    assert.deepEqual(states.at(-1), {
+      applicationId: "1",
+      generation: 1,
+      state: "reconnecting",
+      detail: "Discord closed the connection (1006)",
+    });
+
+    await pool.stop();
+
+    // 4. Even with internal timers disabled, onAlarm() flushes a deferred reconnecting report once its grace elapses.
+    let clock = start;
+    const ctx2 = new MockDurableObjectState("app-pool-0");
+    const sockets2: MockWebSocket[] = [];
+    const states2: AppGatewayStateEvent[] = [];
+    const pool2 = new AppGatewayPoolController({
+      storage: ctx2.storage,
+      waitUntil: (p) => ctx2.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      reconnectReportDelayMs: DEFAULT_RECONNECT_REPORT_DELAY_MS,
+      now: () => clock,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets2.push(ws); return ws; },
+      onGatewayState: (ev) => { states2.push(ev); },
+    });
+    await pool2.reconcile([{ applicationId: "1", token: "tok", generation: 1, intents: EDGE_INTENTS }]);
+    sockets2[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets2[0]!.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "s1" } });
+    await ctx2.flush();
+    sockets2[0]!.receive({ op: GatewayOp.RECONNECT });
+    clock += DEFAULT_RECONNECT_REPORT_DELAY_MS - 1;
+    await pool2.onAlarm();
+    await ctx2.flush();
+    assert.equal(states2.length, 1);
+    clock += 1;
+    await pool2.onAlarm();
+    await ctx2.flush();
+    assert.deepEqual(states2.slice(1), [
+      { applicationId: "1", generation: 1, state: "reconnecting", detail: "Discord asked for a reconnect" },
+    ]);
+  });
+
+  it("sets a descriptive statusDetail on OP 9 INVALID_SESSION so reconnecting events never log detail: null", async () => {
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    const states: AppGatewayStateEvent[] = [];
+
+    const pool = new AppGatewayPoolController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      jitter: false,
+      reconnectBaseMs: 1_000,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      onGatewayState: (ev) => { states.push(ev); },
+    });
+
+    await pool.reconcile([{ applicationId: "1", token: "tok", generation: 1, intents: EDGE_INTENTS }]);
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "s1" } });
+    await ctx.flush();
+
+    sockets[0]!.receive({ op: GatewayOp.INVALID_SESSION, d: false });
+    await ctx.flush();
+    assert.deepEqual(states.at(-1), {
+      applicationId: "1",
+      generation: 1,
+      state: "reconnecting",
+      detail: "Discord invalidated the session",
+    });
+    assert.equal(pool.status().apps["1"]!.statusDetail, "Discord invalidated the session");
   });
 
   it("shards BYO apps deterministically across 16 pools", () => {

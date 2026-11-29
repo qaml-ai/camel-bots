@@ -61,6 +61,7 @@ export const DEFAULT_POOL_COUNT = 16;
 export const DEFAULT_RECONCILE_INTERVAL_MS = 60_000;
 export const DEFAULT_CONNECT_CONCURRENCY = 4;
 export const DEFAULT_IDENTIFIES_PER_DAY = 50;
+export const DEFAULT_RECONNECT_REPORT_DELAY_MS = 5_000;
 const DEFAULT_CONNECT_WAVE_DELAY_MS = 250;
 const MAX_ALARM_RECONNECTS = 32;
 const DEFAULT_MAX_PRESENCES_PER_APP = 500;
@@ -254,6 +255,8 @@ export interface AppGatewayPoolControllerOptions {
   handshakeTimeoutMs?: number;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
+  /** Grace period before reporting `reconnecting` on an immediate (0 ms) reconnect, skipping noise from fast resumes. */
+  reconnectReportDelayMs?: number;
   /** Legacy name for connectBatchSize. */
   connectConcurrency?: number;
   connectBatchSize?: number;
@@ -277,6 +280,12 @@ export interface AppGatewayPoolControllerOptions {
   /** Each change of an app's gateway state (deduplicated per connection): recorded on the app by the control plane. */
   onGatewayState?: (event: AppGatewayStateEvent) => void | Promise<void>;
   onError?: (error: unknown) => void;
+}
+
+interface DesiredGatewayState {
+  state: AppGatewayStateEvent["state"];
+  detail: string | null;
+  key: string;
 }
 
 interface ManagedAppConnection {
@@ -319,8 +328,18 @@ interface ManagedAppConnection {
   nextReconnectAt: number | null;
   lastCloseCode: number | null;
   statusDetail: string | null;
-  /** The last (state, detail) sent through onGatewayState, so the same state is not reported twice. */
+  /** The last (state, detail) acknowledged by onGatewayState, so the same state is not reported twice. */
   reportedState: string | null;
+  /** Latest state waiting to be reported to the control plane (coalesced and serialized per connection). */
+  desiredState: DesiredGatewayState | null;
+  /** True while a single serialized onGatewayState call is in flight for this connection. */
+  reportInFlight: boolean;
+  /** Active state-report drain promise, awaited before 4004 needs_token so it cannot overwrite offline. */
+  reportPromise: Promise<void> | null;
+  /** Earliest timestamp a deferred `reconnecting` report may flush (grace period for fast 0 ms reconnects). */
+  reportDueAt: number | null;
+  /** Timer that flushes a deferred `reconnecting` report once its grace period expires. */
+  stateReportTimer: ReturnType<typeof setTimeout> | null;
   dispatchCount: number;
   lastDispatchAt: number | null;
 
@@ -395,6 +414,7 @@ export class AppGatewayPoolController {
   readonly #handshakeTimeoutMs: number;
   readonly #reconnectBaseMs: number;
   readonly #reconnectMaxMs: number;
+  readonly #reconnectReportDelayMs: number;
   readonly #connectBatchSize: number;
   readonly #connectWaveDelayMs: number;
   readonly #maxPresencesPerApp: number;
@@ -456,12 +476,17 @@ export class AppGatewayPoolController {
     this.#useInternalTimers = options.useInternalTimers ?? true;
     this.#connectBatchSize = options.connectBatchSize ?? options.connectConcurrency ?? DEFAULT_CONNECT_CONCURRENCY;
     this.#connectWaveDelayMs = this.#useInternalTimers ? options.connectWaveDelayMs ?? DEFAULT_CONNECT_WAVE_DELAY_MS : 0;
+    this.#reconnectReportDelayMs =
+      options.reconnectReportDelayMs ?? (this.#useInternalTimers ? DEFAULT_RECONNECT_REPORT_DELAY_MS : 0);
     this.#maxPresencesPerApp = options.maxPresencesPerApp ?? DEFAULT_MAX_PRESENCES_PER_APP;
     if (!Number.isSafeInteger(this.#connectBatchSize) || this.#connectBatchSize < 1) {
       throw new RangeError("connectBatchSize must be a positive integer");
     }
     if (!Number.isFinite(this.#connectWaveDelayMs) || this.#connectWaveDelayMs < 0) {
       throw new RangeError("connectWaveDelayMs must be a non-negative number");
+    }
+    if (!Number.isFinite(this.#reconnectReportDelayMs) || this.#reconnectReportDelayMs < 0) {
+      throw new RangeError("reconnectReportDelayMs must be a non-negative number");
     }
     if (!Number.isSafeInteger(this.#maxPresencesPerApp) || this.#maxPresencesPerApp < 0) {
       throw new RangeError("maxPresencesPerApp must be a non-negative integer");
@@ -720,6 +745,8 @@ export class AppGatewayPoolController {
 
     const dueReconnects: ManagedAppConnection[] = [];
     for (const conn of this.#connections.values()) {
+      // Retry any state report that previously failed transiently, or flush a deferred reconnecting report once due.
+      this.#flushState(conn);
       if (conn.stopped || conn.state === "needs_token" || conn.state === "fatal") {
         continue;
       }
@@ -947,6 +974,11 @@ export class AppGatewayPoolController {
       lastCloseCode: null,
       statusDetail: exhaustedUntil !== null ? exhaustedDetail(exhaustedUntil) : null,
       reportedState: null,
+      desiredState: null,
+      reportInFlight: false,
+      reportPromise: null,
+      reportDueAt: null,
+      stateReportTimer: null,
       dispatchCount: 0,
       lastDispatchAt: null,
       identifies,
@@ -1071,6 +1103,7 @@ export class AppGatewayPoolController {
       case GatewayOp.INVALID_SESSION: {
         const resumable = payload.d === true;
         if (!resumable) this.#clearSession(conn);
+        conn.statusDetail = "Discord invalidated the session";
         const delayMs = resumable ? 0 : this.#jitter ? 1_000 + Math.floor(Math.random() * 4_000) : this.#reconnectBaseMs;
         this.#reconnectConnection(conn, resumable, delayMs);
         return;
@@ -1215,21 +1248,26 @@ export class AppGatewayPoolController {
     // 4004: invalid / reset bot token -> mark needs_token and stop retrying.
     if (code === 4004) {
       conn.stopped = true;
+      this.#clearStateReportTimer(conn);
+      conn.desiredState = null;
+      conn.reportDueAt = null;
       this.#releasePresences(conn);
       conn.state = "needs_token";
       conn.statusDetail = "Discord refused the bot token (4004)";
       this.#clearSession(conn);
       if (this.#onNeedsToken) {
-        this.#track(
-          Promise.resolve(
-            this.#onNeedsToken({
-              applicationId: conn.applicationId,
-              generation: conn.generation,
-              code: 4004,
-              detail: conn.statusDetail,
-            }),
-          ),
-        );
+        const pendingReport = conn.reportPromise;
+        const event: AppNeedsTokenEvent = {
+          applicationId: conn.applicationId,
+          generation: conn.generation,
+          code: 4004,
+          detail: conn.statusDetail,
+        };
+        const run = async () => {
+          if (pendingReport) await pendingReport.catch(() => {});
+          await this.#onNeedsToken!(event);
+        };
+        this.#track(run());
       }
       return;
     }
@@ -1296,6 +1334,7 @@ export class AppGatewayPoolController {
     const beat = () => {
       if (!conn.ws || conn.ws.readyState !== WS_OPEN) return;
       if (!conn.acked) {
+        conn.statusDetail = "Discord stopped answering heartbeats";
         this.#reconnectConnection(conn, true);
         return;
       }
@@ -1336,15 +1375,17 @@ export class AppGatewayPoolController {
 
   #scheduleReconnect(conn: ManagedAppConnection, delayOverrideMs?: number): void {
     if (conn.stopped || this.#stopped) return;
+    const attempts = conn.reconnectAttempts;
     const delayMs =
       delayOverrideMs ??
-      (conn.reconnectAttempts === 0
+      (attempts === 0
         ? 0
-        : Math.min(this.#reconnectMaxMs, this.#reconnectBaseMs * 2 ** (conn.reconnectAttempts - 1)));
+        : Math.min(this.#reconnectMaxMs, this.#reconnectBaseMs * 2 ** (attempts - 1)));
     conn.reconnectAttempts++;
     conn.state = "reconnecting";
     conn.nextReconnectAt = this.#now() + delayMs;
-    this.#reportState(conn, "reconnecting", conn.statusDetail);
+    const reportDelayMs = delayMs === 0 && attempts === 0 ? this.#reconnectReportDelayMs : 0;
+    this.#reportState(conn, "reconnecting", conn.statusDetail, reportDelayMs);
 
     if (!this.#useInternalTimers) return;
     this.#clearReconnectTimer(conn);
@@ -1360,6 +1401,9 @@ export class AppGatewayPoolController {
     conn.stopped = true;
     conn.live = false;
     conn.state = "stopped";
+    this.#clearStateReportTimer(conn);
+    conn.desiredState = null;
+    conn.reportDueAt = null;
     this.#releasePresences(conn);
     this.#pendingSocketOpens.get(conn)?.complete();
     this.#pendingSocketOpens.delete(conn);
@@ -1458,17 +1502,117 @@ export class AppGatewayPoolController {
     this.#waitUntil(promise.catch((err) => this.#onError(err)));
   }
 
-  /** The app's record told of its gateway state (once per change): the control plane writes it, never this DO. */
-  #reportState(conn: ManagedAppConnection, state: AppGatewayStateEvent["state"], detail: string | null): void {
-    if (!this.#onGatewayState) return;
-    const key = `${state}\0${detail ?? ""}`;
-    if (conn.reportedState === key) return;
-    conn.reportedState = key;
-    this.#track(
-      Promise.resolve(
-        this.#onGatewayState({ applicationId: conn.applicationId, generation: conn.generation, state, detail }),
-      ),
+  #clearStateReportTimer(conn: ManagedAppConnection): void {
+    if (conn.stateReportTimer !== null) {
+      clearTimeout(conn.stateReportTimer);
+      conn.stateReportTimer = null;
+    }
+  }
+
+  #isActiveConnection(conn: ManagedAppConnection): boolean {
+    return (
+      !this.#stopped &&
+      conn.state !== "stopped" &&
+      conn.state !== "needs_token" &&
+      this.#connections.get(conn.applicationId) === conn
     );
+  }
+
+  #armStateReportTimer(conn: ManagedAppConnection, delayMs: number): void {
+    this.#clearStateReportTimer(conn);
+    if (!this.#useInternalTimers) return;
+    conn.stateReportTimer = setTimeout(() => {
+      conn.stateReportTimer = null;
+      if (!this.#isActiveConnection(conn) || !conn.desiredState) return;
+      if (conn.reportDueAt !== null) {
+        const remaining = conn.reportDueAt - this.#now();
+        if (remaining > 0) {
+          this.#armStateReportTimer(conn, remaining);
+          return;
+        }
+        conn.reportDueAt = null;
+      }
+      this.#flushState(conn);
+    }, delayMs);
+  }
+
+  /**
+   * Queues the latest gateway state for `conn` and flushes at most one serialized `#onGatewayState` call at a time.
+   * Intermediate transitions while a request is in flight coalesce into the newest desired state, preventing a slow
+   * `reconnecting` POST from overtaking a newer `connected` POST. `reportedState` is updated only after a call
+   * succeeds; transient failures are retried by `onAlarm()`.
+   */
+  #reportState(
+    conn: ManagedAppConnection,
+    state: AppGatewayStateEvent["state"],
+    detail: string | null,
+    delayMs = 0,
+  ): void {
+    if (!this.#onGatewayState || !this.#isActiveConnection(conn)) return;
+    const key = `${state}\0${detail ?? ""}`;
+    conn.desiredState = { state, detail, key };
+    this.#clearStateReportTimer(conn);
+    conn.reportDueAt = null;
+
+    if (delayMs > 0) {
+      if (conn.reportedState === key && !conn.reportInFlight) return;
+      conn.reportDueAt = this.#now() + delayMs;
+      this.#armStateReportTimer(conn, delayMs);
+      return;
+    }
+
+    this.#flushState(conn);
+  }
+
+  #flushState(conn: ManagedAppConnection): void {
+    if (!this.#onGatewayState || conn.reportInFlight) return;
+    if (!this.#isActiveConnection(conn)) return;
+    if (!conn.desiredState) return;
+    if (conn.reportDueAt !== null) {
+      if (this.#now() < conn.reportDueAt) return;
+      conn.reportDueAt = null;
+      this.#clearStateReportTimer(conn);
+    }
+    if (conn.reportedState === conn.desiredState.key) return;
+
+    conn.reportInFlight = true;
+    const task = this.#drainStateReports(conn);
+    conn.reportPromise = task;
+    this.#track(task);
+  }
+
+  async #drainStateReports(conn: ManagedAppConnection): Promise<void> {
+    try {
+      while (this.#isActiveConnection(conn) && this.#onGatewayState) {
+        const target = conn.desiredState;
+        if (!target) break;
+        if (conn.reportDueAt !== null) {
+          if (this.#now() < conn.reportDueAt) break;
+          conn.reportDueAt = null;
+          this.#clearStateReportTimer(conn);
+        }
+        if (conn.reportedState === target.key) break;
+        try {
+          await this.#onGatewayState({
+            applicationId: conn.applicationId,
+            generation: conn.generation,
+            state: target.state,
+            detail: target.detail,
+          });
+        } catch (error) {
+          // Clear reportedState so a newer transition or the next alarm reconciles Postgres; never hot-loop on the same target.
+          conn.reportedState = null;
+          this.#onError(error);
+          if (!conn.desiredState || conn.desiredState.key === target.key) break;
+          continue;
+        }
+        if (!this.#isActiveConnection(conn)) break;
+        conn.reportedState = target.key;
+      }
+    } finally {
+      conn.reportInFlight = false;
+      conn.reportPromise = null;
+    }
   }
 }
 
