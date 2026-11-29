@@ -2721,6 +2721,11 @@ export interface components {
                     plan: string;
                     pro?: string;
                 };
+                /**
+                 * @description Whether free AI resets daily (day) or monthly on the 1st UTC (month)
+                 * @enum {string}
+                 */
+                freePeriod?: "day" | "month";
             };
         };
         OpsRows: {
@@ -5105,6 +5110,8 @@ export interface components {
         CreditsToday: {
             day: string;
             resetsAt: string;
+            /** @enum {string} */
+            period?: "day" | "month";
             balance: number | null;
             pools: {
                 pool: string;
@@ -5159,6 +5166,8 @@ export interface components {
             today: {
                 day: string;
                 resetsAt: string;
+                /** @enum {string} */
+                period?: "day" | "month";
                 pools: {
                     pool: string;
                     freeCredits: number;

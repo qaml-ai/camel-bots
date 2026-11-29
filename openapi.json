@@ -8102,6 +8102,14 @@
                   "pack2500",
                   "plan"
                 ]
+              },
+              "freePeriod": {
+                "description": "Whether free AI resets daily (day) or monthly on the 1st UTC (month)",
+                "type": "string",
+                "enum": [
+                  "day",
+                  "month"
+                ]
               }
             },
             "required": [
@@ -17259,6 +17267,13 @@
           "resetsAt": {
             "type": "string"
           },
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month"
+            ]
+          },
           "balance": {
             "nullable": true,
             "type": "integer",
@@ -17501,6 +17516,13 @@
               },
               "resetsAt": {
                 "type": "string"
+              },
+              "period": {
+                "type": "string",
+                "enum": [
+                  "day",
+                  "month"
+                ]
               },
               "pools": {
                 "type": "array",
