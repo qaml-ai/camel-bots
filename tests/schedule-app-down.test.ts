@@ -47,7 +47,7 @@ test("the rows of a bot whose own app is deleted or needs a token are not claime
   assert.ok(ms !== null && ms > 500_000, `next due in ${ms} ms: the ready bots' in 10 minutes, not the down apps' overdue rows`);
 });
 
-test("a taken or exhausted alarm of a down app is still claimed, to be dropped", async () => {
+test("a taken or exhausted alarm of a down app is still claimed: the taken one released, the exhausted one dropped", async () => {
   const { db, schedules } = await setup();
   await schedules.at("btok", "taken", 1_000);
   await schedules.at("btok", "spent", 1_000);
@@ -56,8 +56,10 @@ test("a taken or exhausted alarm of a down app is still claimed, to be dropped",
   await db.query("update bot_schedules set taken_at = now() - interval '2 hours' where name = 'taken'");
   await db.query("update bot_schedules set attempts = $1 where name = 'spent'", [SCHEDULE_LIMITS.alarmAttempts]);
   assert.deepEqual(await schedules.claimDue(), []);
-  assert.deepEqual((await db.query("select name from bot_schedules order by name")).rows, [{ name: "waits" }]);
-  assert.equal((await db.query("select count(*)::int as n from ops_events where kind = 'alarm_dropped'")).rows[0].n, 2);
+  // Taken an hour and never done, with starts left: released to wait for the app like the rest; out of starts: dropped.
+  assert.deepEqual((await db.query("select name, claim, taken_at from bot_schedules order by name")).rows, [{ name: "taken", claim: null, taken_at: null }, { name: "waits", claim: null, taken_at: null }]);
+  assert.equal((await db.query("select count(*)::int as n from ops_events where kind = 'alarm_dropped'")).rows[0].n, 1);
+  assert.deepEqual(await schedules.claimDue(), [], "released, it waits for the app as the others do");
 });
 
 test("once the app is ready again, a schedule runs once for the time it waited at and goes on at its cadence; its alarm fires late", async () => {

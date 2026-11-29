@@ -14,15 +14,23 @@ export const SCHEDULE_LIMITS = Object.freeze({
   alarmsPerBot: 2_000, minDelayMs: 1_000, maxDelayMs: 365 * 24 * 3600_000,
   /** `data`'s JSON, in bytes. */
   dataBytes: 4_096,
-  /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
+  /**
+   * A claimed alarm the owner has not taken yet is claimable again after this. `attempts` counts the times its handler
+   * was started (`take`), not its claims: a lease that lapsed before the owner took it (the queue or the claimer slow,
+   * never the bot's code) costs nothing. At `alarmAttempts` starts that never finished (`done`, `retry`) it is dropped.
+   */
   alarmLeaseMs: 120_000, alarmAttempts: 10,
   /**
    * An alarm whose handler failed on the platform's side (`retry`) fires again after 2, 4, 8 and 16 minutes: 5 runs in
-   * all over 30 minutes, then it is dropped. Counted in `attempts`, which counts claims: a claim whose lease lapsed
-   * before its owner took it (`alarmLeaseMs`) uses one of the 5 and doubles the next wait, so such an alarm gets fewer
-   * runs, never more. Counting runs apart needs a column of their own.
+   * all over 30 minutes, then it is dropped. Counted in `attempts` (starts).
    */
   alarmRetries: 5, alarmRetryMs: 120_000,
+  /**
+   * A claimed or taken alarm whose dispatch threw on the platform's side before its handler finished (`release`: a
+   * shard or workerd error, a lost database connection, a Durable Object's internal error) fires again after this,
+   * with its claim cleared; the start it made, if any, is counted, the throw is not held against it.
+   */
+  alarmReleaseMs: 30_000,
 });
 
 /** Server storage gets room for 50 schedules of each kind per installed server, still counted per bot. */
@@ -362,15 +370,17 @@ export class Schedules {
             const jitterMs = row.source === "manifest" && row.cron !== null ? scheduleJitterMs(row.bot, row.name, row.guild) : 0;
             events.push({ ...base, scheduledAt: scheduledAt.getTime(), ...(jitterMs > 0 ? { jitterMs } : {}) });
           }
-        } else if (row.taken_at) {
-          // Taken an hour ago and never done: its retries were given up on.
+        } else if (row.taken_at && row.attempts < SCHEDULE_LIMITS.alarmAttempts) {
+          // Taken an hour ago and never done: the owner died with it, or threw and never released it. The start is
+          // counted; the alarm is claimed again by the next claim (its claim cleared, so the lost run cannot take it).
+          await client.query("update bot_schedules set claim = null, taken_at = null, next_at = now() where bot = $1 and name = $2 and guild is not distinct from $3", [row.bot, row.name, row.guild]);
+          console.error(JSON.stringify({ type: "alarm_released", bot: row.bot, name: row.name, reason: "taken", attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
+        } else if (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts) {
+          // Started `alarmAttempts` times and never finished: dropped, with what it was set with, so it can be put back.
+          const reason = row.taken_at ? "taken" : "attempts";
           await client.query("delete from bot_schedules where bot = $1 and name = $2 and guild is not distinct from $3", [row.bot, row.name, row.guild]);
-          await client.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [row.bot, { name: row.name, taken: true, scheduledAt: row.fire_at }]);
-          console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, taken: true, scheduledAt: (row.fire_at as Date).toISOString() }));
-        } else if (row.attempts >= SCHEDULE_LIMITS.alarmAttempts) {
-          await client.query("delete from bot_schedules where bot = $1 and name = $2 and guild is not distinct from $3", [row.bot, row.name, row.guild]);
-          await client.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [row.bot, { name: row.name, attempts: row.attempts, scheduledAt: row.fire_at }]);
-          console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
+          await client.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [row.bot, { name: row.name, reason, ...(reason === "taken" ? { taken: true } : {}), attempts: row.attempts, scheduledAt: row.fire_at, guild: row.guild, data: row.data }]);
+          console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, reason, attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
         } else {
           const claim = randomUUID();
           alarmUpdates.push({ bot: row.bot, name: row.name, guildKey, claim, nextAt: new Date(now.getTime() + SCHEDULE_LIMITS.alarmLeaseMs) });
@@ -394,7 +404,7 @@ export class Schedules {
       if (alarmUpdates.length > 0) {
         await client.query(
           `update bot_schedules as s
-           set claim = v.claim, next_at = v.next_at, attempts = s.attempts + 1
+           set claim = v.claim, next_at = v.next_at
            from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::timestamptz[]) as v(bot, name, guild_key, claim, next_at)
            where s.bot = v.bot and s.name = v.name and s.guild_key = v.guild_key`,
           [
@@ -433,9 +443,28 @@ export class Schedules {
       return !paused.rowCount;
     }
     const { rowCount } = await this.db.query(`
-      update bot_schedules set taken_at = coalesce(taken_at, now()), next_at = now() + interval '1 hour'
+      update bot_schedules set taken_at = coalesce(taken_at, now()), next_at = now() + interval '1 hour', attempts = attempts + case when taken_at is null then 1 else 0 end
       where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4`, [event.bot, event.name, event.claim ?? null, event.guild]);
     return rowCount === 1;
+  }
+
+  /**
+   * A claimed (maybe taken) alarm whose dispatch threw on the platform's side (the shard, workerd, the database, a
+   * Durable Object), before or after its handler ran: clear the claim and fire it again after `alarmReleaseMs`, with no
+   * attempt held against it beyond the start `take` counted. Nothing for one cancelled, replaced or claimed again since
+   * (the claim no longer matches). Whether it was released. The Workers node calls this where Node's Inbox retried the
+   * same claim itself; without it a thrown dispatch left the alarm taken, to be dropped an hour on (2026-11-28: 291).
+   */
+  async release(event: ScheduleEvent, reason = "platform"): Promise<boolean> {
+    if (!event.once) return false;
+    const { rows: [row] } = await this.db.query<{ attempts: number; next_at: Date }>(`
+      update bot_schedules set claim = null, taken_at = null, next_at = now() + make_interval(secs => $5 / 1000.0)
+      where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4 returning attempts, next_at`,
+      [event.bot, event.name, event.claim ?? null, event.guild, SCHEDULE_LIMITS.alarmReleaseMs]);
+    if (!row) return false;
+    console.error(JSON.stringify({ type: "alarm_released", bot: event.bot, name: event.name, reason, attempts: row.attempts, nextAt: row.next_at.toISOString() }));
+    this.onSet?.(row.next_at, "alarm");
+    return true;
   }
 
   /** After a taken alarm's handler ran (and its writes, if any, committed): delete it, unless replaced meanwhile. */
@@ -471,10 +500,10 @@ export class Schedules {
     // Deleted and recorded in one statement: asked twice, the second finds no row and records nothing.
     const { rows: [dropped] } = await retrying(() => this.db.query<{ attempts: number; fire_at: Date }>(`
       with dropped as (
-        delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4 returning attempts, fire_at
+        delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4 returning attempts, fire_at, guild, data
       ), recorded as (
         insert into ops_events (kind, subject, detail)
-        select 'alarm_dropped', $1, jsonb_build_object('name', $2::text, 'attempts', attempts, 'failed', true, 'scheduledAt', fire_at) from dropped
+        select 'alarm_dropped', $1, jsonb_build_object('name', $2::text, 'reason', 'failed', 'attempts', attempts, 'failed', true, 'scheduledAt', fire_at, 'guild', guild, 'data', data) from dropped
       )
       select attempts, fire_at from dropped`, [event.bot, event.name, event.claim ?? null, event.guild]));
     if (!dropped) return false;

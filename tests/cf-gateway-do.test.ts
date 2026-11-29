@@ -8,6 +8,7 @@ import {
   Intents,
   SharedGatewayController,
   SharedGatewayDO,
+  type SharedGatewayStatusEvent,
   WS_OPEN,
   trimGatewayEnvelope,
   type DurableObjectStateLike,
@@ -28,6 +29,7 @@ import {
   appPoolIndex,
   appPoolName,
   partitionAppsByPool,
+  type AppGatewayStateEvent,
   type AppIntentRefusedEvent,
   type AppNeedsTokenEvent,
   type PoolAppSpec,
@@ -942,6 +944,53 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
   });
 });
 
+describe("SharedGatewayController status events", () => {
+  it("tells the control plane of each close, stall and fatal close, never of its own reconnect close", async () => {
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("shared-shard-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const status: SharedGatewayStatusEvent[] = [];
+    let clock = 10_000;
+    const controller = new SharedGatewayController({
+      storage, waitUntil: (p) => ctx.waitUntil(p), shardId: 0, totalShards: 1, token: "tok", intents: EDGE_INTENTS,
+      reconnectBaseMs: 1_000, useInternalTimers: false, jitter: false, now: () => clock,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      onStatus: (event) => { status.push(event); },
+      onError: () => {},
+    });
+    await controller.start();
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 20_000 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s1", resume_gateway_url: "wss://r", user: { id: "1" } } });
+    await ctx.flush();
+    assert.deepEqual(status, []);
+    // Discord closes: `closed` with the code.
+    sockets[0]!.simulateClose(1006);
+    await ctx.flush();
+    assert.deepEqual(status, [{ kind: "closed", code: 1006, shardId: 0, totalShards: 1 }]);
+    // The reconnect goes through; a zombie socket (heartbeat never acked) is a stall, and our own 4000 close is not a close of Discord's.
+    await controller.onAlarm();
+    assert.equal(sockets.length, 2);
+    sockets[1]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 20_000 } });
+    sockets[1]!.receive({ op: GatewayOp.DISPATCH, s: 2, t: "RESUMED", d: {} });
+    clock += 20_000;
+    await controller.onAlarm();
+    clock += 20_000;
+    await controller.onAlarm();
+    await ctx.flush();
+    assert.equal(sockets[1]!.closeCalls[0]?.code, 4000);
+    assert.deepEqual(status.slice(1), [{ kind: "stalled", shardId: 0, totalShards: 1 }]);
+    // A fatal close carries the code and the intents it was refused with.
+    clock += 1_000;
+    await controller.onAlarm();
+    const last = sockets.at(-1)!;
+    const errors = console.error;
+    console.error = () => {};
+    try { last.simulateClose(4004); await ctx.flush(); } finally { console.error = errors; }
+    assert.deepEqual(status.slice(2), [{ kind: "fatal", code: 4004, intents: EDGE_INTENTS, shardId: 0, totalShards: 1 }]);
+    assert.equal(controller.status().state, "fatal");
+  });
+});
+
 describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
   function poolApps(count: number, intents = EDGE_INTENTS): PoolAppSpec[] {
     return Array.from({ length: count }, (_, i) => ({ applicationId: String(i + 1), token: "tok", generation: 1, intents }));
@@ -1217,6 +1266,52 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
       assert.deepEqual(presenceApps, ["1", "2", "2"]);
     });
   }
+
+  it("reports each app's gateway state once per change: connected, reconnecting with why, offline when it stops trying", async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_700_000_000_000 });
+    t.mock.method(console, "error", () => {});
+    const ctx = new MockDurableObjectState("app-pool-0");
+    const sockets: MockWebSocket[] = [];
+    const states: AppGatewayStateEvent[] = [];
+    const pool = new AppGatewayPoolController({
+      storage: ctx.storage, waitUntil: (p) => ctx.waitUntil(p), poolCount: 1, useInternalTimers: false,
+      reconnectBaseMs: 1_000,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      onGatewayState: (event) => { states.push(event); },
+    });
+    await pool.reconcile([{ applicationId: "100000000000000001", token: "tok", generation: 3, intents: EDGE_INTENTS }]);
+    const a = sockets[0]!;
+    a.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    a.receive({ op: GatewayOp.DISPATCH, t: "READY", s: 1, d: { session_id: "sa", resume_gateway_url: "wss://r", user: { id: "9" } } });
+    await ctx.flush();
+    assert.deepEqual(states, [{ applicationId: "100000000000000001", generation: 3, state: "connected", detail: null }]);
+    // Discord closes: reconnecting, with the code. The same state again (a second close before READY) is not repeated.
+    a.simulateClose(1006);
+    await ctx.flush();
+    assert.deepEqual(states.slice(1), [{ applicationId: "100000000000000001", generation: 3, state: "reconnecting", detail: "Discord closed the connection (1006)" }]);
+    t.mock.timers.tick(1);
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.equal(sockets.length, 2);
+    const b = sockets[1]!;
+    b.simulateClose(1006);
+    await ctx.flush();
+    assert.equal(states.length, 2, "the same (state, detail) is reported once");
+    // Back: connected again (RESUMED counts as connected).
+    t.mock.timers.tick(5_000);
+    await pool.onAlarm();
+    await ctx.flush();
+    const c = sockets[2]!;
+    c.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    c.receive({ op: GatewayOp.DISPATCH, t: "RESUMED", s: 2, d: {} });
+    await ctx.flush();
+    assert.deepEqual(states.at(-1), { applicationId: "100000000000000001", generation: 3, state: "connected", detail: null });
+    // A fatal close (4010: invalid shard) stops the app: offline, with the code.
+    c.simulateClose(4010);
+    await ctx.flush();
+    assert.deepEqual(states.at(-1), { applicationId: "100000000000000001", generation: 3, state: "offline", detail: "Discord closed the connection with fatal code 4010" });
+    assert.equal(states.length, 4);
+  });
 
   it("shards BYO apps deterministically across 16 pools", () => {
     const sampleApps: Array<{ applicationId: string }> = [];
@@ -1602,12 +1697,10 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.equal(recJson.poolIndex, 5);
     assert.equal(recJson.total, 1);
 
-    // 4004 triggers status report over DISPATCH_SERVICE.
+    // READY reported the app connected; 4004 triggers the needs_token report, both over DISPATCH_SERVICE.
     sockets[0]!.simulateClose(4004);
     await ctx.flush();
-    assert.equal(statusReports.length, 1);
-    assert.equal(statusReports[0]!.event, "needs_token");
-    assert.equal(statusReports[0]!.applicationId, appId);
+    assert.deepEqual(statusReports.map((r) => [r.event, r.applicationId, r.state ?? null]), [["gateway", appId, "connected"], ["needs_token", appId, null]]);
 
     // GET /status returns pool overview.
     const statusRes = await poolDo.fetch(new Request("https://do/status", { headers: authHeaders }));

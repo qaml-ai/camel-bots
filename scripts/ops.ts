@@ -48,6 +48,8 @@
 //                                              servers already ran, as a new version through the normal checks (a write)
 //   scripts/ops.ts repair migrations <bot> --dry-run    what it would put back, with the checks run on the edited code
 //   scripts/ops.ts repair migrations --dry-run          bots failing on their steps in 24 hours: what it would fix, and can't (reads only)
+//   scripts/ops.ts repair alarms --dry-run [--since <ISO>] [--bot <id>]   the alarms dropped since 2026-11-24 it would put back
+//   scripts/ops.ts repair alarms [--since <ISO>] [--bot <id>] [reason...]  put them back, once each (a write)
 //   scripts/ops.ts repair migrations <bot> --steps <file.json> [--dry-run] [reason...]   for a step a version edited after
 //                                              it ran: set the exact lists in the file ({"migrations": [...], "sharedMigrations":
 //                                              [...]}, either or both) in place of the live version's, the same way (a write)
@@ -96,6 +98,7 @@ const args = process.argv.slice(2);
 const flag = (name: string) => { const at = args.indexOf(`--${name}`); if (at < 0) return undefined; const value = args[at + 1]; args.splice(at, value && !value.startsWith("--") ? 2 : 1); return value && !value.startsWith("--") ? value : ""; };
 const asJson = flag("json") !== undefined;
 const since = flag("since");
+const botFlag = flag("bot");
 const content = flag("content") !== undefined;
 const reason = flag("reason");
 const as = flag("as");
@@ -520,6 +523,39 @@ const commands: Record<string, () => Promise<void> | void> = {
     const [what, bot, ...words] = rest;
     // `--dry` (heal's spelling) is a dry run too; any other flag left over is a typo, never a reason or a real repair.
     const dryRunAsked = dryRun || dry;
+    if (what === "alarms") {
+      const alarmWords = [bot, ...words].filter((word): word is string => word !== undefined);
+      if (alarmWords.some(word => word.startsWith("--"))) die("usage: scripts/ops.ts repair alarms [--dry-run] [--since <ISO>] [--bot <id>] [reason...]");
+      const why = alarmWords.join(" ") || reason || "";
+      // One page (200 alarms, 20 s) per call: loop until `more` is false, adding each page's counts. Idempotent per drop, so a re-run resumes.
+      const result: any = { dryRun: dryRunAsked, since: "", candidates: 0, armed: 0, skipped: { notLive: 0, rearmed: 0, repaired: 0 }, refused: [], perBot: [], sample: [] };
+      const perBot = new Map<string, any>();
+      let after: string | undefined;
+      for (let pages = 1; ; pages++) {
+        const page = await get("repair/alarms", { method: "POST", body: { dryRun: dryRunAsked, ...(since ? { since } : {}), ...(botFlag ? { bot: botFlag } : {}), ...(why ? { reason: why } : {}), ...(after ? { after } : {}) } }, 300_000);
+        result.since = page.since;
+        result.candidates += page.candidates; result.armed += page.armed;
+        for (const key of ["notLive", "rearmed", "repaired"] as const) result.skipped[key] += page.skipped[key];
+        result.refused.push(...page.refused);
+        for (const row of page.perBot) {
+          const entry = perBot.get(row.bot) ?? { bot: row.bot, botName: row.botName, alarms: 0, drops: 0 };
+          entry.alarms += row.alarms; entry.drops += row.drops;
+          perBot.set(row.bot, entry);
+        }
+        if (result.sample.length < 20) result.sample.push(...page.sample.slice(0, 20 - result.sample.length));
+        if (!asJson) console.error(`page ${pages}: ${page.candidates} alarms, ${page.armed} ${page.dryRun ? "would be put back" : "put back"}${page.more ? "" : " (last)"}`);
+        if (!page.more) break;
+        if (!page.next || page.next === after) die("the repair made no progress; run it again");
+        after = page.next;
+      }
+      result.perBot = [...perBot.values()].sort((a, b) => b.drops - a.drops || a.bot.localeCompare(b.bot)).slice(0, 100);
+      if (asJson) return void console.log(JSON.stringify(result, null, 2));
+      console.log(`${result.dryRun ? "A dry run: nothing changed." : "Done."} Alarms dropped since ${result.since}: ${result.candidates}; ${result.dryRun ? "would put back" : "put back"} ${result.armed}; skipped ${result.skipped.notLive} (bot not live), ${result.skipped.rearmed} (set again since), ${result.skipped.repaired} (put back already); refused ${result.refused.length}.`);
+      table("per bot (most drops first)", result.perBot, 50);
+      table("sample", result.sample.map((row: any) => ({ bot: row.bot, name: row.botName, alarm: row.name, guild: row.guild ?? "", dropped: row.droppedAt, reason: row.reason, drops: row.drops, data: row.hasData ? "yes" : "no" })), 20);
+      if (result.refused.length) table("refused", result.refused, 20);
+      return;
+    }
     if (what !== "migrations" || (!bot && !dryRunAsked) || (stepsFile !== undefined && (!stepsFile || !bot)) || [bot, ...words].some(word => word?.startsWith("--"))) {
       die("usage: scripts/ops.ts repair migrations <bot> [--steps <file.json>] [--dry-run] [reason...], or repair migrations --dry-run (every failing bot)");
     }

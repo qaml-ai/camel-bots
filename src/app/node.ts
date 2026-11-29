@@ -98,11 +98,13 @@ import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
 import { publicTextPreview } from "./public-text-preview.ts";
+import { setCapObservedSink } from "../storage/cap-observed.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
 import { AnalyticsSink, CfAnalyticsClient, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type CfAnalyticsConfig, type ClickHouseConfig } from "../analytics/index.ts";
 import { opsHandler } from "../ops/api.ts";
 import { Bans } from "./bans.ts";
 import { MigrationRepair } from "./migration-repair.ts";
+import { AlarmRepair } from "./alarm-repair.ts";
 import { SourceRepair } from "./source-repair.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
 import { OPS_MCP_USERS, createOpsMcp } from "../ops/mcp.ts";
@@ -494,6 +496,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       readsEnabled: config.cfAnalyticsReads === true,
     }));
   }
+  setCapObservedSink((bot, o) => { void opsEvent(db, "sqlite_cap_observed", bot, { cap: o.cap, limit: o.limit, value: o.value, day: o.day }); });
+  started.push(() => setCapObservedSink(null));
   const ownsAnalytics = !config.analytics && Boolean(chClient || cfClient?.canWrite);
   if (!analytics && (chClient || cfClient?.canWrite)) {
     analytics = new AnalyticsSink({
@@ -990,6 +994,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // The team's repair of bots' dropped database steps (src/app/migration-repair.ts), for the operator API and the ops
   // MCP's `repair_migrations` tool.
   let migrationRepair: MigrationRepair | undefined;
+  let alarmRepair: AlarmRepair | undefined;
   let sourceRepair: SourceRepair | undefined;
   let botFiles: BotFiles | undefined;
   // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
@@ -1128,6 +1133,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       stopBuilder: user => making.stopTurn(user),
     });
     migrationRepair = new MigrationRepair({ db, bots, sources: (bot, version) => drafts.version(bot, version) });
+    alarmRepair = new AlarmRepair({ db, schedules, node: config.node });
     sourceRepair = new SourceRepair({ db, bots, drafts });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
@@ -1166,7 +1172,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
-    opsMcp = createOpsMcp({ db, oauth, team, code: bots, bans, migrationRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
+    opsMcp = createOpsMcp({ db, oauth, team, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
@@ -1252,7 +1258,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...config.promptCategories,
     })
     : undefined;
-  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, ...(builder ? { builder } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(alarmRepair ? { alarmRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, ...(builder ? { builder } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;

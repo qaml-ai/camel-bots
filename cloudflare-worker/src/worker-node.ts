@@ -50,7 +50,11 @@ import {
   cfAnalyticsConfigFromEnv,
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
-import { opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
+import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
+import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
+import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
+import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
+import { sweepActivities } from "../../src/api/activity.ts";
 import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
@@ -212,6 +216,7 @@ import { RobloxLinks } from "../../src/app/roblox-links.ts";
 import { Erlc } from "../../src/app/erlc.ts";
 import { Bans } from "../../src/app/bans.ts";
 import { MigrationRepair } from "../../src/app/migration-repair.ts";
+import { AlarmRepair } from "../../src/app/alarm-repair.ts";
 import { SourceRepair } from "../../src/app/source-repair.ts";
 import { createApi } from "../../src/api/api.ts";
 import { Auth, sealWith } from "../../src/api/auth.ts";
@@ -315,6 +320,17 @@ registerImageRenderer({
 });
 
 const WORKER_NODE_NAME = "cf-worker";
+/** How long which bot sent each Discord message is kept (`discord_sent`; src/app/node.ts keeps the same 30 days). */
+const SENT_RETENTION_MS = 30 * 24 * 3600_000;
+/**
+ * How long one invocation's heartbeat row in `nodes` lives (src/storage/ownership.ts). Each invocation joins under its
+ * own name (`sessionId`): rows it holds (event_inbox, dm_held, bot_owners) read as held while it lives, and as a dead
+ * node's once it is gone. One name for the whole deploy, as before, made every invocation's registration replace the
+ * others' sessions: every held row read as abandoned at once, and the deploy's own 12-minute heartbeat (runOpsTick)
+ * collapsed to the lease's TTL. Longer than a request or a queue job normally runs; a dead invocation's rows wait this
+ * long for another. `close` leaves at once.
+ */
+const INVOCATION_LEASE_MS = 16 * 60_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
 const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
@@ -465,6 +481,8 @@ export interface WorkerEnv {
   CAMELRUN_INGRESS?: FetcherLike;
   SHARED_GATEWAY?: DurableObjectNamespaceLike;
   APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
+  /** One Durable Object per bot: its abuse caps' windows across isolates (bot-limits-do.ts). Unbound: caps are per isolate. */
+  BOT_LIMITS?: DurableObjectNamespaceLike;
   VOICE_SERVICE?: FetcherLike;
   DISPATCH_SERVICE?: FetcherLike;
   JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
@@ -934,7 +952,6 @@ function resolvePictureHost(env: WorkerEnv, publicUrl: string): string {
 
 /** Optional overrides for dependency injection in tests. */
 export interface WorkerNodeOptions {
-  onTransferBackground?: (work: Promise<void>) => void;
   /** `"dispatch"` skips heavy HTTP API / Builder / Ops / MCP assembly on hot gateway dispatch & cron paths. */
   mode?: "full" | "dispatch";
   db?: Db;
@@ -943,6 +960,8 @@ export interface WorkerNodeOptions {
   store?: BotStoreLike;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
+  /** Own background work until it settles, before this invocation closes its database pool. */
+  background?: (work: Promise<unknown>, label?: string) => void;
   onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<void>;
   /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
   activityState?: ActivityState;
@@ -954,17 +973,28 @@ export class WorkerInbox {
   readonly #node: string;
   readonly #session: string;
   readonly #dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  readonly #joinCluster?: () => Promise<void>;
+  #joined?: Promise<void>;
 
   constructor(options: {
     db: Db;
     node: string;
     session: string;
     dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+    /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
+    join?: () => Promise<void>;
   }) {
     this.#db = options.db;
     this.#node = options.node;
     this.#session = options.session;
     this.#dispatch = options.dispatch;
+    this.#joinCluster = options.join;
+  }
+
+  /** This invocation's heartbeat row, once: the inbox sweep reads a row whose (node, session) has none as a dead node's. */
+  join(): Promise<void> {
+    if (!this.#joinCluster) return Promise.resolve();
+    return this.#joined ??= this.#joinCluster().catch((error) => { this.#joined = undefined; throw error; });
   }
 
   /** Write `events` under dedup `key` and run them; returns `false` if already claimed. */
@@ -990,6 +1020,7 @@ export class WorkerInbox {
     client: Pick<Db, "query">,
     track?: (promise: Promise<unknown>) => void,
   ): Promise<() => void> {
+    await this.join();
     const { rowCount } = await client.query(
       "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
       [key, JSON.stringify(events), this.#node, this.#session],
@@ -1011,6 +1042,7 @@ export class WorkerInbox {
   }
 
   async #write(key: string, events: BotEvent[]): Promise<boolean> {
+    await this.join();
     const { rowCount } = await this.#db.query(
       "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
       [key, JSON.stringify(events), this.#node, this.#session],
@@ -1121,6 +1153,12 @@ export interface WorkerNode {
   readonly runMoneyTick?: (now?: Date) => Promise<MoneyTickResult>;
   /** Once the referral qualifications a request started (builder turns) are done: drained before `close` ends the pool. */
   readonly referralsSettled?: () => Promise<void>;
+  /**
+   * The counters this invocation kept in memory, written: ctx.ai's calls (the watcher's ai_calls_failing), the OAuth
+   * steps, fetch hosts, limit hits and Discord's invalid answers. Node flushed them every minute from a timer; a Worker
+   * has no timer between requests, so each invocation writes its own before `close` ends the pool. Never throws.
+   */
+  readonly flushCounters?: () => Promise<void>;
   dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -1161,6 +1199,8 @@ const isolateLimiters = {
   joinLimiter: joinLimiter(),
   pingLimiter: pingLimiter(),
 };
+// Only timestamp windows and counters survive requests. Sync clients and I/O stay invocation-local.
+const isolateBotLimitsState = createBotLimitsSyncState();
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 
@@ -1441,6 +1481,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
   let inbox: WorkerInbox | undefined;
   let refreshOpsSpend: ((now?: Date) => Promise<OpsSpendRefreshResult>) | undefined;
+  /** What `flushCounters` writes, by name: each service's own flush, registered where it is made. */
+  const flushes: Array<{ name: string; flush: () => Promise<void> }> = [];
 
   // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
   const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<void> => {
@@ -1450,7 +1492,15 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
     if (dispatcher) {
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
-      const result = await dispatcher.dispatch(eventWithDelivery);
+      let result;
+      try {
+        result = await dispatcher.dispatch(eventWithDelivery);
+      } catch (error) {
+        // A throw is the platform's (the bot's own failures come back as outcomes): an alarm is released to fire again
+        // rather than left claimed or taken, to be dropped an hour on; the inbox row is done with (no retry of this claim).
+        if (await settleThrownAlarm(schedules, event, error)) return;
+        throw error;
+      }
       if (!result.ran && !result.skipped && !result.recorded) {
         const expectedDrop =
           result.reason === "the bot is paused" ||
@@ -1492,18 +1542,22 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
   };
 
-  if (db) {
+  // This invocation's place in the cluster (INVOCATION_LEASE_MS): what the inbox, DM asks and the purchases' lease name.
+  const lease = db ? new Ownership(db, { node: `${sessionId}-inbox`, ttlMs: INVOCATION_LEASE_MS }) : undefined;
+  if (db && lease) {
+    const invocation = lease;
     inbox = new WorkerInbox({
       db,
-      node: nodeName,
-      session: sessionId,
+      node: invocation.node,
+      session: invocation.sessionId,
       dispatch: dispatchEvent,
+      join: () => invocation.join(),
     });
   }
 
   // Wire full production control-plane services whenever Postgres (`db`) is available.
-  if (db && directory && versions && inbox) {
-    const ownership = new Ownership(db, { node: nodeName });
+  if (db && directory && versions && inbox && lease) {
+    const ownership = lease;
     const registrar = new CommandRegistrar({
       rest: effectiveRest,
       applicationId: sharedAppId || "0",
@@ -1743,11 +1797,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(madeWithOff ? { madeWithOff } : {}),
     });
     runMoneyTickImpl = (now = new Date()) => {
-      const lease = new Ownership(db, { node: sessionId, ttlMs: MONEY_TICK_LEASE_MS });
-      return runMoneyTick({ db, ownership: lease, mode: moneyJobsMode(env.MONEY_JOBS), jobs: moneyJobs, now });
+      const lease = new Ownership(db, { node: `${sessionId}-money`, ttlMs: MONEY_TICK_LEASE_MS });
+      return runMoneyTick({ db, ownership: lease, mode: moneyJobsMode(env.MONEY_JOBS), jobs: moneyJobs, now, background: options.background });
     };
 
     const aiStats = new AiCallStats();
+    flushes.push({ name: "ai_stats", flush: () => aiStats.flush(db, nodeName) });
     ai = new CamelRunAi({
       db,
       url: camelRunUrl,
@@ -1836,6 +1891,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     const fetchHosts = new FetchHosts();
+    flushes.push({ name: "fetch_hosts", flush: () => fetchHosts.flush(db) });
     const outbound = new Outbound({
       fetchHosts,
       ...(options.fetch || rawGlobalFetch ? { fetch: options.fetch ?? rawGlobalFetch } : {}),
@@ -1900,10 +1956,26 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       } catch {
         parsedBreaker = undefined;
       }
+      // A bot's caps across isolates (H6): its Discord limiters and its fetch cap are read from its BotLimitsDO before
+      // each of its events and written back after. Unbound (tests, a deploy without the DO): per isolate, as before.
+      const botLimits = env.BOT_LIMITS
+        ? createBotLimitsSync(env.BOT_LIMITS, {
+            actions: isolateLimiters.limiter,
+            creates: isolateLimiters.createLimiter,
+            moderation: isolateLimiters.moderationLimiter,
+            deletes: isolateLimiters.deleteLimiter,
+            dms: isolateLimiters.dmLimiter,
+            joins: isolateLimiters.joinLimiter,
+            pings: isolateLimiters.pingLimiter,
+            fetch: outbound,
+          }, { state: isolateBotLimitsState, ...(internalSecret ? { secret: internalSecret } : {}) })
+        : undefined;
       dispatcher = new Dispatcher({
         copies,
         testServers,
         publicUrl,
+        ...(botLimits ? { limits: botLimits } : {}),
+        background: options.background,
         node: nodeName,
         db,
         store,
@@ -2147,6 +2219,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     auth = new Auth({
       db,
+      background: options.background,
       referrals,
       creators,
       credits,
@@ -2242,7 +2315,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (templateUpdates) {
       const updates = templateUpdates;
       runTemplateUpdatesSweep = async () => {
-        const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+        const lease = new Ownership(db, { node: `${sessionId}-templates`, ttlMs: OPS_TICK_LEASE_MS });
         try {
           await lease.start();
           await new TemplateUpdatesSweep({ updates, ownership: lease,
@@ -2278,7 +2351,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         resolvedPromptMode = "full";
       }
       builder = new Builder({
-        onTransferBackground: options.onTransferBackground,
+        background: options.background,
         afterTransfer: bot => [agents!.ownershipChanged(bot), madeWithOff?.apply([bot])],
         sharedActivity: activityLaunch.sharedKnown,
         qualifyReferral,
@@ -2364,7 +2437,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       const builderDms = builderDm;
       asks = new DmAsks({
         db,
-        node: nodeName,
+        node: ownership.node,
         session: () => ownership.sessionId,
         rest: effectiveRest,
         directory,
@@ -2470,8 +2543,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       sources: (bot, version) => drafts.version(bot, version),
     });
     const sourceRepair = new SourceRepair({ db, bots, drafts });
+    const alarmRepair = schedules ? new AlarmRepair({ db, schedules, node: nodeName }) : undefined;
 
     const oauthCounts = new OAuthCounts({ db, node: nodeName });
+    // The hour so far, not only a turned hour: an isolate may not live to see the hour turn.
+    flushes.push({ name: "oauth_counts", flush: () => oauthCounts.close() });
     oauth = new OAuth({
       db,
       auth,
@@ -2492,6 +2568,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         code: bots,
         bans,
         migrationRepair,
+        ...(alarmRepair ? { alarmRepair } : {}),
         transcripts: builderCamelRun,
         codeUsers: opsAccess.mcpCodeUsers,
         supportUsers: opsAccess.mcpSupportUsers,
@@ -2642,9 +2719,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
       });
-      ownerNotices = notices(new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS }));
+      ownerNotices = notices(new Ownership(db, { node: `${sessionId}-notices`, ttlMs: OPS_TICK_LEASE_MS }));
       runOwnerNotices = async () => {
-        const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+        const lease = new Ownership(db, { node: `${sessionId}-notices`, ttlMs: OPS_TICK_LEASE_MS });
         try {
           await lease.start();
           await notices(lease).run();
@@ -2760,7 +2837,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     runOpsTickImpl = (now = new Date()) => {
       // This tick's own registration, named after the invocation: the watcher takes `ops:watcher` through it and the
       // tick closes it when done (src/ops/tick.ts says why one name per tick).
-      const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+      const lease = new Ownership(db, { node: `${sessionId}-ops`, ttlMs: OPS_TICK_LEASE_MS });
       const healer = buildHealer();
       // No `credits`/`usage` reads here: the `ops_spend_refresh` job keeps camelrun_spend, the meter and builder spend.
       const watcher = new OpsWatcher({
@@ -2787,7 +2864,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       });
     };
     refreshOpsServers = (now = new Date()) => {
-      const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_SERVERS_LEASE_MS });
+      const lease = new Ownership(db, { node: `${sessionId}-servers`, ttlMs: OPS_SERVERS_LEASE_MS });
       return runOpsServersRefresh({
         db,
         ownership: lease,
@@ -2804,6 +2881,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         publicLinks,
         bans,
         migrationRepair,
+        ...(alarmRepair ? { alarmRepair } : {}),
         sourceRepair,
         ...(workerdStore ? { storage: workerdStore } : {}),
         ...(builder ? { builder } : {}),
@@ -2896,6 +2974,27 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     runOwnerNotices,
     runMoneyTick: runMoneyTickImpl,
     referralsSettled,
+    ...(db
+      ? {
+          flushCounters: async () => {
+            const failed = (name: string, error: unknown) =>
+              console.error(JSON.stringify({ type: "cf_worker_flush_failed", name, error: error instanceof Error ? error.message : String(error) }));
+            await Promise.all([
+              ...flushes.map((f) => f.flush().catch((error) => failed(f.name, error))),
+              flushLimitHits(db, nodeName).catch((error) => failed("limit_hits", error)),
+              (async () => {
+                // As flushDiscordRequests (src/ops/events.ts) writes it, without its per-flush log line: one per
+                // invocation would be noise. No AZ on Workers, so no peers' count is read back (the address-wide
+                // ceiling in invalid-requests.ts stays per isolate).
+                const counts = takeDiscordResponses();
+                if (counts.invalid || counts.held || counts.botHeld || counts.repeated) {
+                  await opsEvent(db, "discord_invalid_requests", null, { az: null, ...counts }, nodeName);
+                }
+              })().catch((error) => failed("discord_invalid_requests", error)),
+            ]);
+          },
+        }
+      : {}),
     dispatchEvent,
     async close() {
       if (db) {
@@ -2907,6 +3006,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       workerdExec?.close();
       if (analyticsSink) {
         await analyticsSink.drain().catch(() => {});
+      }
+      // Leave the cluster: rows this invocation still names (an inbox row whose run failed before done_at) are a dead
+      // node's at once, not after INVOCATION_LEASE_MS. Never registered: nothing to delete, one no-op statement.
+      if (lease) {
+        await lease.close().catch((error) => console.error(JSON.stringify({ type: "cf_worker_lease_close_failed", error: error instanceof Error ? error.message : String(error) })));
       }
       if (ownsDb && db) {
         await db.end().catch(() => {});
@@ -3329,6 +3433,8 @@ async function handleGatewayDispatch(
         messageDedupKey = `MESSAGE_CREATE:${rawMsg.id}`;
         if (!rawMsg.guild_id && !rawMsg.author?.bot && !rawMsg.webhook_id) {
           const { route: dm, talk } = await routeDm(node.directory, rawMsg);
+          // Joined first: a pick (dm_held.picked_node/picked_session) reads as held only under a live heartbeat.
+          if (node.asks) await node.inbox?.join().catch(() => {});
           const heldByAsks = node.asks
             ? await node.asks.typed(rawMsg, dm, talk).catch((error) => {
                 console.error(JSON.stringify({ type: "dm_asks_typed_failed", error: error instanceof Error ? error.message : String(error) }));
@@ -3879,10 +3985,11 @@ export async function handleWorkerRequest(
   const scope = new RequestScope(pathname);
   const node = createWorkerNode(env, {
     ...options,
-    onTransferBackground: work => scope.fork(work),
+    background: (work, label) => scope.fork(work, label),
     ...(isLightweightGatewayInternal && !options?.mode ? { mode: "dispatch" } : {}),
   });
   scope.defer(() => node.close());
+  scope.defer(() => node.flushCounters?.());
   // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
   scope.defer(() => node.credits?.settled());
@@ -3973,14 +4080,49 @@ export async function handleWorkerRequest(
           event?: string;
           applicationId?: string;
           generation?: number;
-          detail?: string;
+          detail?: string | null;
           refusedIntent?: string;
+          state?: string;
+          kind?: string;
+          shardId?: number;
+          totalShards?: number;
+          code?: number;
+          intents?: number;
         } | null;
-        if (!body || !body.applicationId) {
+        if (!body) return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+        if (body.event === "shared") {
+          // The shared shard's own health (SharedGatewayDO onStatus): the ops events the Node gateway wrote, which the
+          // watcher's shared-gateway check (gateway_closed/stalled/fatal in the window) and `health` read.
+          const kind = body.kind;
+          if (kind !== "closed" && kind !== "stalled" && kind !== "fatal" || typeof body.shardId !== "number") {
+            return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+          }
+          const detail = {
+            shard: body.shardId,
+            ...(typeof body.code === "number" ? { code: body.code } : {}),
+            ...(typeof body.intents === "number" ? { intents: body.intents } : {}),
+          };
+          if (kind !== "closed") console.error(JSON.stringify({ type: `gateway_${kind}`, ...detail }));
+          if (node.db) await opsEvent(node.db, `gateway_${kind}`, "shared", detail, WORKER_NODE_NAME);
+          return jsonResponse({ ok: true });
+        }
+        if (!body.applicationId) {
           return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
         }
         if (node.db) {
-          if (body.event === "needs_token") {
+          if (body.event === "gateway") {
+            // An app's gateway state, from its pool (AppGatewayPoolDO onGatewayState), on the record as the Node
+            // gateways kept it (DiscordApps.setGateway: `connected`/`reconnecting`/`offline`, since, and one
+            // `app_gateway` ops event per change): what bot pages show, what owner notices' downApps and recovery
+            // read, and what the watcher's app_status check counts. Before this, the Worker set it only to `offline`
+            // on needs_token, so every app's state was frozen at the cutover's value.
+            const state = body.state;
+            if (state !== "connected" && state !== "reconnecting" && state !== "offline") {
+              return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+            }
+            if (!node.apps) return jsonResponse({ ok: false, error: "no_apps" }, 503);
+            await node.apps.setGateway(body.applicationId, body.generation ?? 1, state, body.detail ?? null);
+          } else if (body.event === "needs_token") {
             await node.db.query(
               `update discord_apps
                set status = 'needs_token',
@@ -4320,6 +4462,27 @@ export const ALARM_WAKE_WITHIN_MS = 60_000;
 /** event_inbox rows the cron gives up on per tick (step 4b): a backlog drains over a few ticks, each one counted. */
 export const INBOX_ABANDON_BATCH = 200;
 
+/**
+ * A dispatch that threw (the shard or workerd, the database, a Durable Object: never the bot's code, whose failures are
+ * outcomes) for an alarm: release the alarm (Schedules.release) so it fires again after `alarmReleaseMs` with its claim
+ * cleared, and say so. True when it was released: the throw is then handled, and the event's inbox row is done with.
+ * False for anything else (the caller rethrows): a repeating schedule's tick is one tick, and the inbox's retries cover
+ * a message; an alarm whose claim no longer matches was replaced or claimed again, and needs nothing.
+ */
+export async function settleThrownAlarm(schedules: Pick<Schedules, "release"> | undefined, event: BotEvent, error: unknown): Promise<boolean> {
+  if (!schedules || event.kind !== "schedule" || !event.once || !event.claim) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  try {
+    const released = await schedules.release(event);
+    console.warn(JSON.stringify({ type: "cf_worker_alarm_released", bot: event.bot, name: event.name, released, error: message.slice(0, 300) }));
+    return released;
+  } catch (releaseError) {
+    // Left claimed: its lease lapses and it is claimed again, no attempt counted; taken, it is released in an hour.
+    console.error(JSON.stringify({ type: "cf_worker_alarm_release_failed", bot: event.bot, name: event.name, error: releaseError instanceof Error ? releaseError.message : String(releaseError) }));
+    return false;
+  }
+}
+
 /** A claimed event as one queue item, keyed once per schedule time (or alarm claim) so a retry never runs it twice. */
 export function scheduleDispatchItem(event: ScheduleEvent): ScheduleDispatchItem {
   const key = event.once
@@ -4373,6 +4536,33 @@ export async function claimScheduleWave(
  * closes the gateway with 4014). Read each cron tick, one request; unread, this tick changes no shard's intents, so a
  * failed read never makes a shard identify again.
  */
+/**
+ * The cron's inbox sweep: claims pending rows (named for this deploy's `cf-worker`, this invocation's session). A row
+ * some invocation still holds (its (node, session) has a live heartbeat in `nodes`: WorkerInbox's `-inbox` lease) is
+ * not taken, however old: a long run is not a lost one. Unheld rows are taken after 3 minutes, as before.
+ */
+export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, session: string): Promise<Array<{ key: string; events: BotEvent[] }>> {
+  const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
+    `update event_inbox
+     set node = $1, session = $2, attempts = attempts + 1
+     where key in (
+       select e.key from event_inbox e
+       where e.done_at is null
+         and e.due_at <= now()
+         and e.attempts < 3
+         and (e.node is null or (e.created_at < now() - interval '3 minutes'
+           and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
+         and e.created_at > now() - interval '30 minutes'
+       order by e.due_at asc
+       limit 100
+       for update skip locked
+     )
+     returning key, events`,
+    [WORKER_NODE_NAME, session],
+  );
+  return rows;
+}
+
 export async function readSharedAppFlags(node: Pick<WorkerNode, "rest">): Promise<number | null> {
   if (!node.rest) return null;
   try {
@@ -4408,12 +4598,14 @@ export async function runWorkerScheduled(
   options?: WorkerNodeOptions,
 ): Promise<ScheduledTickSummary> {
   return workerEnvStorage.run(env, async () => {
+  const scope = new RequestScope("cron");
   const node = createWorkerNode(env, {
     ...options,
+    background: (work, label) => scope.fork(work, label),
     ...(options?.mode ? {} : { mode: "dispatch" }),
   });
-  const scope = new RequestScope("cron");
   scope.defer(() => node.close());
+  scope.defer(() => node.flushCounters?.());
   const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
   const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
   const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
@@ -4431,6 +4623,7 @@ export async function runWorkerScheduled(
   // Safe staging guard: while GATEWAY_CRON_ENABLED="false" (pre-cutover), skip opening duplicate
   // Discord Gateway connections or firing bot_schedules until AWS gateway tasks are drained.
   if (env.GATEWAY_CRON_ENABLED === "false") {
+    await scope.close(ctx);
     return summary;
   }
 
@@ -4453,6 +4646,12 @@ export async function runWorkerScheduled(
             { body: { kind: "erlc_tick", sync: true } },
             { body: { kind: "erlc_tick" }, delaySeconds: 20 },
             { body: { kind: "erlc_tick" }, delaySeconds: 40 },
+            // Previews' alarms (ctx.schedule.at in camel-builder's test channel) go off when due: Node swept every 5 s
+            // (src/app/node.ts fireAlarms); here four times a minute, each alarm claimed once (due() deletes it).
+            { body: { kind: "preview_alarms" } },
+            { body: { kind: "preview_alarms" }, delaySeconds: 15 },
+            { body: { kind: "preview_alarms" }, delaySeconds: 30 },
+            { body: { kind: "preview_alarms" }, delaySeconds: 45 },
             ...(now.getUTCMinutes() % 2 === 0 ? [{ body: { kind: "purchases_reconcile" as const } }] : []),
             ...(now.getUTCMinutes() % 5 === 0 ? [{ body: { kind: "ops_spend_refresh" as const } }] : []),
             // The ops plane (src/ops/tick.ts): the watcher's round every 5 minutes, every app's servers hourly.
@@ -4770,23 +4969,7 @@ export async function runWorkerScheduled(
     // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback.
     if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
-        const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
-          `update event_inbox
-           set node = $1, session = $2, attempts = attempts + 1
-           where key in (
-             select key from event_inbox
-             where done_at is null
-               and due_at <= now()
-               and attempts < 3
-               and (node is null or created_at < now() - interval '3 minutes')
-               and created_at > now() - interval '30 minutes'
-             order by due_at asc
-             limit 100
-             for update skip locked
-           )
-           returning key, events`,
-          ["cf-worker", node.sessionId],
-        );
+        const rows = await claimInboxSweep(node.db, node.sessionId);
         const valid: ScheduleDispatchItem[] = rows
           .filter((r) => Array.isArray(r.events) && r.events.length > 0)
           .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
@@ -4842,15 +5025,34 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 5. Hourly lightweight table retention prune (matches src/app/node.ts hourly prune).
+    // 5. Hourly retention prunes, the Node process's list (src/app/node.ts `prune`): each logged when it fails, none
+    // fatal to the tick. Which bot sent each message is kept 30 days (replies to older messages no longer route by it);
+    // done inbox keys and webhook budgets a day; claimed gateway events a day; authorizations unused 30 days or given to
+    // an app the bot left; Activity sessions, launches and instances past their time; previews' files past their week.
     if (node.db && now.getUTCMinutes() === 0) {
-      await node.db
-        .query("delete from event_inbox where done_at < now() - interval '23 hours'")
-        .catch(() => {});
-      await node.db
-        .query("delete from webhook_budgets where day < current_date - 1")
-        .catch(() => {});
-      await pruneTransferLimits(node.db).catch(error => summary.errors.push(`transfer_limits_prune: ${error instanceof Error ? error.message : String(error)}`));
+      const db = node.db;
+      const prune = async (name: string, run: () => Promise<unknown>) => {
+        try {
+          const gone = await run();
+          if (typeof gone === "number" ? gone > 0 : gone && typeof gone === "object" && Object.values(gone).some((n) => typeof n === "number" && n > 0)) {
+            console.log(JSON.stringify({ type: "cf_worker_pruned", name, gone }));
+          }
+        } catch (error) {
+          summary.errors.push(`prune_${name}: ${error instanceof Error ? error.message : String(error)}`);
+          console.error(JSON.stringify({ type: "cf_worker_prune_failed", name, error: error instanceof Error ? error.message : String(error) }));
+        }
+      };
+      // Every one batched (deleteBatched: PRUNE_BATCH rows a statement, PRUNE_BUDGET_MS a prune), so the first run after
+      // a backlog neither times out the invocation nor holds long locks; the rest goes next hour.
+      await prune("event_inbox", () => deleteBatched(db, "event_inbox", "s.done_at < now() - interval '23 hours'"));
+      await prune("webhook_budgets", () => deleteBatched(db, "webhook_budgets", "s.day < current_date - 1"));
+      await prune("ai_call_minutes", () => deleteBatched(db, "ai_call_minutes", "s.minute < now() - interval '2 days'"));
+      await prune("discord_sent", () => node.directory?.pruneSent(SENT_RETENTION_MS, PRUNE_BATCH) ?? Promise.resolve(0));
+      await prune("gateway_events", () => new PgGatewayState(db).prune(24 * 3600_000));
+      await prune("authorizations", () => node.authorizations?.sweep() ?? Promise.resolve(0));
+      await prune("activities", () => sweepActivities(db));
+      await prune("preview_files", () => node.previewFiles?.sweep() ?? Promise.resolve(0));
+      await prune("transfer_limits", () => pruneTransferLimits(db));
     }
 
     return summary;
@@ -4893,6 +5095,8 @@ export async function handleWorkerQueue(
         m.body?.kind === "agent_turn" ||
         // The ops tick's self-healing round needs the builder; the servers' refresh, the ops assembly.
         m.body?.kind === "ops_tick" ||
+        // A preview alarm runs the bot's draft in its test channel: the builder's preview machinery.
+        m.body?.kind === "preview_alarms" ||
         m.body?.kind === "ops_servers_refresh" ||
         m.body?.kind === "template_updates_sweep" ||
         m.body?.kind === "owner_notices_tick" ||
@@ -4901,12 +5105,14 @@ export async function handleWorkerQueue(
     if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
       await ensureTemplatesLoaded(env.BLOBS);
     }
+    const scope = new RequestScope(`queue:${batch.queue}`);
     const node = createWorkerNode(env, {
       ...options,
+      background: (work, label) => scope.fork(work, label),
       ...(options?.mode ? {} : { mode: needsFullNode ? "full" : "dispatch" }),
     });
-    const scope = new RequestScope(`queue:${batch.queue}`);
     scope.defer(() => node.close());
+    scope.defer(() => node.flushCounters?.());
     // LIFO: finish credit settlements and referral qualifications before node.close() ends the pool.
     scope.defer(() => node.credits?.settled());
     scope.defer(() => node.referralsSettled?.());
@@ -5012,6 +5218,15 @@ export async function handleWorkerQueue(
             // Never retried: the tick never throws, and the next one is five minutes away. Its minute is the cron's (`at`): which
             // jobs are due is decided by it, not by when the queue got to the message.
             if (node.runMoneyTick) await node.runMoneyTick(job.at ? new Date(job.at) : undefined);
+          } else if (job.kind === "preview_alarms") {
+            if (node.bots) {
+              const bots = node.bots;
+              const due = await bots.schedules.due();
+              await Promise.all(due.map((alarm) =>
+                bots.firePreviewAlarm(alarm).catch((error) =>
+                  console.error(JSON.stringify({ type: "preview_alarm_failed", bot: alarm.bot, error: error instanceof Error ? error.message : String(error) })))));
+              if (due.length) console.log(JSON.stringify({ type: "cf_worker_preview_alarms", fired: due.length }));
+            }
           } else if (job.kind === "purchases_reconcile") {
             if (node.purchases) {
               await node.purchases.run();
@@ -5036,6 +5251,7 @@ export async function handleWorkerQueue(
           } else if (job.kind === "builder_dm_tick") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             if (node.asks) {
+              await node.inbox?.join().catch(() => {});
               await node.asks.sweep().catch((error) => {
                 console.error(JSON.stringify({ type: "dm_asks_sweep_failed", error: error instanceof Error ? error.message : String(error) }));
               });

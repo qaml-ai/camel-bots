@@ -230,6 +230,19 @@ export interface AppIntentRefusedEvent {
   code: 4014;
 }
 
+/**
+ * One app's gateway as its record says it (`discord_apps.gateway_state`, DiscordApps.setGateway): `connected` on READY
+ * and RESUMED, `reconnecting` on a close, a stall or a zombie socket (with why), `offline` when it stops trying (the
+ * IDENTIFY budget, a fatal close). What the Node gateways recorded on every transition (src/discord/app-gateways.ts),
+ * and what bot pages, owner notices and the watcher read. 4004 goes as `needs_token` (AppNeedsTokenEvent).
+ */
+export interface AppGatewayStateEvent {
+  applicationId: string;
+  generation: number;
+  state: "connected" | "reconnecting" | "offline";
+  detail: string | null;
+}
+
 export interface AppGatewayPoolControllerOptions {
   storage: DurableObjectStorageLike;
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -259,6 +272,8 @@ export interface AppGatewayPoolControllerOptions {
   onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
   onNeedsToken?: (event: AppNeedsTokenEvent) => void | Promise<void>;
   onIntentRefused?: (event: AppIntentRefusedEvent) => void | Promise<void>;
+  /** Each change of an app's gateway state (deduplicated per connection): recorded on the app by the control plane. */
+  onGatewayState?: (event: AppGatewayStateEvent) => void | Promise<void>;
   onError?: (error: unknown) => void;
 }
 
@@ -302,6 +317,8 @@ interface ManagedAppConnection {
   nextReconnectAt: number | null;
   lastCloseCode: number | null;
   statusDetail: string | null;
+  /** The last (state, detail) sent through onGatewayState, so the same state is not reported twice. */
+  reportedState: string | null;
   dispatchCount: number;
   lastDispatchAt: number | null;
 
@@ -369,6 +386,7 @@ export class AppGatewayPoolController {
   readonly #dispatchQueue?: BoundedDispatchQueue;
   readonly #onNeedsToken?: (event: AppNeedsTokenEvent) => void | Promise<void>;
   readonly #onIntentRefused?: (event: AppIntentRefusedEvent) => void | Promise<void>;
+  readonly #onGatewayState?: (event: AppGatewayStateEvent) => void | Promise<void>;
   readonly #onError: (error: unknown) => void;
 
   readonly #reconcileIntervalMs: number;
@@ -404,6 +422,7 @@ export class AppGatewayPoolController {
     this.#fetchApps = options.fetchApps;
     this.#onNeedsToken = options.onNeedsToken;
     this.#onIntentRefused = options.onIntentRefused;
+    this.#onGatewayState = options.onGatewayState;
     this.#onError =
       options.onError ??
       ((err) => {
@@ -719,6 +738,7 @@ export class AppGatewayPoolController {
       }
 
       if (!conn.live && conn.handshakeStartedAt !== null && now - conn.handshakeStartedAt >= this.#handshakeTimeoutMs) {
+        conn.statusDetail = "Discord didn't finish connecting in time";
         this.#reconnectConnection(conn, this.#canResume(conn));
         continue;
       }
@@ -731,6 +751,7 @@ export class AppGatewayPoolController {
         const elapsed = now - (conn.lastHeartbeatSentAt ?? 0);
         if (elapsed >= conn.heartbeatIntervalMs) {
           if (!conn.acked) {
+            conn.statusDetail = "Discord stopped answering heartbeats";
             this.#reconnectConnection(conn, true);
           } else {
             this.#sendHeartbeat(conn);
@@ -921,6 +942,7 @@ export class AppGatewayPoolController {
       nextReconnectAt: exhaustedUntil,
       lastCloseCode: null,
       statusDetail: exhaustedUntil !== null ? exhaustedDetail(exhaustedUntil) : null,
+      reportedState: null,
       dispatchCount: 0,
       lastDispatchAt: null,
       identifies,
@@ -1038,6 +1060,7 @@ export class AppGatewayPoolController {
         return;
       }
       case GatewayOp.RECONNECT: {
+        conn.statusDetail = "Discord asked for a reconnect";
         this.#reconnectConnection(conn, true, 0);
         return;
       }
@@ -1066,6 +1089,7 @@ export class AppGatewayPoolController {
           conn.state = "connected";
           conn.statusDetail = null;
           conn.handshakeStartedAt = null;
+          this.#reportState(conn, "connected", null);
           this.#track(this.#persistSession(conn));
           if (conn.presence && conn.presenceUnsent) {
             this.#send(conn, { op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(conn.presence) });
@@ -1076,6 +1100,7 @@ export class AppGatewayPoolController {
           conn.state = "connected";
           conn.statusDetail = null;
           conn.handshakeStartedAt = null;
+          this.#reportState(conn, "connected", null);
           if (conn.presence) {
             this.#send(conn, { op: GatewayOp.PRESENCE_UPDATE, d: presencePayload(conn.presence) });
             conn.presenceUnsent = false;
@@ -1144,6 +1169,7 @@ export class AppGatewayPoolController {
       conn.state = "exhausted";
       conn.nextReconnectAt = until;
       conn.statusDetail = exhaustedDetail(until);
+      this.#reportState(conn, "offline", conn.statusDetail);
       console.error(
         JSON.stringify({
           type: "cf_app_gateway_identify_budget",
@@ -1235,6 +1261,7 @@ export class AppGatewayPoolController {
       this.#releasePresences(conn);
       conn.state = "fatal";
       conn.statusDetail = "Discord refused all remaining gateway intents (4014)";
+      this.#reportState(conn, "offline", conn.statusDetail);
       this.#clearSession(conn);
       return;
     }
@@ -1244,6 +1271,7 @@ export class AppGatewayPoolController {
       this.#releasePresences(conn);
       conn.state = "fatal";
       conn.statusDetail = `Discord closed the connection with fatal code ${code}`;
+      this.#reportState(conn, "offline", conn.statusDetail);
       this.#clearSession(conn);
       return;
     }
@@ -1312,6 +1340,7 @@ export class AppGatewayPoolController {
     conn.reconnectAttempts++;
     conn.state = "reconnecting";
     conn.nextReconnectAt = this.#now() + delayMs;
+    this.#reportState(conn, "reconnecting", conn.statusDetail);
 
     if (!this.#useInternalTimers) return;
     this.#clearReconnectTimer(conn);
@@ -1423,6 +1452,19 @@ export class AppGatewayPoolController {
 
   #track(promise: Promise<unknown>): void {
     this.#waitUntil(promise.catch((err) => this.#onError(err)));
+  }
+
+  /** The app's record told of its gateway state (once per change): the control plane writes it, never this DO. */
+  #reportState(conn: ManagedAppConnection, state: AppGatewayStateEvent["state"], detail: string | null): void {
+    if (!this.#onGatewayState) return;
+    const key = `${state}\0${detail ?? ""}`;
+    if (conn.reportedState === key) return;
+    conn.reportedState = key;
+    this.#track(
+      Promise.resolve(
+        this.#onGatewayState({ applicationId: conn.applicationId, generation: conn.generation, state, detail }),
+      ),
+    );
   }
 }
 
@@ -1546,6 +1588,11 @@ export class AppGatewayPoolDO {
         options?.onIntentRefused ??
         (async (event) => {
           await reportStatus({ event: "intent_refused", ...event });
+        }),
+      onGatewayState:
+        options?.onGatewayState ??
+        (async (event) => {
+          await reportStatus({ event: "gateway", ...event });
         }),
       ...options,
     });

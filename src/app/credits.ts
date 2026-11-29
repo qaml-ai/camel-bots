@@ -285,9 +285,9 @@ export class EndUserCredits {
 
   /** Start a new account's first-days override without making sign-up wait on camelRun. The round retries failures. */
   accountCreated(owner: string): void {
-    void this.applyAllowances(owner).catch(error => console.error(JSON.stringify({
+    void this.trackPending(this.applyAllowances(owner).catch(error => console.error(JSON.stringify({
       type: "credit_allowances_signup_failed", owner, status: (error as { status?: number }).status ?? null,
-    })));
+    }))));
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */
@@ -410,7 +410,7 @@ export class EndUserCredits {
     return promise;
   }
 
-  /** Wait for all in-flight background v2 tracking/settlement DB calls to finish before closing the DB pool. */
+  /** Wait for background allowance and v2 tracking/settlement DB calls before closing the pool. */
   async settled(): Promise<void> {
     while (this.#pending.size > 0) {
       await Promise.allSettled([...this.#pending]);

@@ -26,6 +26,7 @@ import type { Snowflake } from "../types.ts";
 import type { RawUser } from "./api.ts";
 import { guardedFetch } from "./invalid-requests.ts";
 import type { TokenVault } from "./vault.ts";
+import { deleteBatched } from "../storage/batched-delete.ts";
 
 /** What Discord's screen asks for: who they are, and leave to add them to servers. */
 export const AUTHORIZE_SCOPES = ["identify", "guilds.join"] as const;
@@ -169,15 +170,15 @@ export class BotAuthorizations {
    * under another app now (or none). Returns how many went.
    */
   async sweep(): Promise<number> {
-    const { rowCount: moved } = await this.#options.db.query(`
-      delete from bot_authorizations a using discord_bots d where d.bot = a.bot and d.app is distinct from a.app`);
+    const moved = await deleteBatched(this.#options.db, "bot_authorizations",
+      "exists (select 1 from discord_bots d where d.bot = s.bot and d.app is distinct from s.app)");
     const { rows } = await this.#options.db.query<{ bot: string; user: string; app: string; access_token: string }>(
       `select bot, "user", app, access_token from bot_authorizations where used_at < now() - make_interval(days => $1) limit 500`, [UNUSED_DAYS]);
     for (const row of rows) {
       await this.#revoke(row.bot, row.app, await this.#options.vault.open(sealedAs(row.app, row.bot, row.user), row.access_token)).catch(() => {});
       await this.forget(row.bot, row.user);
     }
-    return (moved ?? 0) + rows.length;
+    return moved + rows.length;
   }
 
   async #store(bot: string, app: Snowflake, user: Snowflake, answer: TokenAnswer, scopes: string[]): Promise<void> {

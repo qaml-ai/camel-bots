@@ -22,6 +22,7 @@
 //   POST   /v1/shards/:id/import
 
 import { DurableObject } from "cloudflare:workers";
+import { parsePositiveInt, ShardQuotaTracker } from "./shard-quota.ts";
 import { attachExecWebSocket, type ExecuteResult } from "./quickjs-engine.ts";
 
 export interface BotShardEnv {
@@ -1148,188 +1149,6 @@ const DELIVERIES_PRUNE_INTERVAL_MS = 15 * 60_000;
 const DELIVERIES_PRUNE_EVERY_WRITES = 250;
 const DELIVERIES_PRUNE_SQL =
   "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 250)";
-
-const QUOTA_TABLE_SQL =
-  "create table if not exists _camel_quota (day text primary key not null, rows_written integer not null, rows_read integer not null)";
-
-export interface ShardQuotaSnapshot {
-  day: string;
-  rowsWritten: number;
-  maxRowsWritten: number;
-  rowsRead: number;
-  maxRowsRead: number;
-  maxEventRowsRead: number;
-}
-
-function parsePositiveInt(raw: string | undefined): number {
-  if (!raw) return 0;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
-
-function utcDayString(nowMs = Date.now()): string {
-  return new Date(nowMs).toISOString().slice(0, 10);
-}
-
-/**
- * Per-shard daily SQLite rowsWritten/rowsRead quota tracker with lazy persistence.
- * Zero overhead when all caps are 0/unset; when enabled, loads once per DO cold start and flushes
- * every >= 250 writes or >= 500,000 reads (<0.4% write overhead).
- */
-class ShardQuotaTracker {
-  private readonly storage: DurableObjectStorage;
-  readonly maxDailyRowsWritten: number;
-  readonly maxDailyRowsRead: number;
-  readonly maxEventRowsRead: number;
-  private loaded = false;
-  private tableReady = false;
-  private dayPruned = "";
-  private day = "";
-  private rowsWritten = 0;
-  private rowsRead = 0;
-  private dirtyWrites = 0;
-  private dirtyReads = 0;
-
-  constructor(
-    storage: DurableObjectStorage,
-    limits: { maxDailyRowsWritten: number; maxDailyRowsRead: number; maxEventRowsRead: number },
-  ) {
-    this.storage = storage;
-    this.maxDailyRowsWritten = limits.maxDailyRowsWritten;
-    this.maxDailyRowsRead = limits.maxDailyRowsRead;
-    this.maxEventRowsRead = limits.maxEventRowsRead;
-  }
-
-  get enabled(): boolean {
-    return this.maxDailyRowsWritten > 0 || this.maxDailyRowsRead > 0 || this.maxEventRowsRead > 0;
-  }
-
-  resetCache(): void {
-    this.loaded = false;
-    this.tableReady = false;
-    this.dayPruned = "";
-    this.day = "";
-    this.rowsWritten = 0;
-    this.rowsRead = 0;
-    this.dirtyWrites = 0;
-    this.dirtyReads = 0;
-  }
-
-  private ensureCurrentDay(): void {
-    const today = utcDayString();
-    if (!this.loaded && (this.maxDailyRowsWritten > 0 || this.maxDailyRowsRead > 0)) {
-      this.loaded = true;
-      this.day = today;
-      try {
-        const exists = this.storage.sql
-          .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_quota' LIMIT 1")
-          .toArray();
-        if (exists.length > 0) {
-          const row = this.storage.sql
-            .exec("SELECT rows_written, rows_read FROM _camel_quota WHERE day = ? LIMIT 1", today)
-            .toArray()[0] as { rows_written?: number; rows_read?: number } | undefined;
-          if (row) {
-            this.rowsWritten = Number(row.rows_written ?? 0);
-            this.rowsRead = Number(row.rows_read ?? 0);
-          }
-        }
-      } catch {
-        // Best-effort load; never block execution on quota metadata read failure.
-      }
-      return;
-    }
-    if (this.day !== today) {
-      this.day = today;
-      this.rowsWritten = 0;
-      this.rowsRead = 0;
-      this.dirtyWrites = 0;
-      this.dirtyReads = 0;
-    }
-  }
-
-  checkBeforeWrite(eventRowsWritten: number): void {
-    if (this.maxDailyRowsWritten <= 0) return;
-    this.ensureCurrentDay();
-    if (this.rowsWritten + eventRowsWritten >= this.maxDailyRowsWritten) {
-      throw new Error(
-        `SQLite daily write limit reached (${this.maxDailyRowsWritten.toLocaleString()} rows/day); resets at 00:00 UTC`,
-      );
-    }
-  }
-
-  checkAfterRead(eventRowsRead: number): void {
-    if (this.maxEventRowsRead > 0 && eventRowsRead > this.maxEventRowsRead) {
-      throw new Error(
-        `SQLite per-event read limit reached (${this.maxEventRowsRead.toLocaleString()} rows/event); add an index to reduce full-table scans`,
-      );
-    }
-    if (this.maxDailyRowsRead > 0) {
-      this.ensureCurrentDay();
-      if (this.rowsRead + eventRowsRead > this.maxDailyRowsRead) {
-        throw new Error(
-          `SQLite daily read limit reached (${this.maxDailyRowsRead.toLocaleString()} rows/day); resets at 00:00 UTC`,
-        );
-      }
-    }
-  }
-
-  recordEvent(eventRowsWritten: number, eventRowsRead: number): void {
-    if (this.maxDailyRowsWritten <= 0 && this.maxDailyRowsRead <= 0) return;
-    if (eventRowsWritten <= 0 && eventRowsRead <= 0) return;
-    this.ensureCurrentDay();
-    this.rowsWritten += eventRowsWritten;
-    this.rowsRead += eventRowsRead;
-    this.dirtyWrites += eventRowsWritten;
-    this.dirtyReads += eventRowsRead;
-    if (
-      this.dirtyWrites >= 1_000 ||
-      this.dirtyReads >= 500_000 ||
-      (this.maxDailyRowsWritten > 0 && this.rowsWritten >= this.maxDailyRowsWritten) ||
-      (this.maxDailyRowsRead > 0 && this.rowsRead >= this.maxDailyRowsRead)
-    ) {
-      this.flush();
-    }
-  }
-
-  private flush(): void {
-    try {
-      this.storage.transactionSync(() => {
-        if (!this.tableReady) {
-          this.storage.sql.exec(QUOTA_TABLE_SQL).toArray();
-          this.tableReady = true;
-        }
-        this.storage.sql
-          .exec(
-            "insert into _camel_quota (day, rows_written, rows_read) values (?, ?, ?) on conflict (day) do update set rows_written = excluded.rows_written, rows_read = excluded.rows_read",
-            this.day,
-            this.rowsWritten,
-            this.rowsRead,
-          )
-          .toArray();
-        if (this.dayPruned !== this.day) {
-          this.storage.sql.exec("delete from _camel_quota where day < ?", this.day).toArray();
-          this.dayPruned = this.day;
-        }
-      });
-      this.dirtyWrites = 0;
-      this.dirtyReads = 0;
-    } catch {
-      // Never fail an event because of quota persistence.
-    }
-  }
-
-  snapshot(): ShardQuotaSnapshot {
-    this.ensureCurrentDay();
-    return {
-      day: this.day || utcDayString(),
-      rowsWritten: this.rowsWritten,
-      maxRowsWritten: this.maxDailyRowsWritten,
-      rowsRead: this.rowsRead,
-      maxRowsRead: this.maxDailyRowsRead,
-      maxEventRowsRead: this.maxEventRowsRead,
-    };
-  }
-}
 
 interface StagedOp {
   sql: string;
@@ -2486,6 +2305,11 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                   stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten,
                   stats.rowsRead,
                 );
+                // A failed event has no result to carry them; they stay queued for the shard's next event.
+                if (outcome.ok) {
+                  const capsObserved = this.quota.drainObservations();
+                  if (capsObserved.length > 0) outcome.result.capsObserved = capsObserved;
+                }
               }
               if (outcome.ok) {
                 outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;

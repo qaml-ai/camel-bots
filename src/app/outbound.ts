@@ -6,6 +6,7 @@ import { HostError } from "../discord/index.ts";
 import { DiscordHeldError, discordRoom, noteDiscordResponse } from "../discord/invalid-requests.ts";
 import { FILE_LIMITS } from "../discord/files.ts";
 import type { FetchHosts } from "../ops/fetch-hosts.ts";
+import { unionWindows } from "../shared/time-windows.ts";
 
 /**
  * `ctx.fetch`'s outbound policy (camelRun's src/outbound.ts, small): https only, to the public internet. The host name
@@ -151,6 +152,20 @@ export class Outbound {
     // An IPv6 address that carries an IPv4 one (mapped, NAT64, 6to4) reaches that.
     const inner = bytes.length === 16 && (within(bytes, MAPPED) || within(bytes, NAT64)) ? bytes.slice(12) : bytes.length === 16 && within(bytes, SIX_TO_FOUR) ? bytes.slice(2, 6) : undefined;
     return inner ? this.blocked(inner.join(".")) : undefined;
+  }
+
+  /** `bot`'s requests in the last minute (as `windows` of a SendLimiter: for the store of a bot's windows across processes). */
+  windows(bot: string, now = Date.now()): Record<string, number[]> {
+    const recent = (this.recent.get(bot) ?? []).filter(at => at > now - 60_000);
+    return recent.length ? { [bot]: recent } : {};
+  }
+
+  /** The store's timestamps for these bots joined to this process's (unionWindows: a multiset, in order, within the minute). */
+  merge(windows: Record<string, number[]>, now = Date.now()): void {
+    for (const [bot, theirs] of Object.entries(windows)) {
+      const joined = unionWindows(this.recent.get(bot) ?? [], theirs, now - 60_000);
+      if (joined.length) this.recent.set(bot, joined); else this.recent.delete(bot);
+    }
   }
 
   private take(bot: string) {

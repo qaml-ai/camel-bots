@@ -203,6 +203,7 @@ describe("Cloudflare Workers pure control plane", () => {
       [
         ["SHARED_GATEWAY", "SharedGatewayDO"],
         ["APP_GATEWAY_POOL", "AppGatewayPoolDO"],
+        ["BOT_LIMITS", "BotLimitsDO"],
       ],
     );
     assert.deepEqual((config.triggers as { crons: string[] }).crons, ["* * * * *"]);
@@ -886,6 +887,45 @@ describe("Cloudflare Workers pure control plane", () => {
       env,
     );
     assert.equal(denied.status, 403);
+  });
+
+  it("app-status records an app's gateway state on its record and the shared shard's closes as ops events", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const writes: Array<{ sql: string; params?: unknown[] }> = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("update discord_apps") || sql.startsWith("insert into ops_events")) writes.push({ sql, params });
+      return { rows: [], rowCount: 1 };
+    });
+    const env: WorkerEnv = { INTERNAL_SECRET: "s", TOKEN_ENCRYPTION_KEY: "a".repeat(64), DISCORD_APPLICATION_ID: "123456789012345678", DISCORD_TOKEN: "t" };
+    const headers = { "content-type": "application/json", "x-internal-secret": "s" };
+    const post = (body: unknown) =>
+      handleWorkerRequest(new Request("https://bots.camelai.com/_internal/gateway/app-status", { method: "POST", headers, body: JSON.stringify(body) }), env, undefined, { db });
+
+    // An app's pool says it reconnected: DiscordApps.setGateway (gateway_state, since on change) and one app_gateway event.
+    const gateway = await post({ event: "gateway", applicationId: "100000000000000001", generation: 2, state: "reconnecting", detail: "Discord closed the connection (1006)" });
+    assert.equal(gateway.status, 200);
+    assert.equal(writes.length, 2);
+    assert.match(writes[0]!.sql, /update discord_apps set gateway_detail = \$4/);
+    assert.deepEqual(writes[0]!.params, ["100000000000000001", 2, "reconnecting", "Discord closed the connection (1006)"]);
+    assert.equal(writes[1]!.params?.[0], "app_gateway");
+    assert.equal(writes[1]!.params?.[1], "100000000000000001");
+    assert.deepEqual(JSON.parse(writes[1]!.params?.[2] as string), { state: "reconnecting", detail: "Discord closed the connection (1006)" });
+    assert.equal((await post({ event: "gateway", applicationId: "100000000000000001", generation: 2, state: "nope" })).status, 400);
+
+    // The shared shard's own health: the ops events the watcher's shared-gateway check reads.
+    writes.length = 0;
+    assert.equal((await post({ event: "shared", kind: "closed", shardId: 0, totalShards: 1, code: 1006 })).status, 200);
+    assert.equal((await post({ event: "shared", kind: "fatal", shardId: 0, totalShards: 1, code: 4004, intents: 513 })).status, 200);
+    assert.equal((await post({ event: "shared", kind: "stalled", shardId: 0, totalShards: 1 })).status, 200);
+    assert.deepEqual(
+      writes.map((w) => [w.params?.[0], w.params?.[1], JSON.parse(w.params?.[2] as string), w.params?.[3]]),
+      [
+        ["gateway_closed", "shared", { shard: 0, code: 1006 }, "cf-worker"],
+        ["gateway_fatal", "shared", { shard: 0, code: 4004, intents: 513 }, "cf-worker"],
+        ["gateway_stalled", "shared", { shard: 0 }, "cf-worker"],
+      ],
+    );
+    assert.equal((await post({ event: "shared", kind: "closed" })).status, 400);
   });
 
   it("scheduled() wakes SharedGatewayDO shards, reconciles AppGatewayPoolDO with unsealed BYO tokens, and triggers due schedules", async () => {

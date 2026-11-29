@@ -29,6 +29,7 @@ import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
 import type { Bans } from "../app/bans.ts";
 import { givenSteps, type MigrationRepair } from "../app/migration-repair.ts";
+import type { AlarmRepair } from "../app/alarm-repair.ts";
 import { validateSourcePatch, type SourceRepair } from "../app/source-repair.ts";
 import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
 import type { Builder } from "../api/builder.ts";
@@ -90,6 +91,8 @@ export interface OpsApiConfig {
   migrationRepair?: MigrationRepair;
   /** For `repair/sources`: audited partial-patch repair of a bot's live sources (src/app/source-repair.ts). Without it, 503. */
   sourceRepair?: SourceRepair;
+  /** For `repair/alarms`: the team's put-back of dropped alarms (src/app/alarm-repair.ts). Without it, 503. */
+  alarmRepair?: AlarmRepair;
   /** For `storage`: workerd BotShardDO storage status, canary migration, and batch sweep. */
   storage?: WorkerdBotStore;
   /** For `builder-v1`: legacy v1 builder history audit and S3->v2 restore. */
@@ -340,7 +343,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       }
       return json({ error: "Use GET /ops/builder-v1/audit or POST /ops/builder-v1/restore" }, 405);
     }
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/dms/pause and /ops/dms/resume" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/repair/alarms, /ops/dms/pause and /ops/dms/resume" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -461,7 +464,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST repair/sources", "POST dms/pause", "POST dms/resume"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST repair/migrations", "POST repair/sources", "POST repair/alarms", "POST dms/pause", "POST dms/resume"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -513,7 +516,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
    */
   async function repair(rest: string[], request: Request): Promise<Response> {
     if (rest.length === 1 && rest[0] === "sources") return repairSources(request);
-    if (rest.length !== 1 || rest[0] !== "migrations") return json({ error: "unknown repair: POST /ops/repair/migrations or /ops/repair/sources" }, 404);
+    if (rest.length === 1 && rest[0] === "alarms") return repairAlarms(request);
+    if (rest.length !== 1 || rest[0] !== "migrations") return json({ error: "unknown repair: POST /ops/repair/migrations, /ops/repair/sources or /ops/repair/alarms" }, 404);
     if (!config.migrationRepair) return json({ error: "the migration repair is off on this node" }, 503);
     if (request.method !== "POST") return json({ error: "POST /ops/repair/migrations" }, 405);
     const body = await request.json().catch(() => null) as { bot?: unknown; reason?: unknown; dryRun?: unknown; steps?: unknown } | null;
@@ -545,6 +549,37 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     } catch (error) {
       if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
       console.error(JSON.stringify({ type: "ops_api_failed", command: "repair", error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
+
+  /**
+   * POST /ops/repair/alarms {dryRun, since?, bot?, reason?}: put back the alarms dropped since `since` (2026-11-24 by
+   * default) whose bot is live and has not set that alarm again (src/app/alarm-repair.ts). dryRun true reads only and
+   * says what it would put back: counts, per bot, a sample. A run is idempotent per (bot, name, droppedAt) and is
+   * recorded (ops_events `alarms_repaired`, and `alarm_repaired` per alarm).
+   */
+  async function repairAlarms(request: Request): Promise<Response> {
+    if (!config.alarmRepair) return json({ error: "the alarm repair is off on this node" }, 503);
+    if (request.method !== "POST") return json({ error: "POST /ops/repair/alarms" }, 405);
+    const body = await request.json().catch(() => null) as { dryRun?: unknown; since?: unknown; bot?: unknown; reason?: unknown; after?: unknown; limit?: unknown } | null;
+    const since = body && typeof body.since === "string" ? new Date(body.since) : undefined;
+    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.dryRun !== "boolean"
+      || (body.since !== undefined && (typeof body.since !== "string" || Number.isNaN(since!.getTime())))
+      || (body.bot !== undefined && (typeof body.bot !== "string" || !body.bot.trim()))
+      || (body.after !== undefined && (typeof body.after !== "string" || body.after.length > 2000))
+      || (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1))
+      || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000))) {
+      return json({ error: "a JSON body: {\"dryRun\": true or false, \"after\": \"<the previous page's next, optional>\", \"limit\": <candidates per page, optional>, \"since\": \"<ISO time, optional: 2026-11-24>\", \"bot\": \"<id, optional>\", \"reason\": \"<why, optional>\"}" }, 400);
+    }
+    const dryRun = body.dryRun;
+    const reason = (body.reason as string | undefined)?.trim() || undefined;
+    try {
+      const view = await config.alarmRepair.repair({ dryRun, ...(since ? { since } : {}), ...(body.bot ? { bot: (body.bot as string).trim() } : {}), ...(body.after ? { after: body.after as string } : {}), ...(body.limit ? { limit: body.limit as number } : {}), by: "operator", via: "ops-api", ...(reason ? { reason } : {}) });
+      if (!dryRun) await opsEvent(db, "alarms_repaired", null, { by: "operator", via: "ops-api", reason: reason ? scrub(reason, 1000) : null, since: view.since, more: view.more, candidates: view.candidates, armed: view.armed, skipped: view.skipped, refused: view.refused.length }, config.node ?? null);
+      return json(view);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "ops_api_failed", command: "repair/alarms", error: (error as Error).message }));
       return json({ error: clip(error) }, 500);
     }
   }

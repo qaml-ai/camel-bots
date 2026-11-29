@@ -39,6 +39,8 @@ export const lastSeenDue = (lastSeen: string, now: string) =>
  * derived from the same secret, so a database read alone does not hand them out. Sessions last 30 days.
  */
 export interface AuthConfig {
+  /** Keep database work started after a response inside the caller's resource lifetime (Workers request scope). */
+  background?: (task: Promise<unknown>, label?: string) => void;
   credits?: Pick<import("../app/credits.ts").EndUserCredits, "accountCreated">;
   journey?: BotJourney;
   /** Attribution errors never fail a sign-in. */
@@ -502,7 +504,12 @@ export class Auth {
       if (this.signingUp.get(user) === reading) this.signingUp.delete(user);
     });
     this.signingUp.set(user, reading);
+    this.background(reading, "signup-context");
     return reading;
+  }
+
+  private background(task: Promise<unknown>, label: string): void {
+    this.config.background?.(task, label);
   }
 
   /**
@@ -538,7 +545,7 @@ export class Auth {
    */
   signinCompleted(user: string, isNew: boolean, ref: string | null, path?: SigninPath) {
     console.log(JSON.stringify({ type: "signin_completed", user, isNew, ref, ...path }));
-    void opsEvent(this.config.db, "signin_completed", user, { isNew, ref, ...path });
+    this.background(opsEvent(this.config.db, "signin_completed", user, { isNew, ref, ...path }), "signin-completed");
   }
 
   /**
@@ -552,7 +559,7 @@ export class Auth {
     const { sameBrowser: _sameBrowser, confirmed: _confirmed, ...path } = held.path;
     const detail = { isNew: held.isNew, here: held.here ? "other_account" : "signed_out", ...path };
     console.log(JSON.stringify({ type: "signin_held", user: held.user.id, ...detail }));
-    void opsEvent(this.config.db, "signin_held", held.user.id, detail);
+    this.background(opsEvent(this.config.db, "signin_held", held.user.id, detail), "signin-held");
   }
 
   /**
@@ -561,7 +568,7 @@ export class Auth {
    */
   async appBooted(user: string, page: AppPage, request: Request): Promise<boolean> {
     const { rowCount } = await this.config.db.query("update users set app_booted_at = now() where id = $1 and app_booted_at is null", [user]);
-    if (rowCount) void opsEvent(this.config.db, "app_booted", user, { page, ...browserOf(request.headers.get("user-agent")) });
+    if (rowCount) this.background(opsEvent(this.config.db, "app_booted", user, { page, ...browserOf(request.headers.get("user-agent")) }), "app-booted");
     return !!rowCount;
   }
 
@@ -572,11 +579,11 @@ export class Auth {
    * Discord Activity's shell (POST /activity/api/app-error).
    */
   appError(user: string | null, report: { stage: string; reason: string; page: AppPage; error?: string | null }, request: Request, surface?: "activity") {
-    void opsEvent(this.config.db, "app_error", user, {
+    this.background(opsEvent(this.config.db, "app_error", user, {
       stage: report.stage, reason: report.reason, page: report.page, ...browserOf(request.headers.get("user-agent")),
       ...(surface ? { surface } : {}),
       ...(report.error ? { error: scrub(report.error, 200) } : {}),
-    });
+    }), "app-error");
   }
 
   /**
@@ -587,7 +594,7 @@ export class Auth {
    */
   createFlowStep(user: string, step: CreateFlowStep, startScreen?: string, idea?: string) {
     // `idea` is the chip clicked on that screen, by its label: without it a chip's use could only be guessed from the text.
-    void opsEvent(this.config.db, "create_flow_step", user, { step, ...(startScreen ? { startScreen } : {}), ...(idea ? { idea } : {}) });
+    this.background(opsEvent(this.config.db, "create_flow_step", user, { step, ...(startScreen ? { startScreen } : {}), ...(idea ? { idea } : {}) }), "create-flow-step");
   }
 
   /** What happened with `user`'s camelAI community card (POST /api/me/community-card): kept the first time only. */
@@ -609,9 +616,9 @@ export class Auth {
   signinFailed(failure: SigninError) {
     const { code, stage, discordStatus: status, discordError, ref, to, unexpected: error } = failure;
     console.error(JSON.stringify({ type: "signin_failed", code, stage, status, discordError, ref, to, ...(error ? { error } : {}) }));
-    void opsEvent(this.config.db, "signin_failed", code, {
+    this.background(opsEvent(this.config.db, "signin_failed", code, {
       stage, ...(status !== null ? { status } : {}), ...(discordError ? { discordError } : {}), ...(ref ? { ref } : {}), ...(to ? { to } : {}), ...(error ? { error } : {}),
-    });
+    }), "signin-failed");
   }
 
   /**
@@ -649,7 +656,7 @@ export class Auth {
         returning to_char((last_seen_at at time zone 'utc')::date, 'YYYY-MM-DD') as day
       )
       select signed.*, (select day from seen) as seen_day from signed`, [id]);
-    if (rows[0]?.seen_day) void recordActiveDay(this.config.db, rows[0].id, rows[0].seen_day);
+    if (rows[0]?.seen_day) this.background(recordActiveDay(this.config.db, rows[0].id, rows[0].seen_day), "active-day");
     return rows[0] ? { id, user: { id: rows[0].id, name: rows[0].name, avatarUrl: rows[0].avatar_url } } : null;
   }
 

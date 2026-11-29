@@ -146,6 +146,14 @@ export function pageBusy(outcome: EventOutcome, pastShare: boolean): boolean {
 export interface DispatcherOptions {
   publicUrl?: string;
   copies?: ServerCopies;
+  /**
+   * A bot's Discord and fetch caps across the processes serving it: `sync` joins what they took to this process's
+   * windows before the bot's event runs, and publishes this process's after it (cloudflare-worker/src/bot-limits-do.ts).
+   * Never throws. Without it the caps count this process's actions alone, as one node's did.
+   */
+  limits?: { sync(bot: string, phase?: "before" | "after"): Promise<void> };
+  /** Keep post-event sync alive without delaying the response; absent on the long-lived Node process. */
+  background?: (work: Promise<unknown>, label?: string) => void;
   node: string;
   db: pg.Pool;
   store: BotStoreLike;
@@ -472,10 +480,23 @@ export class Dispatcher {
 
   /** Run `event`, queued in its `place` in the bot's line (taken now when not given). */
   dispatch(event: BotEvent, place: Place = this.order.take(event.bot)): Promise<Dispatched> {
-    const run = this.route(event, place).finally(() => place.go());
+    const run = this.withLimits(event.bot, () => this.route(event, place)).finally(() => place.go());
     this.running.add(run);
     void run.finally(() => this.running.delete(run)).catch(() => {});
     return run;
+  }
+
+  /** `run` between the bot's caps being read from the shared store and written back to it (DispatcherOptions.limits). */
+  private async withLimits<T>(bot: string, run: () => Promise<T>): Promise<T> {
+    const limits = this.options.limits;
+    if (!limits) return run();
+    await limits.sync(bot, "before");
+    try { return await run(); }
+    finally {
+      const publish = limits.sync(bot, "after");
+      if (this.options.background) this.options.background(publish, "bot_limits_after");
+      else await publish;
+    }
   }
 
   private async route(event: BotEvent, place: Place): Promise<Dispatched> {

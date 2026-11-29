@@ -4,6 +4,7 @@
  * Exports:
  * - `SharedGatewayDO`: persistent outbound Discord Gateway Durable Object (one DO per shared shard)
  * - `AppGatewayPoolDO`: 16-pool sharded Durable Object for BYO Discord app Gateways
+ * - `BotLimitsDO`: one Durable Object per bot holding its abuse caps' windows across isolates
  * - `default.fetch`: HTTP router (healthz, Discord Interactions, internal gateway dispatch/status,
  *   voice service forwarding, webhooks, Ops API & MCP, full Web API & OAuth/MCP, agent tools, R2 pictures, SPA)
  * - `default.scheduled`: 1-minute Cron Trigger reconciling Gateways and firing due bot schedules
@@ -11,6 +12,7 @@
 
 export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
+export { BotLimitsDO } from "./bot-limits-do.ts";
 export {
   RequestScope,
   packScheduleQueueJobs,
@@ -43,6 +45,7 @@ export {
   readSharedAppFlags,
   runWorkerScheduled,
   scheduleDispatchItem,
+  settleThrownAlarm,
   wrapFetchForWorkers,
   ALARM_WAKE_WITHIN_MS,
   INBOX_ABANDON_BATCH,

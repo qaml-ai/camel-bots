@@ -314,9 +314,9 @@ test("the tools: read/write annotations, their schemas, and rows a dashboard cha
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new", "ban", "repair_migrations", "dm_pause", "dm_resume", "customer_purchases", "customer_credit_ledger", "report_reply"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new", "ban", "repair_migrations", "repair_alarms", "dm_pause", "dm_resume", "customer_purchases", "customer_credit_ledger", "report_reply"]);
   for (const tool of tools) {
-    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [!["reward_code_new", "ban", "repair_migrations", "dm_pause", "dm_resume", "report_reply"].includes(tool.name), ["ban", "repair_migrations", "dm_pause", "dm_resume"].includes(tool.name), false], tool.name);
+    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [!["reward_code_new", "ban", "repair_migrations", "repair_alarms", "dm_pause", "dm_resume", "report_reply"].includes(tool.name), ["ban", "repair_migrations", "dm_pause", "dm_resume"].includes(tool.name), false], tool.name);
     assert.equal(tool.annotations.idempotentHint, !["reward_code_new", "repair_migrations"].includes(tool.name), tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
   }

@@ -1,4 +1,5 @@
 import type { Db, Sql } from "../db.ts";
+import { deleteBatched } from "../storage/batched-delete.ts";
 
 // Workers create a new pool per request. Only remember presence, and keep search paths independent.
 const readyConnections = new Set<string>();
@@ -19,8 +20,9 @@ export async function hasTransferSchema(db: Db | Sql, sql: Db | Sql = db): Promi
 export const lockOwnerNotice = (sql: Sql, bot: string) =>
   sql.query("select pg_advisory_xact_lock(hashtext('bot-owner-notice:' || current_schema()), hashtext($1))", [bot]);
 
-export async function pruneTransferLimits(db: Db): Promise<void> {
-  if (await hasTransferSchema(db)) await db.query("delete from bot_transfer_limits where started_at < now() - interval '1 day'");
+/** Batched like the other hourly prunes (src/storage/batched-delete.ts); returns how many rows went. */
+export async function pruneTransferLimits(db: Db): Promise<number> {
+  return await hasTransferSchema(db) ? deleteBatched(db, "bot_transfer_limits", "s.started_at < now() - interval '1 day'") : 0;
 }
 
 /** A received bot cannot qualify its owner for a publication bonus. */

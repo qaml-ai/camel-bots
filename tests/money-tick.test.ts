@@ -13,6 +13,7 @@ import { Referrals } from "../src/app/referrals.ts";
 import { Creators } from "../src/app/creators.ts";
 import { MadeWithOff } from "../src/app/made-with-off.ts";
 import { DEFAULT_REWARDS } from "../src/shared/rewards.ts";
+import { RequestScope } from "../cloudflare-worker/src/request-scope.ts";
 import {
   MONEY_CAPS, MONEY_STATE_KEY, MONEY_STATE_KEY_DRY, MONEY_TICK_MINUTE, MoneyDryWriteError, buildMoneyJobs, isReadOnlySql, moneyJobDue, moneyJobsMode, moneyTickDue,
   readOnlyDb, runMoneyTick, type MoneyJob,
@@ -220,7 +221,7 @@ test("a tick never throws: a job that fails or runs past the budget is reported,
   const at = dueAt();
   const jobs: MoneyJob[] = [
     { name: "broken", actor: "credits:broken", everyMin: 5, dry: async () => { throw new Error("no such table"); }, on: async () => ({}) },
-    { name: "slow", actor: "credits:slow", everyMin: 5, dry: () => new Promise(() => {}), on: async () => ({}) },
+    { name: "slow", actor: "credits:slow", everyMin: 5, dry: async () => { await new Promise(resolve => setTimeout(resolve, 400)); return {}; }, on: async () => ({}) },
     { name: "quarterly", actor: "credits:quarterly", everyMin: 15, dry: async () => ({ ran: true }), on: async () => ({}) },
   ];
   const result = await runMoneyTick({ db, ownership: lease(), mode: "dry", jobs, budgetMs: 300, now: at });
@@ -235,4 +236,49 @@ test("a tick never throws: a job that fails or runs past the budget is reported,
   const off = await runMoneyTick({ db, ownership: lease(), mode: "off", jobs, now: at });
   assert.deepEqual(off.jobs, {});
   assert.equal((await db.query("select count(*)::int as n from ops_state where key = $1", [MONEY_STATE_KEY])).rows[0].n, 0);
+});
+
+test("a timed-out rewards round finishes its grant and releases its lease before the request's pool ends", { timeout: 10_000 }, async () => {
+  const maker = await person({ live: true });
+  const key = `person:${maker}:late`;
+  await db.query("insert into credit_rewards_cursor(singleton, event_id) values (true, 0)");
+  await db.query("insert into credit_rewards(key,user_id,kind,subject,credits,earned_at) values($1,$2,'person','late',50,$3)", [key, maker, new Date(Date.now() - 3 * DAY)]);
+
+  const scopedDb = pool();
+  const scopedCredits = new EndUserCredits({ db: scopedDb, camelRun: { url: "https://camelrun.invalid", apiKey: "unused" }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1 });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let entered!: () => void;
+  const granting = new Promise<void>(resolve => { entered = resolve; });
+  const grant = scopedCredits.grant.bind(scopedCredits);
+  scopedCredits.grant = async (...args) => {
+    entered();
+    await gate;
+    return grant(...args);
+  };
+  const scopedRewards = new Rewards({ db: scopedDb, credits: scopedCredits, team: [], ...DEFAULT_REWARDS, notices });
+  const scope = new RequestScope("money-late");
+  let ended = false;
+  scope.defer(async () => { ended = true; await scopedDb.end(); });
+  const ownership = new Ownership(scopedDb, { node: "cf-worker-money-late", ttlMs: 60_000 });
+  try {
+    const jobs = buildMoneyJobs({ ...sources, rewards: scopedRewards }).filter(job => job.name === "rewards");
+    const result = await runMoneyTick({ db: scopedDb, ownership, mode: "on", jobs, now: dueAt(), budgetMs: 10, background: (work, label) => scope.fork(work, label) });
+    assert.equal(result.jobs.rewards!.status, "timed_out");
+    await granting;
+    const draining = scope.close();
+    await Promise.resolve();
+    assert.equal(ended, false, "the request still owns the paused reward grant");
+    assert.equal((await db.query("select count(*)::int as n from nodes where node = 'cf-worker-money-late'")).rows[0].n, 1, "the running round still holds its lease");
+    release();
+    await draining;
+    assert.equal(ended, true);
+    assert.deepEqual(result.errors, []);
+    assert.equal(Number(await balance(maker)), microOfCredits(50));
+    assert.equal((await db.query("select granted_at is not null as paid from credit_rewards where key = $1", [key])).rows[0].paid, true);
+    assert.equal((await db.query("select count(*)::int as n from nodes where node = 'cf-worker-money-late'")).rows[0].n, 0);
+  } finally {
+    release();
+    await scope.close();
+  }
 });

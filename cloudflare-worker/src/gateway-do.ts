@@ -298,6 +298,20 @@ export interface PersistedFatal {
   at: number;
 }
 
+/**
+ * What the shared shard tells the control plane of its own health, as the Node gateway wrote `gateway_closed`,
+ * `gateway_stalled` and `gateway_fatal` ops events (src/app/node.ts): the watcher's shared-gateway check and the
+ * `health` tool read them. `closed`: Discord closed the socket (not fatal); `stalled`: no READY/RESUMED in time, or
+ * heartbeats unanswered; `fatal`: a close code the shard will not retry (persisted; see `fatal`).
+ */
+export interface SharedGatewayStatusEvent {
+  kind: "closed" | "stalled" | "fatal";
+  shardId: number;
+  totalShards: number;
+  code?: number;
+  intents?: number;
+}
+
 export interface SharedGatewayControllerOptions {
   storage: DurableObjectStorageLike;
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -323,6 +337,8 @@ export interface SharedGatewayControllerOptions {
   onDispatch?: (envelope: GatewayDispatchEnvelope) => void | Promise<void>;
   dispatchConcurrency?: number;
   maxQueuedDispatches?: number;
+  /** Each close, stall and fatal close, for the ops events the watcher reads. */
+  onStatus?: (event: SharedGatewayStatusEvent) => void | Promise<void>;
   onError?: (error: unknown) => void;
 }
 
@@ -364,6 +380,7 @@ export class SharedGatewayController {
   readonly #now: () => number;
   readonly #createWebSocket: WebSocketFactory;
   readonly #dispatchQueue?: BoundedDispatchQueue;
+  readonly #onStatus?: (event: SharedGatewayStatusEvent) => void | Promise<void>;
   readonly #onError: (error: unknown) => void;
   readonly #watchdogIntervalMs: number;
   readonly #handshakeTimeoutMs: number;
@@ -420,6 +437,7 @@ export class SharedGatewayController {
     this.#now = options.now ?? (() => Date.now());
     this.#createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
     this.#onError = options.onError ?? ((err) => console.error(JSON.stringify({ type: "cf_shared_gateway_error", shardId: this.#shardId, error: err instanceof Error ? err.message : String(err) })));
+    this.#onStatus = options.onStatus;
     if (options.onDispatch) {
       this.#dispatchQueue = new BoundedDispatchQueue({
         dispatch: options.onDispatch,
@@ -624,6 +642,7 @@ export class SharedGatewayController {
 
     // 2. Stalled handshake (no HELLO / READY / RESUMED within handshakeTimeoutMs).
     if (!this.#live && this.#handshakeStartedAt !== null && now - this.#handshakeStartedAt >= this.#handshakeTimeoutMs) {
+      this.#reportStatus({ kind: "stalled" });
       this.#reconnect(this.#canResume());
       return;
     }
@@ -635,6 +654,7 @@ export class SharedGatewayController {
       if (elapsed >= this.#heartbeatIntervalMs) {
         if (!this.#acked) {
           // Missed ACK for a full heartbeat interval -> zombie socket.
+          this.#reportStatus({ kind: "stalled" });
           this.#reconnect(true);
           return;
         }
@@ -1019,6 +1039,7 @@ export class SharedGatewayController {
         }),
       );
       this.#track(Promise.all([this.#storage.put(STORAGE_KEYS.FATAL, this.#fatal), this.#clearSession()]));
+      this.#reportStatus({ kind: "fatal", code, intents: this.#intents });
       return;
     }
     if (NEW_SESSION_CLOSE_CODES.has(code)) {
@@ -1027,6 +1048,8 @@ export class SharedGatewayController {
       this.#seq = null;
       this.#track(this.#clearSession());
     }
+    // Our own reconnect closes (RECONNECT_CLOSE) are not Discord closing on us.
+    if (code !== RECONNECT_CLOSE) this.#reportStatus({ kind: "closed", code });
     this.#scheduleReconnect();
   }
 
@@ -1081,6 +1104,11 @@ export class SharedGatewayController {
   #track(promise: Promise<unknown>): void {
     this.#waitUntil(promise.catch((err) => this.#onError(err)));
   }
+
+  #reportStatus(event: Omit<SharedGatewayStatusEvent, "shardId" | "totalShards">): void {
+    if (!this.#onStatus) return;
+    this.#track(Promise.resolve(this.#onStatus({ ...event, shardId: this.#shardId, totalShards: this.#totalShards })));
+  }
 }
 
 export interface SharedGatewayEnv {
@@ -1091,6 +1119,7 @@ export interface SharedGatewayEnv {
   INTERNAL_SECRET?: string;
   WORKER_ORIGIN?: string;
   DISPATCH_URL?: string;
+  APP_STATUS_URL?: string;
   DISPATCH_SERVICE?: FetcherLike;
   [key: string]: unknown;
 }
@@ -1243,6 +1272,34 @@ export class BoundedDispatchQueue {
   }
 }
 
+/**
+ * Posts a shard's status event to the control plane's `POST /_internal/gateway/app-status` as `{ event: "shared", ... }`
+ * (DISPATCH_SERVICE, or the HTTP endpoint), which records the matching `gateway_*` ops event.
+ */
+export function createStatusReporter(
+  env: { INTERNAL_SECRET?: string; APP_STATUS_URL?: string; WORKER_ORIGIN?: string; DISPATCH_SERVICE?: FetcherLike },
+  fetchImpl: typeof fetch = fetch,
+): (event: SharedGatewayStatusEvent) => Promise<void> {
+  return async (event) => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    const body = JSON.stringify({ event: "shared", ...event });
+    if (env.DISPATCH_SERVICE) {
+      const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", { method: "POST", headers, body });
+      await res.arrayBuffer().catch(() => {});
+      if (!res.ok) throw new Error(`DISPATCH_SERVICE rejected shared status ${event.kind} (${res.status})`);
+      return;
+    }
+    const endpoint =
+      env.APP_STATUS_URL ||
+      (env.WORKER_ORIGIN ? `${env.WORKER_ORIGIN.replace(/\/+$/, "")}/_internal/gateway/app-status` : null);
+    if (!endpoint) return;
+    const res = await fetchImpl(endpoint, { method: "POST", headers, body });
+    await res.arrayBuffer().catch(() => {});
+    if (!res.ok) throw new Error(`App status endpoint ${endpoint} rejected shared status ${event.kind} (${res.status})`);
+  };
+}
+
 /** Creates a dispatch forwarder that posts GatewayDispatchEnvelope to DISPATCH_SERVICE or the HTTP endpoint. */
 export function createDispatchForwarder(
   env: { INTERNAL_SECRET?: string; DISPATCH_URL?: string; WORKER_ORIGIN?: string; DISPATCH_SERVICE?: FetcherLike },
@@ -1326,6 +1383,7 @@ export class SharedGatewayDO {
       intents: options?.intents ?? (Number.isInteger(parsedIntents) ? parsedIntents : EDGE_INTENTS),
       gatewayUrl: options?.gatewayUrl ?? env.DISCORD_GATEWAY_URL ?? DEFAULT_GATEWAY_URL,
       onDispatch: options?.onDispatch ?? createDispatchForwarder(env),
+      onStatus: options?.onStatus ?? createStatusReporter(env),
       ...options,
     });
   }

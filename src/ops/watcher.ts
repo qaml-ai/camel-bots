@@ -769,7 +769,11 @@ async function voiceErrors(db: Db): Promise<Finding[]> {
 
 async function aiCallsFailing(db: Db): Promise<Finding[]> {
   const { windowMin, failures, bots, owners, rate } = THRESHOLDS.platformWide;
+  // Each node's per-minute counts (ai_call_minutes), and the one-per-flush `ai_calls` events older nodes wrote.
   const { rows } = await db.query(`
+    select jsonb_build_object('ok', ok, 'failed', failed, 'bots', bots, 'kinds', kinds) as detail
+      from ai_call_minutes where minute > now() - make_interval(mins => $1)
+    union all
     select detail from ops_events where kind = 'ai_calls' and at > now() - make_interval(mins => $1)`, [windowMin]);
   let ok = 0, failed = 0;
   const failing = new Set<string>();

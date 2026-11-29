@@ -5,8 +5,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Db } from "../src/db.ts";
-import { MONEY_STATE_KEY_DRY, isReadOnlySql } from "../src/app/money-tick.ts";
+import { MONEY_STATE_KEY_DRY, isReadOnlySql, runMoneyTick } from "../src/app/money-tick.ts";
 import { handleWorkerQueue, runWorkerScheduled, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
+import { RequestScope } from "../cloudflare-worker/src/request-scope.ts";
 
 /** A row every aggregate read answers with zeros, so each preview runs to its end against an empty world. */
 const ZERO = { n: 0, people: 0, lots: 0, lost: "0", tracked: 0, credits: "0", immediate: 0, digest_people: 0, stale: 0, sides: 0 };
@@ -33,6 +34,82 @@ function queues() {
 const at = (minute: number) => Date.parse(`2026-11-28T20:${String(minute).padStart(2, "0")}:00.000Z`);
 
 describe("Workers money jobs: the tick from the cron and the queue", () => {
+  for (const rejects of [false, true]) {
+    it(`drains a timed-out rewards round ${rejects ? "that rejects" : "that finishes"} and its lease before db.end`, async t => {
+      let wall = 0;
+      t.mock.method(Date, "now", () => wall);
+      const errors: Array<{ type: string; step?: string }> = [];
+      t.mock.method(console, "error", (line: string) => { errors.push(JSON.parse(line)); });
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const events: string[] = [];
+      let ended = false;
+      const db = {
+        async query(sql: string) {
+          assert.equal(ended, false, "no query may run after the request's pool ends");
+          events.push(sql.startsWith("insert into ops_state") ? "summary" : sql);
+          return { rows: [], rowCount: 0 };
+        },
+        async end() { ended = true; events.push("end"); },
+      } as unknown as Db;
+      const scope = new RequestScope("money-test");
+      scope.defer(() => db.end());
+      scope.defer(() => { events.push("finalizer"); });
+      const ownership = {
+        async acquire() { return { claim: {} } as any; },
+        async close() { await db.query("lease_close"); },
+      };
+      const round = async () => {
+        wall = 11; // Deterministically exhaust the ten-millisecond budget after the round starts.
+        await gate;
+        await db.query("late_reward_query");
+        if (rejects) throw new Error("late reward failure");
+        return { paid: 1 };
+      };
+      const result = await runMoneyTick({
+        db, ownership, mode: "on", now: new Date(at(2)), budgetMs: 10,
+        jobs: [{ name: "rewards", actor: "credits:rewards", everyMin: 15, dry: round, on: round }],
+        background: (work, label) => scope.fork(work, label),
+      });
+      assert.equal(result.jobs.rewards!.status, "timed_out");
+      assert.equal(scope.size, 1);
+      const draining = scope.close();
+      await Promise.resolve();
+      assert.equal(ended, false);
+      assert.deepEqual(events, ["summary"], "the unfinished round retains its lease");
+      release();
+      await draining;
+      assert.deepEqual(events, ["summary", "late_reward_query", "lease_close", "finalizer", "end"]);
+      assert.deepEqual(errors.map(error => [error.type, error.step]), rejects ? [["money_tick_failed", "rewards:late"]] : []);
+    });
+  }
+
+  it("without a background scope, waits for timed-out work before releasing the lease and returning", async t => {
+    let wall = 0;
+    t.mock.method(Date, "now", () => wall);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let enter!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const events: string[] = [];
+    const db = makeMockDb(sql => { events.push(sql.startsWith("insert into ops_state") ? "summary" : sql); return { rows: [] }; });
+    const round = async () => { wall = 11; enter(); await gate; await db.query("late_reward_query"); return {}; };
+    let returned = false;
+    const tick = runMoneyTick({
+      db, mode: "on", now: new Date(at(2)), budgetMs: 10,
+      ownership: { async acquire() { return { claim: {} } as any; }, async close() { await db.query("lease_close"); } },
+      jobs: [{ name: "rewards", actor: "credits:rewards", everyMin: 15, dry: round, on: round }],
+    }).then(result => { returned = true; return result; });
+    await entered;
+    await Promise.resolve();
+    assert.equal(returned, false);
+    assert.deepEqual(events, []);
+    release();
+    const result = await tick;
+    assert.equal(result.jobs.rewards!.status, "timed_out");
+    assert.deepEqual(events, ["late_reward_query", "lease_close", "summary"]);
+  });
+
   it("the cron enqueues money_tick every 5 minutes two past, unless MONEY_JOBS=off", async () => {
     const db = makeMockDb(() => ({ rows: [] }));
     const { env, slow } = queues();
@@ -80,7 +157,7 @@ describe("Workers money jobs: the tick from the cron and the queue", () => {
     assert.equal(registrations.length, 1);
     assert.match(registrations[0]!, /^cf-worker-/);
     const actors = queries.filter((q) => q.sql.includes("insert into bot_owners")).map((q) => q.params?.[0]);
-    assert.deepEqual(actors, ["credits:lots", "credits:v2-runs", "credits:free-tier", "credits:creators", "credits:rewards", "credits:referrals"]);
+    assert.deepEqual(actors, ["credits:lots", "credits:v2-runs", "credits:free-tier", "credits:creators", "credits:referrals", "credits:rewards"]);
     assert.ok(queries.filter((q) => q.sql.includes("insert into bot_owners")).every((q) => q.params?.[1] === registrations[0]));
     // Dry: every other statement is a plain read, but the summary into ops_state and leaving the cluster.
     const writes = queries.filter((q) => !isReadOnlySql(q.sql)).map((q) => q.sql.replace(/\s+/g, " ").trim());
@@ -90,7 +167,7 @@ describe("Workers money jobs: the tick from the cron and the queue", () => {
     assert.equal(state?.params?.[0], MONEY_STATE_KEY_DRY);
     const stored = JSON.parse(String(state?.params?.[1]));
     assert.equal(stored.mode, "dry");
-    assert.deepEqual(Object.keys(stored.jobs), ["credits_expire", "v2_runs", "free_tier", "creators", "rewards", "referrals"]);
+    assert.deepEqual(Object.keys(stored.jobs), ["credits_expire", "v2_runs", "free_tier", "creators", "referrals", "rewards"]);
     assert.deepEqual(Object.values(stored.jobs).map((job: any) => job.status), ["ran", "ran", "ran", "ran", "ran", "ran"]);
     // The previews read the money tables.
     for (const table of ["end_user_lots", "end_user_v2_runs", "credit_allowances", "creators", "credit_rewards", "referrals"]) {

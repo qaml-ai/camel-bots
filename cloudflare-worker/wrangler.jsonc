@@ -6,6 +6,10 @@
   "minify": true,
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
+  // CPU time per invocation (default 30 s). camel-builder's pure-JS typecheck and bundle (WorkerBuilds) and the agent
+  // turns run inside request and queue invocations; at the default they died mid-build under load ("Connection
+  // terminated due to connection timeout", "Codemode timed out"). Billing is by CPU time used, not by this ceiling.
+  "limits": { "cpu_ms": 300000 },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
@@ -112,6 +116,11 @@
       {
         "name": "APP_GATEWAY_POOL",
         "class_name": "AppGatewayPoolDO"
+      },
+      // One per bot: its abuse caps' windows across every isolate serving it (src/bot-limits-do.ts).
+      {
+        "name": "BOT_LIMITS",
+        "class_name": "BotLimitsDO"
       }
     ]
   },
@@ -120,6 +129,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["SharedGatewayDO", "AppGatewayPoolDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["BotLimitsDO"]
     }
   ],
 

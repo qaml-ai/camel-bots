@@ -4,7 +4,6 @@ import { AgentError } from "@camelai/run";
 import type { AiImage, AudioInput, BotHost, DecisionAnswer, DecisionRequest, DecisionResult, GeneratedImage, ImageRequest, Transcript } from "../types.ts";
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
-import { opsEvent } from "../ops/events.ts";
 import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, creditError, noteCreditRefusal, type Credit, type EndUserCredits } from "./credits.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { BUILDER_V2_RUNTIME, sniffImageMime, v2RuntimeUrl, type BuilderV2Tenant } from "./builder-v2.ts";
@@ -163,7 +162,7 @@ export interface AiOptions {
  * ctx.ai's calls on this node, counted for the watcher's ai_calls_failing (src/ops/watcher.ts): those that answered,
  * and those camelRun refused or failed, by kind and bot. Not counted: calls stopped for a budget used, a deadline the
  * handler left too short, or images camelRun would not take: the bot's, not ours. `flush` writes the counts so far as
- * one `ai_calls` ops event (a node writes one a minute while calls run).
+ * added to the node's `ai_call_minutes` row for the minute.
  */
 export class AiCallStats {
   private ok = 0;
@@ -193,7 +192,18 @@ export class AiCallStats {
 
   async flush(db: pg.Pool, node: string | null = null): Promise<void> {
     const taken = this.take();
-    if (taken) await opsEvent(db, "ai_calls", null, taken, node);
+    if (!taken) return;
+    // Added to the node's row for this minute (migrations/202611290100_ai_call_minutes.sql), not a row per flush.
+    await db.query(`
+      insert into ai_call_minutes (node, minute, ok, failed, bots, kinds)
+      values ($1, date_trunc('minute', now()), $2, $3, $4::jsonb, $5::jsonb)
+      on conflict (node, minute) do update set
+        ok = ai_call_minutes.ok + excluded.ok,
+        failed = ai_call_minutes.failed + excluded.failed,
+        bots = (select coalesce(jsonb_agg(b), '[]') from (select distinct b from jsonb_array_elements_text(ai_call_minutes.bots || excluded.bots) b limit ${AiCallStats.MAX_BOTS}) x),
+        kinds = (select coalesce(jsonb_object_agg(k, coalesce((ai_call_minutes.kinds->>k)::int, 0) + coalesce((excluded.kinds->>k)::int, 0)), '{}')
+          from (select jsonb_object_keys(ai_call_minutes.kinds || excluded.kinds) k) y)`,
+      [node ?? "", taken.ok, taken.failed, JSON.stringify(taken.bots), JSON.stringify(taken.kinds)]);
   }
 }
 

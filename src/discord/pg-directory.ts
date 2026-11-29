@@ -416,13 +416,14 @@ export class PgBotDirectory implements BotDirectory {
    */
   async pruneSent(olderThanMs: number, batch = 10_000): Promise<number> {
     let total = 0;
+    const deadline = Date.now() + 20_000;
     for (;;) {
       const { rowCount } = await this.#db.query(
         "delete from discord_sent where ctid in (select ctid from discord_sent where sent_at < now() - make_interval(secs => $1) limit $2)",
         [olderThanMs / 1000, batch],
       );
       total += rowCount ?? 0;
-      if ((rowCount ?? 0) < batch) return total;
+      if ((rowCount ?? 0) < batch || Date.now() >= deadline) return total;
     }
   }
 

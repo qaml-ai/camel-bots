@@ -10,6 +10,7 @@
  */
 
 import type { Db } from "../db.ts";
+import { deleteBatched } from "../storage/batched-delete.ts";
 
 export interface GatewaySession {
   sessionId: string;
@@ -64,8 +65,8 @@ export class PgGatewayState implements GatewaySessionStore, GatewayEventClaims {
    * long ago that no node took (one per app and token, otherwise: a handoff nobody resumed).
    */
   async prune(ms: number): Promise<void> {
-    await this.#db.query("delete from discord_gateway_events where claimed_at < now() - make_interval(secs => $1)", [ms / 1000]);
-    await this.#db.query("delete from discord_gateway_sessions where saved_at < now() - make_interval(secs => $1)", [ms / 1000]);
+    await deleteBatched(this.#db, "discord_gateway_events", "s.claimed_at < now() - make_interval(secs => $1)", [ms / 1000]);
+    await deleteBatched(this.#db, "discord_gateway_sessions", "s.saved_at < now() - make_interval(secs => $1)", [ms / 1000]);
   }
 }
 

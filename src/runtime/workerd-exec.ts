@@ -1,6 +1,7 @@
 import { WebSocket, type RawData } from "ws";
 import type { CodeExecutor, Guest } from "./codemode.ts";
 import { errorText, type WireMessage } from "./rpc.ts";
+import { reportCapsObserved } from "../storage/cap-observed.ts";
 
 export const DEFAULT_WORKERD_MAX_CONCURRENT = 128;
 export const DEFAULT_WORKERD_CONNECT_TIMEOUT_MS = 10_000;
@@ -574,6 +575,7 @@ export class WorkerdExec implements CodeExecutor {
           const sqlStats = sqlStatsRaw && typeof sqlStatsRaw === "object"
             ? (sqlStatsRaw as Record<string, unknown>)
             : undefined;
+          reportCapsObserved(scope.shard, resObj?.capsObserved);
           const cpuMs = typeof resObj?.cpuMs === "number" ? resObj.cpuMs : undefined;
           const dbBytes = typeof resObj?.databaseSizeBytes === "number" ? resObj.databaseSizeBytes : undefined;
           console.log(JSON.stringify({

@@ -49,6 +49,9 @@ export type OpsEventKind =
   | "smoke_ok" | "smoke_failed" | "smoke_skipped"
   // ctx.ai's calls on a node, a minute's counts (src/app/ai.ts AiCallStats): the watcher's ai_calls_failing.
   | "ai_calls"
+  // A bot crossed a SQLite usage cap (observe-only, nothing is refused; src/storage/cap-observed.ts): the bot, the cap
+  // (daily_write, daily_read, event_read), its limit and the value, once per bot, cap and UTC day.
+  | "sqlite_cap_observed"
   // A node could not configure camelRun's end-user credits as it started (still trying), and its
   // success after (src/app/node.ts startCredits): the watcher's end_user_credits.
   | "end_user_credits_unconfigured" | "end_user_credits_configured"
@@ -97,6 +100,9 @@ export type OpsEventKind =
   // or 3 retries, closed with `dropped` set (as Node's Inbox did) so the watcher's inbox_dropped sees them: the count, by
   // kind and reason, and a sample of keys. Lost work; none while dispatch never throws.
   | "inbox_abandoned"
+  // The team's repair of dropped alarms (POST /ops/repair/alarms, not a dry run; src/app/alarm-repair.ts): who, why, how
+  // many put back, skipped and refused. Each alarm put back is its own `alarm_repaired` row.
+  | "alarms_repaired"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned"
