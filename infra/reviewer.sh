@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The app directory reviewers' sign-in: an account with an email and a password (scripts/reviewer-account.ts).
+# DEPRECATED: assumes ECS Exec into a running app task. See docs/operations/workers-migration-cleanup.md
+# on chore/workers-migration-cleanup.
 #
 #   infra/reviewer.sh <email>          # set its password: the one in PASSWORD_FILE, else a new one generated into it
 #   infra/reviewer.sh list             # the password accounts
@@ -11,7 +12,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/config.sh"
 aws() { command aws --region "$REGION" "$@"; }
-[[ $# -eq 1 ]] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -eq 1 ]] || { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 task=$(aws ecs list-tasks --cluster "$CLUSTER" --service-name "${SERVICES[0]}" --query 'taskArns[0]' --output text)
 [[ "$task" == arn:* ]] || { echo "No running ${SERVICES[0]} task" >&2; exit 1; }

@@ -99,8 +99,8 @@ delete from bot_safety_limits where bot = '<bot>';
 
 Environment overrides (whole numbers above 0): `MODERATION_BREAKER_MEMBERS`, `MODERATION_BREAKER_CHANNELS`, `MODERATION_BREAKER_ROLES`, `MODERATION_BREAKER_EXPRESSIONS`,
 `MODERATION_BREAKER_EVENTS`, `MODERATION_BREAKER_MESSAGES`, `MODERATION_BREAKER_JOINS`, `MODERATION_BREAKER_VOICE`, `MODERATION_BREAKER_RANKS`, `MODERATION_BREAKER_ERLC` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply in owner servers; other servers keep the defaults. To set one in production,
-add it to `app_env`'s default in infra/terraform/variables.tf by PR (not in prod.tfvars: a map there replaces the whole
-default), then `infra/apply.sh` and a roll ([README.md](README.md#changing-production-settings-infraapplysh)).
+add it to `vars` in [`cloudflare-worker/wrangler.jsonc`](../../cloudflare-worker/wrangler.jsonc) and release through
+the [Deploy workflow](../../.github/workflows/deploy.yml).
 
 ## Looking at one, and lifting it early
 

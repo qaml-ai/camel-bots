@@ -5,6 +5,20 @@ import { isIPv6 } from "node:net";
 const CLIENTS_PER_MINUTE = 10_000;
 
 /**
+ * Pure-data per-minute client-limit state safe to persist across Cloudflare Worker requests inside one isolate.
+ * The HMAC key is generated lazily on first `take()` inside a request (never at module global scope).
+ */
+export interface ClientLimitState {
+  key: Buffer | null;
+  minute: number;
+  readonly clients: Map<string, number>;
+}
+
+export function createClientLimitState(): ClientLimitState {
+  return { key: null, minute: 0, clients: new Map() };
+}
+
+/**
  * At most `perClient` a minute from one client, on this node, for routes anyone can call without a session (the front
  * door's counts, the web app's error reports). A client is its address (clientIp), hashed with a key this process makes
  * up, held in memory for the minute only: never written, logged or sent.
@@ -12,27 +26,27 @@ const CLIENTS_PER_MINUTE = 10_000;
 export class ClientLimit {
   readonly #perClient: number;
   readonly #now: () => number;
-  readonly #key = randomBytes(32);
-  #minute = 0;
-  readonly #clients = new Map<string, number>();
+  readonly #state: ClientLimitState;
 
   /** `now`: the clock the minute is read from (the API's, so a test pins it). */
-  constructor(perClient: number, now: () => number = Date.now) {
+  constructor(perClient: number, now: () => number = Date.now, state: ClientLimitState = createClientLimitState()) {
     this.#perClient = perClient;
     this.#now = now;
+    this.#state = state;
   }
 
   /** Count one from `client`: false once its minute's are used up (or the minute's clients are). */
   take(client: string, now = this.#now()): boolean {
     const minute = Math.floor(now / 60_000);
-    if (minute !== this.#minute) {
-      this.#minute = minute;
-      this.#clients.clear();
+    if (minute !== this.#state.minute) {
+      this.#state.minute = minute;
+      this.#state.clients.clear();
     }
-    const who = createHmac("sha256", this.#key).update(client).digest("base64url");
-    const sent = this.#clients.get(who) ?? 0;
-    if (sent >= this.#perClient || (sent === 0 && this.#clients.size >= CLIENTS_PER_MINUTE)) return false;
-    this.#clients.set(who, sent + 1);
+    const key = (this.#state.key ??= randomBytes(32));
+    const who = createHmac("sha256", key).update(client).digest("base64url");
+    const sent = this.#state.clients.get(who) ?? 0;
+    if (sent >= this.#perClient || (sent === 0 && this.#state.clients.size >= CLIENTS_PER_MINUTE)) return false;
+    this.#state.clients.set(who, sent + 1);
     return true;
   }
 

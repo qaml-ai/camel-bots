@@ -1,63 +1,23 @@
 # CI and deploys
 
-Every push to main runs CI (.github/workflows/ci.yml). When CI passes, Deploy (.github/workflows/deploy.yml) rolls
-the commit out to ECS. Nothing else gates a deploy: no PRs, no branch protection, no merge queue.
+Every push to main runs [CI](../.github/workflows/ci.yml). A successful main push run triggers
+[Deploy](../.github/workflows/deploy.yml) for Cloudflare Workers. The
+[operations runbook](operations/README.md#deploys) covers production verification and rollback.
 
 ## The pipeline
 
-The five CI checks start together in one matrix. Test and camelrun use `blacksmith-16vcpu-ubuntu-2404`;
-web and e2e use `blacksmith-8vcpu-ubuntu-2404` for ready PRs from this repository and for main.
-Branch dispatches use the same Blacksmith sizes. Draft and fork PRs use `ubuntu-latest`, with four
-concurrent test files per shard. Marking a PR ready runs CI again on Blacksmith. Required job names stay the same.
-New pushes cancel older runs on the same ref, including main. A failure cancels the other checks on PRs and
-branch dispatches; main keeps all checks running to collect failures. Test parallelism stays at sixteen files per shard
-on Blacksmith; browser checks still use two workers.
+CI runs 16 Node test shards, web checks, Worker checks and browser end-to-end tests on GitHub-hosted runners.
+The Worker check typechecks templates and the control plane and builds the production bundle with Wrangler dry-run.
 
-On main, a short GitHub-hosted lookup checks for `ci-tested-tree-<tree SHA>` artifacts from this repository's
-successful PR or branch CI runs. Test shard 1 records the tree actually checked out (the merge tree on PRs),
-not the PR head commit. The lookup requires the entire source CI run to have completed successfully under
-`ci.yml`, and rejects fork sources, expired markers and main runs. Markers last 14 days. No match, unavailable
-proof or an API failure runs all checks normally. The image build still starts immediately. A reused success
-makes main's CI green, so the existing successful-CI Deploy trigger stays the gate. Manual deployments also
-require a verified tested tree (including a successful main run); dispatch CI first if the proof has expired.
+Main can reuse a successful CI result for the same Git tree. The `ci-tested-tree-<tree SHA>` artifact comes
+from the actual test checkout, which is the merge tree for a PR, and lasts 14 days. Reuse requires a successful
+CI run in this repository. When no qualifying marker is available, CI runs the regular checks. Manual Deploy
+also requires a verified tested tree and can use a successful main run.
 
-The lookup runs only on main; PR and branch checks have no extra prerequisite runner. A marker upload on shard 1
-records proof without adding a separate certification job. Given main's measured 39% share of Blacksmith spend,
-reusing every main tree would remove about 39% of that spend, plus savings from cancelled failed or superseded
-runs. Actual savings scale with the fraction of main trees that match a recorded successful run.
-
-Each sandbox consumer restores its own binary directly; no artifact job gates tests. The `v8-exec-v3` keys
-separate OS, architecture, runner environment and repository. Binary keys hash the Rust sources (including
-embedded JS), Cargo manifest/lock, toolchain and build configuration. The camelRun key also includes its resolved
-checkout commit: leave `CAMELRUN_REF` unset to test floating `main` as a canary. Every new upstream commit
-runs `cargo build --release --locked`; compatible Cargo dependencies can still be reused. Cargo registry/target
-caches use the same repository/platform boundary and a lockfile/toolchain prefix. The action logs binary HIT/MISS,
-the upstream revision, and the matched Cargo key. It saves immediately after building: the old post-job save
-lost the second invocation's binary path, so camelRun kept rebuilding despite successful runs.
-The test Postgres containers use tmpfs and disable durability only for disposable test data. Root dependencies
-are cached by lockfile. Local tests still default to four concurrent files; `TEST_DATABASE_PER_FILE` enables
-`scripts/test-worker-database.ts`, which accepts only loopback database hosts.
-
-| job | what | about |
-|---|---|---|
-| test (1-2) | half of tests/*.test.ts each (`TEST_SHARD`, package.json, by file order), 16 files at once; each file gets its own database and role; test (1) also runs the root typecheck | ~1 min |
-| web | web/: openapi.gen.ts up to date, typecheck, unit tests, the build | 45 s |
-| camelrun | tests/camelrun-real.test.ts against camelRun's real server: qaml-ai/run checked out at floating `main` by default (`CAMELRUN_REF` can override it), its own Postgres schema, a fake model. A node (end-user credits on, as always) runs a bot's agent turn, its tool, ctx.ai and the post-deploy smoke through it, each charged to the owner's bot bucket. Elsewhere the test skips without `CAMELRUN_CHECKOUT` | ~1 min |
-| e2e | web/'s `@smoke` Playwright tests and the production-build checks, against a mock-mode build served by `vite preview`; the whole browser suite runs nightly (browser-regression.yml) | 1 min |
-| image | main only: builds the production image natively on an ARM64 runner and pushes it to ECR as `<sha:12>` | 1.3 min warm, 4 min cold |
-
-The image job can't fail CI (`continue-on-error`). If it fails, Deploy builds the image itself, under QEMU, which
-takes about 2 minutes longer.
-
-Deploy runs on `workflow_run` once CI has passed on main. It skips a commit when production already runs a newer one.
-It builds the image only when ECR doesn't have it yet, and then runs infra/ecs-deploy.sh. That script registers a task
-definition revision for each service, rolls both services (new task first; the circuit breaker rolls back a failed
-rollout) and waits for the new tasks to be healthy in the target group. The rollout takes about a minute: the task
-start, then two health checks 10 s apart. infra/terraform/ecs.tf and alb.tf hold those settings. Then it waits (up to
-10 minutes) for the post-deploy smoke at `/healthz/smoke` and fails when it failed (docs/operations/README.md, "Deploys").
-After the smoke and gateway drain checks, it requires ECS to complete the requested revisions before reporting
-success. A circuit-breaker rollback at either revision check exits 1 and emits an Actions error annotation; Deploy
-propagates the failure. The script leaves rollback to ECS and never retries the failed revision.
+Deploy skips superseded revisions. It runs `npm run migrate` using the GitHub `production` environment's
+direct `DATABASE_URL`, then deploys the control plane with `wrangler deploy`. The workerd and voice Workers
+deploy when their watched paths change or when requested in a manual run. Deploy checks both production hosts'
+`/healthz?db=1` and the Roblox sign-in redirect before recording the deployed SHA in its artifact.
 
 ## Docker on a sprite
 
@@ -118,7 +78,7 @@ retired on 2026-11-05 once the sprites pool could run the same work:
 - Anything still pointing at it is stale: `DEVBOX_HOST`, the `devbox`/`camel-devbox` entry in a personal `~/.ssh/config`,
   and the `ocdev`/`devbox-herdr` shell helpers.
 
-## Timings
+## Historical CI and ECS deploy timings
 
 ### Job deadlines (2026-11-04)
 
@@ -200,17 +160,15 @@ that matrix row to 16 vCPUs. Keep required checks and browser workers intact.
 2. Decide whether the test is broken or flaky. Was the commit before green, and does the failure follow the change?
    Rerun once: `gh run rerun <id> --failed`. A test that fails, then passes on the same commit, is flaky. Fix it
    before moving on. Don't just rerun until it passes.
-3. Reproduce a flake under load. CI runners have 16 vCPUs and run sixteen files at once. Timing-based tests can still break
-   when a process stalls:
+3. Reproduce a flake under load on a Sprite. Timing-based tests can break when a process stalls:
    ```sh
    for i in {1..8}; do (while :; do :; done) & done   # 8 busy loops; kill them by PID afterwards
    for i in {1..20}; do TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres \
-     AGENT_V8_EXEC=$PWD/sandbox/v8-exec/target/release/v8-exec \
      node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/<file>.test.ts | grep -E "^# fail"; done
    ```
    For e2e: `cd web && npx playwright test <spec>:<line> --repeat-each=40 --workers=12`.
    Use Node 22, as CI does (under Node 23, node:sqlite fails preview-agents' "the test data, read"), and run
-   `npm run build:native` once first (`npm test` runs it). On a machine with many cores, busy loops may never stall the
+   `npm --prefix workerd ci` and `npm run build:workerd` first. On a machine with many cores, busy loops may never stall the
    test process long enough. Pausing it in bursts does: `kill -STOP` and `kill -CONT` on its process group, about 2 ms
    running and 60 ms stopped. That is how the builder-dm session flake below was reproduced.
 4. Fix the cause, not the timeout. The usual causes so far:
@@ -231,11 +189,9 @@ that matrix row to 16 vCPUs. Keep required checks and browser workers intact.
    - a time the node worked out (`Date.now()`) checked against the database's `now()`. They are two clocks, a few ms
      apart when Postgres runs on another machine or in Docker on a Mac. Check it on the clock that set it: read
      `Date.now()` before and after the call, and expect the time between the two.
-5. If the image job failed but CI is green, Deploy still ships: it builds the image itself. Look at the image job's
-   log when you have time.
-6. Deploy failed: `gh run view <id> --log-failed`. If the rollout rolled back (circuit breaker), the new task didn't
-   become healthy. Its logs are in CloudWatch (infra/terraform/README.md). Redeploy any commit with
-   `gh workflow run Deploy` from that commit, or locally with `infra/ecs-deploy.sh <tag>`.
+5. If Deploy failed, inspect the failed step with `gh run view <id> --log-failed`. A failure after a Worker
+   deploy can leave that version serving traffic. Check which versions are active before recovering.
+   [Workers deploy runbook](operations/README.md#deploys)
 
 ## Slow tests
 
@@ -594,8 +550,7 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Former Azure self-hosted CI
 
-CI no longer reads `CI_RUNNER_LABELS`; its test, camelrun, web and e2e jobs use Blacksmith except on draft and fork PRs.
-The native ARM64 image build and production deploy retain their existing GitHub-hosted runners.
+CI runs on GitHub-hosted runners and no longer reads `CI_RUNNER_LABELS`.
 The former Azure pool is documented below for administration. **It no longer exists:** the machine went on 2026-11-04/05
 ([Devbox tests](#devbox-tests-retired)), its four runners were deregistered from org `qaml-ai`, and coming back would mean a new
 Azure VM, a Tailscale node, Docker on it ("Docker on a sprite" above shows why that is not free) and a workflow change.
@@ -622,7 +577,7 @@ caches must also live in separate runner account homes. System dependencies are 
 than installed with sudo during CI jobs.
 
 Inspect runner services with `sudo systemctl status 'actions.runner.qaml-ai.camel-devbox-ci-*'` and their logs with
-`sudo journalctl -u actions.runner.qaml-ai.camel-devbox-ci-1.service`. The current `gh workflow run CI` uses Blacksmith and does not trigger a production deployment.
+`sudo journalctl -u actions.runner.qaml-ai.camel-devbox-ci-1.service`. A manual `gh workflow run CI` uses GitHub-hosted runners and does not trigger a production deployment.
 Deleting the variable does not change current CI routing. The runner services need outbound GitHub
 access; Tailscale is used for VM administration.
 

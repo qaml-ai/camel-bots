@@ -73,7 +73,11 @@ export interface OpsTickOptions {
   /** `nodes` rows of ticks that died (named like this, expired a day ago) are removed. */
   pruneNodesLike?: string;
   budgetMs?: number;
+  /** Grace period after `watcher.stop()` for background work to settle before timing out. */
+  settleGraceMs?: number;
   now?: Date;
+  /** Keep timed-out watcher work and its lease alive in the invocation's scope until they settle. */
+  background?: (work: Promise<unknown>, label?: string) => void;
 }
 
 export interface OpsTickResult {
@@ -131,8 +135,10 @@ export async function runOpsTick(options: OpsTickOptions): Promise<OpsTickResult
   const { db, ownership, watcher, triage, heartbeat } = options;
   const started = Date.now();
   const budget = options.budgetMs ?? OPS_TICK_BUDGET_MS;
+  const settleGraceMs = options.settleGraceMs ?? 15_000;
   const left = () => budget - (Date.now() - started);
   const result: OpsTickResult = { watcher: "failed", settled: false, ms: 0, errors: [] };
+  const pending: Promise<unknown>[] = [];
   const failed = (step: string, error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     result.errors.push(`${step}: ${message}`);
@@ -145,20 +151,35 @@ export async function runOpsTick(options: OpsTickOptions): Promise<OpsTickResult
     }
     try {
       // OpsWatcher.run never throws: a failed round is logged there and answers undefined, as a skipped one does.
-      const round = await within(watcher.run(), left());
-      if (!round.done) result.watcher = "timed_out";
+      const runPromise = watcher.run();
+      const round = await within(runPromise, left());
+      if (!round.done) {
+        result.watcher = "timed_out";
+        pending.push(runPromise.catch(error => failed("watcher:late", error)));
+      }
       else if (round.value === undefined) result.watcher = "skipped";
       else { result.watcher = "ran"; result.round = round.value; }
     } catch (error) { failed("watcher", error); }
     // The background work gets what is left of the budget, then is told to stop (`settled` waits for it to notice).
-    const settle = async () => { await within(watcher.settled(), Math.max(0, left())); watcher.stop(); return (await within(watcher.settled(), 15_000)).done; };
+    const settle = async () => {
+      await within(watcher.settled(), Math.max(0, left()));
+      watcher.stop();
+      const settledPromise = watcher.settled();
+      const done = (await within(settledPromise, settleGraceMs)).done;
+      if (!done) pending.push(settledPromise.catch(error => failed("settle:late", error)));
+      return done;
+    };
     try { result.settled = result.watcher === "skipped" ? true : await settle(); }
     catch (error) { failed("settle", error); watcher.stop(); }
     if (triage) {
       try {
-        const reset = await within(triage.resetSpend(), Math.max(5_000, Math.min(15_000, left())));
+        const resetPromise = triage.resetSpend();
+        const reset = await within(resetPromise, Math.max(5_000, Math.min(15_000, left())));
         if (reset.done) result.triageSpendReset = reset.value;
-        else result.errors.push("triage_spend_reset: timed out");
+        else {
+          result.errors.push("triage_spend_reset: timed out");
+          pending.push(resetPromise.catch(error => failed("triage_spend_reset:late", error)));
+        }
       } catch (error) { failed("triage_spend_reset", error); }
     }
     if (options.pruneNodesLike) {
@@ -166,7 +187,16 @@ export async function runOpsTick(options: OpsTickOptions): Promise<OpsTickResult
         .catch(error => failed("prune_nodes", error));
     }
   } finally {
-    await ownership.close().catch(error => failed("lease_close", error));
+    const closeOwnership = () => ownership.close().catch(error => failed("lease_close", error));
+    if (pending.length && options.background) {
+      // A budget timeout does not cancel in-flight watcher SQL: keep the lease and pool alive in the caller's scope until settled.
+      const cleanup = Promise.allSettled(pending)
+        .then(() => watcher.settled().catch(error => failed("settle:late", error)))
+        .finally(closeOwnership);
+      options.background(cleanup, "ops_tick:late");
+    } else {
+      await closeOwnership();
+    }
     result.ms = Date.now() - started;
     console.log(JSON.stringify({ type: "metric", name: "ops_tick", watcher: result.watcher, settled: result.settled, ms: result.ms, errors: result.errors.length, ...(result.heartbeat?.started ? { started: true } : {}) }));
   }

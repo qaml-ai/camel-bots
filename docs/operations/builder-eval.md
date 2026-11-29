@@ -552,7 +552,10 @@ the templates reached production (#570): 13 of 13 tasks, 75 of 75 checks. The bu
   faster per build (about 25 s against 60-90 s), at about 5x the cost. We switched for cost, and build time is the
   trade-off to watch. `low` was rejected: it shipped a real bug (a chat bot answering every message). `medium` doesn't
   exist for this model (camelRun would round it up to `high`).
-- **camel-builder: `BUILDER_WEB` on by default** (#289). It is on in code, so no apply is needed. `BUILDER_WEB=off` in `var.app_env` turns it off: a new definition revision, applied to live builders at once.
+- **camel-builder: `BUILDER_WEB` on by default** (#289). It is on in code. **To turn it off now, change the Worker
+  binding** (`BUILDER_WEB=off` in the app Worker's configuration) and deploy through the Deploy workflow; the old route
+  through `var.app_env` and a definition revision was the ECS deploy, which no longer serves production. The switch takes
+  effect for every builder at the next release.
 - **Bots: `BOT_MODEL` DeepSeek V4.1 Flash, `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`** (PR #185, live 2026-10-14).
   Bots' `ctx.ai` runs with no reasoning, on purpose: latency, and the 30 s event limit.
 - **GLM 5.3 Flash: rejected.** 6 of 18 builds looped on `create_bot`. PR #190 made that mistake's error say the fix.

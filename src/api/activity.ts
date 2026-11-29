@@ -17,21 +17,29 @@ import type { PageTree } from "../shared/pages/tree.ts";
 import type { BotManifest } from "../types.ts";
 import { avatarUrl as appAvatarUrl } from "./apps.ts";
 import type { Auth, User } from "./auth.ts";
-import { ClientLimit } from "./client-limit.ts";
+import { ClientLimit, createClientLimitState, type ClientLimitState } from "./client-limit.ts";
 import type { GuildViewer } from "./guild-access.ts";
-import { ApiError, badRequest, body, tooMany } from "./http.ts";
+import { ApiError, badRequest, bodyLimited, tooMany } from "./http.ts";
 import { clientIp } from "./oauth.ts";
-import { PageGuard, PageSummary, PageView, type PageRoutes } from "./page-routes.ts";
+import { PageGuard, PageSummary, PageView, createPageGuardState, type PageGuardState, type PageRoutes } from "./page-routes.ts";
 import { hasPageAt, releasedPageAvailability } from "./pages.ts";
+import type { PublicRequestLimiter } from "./public-limits.ts";
 import { getVersionBlobStore, loadVersionPages } from "../app/version-blobs.ts";
 import { managesGuild } from "./signup-context.ts";
 import { deleteBatched } from "../storage/batched-delete.ts";
 
 const snowflake = z.string().regex(SNOWFLAKE);
 const ActivityInstance = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
+function discordAncestor(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  // ancestorOrigins includes the outer Discord shell as well as its Activity proxy frame.
+  return url.protocol === "https:" && url.origin === value && !url.port &&
+    ["discord.com", "discordsays.com"].some(host => url.hostname === host || url.hostname.endsWith(`.${host}`));
+}
 export const ActivitySessionInput = z.object({
   app: snowflake, code: z.string().regex(/^[A-Za-z0-9]{20,64}$/), instance: ActivityInstance,
-  ancestors: z.array(z.string().max(200)).max(5).optional(),
+  ancestors: z.array(z.string().max(200).refine(discordAncestor, "Expected a Discord HTTPS origin")).max(5).optional(),
 }).meta({ id: "ActivitySessionInput" });
 export const ActivityBot = z.object({
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(), avatarEmoji: z.string().nullable().optional(),
@@ -73,6 +81,10 @@ export interface ActivityConfig {
   rest: (app: string) => Promise<Pick<DiscordRest, "request">>;
   /** The OAuth token endpoint's fetch. */
   fetch?: typeof fetch;
+  /** Cross-request enforcement for the public session door (durable in Workers). */
+  startLimiter?: PublicRequestLimiter;
+  /** Optional isolate-persistent pure-data state bag (rate limits, instance/ended caches, 429 hold; never Promises). */
+  state?: ActivitiesState;
 }
 type Options = ActivityConfig & {
   onSeen?: (app: string) => void;
@@ -92,7 +104,8 @@ const instanceAnswer = z.object({
   application_id: snowflake, instance_id: ActivityInstance, users: z.array(snowflake),
   location: z.object({ guild_id: snowflake.nullish(), channel_id: snowflake }),
 });
-type Instance = z.infer<typeof instanceAnswer>;
+export type ActivityInstanceSnapshot = z.infer<typeof instanceAnswer>;
+type Instance = ActivityInstanceSnapshot;
 const tokenAnswer = z.object({ access_token: z.string().min(1), expires_in: z.number().positive(), scope: z.string().default("") });
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const unauthorized = () => new ApiError(401, "unauthenticated", "Open this again in Discord.");
@@ -120,9 +133,56 @@ export function checkActivityGuild(guild: string, given: string | null | undefin
 export const ACTIVITY_REFUSED_CODES_PER_MINUTE = 20;
 /** The most code exchanges in flight per node: bounds a burst from many /64s before Discord's first 429 comes back. */
 export const ACTIVITY_EXCHANGES_IN_FLIGHT = 20;
+/** Opens per app and instance, across addresses, so rotating addresses cannot flood one Activity. */
+export const ACTIVITY_STARTS_PER_INSTANCE = 120;
 /** Bot choices a minute per Discord user: each checks the person's rights, and may read the instance from Discord. */
 export const ACTIVITY_CHOICES_PER_MINUTE = 10;
 const MAX_REFUSED_ADDRESSES = 10_000;
+const MAX_ACTIVITY_INSTANCES = 10_000;
+const MAX_ACTIVITY_ENDED = 50_000;
+
+/** Pure-data state for `RefusedCodes`, safe to persist across Worker requests within one isolate. */
+export interface RefusedCodesState {
+  key: Buffer | null;
+  minute: number;
+  readonly counts: Map<string, number>;
+}
+
+export function createRefusedCodesState(): RefusedCodesState {
+  return { key: null, minute: -1, counts: new Map() };
+}
+
+/**
+ * Pure-data state for `Activities`, safe to persist across per-request `createApi()` calls in a Cloudflare Worker
+ * isolate. Holds only plain timestamps, counters, lazily keyed Buffers, and bounded Maps — NEVER in-flight Promises
+ * (`pending`) or active fetch counters (`exchangesInFlight`).
+ */
+export interface ActivitiesState {
+  readonly addresses: ClientLimitState;
+  readonly refusedCodes: RefusedCodesState;
+  readonly choices: ClientLimitState;
+  readonly users: ClientLimitState;
+  readonly guard: PageGuardState;
+  readonly instances: Map<string, { at: number; value: Instance | null }>;
+  readonly ended: Map<string, number>;
+  sweptAt: number;
+  /** A token endpoint 429 makes every app on this node wait. */
+  exchangesHeldUntil: number;
+}
+
+export function createActivitiesState(): ActivitiesState {
+  return {
+    addresses: createClientLimitState(),
+    refusedCodes: createRefusedCodesState(),
+    choices: createClientLimitState(),
+    users: createClientLimitState(),
+    guard: createPageGuardState(),
+    instances: new Map(),
+    ended: new Map(),
+    sweptAt: 0,
+    exchangesHeldUntil: 0,
+  };
+}
 
 /** Whose an exchange is for the guard (CLASS_ACTOR_MAX): an own app's, or the shared app's (no one's). */
 const exchangeActor = (app: string, shared: string) => app === shared ? null : app;
@@ -134,71 +194,86 @@ function addressNetwork(address: string) {
 
 /** Reserve by address because we only learn who sent the code after the exchange succeeds. */
 export class RefusedCodes {
-  private readonly key = randomBytes(32);
-  private readonly counts = new Map<string, number>();
+  private readonly state: RefusedCodesState;
   private readonly maxAddresses: number;
-  private minute = -1;
 
-  constructor(maxAddresses = MAX_REFUSED_ADDRESSES) {
+  constructor(maxAddresses = MAX_REFUSED_ADDRESSES, state: RefusedCodesState = createRefusedCodesState()) {
     this.maxAddresses = maxAddresses;
+    this.state = state;
   }
 
   private addressKey(network: string) {
-    return createHmac("sha256", this.key).update(network).digest("base64url");
+    const key = (this.state.key ??= randomBytes(32));
+    return createHmac("sha256", key).update(network).digest("base64url");
   }
 
   reserve(network: string, now: number) {
     const minute = Math.floor(now / 60_000);
-    if (minute !== this.minute) {
-      this.minute = minute;
-      this.counts.clear();
+    if (minute !== this.state.minute) {
+      this.state.minute = minute;
+      this.state.counts.clear();
     }
-    const key = this.addressKey(network), count = this.counts.get(key) ?? 0;
+    const key = this.addressKey(network), count = this.state.counts.get(key) ?? 0;
     if (count >= ACTIVITY_REFUSED_CODES_PER_MINUTE) return false;
     // One /48 can fill the map with different /64s. Leave room for the next address.
-    if (!count && this.counts.size >= this.maxAddresses) this.counts.delete(this.counts.keys().next().value!);
-    this.counts.set(key, count + 1);
+    if (!count && this.state.counts.size >= this.maxAddresses) this.state.counts.delete(this.state.counts.keys().next().value!);
+    this.state.counts.set(key, count + 1);
     return true;
   }
 
   refund(network: string, reservedAt: number) {
     // A late answer must leave the new minute's reservations alone.
-    if (Math.floor(reservedAt / 60_000) !== this.minute) return;
-    const key = this.addressKey(network), count = this.counts.get(key);
+    if (Math.floor(reservedAt / 60_000) !== this.state.minute) return;
+    const key = this.addressKey(network), count = this.state.counts.get(key);
     if (count === undefined) return;
-    if (count === 1) this.counts.delete(key);
-    else this.counts.set(key, count - 1);
+    if (count === 1) this.state.counts.delete(key);
+    else this.state.counts.set(key, count - 1);
+  }
+}
+
+/** Supplemental local guards for the long-lived Node server; Workers enforce public limits durably. */
+class ActivityStartLimits {
+  readonly addresses: ClientLimit;
+  readonly instances: ClientLimit;
+  readonly users: ClientLimit;
+  readonly refusedCodes: RefusedCodes;
+  exchangesInFlight = 0;
+
+  constructor(clock: () => number = Date.now, state?: ActivitiesState) {
+    // Discord's proxy shares one address across people. Only a flood should spend its OAuth budget.
+    this.addresses = new ClientLimit(600, clock, state?.addresses);
+    this.instances = new ClientLimit(ACTIVITY_STARTS_PER_INSTANCE, clock);
+    this.users = new ClientLimit(10, clock, state?.users);
+    this.refusedCodes = new RefusedCodes(MAX_REFUSED_ADDRESSES, state?.refusedCodes);
   }
 }
 
 export class Activities {
   private readonly options: Options;
-  private readonly addresses: ClientLimit;
-  private readonly refusedCodes = new RefusedCodes();
+  private readonly state: ActivitiesState;
+  private readonly startLimits: ActivityStartLimits;
   private readonly choices: ClientLimit;
-  private readonly users: ClientLimit;
-  private readonly guard = new PageGuard();
+  private readonly guard: PageGuard;
   private readonly imageSecret: Buffer;
-  private readonly instances = new Map<string, { at: number; value: Instance | null }>();
+  private readonly instances: Map<string, { at: number; value: Instance | null }>;
   // Keep a 404 for a minute so repeated opens don't keep asking Discord.
-  private readonly ended = new Map<string, number>();
+  private readonly ended: Map<string, number>;
+  // Request-local only: never shared across Cloudflare Worker requests via ActivitiesState.
   private readonly pending = new Map<string, Promise<Instance | null>>();
-  private sweptAt = 0;
-  /** A token endpoint 429 makes every app on this node wait. */
-  private exchangesHeldUntil = 0;
-  private exchangesInFlight = 0;
 
   constructor(options: Options) {
     this.options = options;
-    // Discord's proxy shares one address across people. Only a flood should spend the web sign-in's OAuth budget.
-    this.addresses = new ClientLimit(600, options.clock);
-    this.choices = new ClientLimit(ACTIVITY_CHOICES_PER_MINUTE, options.clock);
-    this.users = new ClientLimit(10, options.clock);
+    this.state = options.state ?? createActivitiesState();
+    this.startLimits = new ActivityStartLimits(options.clock, this.state);
+    this.choices = new ClientLimit(ACTIVITY_CHOICES_PER_MINUTE, options.clock, this.state.choices);
+    this.guard = new PageGuard(this.state.guard);
+    this.instances = this.state.instances;
+    this.ended = this.state.ended;
     this.imageSecret = createHmac("sha256", options.secret).update("activity image key").digest();
   }
 
   private checkExchangeHold() {
-    const wait = this.exchangesHeldUntil - this.options.clock();
+    const wait = this.state.exchangesHeldUntil - this.options.clock();
     if (wait > 0) throw tooMany("rate_limited", "Discord is busy. Try again shortly.", wait / 1000);
   }
 
@@ -215,11 +290,11 @@ export class Activities {
         this.checkExchangeHold(); // Another exchange may have got a 429 while the vault was opening.
       }
       issued = clock();
-      if (this.exchangesInFlight >= ACTIVITY_EXCHANGES_IN_FLIGHT) {
+      if (this.startLimits.exchangesInFlight >= ACTIVITY_EXCHANGES_IN_FLIGHT) {
         limitHit("activity_exchanges_in_flight", null, null, ACTIVITY_EXCHANGES_IN_FLIGHT);
         throw exchangeBusy();
       }
-      this.exchangesInFlight++;
+      this.startLimits.exchangesInFlight++;
       sent = true;
       // Through the guard as `activity-exchange` (invalid-requests.ts guardedFetch), held at its CLASS_INVALID_MAX before
       // the node's soft line, so the bots go on. An own app's count by the app (a reset secret holds that app alone); the
@@ -233,15 +308,15 @@ export class Activities {
       if (sent) throw discordUnavailable();
       throw error;
     } finally {
-      if (sent) this.exchangesInFlight--;
-      if (!response || response.status < 400 || response.status === 429 || response.status >= 500) this.refusedCodes.refund(network, reservedAt);
+      if (sent) this.startLimits.exchangesInFlight--;
+      if (!response || response.status < 400 || response.status === 429 || response.status >= 500) this.startLimits.refusedCodes.refund(network, reservedAt);
     }
     const answer: unknown = await response.json().catch(() => null); // A 4xx can be empty. A 429's wait can come in the header.
     if (response.status === 429) {
       const said = Number((answer as { retry_after?: unknown } | null)?.retry_after ?? response.headers.get("retry-after"));
       // At most a minute, so a wrong answer can't stop Activity sign-ins on this node for longer.
       const wait = Math.min(60, Number.isFinite(said) && said > 0 ? said : 1);
-      this.exchangesHeldUntil = Math.max(this.exchangesHeldUntil, clock() + wait * 1000);
+      this.state.exchangesHeldUntil = Math.max(this.state.exchangesHeldUntil, clock() + wait * 1000);
       throw tooMany("rate_limited", "Discord is busy. Try again shortly.", wait);
     }
     if (response.status >= 400 && response.status < 500) {
@@ -280,8 +355,8 @@ export class Activities {
   /** Everyone shares a read in flight. A session start needs a new answer. */
   private instance(app: string, instance: string, user: string, maxAge: number) {
     const key = JSON.stringify([app, instance]), now = Date.now();
-    if (now - this.sweptAt >= 1000) {
-      this.sweptAt = now;
+    if (now - this.state.sweptAt >= 1000) {
+      this.state.sweptAt = now;
       for (const [key, row] of this.instances) if (now - row.at >= 15_000) this.instances.delete(key);
       for (const [key, until] of this.ended) {
         if (until > now) break;
@@ -297,11 +372,12 @@ export class Activities {
     this.instances.delete(key);
     const read = this.readInstance(app, instance).then(async value => {
       if (value === "ended") {
-        if (this.ended.size >= 50_000) this.ended.delete(this.ended.keys().next().value!);
+        if (this.ended.size >= MAX_ACTIVITY_ENDED) this.ended.delete(this.ended.keys().next().value!);
         this.ended.set(key, Date.now() + 60_000);
         await this.deleteEndedSessions(app, instance);
         return null;
       }
+      if (this.instances.size >= MAX_ACTIVITY_INSTANCES) this.instances.delete(this.instances.keys().next().value!);
       this.instances.set(key, { value, at: now });
       return value;
     }).finally(() => this.pending.delete(key));
@@ -448,12 +524,26 @@ export class Activities {
     limitHit(user ? "activity_sessions_user" : "activity_sessions_address", null, user, user ? 10 : 600);
     throw tooMany("activity_rate_limited", "Too many tries. Wait a minute, then open it again.", ClientLimit.retryAfter(this.options.clock()));
   }
+
+  private async checkStartLimit(kind: "activity_ip" | "activity_instance", key: string): Promise<void> {
+    try { await this.options.startLimiter?.take(kind, key); }
+    catch (error) {
+      if (error instanceof ApiError && error.status === 429) throw error;
+      // Losing the shared limiter must not prevent sign-in. Local guards still apply; omit keys and error text.
+      console.warn(JSON.stringify({ type: "activity_rate_limit_unavailable", kind, status: error instanceof ApiError ? error.status : null }));
+    }
+  }
+
   async start(request: Request): Promise<Contract.ActivitySessionResponse> {
     const { db, pages, discord, apps, vault, clock, auth } = this.options;
     let stage = "app", app: string | null = null;
     try {
-      const input = await body(request, ActivitySessionInput);
+      const network = addressNetwork(clientIp(request)), reservedAt = clock();
+      await this.checkStartLimit("activity_ip", network);
+      if (!this.startLimits.addresses.take(network, reservedAt)) this.limited(null);
+      const input = await bodyLimited(request, ActivitySessionInput, 2048);
       app = input.app;
+      await this.checkStartLimit("activity_instance", `${app}:${input.instance}`);
       // Someone who controls an own app's URL mapping can catch the code of anyone who opens its Activity and, through
       // this endpoint, get that person's identify+guilds token and a session with their rights on that app's one bot.
       // That is Discord's Activity model (an app's developers already receive their users' tokens). An own app's owner
@@ -465,11 +555,14 @@ export class Activities {
         if (!ready) throw badCode();
       }
       stage = "limit";
-      const network = addressNetwork(clientIp(request)), reservedAt = clock();
-      if (!this.addresses.take(network, reservedAt)) this.limited(null);
-      if (!this.refusedCodes.reserve(network, reservedAt)) {
+      if (!this.startLimits.refusedCodes.reserve(network, reservedAt)) {
         limitHit("activity_refused_codes", null, null, ACTIVITY_REFUSED_CODES_PER_MINUTE);
         throw tooMany("activity_busy", "Lots of people are opening this right now. Try again shortly.", ClientLimit.retryAfter(clock()));
+      }
+      if (!this.startLimits.instances.take(JSON.stringify([app, input.instance]), reservedAt)) {
+        this.startLimits.refusedCodes.refund(network, reservedAt);
+        limitHit("activity_sessions_instance", null, null, ACTIVITY_STARTS_PER_INSTANCE);
+        throw tooMany("activity_rate_limited", "Too many people are opening this Activity. Wait a minute, then try again.", ClientLimit.retryAfter(clock()));
       }
       stage = "exchange";
       const token = await this.exchange(app, input.code, network, reservedAt);
@@ -483,7 +576,7 @@ export class Activities {
       // A banned account can't sign in on the web either (Auth.finish); a ban deletes these sessions too (src/app/bans.ts).
       await assertAccountNotBanned(db, me.id);
       stage = "limit";
-      if (!this.users.take(me.id)) this.limited(me.id);
+      if (!this.startLimits.users.take(me.id)) this.limited(me.id);
       stage = "instance";
       const current = await this.instance(app, input.instance, me.id, 0);
       if (!current?.users.includes(me.id)) throw outsideInstance();
@@ -527,12 +620,10 @@ export class Activities {
         await this.deleteEndedSessions(app, place.instance);
         throw outsideInstance();
       }
-      // Only log exact HTTP(S) origins. Paths and query strings can carry private data.
-      const ancestors = input.ancestors?.filter(value => /^https?:\/\//.test(value) && URL.canParse(value) && new URL(value).origin === value);
       const noBots = empty === "no_bots" ? { manages, mine: choice.mine } : null;
       console.log(JSON.stringify({ type: "activity_session_started", app, bot: bot?.id ?? null, rights: bot?.rights ?? null, empty, via,
         ...(empty === "no_bots" ? { installed: choice.installed, mine: choice.mine.length, manages } : {}),
-        ...(input.ancestors?.length ? { ancestors: [...new Set(ancestors)] } : {}) }));
+        ...(input.ancestors?.length ? { ancestors: [...new Set(input.ancestors)] } : {}) }));
       return { session: bearer, expiresAt: expiresAt.toISOString(), accessToken: token.access_token, user, guild, bot, page, empty, noBots };
     } catch (error) {
       const failure = error instanceof ApiError ? error : stage === "user" ? discordUnavailable() : new ApiError(503, "activity_unavailable", "Couldn't open this Activity. Try again shortly.", undefined, 5);

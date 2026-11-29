@@ -45,10 +45,16 @@ export function setCapWarningSink(next: Sink | null): void {
 }
 
 /** Deliver each level once per bot, cap and UTC day, including reports from failed executions. */
-export function reportCapsObserved(shard: string | undefined, rawCaps: unknown, rawWarnings?: unknown,
-  ctx?: CapReportContext): void {
+export function reportCapsObserved(
+  shard: string | undefined,
+  rawCaps: unknown,
+  rawWarnings?: unknown,
+  ctx?: CapReportContext,
+  overrideSink?: Sink,
+): void {
   const bot = ctx?.bot ?? shard;
   if (!bot || (!Array.isArray(rawCaps) && !Array.isArray(rawWarnings))) return;
+  const targetSink = overrideSink ?? sink;
   const today = new Date().toISOString().slice(0, 10);
   if (lastPruned !== today) {
     // Keep yesterday too: a response in flight at midnight can arrive after today's first.
@@ -71,7 +77,7 @@ export function reportCapsObserved(shard: string | undefined, rawCaps: unknown, 
         if (level === "limit") {
           const name = limitNames.get(observation.cap);
           if (name) limitHit(name, bot, ctx?.owner ?? null, observation.limit);
-          if (sink) { sink(bot, observation); continue; }
+          if (targetSink) { targetSink(bot, observation); continue; }
         }
         if (ctx?.db) {
           const write = opsEvent(ctx.db, "sqlite_cap_observed", bot, observation, ctx.node ?? null);

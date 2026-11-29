@@ -146,9 +146,9 @@ class MockDurableObjectState implements DurableObjectStateLike {
   readonly id: { toString(): string; name?: string };
   readonly pending: Promise<unknown>[] = [];
 
-  constructor(name: string, storage = new MockDurableObjectStorage()) {
+  constructor(name?: string, storage = new MockDurableObjectStorage()) {
     this.storage = storage;
-    this.id = { name, toString: () => `do:${name}` };
+    this.id = { ...(name !== undefined ? { name } : {}), toString: () => `do:${name ?? "anonymous"}` };
   }
 
   waitUntil(promise: Promise<unknown>): void {
@@ -1170,6 +1170,172 @@ describe("SharedGatewayController status events", () => {
     try { last.simulateClose(4004); await ctx.flush(); } finally { console.error = errors; }
     assert.deepEqual(status.slice(2), [{ kind: "fatal", code: 4004, intents: EDGE_INTENTS, shardId: 0, totalShards: 1 }]);
     assert.equal(controller.status().state, "fatal");
+  });
+
+  it("emits gateway_stalled on internal-timer zombie reconnect and retries failed status reports with backoff", async (t) => {
+    const start = 1_700_000_000_000;
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: start });
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("shared-shard-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const delivered: SharedGatewayStatusEvent[] = [];
+    const errors: unknown[] = [];
+    let attempts = 0;
+    let failuresRemaining = 2;
+
+    const controller = new SharedGatewayController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      shardId: 0,
+      totalShards: 1,
+      token: "tok",
+      intents: EDGE_INTENTS,
+      reconnectBaseMs: 1_000,
+      useInternalTimers: true,
+      jitter: false,
+      now: () => Date.now(),
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      onStatus: async (event) => {
+        attempts++;
+        if (failuresRemaining > 0) {
+          failuresRemaining--;
+          throw new GatewayForwardError("DISPATCH_SERVICE rejected shared status (503)", 503);
+        }
+        delivered.push(event);
+      },
+      onError: (err) => { errors.push(err); },
+    });
+
+    await controller.start();
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 10_000 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s1", resume_gateway_url: "wss://r" } });
+
+    // First interval sends heartbeat; second interval without ACK detects zombie socket via internal timer.
+    t.mock.timers.tick(10_000);
+    assert.equal(sockets[0]!.sent.at(-1)?.op, GatewayOp.HEARTBEAT);
+    t.mock.timers.tick(10_000);
+    await ctx.flush();
+
+    assert.equal(sockets[0]!.closeCalls[0]?.code, 4000);
+    assert.equal(attempts, 1, "first attempt tried immediately on internal-timer zombie detection");
+    assert.equal(delivered.length, 0, "transient 503 failed attempt 1");
+    assert.equal(errors.length, 0, "transient failures do not surface until retries exhaust");
+
+    // Retry 1 after 1_000 ms fails transiently with 503; retry 2 after 5_000 ms succeeds.
+    t.mock.timers.tick(999);
+    await ctx.flush();
+    assert.equal(attempts, 1);
+    t.mock.timers.tick(1);
+    await ctx.flush();
+    assert.equal(attempts, 2);
+    assert.equal(delivered.length, 0);
+
+    t.mock.timers.tick(4_999);
+    await ctx.flush();
+    assert.equal(attempts, 2);
+    t.mock.timers.tick(1);
+    await ctx.flush();
+    assert.equal(attempts, 3);
+    assert.deepEqual(delivered, [{ kind: "stalled", shardId: 0, totalShards: 1 }]);
+    assert.equal(errors.length, 0);
+
+    // No further retries once delivered.
+    t.mock.timers.tick(60_000);
+    await ctx.flush();
+    assert.equal(attempts, 3);
+
+    // Non-retryable 400 fails immediately without retrying.
+    await controller.stop();
+
+    const storage2 = new MockDurableObjectStorage();
+    const ctx2 = new MockDurableObjectState("shared-shard-0", storage2);
+    const sockets2: MockWebSocket[] = [];
+    const delivered2: SharedGatewayStatusEvent[] = [];
+    const errors2: unknown[] = [];
+    let clock = start;
+    let alarmAttempts = 0;
+    const c2 = new SharedGatewayController({
+      storage: storage2,
+      waitUntil: (p) => ctx2.waitUntil(p),
+      shardId: 0,
+      totalShards: 1,
+      token: "tok",
+      intents: EDGE_INTENTS,
+      useInternalTimers: false,
+      jitter: false,
+      now: () => clock,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets2.push(ws); return ws; },
+      onStatus: async (event) => {
+        alarmAttempts++;
+        if (event.kind === "closed" && alarmAttempts === 1) {
+          throw new GatewayForwardError("502 Bad Gateway", 502);
+        }
+        if (event.kind === "fatal") {
+          throw new GatewayForwardError("400 Bad Request", 400);
+        }
+        delivered2.push(event);
+      },
+      onError: (err) => { errors2.push(err); },
+    });
+    await c2.start();
+    sockets2[0]!.simulateClose(1006);
+    await ctx2.flush();
+    assert.equal(alarmAttempts, 1);
+    assert.equal(delivered2.length, 0);
+
+    // With internal timers off, onAlarm() retries once the 1 s backoff window passes.
+    clock += 1_000;
+    await c2.onAlarm();
+    await ctx2.flush();
+    assert.equal(alarmAttempts, 2);
+    assert.deepEqual(delivered2, [{ kind: "closed", code: 1006, shardId: 0, totalShards: 1 }]);
+
+    // 400 is non-retryable: surfaced once and dropped.
+    t.mock.method(console, "error", () => {});
+    sockets2[1]!.simulateClose(4004);
+    await ctx2.flush();
+    assert.equal(alarmAttempts, 3);
+    assert.equal(errors2.length, 1);
+    clock += 30_000;
+    await c2.onAlarm();
+    await ctx2.flush();
+    assert.equal(alarmAttempts, 3);
+  });
+
+  it("clears active presence on Discord via OP 3 when setPresence(null) is called while connected", async () => {
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("shared-shard-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const controller = new SharedGatewayController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      token: "tok",
+      presence: { activity: "Playing games", status: "dnd", type: "playing" },
+      useInternalTimers: false,
+      jitter: false,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+    });
+
+    await controller.start();
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s1" } });
+    const beforeCount = sockets[0]!.sent.length;
+
+    const cleared = await controller.setPresence(null);
+    assert.equal(cleared, true);
+    assert.equal(sockets[0]!.sent.length, beforeCount + 1);
+    assert.deepEqual(sockets[0]!.sent.at(-1), {
+      op: GatewayOp.PRESENCE_UPDATE,
+      d: { since: null, activities: [], status: "online", afk: false },
+    });
+
+    // Calling setPresence(null) again when already null does not emit a redundant OP 3.
+    await controller.setPresence(null);
+    assert.equal(sockets[0]!.sent.length, beforeCount + 1);
   });
 });
 
@@ -2780,5 +2946,340 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.doesNotMatch(refused.error ?? "", /within 5 minutes/);
     assert.equal(without.sent.some((payload) => payload.op === GatewayOp.REQUEST_GUILD_MEMBERS), false);
     assert.deepEqual(await read("3", "10", "20"), { notHere: true });
+  });
+
+  it("persists POOL_CONFIG_KEY even when ctx.id.name matches poolIndex so post-eviction alarm pulls the right pool", async () => {
+    const storage = new MockDurableObjectStorage();
+    const ctx1 = new MockDurableObjectState("app-pool-5", storage);
+    const sockets: MockWebSocket[] = [];
+    const appInPool5 = String(160000000000000005n); // % 16 === 5
+    assert.equal(appPoolIndex(appInPool5, 16), 5);
+
+    const poolDo1 = new AppGatewayPoolDO(
+      ctx1,
+      { APP_POOL_COUNT: "16" },
+      {
+        useInternalTimers: false,
+        jitter: false,
+        createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      },
+    );
+
+    // POST /reconcile with { poolIndex: 5, poolCount: 16 } matches ctx.id.name ("app-pool-5") — must still persist!
+    const res = await poolDo1.fetch(
+      new Request("https://do/reconcile", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          poolIndex: 5,
+          poolCount: 16,
+          apps: [{ applicationId: appInPool5, token: "tok", generation: 1, intents: EDGE_INTENTS }],
+        }),
+      }),
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(await storage.get("pool_config"), { poolIndex: 5, poolCount: 16 });
+
+    // Simulate DO eviction + alarm wakeup where Cloudflare does not populate ctx.id.name (undefined).
+    const fetchedPools: Array<[number, number]> = [];
+    const ctx2 = new MockDurableObjectState(undefined, storage);
+    assert.equal(ctx2.id.name, undefined);
+    const poolDo2 = new AppGatewayPoolDO(
+      ctx2,
+      { APP_POOL_COUNT: "16" },
+      {
+        useInternalTimers: false,
+        jitter: false,
+        createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+        fetchApps: async (poolIndex, poolCount) => {
+          fetchedPools.push([poolIndex, poolCount]);
+          return { apps: [{ applicationId: appInPool5, token: "tok", generation: 1, intents: EDGE_INTENTS }], complete: true };
+        },
+      },
+    );
+
+    await poolDo2.alarm();
+    assert.deepEqual(fetchedPools, [[5, 16]]);
+    assert.equal(poolDo2.controller.status().poolIndex, 5);
+    assert.equal(poolDo2.controller.status().totalApps, 1);
+  });
+
+  it("serializes overlapping reconcile() calls so only one WebSocket exists per app with zero duplicate dispatches", async () => {
+    let releaseGet!: () => void;
+    let firstGet = true;
+    const gate = new Promise<void>((resolve) => { releaseGet = resolve; });
+    class SlowFirstSessionStorage extends MockDurableObjectStorage {
+      override async get<T>(key: string): Promise<T | undefined> {
+        if (key === "app_session:1" && firstGet) {
+          firstGet = false;
+          await gate;
+        }
+        return super.get<T>(key);
+      }
+    }
+
+    const storage = new SlowFirstSessionStorage();
+    const ctx = new MockDurableObjectState("app-pool-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const dispatches: GatewayDispatchEnvelope[] = [];
+    const spec: PoolAppSpec = { applicationId: "1", token: "tok", generation: 1, intents: EDGE_INTENTS };
+
+    const pool = new AppGatewayPoolController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      jitter: false,
+      reconcileIntervalMs: 0,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      fetchApps: async () => ({ apps: [spec], complete: true }),
+      onDispatch: (env) => { dispatches.push(env); },
+    });
+
+    // Trigger overlapping POST /reconcile + onAlarm() reconcile while storage.get("app_session:1") is pending.
+    const r1 = pool.reconcile([spec]);
+    const r2 = pool.reconcile([spec]);
+    const alarm = pool.onAlarm();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    releaseGet();
+    const [res1, res2] = await Promise.all([r1, r2, alarm]);
+
+    assert.equal(sockets.length, 1, "only ONE WebSocket opened despite 3 overlapping reconciles");
+    assert.deepEqual(res1.added, ["1"]);
+    assert.deepEqual(res2.unchanged, ["1"]);
+    assert.equal(pool.status().totalApps, 1);
+
+    // Receiving a dispatch on the single live socket dispatches exactly once.
+    sockets[0]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s1" } });
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, s: 2, t: "MESSAGE_CREATE", d: { id: "m1" } });
+    await ctx.flush();
+    assert.equal(dispatches.length, 1);
+
+    // After replacing the connection (generation bump), any stray event from the old socket is ignored.
+    await pool.reconcile([{ ...spec, generation: 2, token: "tok-2" }]);
+    assert.equal(sockets.length, 2);
+    sockets[0]!.receive({ op: GatewayOp.DISPATCH, s: 3, t: "MESSAGE_CREATE", d: { id: "stale-msg" } });
+    sockets[0]!.simulateClose(4004);
+    await ctx.flush();
+    assert.equal(dispatches.length, 1, "stale socket messages are ignored");
+    assert.notEqual(pool.status().apps["1"]!.state, "needs_token", "stale socket close is ignored");
+  });
+
+  it("retries failed 4004 onNeedsToken and 4014 onIntentRefused reports on onAlarm() and stops once acknowledged", async () => {
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("app-pool-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const needsTokenDelivered: AppNeedsTokenEvent[] = [];
+    const intentRefusedDelivered: AppIntentRefusedEvent[] = [];
+    const errors: unknown[] = [];
+    let needsTokenCalls = 0;
+    let intentRefusedCalls = 0;
+
+    const pool = new AppGatewayPoolController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      jitter: false,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+      onError: (err) => { errors.push(err); },
+      onNeedsToken: async (ev) => {
+        needsTokenCalls++;
+        if (needsTokenCalls === 1) throw new Error("503 control plane unavailable");
+        needsTokenDelivered.push(ev);
+      },
+      onIntentRefused: async (ev) => {
+        intentRefusedCalls++;
+        if (intentRefusedCalls === 1) throw new Error("503 control plane unavailable");
+        intentRefusedDelivered.push(ev);
+      },
+    });
+
+    await pool.reconcile([
+      { applicationId: "1", token: "bad-tok", generation: 1, intents: EDGE_INTENTS },
+      { applicationId: "2", token: "good-tok", generation: 1, intents: EDGE_INTENTS | Intents.GUILD_PRESENCES },
+    ]);
+
+    // First attempts fail transiently.
+    sockets[0]!.simulateClose(4004);
+    sockets[1]!.simulateClose(4014);
+    await ctx.flush();
+
+    assert.equal(needsTokenCalls, 1);
+    assert.equal(needsTokenDelivered.length, 0);
+    assert.equal(intentRefusedCalls, 1);
+    assert.equal(intentRefusedDelivered.length, 0);
+    assert.equal(errors.length, 2);
+    assert.equal(pool.status().apps["1"]!.state, "needs_token");
+
+    // Alarm retries both (including app 1 even though state === "needs_token") and succeeds!
+    await pool.onAlarm();
+    await ctx.flush();
+
+    assert.equal(needsTokenCalls, 2);
+    assert.equal(needsTokenDelivered.length, 1);
+    assert.equal(needsTokenDelivered[0]!.applicationId, "1");
+    assert.equal(intentRefusedCalls, 2);
+    assert.equal(intentRefusedDelivered.length, 1);
+    assert.equal(intentRefusedDelivered[0]!.applicationId, "2");
+    assert.equal(intentRefusedDelivered[0]!.refusedIntent, "GUILD_PRESENCES");
+
+    // Subsequent alarms do NOT re-fire already acknowledged callbacks.
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.equal(needsTokenCalls, 2);
+    assert.equal(intentRefusedCalls, 2);
+
+    // If a connection is replaced before a failed 4004 retry runs, the old generation stops retrying.
+    needsTokenCalls = 0; // force failure on next call
+    await pool.reconcile([
+      { applicationId: "1", token: "bad-tok-2", generation: 2, intents: EDGE_INTENTS },
+      { applicationId: "2", token: "good-tok", generation: 1, intents: EDGE_INTENTS },
+    ]);
+    const gen2Socket = sockets.at(-1)!;
+    gen2Socket.simulateClose(4004);
+    await ctx.flush();
+    assert.equal(needsTokenCalls, 1);
+
+    await pool.reconcile([
+      { applicationId: "1", token: "good-tok-3", generation: 3, intents: EDGE_INTENTS },
+      { applicationId: "2", token: "good-tok", generation: 1, intents: EDGE_INTENTS },
+    ]);
+    await pool.onAlarm();
+    await ctx.flush();
+    assert.equal(needsTokenCalls, 1, "replaced generation does not retry stale 4004 report");
+  });
+
+  it("escalates exponential backoff on repeated OP 7 / OP 9 without DISPATCH while keeping first OP 7 fast", async () => {
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("app-pool-0", storage);
+    const sockets: MockWebSocket[] = [];
+    let clock = 1_700_000_000_000;
+
+    const pool = new AppGatewayPoolController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      reconnectBaseMs: 1_000,
+      reconnectMaxMs: 4_000,
+      useInternalTimers: false,
+      jitter: false,
+      now: () => clock,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+    });
+
+    await pool.reconcile([
+      { applicationId: "1", token: "tok-1", generation: 1, intents: EDGE_INTENTS },
+      { applicationId: "2", token: "tok-2", generation: 1, intents: EDGE_INTENTS },
+    ]);
+
+    // Repeated OP 7 RECONNECT on app 1 without DISPATCH: 0 ms -> 1000 ms -> 2000 ms -> 4000 ms -> 4000 ms.
+    const op7Delays: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const app1Ws = i === 0 ? sockets[0]! : sockets.at(-1)!;
+      app1Ws.receive({ op: GatewayOp.RECONNECT });
+      const nextAt = pool.status().apps["1"]!.nextReconnectAt!;
+      op7Delays.push(nextAt - clock);
+      clock = nextAt;
+      await pool.onAlarm();
+    }
+    assert.deepEqual(op7Delays, [0, 1_000, 2_000, 4_000, 4_000]);
+
+    // Once app 1 receives a DISPATCH (READY), reconnectAttempts resets so the next OP 7 is 0 ms again.
+    sockets.at(-1)!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s1" } });
+    sockets.at(-1)!.receive({ op: GatewayOp.RECONNECT });
+    assert.equal(pool.status().apps["1"]!.nextReconnectAt! - clock, 0);
+
+    // Repeated OP 9 INVALID_SESSION (non-resumable) on app 2 without DISPATCH: 1000 ms floor -> 1000 ms -> 2000 ms -> 4000 ms.
+    const op9Delays: number[] = [];
+    let app2Ws = sockets[1]!;
+    for (let i = 0; i < 4; i++) {
+      app2Ws.receive({ op: GatewayOp.INVALID_SESSION, d: false });
+      const nextAt = pool.status().apps["2"]!.nextReconnectAt!;
+      op9Delays.push(nextAt - clock);
+      clock = nextAt;
+      const countBefore = sockets.length;
+      await pool.onAlarm();
+      assert.ok(sockets.length > countBefore);
+      app2Ws = sockets.at(-1)!;
+    }
+    assert.deepEqual(op9Delays, [1_000, 1_000, 2_000, 4_000]);
+  });
+
+  it("clears presence on Discord when transitioning to null and deletes app_budget:<id> on app removal", async () => {
+    const storage = new MockDurableObjectStorage();
+    const ctx = new MockDurableObjectState("app-pool-0", storage);
+    const sockets: MockWebSocket[] = [];
+    const pool = new AppGatewayPoolController({
+      storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      poolCount: 1,
+      useInternalTimers: false,
+      jitter: false,
+      createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
+    });
+
+    const specA: PoolAppSpec = {
+      applicationId: "1",
+      token: "tok-a",
+      generation: 1,
+      intents: EDGE_INTENTS,
+      presence: { activity: "Playing", status: "dnd", type: "playing" },
+    };
+    const specB: PoolAppSpec = {
+      applicationId: "2",
+      token: "tok-b",
+      generation: 1,
+      intents: EDGE_INTENTS,
+      presence: { activity: "Watching", status: "idle", type: "watching" },
+    };
+
+    await pool.reconcile([specA, specB]);
+    const [wsA, wsB] = sockets as [MockWebSocket, MockWebSocket];
+    wsA.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    wsA.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "sa" } });
+    wsB.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    wsB.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "sb" } });
+    await ctx.flush();
+
+    // Verify app_budget keys were persisted during IDENTIFY.
+    assert.ok(await storage.get("app_budget:1"));
+    assert.ok(await storage.get("app_budget:2"));
+
+    // 1. Clearing presence via reconcile() sends OP 3 clear payload on live socket.
+    const sentBeforeA = wsA.sent.length;
+    await pool.reconcile([{ ...specA, presence: null }, specB]);
+    assert.equal(wsA.sent.length, sentBeforeA + 1);
+    assert.deepEqual(wsA.sent.at(-1), {
+      op: GatewayOp.PRESENCE_UPDATE,
+      d: { since: null, activities: [], status: "online", afk: false },
+    });
+
+    // Reconciling again with null presence does not resend OP 3.
+    await pool.reconcile([{ ...specA, presence: null }, specB]);
+    assert.equal(wsA.sent.length, sentBeforeA + 1);
+
+    // 2. Clearing presence via setPresence(appId, null) sends OP 3 clear payload on live socket.
+    const sentBeforeB = wsB.sent.length;
+    const setRes = pool.setPresence("2", null);
+    assert.deepEqual(setRes, { found: true, sent: true });
+    assert.equal(wsB.sent.length, sentBeforeB + 1);
+    assert.deepEqual(wsB.sent.at(-1), {
+      op: GatewayOp.PRESENCE_UPDATE,
+      d: { since: null, activities: [], status: "online", afk: false },
+    });
+
+    // Calling setPresence(appId, null) again when already null does not resend OP 3.
+    pool.setPresence("2", null);
+    assert.equal(wsB.sent.length, sentBeforeB + 1);
+
+    // 3. Removing app 2 deletes both app_session:2 and app_budget:2 from DO storage.
+    const removed = await pool.reconcile([{ ...specA, presence: null }], { complete: true });
+    assert.deepEqual(removed.removed, ["2"]);
+    assert.equal(await storage.get("app_session:2"), undefined);
+    assert.equal(await storage.get("app_budget:2"), undefined);
+    assert.ok(await storage.get("app_session:1"), "remaining app session preserved");
+    assert.ok(await storage.get("app_budget:1"), "remaining app budget preserved");
   });
 });

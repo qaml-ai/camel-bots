@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Dispatched } from "../src/app/dispatcher.ts";
 import type { BotEvent } from "../src/types.ts";
-import { WorkerInbox, abandonInboxRows, claimInboxSweep, createWorkerNode, handleWorkerQueue, scheduleDispatchItem } from "../cloudflare-worker/src/worker-node.ts";
+import { INBOX_SWEEP_PER_BOT, WorkerInbox, abandonInboxRows, claimInboxSweep, createWorkerNode, handleWorkerQueue, scheduleDispatchItem } from "../cloudflare-worker/src/worker-node.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -208,23 +208,93 @@ test("runClaimed settles a row the sweep claimed by the dispatcher's answer, and
   assert.deepEqual(seen.slice(4), ["gw:never-written"]);
 });
 
-test("an alarm whose owner could not run it is released, and its inbox row is done", async (t) => {
+test("a one-off alarm whose answer is lost keeps its claim and retries under the same delivery key without firing twice", async (t) => {
+  const delivered = new Set<string>();
+  const deliveriesSeen: string[] = [];
+  let handlerRuns = 0;
+  let attempt = 0;
+  let nodeRef!: ReturnType<typeof createWorkerNode>;
   const node = createWorkerNode({}, {
     db, mode: "dispatch",
-    onDispatchEvent: async () => ({ ran: false, retry: true, reason: "workerd unavailable" }),
+    onDispatchEvent: async (event, deliveryKey) => {
+      const delivery = ("delivery" in event && event.delivery) || deliveryKey;
+      deliveriesSeen.push(delivery);
+      assert.equal(event.kind, "schedule");
+      assert.equal(await nodeRef.schedules!.take(event), true, "claim still matches across inbox retries");
+      if (delivered.has(delivery)) {
+        await nodeRef.schedules!.done(event);
+        return { ran: false, reason: "the event was delivered already", skipped: true };
+      }
+      attempt++;
+      // Attempt 1: handler executes and commits its delivery in BotShardDO, then the response is lost.
+      handlerRuns++;
+      delivered.add(delivery);
+      if (attempt === 1) return { ran: false, retry: true, reason: "Workerd sandbox connection closed (1006)" };
+      await nodeRef.schedules!.done(event);
+      return RAN;
+    },
   });
+  nodeRef = node;
   t.after(() => node.close());
   assert.ok(node.schedules && node.inbox);
-  await node.schedules.at("alarm-bot", "chain", 1_000);
-  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'chain'");
+  await node.schedules.at("alarm-bot", "giveaway:end", 1_000);
+  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'giveaway:end'");
   const [alarm] = await node.schedules.claimDue(1);
   assert.ok(alarm?.once && alarm.claim);
-  assert.equal(await node.schedules.take(alarm), true);
 
   const item = scheduleDispatchItem(alarm);
   await node.inbox.accept(item.key, item.events);
-  const { rows } = await db.query("select claim, taken_at from bot_schedules where bot = 'alarm-bot' and name = 'chain'");
-  assert.deepEqual(rows, [{ claim: null, taken_at: null }]);
+  // After the lost answer: claim stays held (NOT released to a new claim) and inbox stays pending for retry.
+  const { rows: afterLoss } = await db.query("select claim, taken_at is not null as taken, attempts from bot_schedules where bot = 'alarm-bot' and name = 'giveaway:end'");
+  assert.deepEqual(afterLoss, [{ claim: alarm.claim, taken: true, attempts: 1 }]);
+  const pending = await row(item.key);
+  assert.equal(pending.done_at, null);
+  assert.equal(pending.session, null);
+
+  // Retry through WorkerInbox carries the exact same claim and delivery key: sees delivered=true, deletes alarm, never runs twice.
+  assert.equal(await node.inbox.retry(item.key, 1), "ran");
+  assert.equal(handlerRuns, 1, "one-off alarm handler must run once, never twice after a lost answer");
+  assert.deepEqual(deliveriesSeen, [item.key, item.key]);
+  assert.equal((await db.query("select count(*)::int as n from bot_schedules where bot = 'alarm-bot' and name = 'giveaway:end'")).rows[0].n, 0);
+  assert.ok((await row(item.key)).done_at);
+});
+
+test("a thrown one-off alarm dispatch keeps its claim for inbox retry under the same delivery key", async (t) => {
+  let calls = 0;
+  let nodeRef!: ReturnType<typeof createWorkerNode>;
+  const seenClaims: Array<string | undefined> = [];
+  const seenDeliveries: string[] = [];
+  const node = createWorkerNode({}, {
+    db, mode: "dispatch",
+    onDispatchEvent: async (event, deliveryKey) => {
+      calls++;
+      assert.equal(event.kind, "schedule");
+      seenClaims.push(event.claim);
+      seenDeliveries.push(("delivery" in event && event.delivery) || deliveryKey);
+      assert.equal(await nodeRef.schedules!.take(event), true);
+      if (calls === 1) throw new Error("network reset after commit");
+      await nodeRef.schedules!.done(event);
+      return { ran: false, reason: "the event was delivered already", skipped: true };
+    },
+  });
+  nodeRef = node;
+  t.after(() => node.close());
+  assert.ok(node.schedules && node.inbox);
+  await node.schedules.at("alarm-bot", "reminder:42", 1_000);
+  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'reminder:42'");
+  const [alarm] = await node.schedules.claimDue(1);
+  assert.ok(alarm?.once && alarm.claim);
+
+  const item = scheduleDispatchItem(alarm);
+  await assert.rejects(() => node.inbox!.accept(item.key, item.events), /network reset after commit/);
+  const { rows: afterThrow } = await db.query("select claim, taken_at is not null as taken from bot_schedules where bot = 'alarm-bot' and name = 'reminder:42'");
+  assert.deepEqual(afterThrow, [{ claim: alarm.claim, taken: true }]);
+  assert.equal((await row(item.key)).done_at, null);
+
+  assert.equal(await node.inbox.runClaimed(item.key, item.events), "ran");
+  assert.deepEqual(seenClaims, [alarm.claim, alarm.claim]);
+  assert.deepEqual(seenDeliveries, [item.key, item.key]);
+  assert.equal((await db.query("select count(*)::int as n from bot_schedules where bot = 'alarm-bot' and name = 'reminder:42'")).rows[0].n, 0);
   assert.ok((await row(item.key)).done_at);
 });
 
@@ -321,4 +391,167 @@ test("Workers retry budget matches Node's 14-minute / 20-attempt window and give
   const strippedHook = await row("webhook:expired-14m");
   assert.equal(strippedHook.dropped, "attempts");
   assert.deepEqual(strippedHook.events, [{ bot: "b7", kind: "webhook" }]);
+});
+
+test("claimInboxSweep recovers crashed fresh rows and crashed retry rows immediately after heartbeat expiry, while protecting in-transit sweep claims", async () => {
+  const ev = JSON.stringify([command("b8", "8")]);
+  await db.query(`insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values
+    ('int:crash-fresh', $1, 'cf-worker-dead-1-inbox', 'dead-1', 1, now() - interval '70 seconds', now() - interval '70 seconds'),
+    ('int:crash-retry', $1, 'cf-worker-dead-2-inbox', 'dead-2', 3, now() - interval '80 seconds', now() + interval '2 minutes'),
+    ('int:sweep-transit', $1, 'cf-worker', 'cron-prev', 19, now() - interval '5 minutes', now() + interval '2 minutes'),
+    ('int:sweep-20th', $1, 'cf-worker', 'cron-prev', 20, now() - interval '5 minutes', now() + interval '2 minutes'),
+    ('int:dead-14m-future-due', $1, 'cf-worker-dead-3-inbox', 'dead-3', 5, now() - interval '14 minutes 10 seconds', now() + interval '2 minutes')`, [ev]);
+
+  const swept = (await claimInboxSweep(db, "cron-recover")).map((r) => r.key).sort();
+  // Both crashed invocation rows (<3m old and even with +2m retry due_at) are recovered right away; sweep-in-transit is not double-claimed.
+  assert.deepEqual(swept.filter((k) => k.startsWith("int:crash-") || k.startsWith("int:sweep-")), ["int:crash-fresh", "int:crash-retry"]);
+
+  // Step 4b must NOT abandon the 20th attempt currently in transit on JOBS_QUEUE, but MUST abandon the dead 14m10s row before Discord's 15m token expires.
+  const given = (await abandonInboxRows(db)).map((r) => r.key);
+  assert.ok(!given.includes("int:sweep-20th"), "20th attempt in queue transit must not be abandoned");
+  assert.ok(given.includes("int:dead-14m-future-due"), "dead invocation row past 14m must be abandoned before Discord's 15m token expires");
+  assert.equal((await row("int:sweep-20th")).done_at, null);
+  assert.equal((await row("int:dead-14m-future-due")).dropped, "expired");
+});
+
+test("runClaimed durably inserts missing rows on schedule redelivery so retries are not silently dropped and attempt 3 never duplicates", async () => {
+  const seen: string[] = [];
+  const wakes: Array<{ key: string; attempts: number }> = [];
+  const answers: Dispatched[] = [OWNER_LOST, RAN];
+  const consumer = new WorkerInbox({
+    db,
+    node: "cf-worker-redeliv-inbox",
+    session: "redeliv",
+    dispatch: async (_event, delivery) => { seen.push(delivery); return answers.shift() ?? RAN; },
+    wake: async (wake) => { wakes.push(wake); },
+  });
+
+  // Attempt 1 crashed before inserting into `event_inbox`: attempt 2 calls `runClaimed` with the event payload.
+  // When dispatch returns `{ ran: false, retry: true }`, the row MUST be inserted and scheduled for retry (never dropped as `"ran"`).
+  const key = "sched:missing-before-insert";
+  assert.equal(await consumer.runClaimed(key, [message("b9")], { takeOver: true }), "retry");
+  const afterRetry = await row(key);
+  assert.equal(afterRetry.done_at, null);
+  assert.equal(afterRetry.session, null);
+  assert.equal(afterRetry.attempts, 1);
+  assert.deepEqual(wakes, [{ key, attempts: 1 }]);
+
+  // Retry succeeds and marks `done_at`; a subsequent attempt 3 redelivery returns `"none"` and does NOT duplicate.
+  assert.equal(await consumer.retry(key, 1), "ran");
+  assert.ok((await row(key)).done_at);
+  assert.equal(await consumer.runClaimed(key, [message("b9")], { takeOver: true }), "none");
+  assert.deepEqual(seen, [key, key]);
+
+  // Also verify direct success on a missing row writes `done_at` so a later redelivery never duplicates.
+  const key2 = "sched:missing-then-ran";
+  assert.equal(await consumer.runClaimed(key2, [message("b9")], { takeOver: true }), "ran");
+  assert.ok((await row(key2)).done_at);
+  assert.equal(await consumer.runClaimed(key2, [message("b9")], { takeOver: true }), "none");
+  assert.deepEqual(seen, [key, key, key2]);
+});
+
+test("inbox_retry redelivery enforces expectedAttempts, maxAttempts, and maxAgeMs so stale redeliveries never steal newer attempts or expired rows", async () => {
+  const ran: string[] = [];
+  const deliverRetry = (key: string, jobAttempts: number, messageAttempts: number) =>
+    handleWorkerQueue(
+      {
+        queue: "camel-bots-jobs",
+        messages: [{ id: `ir-${key}-${messageAttempts}`, timestamp: new Date(), body: { kind: "inbox_retry", key, attempts: jobAttempts }, attempts: messageAttempts, ack() {}, retry() {} }],
+        ackAll() {},
+        retryAll() {},
+      },
+      { INTERNAL_SECRET: "s" },
+      undefined,
+      { db, onDispatchEvent: async (event, deliveryKey) => { ran.push(`${event.bot}:${deliveryKey}`); return RAN; } },
+    );
+
+  // Case 1: first inbox_retry delivery crashed BEFORE incrementing attempts (DB still at attempts = 1).
+  // Redelivery (message.attempts = 2) increments attempts to 2 and completes the row.
+  await db.query("insert into event_inbox (key, events, node, session, attempts, created_at) values ('ir:pre-inc', $1, null, null, 1, now() - interval '1 minute')", [JSON.stringify([message("b10", "ir:pre-inc")])]);
+  await deliverRetry("ir:pre-inc", 1, 2);
+  const preInc = await row("ir:pre-inc");
+  assert.equal(preInc.attempts, 2);
+  assert.ok(preInc.done_at);
+
+  // Case 2: first inbox_retry delivery incremented attempts to 2 and crashed while holding live-looking heartbeat.
+  // Redelivery takes over at attempts = 2 (without double-incrementing) and completes the row.
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-ir-dead-inbox', 'ir-dead', now() + interval '5 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  await db.query("insert into event_inbox (key, events, node, session, attempts, created_at) values ('ir:post-inc', $1, 'cf-worker-ir-dead-inbox', 'ir-dead', 2, now() - interval '1 minute')", [JSON.stringify([message("b10", "ir:post-inc")])]);
+  await deliverRetry("ir:post-inc", 1, 2);
+  const postInc = await row("ir:post-inc");
+  assert.equal(postInc.attempts, 2);
+  assert.ok(postInc.done_at);
+
+  // Case 3: row already moved on to attempts = 3 held by another live consumer -> stale redelivery (job.attempts = 1) MUST NOT steal it.
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-ir-live3-inbox', 'ir-live3', now() + interval '5 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  await db.query("insert into event_inbox (key, events, node, session, attempts, created_at) values ('ir:moved-on', $1, 'cf-worker-ir-live3-inbox', 'ir-live3', 3, now() - interval '2 minutes')", [JSON.stringify([message("b10", "ir:moved-on")])]);
+  await deliverRetry("ir:moved-on", 1, 2);
+  const movedOn = await row("ir:moved-on");
+  assert.equal(movedOn.session, "ir-live3");
+  assert.equal(movedOn.attempts, 3);
+  assert.equal(movedOn.done_at, null);
+
+  // Case 4: expired row (>14m old) or already at maxAttempts (20) -> redelivery MUST NOT revive it.
+  await db.query(`insert into event_inbox (key, events, node, session, attempts, created_at) values
+    ('ir:expired', $1, null, null, 2, now() - interval '15 minutes'),
+    ('ir:maxed', $2, null, null, 20, now() - interval '2 minutes')`,
+  [JSON.stringify([message("b10", "ir:expired")]), JSON.stringify([message("b10", "ir:maxed")])]);
+  await deliverRetry("ir:expired", 1, 2);
+  await deliverRetry("ir:maxed", 20, 2);
+  assert.equal((await row("ir:expired")).done_at, null);
+  assert.equal((await row("ir:maxed")).done_at, null);
+  assert.deepEqual(ran, ["b10:ir:pre-inc", "b10:ir:post-inc"]);
+});
+
+test("claimInboxSweep enforces per-bot fairness (<= 20 per bot per batch) so a noisy bot cannot starve healthy bots", async () => {
+  await db.query("delete from event_inbox where key like 'fair:%'");
+  for (let i = 0; i < 30; i++) {
+    await db.query(
+      "insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values ($1, $2, null, null, 1, now() - interval '3 minutes', now() - ($3 * interval '1 second'))",
+      [`fair:noisy:${String(i).padStart(2, "0")}`, JSON.stringify([message("bot-noisy")]), 100 - i],
+    );
+  }
+  for (let i = 0; i < 5; i++) {
+    await db.query(
+      "insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values ($1, $2, null, null, 1, now() - interval '2 minutes', now() - ($3 * interval '1 second'))",
+      [`fair:healthy:${i}`, JSON.stringify([message("bot-healthy")]), 10 - i],
+    );
+  }
+
+  const swept = (await claimInboxSweep(db, "cron-fair")).filter((r) => r.key.startsWith("fair:"));
+  const noisy = swept.filter((r) => r.key.startsWith("fair:noisy:"));
+  const healthy = swept.filter((r) => r.key.startsWith("fair:healthy:"));
+  assert.equal(noisy.length, INBOX_SWEEP_PER_BOT, "noisy bot capped at 20 rows per batch");
+  assert.equal(healthy.length, 5, "all healthy bot rows claimed in the first batch despite newer due_at");
+});
+
+test("a 13m interaction whose retry throws pulls due_at back to now() and gets giveUp at 14m10s even if due_at is in the future", async () => {
+  const key = "int:thrown-13m";
+  await db.query(
+    "insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values ($1, $2, null, null, 4, now() - interval '13 minutes', now() - interval '5 seconds')",
+    [key, JSON.stringify([command("b11", "11")])],
+  );
+  // Claiming parks due_at +3m in the future; throwing in #run MUST pull due_at back to <= now() when clearing session.
+  const throwing = new WorkerInbox({
+    db,
+    node: "cf-worker-throw13-inbox",
+    session: "throw13",
+    dispatch: async () => { throw new Error("transient shard error"); },
+  });
+  await assert.rejects(throwing.runClaimed(key, []), /transient shard error/);
+  const afterThrow = await row(key);
+  assert.equal(afterThrow.session, null);
+  assert.equal(afterThrow.done_at, null);
+  assert.ok(afterThrow.due_in_ms <= 1_000, `expected due_at <= now(), got due_in_ms=${afterThrow.due_in_ms}`);
+
+  // Age it past 14m10s (even with a future due_at, e.g. backoff) and verify abandonInboxRows gives it up
+  // while Discord's 15-minute interaction token is still valid so Dispatcher.giveUp answers the user.
+  await db.query(
+    "update event_inbox set created_at = now() - interval '14 minutes 10 seconds', due_at = now() + interval '2 minutes' where key = $1",
+    [key],
+  );
+  const given = (await abandonInboxRows(db)).filter((r) => r.key === key);
+  assert.equal(given.length, 1);
+  assert.equal(given[0]!.waiting?.length, 1);
+  assert.equal((await row(key)).dropped, "expired");
 });

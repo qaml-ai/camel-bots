@@ -70,8 +70,8 @@ const CODE_MS = 600_000;
 const ACCESS = "cbo_", REFRESH = "cbr_", CODE = "cbc_";
 const AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"] as const;
 type AuthMethod = typeof AUTH_METHODS[number];
-interface Client { name: string; redirectUris: string[]; method: AuthMethod; nonce: string }
-interface AuthorizationRequest { client: Client; clientId: string; redirectUri: string; state?: string; challenge: string; resource: Resource }
+interface Client { name: string; redirectUris: string[]; method: AuthMethod; nonce: string; scopes?: Resource[] }
+interface AuthorizationRequest { client: Client; clientId: string; redirectUri: string; state?: string; challenge: string; resource: Resource; scopes: Resource[] }
 /** What a token request turned out to be, as far as it got: for counting it. */
 interface TokenSeen { grant?: "code" | "refresh" | "other"; client?: Client; resource?: Resource }
 /** Who an access token acts for. */
@@ -207,15 +207,37 @@ export class OAuth {
   // Clients: the registration is the id.
   private sign(payload: string, purpose: string) { return createHmac("sha256", this.config.secret).update(`mcp-oauth-${purpose}:${payload}`).digest("base64url"); }
   private clientId(client: Client) {
-    const payload = b64(JSON.stringify({ n: client.name, r: client.redirectUris, m: client.method, i: client.nonce }));
+    const payload = b64(JSON.stringify({ n: client.name, r: client.redirectUris, m: client.method, i: client.nonce, ...(client.scopes ? { s: client.scopes } : {}) }));
     return `mcp_${payload}.${this.sign(payload, "client").slice(0, 32)}`;
   }
   private clientSecret(clientId: string) { return this.sign(clientId, "client-secret"); }
   private client(clientId: string | null | undefined): Client | undefined {
     const [, payload, signature] = /^mcp_([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{32})$/.exec(clientId ?? "") ?? [];
     if (!payload || !same(signature, this.sign(payload, "client").slice(0, 32))) return undefined;
-    const { n, r, m, i } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    return { name: n, redirectUris: r, method: m, nonce: i };
+    const { n, r, m, i, s } = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return { name: n, redirectUris: r, method: m, nonce: i, ...(s ? { scopes: s } : {}) };
+  }
+
+  /** The only scopes this server grants. Empty scope is the existing client's omitted-scope default. */
+  private scopes(value: unknown): Resource[] | undefined {
+    if (value === undefined || value === null || value === "") return undefined;
+    if (typeof value !== "string" || !/^[\x21\x23-\x5b\x5d-\x7e]+(?: +[\x21\x23-\x5b\x5d-\x7e]+)*$/.test(value)) throw new OAuthError("invalid_scope", "scope is a space-separated list of bots and ops");
+    const scopes = [...new Set(value.split(/ +/))];
+    if (scopes.some(scope => scope !== "bots" && scope !== "ops")) throw new OAuthError("invalid_scope", "The supported scopes are bots and ops");
+    return scopes as Resource[];
+  }
+
+  /** Registrations that omitted scope (including existing signed ids) support either documented resource. */
+  private registeredScopes(client: Client, scopes: Resource[]) {
+    if (client.scopes && scopes.some(scope => !client.scopes!.includes(scope))) throw new OAuthError("invalid_scope", "The requested scope is not registered for this application");
+  }
+
+  /** A token stays within its single-resource grant, the client's registration and the subject's current access. */
+  private tokenScope(client: Client, resource: Resource, owner: string, form: URLSearchParams) {
+    this.registeredScopes(client, [resource]);
+    const scopes = this.scopes(form.get("scope"));
+    if (scopes?.some(scope => scope !== resource)) throw new OAuthError("invalid_scope", "The requested scope exceeds this grant");
+    if (resource === "ops" && !this.opsUser(owner)) throw new OAuthError("invalid_scope", "camelBots operations is for the camelBots team only");
   }
 
   /** Register a client (RFC 7591): anyone may, and nothing is stored. */
@@ -230,12 +252,13 @@ export class OAuth {
     if (!Array.isArray(grantTypes) || grantTypes.some(type => type !== "authorization_code" && type !== "refresh_token")) throw new OAuthError("invalid_client_metadata", "grant_types are authorization_code and refresh_token");
     if (body.response_types !== undefined && (!Array.isArray(body.response_types) || body.response_types.some((type: unknown) => type !== "code"))) throw new OAuthError("invalid_client_metadata", "response_types is [\"code\"]");
     const name = typeof body.client_name === "string" && body.client_name.trim() ? body.client_name.trim().slice(0, 100) : "An MCP client";
-    const client: Client = { name, redirectUris: uris, method, nonce: randomBytes(12).toString("base64url") };
+    const scopes = this.scopes(body.scope);
+    const client: Client = { name, redirectUris: uris, method, nonce: randomBytes(12).toString("base64url"), ...(scopes ? { scopes } : {}) };
     const clientId = this.clientId(client);
     if (clientId.length > 4000) throw new OAuthError("invalid_client_metadata", "The registration is too large");
     return {
       client_id: clientId, client_id_issued_at: Math.floor(Date.now() / 1000), client_name: name, redirect_uris: uris,
-      grant_types: grantTypes, response_types: ["code"], token_endpoint_auth_method: method, scope: SCOPE,
+      grant_types: grantTypes, response_types: ["code"], token_endpoint_auth_method: method, scope: scopes?.join(" ") ?? SCOPE,
       ...(method === "none" ? {} : { client_secret: this.clientSecret(clientId), client_secret_expires_at: 0 }),
     };
   }
@@ -253,8 +276,17 @@ export class OAuth {
     if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9._~-]{43,128}$/.test(challenge)) throw fail("invalid_request", "PKCE is required: code_challenge with code_challenge_method S256");
     const resource = this.resourceAsked(params);
     if (!resource) throw fail("invalid_target", `The resource is ${this.issuer}/mcp or ${this.issuer}/ops/mcp`);
+    let scopes: Resource[];
+    try {
+      scopes = this.scopes(params.get("scope")) ?? [resource];
+      this.registeredScopes(client, scopes);
+      if (!scopes.includes(resource)) throw new OAuthError("invalid_scope", "The requested scope does not include this resource");
+    } catch (error) {
+      if (error instanceof OAuthError) throw fail(error.code, error.message);
+      throw error;
+    }
     if ((request.state?.length ?? 0) > 2000) throw fail("invalid_request", "state is too long");
-    return { ...request, challenge, resource };
+    return { ...request, challenge, resource, scopes };
   }
 
   private redirectTo(to: { redirectUri: string; state?: string }, params: Record<string, string>) {
@@ -332,6 +364,7 @@ export class OAuth {
         if (account.banned_at) throw new OAuthError("invalid_grant", ACCOUNT_BANNED);
         const resource: Resource = data.resource ?? "bots";
         target(resource);
+        this.tokenScope(client, resource, data.owner, form);
         const grantId = `grt_${randomBytes(12).toString("hex")}`;
         await db.query("insert into mcp_grants (id, owner, client_id, client_name, resource) values ($1, $2, $3, $4, $5)", [grantId, data.owner, clientId, client.name, resource]);
         return this.issue(grantId, resource);
@@ -339,13 +372,14 @@ export class OAuth {
       case "refresh_token": {
         const presented = form.get("refresh_token") ?? "", hash = sha(presented);
         const { rows: [current] } = await db.query(`
-          select t.grant_id, t.expires_at > now() as fresh, t.used_at, g.client_id, g.resource from mcp_tokens t join mcp_grants g on g.id = t.grant_id
+          select t.grant_id, t.expires_at > now() as fresh, t.used_at, g.client_id, g.resource, g.owner from mcp_tokens t join mcp_grants g on g.id = t.grant_id
           join users u on u.id = g.owner where t.sha256 = $1 and t.kind = 'refresh' and u.banned_at is null`, [hash]);
         if (!current) throw new OAuthError("invalid_grant", "The refresh token is unknown, used or revoked");
         seen.resource = current.resource;
         if (current.client_id !== clientId) throw new OAuthError("invalid_grant", "The refresh token was issued to another client");
         if (!current.fresh) throw new OAuthError("invalid_grant", "The refresh token expired; connect again");
         target(current.resource);
+        this.tokenScope(client, current.resource, current.owner, form);
         if (current.used_at === null) {
           // The successor is stored before the rotation is claimed, so a request that loses the claim finds it.
           const tokens = await this.issue(current.grant_id, current.resource);
@@ -481,7 +515,7 @@ export class OAuth {
         const session = await this.config.auth.session(request);
         const here = `/oauth/authorize?${url.searchParams}`;
         if (!session) { counted("sign_in", authorization); return this.signInPage(authorization, here); }
-        if (authorization.resource === "ops" && !this.opsUser(session.user.id)) { counted("not_team", authorization); return this.notTeam(session.user.name); }
+        if (authorization.scopes.includes("ops") && !this.opsUser(session.user.id)) { counted("not_team", authorization); return this.notTeam(session.user.name); }
         const page = await this.consentPage(session.user, authorization, url.searchParams);
         counted("consent", authorization);
         return page;
@@ -508,7 +542,7 @@ export class OAuth {
         // Allow or Deny, for operations (where an account made for the ChatGPT app stopped): never the client's name.
         void opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource, ...(idea ? { firstBot: true } : {}) });
         if (decision !== "allow") { counted("denied", authorization); return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" }); }
-        if (authorization.resource === "ops" && !this.opsUser(session.user.id)) { counted("not_team", authorization); return this.notTeam(session.user.name); }
+        if (authorization.scopes.includes("ops") && !this.opsUser(session.user.id)) { counted("not_team", authorization); return this.notTeam(session.user.name); }
         // A bot token never goes to camel-builder: the page again, saying so (what they typed isn't shown back).
         if (idea && containsToken(idea)) {
           const page = await this.consentPage(session.user, authorization, params, TOKEN_IN_MESSAGE, 400);
@@ -568,6 +602,7 @@ export class OAuth {
 <p class="muted">Signed in to camelBots as <strong>${escapeHtml(user.name)}</strong></p>
 <p class="destination">Access goes to<br><strong><code>${destination}</code></strong></p>
 <p>An application calling itself <strong>${escapeHtml(authorization.client.name)}</strong> <span class="muted">(a name it chose; camelBots has not verified it)</span> ${asks}</p>
+<p>Requested scope: <code>${escapeHtml(authorization.scopes.join(" "))}</code>. This connection grants <code>${RESOURCES[authorization.resource].scope}</code>.</p>
 <p class="muted">Only connect if you trust <code>${destination}</code>, whatever the application calls itself.</p>${error ? `
 <p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="/oauth/authorize">${AUTHORIZATION_PARAMS.filter(key => params.has(key)).map(key => `<input type="hidden" name="${key}" value="${escapeHtml(params.get(key)!)}">`).join("")}${terms ? `<input type="hidden" name="${TERMS_FIELD}" value="${TERMS_VERSION}">` : ""}${idea}

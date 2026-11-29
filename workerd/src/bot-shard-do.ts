@@ -1642,6 +1642,83 @@ export class NativeSqlSession {
     return null;
   }
 
+  private persistDeliveryInTx(
+    delivery: string,
+    options?: {
+      deliveriesReady?: boolean;
+      pruneDeliveries?: boolean;
+    },
+  ): { initializedDeliveries: boolean; prunedDeliveriesAt: number | null } {
+    const now = Date.now();
+    let initializedDeliveries = false;
+    let prunedDeliveriesAt: number | null = null;
+    if (!options?.deliveriesReady) {
+      const cCreate = this.storage.sql.exec(DELIVERIES_TABLE_SQL);
+      try {
+        cCreate.toArray();
+      } finally {
+        this.recordCursor(cCreate, "delivery");
+      }
+      const cIdx = this.storage.sql.exec(DELIVERIES_INDEX_SQL);
+      try {
+        cIdx.toArray();
+      } finally {
+        this.recordCursor(cIdx, "delivery");
+      }
+      initializedDeliveries = true;
+    }
+    const cInsert = this.storage.sql.exec(
+      "insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing",
+      delivery,
+      now,
+    );
+    try {
+      cInsert.toArray();
+    } finally {
+      this.recordCursor(cInsert, "delivery");
+    }
+    if (options?.pruneDeliveries !== false) {
+      const cDelete = this.storage.sql.exec(DELIVERIES_PRUNE_SQL, now - DELIVERIES_KEPT_MS);
+      try {
+        cDelete.toArray();
+      } finally {
+        this.recordCursor(cDelete, "delivery");
+      }
+      prunedDeliveriesAt = now;
+    }
+    return { initializedDeliveries, prunedDeliveriesAt };
+  }
+
+  /**
+   * Records a delivery key alone into `_camel_deliveries` after a failed handler's writes are rolled back,
+   * while still holding the DO execution lock so any queued replay skips immediately.
+   */
+  recordDelivery(
+    delivery: string,
+    options?: {
+      deliveriesReady?: boolean;
+      onDeliveriesReady?: () => void;
+      pruneDeliveries?: boolean;
+      onDeliveriesPruned?: (now: number) => void;
+    },
+  ): boolean {
+    if (this.readOnly) return false;
+    let initializedDeliveries = false;
+    let prunedDeliveriesAt: number | null = null;
+    this.storage.transactionSync(() => {
+      const res = this.persistDeliveryInTx(delivery, options);
+      initializedDeliveries = res.initializedDeliveries;
+      prunedDeliveriesAt = res.prunedDeliveriesAt;
+    });
+    if (initializedDeliveries) {
+      options?.onDeliveriesReady?.();
+    }
+    if (prunedDeliveriesAt !== null) {
+      options?.onDeliveriesPruned?.(prunedDeliveriesAt);
+    }
+    return true;
+  }
+
   /**
    * Atomically commits all staged writes (and optional delivery key into `_camel_deliveries`) for this event
    * in a single synchronous SQLite transaction.
@@ -1695,41 +1772,9 @@ export class NativeSqlSession {
           this.checkStorageCap(true);
         }
         if (delivery && (!this.directWrites || wrote)) {
-          const now = Date.now();
-          if (!options?.deliveriesReady) {
-            const cCreate = this.storage.sql.exec(DELIVERIES_TABLE_SQL);
-            try {
-              cCreate.toArray();
-            } finally {
-              this.recordCursor(cCreate, "delivery");
-            }
-            const cIdx = this.storage.sql.exec(DELIVERIES_INDEX_SQL);
-            try {
-              cIdx.toArray();
-            } finally {
-              this.recordCursor(cIdx, "delivery");
-            }
-            initializedDeliveries = true;
-          }
-          const cInsert = this.storage.sql.exec(
-            "insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing",
-            delivery,
-            now,
-          );
-          try {
-            cInsert.toArray();
-          } finally {
-            this.recordCursor(cInsert, "delivery");
-          }
-          if (options?.pruneDeliveries !== false) {
-            const cDelete = this.storage.sql.exec(DELIVERIES_PRUNE_SQL, now - DELIVERIES_KEPT_MS);
-            try {
-              cDelete.toArray();
-            } finally {
-              this.recordCursor(cDelete, "delivery");
-            }
-            prunedDeliveriesAt = now;
-          }
+          const res = this.persistDeliveryInTx(delivery, options);
+          if (res.initializedDeliveries) initializedDeliveries = true;
+          if (res.prunedDeliveriesAt !== null) prunedDeliveriesAt = res.prunedDeliveriesAt;
           // Delivery bookkeeping protects already-committed writes from being replayed.
           checkStorageCeiling(this.storage.sql.databaseSize, DEFAULT_MAX_STORAGE_BYTES, true, this.quotaLimits);
           deliveryRecorded = true;
@@ -2013,6 +2058,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
   // Lightweight in-DO per-shard async turn lock (serializes write events and admin mutations
   // WITHOUT holding workerd's blockConcurrencyWhile input/output gates).
   private turnTail: Promise<void> = Promise.resolve();
+  private turnDepth = 0;
   // Cached per DO lifetime: avoids re-running CREATE TABLE/INDEX IF NOT EXISTS on every delivery commit.
   private deliveriesReady = false;
   // Throttle expired _camel_deliveries pruning to cold start + once per 15m or 250 delivery writes.
@@ -2043,11 +2089,42 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     }
   }
 
+  /**
+   * Authoritative delivery check called INSIDE the acquired DO write turn lock (`onBeforeExecute`) so replays
+   * whose lock-free pre-check saw no receipt while an earlier run was still in flight never execute user code twice.
+   * Checks both the in-memory `recentDeliveries` LRU (which covers `directWrites` no-SQL-write turns) and SQLite's
+   * `_camel_deliveries` table.
+   */
+  private hasDelivery(delivery: string): boolean {
+    if (this.recentDeliveries.has(delivery)) return true;
+    if (!this.deliveriesReady) {
+      const exists =
+        this.ctx.storage.sql
+          .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_deliveries' LIMIT 1")
+          .toArray().length > 0;
+      if (!exists) return false;
+    }
+    const found =
+      this.ctx.storage.sql
+        .exec("SELECT 1 FROM _camel_deliveries WHERE id = ? LIMIT 1", delivery)
+        .toArray().length > 0;
+    if (found) this.rememberDelivery(delivery);
+    return found;
+  }
+
   private acquireTurn(): Promise<() => void> {
-    let release!: () => void;
+    this.turnDepth++;
+    let done = false;
+    let resolveNext!: () => void;
     const next = new Promise<void>((r) => {
-      release = r;
+      resolveNext = r;
     });
+    const release = () => {
+      if (done) return;
+      done = true;
+      this.turnDepth = Math.max(0, this.turnDepth - 1);
+      resolveNext();
+    };
     const prev = this.turnTail;
     this.turnTail = prev.then(
       () => next,
@@ -2268,15 +2345,54 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       attachExecWebSocket(server, {
         memoryLimitBytes,
         onBeforeExecute: needsWriteTurn
-          ? async () => {
+          ? async (signal, notifyQueued) => {
+              if (this.turnDepth > 0) notifyQueued();
               releaseTurn = await this.acquireTurn();
+              if (signal.aborted) return;
+              if (delivery && this.hasDelivery(delivery)) {
+                return {
+                  output: [],
+                  truncated: false,
+                  cpuMs: 0,
+                  alreadyDelivered: true,
+                };
+              }
             }
           : undefined,
         onAfterExecute: sqlSession
           ? (outcome) => {
               try {
-                if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
+                if (!outcome.ok || readOnly) {
                   sqlSession.abortAll();
+                } else if (shouldRollbackFromResult(outcome.result)) {
+                  sqlSession.abortAll();
+                  if (delivery) {
+                    const now = Date.now();
+                    const shouldPrune =
+                      this.lastDeliveryPruneAt === 0 ||
+                      this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
+                      now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
+                    try {
+                      const deliveryRecorded = sqlSession.recordDelivery(delivery, {
+                        deliveriesReady: this.deliveriesReady,
+                        onDeliveriesReady: () => {
+                          this.deliveriesReady = true;
+                        },
+                        pruneDeliveries: shouldPrune,
+                        onDeliveriesPruned: (prunedAt) => {
+                          this.lastDeliveryPruneAt = prunedAt;
+                          this.deliveryWritesSincePrune = 0;
+                        },
+                      });
+                      if (deliveryRecorded) {
+                        this.rememberDelivery(delivery);
+                        if (!shouldPrune) this.deliveryWritesSincePrune++;
+                        outcome.result.deliveryRecorded = true;
+                      }
+                    } catch {
+                      // Fall back to Dispatcher's delivery recording without masking the handler's own error.
+                    }
+                  }
                 } else {
                   const now = Date.now();
                   const shouldPrune =

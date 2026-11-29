@@ -43,9 +43,10 @@ The cause. Two possibilities remain:
 2. The person reset the token themselves in the portal, or Discord reset it for reasons it doesn't publish.
 
 Counting token-shaped messages in the owners' camelRun histories (counts and times only) would settle the first. That
-reads user content, so it waits on Miguel's decision. A script that does it (run in a nodes task with ECS Exec;
-read-only; it prints counts, roles and times, never a token or text) is kept outside the repo as `q2.js`, in the
-scratchpad of the session that wrote this. Asking the owners whether Discord sent them a "token found" system message
+reads user content, so it waits on Miguel's decision. The proposed read-only script `q2.js` was written for the
+retired ECS Exec path and kept outside the repo in the scratchpad for this investigation. It reported only counts,
+roles and times. Use [Worker observability](observability.md) for current gateway diagnostics.
+Asking the owners whether Discord sent them a "token found" system message
 would also settle it; nobody has contacted them.
 
 ## What shipped

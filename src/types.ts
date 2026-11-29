@@ -1614,6 +1614,8 @@ export interface EventOutcome {
   sqlWrote?: true;
   /** True when native workerd SQL atomically recorded the event's `delivery` key inside `_camel_deliveries`. */
   deliveryRecorded?: true;
+  /** True when `BotShardDO` found the event's `delivery` key already recorded inside its write turn lock and skipped execution. */
+  alreadyDelivered?: true;
   /** Post-event SQLite database size in bytes reported by `BotShardDO` when native SQL ran. */
   databaseSizeBytes?: number;
   /**

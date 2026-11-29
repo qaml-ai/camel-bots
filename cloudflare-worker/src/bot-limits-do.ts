@@ -59,6 +59,7 @@ export class BotLimitsController {
   readonly #now: () => number;
   #windows: BotLimitWindows | null = null;
   #loading: Promise<BotLimitWindows> | null = null;
+  #writing: Promise<void> | null = null;
   #dirty = false;
   #alarmArmed = false;
   #putFailedLogged = false;
@@ -74,20 +75,67 @@ export class BotLimitsController {
     try { return await this.#loading; } finally { this.#loading = null; }
   }
 
+  async #armAlarm(): Promise<void> {
+    if (this.#alarmArmed) return;
+    this.#alarmArmed = true;
+    try {
+      await this.#storage.setAlarm(this.#now() + BOT_LIMITS_PERSIST_MS);
+    } catch (error) {
+      this.#alarmArmed = false;
+      throw error;
+    }
+  }
+
+  async #writeSnapshot(): Promise<void> {
+    if (!this.#dirty || !this.#windows) return;
+    // Snapshot and clear #dirty before awaiting put so concurrent sync() mutations during storage.put() stay dirty.
+    const snapshot = this.#windows;
+    this.#dirty = false;
+    const put = this.#storage.put(STORAGE_KEY, snapshot);
+    this.#writing = put;
+    try {
+      await put;
+      if (this.#dirty && !this.#alarmArmed) {
+        await this.#armAlarm().catch(() => {});
+      }
+    } catch (error) {
+      this.#dirty = true;
+      if (!this.#putFailedLogged) {
+        this.#putFailedLogged = true;
+        console.error(JSON.stringify({ type: "cf_worker_bot_limits_put_failed", error: error instanceof Error ? error.message : String(error) }));
+      }
+      if (!this.#alarmArmed) {
+        await this.#armAlarm().catch(() => {});
+      }
+      throw error;
+    } finally {
+      if (this.#writing === put) this.#writing = null;
+    }
+  }
+
   /**
-   * Joins `windows` to what is held and answers the union. Held in memory: a changed union is persisted by one alarm
-   * BOT_LIMITS_PERSIST_MS later (`flush`), an unchanged one writes nothing.
+   * Joins `windows` to what is held and answers the union. Short-window limiters (<= 60 s) stay in memory and are
+   * persisted by one alarm BOT_LIMITS_PERSIST_MS later (`flush`). `@everyone` pings have an hour-long window (and at
+   * most 3 per channel an hour), so any change to `pings` is persisted immediately — otherwise an idle DO eviction
+   * before the 5-minute alarm drops the ping timestamps and leaks the hourly limit.
    */
   async sync(windows: BotLimitWindows): Promise<BotLimitWindows> {
     const held = await this.#load();
     const merged = mergeWindows(held, windows, this.#now());
+    const pingsChanged = JSON.stringify(merged.pings ?? null) !== JSON.stringify(held.pings ?? null);
     if (JSON.stringify(merged) !== JSON.stringify(held)) {
       this.#windows = merged;
       this.#dirty = true;
-      if (!this.#alarmArmed) {
-        this.#alarmArmed = true;
-        await this.#storage.setAlarm(this.#now() + BOT_LIMITS_PERSIST_MS);
+    }
+    if (pingsChanged) {
+      // Wait for any in-flight flush/put before persisting the latest snapshot so an older write can never overwrite
+      // newer pings. Fail open on storage error: #writeSnapshot logs once, keeps #dirty = true, and arms a retry alarm.
+      while (this.#writing) {
+        await this.#writing.catch(() => {});
       }
+      await this.#writeSnapshot().catch(() => {});
+    } else if (this.#dirty && !this.#alarmArmed) {
+      await this.#armAlarm();
     }
     return merged;
   }
@@ -95,17 +143,7 @@ export class BotLimitsController {
   /** The alarm: persists the held windows when they changed. A failed put is logged once and rethrown (the alarm retries). */
   async flush(): Promise<void> {
     this.#alarmArmed = false;
-    if (!this.#dirty || !this.#windows) return;
-    try {
-      await this.#storage.put(STORAGE_KEY, this.#windows);
-      this.#dirty = false;
-    } catch (error) {
-      if (!this.#putFailedLogged) {
-        this.#putFailedLogged = true;
-        console.error(JSON.stringify({ type: "cf_worker_bot_limits_put_failed", error: error instanceof Error ? error.message : String(error) }));
-      }
-      throw error;
-    }
+    await this.#writeSnapshot();
   }
 
   /** What is held now (GET /status). */

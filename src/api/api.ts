@@ -1,7 +1,7 @@
 import type { TierGates } from "../app/tier-gates.ts";
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
-import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageKit, pageScope, publicPageScope, refusePublicPreview } from "./page-routes.ts";
-import { Activities, ActivityBots, ActivityChooseInput, ActivityChosen, ActivityPages, ActivityPageView, ActivitySession, ActivitySessionInput, activityGuild, checkActivityGuild, type ActivityConfig } from "./activity.ts";
+import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, createPageGuardState, pageKit, pageScope, publicPageScope, refusePublicPreview, type PageGuardState } from "./page-routes.ts";
+import { Activities, ActivityBots, ActivityChooseInput, ActivityChosen, ActivityPages, ActivityPageView, ActivitySession, ActivitySessionInput, activityGuild, checkActivityGuild, createActivitiesState, type ActivitiesState, type ActivityConfig } from "./activity.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS } from "../shared/creators.ts";
@@ -25,7 +25,7 @@ import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from 
 import { avatarUrl } from "../discord/api.ts";
 import type { AuthorizedEvent } from "../types.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
-import { SigninError, type Auth, type Session, type SignedIn, type SigninStart, type SigninTo } from "./auth.ts";
+import { migrateSessionCookie, SigninError, type Auth, type Session, type SignedIn, type SigninStart, type SigninTo } from "./auth.ts";
 import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
@@ -39,10 +39,11 @@ import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
 import { registerBillingRoutes } from "./billing.ts";
-import { ClientLimit, clientNetwork } from "./client-limit.ts";
-import { APP_ERROR_PER_CLIENT, routeOf } from "../ops/events.ts";
+import { ClientLimit, clientNetwork, createClientLimitState, type ClientLimitState } from "./client-limit.ts";
+import { routeOf } from "../ops/events.ts";
+import { PublicApiLimits, TELEMETRY_BODY_BYTES, type PublicRequestLimiter } from "./public-limits.ts";
 import type { Help } from "./help.ts";
-import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
+import { ApiError, badRequest, body, bodyLimited, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import { ConfigKeySchema } from "../runtime/config-schema.ts";
 import { selectedTestSettings, testSettingsHash } from "../app/bot-config.ts";
@@ -77,6 +78,8 @@ export interface ApiConfig {
   stripePurchases?: import("../app/stripe-purchases.ts").StripePurchases;
   /** The clock the per-minute client limits read (default Date.now): a test pins it, so a minute never rolls mid-test. */
   now?: () => number;
+  /** Workers use durable counters shared across requests and colos. Node defaults to process-local limits. */
+  publicRequestLimiter?: PublicRequestLimiter;
   publicLinks?: PublicLinks;
   journey?: import("../journey/journey.ts").BotJourney;
   auth: Auth;
@@ -142,6 +145,42 @@ export interface ApiConfig {
   pagesEnabled?: boolean;
   pageImageHost?: string;
   pagePictures?: PagePictures;
+  /** Optional isolate-persistent pure-data state for per-minute client limits, page guards, and Activities caches/holds. */
+  state?: ApiState;
+}
+
+/**
+ * Pure-data rate-limit and cache state shared across per-request `createApi()` invocations inside one Worker isolate.
+ * Holds only plain values, lazily keyed Buffers, and bounded Maps — NEVER Promises, timers, or I/O.
+ */
+export interface ApiState {
+  readonly referralLookups: ClientLimitState;
+  readonly creatorApplications: ClientLimitState;
+  readonly creatorCodeChecks: ClientLimitState;
+  readonly testServerEvents: ClientLimitState;
+  readonly creatorVideos: ClientLimitState;
+  readonly rewardRedemptions: ClientLimitState;
+  readonly appErrors: ClientLimitState;
+  readonly reportLimit: ClientLimitState;
+  readonly imageGuard: PageGuardState;
+  readonly pageGuard: PageGuardState;
+  readonly activities: ActivitiesState;
+}
+
+export function createApiState(): ApiState {
+  return {
+    referralLookups: createClientLimitState(),
+    creatorApplications: createClientLimitState(),
+    creatorCodeChecks: createClientLimitState(),
+    testServerEvents: createClientLimitState(),
+    creatorVideos: createClientLimitState(),
+    rewardRedemptions: createClientLimitState(),
+    appErrors: createClientLimitState(),
+    reportLimit: createClientLimitState(),
+    imageGuard: createPageGuardState(),
+    pageGuard: createPageGuardState(),
+    activities: createActivitiesState(),
+  };
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -288,21 +327,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const team = new Set(config.ops?.team ?? []);
   /** Public invite lookups, per client per minute. */
   const clock = config.now ?? Date.now;
-  const referralLookups = new ClientLimit(30, clock);
+  const apiState = config.state;
+  const referralLookups = new ClientLimit(30, clock, apiState?.referralLookups);
   /** Code attempts, per signed-in user per minute. */
-  const creatorApplications = new ClientLimit(10, clock);
-  const creatorCodeChecks = new ClientLimit(30, clock);
-  const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE, clock);
-  const creatorVideos = new ClientLimit(10, clock);
-  const rewardRedemptions = new ClientLimit(10, clock);
+  const creatorApplications = new ClientLimit(10, clock, apiState?.creatorApplications);
+  const creatorCodeChecks = new ClientLimit(30, clock, apiState?.creatorCodeChecks);
+  const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE, clock, apiState?.testServerEvents);
+  const creatorVideos = new ClientLimit(10, clock, apiState?.creatorVideos);
+  const rewardRedemptions = new ClientLimit(10, clock, apiState?.rewardRedemptions);
   /**
    * POST /api/app-error and /activity/api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send
    * one). An Activity's client is its person when it has a session: everyone in Discord comes through its proxy's addresses.
    */
-  const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT, clock);
-  const checkAppErrorLimit = (key: string) => {
-    if (!appErrors.take(key)) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
-  };
+  const publicLimits = config.publicRequestLimiter ?? new PublicApiLimits(clock);
   let cachedOpsTools: ReturnType<typeof opsTools> | undefined;
   const getOpsTools = () =>
     (cachedOpsTools ??= config.ops
@@ -356,7 +393,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const value = await publicLinks().publicBot(code);
     return publicLinkPreview(value.bot, config.publicUrl, kind ? publicTextTitle(kind) : undefined);
   };
-  const reportLimit = new ClientLimit(5, clock);
+  const reportLimit = new ClientLimit(5, clock, apiState?.reportLimit);
   route("GET", "/api/bots/:id/public-link", async (_request, params, context) => {
     const links = publicLinks();
     const { bot } = await worked(context, params);
@@ -1078,10 +1115,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // The front door's counts (src/api/front-door.ts): views of / signed out and its sign-ins, by how the visit came. No
-  // session needed, and nothing about who sent one is kept or logged (its address only caps it, in memory). Past a
+  // session needed, and no raw address is kept or logged. Workers use a hashed-key Durable Object budget. Past a
   // client's or the node's limit a minute, 429 and not counted.
   route("POST", "/api/front-door", async request => {
-    const { event, source } = await body(request, S.FrontDoorEvent);
+    await publicLimits.take("front_door", clientIp(request));
+    const { event, source } = await bodyLimited(request, S.FrontDoorEvent, TELEMETRY_BODY_BYTES);
     if (config.frontDoor && !(await config.frontDoor.add(event, source, clientIp(request)))) {
       throw new ApiError(429, "front_door_limited", "Too many at once. Try again in a minute.", undefined, 60 - new Date().getUTCSeconds());
     }
@@ -1312,8 +1350,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
   route("POST", "/api/app-error", async (request, _params, context) => {
-    const report = await body(request, S.AppError);
-    checkAppErrorLimit(clientIp(request));
+    await publicLimits.take("app_error", clientIp(request));
+    const report = await bodyLimited(request, S.AppError, TELEMETRY_BODY_BYTES);
     auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
@@ -1636,7 +1674,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.BotConfig, await bots.setConfig(session.user.id, params.id, patch, preview, guild, inServer));
   });
 
-  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess, config.pagePictures) : null;
+  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess, config.pagePictures, apiState?.pageGuard) : null;
   const pageApi = () => {
     if (config.pagesEnabled === false) throw new ApiError(404, "pages_off", "Pages are disabled");
     if (!pages) throw new ApiError(503, "pages_unavailable", "Pages are not configured on this server");
@@ -1681,9 +1719,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     refusePublicPreview(input);
     return json(await pages.call(session, bot, { ...input, preview: false, as: undefined }));
   });
-  const imageGuard = new PageGuard();
-  const activities = config.activity && pages ? new Activities({ ...config.activity, auth, pages, apps: config.apps, discord: config.discord, clock,
-    onSeen: app => { void config.builder?.activityReady(app); } }) : null;
+  const imageGuard = new PageGuard(apiState?.imageGuard);
+  const activities = config.activity && pages ? new Activities({
+    ...(apiState?.activities ? { state: apiState.activities } : {}),
+    ...config.activity,
+    auth, pages, apps: config.apps, discord: config.discord, clock,
+    onSeen: app => { void config.builder?.activityReady(app); },
+  }) : null;
   if (activities && pages) {
     pages.setActivityViewers((hash, user, bot) => activities.viewerFromHash(hash, user, bot));
     const pageSession = async (request: Request) => {
@@ -1694,9 +1736,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     };
     route("POST", "/activity/api/session", async request => json(await activities.start(request)));
     route("POST", "/activity/api/app-error", async request => {
-      const report = await body(request, S.AppError);
       const row = await activities.session(request).catch(() => null);
-      checkAppErrorLimit(row ? `activity:${row.user_id}` : clientIp(request));
+      await publicLimits.take("app_error", row ? `activity:${row.user_id}` : clientIp(request));
+      const report = await bodyLimited(request, S.AppError, TELEMETRY_BODY_BYTES);
       auth.appError(row?.user_id ?? null, report, request, "activity");
       return new Response(null, { status: 204 });
     });
@@ -2267,13 +2309,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   return async request => {
+    const respond = async () => {
+      const response = await handleRequest(request);
+      return response ? migrateSessionCookie(request, response, auth) : null;
+    };
     const tool = request.method === "GET" && /^\/api\/ops\/([^/]+)$/.exec(new URL(request.url).pathname)?.[1];
-    if (!tool) return handleRequest(request);
+    if (!tool) return respond();
     // Include session lookup and database retries, and emit the final HTTP status once per request.
     const started = Date.now();
     let status = 500;
     try {
-      const response = await handleRequest(request);
+      const response = await respond();
       status = response?.status ?? 404;
       return response;
     } finally {

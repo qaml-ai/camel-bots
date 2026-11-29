@@ -2,8 +2,9 @@
 // though the client reads `done`, a failure says why as a code (never its words), and a turn out of time says how to go on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createMcp, type McpConfig } from "../src/api/mcp.ts";
+import { createMcp, MCP_SWEPT_AT_KEY, type McpConfig } from "../src/api/mcp.ts";
 import { TURN_LIMIT_REPLY } from "../src/api/builder.ts";
+import { testDatabase } from "./storage-helpers.ts";
 
 const REQUEST = "mcp_0123456789abcdef01234567";
 const CREDIT = { stopped: "spend_limit", code: "end_user_credit", limit: "end_user", reason: "balance", bucket: "builder", endUser: "ana", error: "This end user is out of credit" };
@@ -77,4 +78,42 @@ test("a turn out of time, as camelRun ends one (with an error), says how to go o
   assert.deepEqual([late.builder.status, late.builder.reply, late.builder.error], ["done", TURN_LIMIT_REPLY, undefined]);
   assert.match(String(late.builder.note), /time limit for one answer\. To go on, send it "continue"/);
   assert.deepEqual([late.call.outcome, late.call.status, late.call.stopped, late.delivered.stopped], ["ok", "done", "turn_limit", "turn_limit"]);
+});
+
+test("MCP sweep is throttled across fresh createMcp instances via ops_state", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('ana-sweep', 'Ana') on conflict do nothing");
+  await db.query("delete from ops_state where key = $1", [MCP_SWEPT_AT_KEY]);
+  const sqls: string[] = [];
+  const spyDb = {
+    query: (sql: string, params?: unknown[]) => {
+      sqls.push(sql);
+      return db.query(sql, params);
+    },
+  };
+  const post = async () => {
+    sqls.length = 0;
+    const mcp = createMcp({
+      db: spyDb, publicUrl: "https://bots.example", turnWaitMs: 1000,
+      oauth: { authenticate: async () => ({ owner: "ana-sweep", client: "ChatGPT" }), counts: { count() {} } },
+      camelRun: { requestOrNull: async () => null },
+      bots: {}, builder: { limits: { dailyUsd: 1 }, managers: { sentBy: async () => [] }, v2ForAgent: async () => undefined },
+      installLink: async () => "",
+    } as unknown as McpConfig);
+    const res = await mcp(new Request("https://bots.example/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer t", "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {} } }),
+    }));
+    assert.equal(res.status, 200);
+    return sqls.some(sql => sql.includes("delete from mcp_turns"));
+  };
+  // First stateless Worker invocation claims mcp_swept_at and runs the sweep.
+  assert.equal(await post(), true);
+  // Second fresh createMcp invocation within 10 minutes skips all sweep queries.
+  assert.equal(await post(), false);
+  // Once mcp_swept_at ages past 10 minutes, the next fresh invocation runs the sweep again.
+  await db.query("update ops_state set updated_at = now() - interval '11 minutes' where key = $1", [MCP_SWEPT_AT_KEY]);
+  assert.equal(await post(), true);
 });

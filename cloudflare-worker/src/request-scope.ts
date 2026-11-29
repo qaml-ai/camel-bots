@@ -159,7 +159,7 @@ export type WorkerQueueJob =
   | { kind: "manager_step"; briefId: string }
   | { kind: "help_deliver" }
   | { kind: "turns_sweep"; limit?: number }
-  | { kind: "agent_turn"; turnId: string }
+  | { kind: "agent_turn"; turnId: string; leaseNode?: string }
   | { kind: "erlc_tick"; sync?: boolean }
   | { kind: "ops_spend_refresh" }
   /** The ops watcher's round, self-healing and the triage spend reset (src/ops/tick.ts), every 5 minutes. */
@@ -175,6 +175,12 @@ export type WorkerQueueJob =
   | { kind: "preview_alarms" }
   | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
   | { kind: "builder_dm_tick" }
+  /** Hourly sweep of bot agents idle for 30+ days (`BotAgents.sweepIdle(30)`). */
+  | { kind: "agents_sweep_idle" }
+  /** Periodic 15-minute check of BYO apps for deletion / idle command cleanup (`DiscordApps.checkDue`). */
+  | { kind: "apps_check_due" }
+  /** Restore a BYO app's Interactions Endpoint URL and commands after an interaction arrived over its gateway. */
+  | { kind: "app_repair_endpoint"; applicationId: string }
   /**
    * Try an `event_inbox` row again after a retry's backoff (WorkerInbox.retry), at the tries it was sent after: a row
    * tried since is left alone.

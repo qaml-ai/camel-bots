@@ -562,7 +562,7 @@ On an own app, its owner and editors get a link to that bot's dashboard setup on
 either way. It does nothing without Discord's SDK handshake.
 
 **D6. Sessions.** POST /activity/api/session `{app, code, instance, ancestors?}` (src/api/activity.ts:366):
-1. The cheap checks come first, before anything is counted or asked: the body's shape, with a code shaped like
+1. Count the address before reading the body (at most 2 KiB), then check the body's shape, with a code shaped like
    Discord's (20 to 64 letters and digits; else 400), then the app. It must be the shared app, or a ready own app with
    a stored client secret. An unknown app gets the same 401 `activity_code` as a code Discord refuses, so nobody can
    tell which apps have a secret here.
@@ -577,12 +577,15 @@ either way. It does nothing without Discord's SDK handshake.
    `activity_seen_at` is set.
 6. Answer with ActivitySessionResponse (src/shared/activity.ts).
 
-Guards, each through `limitHit`, after the cheap checks, with an IPv6 address counted by its /64: 600 starts a minute
+Guards, each through `limitHit`, with an IPv6 address counted by its /64: 600 starts a minute
 per address (Discord's proxy shares addresses), then at most `ACTIVITY_REFUSED_CODES_PER_MINUTE` (20) codes Discord
 refused a minute per address. Each exchange reserves its place before it goes out, and gets it back when Discord
 accepts the code, so requests sent at once can't all pass; only refusals keep their place, so junk codes can't lock real
-people out. Then 10 starts a minute per Discord user after /users/@me. Any 429 from Discord's token endpoint holds every
-exchange on the node for its Retry-After, at most a minute: our exchanges share Discord's OAuth limits with web
+people out. At most 120 starts a minute per app and instance also limits rotating addresses. Then 10 starts a minute
+per Discord user after /users/@me. The Worker enforces the address and instance limits through a Durable Object.
+If that limiter is unavailable, sign-in continues and a structured warning is logged; a confirmed quota refusal is
+still a 429. Local guards still apply. Any 429 from
+Discord's token endpoint holds every exchange on the node for its Retry-After, at most a minute: our exchanges share Discord's OAuth limits with web
 sign-in. Choosing a bot (POST /activity/api/bot) has its own 10 a minute per Discord user, checks the bot before the
 instance, and reuses an instance read up to 2 seconds old.
 
@@ -641,8 +644,11 @@ The main app keeps `X-Frame-Options: DENY`. `/activity/api/*` reads no cookie an
 
 `frame-ancestors` lets discordsays.com pages frame the shell, as well as discord.com, because we can't yet confirm
 that mobile and the popout never nest the Activity inside one. To decide with data, the shell sends its frame's
-`location.ancestorOrigins` (origins only, at most 5) as `ancestors` in POST /session, and `activity_session_started`
-logs the valid ones. Once real logs show no discordsays.com ancestors, we tighten it to discord.com.
+`location.ancestorOrigins` (origins only, at most 5) as `ancestors` in POST /session. When supplied, every origin must
+be HTTPS on discord.com or discordsays.com (including subdomains), without credentials, a path, a port or a query.
+The outer Discord shell is allowed as well as the Activity proxy. Browsers without ancestorOrigins may omit it;
+Discord still verifies the code and the person's membership in the instance. `activity_session_started` logs the
+valid origins.
 
 **D9. The shell.** web/activity.html → web/src/activity/main.tsx. It draws a bot's pages with `MemberDashboard`
 (web/src/pages/discord/bot/page/member-dashboard.tsx:61), which the members' door (`/b/<code>/dashboard`) draws with

@@ -222,7 +222,7 @@ const authorize = (verifier: string, resource: string | null, scope: string) => 
 const connect = async (cookie: string, resource: string | null, scope = "ops") => {
   const verifier = randomBytes(32).toString("base64url");
   const query = authorize(verifier, resource, scope);
-  const page = await fetch(`${base}/oauth/authorize?${query}`, { headers: { cookie } });
+  const page = await fetch(`${base}/oauth/authorize?${query}`, { headers: { cookie }, redirect: "manual" });
   const html = await page.text();
   if (page.status !== 200) return { status: page.status, html };
   const allowed = await fetch(`${base}/oauth/authorize`, { method: "POST", redirect: "manual", headers: { cookie, origin: publicUrl, "content-type": "application/x-www-form-urlencoded" }, body: form({ ...Object.fromEntries(query), decision: "allow" }) });
@@ -1213,7 +1213,11 @@ test("credit-code MCP write uses the signed-in operator, never a dashboard or pu
   assert.equal(audit.detail.by, MIGUEL.id);
   assert.equal(audit.detail.via, "mcp");
   assert.equal((await fetch(`${base}/api/ops/reward_code_new`, { headers: { cookie: miguel } })).status, 404);
-  const publicToken = (await connect(miguel, "/mcp")).tokens.access_token;
+  // The public resource must request its own scope; asking it for ops is refused before any code is issued.
+  const mismatch = await fetch(`${base}/oauth/authorize?${authorize(randomBytes(32).toString("base64url"), "/mcp", "ops")}`, { headers: { cookie: miguel }, redirect: "manual" });
+  assert.equal(mismatch.status, 302);
+  assert.equal(new URL(mismatch.headers.get("location")!).searchParams.get("error"), "invalid_scope");
+  const publicToken = (await connect(miguel, "/mcp", "bots")).tokens.access_token;
   const publicResult = JSON.parse((await rpc("/mcp", publicToken, "tools/call", { name: "reward_code_new", arguments: { code: "UNREACHABLE", credits: 5, uses: 1, days: 1, reason: "test" } })).text);
   assert.ok(publicResult.error || publicResult.result?.isError);
   assert.equal((await db.query("select count(*)::int as n from reward_codes where code='UNREACHABLE'")).rows[0].n, 0);

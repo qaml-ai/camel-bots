@@ -121,6 +121,11 @@
       {
         "name": "BOT_LIMITS",
         "class_name": "BotLimitsDO"
+      },
+      // Atomic per-address and per-Activity admission across isolates and colos.
+      {
+        "name": "PUBLIC_LIMITS",
+        "class_name": "PublicRateLimitDO"
       }
     ]
   },
@@ -133,6 +138,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["BotLimitsDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["PublicRateLimitDO"]
     }
   ],
 

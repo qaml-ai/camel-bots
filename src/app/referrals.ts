@@ -335,7 +335,7 @@ export class Referrals {
       if (row[`${side}_month`] && !row[`${side}_granted_at`]) { result.reservedSides++; await attempt(row.friend, side); }
     }
     const due = await db.query(`select friend from referrals r where ${DUE_SQL("'friend'")} or ${DUE_SQL("'referrer'")}
-      order by claimed_at, friend limit $1`, [options.limit ?? null]);
+      order by coalesce(r.qualified_at, 'infinity'::timestamptz), r.claimed_at, r.friend limit $1`, [options.limit ?? null]);
     for (const { friend } of due.rows) { result.claims++; await attempt(friend, "friend"); await attempt(friend, "referrer"); }
     await this.sendNotices();
     return result;
@@ -360,6 +360,7 @@ export class Referrals {
       (select coalesce(sum(credits),0) from referrals where referrer_month = $1) as n`, [month]);
     // The due sides once the pending claims that qualify now are qualified (the round's first statement), in its order.
     const state = `case when r.state = 'pending' and ${qualifies} then 'qualified' else r.state end`;
+    const qualifiedAt = `case when r.state = 'pending' and ${qualifies} then $3::timestamptz else r.qualified_at end`;
     const due = await db.query<{ friend: string; referrer: string; credits: number; friend_due: boolean; referrer_due: boolean; referrer_count: string }>(`
       select r.friend, r.referrer, r.credits,
         (${state} not in ('void','pending') and r.friend_month is null and ${NOT_BANNED_SQL("r.friend")}) as friend_due,
@@ -367,7 +368,7 @@ export class Referrals {
         (select count(*) from referrals c where c.referrer = r.referrer and c.referrer_month = $1) as referrer_count
       from referrals r where (${state} not in ('void','pending') and r.friend_month is null and ${NOT_BANNED_SQL("r.friend")})
         or (${state} = 'qualified' and r.referrer_month is null and ${NOT_BANNED_SQL("r.referrer")})
-      order by r.claimed_at, r.friend limit $2`, [month, options.limit ?? null]);
+      order by coalesce(${qualifiedAt}, 'infinity'::timestamptz), r.claimed_at, r.friend limit $2`, [month, options.limit ?? null, now]);
     const budget = this.options.monthlyUsd * 100;
     const preview: ReferralsPreview = {
       wouldQualify: pending.n, reservedSides: reserved.sides, reservedCredits: Number(reserved.credits),

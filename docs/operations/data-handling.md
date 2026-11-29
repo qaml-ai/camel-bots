@@ -48,7 +48,9 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
 | `roblox_links` (src/app/roblox-links.ts, [roblox.md](roblox.md)) | No: a Discord user's id and the Roblox account they linked on camel's link page (its id, name, display name), how they proved it and when. No Discord or Roblox token: neither is kept. Roblox's is revoked as soon as it said who the person is; Discord's is dropped unrevoked, since revoking it would also end their sign-in to the website | Until the person unlinks it on the page (or links another, which replaces it). Read by bots in servers they share with them | n/a (no bot owns a row) |
 | `erlc_feeds`, `erlc_servers` (src/app/erlc-feed.ts, [roblox.md](roblox.md)) | No: which bots hear which ER:LC private server (the name of the secret holding its key, never the key), the server's name, and where its log feed is (the newest second seen and that second's entries' fingerprints). The entries themselves (Roblox names and ids, commands typed in the game) go to the bots as `erlc` events, kept as other events are | While the bot hears it; a server with no bot hearing it goes at the next sync (a minute) | Yes (the feed); the server's row with its last feed |
-| CloudWatch `/ecs/camel-bots` | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days | n/a |
+| CloudWatch `/ecs/camel-bots` (historical ECS logs) | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days under ECS | n/a |
+
+See [Worker observability](observability.md) for production logs.
 
 Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is
 versioned, so a deleted snapshot is recoverable for **30 days**. After those windows deleted data is gone.

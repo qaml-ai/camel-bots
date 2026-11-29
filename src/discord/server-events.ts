@@ -36,33 +36,131 @@ export interface RawAuditLogEntry extends RawAuditEntry { guild_id: Snowflake }
 /** Someone's voice channel changed: where they were (undefined: unknown) and where they are (null: none). */
 export interface VoiceChange { guild: Snowflake; user: Snowflake; from: Snowflake | null | undefined; to: Snowflake | null; raw: RawVoiceState }
 
+/** A tracked voice channel occupant from gateway `GUILD_CREATE` / `VOICE_STATE_UPDATE`. */
+export interface VoiceOccupant {
+  userId: Snowflake;
+  channelId?: Snowflake;
+  bot?: boolean;
+  name?: string;
+}
+
+interface TrackedVoiceMember {
+  channelId: Snowflake;
+  bot?: boolean;
+  name?: string;
+}
+
+function voiceMemberName(member?: RawMember & { user?: RawUser }): string {
+  if (!member || typeof member !== "object") return "";
+  const raw =
+    (typeof member.nick === "string" && member.nick) ||
+    (typeof member.user?.global_name === "string" && member.user.global_name) ||
+    (typeof member.user?.username === "string" && member.user.username) ||
+    "";
+  return raw.replace(/[\[\]\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
 /** Who is in which voice channel, per server, as one gateway has seen it. */
 export class VoiceStates {
-  readonly #guilds = new Map<Snowflake, Map<Snowflake, Snowflake>>();
+  readonly #guilds = new Map<Snowflake, Map<Snowflake, TrackedVoiceMember>>();
+  readonly #seeded = new Set<Snowflake>();
+
+  /** Forget every guild's voice state (e.g. on a fresh READY after IDENTIFY). */
+  clear(): void {
+    this.#guilds.clear();
+    this.#seeded.clear();
+  }
+
+  /**
+   * Complete list of occupants currently in `(guild, channel)`, or `null` if `guild` has not been seeded by
+   * `GUILD_CREATE` on this gateway instance (e.g. after a DO eviction + RESUME).
+   */
+  channelOccupants(guild: Snowflake, channel: Snowflake): VoiceOccupant[] | null {
+    if (!this.#seeded.has(guild)) return null;
+    const users = this.#guilds.get(guild);
+    if (!users) return [];
+    const out: VoiceOccupant[] = [];
+    for (const [userId, entry] of users) {
+      if (entry.channelId !== channel) continue;
+      out.push({
+        userId,
+        channelId: channel,
+        ...(entry.bot !== undefined ? { bot: entry.bot } : {}),
+        ...(entry.name ? { name: entry.name } : {}),
+      });
+    }
+    return out;
+  }
 
   /** Take in a dispatch (in the order they come); a change of someone's channel, or null. */
   observe(type: string, data: unknown): VoiceChange | null {
+    if (type === "READY") {
+      for (const guild of (data as { guilds?: Array<{ id?: Snowflake }> })?.guilds ?? []) {
+        if (guild?.id) {
+          this.#guilds.delete(guild.id);
+          this.#seeded.delete(guild.id);
+        }
+      }
+      return null;
+    }
     if (type === "GUILD_CREATE") {
-      const guild = data as { id?: Snowflake; unavailable?: boolean; voice_states?: RawVoiceState[] };
+      const guild = data as {
+        id?: Snowflake;
+        unavailable?: boolean;
+        voice_states?: RawVoiceState[];
+        members?: Array<RawMember & { user?: RawUser }>;
+      };
       if (!guild?.id || guild.unavailable) return null;
-      this.#guilds.set(guild.id, new Map((guild.voice_states ?? []).filter((v) => v.channel_id).map((v) => [v.user_id, v.channel_id!])));
+      const members = new Map<Snowflake, RawMember & { user?: RawUser }>();
+      for (const m of guild.members ?? []) {
+        if (m?.user?.id) members.set(m.user.id, m);
+      }
+      const occupants = new Map<Snowflake, TrackedVoiceMember>();
+      for (const v of guild.voice_states ?? []) {
+        if (!v?.channel_id || !v.user_id) continue;
+        const member = v.member ?? members.get(v.user_id);
+        const bot = typeof member?.user?.bot === "boolean" ? member.user.bot : undefined;
+        const name = voiceMemberName(member);
+        occupants.set(v.user_id, {
+          channelId: v.channel_id,
+          ...(bot !== undefined ? { bot } : {}),
+          ...(name ? { name } : {}),
+        });
+      }
+      this.#seeded.add(guild.id);
+      if (occupants.size) this.#guilds.set(guild.id, occupants);
+      else this.#guilds.delete(guild.id);
       return null;
     }
     if (type === "GUILD_DELETE") {
       const guild = data as { id?: Snowflake; unavailable?: boolean };
-      if (guild?.id && !guild.unavailable) this.#guilds.delete(guild.id);
+      if (guild?.id) {
+        this.#seeded.delete(guild.id);
+        if (!guild.unavailable) this.#guilds.delete(guild.id);
+      }
       return null;
     }
     if (type !== "VOICE_STATE_UPDATE") return null;
     const state = data as RawVoiceState;
     if (!state?.guild_id || !state.user_id) return null;
     let users = this.#guilds.get(state.guild_id);
-    if (!users) this.#guilds.set(state.guild_id, (users = new Map()));
-    const known = users.has(state.user_id);
-    const from = users.get(state.user_id);
+    const before = users?.get(state.user_id);
+    const known = before !== undefined;
+    const from = before?.channelId;
     const to = state.channel_id ?? null;
-    if (to) users.set(state.user_id, to);
-    else users.delete(state.user_id);
+    if (to) {
+      if (!users) this.#guilds.set(state.guild_id, (users = new Map()));
+      const bot = typeof state.member?.user?.bot === "boolean" ? state.member.user.bot : before?.bot;
+      const name = voiceMemberName(state.member) || before?.name || "";
+      users.set(state.user_id, {
+        channelId: to,
+        ...(bot !== undefined ? { bot } : {}),
+        ...(name ? { name } : {}),
+      });
+    } else if (users) {
+      users.delete(state.user_id);
+      if (users.size === 0) this.#guilds.delete(state.guild_id);
+    }
     if (known && from === to) return null;
     return { guild: state.guild_id, user: state.user_id, from: known ? from! : undefined, to, raw: state };
   }

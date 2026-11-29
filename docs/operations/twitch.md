@@ -39,8 +39,7 @@ Logs: `twitch_reconciled`, `twitch_subscription_verified`, `twitch_notified` (bo
 
 ## Turning it on
 
-Needs AWS credentials for 904534089871 and `CLOUDFLARE_API_TOKEN` (infra/terraform/README.md). Run from a main
-checkout. Each step is safe alone ([manual-secrets.md](manual-secrets.md) has why).
+Operators manage the three production bindings on `camel-bots-worker`. See [Worker secrets](manual-secrets.md).
 
 1. **Register camel's Twitch application.** On https://dev.twitch.tv/console/apps (the account needs two-factor
    authentication on), Register Your Application: a name (camelBots; Twitch refuses names with "Twitch"), OAuth
@@ -48,43 +47,16 @@ checkout. Each step is safe alone ([manual-secrets.md](manual-secrets.md) has wh
    category Application Integration, client type Confidential. Then Manage: copy the Client ID, and New Secret for
    the client secret. Nothing else is registered there: the EventSub callback goes with each subscription.
 
-2. **Create the three secrets.** `infra/apply.sh`. The plan must list exactly:
+2. **Set the Worker secrets.** Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` from step 1. Generate a signing
+   secret for `TWITCH_EVENTSUB_SECRET`. Publish the three bindings together.
+3. **Check.** Publish a test bot with `twitch: { channels: ["<a channel you can start>"] }`. In Worker logs, check
+   `twitch_reconciled` and `twitch_subscription_verified`. Go live and check for `twitch_notified` and the bot's alert.
 
-   ```text
-   create  aws_secretsmanager_secret.optional["TWITCH_CLIENT_ID"]
-   create  aws_secretsmanager_secret.optional["TWITCH_CLIENT_SECRET"]
-   create  aws_secretsmanager_secret.optional["TWITCH_EVENTSUB_SECRET"]
-   Plan: 3 to add, 0 to change, 0 to destroy.
-   ```
+To disable Twitch, remove its Worker bindings. Twitch keeps the subscriptions until it revokes them for failed
+deliveries. When re-enabled, the hourly audit adopts or replaces them.
 
-3. **Set them.** Paste the two from step 1 (input hidden), and generate the signing secret:
-
-   ```sh
-   infra/secrets.sh set TWITCH_CLIENT_ID
-   infra/secrets.sh set TWITCH_CLIENT_SECRET
-   openssl rand -hex 32 | infra/secrets.sh set TWITCH_EVENTSUB_SECRET
-   infra/secrets.sh status    # set for all three
-   ```
-
-4. **Wire them into the tasks.**
-
-   ```sh
-   ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
-     infra/apply.sh inject_twitch=true
-   ```
-
-   The plan replaces the two task definitions and updates `aws_iam_role_policy.task_execution_secrets`, nothing
-   else. It refuses while any of the three has no value.
-
-5. **Roll the services** (the Deploy workflow by hand, or any merge to main). Then check: no `twitch_off` in the new
-   tasks' logs; publish a test bot with `twitch: { channels: ["<a channel you can start>"] }`; within a minute
-   `twitch_reconciled` and `twitch_subscription_verified` (Twitch reached the callback through Cloudflare); go live
-   and see `twitch_notified` and the bot's alert.
-
-Roll back: `ALLOW_DESTROY='…same…' infra/apply.sh inject_twitch=false`, then roll. Twitch keeps the subscriptions
-(their posts get 404s until Twitch revokes them); turn it on again and the hourly audit adopts or replaces them.
-Rotating the client secret: New Secret on the app's page, set it, roll (the old one stops at once). Rotate
-`TWITCH_EVENTSUB_SECRET` only if it leaked: Twitch signs each subscription's messages with the secret it was made
-with, so after setting a new one and rolling, every existing subscription's posts fail their signature (403) until
+When you generate a new client secret on the Twitch app page, the old one stops working at once. Update the Worker
+binding and verify the integration. Rotate `TWITCH_EVENTSUB_SECRET` only if it leaked. Existing subscriptions
+keep signing with their original secret, so their posts fail signature checks (403) until
 Twitch revokes it (`notification_failures_exceeded`, after its retries) and the next pass makes it again with the new
 one. Alerts stop meanwhile.

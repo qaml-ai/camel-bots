@@ -54,18 +54,38 @@ export const PAGE_ARGS_BYTES = CALL_LIMITS.argsBytes;
  */
 export const PAGE_MENTION_LOOKUPS = 8;
 
+const PAGE_GUARD_MAX_BUCKETS = 10_000;
+
+/** Pure-data token-bucket state for PageGuard, safe to share across Worker requests within an isolate. */
+export interface PageGuardState {
+  readonly buckets: Map<string, { tokens: number; at: number }>;
+}
+
+export function createPageGuardState(): PageGuardState {
+  return { buckets: new Map() };
+}
+
 /**
  * Per viewer and bot, token bucket: 300/minute, burst 60. Idle entries expire; no per-bot limit. Page reads and calls,
  * the member search pickers use, and each person a call's member fields ask Discord about take from it.
  */
 export class PageGuard {
-  private readonly buckets = new Map<string, { tokens: number; at: number }>();
+  private readonly buckets: Map<string, { tokens: number; at: number }>;
+  constructor(state: PageGuardState = createPageGuardState()) {
+    this.buckets = state.buckets;
+  }
+  private setBucket(key: string, value: { tokens: number; at: number }) {
+    if (!this.buckets.has(key) && this.buckets.size >= PAGE_GUARD_MAX_BUCKETS) {
+      this.buckets.delete(this.buckets.keys().next().value!);
+    }
+    this.buckets.set(key, value);
+  }
   take(bot: string, user: string, count = 1, now = Date.now()) {
     for (const [key, bucket] of this.buckets) if (now - bucket.at > 60_000) this.buckets.delete(key);
     const key = JSON.stringify([bot, user]);
     const before = this.buckets.get(key) ?? { tokens: 60, at: now };
     const tokens = Math.min(60, before.tokens + Math.max(0, now - before.at) / 200);
-    this.buckets.set(key, { tokens: Math.max(0, tokens - (tokens >= count ? count : 0)), at: now });
+    this.setBucket(key, { tokens: Math.max(0, tokens - (tokens >= count ? count : 0)), at: now });
     if (tokens >= count) return;
     const retryAfterMs = Math.ceil((count - tokens) * 200);
     limitHit("page_viewer_calls", bot, user, 300);
@@ -79,7 +99,7 @@ export class PageGuard {
     const key = JSON.stringify([bot, user]);
     const before = this.buckets.get(key) ?? { tokens: 60, at: now };
     const tokens = Math.min(60, before.tokens + Math.max(0, now - before.at) / 200);
-    this.buckets.set(key, { tokens: Math.max(-300, tokens - count), at: now });
+    this.setBucket(key, { tokens: Math.max(-300, tokens - count), at: now });
   }
 }
 
@@ -92,7 +112,7 @@ type PageAnswer = { json: string; pictures?: { ids: Set<string>; bot: string; gu
 } };
 
 export class PageRoutes {
-  private readonly guard = new PageGuard();
+  private readonly guard: PageGuard;
   private readonly nameBudgets = new Map<string, { at: number; used: number }>();
   private readonly names = new Map<string, { at: number; values: PageUserNames }>();
   private namesSweptAt = 0;
@@ -181,7 +201,8 @@ export class PageRoutes {
   private activityViewers: (hash: string, user: User, bot: string) => Promise<GuildViewer> = async () => {
     throw new ApiError(401, "unauthenticated", "Open this again in Discord.");
   };
-  constructor(bots: Bots, access: GuildAccess, pictures?: PagePictures) {
+  constructor(bots: Bots, access: GuildAccess, pictures?: PagePictures, guardState?: PageGuardState) {
+    this.guard = new PageGuard(guardState);
     // Partial access implementations used for page previews can use the same session adapter.
     this.asViewer = (access.viewer ?? GuildAccess.prototype.viewer).bind(access);
     this.pictures = pictures;

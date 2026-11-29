@@ -24,10 +24,11 @@ export class Ownership {
   readonly ttlMs: number;
   readonly heartbeatMs: number;
   private readonly db: pg.Pool;
+  private readonly autoRenew: boolean;
   private session = randomUUID();
   private registered = false;
   private registering?: Promise<void>;
-  private renewing = false;
+  private renewInFlight?: Promise<void>;
   private deadline = 0;
   private timer?: ReturnType<typeof setInterval>;
   private watchdog?: ReturnType<typeof setTimeout>;
@@ -35,21 +36,30 @@ export class Ownership {
   private readonly fenced = new Set<(reason: string) => void>();
   private closed = false;
 
-  constructor(db: pg.Pool, options: { node: string; ttlMs?: number }) {
+  constructor(db: pg.Pool, options: { node: string; ttlMs?: number; heartbeatMs?: number; autoRenew?: boolean }) {
     this.db = db;
     this.node = options.node;
     this.ttlMs = options.ttlMs ?? 30_000;
-    this.heartbeatMs = Math.max(10, Math.min(Math.floor(this.ttlMs / 6), 3_000));
+    this.heartbeatMs = Math.max(10, options.heartbeatMs ?? Math.min(Math.floor(this.ttlMs / 6), 3_000));
+    this.autoRenew = options.autoRenew ?? false;
   }
 
   async start() {
-    await this.register();
-    this.timer ??= setInterval(() => void this.renew(), this.heartbeatMs);
-    this.timer.unref();
+    await this.join();
+    this.ensureTimer();
   }
 
-  /** Called when this node fences itself: everything it served must stop. */
-  onFence(listener: (reason: string) => void) { this.fenced.add(listener); }
+  private ensureTimer() {
+    if (this.closed || this.timer) return;
+    this.timer = setInterval(() => void this.renew(), this.heartbeatMs);
+    (this.timer as { unref?: () => void }).unref?.();
+  }
+
+  /** Called when this node fences itself: everything it served must stop. Returns an unsubscribe callback. */
+  onFence(listener: (reason: string) => void): () => void {
+    this.fenced.add(listener);
+    return () => { this.fenced.delete(listener); };
+  }
 
   get sessionId() { return this.session; }
 
@@ -62,36 +72,42 @@ export class Ownership {
       await this.db.query(`
         insert into nodes (node, session, expires_at) values ($1, $2, now() + $3 * interval '1 millisecond')
         on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at`, [this.node, session, this.ttlMs]);
-      if (session !== this.session) return;
+      if (this.closed || session !== this.session) return;
       this.registered = true;
       this.arm(started);
+      if (this.autoRenew) this.ensureTimer();
     })().finally(() => { this.registering = undefined; });
   }
 
   /** Extend this node's heartbeat; a failure is retried next tick, and the watchdog fences at the deadline. */
-  async renew() {
-    if (!this.registered || this.renewing) return;
-    this.renewing = true;
+  renew(): Promise<void> {
+    if (!this.registered || this.closed || this.renewInFlight) return Promise.resolve();
     const session = this.session;
     // Measured before the write, so the local deadline never passes the published expiry.
     const started = performance.now();
-    try {
-      const { rowCount } = await this.db.query(
-        "update nodes set expires_at = now() + $3 * interval '1 millisecond' where node = $1 and session = $2 and expires_at > now()",
-        [this.node, session, this.ttlMs]);
-      if (session !== this.session) return;
-      if (rowCount) this.arm(started);
-      else this.fence("heartbeat_replaced");
-    } catch (error) {
-      console.error(JSON.stringify({ type: "heartbeat_renew_failed", node: this.node, error: (error as Error).message }));
-    } finally { this.renewing = false; }
+    const run = (async () => {
+      try {
+        const { rowCount } = await this.db.query(
+          "update nodes set expires_at = now() + $3 * interval '1 millisecond' where node = $1 and session = $2 and expires_at > now()",
+          [this.node, session, this.ttlMs]);
+        if (this.closed || session !== this.session) return;
+        if (rowCount) this.arm(started);
+        else this.fence("heartbeat_replaced");
+      } catch (error) {
+        if (!this.closed && session === this.session) {
+          console.error(JSON.stringify({ type: "heartbeat_renew_failed", node: this.node, error: (error as Error).message }));
+        }
+      }
+    })().finally(() => { this.renewInFlight = undefined; });
+    this.renewInFlight = run;
+    return run;
   }
 
   private arm(started: number) {
     clearTimeout(this.watchdog);
     this.deadline = started + this.ttlMs - this.ttlMs / 10;
     this.watchdog = setTimeout(() => this.fence("heartbeat_expired"), Math.max(0, this.deadline - performance.now()));
-    this.watchdog.unref();
+    (this.watchdog as { unref?: () => void }).unref?.();
   }
 
   /** Stop serving every bot, then rejoin under a new session on the next acquire. */
@@ -169,21 +185,34 @@ export class Ownership {
   stop() {
     this.closed = true;
     clearInterval(this.timer);
+    this.timer = undefined;
     clearTimeout(this.watchdog);
+    this.watchdog = undefined;
   }
 
   /** Leave the cluster: dropping the heartbeat frees every bot this node still names. */
   async close() {
     this.closed = true;
     clearInterval(this.timer);
+    this.timer = undefined;
     clearTimeout(this.watchdog);
+    this.watchdog = undefined;
     const session = this.session;
     // Never joined (a Worker invocation that held no row): nothing in `nodes` to delete.
     const registered = this.registered;
+    const pending = this.registering;
+    const renewing = this.renewInFlight;
     this.registered = false;
     this.session = randomUUID();
     this.claims.clear();
-    if (!registered) return;
+    let inserted = false;
+    if (pending) {
+      try { await pending; inserted = true; } catch { /* register failed; nothing inserted */ }
+    }
+    if (renewing) {
+      await renewing.catch(() => {});
+    }
+    if (!registered && !inserted) return;
     await this.db.query("delete from nodes where node = $1 and session = $2", [this.node, session]);
   }
 }

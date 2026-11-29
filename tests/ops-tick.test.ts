@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Ownership } from "../src/storage/ownership.ts";
-import { OpsWatcher, WATCHER_ACTOR } from "../src/ops/watcher.ts";
+import { OPS_FORGOT_AT_KEY, OPS_PRUNED_AT_KEY, OpsWatcher, WATCHER_ACTOR } from "../src/ops/watcher.ts";
 import { MADE_WITH_LINE } from "../src/shared/made-with.ts";
 import {
   OPS_SERVERS_REFRESH_MINUTE, OPS_TICK_EVERY_MIN, SERVERS_ACTOR, heartbeatNode, opsServersRefreshDue, opsTickDue, runOpsServersRefresh, runOpsTick, within,
@@ -165,4 +165,39 @@ test("the servers' refresh runs when due under its own actor, keeps nothing when
   // Every job left the cluster: only the deploy's row remains.
   const { rows: nodes } = await db.query("select node from nodes order by node");
   assert.deepEqual(nodes, [{ node: NODE }]);
+});
+
+test("hourly prunes and daily forgets persist their cadence in ops_state across fresh OpsWatcher instances", async () => {
+  await db.query("delete from ops_state where key = any($1)", [[OPS_PRUNED_AT_KEY, OPS_FORGOT_AT_KEY]]);
+  const sqls: string[] = [];
+  const spyDb = {
+    query: (sql: string, params?: unknown[]) => {
+      sqls.push(sql);
+      return db.query(sql, params);
+    },
+    connect: () => db.connect(),
+  } as unknown as typeof db;
+  const runFresh = async () => {
+    sqls.length = 0;
+    const lease = new Ownership(spyDb, { node: session(), ttlMs: 60_000 });
+    const watcher = new OpsWatcher({ db: spyDb, ownership: lease, node: NODE, mail, team: [] });
+    const res = await runOpsTick({ db: spyDb, ownership: lease, watcher, budgetMs: 60_000 });
+    assert.equal(res.watcher, "ran");
+    assert.deepEqual(res.errors, []);
+    return {
+      pruned: sqls.some(sql => sql.includes("delete from discord_actions")),
+      forgot: sqls.some(sql => sql.includes("update camel_create_runs set guild = null")),
+    };
+  };
+
+  // First fresh invocation claims both hourly prune and daily forget.
+  assert.deepEqual(await runFresh(), { pruned: true, forgot: true });
+  // Next 5-minute Worker invocation with a brand-new OpsWatcher skips both.
+  assert.deepEqual(await runFresh(), { pruned: false, forgot: false });
+  // After an hour, hourly prunes run again while daily forgets stay skipped.
+  await db.query("update ops_state set updated_at = now() - interval '61 minutes' where key = $1", [OPS_PRUNED_AT_KEY]);
+  assert.deepEqual(await runFresh(), { pruned: true, forgot: false });
+  // After 24 hours, daily forgets run again while hourly prunes stay skipped.
+  await db.query("update ops_state set updated_at = now() - interval '25 hours' where key = $1", [OPS_FORGOT_AT_KEY]);
+  assert.deepEqual(await runFresh(), { pruned: false, forgot: true });
 });

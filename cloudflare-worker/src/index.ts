@@ -13,6 +13,7 @@
 export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export { BotLimitsDO } from "./bot-limits-do.ts";
+export { PublicRateLimitDO } from "./public-rate-limit-do.ts";
 export {
   RequestScope,
   packScheduleQueueJobs,
@@ -51,6 +52,12 @@ export {
   wrapFetchForWorkers,
   ALARM_WAKE_WITHIN_MS,
   INBOX_ABANDON_BATCH,
+  INBOX_SWEEP_BATCH,
+  INBOX_SWEEP_BUDGET_MS,
+  INBOX_SWEEP_MAX_BATCHES,
+  INBOX_SWEEP_PER_BOT,
+  INVOCATION_HEARTBEAT_MS,
+  INVOCATION_LEASE_MS,
   WORKER_INBOX_LIMITS,
   SCHEDULE_BATCH_CONCURRENCY,
   SCHEDULE_CLAIMERS,

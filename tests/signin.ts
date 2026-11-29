@@ -50,12 +50,12 @@ export function callback(base: string, started: Started, code: string, init: { c
   });
 }
 
-/** The session cookie (`camel_session=…`) an answer sets, or undefined. */
+/** The session cookie (`__Host-camel_session=…`) an answer sets, or undefined. */
 export const sessionOf = (response: Response) =>
-  response.headers.getSetCookie().find(cookie => cookie.startsWith("camel_session="))?.split(";")[0];
+  response.headers.getSetCookie().find(cookie => cookie.startsWith("__Host-camel_session="))?.split(";")[0];
 
 /**
- * Sign in as `who` in one browser, from `start`: the session cookie (`camel_session=…`). The fake Discord of most tests
+ * Sign in as `who` in one browser, from `start`: the session cookie (`__Host-camel_session=…`). The fake Discord of most tests
  * names who signs in by the code's part before a colon.
  */
 export async function signIn(base: string, who: string, start = "/auth/discord"): Promise<string> {

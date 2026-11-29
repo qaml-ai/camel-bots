@@ -8,9 +8,8 @@ Owners hear through the existing problem DM and email, with their opt-out and qu
 
 `TEMPLATE_AUTO_UPDATES=on` enables automatic updates. Anything else, including unset, is off.
 `TEMPLATE_AUTO_UPDATES_BATCH` changes the number per pass; a positive integer, default 20.
-The loop reads both settings each pass. In production, change `app_env` in `prod.tfvars` through
-`infra/apply.sh`, as in [Changing production settings](README.md#changing-production-settings-infraapplysh).
-The apply rolls the tasks onto the new settings.
+The loop reads both settings each pass. Set the production values in
+[`cloudflare-worker/wrangler.jsonc`](../../cloudflare-worker/wrangler.jsonc) and release through the [Deploy workflow](../../.github/workflows/deploy.yml).
 
 Read first, then turn on:
 

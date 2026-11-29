@@ -34,8 +34,8 @@ in docs/paid-credits.md on the `claude/discord-credits` branch.
 
 ## Launch day
 
-After the merge, the deploy, the Test Mode purchases and the `infra/apply.sh` that sets `CREDIT_SKUS`
-(docs/paid-credits.md, "Switching it on"):
+The October 2026 launch followed these steps. Production now takes `CREDIT_SKUS` from
+[`cloudflare-worker/wrangler.jsonc`](../../cloudflare-worker/wrangler.jsonc) via the [Deploy workflow](../../.github/workflows/deploy.yml).
 
 1. Publish each of the four SKUs: Premium Apps → Manage SKUs → the SKU → Publish SKU → **Available via the Store
    and API**. "API only" would leave them off the store page.

@@ -2162,6 +2162,41 @@ export interface WatcherOptions {
   heal?: (signal: AbortSignal) => Promise<unknown>;
 }
 
+/** ops_state keys for OpsWatcher's hourly prunes and daily member/server forgets, shared across Worker invocations. */
+export const OPS_PRUNED_AT_KEY = "ops_pruned_at";
+export const OPS_FORGOT_AT_KEY = "ops_forgot_at";
+const OPS_PRUNE_MS = 3_600_000;
+const OPS_FORGET_MS = 24 * 3_600_000;
+
+/**
+ * Atomically claim a periodic maintenance window in `ops_state` so fresh Worker invocations do not repeat hourly/daily
+ * work on every tick. Returns whether this caller claimed the window and the latest `updated_at` timestamp (so a
+ * long-lived Node process can skip DB queries until due). Falls back to claimed=true if `ops_state` does not exist.
+ */
+async function claimOpsInterval(db: Db, key: string, intervalMs: number, now: Date): Promise<{ claimed: boolean; updatedAt: number | null }> {
+  const secs = Math.max(1, Math.floor(intervalMs / 1000));
+  try {
+    const { rows: [row] } = await db.query<{ claimed: boolean; updated_at: Date | string }>(
+      `with claimed as (
+         insert into ops_state (key, value, updated_at) values ($1, $2, $3::timestamptz)
+         on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at
+         where ops_state.updated_at <= $3::timestamptz - make_interval(secs => $4)
+         returning updated_at
+       )
+       select true as claimed, updated_at from claimed
+       union all
+       select false as claimed, updated_at from ops_state where key = $1 and not exists (select 1 from claimed)`,
+      [key, now.toISOString(), now, secs],
+    );
+    if (!row) return { claimed: false, updatedAt: null };
+    const updatedAt = row.updated_at instanceof Date ? row.updated_at.getTime() : Date.parse(String(row.updated_at));
+    return { claimed: row.claimed === true, updatedAt: Number.isNaN(updatedAt) ? null : updatedAt };
+  } catch (error) {
+    if ((error as { code?: string })?.code === "42P01") return { claimed: true, updatedAt: now.getTime() };
+    throw error;
+  }
+}
+
 /**
  * Runs the checks every `intervalMs` on whichever node holds the `ops:watcher` lease; the others skip their turn. The
  * servers' refresh, when due, ticks as often beside them, on the node holding the lease.
@@ -2264,28 +2299,41 @@ export class OpsWatcher {
     // with ClickHouse reachability & freshness guards; deletes at most 20,000 rows per 5-minute watcher tick.
     await prunePgBotEvents(db, { signal: this.stopping.signal })
       .catch(error => console.error(JSON.stringify({ type: "pg_bot_events_prune_failed", error: clip(error, 200) })));
-    if (Date.now() - this.prunedAt > 3600_000) {
-      this.prunedAt = Date.now();
-      await pruneFetchHosts(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_prune_failed", error: (error as Error).message })));
-      await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
-      await pruneBotChanges(db).catch(error => console.error(JSON.stringify({ type: "bot_changes_prune_failed", error: (error as Error).message })));
-      await prunePayloads(db).catch(error => console.error(JSON.stringify({ type: "event_payloads_prune_failed", error: (error as Error).message })));
-      await pruneHealAttempts(db).catch(error => console.error(JSON.stringify({ type: "heal_attempts_prune_failed", error: (error as Error).message })));
-      await pruneBotLogs(db)
-        .catch(error => console.error(JSON.stringify({ type: "bot_logs_prune_failed", error: (error as Error).message })));
-      await db.query("delete from discord_actions where at < now() - interval '30 days'")
-        .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
+    const nowMs = Date.now();
+    if (nowMs - this.prunedAt >= OPS_PRUNE_MS) {
+      const gate = await claimOpsInterval(db, OPS_PRUNED_AT_KEY, OPS_PRUNE_MS, new Date(nowMs))
+        .catch(error => { console.error(JSON.stringify({ type: "ops_prune_claim_failed", error: (error as Error).message })); return { claimed: false, updatedAt: null }; });
+      if (gate.claimed) {
+        this.prunedAt = nowMs;
+        await pruneFetchHosts(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_prune_failed", error: (error as Error).message })));
+        await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
+        await pruneBotChanges(db).catch(error => console.error(JSON.stringify({ type: "bot_changes_prune_failed", error: (error as Error).message })));
+        await prunePayloads(db).catch(error => console.error(JSON.stringify({ type: "event_payloads_prune_failed", error: (error as Error).message })));
+        await pruneHealAttempts(db).catch(error => console.error(JSON.stringify({ type: "heal_attempts_prune_failed", error: (error as Error).message })));
+        await pruneBotLogs(db)
+          .catch(error => console.error(JSON.stringify({ type: "bot_logs_prune_failed", error: (error as Error).message })));
+        await db.query("delete from discord_actions where at < now() - interval '30 days'")
+          .catch(error => console.error(JSON.stringify({ type: "discord_actions_prune_failed", error: (error as Error).message })));
+      } else if (gate.updatedAt !== null) {
+        this.prunedAt = gate.updatedAt > nowMs - OPS_PRUNE_MS ? gate.updatedAt : nowMs;
+      }
     }
-    // Daily (and once after a node takes the lease): bot events past 30 days (MEMBER_RETENTION_DAYS) lose the member they were for.
-    if (Date.now() - this.forgotAt > 24 * 3600_000) {
-      this.forgotAt = Date.now();
-      await forgetEventMembers(db)
-        .then(cleared => console.log(JSON.stringify({ type: "metric", name: "bot_event_members_cleared", cleared })))
-        .catch(error => console.error(JSON.stringify({ type: "bot_event_members_clear_failed", error: (error as Error).message })));
-      // And /camel create runs past 90 days lose the server they were run in (src/discord/bio-test.ts).
-      await forgetCreateRunServers(db)
-        .then(cleared => console.log(JSON.stringify({ type: "metric", name: "camel_create_run_servers_cleared", cleared })))
-        .catch(error => console.error(JSON.stringify({ type: "camel_create_run_servers_clear_failed", error: (error as Error).message })));
+    // Daily (persisted in ops_state so Worker ticks do not rescan every 5 minutes): bot events past 30 days lose the member they were for.
+    if (nowMs - this.forgotAt >= OPS_FORGET_MS) {
+      const gate = await claimOpsInterval(db, OPS_FORGOT_AT_KEY, OPS_FORGET_MS, new Date(nowMs))
+        .catch(error => { console.error(JSON.stringify({ type: "ops_forget_claim_failed", error: (error as Error).message })); return { claimed: false, updatedAt: null }; });
+      if (gate.claimed) {
+        this.forgotAt = nowMs;
+        await forgetEventMembers(db)
+          .then(cleared => console.log(JSON.stringify({ type: "metric", name: "bot_event_members_cleared", cleared })))
+          .catch(error => console.error(JSON.stringify({ type: "bot_event_members_clear_failed", error: (error as Error).message })));
+        // And /camel create runs past 90 days lose the server they were run in (src/discord/bio-test.ts).
+        await forgetCreateRunServers(db)
+          .then(cleared => console.log(JSON.stringify({ type: "metric", name: "camel_create_run_servers_cleared", cleared })))
+          .catch(error => console.error(JSON.stringify({ type: "camel_create_run_servers_clear_failed", error: (error as Error).message })));
+      } else if (gate.updatedAt !== null) {
+        this.forgotAt = gate.updatedAt > nowMs - OPS_FORGET_MS ? gate.updatedAt : nowMs;
+      }
     }
     console.log(JSON.stringify({ type: "metric", name: "ops_watcher", found: found.length, opened: opened.length, resolved: resolved.length, emailed }));
     return { found: found.length, opened: opened.length, resolved: resolved.length, emailed, digest: sentDigest };
