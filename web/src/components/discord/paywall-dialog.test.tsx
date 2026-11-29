@@ -78,7 +78,8 @@ function makeMe(tier: "free" | "plus" | "pro"): Me {
 
 function renderBody(me: Me, trigger: Parameters<typeof PaywallBody>[0]["trigger"], tierLimit?: Parameters<typeof PaywallBody>[0]["tierLimit"]) {
   const client = new QueryClient();
-  client.setQueryData(["referrals"], {
+  client.setQueryData(["me"], me);
+  client.setQueryData(["referrals", me.id], {
     enabled: true,
     eligible: true,
     link: "https://bots.camelai.com/?ref=abc",
@@ -105,22 +106,23 @@ function renderBody(me: Me, trigger: Parameters<typeof PaywallBody>[0]["trigger"
 }
 
 describe("PaywallBody", () => {
-  it("shows Plus and Pro side-by-side plus top-up packs on hard paywalls, without a competing Invite box", () => {
+  it("shows focused Plus and Pro cards with progressive disclosure on hard paywalls, without a competing Invite box", () => {
     const html = renderBody(makeMe("free"), "out");
     for (const text of [
       "You're out of free AI for today",
-      "camelBot Plus", "$9.99", "3 live bots", "1 custom Discord app (BYOB)", "Bot capacity: High",
-      "camelBot Pro", "$19.99", "10 live bots", "5 custom Discord apps (BYOB)", "Unlimited servers per bot & public install links", "Bot capacity: Scale",
-      "One-time top-up credits", "$4.99", "$24.99",
-      "Looking for free credits?", 'href="/free-credits"', "See ways to earn",
+      "Plans", "Top-up credits",
+      "camelBot Plus", "$9.99", "1,000 AI credits / month", "High bot capacity",
+      "camelBot Pro", "$19.99", "2,200 AI credits / month", "Scale bot capacity",
+      "Compare everything included",
+      "Want free credits?", 'href="/free-credits"', "See ways to earn",
     ]) {
       expect(html).toContain(text);
     }
     expect(html).not.toContain("Invite a friend who's new here");
-    expect(html).not.toMatch(/durable object|sqlite/i);
+    expect(html).not.toMatch(/durable object|sqlite|shard|entitlement|\bbyob\b/i);
   });
 
-  it("shows contextual tier-limit copy and highlights the required tier", () => {
+  it("shows trigger-tailored copy for tier limits and highlights the required tier", () => {
     const html = renderBody(makeMe("free"), "bot_limit", {
       resource: "bot",
       tier: "free",
@@ -129,20 +131,23 @@ describe("PaywallBody", () => {
       current: 1,
       message: "You've reached your Free plan limit of 1 live bot. Existing bots stay online — upgrade to camelBot Plus for up to 3 bots, or camelBot Pro for up to 10.",
     });
-    expect(html).toContain("Live bot limit reached");
+    expect(html).toContain("You've reached your bot limit");
     expect(html).toContain("Existing bots stay online");
+    expect(html).toContain("Up to 3 live bots");
+    expect(html).toContain("Up to 10 live bots");
     expect(html).not.toContain("Invite a friend who's new here");
 
     const pubHtml = renderBody(makeMe("plus"), "public_link_limit");
-    expect(pubHtml).toContain("Share your bot with a public install link");
+    expect(pubHtml).toContain("Share with a public install link");
     expect(pubHtml).toContain("Current plan");
     expect(pubHtml).toContain("Upgrade to Pro");
   });
 
-  it("marks Pro as current plan and Plus as included for Pro subscribers", () => {
+  it("defaults Pro subscribers to Top-up credits on usage/menu triggers and shows all 3 packs", () => {
     const html = renderBody(makeMe("pro"), "menu");
-    expect(html).toContain("Current plan");
-    expect(html).toContain("Included in Pro");
+    for (const text of ["500 credits", "$4.99", "1,050 credits", "$9.99", "2,650 credits", "$24.99"]) {
+      expect(html).toContain(text);
+    }
   });
 
   it("keeps the invite flow when opened from the explicit gift announcement", () => {

@@ -10,7 +10,7 @@ import type { Bot, CreditLedger, CreditsToday, MeCredits } from "@/api";
 import { useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
-import { PackCard, PlanCard } from "@/components/discord/paywall-dialog";
+import { CompareDisclosure, PackCard, PlanCard } from "@/components/discord/paywall-dialog";
 import { UsageRing } from "@/components/discord/usage-ring";
 import { useBotsCopy } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
@@ -173,11 +173,13 @@ function Balance({ ledger, tier, offerFree }: { ledger: CreditLedger; tier: Plan
   );
 }
 
-/** Current plan limits and inline side-by-side Plus / Pro plans + top-up packs. */
+/** Current plan summary with progressive disclosure for full limits, plus clean Plans vs Top-up credits switcher. */
 function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits }) {
   const { locale } = useI18n();
   const id = useId();
+  const limitsId = useId();
   const [tab, setTab] = useState<"plans" | "packs">(() => (tier === "pro" ? "packs" : "plans"));
+  const [showLimits, setShowLimits] = useState(false);
   const [busyProduct, setBusyProduct] = useState<CreditProduct | null>(null);
   const limits = TIER_LIMITS[tier];
   const { plans, packs, recommendedTier } = paywallOffers("menu", tier);
@@ -203,38 +205,58 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
     }
   };
 
+  const botsText = limits.maxLiveBots === 1 ? "1 live bot" : `Up to ${limits.maxLiveBots} live bots`;
+  const serversText = limits.maxServersPerBot === null ? "Unlimited servers" : `Up to ${limits.maxServersPerBot} servers per bot`;
+  const summaryLine = `${botsText} · ${serversText} · ${limits.capacityLabel} bot capacity`;
+
   const specs = [
-    { label: "Live bots", value: String(limits.maxLiveBots) },
-    { label: "Custom Discord apps", value: String(limits.maxByobApps) },
-    { label: "Servers per bot", value: limits.maxServersPerBot === null ? "Unlimited" : String(limits.maxServersPerBot) },
-    { label: "Branding removal", value: limits.madeWithFreeBots === null ? "All bots" : limits.madeWithFreeBots === 0 ? "100 cr / mo" : `Up to ${limits.madeWithFreeBots} bots` },
-    { label: "Collaborators", value: String(limits.maxCollaboratorsPerBot) },
+    { label: "Live bots", value: limits.maxLiveBots === 1 ? "1" : `Up to ${limits.maxLiveBots}` },
+    { label: "Your own Discord bot", value: limits.maxByobApps === 0 ? "Upgrade to unlock" : limits.maxByobApps === 1 ? "1 bot" : `Up to ${limits.maxByobApps} bots` },
+    { label: "Servers per bot", value: limits.maxServersPerBot === null ? "Unlimited" : `Up to ${limits.maxServersPerBot}` },
+    { label: "Remove branding", value: limits.madeWithFreeBots === null ? "All bots" : limits.madeWithFreeBots === 0 ? "100 cr / mo" : `Up to ${limits.madeWithFreeBots} bots` },
+    { label: "Collaborators", value: limits.maxCollaboratorsPerBot === 0 ? "—" : String(limits.maxCollaboratorsPerBot) },
     { label: "Bot capacity", value: limits.capacityLabel },
   ];
 
   const TierIcon = tier === "pro" ? Crown : tier === "plus" ? Sparkles : Gauge;
 
   return (
-    <Card labelId={id} className="gap-4 px-5 py-[18px] max-md:px-4">
+    <Card labelId={id} className="gap-3.5 px-5 py-[18px] max-md:px-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Label id={id}>Your plan</Label>
-          <span
-            className={cn(
-              "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold",
-              tier === "pro"
-                ? "bg-gold-soft text-gold"
-                : tier === "plus"
-                  ? "bg-brand/15 text-dc-blurple-text"
-                  : "bg-secondary text-dc-text",
-            )}
-          >
-            <TierIcon aria-hidden className="size-3.5" />
-            {limits.name}
-          </span>
-          {planStatus ? <span className="text-xs text-muted-foreground">{planStatus}</span> : null}
+        <div className="grid gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Label id={id}>Your plan</Label>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                tier === "pro"
+                  ? "bg-gold-soft text-gold"
+                  : tier === "plus"
+                    ? "bg-brand/15 text-dc-blurple-text"
+                    : "bg-secondary text-dc-text",
+              )}
+            >
+              <TierIcon aria-hidden className="size-3.5" />
+              {limits.name}
+            </span>
+            {planStatus ? <span className="text-xs text-muted-foreground">{planStatus}</span> : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-dc-subtle">
+            <span>{summaryLine}</span>
+            <button
+              type="button"
+              aria-expanded={showLimits}
+              aria-controls={limitsId}
+              onClick={() => setShowLimits((was) => !was)}
+              className="inline-flex items-center gap-0.5 text-xs font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {showLimits ? "Hide limits" : "See all limits"}
+              <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", showLimits && "rotate-180")} />
+            </button>
+          </div>
         </div>
-        <div role="tablist" aria-label="Plans and top-up packs" className="inline-flex rounded-lg border border-input bg-dc-embed p-0.5 text-xs">
+
+        <div role="tablist" aria-label="Plans or top-up credits" className="grid w-full grid-cols-2 rounded-lg border border-input bg-dc-embed p-0.5 text-xs sm:inline-flex sm:w-auto">
           <button
             type="button"
             role="tab"
@@ -245,7 +267,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               tab === "plans" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
             )}
           >
-            Monthly plans
+            Plans
           </button>
           <button
             type="button"
@@ -262,32 +284,37 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-dc-embed p-3 sm:grid-cols-3">
-        {specs.map((spec) => (
-          <div key={spec.label} className="grid gap-0.5">
-            <dt className="text-[11px] text-muted-foreground">{spec.label}</dt>
-            <dd className="text-[13px] font-semibold text-dc-strong">{spec.value}</dd>
-          </div>
-        ))}
-      </dl>
+      {showLimits ? (
+        <dl id={limitsId} className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-dc-embed p-3 sm:grid-cols-3">
+          {specs.map((spec) => (
+            <div key={spec.label} className="grid gap-0.5">
+              <dt className="text-[11px] text-muted-foreground">{spec.label}</dt>
+              <dd className="text-[13px] font-semibold text-dc-strong">{spec.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
 
       {tab === "plans" ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {plans.map((offer) => (
-            <PlanCard
-              key={offer.product}
-              plan={offer}
-              currentTier={tier}
-              highlighted={recommendedTier === offer.tier}
-              busy={busyProduct === offer.product}
-              onSelect={() => void handleSelect(offer.product)}
-            />
-          ))}
+        <div className="grid gap-2.5">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {plans.map((offer) => (
+              <PlanCard
+                key={offer.product}
+                plan={offer}
+                currentTier={tier}
+                highlighted={recommendedTier === offer.tier}
+                busy={busyProduct === offer.product}
+                onSelect={() => void handleSelect(offer.product)}
+              />
+            ))}
+          </div>
+          <CompareDisclosure />
         </div>
       ) : (
-        <div className="grid gap-2.5">
-          <p className="text-xs text-muted-foreground">One-time credit packs never expire and work across camel-builder and all your bots.</p>
-          <div className="grid gap-2.5 sm:grid-cols-3">
+        <div className="grid gap-2">
+          <p className="text-xs text-muted-foreground">One-time packs never expire and work for camel-builder and all your bots.</p>
+          <div className="grid gap-2 sm:grid-cols-3">
             {packs.map((pack) => (
               <PackCard
                 key={pack.product}

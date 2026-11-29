@@ -78,22 +78,27 @@ describe("paywallOffers and tier pricing", () => {
     });
   }
 
-  it("recommends Pro to Plus users and puts packs first for Pro users on usage triggers", () => {
+  it("recommends Pro to Plus users and defaults to Top-up credits for Pro users on usage triggers", () => {
     const plusOffers = paywallOffers("bot_limit", "plus");
     expect(plusOffers.recommendedTier).toBe("pro");
     expect(plusOffers.plans.find(p => p.tier === "pro")?.button).toBe("Upgrade to Pro");
+    expect(plusOffers.defaultTab).toBe("plans");
 
     const proOut = paywallOffers("out", "pro");
     expect(proOut.recommendedTier).toBeNull();
-    expect(proOut.packsFirst).toBe(true);
+    expect(proOut.defaultTab).toBe("packs");
   });
 
-  it("uses friendly Bot capacity labels and never exposes Durable Object or SQLite internals", () => {
-    const { plans, packs } = paywallOffers("menu", "free");
-    const allCopy = [...plans, ...packs].flatMap(offer => [offer.name, offer.button, ...offer.points]).join(" ");
-    expect(allCopy).toContain("Bot capacity: High");
-    expect(allCopy).toContain("Bot capacity: Scale");
-    expect(allCopy).not.toMatch(/durable object|sqlite/i);
+  it("keeps each plan card crisp (3 highlights) with friendly Discord-native copy and zero technical jargon", () => {
+    for (const trigger of PAYWALL_TRIGGERS) {
+      const { plans, packs } = paywallOffers(trigger, "free");
+      for (const plan of plans) expect(plan.points.length).toBeLessThanOrEqual(3);
+      const allCopy = [...plans, ...packs].flatMap(offer => [offer.name, offer.button, ...offer.points]).join(" ");
+      expect(allCopy).not.toMatch(/durable object|sqlite|shard|entitlement|\bbyob\b/i);
+    }
+    const { plans } = paywallOffers("menu", "free");
+    expect(plans[0]!.points.join(" ")).toContain("High bot capacity");
+    expect(plans[1]!.points.join(" ")).toContain("Scale bot capacity");
   });
 
   it("marks hard paywalls separately from gift and referrals", () => {

@@ -58,7 +58,7 @@ export function mockCredits(state: MockState, search: string, options: { range?:
     { id: "9", at: at(0, 9), kind: "spend" as const, credits: -100, label: `No "Made with camelAI" on ${bots[1]?.name ?? "a bot"} for 30 days` },
     { id: "w2", at: at(1, 23), kind: "writeoff" as const, credits: 3.2, label: null },
     { id: "8", at: at(2), kind: "reward" as const, credits: 50, label: "Earned credits: server" },
-    { id: "7", at: at(4), kind: "plan" as const, credits: 1250, label: `camelBot Plus: 1250 credits for the month from ${at(4).slice(0, 10)}` },
+    { id: "7", at: at(4), kind: "plan" as const, credits: 1000, label: `camelBot Plus: 1000 credits for the month from ${at(4).slice(0, 10)}` },
     { id: "6", at: at(4, 14), kind: "expiry" as const, credits: -212, label: null },
     { id: "5", at: at(9), kind: "purchase" as const, credits: 1050, label: "1050 credits bought in Discord" },
     { id: "4", at: at(12), kind: "referral" as const, credits: 100, label: "Referral reward: Mia signed up" },

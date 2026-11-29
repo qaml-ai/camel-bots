@@ -1,8 +1,8 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Check, CircleCheck, Crown, ExternalLink, Gift, LoaderCircle, Sparkles, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, ChevronDown, CircleCheck, Crown, ExternalLink, Gift, LoaderCircle, Sparkles, Zap } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import type { Me, Referrals } from "@/api";
 import { keys, refreshCreditsToday, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import {
   paywallOffers,
   paywallReturnFocus,
   paywallWords,
+  PLAN_COMPARISON_ROWS,
   type PlanOffer,
   startCheckout,
   usePaywall,
@@ -38,9 +39,10 @@ const ASK_MS = 5_000;
 const ASK_FOR_MS = 15 * 60_000;
 
 /**
- * The paywall & upgrade dialog, mounted once for the whole app (lib/paywall.ts says when it opens).
- * Shows camelBot Plus ($9.99/mo) and camelBot Pro ($19.99/mo) side-by-side with clear hosting & capacity value,
- * plus one-time top-up credit packs underneath. Hard paywalls keep focus on upgrading and link softly to /free-credits.
+ * Discord-native upgrade & credits dialog, mounted once for the whole app (lib/paywall.ts says when it opens).
+ * Keeps the screen crisp with progressive disclosure: a focused Plans vs Top-up credits switch, 3 trigger-relevant
+ * highlights per plan card, and an expandable "Compare everything included" breakdown. Hard paywalls keep buyers
+ * focused on upgrading and tuck free-credit options into a subtle footer link.
  */
 export function PaywallDialog() {
   const { trigger, tierLimit } = usePaywall();
@@ -59,7 +61,7 @@ export function PaywallDialog() {
             event.preventDefault();
             paywallReturnFocus()?.focus();
           }}
-          className={cn(modalContent(true), "max-h-[90dvh] overflow-y-auto outline-none sm:max-w-[680px]")}
+          className={cn(modalContent(true), "max-h-[90dvh] overflow-y-auto outline-none sm:max-w-[560px]")}
         >
           <PaywallBody me={me} trigger={trigger} tierLimit={tierLimit} />
           <ModalClose />
@@ -162,10 +164,10 @@ export function PaywallBody({
   ) : null;
 
   return (
-    <div className={cn(modalBody, "gap-4")}>
-      <header className="grid gap-1.5 pr-7">
+    <div className={cn(modalBody, "gap-3.5")}>
+      <header className="grid gap-1 pr-7">
         <div className="flex flex-wrap items-center gap-2">
-          <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">
+          <DialogTitle className="text-lg leading-tight font-semibold text-dc-strong">
             {words ? words.title : canInvite ? copy.title : copy.lockedTitle}
           </DialogTitle>
           {currentTier !== "free" ? (
@@ -175,10 +177,10 @@ export function PaywallBody({
             </span>
           ) : null}
         </div>
-        <DialogDescription className="text-sm leading-5 text-muted-foreground">
+        <DialogDescription className="text-[13px] leading-[19px] text-muted-foreground">
           {words ? words.line : canInvite ? copy.line : copy.locked}
         </DialogDescription>
-        {held ? <p className="text-[13px] text-dc-text">{held}</p> : null}
+        {held ? <p className="text-xs text-dc-subtle">{held}</p> : null}
       </header>
 
       {giftFirst ? (
@@ -196,10 +198,10 @@ export function PaywallBody({
       )}
 
       {hardPaywall && (offerFree || canApplyCreator) ? (
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
           {offerFree ? (
             <span>
-              Looking for free credits?{" "}
+              Want free credits?{" "}
               <Link to="/free-credits" onClick={closePaywall} className="text-dc-link hover:underline">
                 See ways to earn
               </Link>
@@ -248,71 +250,126 @@ function Buying({
   onCheckout: (product: CreditProduct) => void;
 }) {
   const { t } = useI18n();
-  const { plans, packs, recommendedTier, packsFirst } = paywallOffers(trigger, currentTier, tierLimit);
+  const { plans, packs, recommendedTier, defaultTab } = paywallOffers(trigger, currentTier, tierLimit);
+  const [tab, setTab] = useState<"plans" | "packs">(defaultTab);
 
-  const plansSection = (
-    <div className="grid gap-2.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">Monthly plans</h3>
-        <span className="text-xs text-muted-foreground">Cancel anytime · Existing bots always stay online</span>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {plans.map((plan) => (
-          <PlanCard
-            key={plan.product}
-            plan={plan}
-            currentTier={currentTier}
-            highlighted={recommendedTier === plan.tier}
-            busy={busyProduct === plan.product}
-            onSelect={() => onCheckout(plan.product)}
-          />
-        ))}
-      </div>
-    </div>
-  );
-
-  const packsSection = (
-    <div className="grid gap-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-xs font-semibold tracking-[0.04em] text-muted-foreground uppercase">One-time top-up credits</h3>
-        <span className="text-xs text-muted-foreground">Shared by builder &amp; bots · Never expire</span>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-3">
-        {packs.map((pack) => (
-          <PackCard
-            key={pack.product}
-            pack={pack}
-            busy={busyProduct === pack.product}
-            onSelect={() => onCheckout(pack.product)}
-          />
-        ))}
-      </div>
-    </div>
-  );
+  useEffect(() => {
+    setTab(defaultTab);
+  }, [defaultTab, trigger]);
 
   return (
-    <section aria-label={t("Buy credits")} className="grid gap-4">
+    <section aria-label={t("Buy credits")} className="grid gap-3">
       {waiting ? (
         <p role="status" className="flex items-center gap-2 rounded-lg border border-brand/30 bg-brand/10 px-3 py-2 text-[13px] text-dc-text">
           <LoaderCircle aria-hidden className="size-4 flex-none animate-spin text-dc-blurple-text" />
           <T source={"Finish in Discord's tab. Your credits show up here a few seconds after you pay."} />
         </p>
       ) : null}
-      {packsFirst ? (
-        <>
-          {packsSection}
-          {plansSection}
-        </>
+
+      <div role="tablist" aria-label="Plans or top-up credits" className="grid grid-cols-2 rounded-lg border border-input bg-dc-embed p-0.5 text-[13px]">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "plans"}
+          onClick={() => setTab("plans")}
+          className={cn(
+            "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            tab === "plans" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
+          )}
+        >
+          Plans
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "packs"}
+          onClick={() => setTab("packs")}
+          className={cn(
+            "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            tab === "packs" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
+          )}
+        >
+          Top-up credits
+        </button>
+      </div>
+
+      {tab === "plans" ? (
+        <div className="grid gap-2.5">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {plans.map((plan) => (
+              <PlanCard
+                key={plan.product}
+                plan={plan}
+                currentTier={currentTier}
+                highlighted={recommendedTier === plan.tier}
+                limitReason={trigger.endsWith("_limit")}
+                busy={busyProduct === plan.product}
+                onSelect={() => onCheckout(plan.product)}
+              />
+            ))}
+          </div>
+          <CompareDisclosure />
+        </div>
       ) : (
-        <>
-          {plansSection}
-          {packsSection}
-        </>
+        <div className="grid gap-2">
+          <p className="text-xs text-muted-foreground">One-time packs never expire and work for camel-builder and all your bots.</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {packs.map((pack) => (
+              <PackCard
+                key={pack.product}
+                pack={pack}
+                busy={busyProduct === pack.product}
+                onSelect={() => onCheckout(pack.product)}
+              />
+            ))}
+          </div>
+        </div>
       )}
-      <p className="text-xs text-muted-foreground">
-        Final price and any applicable tax are shown before you pay. Monthly plan credits replace the Free monthly allowance and refresh each billing cycle.
+
+      <p className="text-[11px] leading-4 text-muted-foreground">
+        {tab === "plans"
+          ? "Cancel anytime. Final price and tax are shown before you pay."
+          : "Final price and any applicable tax are shown before you pay."}
       </p>
     </section>
+  );
+}
+
+/** Expandable Plus vs Pro feature table kept tucked away until the user asks for details. */
+export function CompareDisclosure() {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="grid gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((was) => !was)}
+        className="inline-flex items-center justify-center gap-1 justify-self-center rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        Compare everything included
+        <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+      </button>
+      {open ? (
+        <div id={id} className="overflow-hidden rounded-lg border border-border bg-dc-embed text-xs">
+          <div className="grid grid-cols-[minmax(0,1fr)_64px_72px] gap-x-2.5 border-b border-border px-3 py-2 text-[11px] font-semibold text-muted-foreground sm:grid-cols-[minmax(0,1fr)_80px_84px] sm:gap-x-4">
+            <span>Included</span>
+            <span className="text-right text-dc-strong">Plus</span>
+            <span className="text-right text-dc-strong">Pro</span>
+          </div>
+          <ul>
+            {PLAN_COMPARISON_ROWS.map((row) => (
+              <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_64px_72px] items-center gap-x-2.5 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_80px_84px] sm:gap-x-4">
+                <span className="text-dc-subtle">{row.label}</span>
+                <span className="text-right text-dc-text tabular-nums">{row.plus}</span>
+                <span className="text-right font-medium text-dc-strong tabular-nums">{row.pro}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -320,59 +377,66 @@ export function PlanCard({
   plan,
   currentTier,
   highlighted,
+  limitReason = false,
   busy,
   onSelect,
 }: {
   plan: PlanOffer;
   currentTier: PlanTier;
   highlighted: boolean;
+  limitReason?: boolean;
   busy?: boolean;
   onSelect: () => void;
 }) {
   const isCurrent = currentTier === plan.tier;
   const isDowngrade = currentTier === "pro" && plan.tier === "plus";
-  const badgeText = isCurrent ? "Current plan" : highlighted ? "Recommended" : plan.badge;
+  const badgeText = isCurrent
+    ? "Current"
+    : isDowngrade
+      ? undefined
+      : highlighted
+        ? limitReason
+          ? "Recommended"
+          : (plan.badge ?? "Popular")
+        : plan.badge;
   const Icon = plan.tier === "pro" ? Sparkles : Zap;
 
   return (
     <article
       data-plan={plan.tier}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border p-4 transition-colors",
+        "flex flex-col gap-3 rounded-xl border p-3.5 transition-colors",
         highlighted
-          ? "border-brand bg-brand/[0.07] ring-1 ring-brand/25"
+          ? "border-brand bg-brand/[0.08]"
           : isCurrent
             ? "border-dc-green/40 bg-card"
             : "border-input bg-card",
       )}
     >
-      <div className="grid gap-1">
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="flex items-center gap-1.5 text-[15px] font-semibold text-dc-strong">
-            <Icon aria-hidden className={cn("size-4", plan.tier === "pro" ? "text-gold" : "text-dc-blurple-text")} />
-            {plan.name}
-          </h4>
-          {badgeText ? (
-            <span
-              className={cn(
-                "rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap",
-                isCurrent
-                  ? "bg-dc-green/15 text-dc-green-text"
-                  : highlighted
-                    ? "bg-brand/20 text-dc-blurple-text"
-                    : "bg-secondary text-dc-subtle",
-              )}
-            >
-              {badgeText}
-            </span>
-          ) : null}
-        </div>
-        <p className="text-xs text-muted-foreground">{plan.tagline}</p>
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="flex items-center gap-1.5 text-sm font-semibold text-dc-strong">
+          <Icon aria-hidden className={cn("size-4", plan.tier === "pro" ? "text-gold" : "text-dc-blurple-text")} />
+          {plan.name}
+        </h4>
+        {badgeText ? (
+          <span
+            className={cn(
+              "rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap",
+              isCurrent
+                ? "bg-dc-green/15 text-dc-green-text"
+                : highlighted
+                  ? "bg-brand/20 text-dc-blurple-text"
+                  : "bg-secondary text-dc-subtle",
+            )}
+          >
+            {badgeText}
+          </span>
+        ) : null}
       </div>
 
-      <p className="flex items-baseline gap-1 text-2xl leading-none font-bold text-dc-strong tabular-nums">
+      <p className="flex items-baseline gap-1 text-[22px] leading-none font-bold text-dc-strong tabular-nums">
         {plan.price}
-        <span className="text-[13px] font-normal text-muted-foreground">{plan.per}</span>
+        <span className="text-xs font-normal text-muted-foreground">{plan.per}</span>
       </p>
 
       <ul className="grid flex-1 content-start gap-1.5 text-[13px] leading-[18px] text-dc-text">
@@ -387,11 +451,12 @@ export function PlanCard({
       <Button
         type="button"
         variant={isCurrent || isDowngrade ? "grey" : highlighted ? "blurple" : "grey"}
+        size="sm"
         disabled={isCurrent || isDowngrade || busy}
         onClick={onSelect}
-        className="mt-1 w-full"
+        className="mt-0.5 w-full"
       >
-        {busy ? <LoaderCircle aria-hidden className="size-4 animate-spin" /> : null}
+        {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
         {isCurrent ? "Current plan" : isDowngrade ? "Included in Pro" : plan.button}
         {!isCurrent && !isDowngrade && !busy ? <ExternalLink aria-hidden className="size-3.5" /> : null}
       </Button>
@@ -409,9 +474,12 @@ export function PackCard({
   onSelect: () => void;
 }) {
   return (
-    <article data-pack={pack.product} className="flex flex-col justify-between gap-2.5 rounded-lg border border-input bg-card p-3">
-      <div className="grid gap-1">
-        <div className="flex items-center justify-between gap-1.5">
+    <article
+      data-pack={pack.product}
+      className="flex items-center justify-between gap-3 rounded-lg border border-input bg-card p-3 sm:flex-col sm:items-stretch"
+    >
+      <div className="grid min-w-0 gap-0.5">
+        <div className="flex items-center gap-1.5">
           <h4 className="text-[13px] font-semibold text-dc-strong tabular-nums">{pack.name}</h4>
           {pack.bonus ? (
             <span className="rounded-full bg-gold-soft px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-gold">
@@ -419,12 +487,11 @@ export function PackCard({
             </span>
           ) : null}
         </div>
-        <p className="text-lg leading-none font-bold text-dc-strong tabular-nums">{pack.price}</p>
         <p className="text-[11px] leading-4 text-muted-foreground">~{pack.messages} builder messages</p>
       </div>
-      <Button type="button" variant="grey" size="sm" disabled={busy} onClick={onSelect} className="w-full">
+      <Button type="button" variant="grey" size="sm" disabled={busy} onClick={onSelect} className="flex-none sm:w-full">
         {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
-        Buy {pack.price}
+        {pack.price}
       </Button>
     </article>
   );
