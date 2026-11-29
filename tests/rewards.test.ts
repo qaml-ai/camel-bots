@@ -742,3 +742,63 @@ test("one bot shares the UTC month's person and server caps across successive ow
   await f.service.round();
   assert.deepEqual((await ledger()).filter(row => row.user_id === receiver).map(row => row.kind).sort(), ["person", "person", "server", "server"]);
 });
+
+test("maker rewards wait while the scan is behind, so a newer pre-signup touch still goes to the right owner", async () => {
+  const f = await fixture(), other = await owner(), otherBot = await bot(other);
+  const maker = snowflake(), earlier = snowflake();
+  const t0 = new Date(START.getTime() - 2 * 3_600_000);
+  const t1 = new Date(START.getTime() - 3_600_000);
+  const t2 = new Date(START.getTime() - 20 * 60_000);
+  const t3 = new Date(START.getTime() - 10 * 60_000);
+
+  // Both people first touch owner A (f.user) and get scanned into reward_touches.
+  await f.use({ person: maker, at: t0 });
+  await f.use({ person: earlier, at: t0 });
+  await f.service.round();
+  assert.equal((await touches()).length, 2);
+
+  // `earlier` signed up well before the backlog; `maker` uses owner B later in the backlog before signing up.
+  await signup(earlier, new Date(t0.getTime() + 5 * 60_000));
+  await bot(earlier);
+  await db.query(`insert into bot_events(bot,version,kind,ok,wall_ms,node,at)
+    select $1,1,'schedule',true,1,'test',$2 from generate_series(1,500)`, [f.bot, t1]);
+  await f.use({ person: maker, bot: otherBot, at: t2 });
+  await signup(maker, t3);
+  await bot(maker);
+
+  // One capped scan batch only crosses the 500 filler rows; `maker`'s newer touch at t2 is still unscanned.
+  await f.service.round({ scans: 1 });
+  const afterFirst = await ofKind("maker");
+  assert.deepEqual(afterFirst.map(row => [row.subject, row.user_id]), [[rewardTouch(earlier), f.user]]);
+
+  // The next batch scans `t2`, updates reward_touches to owner B, and awards `maker` to owner B.
+  await f.service.round({ scans: 1 });
+  const afterSecond = await ofKind("maker");
+  const makerRow = afterSecond.find(row => row.subject === rewardTouch(maker));
+  assert.ok(makerRow);
+  assert.equal(makerRow.user_id, other);
+  assert.equal(makerRow.bot, otherBot);
+});
+
+test("maker rewards wait for an immature pre-signup touch in the settling window before awarding", async () => {
+  const f = await fixture(), other = await owner(), otherBot = await bot(other), maker = snowflake();
+  await f.use({ person: maker, at: new Date(START.getTime() - 10 * 60_000) });
+  await f.service.round();
+
+  // Newer touch inside the 60 s settling window, followed by signup and publication.
+  await f.use({ person: maker, bot: otherBot, at: new Date(START.getTime() - 30_000) });
+  await signup(maker, new Date(START.getTime() - 10_000));
+  await bot(maker);
+
+  // At START the newer touch is immature so the scan stops before it; owner A must not get the maker reward.
+  await f.service.round();
+  assert.deepEqual(await ofKind("maker"), []);
+
+  // Once the touch matures and is scanned, owner B gets the maker reward.
+  f.time(new Date(START.getTime() + 2 * 60_000));
+  await f.service.round();
+  const rows = await ofKind("maker");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].user_id, other);
+  assert.equal(rows[0].bot, otherBot);
+});

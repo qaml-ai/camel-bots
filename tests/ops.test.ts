@@ -18,7 +18,7 @@ import type { Db } from "../src/db.ts";
 import { opsAuthorized, opsHandler } from "../src/ops/api.ts";
 import { routeOf } from "../src/ops/events.ts";
 import { builderTurns, USAGE_SQL } from "../src/ops/queries.ts";
-import { CHECK_CLASS, camelRunBusy, camelRunSpend, classOf, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, sharedShards, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
+import { CHECK_CLASS, camelRunBusy, camelRunSpend, classOf, countGatewayCloseIncidents, detect, digest, fixFor, guilds, hiddenChannels, notify, reach, reconcile, refreshExternal, sendDigest, sharedShards, signupsQuiet, similarKey, type Finding } from "../src/ops/watcher.ts";
 import { TEST_SERVER_KINDS } from "../src/app/test-server-counts.ts";
 import { OPS_MCP_USERS } from "../src/ops/mcp.ts";
 import { DM_KINDS, MADE_WITH_GATE_SQL, MADE_WITH_LINE } from "../src/discord/index.ts";
@@ -943,6 +943,77 @@ test("a fatal 4011 on the shared gateway says Discord requires more shards", asy
     assert.match(finding.summary, /SHARED_SHARD_COUNT/);
   } finally {
     await db.query("delete from ops_events where id = $1", [event.id]);
+  }
+});
+
+test("countGatewayCloseIncidents collapses one blip across shards without hiding a flapping shard", () => {
+  const t = (sec: number) => new Date(Date.parse("2026-11-29T12:00:00Z") + sec * 1000);
+  // One blip across 3 shards crossing a minute boundary counts once.
+  assert.equal(countGatewayCloseIncidents([
+    { at: t(59.5), shard: "0" },
+    { at: t(60.2), shard: "1" },
+    { at: t(61.0), shard: "2" },
+  ]), 1);
+  // Two rapid blips 15 s apart across 3 shards count as 2 (max per shard in the burst).
+  assert.equal(countGatewayCloseIncidents([
+    { at: t(0), shard: "0" }, { at: t(0.5), shard: "1" }, { at: t(1), shard: "2" },
+    { at: t(15), shard: "0" }, { at: t(15.5), shard: "1" }, { at: t(16), shard: "2" },
+  ]), 2);
+  // One shard closing 5 times in 30 s counts all 5 closes.
+  assert.equal(countGatewayCloseIncidents([
+    { at: t(0), shard: "1" }, { at: t(2), shard: "1" }, { at: t(6), shard: "1" },
+    { at: t(14), shard: "1" }, { at: t(30), shard: "1" },
+  ]), 5);
+  // Legacy closes without a shard id still count every close.
+  assert.equal(countGatewayCloseIncidents(Array.from({ length: 5 }, () => ({ at: t(0), shard: null }))), 5);
+});
+
+test("shared gateway warning collapses one Discord blip across 3 shards, while repeated blips, one flapping shard, or a stalled shard still fire", async () => {
+  const inserted: number[] = [];
+  const add = async (kind: string, detail: object, secondsAgo: number) => {
+    const { rows: [row] } = await db.query(
+      "insert into ops_events (kind, subject, detail, at) values ($1, 'shared', $2, now() - make_interval(secs => $3)) returning id",
+      [kind, detail, secondsAgo],
+    );
+    inserted.push(row.id);
+  };
+  const clear = async () => {
+    if (inserted.length) await db.query("delete from ops_events where id = any($1)", [inserted.splice(0)]);
+  };
+  try {
+    // 4 Discord blips across 3 shards (12 raw rows) count as 4 blips: below the threshold of 5.
+    for (const minsAgo of [12, 9, 6, 3]) {
+      for (const shard of [0, 1, 2]) await add("gateway_closed", { shard, code: 1006 }, minsAgo * 60 + shard);
+    }
+    assert.equal((await detect(db)).find(f => f.key === "gateway:shared"), undefined);
+
+    // A 5th Discord blip across 3 shards (15 raw rows) crosses 5 blips and fires.
+    for (const shard of [0, 1, 2]) await add("gateway_closed", { shard, code: 1006 }, 10 + shard);
+    const fiveBlips = (await detect(db)).find(f => f.key === "gateway:shared");
+    assert.ok(fiveBlips);
+    assert.equal(fiveBlips.severity, "warn");
+    assert.equal(fiveBlips.detail?.closed, 5);
+    assert.equal(fiveBlips.detail?.shardCloses, 15);
+    assert.match(fiveBlips.summary, /5 closes \(15 across shards\)/);
+
+    // A single flapping shard closing 5 times within 20 s still fires immediately.
+    await clear();
+    for (const secsAgo of [20, 16, 12, 8, 4]) await add("gateway_closed", { shard: 1, code: 1006 }, secsAgo);
+    const flapping = (await detect(db)).find(f => f.key === "gateway:shared");
+    assert.ok(flapping);
+    assert.equal(flapping.severity, "warn");
+    assert.equal(flapping.detail?.closed, 5);
+    assert.equal(flapping.detail?.shardCloses, 5);
+
+    // A single stalled shard (offline/zombie shard) still fires on its own.
+    await clear();
+    await add("gateway_stalled", { shard: 2 }, 30);
+    const stalled = (await detect(db)).find(f => f.key === "gateway:shared");
+    assert.ok(stalled);
+    assert.equal(stalled.severity, "warn");
+    assert.equal(stalled.detail?.stalled, 1);
+  } finally {
+    await clear();
   }
 });
 

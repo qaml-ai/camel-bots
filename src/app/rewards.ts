@@ -53,6 +53,7 @@ interface Event {
   at: Date; received_at: string | null; transferred: boolean; used: boolean; user_chose: boolean | null;
 }
 const DAY = 86_400_000;
+const SETTLE_MS = 60_000;
 const BATCH = 500;
 /** How many due rewards of each kind (reserved, waiting) a preview reads at most (src/app/money-tick.ts's dry tick). */
 const REWARDS_PREVIEW_ROWS = 5_000;
@@ -157,7 +158,7 @@ export class Rewards {
       const { rows: [cursor] } = await sql.query("select event_id from credit_rewards_cursor where singleton for update");
       const { rows } = await sql.query<Event>(rewardsScanSql(await hasTransferSchema(this.options.db, sql)), [cursor.event_id, BATCH]);
       // Do not jump past a recent lower id to an older higher one. Give out-of-order commits a minute to settle.
-      const end = rows.findIndex(row => row.at.getTime() >= this.now().getTime() - 60_000);
+      const end = rows.findIndex(row => row.at.getTime() >= this.now().getTime() - SETTLE_MS);
       const mature = end < 0 ? rows : rows.slice(0, end);
       const events = mature.filter(e => e.owner && this.covered(e.owner) && e.user_chose === true && e.used &&
         e.user_id && e.user_id !== e.owner && oldEnough(e.user_id, e.at));
@@ -224,17 +225,23 @@ export class Rewards {
   /** Serialize publication earnings with scans, so every kind's cap and one-time keys hold across nodes. */
   private async publications(): Promise<void> {
     await transaction(this.options.db, async sql => {
-      await sql.query("select event_id from credit_rewards_cursor where singleton for update");
+      const { rows: [cursor] } = await sql.query<{ event_id: string }>("select event_id from credit_rewards_cursor where singleton for update");
       const now = this.now(), cutoff = new Date(now.getTime() - 30 * DAY);
       await sql.query("delete from reward_touches where at < $1", [cutoff]);
       const enabled = await hasTransferSchema(this.options.db, sql);
-      const makers = await sql.query(`select t.* from users u
+      // Do not award a maker reward before the scan has passed that person's sign-up: while events past the cursor
+      // remain (a capped backlog or the settling window), a newer pre-signup touch could still be unscanned.
+      const { rows: [next] } = cursor
+        ? await sql.query<{ at: Date }>("select at from bot_events where id > $1 order by id limit 1", [cursor.event_id])
+        : { rows: [] };
+      const makersThrough = next ? new Date(Math.min(now.getTime(), next.at.getTime() - SETTLE_MS)) : now;
+      const makers = cursor ? await sql.query(`select t.* from users u
         join reward_touches t on t.person = encode(sha256(('reward-touch-v1:' || u.id)::bytea), 'hex')
         where u.created_at >= $1 and u.created_at <= $2 and t.at <= u.created_at and t.owner <> u.id
         and ${hasRewardBot(enabled, "u.id")}
         and ${neverTransferred(enabled, "t.bot", "t.at")}
         and not exists(select 1 from credit_rewards r where r.key = 'maker:' || t.person)
-        order by u.created_at, u.id`, [cutoff, now]);
+        order by u.created_at, u.id`, [cutoff, makersThrough]) : { rows: [] };
       const friends = await sql.query(`select r.friend, r.referrer, f.name as friend_name, u.name as referrer_name, first.bot
         from referrals r join users f on f.id = r.friend join users u on u.id = r.referrer
         cross join lateral (select b.bot from app_bots b join bot_versions v using(bot)

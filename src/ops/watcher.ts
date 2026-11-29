@@ -166,8 +166,12 @@ export const THRESHOLDS = Object.freeze({
   appReconnectingMin: 10,
   /** An own app's gateway reconnect loop: `changes` to reconnecting in `windowMin`. */
   appLoop: { windowMin: 30, changes: 5 },
-  /** The shared gateway: any stall or fatal close, or `closes` closes, in `windowMin`. */
-  gateway: { windowMin: 15, closes: 5 },
+  /**
+   * The shared gateway: any stall or fatal close, or `closes` close incidents, in `windowMin`.
+   * Closes across distinct shards within `blipWindowSec` of a burst's start count once (one Discord blip drops every
+   * shard together), while repeated closes on the same shard count every close.
+   */
+  gateway: { windowMin: 15, closes: 5, blipWindowSec: 60 },
   /**
    * The shared app's busiest gateway shard (SHARED_SHARD_COUNT shards; a server is on (id >> 22) % count), in servers:
    * Discord refuses a shard past `limit` (close 4011), so raise the count well before.
@@ -1190,20 +1194,60 @@ async function ownApps(db: Db): Promise<Finding[]> {
   return findings;
 }
 
+/**
+ * Count shared-gateway close incidents from `gateway_closed` events.
+ * One Discord blip closes every shard together, so closes on distinct shards within `blipWindowMs` of a burst's start
+ * count as one incident (max closes of any single shard in the burst), while repeated closes on one shard count in full.
+ */
+export function countGatewayCloseIncidents(
+  events: ReadonlyArray<{ at: Date; shard: string | null }>,
+  blipWindowMs = THRESHOLDS.gateway.blipWindowSec * 1000,
+): number {
+  const sorted = [...events].sort((a, b) => a.at.getTime() - b.at.getTime());
+  let total = 0;
+  let burstStart: number | null = null;
+  let perShard = new Map<string, number>();
+  const flush = () => {
+    let max = 0;
+    for (const count of perShard.values()) if (count > max) max = count;
+    total += max;
+    perShard = new Map();
+  };
+  for (const event of sorted) {
+    const ms = event.at.getTime();
+    if (burstStart === null || ms - burstStart > blipWindowMs) {
+      if (burstStart !== null) flush();
+      burstStart = ms;
+    }
+    const key = event.shard ?? "";
+    perShard.set(key, (perShard.get(key) ?? 0) + 1);
+  }
+  if (burstStart !== null) flush();
+  return total;
+}
+
 async function gateway(db: Db, now: Date): Promise<Finding[]> {
-  const { windowMin, closes } = THRESHOLDS.gateway;
+  const { windowMin, closes, blipWindowSec } = THRESHOLDS.gateway;
   const findings: Finding[] = [];
-  const { rows: [counts] } = await db.query(`
-    select count(*) filter (where kind = 'gateway_closed')::int as closed, count(*) filter (where kind = 'gateway_stalled')::int as stalled,
-      count(*) filter (where kind = 'gateway_fatal')::int as fatal,
-      array_remove(array_agg(distinct detail->>'code') filter (where kind = 'gateway_fatal'), null) as codes
-    from ops_events where kind in ('gateway_closed', 'gateway_stalled', 'gateway_fatal') and at > now() - make_interval(mins => $1)`, [windowMin]);
-  if (counts.fatal || counts.stalled || counts.closed >= closes) {
+  const { rows } = await db.query<{ kind: string; at: Date; shard: string | null; code: string | null }>(`
+    select kind, at, detail->>'shard' as shard, detail->>'code' as code
+    from ops_events
+    where kind in ('gateway_closed', 'gateway_stalled', 'gateway_fatal') and at > now() - make_interval(mins => $1)
+    order by at`, [windowMin]);
+  const closedRows = rows.filter(row => row.kind === "gateway_closed");
+  const closed = countGatewayCloseIncidents(closedRows, blipWindowSec * 1000);
+  const shardCloses = closedRows.length;
+  const stalled = rows.filter(row => row.kind === "gateway_stalled").length;
+  const fatalRows = rows.filter(row => row.kind === "gateway_fatal");
+  const fatal = fatalRows.length;
+  const codes = [...new Set(fatalRows.map(row => row.code).filter((code): code is string => code !== null))];
+  if (fatal || stalled || closed >= closes) {
+    const closeLabel = shardCloses > closed ? `${closed} closes (${shardCloses} across shards)` : `${closed} closes`;
     findings.push({
-      key: "gateway:shared", check: "gateway", severity: counts.fatal ? "critical" : "warn",
-      summary: `Shared gateway: ${counts.closed} closes, ${counts.stalled} stalls, ${counts.fatal} fatal in ${windowMin} min`
-        + (counts.codes?.includes("4011") ? ": Discord requires more shards (4011), raise SHARED_SHARD_COUNT and deploy" : ""),
-      detail: counts,
+      key: "gateway:shared", check: "gateway", severity: fatal ? "critical" : "warn",
+      summary: `Shared gateway: ${closeLabel}, ${stalled} stalls, ${fatal} fatal in ${windowMin} min`
+        + (codes.includes("4011") ? ": Discord requires more shards (4011), raise SHARED_SHARD_COUNT and deploy" : ""),
+      detail: { closed, shardCloses, stalled, fatal, codes },
     });
   }
   // Only once nodes report it (node_started): until then, no node says either way.

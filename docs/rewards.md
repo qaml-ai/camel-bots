@@ -55,7 +55,9 @@ Only people without an account get a `reward_touches` row. Its primary key is th
 `sha256("reward-touch-v1:" + discordId)`; it stores the owner, bot and newest use time, never the member id or name.
 Touches stop changing after signup and are deleted after 30 days each round. The scan also refuses stale touches.
 
-Each round joins signups from the last 30 days to that hash in SQL. The touch must be at or before signup, from
+Each round joins signups from the last 30 days to that hash in SQL, stopping at what the event scan has already
+passed (before any unscanned events past the cursor minus the 1-minute settling window) so a backlog or settling delay
+never awards a maker reward to an earlier owner before a newer pre-signup touch is scanned. The touch must be at or before signup, from
 another owner, and the new maker must own a bot with a `bot_versions` row. `maker:<hash>` pays the touched bot's owner,
 with the hash as subject, no name, and that bot. The last qualifying use before signup chooses the owner; no link is
 needed. Publishing several bots cannot earn twice. The maker cap counts the month this reward is made.
