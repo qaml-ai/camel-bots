@@ -16,7 +16,7 @@ export class RequestScope {
   readonly #label: string;
   readonly #tasks: Promise<unknown>[] = [];
   readonly #finalizers: Array<() => Promise<unknown> | unknown> = [];
-  #closed = false;
+  #draining?: Promise<void>;
 
   constructor(label: string) {
     this.#label = label;
@@ -54,19 +54,21 @@ export class RequestScope {
    * When `ctx` is provided, schedules the drain on `ctx.waitUntil(...)` so the HTTP response returns immediately.
    */
   close(ctx?: WorkerExecutionContextLike): Promise<void> {
-    if (this.#closed) return Promise.resolve();
-    this.#closed = true;
+    if (this.#draining) return ctx ? Promise.resolve() : this.#draining;
 
     const drain = async () => {
       // Yield one microtask so any microtask-scheduled `fork()` registers before finalizers run.
       await Promise.resolve();
       // Loop in case a forked task forks another task before settling.
       let index = 0;
-      while (index < this.#tasks.length) {
-        const slice = this.#tasks.slice(index);
-        index = this.#tasks.length;
-        await Promise.allSettled(slice);
-      }
+      const settleTasks = async () => {
+        while (index < this.#tasks.length) {
+          const slice = this.#tasks.slice(index);
+          index = this.#tasks.length;
+          await Promise.allSettled(slice);
+        }
+      };
+      await settleTasks();
       for (let i = this.#finalizers.length - 1; i >= 0; i--) {
         try {
           await this.#finalizers[i]!();
@@ -79,10 +81,12 @@ export class RequestScope {
             }),
           );
         }
+        // A service finalizer may finish a callback which forks more DB work. Drain that before the next resource.
+        await settleTasks();
       }
     };
 
-    const done = drain();
+    const done = this.#draining = drain();
     if (ctx) {
       ctx.waitUntil(done);
       return Promise.resolve();

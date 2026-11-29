@@ -7,15 +7,22 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   BOT_LIMITS_MAX_KEYS,
+  BOT_LIMITS_KEEP_MS,
+  BOT_LIMITS_LOG_INTERVAL_MS,
+  BOT_LIMITS_SYNC_TIMEOUT_MS,
   BotLimitsController,
   BotLimitsDO,
   createBotLimitsSync,
+  createBotLimitsSyncState,
   mergeWindows,
   type BotLimitWindows,
 } from "../cloudflare-worker/src/bot-limits-do.ts";
 import type { DurableObjectStateLike, DurableObjectStorageLike } from "../cloudflare-worker/src/gateway-do.ts";
 import { SendLimiter } from "../src/discord/host.ts";
 import { Outbound } from "../src/app/outbound.ts";
+import { Dispatcher, type DispatcherOptions } from "../src/app/dispatcher.ts";
+import { RequestScope } from "../cloudflare-worker/src/request-scope.ts";
+import type { BotEvent } from "../src/types.ts";
 
 class MockStorage implements DurableObjectStorageLike {
   readonly data = new Map<string, unknown>();
@@ -238,5 +245,211 @@ describe("BotLimitsDO write volume", () => {
     assert.ok(Date.now() - started < 1_000);
     assert.equal(sync.failures(), 2);
     assert.equal(errors.mock.callCount(), 1);
+  });
+});
+
+
+describe("BotLimitsDO request lifetimes", () => {
+  it("allows a cold DO call longer than 300 ms under the production timeout", async () => {
+    const limiter = new Outbound();
+    const at = Date.now();
+    const cold = {
+      idFromName: (name: string) => ({ toString: () => name }),
+      get: () => ({ fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 350);
+          init?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(init.signal?.reason); }, { once: true });
+        });
+        return Response.json({ windows: { fetch: { bot1: [at] } } });
+      } }),
+    };
+    const sync = createBotLimitsSync(cold, { fetch: limiter });
+    assert.equal(BOT_LIMITS_SYNC_TIMEOUT_MS, 2_000);
+    await sync.sync("bot1");
+    assert.equal(sync.failures(), 0);
+    assert.deepEqual(limiter.windows("bot1"), { bot1: [at] });
+  });
+
+  it("shares only data across fresh request wrappers, including empty freshness and fetch windows", async () => {
+    const state = createBotLimitsSyncState();
+    const { ns, calls } = namespace();
+    const first = createBotLimitsSync(ns, { fetch: new Outbound() }, { state });
+    await first.sync("bot1");
+    const fetch = new Outbound();
+    const next = createBotLimitsSync(ns, { fetch }, { state });
+    await next.sync("bot1");
+    assert.equal(calls(), 1, "the second request keeps the first request's freshness");
+    const at = Date.now();
+    fetch.merge({ bot1: [at] });
+    await next.sync("bot1", "after");
+    let currentRequestCalls = 0;
+    const current = new Outbound();
+    const third = createBotLimitsSync({
+      ...ns,
+      get: id => ({ fetch: async (input, init) => { currentRequestCalls++; return ns.get(id).fetch(input, init); } }),
+    }, { fetch: current }, { state });
+    await third.sync("bot1");
+    assert.equal(currentRequestCalls, 1, "I/O belongs to the new request's namespace");
+    assert.deepEqual(current.windows("bot1"), { bot1: [at] }, "a new Outbound inherits the previous request's windows");
+    await third.sync("bot1", "after");
+    assert.equal(currentRequestCalls, 1, "unchanged windows need no post-event call");
+  });
+
+  it("retains unsynced fetch windows across requests and throttles failures across wrappers", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const state = createBotLimitsSyncState();
+    let now = Date.now();
+    const broken = { idFromName: (name: string) => ({ toString: () => name }), get: () => ({ fetch: async () => new Response("no", { status: 503 }) }) };
+    const original = new Outbound();
+    original.merge({ bot1: [now] });
+    await createBotLimitsSync(broken, { fetch: original }, { state, now: () => now }).sync("bot1", "after");
+    for (let i = 0; i < 100; i++) {
+      const fresh = new Outbound();
+      const sync = createBotLimitsSync(broken, { fetch: fresh }, { state, now: () => now });
+      await sync.sync("bot1");
+      assert.deepEqual(fresh.windows("bot1", now), { bot1: [now] });
+    }
+    assert.equal(state.failures, 101);
+    assert.equal(errors.mock.callCount(), 1);
+    now += BOT_LIMITS_LOG_INTERVAL_MS;
+    await createBotLimitsSync(broken, {}, { state, now: () => now }).sync("bot1");
+    assert.equal(errors.mock.callCount(), 2);
+    assert.equal(JSON.parse(String(errors.mock.calls[1]?.arguments[0])).failures, 102);
+  });
+
+  it("keeps a concurrent request's windows when an older sync finishes last", async () => {
+    const state = createBotLimitsSyncState();
+    const at = Date.now();
+    let finish!: (response: Response) => void;
+    const old = createBotLimitsSync({
+      idFromName: name => ({ toString: () => name }),
+      get: () => ({ fetch: () => new Promise<Response>(resolve => { finish = resolve; }) }),
+    }, { fetch: new Outbound() }, { state });
+    const pending = old.sync("bot1");
+    const posted: BotLimitWindows[] = [];
+    const currentFetch = new Outbound();
+    currentFetch.merge({ bot1: [at] });
+    const current = createBotLimitsSync({
+      idFromName: name => ({ toString: () => name }),
+      get: () => ({ fetch: async (_input, init) => {
+        const { windows } = JSON.parse(String(init?.body)) as { windows: BotLimitWindows };
+        posted.push(windows);
+        return Response.json({ windows });
+      } }),
+    }, { fetch: currentFetch }, { state });
+    await current.sync("bot1");
+    finish(Response.json({ windows: {} }));
+    await pending;
+    await current.sync("bot1", "after");
+    assert.deepEqual(posted, [{ fetch: { bot1: [at] } }, { fetch: { bot1: [at] } }]);
+  });
+
+  it("publishes actions taken while the before-sync was pending", async () => {
+    const limiter = new SendLimiter();
+    const posted: BotLimitWindows[] = [];
+    let finish!: (response: Response) => void;
+    const sync = createBotLimitsSync({
+      idFromName: name => ({ toString: () => name }),
+      get: () => ({ fetch: async (_input, init) => {
+        const { windows } = JSON.parse(String(init?.body)) as { windows: BotLimitWindows };
+        posted.push(windows);
+        if (posted.length === 1) return new Promise<Response>(resolve => { finish = resolve; });
+        return Response.json({ windows });
+      } }),
+    }, { actions: limiter });
+    const pending = sync.sync("bot1");
+    limiter.tryTake("bot1");
+    finish(Response.json({ windows: {} }));
+    await pending;
+    await sync.sync("bot1", "after");
+    assert.equal(posted.length, 2);
+    assert.equal(posted[1]?.actions?.bot1?.length, 1);
+  });
+
+  it("does not skip changed limiter keys that have the same count and newest timestamp", async () => {
+    let held: Record<string, number[]> = { "bot1:old": [1], "bot1:existing": [2] };
+    let calls = 0;
+    const sync = createBotLimitsSync({
+      idFromName: name => ({ toString: () => name }),
+      get: () => ({ fetch: async (_input, init) => {
+        calls++;
+        return Response.json(JSON.parse(String(init?.body)));
+      } }),
+    }, { actions: { windows: () => held, merge: () => {} } });
+    await sync.sync("bot1");
+    held = { "bot1:new": [2], "bot1:existing": [2] };
+    await sync.sync("bot1", "after");
+    assert.equal(calls, 2, "a newly consumed key must be published even when count:newest is unchanged");
+  });
+
+  it("forgets inactive cached bots when their longest possible window expires", async () => {
+    const state = createBotLimitsSyncState();
+    let now = Date.now();
+    const { ns } = namespace();
+    const sync = createBotLimitsSync(ns, {}, { state, now: () => now });
+    await sync.sync("bot1");
+    assert.equal(state.bots.has("bot1"), true);
+    now += BOT_LIMITS_KEEP_MS;
+    await sync.sync("bot2");
+    assert.equal(state.bots.has("bot1"), false);
+    assert.equal(state.bots.has("bot2"), true);
+  });
+});
+
+
+describe("Dispatcher limits publication", () => {
+  const event = (): BotEvent => ({ kind: "schedule", bot: "bot1", name: "tick", guild: null, channel: null, user: null,
+    at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() });
+
+  it("returns while publication runs in the request scope and drains it before db.end", async () => {
+    const scope = new RequestScope("bot-limits-test");
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const phases: string[] = [];
+    let ended = false;
+    const db = { async end() { ended = true; phases.push("end"); } };
+    scope.defer(() => db.end());
+    const dispatcher = new Dispatcher({
+      db,
+      versions: { releasedMetadata: async () => null },
+      background: (work: Promise<unknown>, label?: string) => scope.fork(work, label),
+      limits: { async sync(_bot: string, phase?: "before" | "after") {
+        phases.push(phase!);
+        if (phase === "after") {
+          await gate;
+          assert.equal(ended, false, "publication stays within the request's resources");
+          phases.push("published");
+        }
+      } },
+    } as unknown as DispatcherOptions);
+    assert.equal((await dispatcher.dispatch(event())).ran, false);
+    assert.deepEqual(phases, ["before", "after"]);
+    const closing = scope.close();
+    await Promise.resolve();
+    assert.equal(ended, false);
+    release();
+    await closing;
+    assert.deepEqual(phases, ["before", "after", "published", "end"]);
+  });
+
+  it("awaits publication when no background scope is provided, as on Node", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let started!: () => void;
+    const publishing = new Promise<void>(resolve => { started = resolve; });
+    const dispatcher = new Dispatcher({
+      db: {},
+      versions: { releasedMetadata: async () => null },
+      limits: { async sync(_bot: string, phase?: "before" | "after") {
+        if (phase === "after") { started(); await gate; }
+      } },
+    } as unknown as DispatcherOptions);
+    let returned = false;
+    const response = dispatcher.dispatch(event()).then(result => { returned = true; return result; });
+    await publishing;
+    await Promise.resolve();
+    assert.equal(returned, false);
+    release();
+    assert.equal((await response).ran, false);
   });
 });

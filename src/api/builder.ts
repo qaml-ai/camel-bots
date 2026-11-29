@@ -126,6 +126,8 @@ export function builderTemplates(value: string | undefined): boolean {
 }
 
 export interface BuilderConfig {
+  /** Keep background database work inside the caller's resource lifetime (Workers request scope). */
+  background?: (task: Promise<unknown>, label?: string) => void;
   publicLinks?: Pick<import("./public-links.ts").PublicLinks, "view" | "turnOff">;
   creditLedger?: Pick<import("../app/credit-ledger.ts").CreditLedger, "today">;
   db: Db;
@@ -1901,10 +1903,15 @@ export class Builder {
       where owner = $1 returning to_char(spend_day, 'YYYY-MM-DD') as day, spend_before`, [owner, agent, dailyUsd]);
     // What earlier limits counted that day (before credits), and camelRun's count since.
     if (day) {
-      void previewSpent(db, owner).then(previews => recordBuilderSpend(db, owner, agent, day.day, Number(day.spend_before) + Math.max(0, bucketSpent(user, BUILDER_BUCKET) - previews)), () => undefined);
+      // Own the whole chain: the write starts only after the preview read settles, often after the response.
+      this.background(previewSpent(db, owner).then(previews => recordBuilderSpend(db, owner, agent, day.day, Number(day.spend_before) + Math.max(0, bucketSpent(user, BUILDER_BUCKET) - previews)), () => undefined), "builder-spend");
     }
     if (exhausted(user, BUILDER_BUCKET)) return this.overBudget(owner, dailyUsd);
     return count ? this.counted(owner, source) : null;
+  }
+
+  private background(task: Promise<unknown>, label: string): void {
+    this.config.background?.(task, label);
   }
 
   /** A message let through: it counts towards the rate. */
@@ -1914,9 +1921,10 @@ export class Builder {
     // A builder turn, for operations (src/ops): kept 14 days, unlike builder_sends; and by UTC day and source for good
     // (builder_daily, src/ops/activity.ts). A system heal turn isn't a person active in the product.
     if (source !== "heal") {
-      void opsEvent(db, "builder_send", owner);
-      void recordBuilderMessage(db, owner, source);
-      void this.config.qualifyReferral?.(owner).catch(error => console.error(JSON.stringify({ type: "referral_qualify_failed", owner, error: clipError(error, 200) })));
+      this.background(opsEvent(db, "builder_send", owner), "builder-send");
+      this.background(recordBuilderMessage(db, owner, source), "builder-message");
+      const qualification = this.config.qualifyReferral?.(owner).catch(error => console.error(JSON.stringify({ type: "referral_qualify_failed", owner, error: clipError(error, 200) })));
+      if (qualification) this.background(qualification, "referral-qualification");
     }
     this.pruneSends();
     return null;
@@ -1984,8 +1992,8 @@ export class Builder {
   private pruneSends() {
     if (Date.now() - this.prunedSendsAt < 3_600_000) return;
     this.prunedSendsAt = Date.now();
-    void this.config.db.query("delete from builder_sends where at < now() - interval '1 day'")
-      .catch(error => console.error(JSON.stringify({ type: "builder_sends_prune_failed", error: (error as Error).message })));
+    this.background(this.config.db.query("delete from builder_sends where at < now() - interval '1 day'")
+      .catch(error => console.error(JSON.stringify({ type: "builder_sends_prune_failed", error: (error as Error).message }))), "builder-sends-prune");
   }
 
   /**

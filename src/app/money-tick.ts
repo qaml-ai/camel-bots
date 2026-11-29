@@ -29,7 +29,7 @@ export type MoneyJobsMode = "off" | "dry" | "on";
 /** The cron enqueues a tick on these minutes: every five, two past (ops_tick runs on the fives). */
 export const MONEY_TICK_EVERY_MIN = 5;
 export const MONEY_TICK_MINUTE = 2;
-/** The most one tick may take, all jobs together: a job that is still running past it is reported timed_out. */
+/** The budget for starting jobs and reporting results; a timed-out job still has to settle before its resources close. */
 export const MONEY_TICK_BUDGET_MS = 4 * 60_000;
 /** How long a tick's lease outlives a tick that never finished: longer than the budget, shorter than two ticks. */
 export const MONEY_TICK_LEASE_MS = 6 * 60_000;
@@ -149,13 +149,16 @@ export interface MoneyTickOptions {
   jobs: MoneyJob[];
   budgetMs?: number;
   now?: Date;
+  /** Keep timed-out work and its lease alive in the invocation's scope until they settle. Without a scope, await them. */
+  background?: (work: Promise<unknown>, label?: string) => void;
 }
 
 /**
  * One tick: each job due on this minute, under its actor, in dry (its preview, through the read-only Db) or on (its
  * bounded round), while the budget lasts; then the summary into ops_state and one `metric` line. Never throws; what
- * failed is in `errors` and the job's `error`. The ownership is closed last, so the actors are free for the next tick
- * as soon as this one is done.
+ * failed is in `errors` and the job's `error`. A timeout cannot cancel a round that is writing credits: the caller's
+ * scope drains it before closing the database, and ownership stays held until it settles. Without a scope, this
+ * function waits for that cleanup itself.
  */
 export async function runMoneyTick(options: MoneyTickOptions): Promise<MoneyTickResult> {
   const { db, ownership, mode, jobs } = options;
@@ -164,6 +167,7 @@ export async function runMoneyTick(options: MoneyTickOptions): Promise<MoneyTick
   const budget = options.budgetMs ?? MONEY_TICK_BUDGET_MS;
   const left = () => budget - (Date.now() - started);
   const result: MoneyTickResult = { mode, at: now.toISOString(), jobs: {}, ms: 0, errors: [] };
+  const pending: Promise<unknown>[] = [];
   const failed = (step: string, error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     result.errors.push(`${step}: ${message}`);
@@ -185,8 +189,8 @@ export async function runMoneyTick(options: MoneyTickOptions): Promise<MoneyTick
         const done = await within(run, left());
         if (!done.done) {
           entry.status = "timed_out";
-          // What it answers later is kept out of the summary; a rejection is logged, never unhandled.
-          void run.catch(error => failed(`${job.name}:late`, error));
+          // A budget is not cancellation. Keep the remaining DB work and its lease inside the request's lifetime.
+          pending.push(run.catch(error => failed(`${job.name}:late`, error)));
         } else { entry.status = "ran"; entry.summary = done.value; }
       } catch (error) {
         entry.status = "failed";
@@ -197,7 +201,14 @@ export async function runMoneyTick(options: MoneyTickOptions): Promise<MoneyTick
       }
     }
   } finally {
-    await ownership.close().catch(error => failed("lease_close", error));
+    const closeOwnership = () => ownership.close().catch(error => failed("lease_close", error));
+    if (pending.length) {
+      const cleanup = Promise.allSettled(pending).then(closeOwnership);
+      if (options.background) options.background(cleanup, "money_tick:late");
+      else await cleanup;
+    } else {
+      await closeOwnership();
+    }
     result.ms = Date.now() - started;
     // The summary, for the ops `money` tool (moneyReport's `jobs`): the dry tick's apart from the live one.
     await db.query(

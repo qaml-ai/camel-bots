@@ -152,6 +152,8 @@ export interface DispatcherOptions {
    * Never throws. Without it the caps count this process's actions alone, as one node's did.
    */
   limits?: { sync(bot: string, phase?: "before" | "after"): Promise<void> };
+  /** Keep post-event sync alive without delaying the response; absent on the long-lived Node process. */
+  background?: (work: Promise<unknown>, label?: string) => void;
   node: string;
   db: pg.Pool;
   store: BotStoreLike;
@@ -490,7 +492,11 @@ export class Dispatcher {
     if (!limits) return run();
     await limits.sync(bot, "before");
     try { return await run(); }
-    finally { await limits.sync(bot, "after"); }
+    finally {
+      const publish = limits.sync(bot, "after");
+      if (this.options.background) this.options.background(publish, "bot_limits_after");
+      else await publish;
+    }
   }
 
   private async route(event: BotEvent, place: Place): Promise<Dispatched> {

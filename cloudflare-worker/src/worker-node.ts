@@ -51,7 +51,7 @@ import {
 } from "../../src/analytics/index.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
-import { createBotLimitsSync } from "./bot-limits-do.ts";
+import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
 import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
 import { sweepActivities } from "../../src/api/activity.ts";
 import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
@@ -959,6 +959,8 @@ export interface WorkerNodeOptions {
   store?: BotStoreLike;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
+  /** Own background work until it settles, before this invocation closes its database pool. */
+  background?: (work: Promise<unknown>, label?: string) => void;
   onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<void>;
   /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
   activityState?: ActivityState;
@@ -1196,6 +1198,8 @@ const isolateLimiters = {
   joinLimiter: joinLimiter(),
   pingLimiter: pingLimiter(),
 };
+// Only timestamp windows and counters survive requests. Sync clients and I/O stay invocation-local.
+const isolateBotLimitsState = createBotLimitsSyncState();
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 
@@ -1793,7 +1797,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     });
     runMoneyTickImpl = (now = new Date()) => {
       const lease = new Ownership(db, { node: `${sessionId}-money`, ttlMs: MONEY_TICK_LEASE_MS });
-      return runMoneyTick({ db, ownership: lease, mode: moneyJobsMode(env.MONEY_JOBS), jobs: moneyJobs, now });
+      return runMoneyTick({ db, ownership: lease, mode: moneyJobsMode(env.MONEY_JOBS), jobs: moneyJobs, now, background: options.background });
     };
 
     const aiStats = new AiCallStats();
@@ -1963,13 +1967,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
             joins: isolateLimiters.joinLimiter,
             pings: isolateLimiters.pingLimiter,
             fetch: outbound,
-          }, { ...(internalSecret ? { secret: internalSecret } : {}) })
+          }, { state: isolateBotLimitsState, ...(internalSecret ? { secret: internalSecret } : {}) })
         : undefined;
       dispatcher = new Dispatcher({
         copies,
         testServers,
         publicUrl,
         ...(botLimits ? { limits: botLimits } : {}),
+        background: options.background,
         node: nodeName,
         db,
         store,
@@ -2213,6 +2218,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     auth = new Auth({
       db,
+      background: options.background,
       referrals,
       creators,
       credits,
@@ -2344,6 +2350,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         resolvedPromptMode = "full";
       }
       builder = new Builder({
+        background: options.background,
         sharedActivity: activityLaunch.sharedKnown,
         qualifyReferral,
         templateUpdates,
@@ -3973,11 +3980,12 @@ export async function handleWorkerRequest(
   if (needsTemplates && env.BLOBS && !hasBundledTemplates()) {
     await ensureTemplatesLoaded(env.BLOBS);
   }
+  const scope = new RequestScope(pathname);
   const node = createWorkerNode(env, {
     ...options,
+    background: (work, label) => scope.fork(work, label),
     ...(isLightweightGatewayInternal && !options?.mode ? { mode: "dispatch" } : {}),
   });
-  const scope = new RequestScope(pathname);
   scope.defer(() => node.close());
   scope.defer(() => node.flushCounters?.());
   // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
@@ -4588,11 +4596,12 @@ export async function runWorkerScheduled(
   options?: WorkerNodeOptions,
 ): Promise<ScheduledTickSummary> {
   return workerEnvStorage.run(env, async () => {
+  const scope = new RequestScope("cron");
   const node = createWorkerNode(env, {
     ...options,
+    background: (work, label) => scope.fork(work, label),
     ...(options?.mode ? {} : { mode: "dispatch" }),
   });
-  const scope = new RequestScope("cron");
   scope.defer(() => node.close());
   scope.defer(() => node.flushCounters?.());
   const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
@@ -4612,6 +4621,7 @@ export async function runWorkerScheduled(
   // Safe staging guard: while GATEWAY_CRON_ENABLED="false" (pre-cutover), skip opening duplicate
   // Discord Gateway connections or firing bot_schedules until AWS gateway tasks are drained.
   if (env.GATEWAY_CRON_ENABLED === "false") {
+    await scope.close(ctx);
     return summary;
   }
 
@@ -5092,11 +5102,12 @@ export async function handleWorkerQueue(
     if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
       await ensureTemplatesLoaded(env.BLOBS);
     }
+    const scope = new RequestScope(`queue:${batch.queue}`);
     const node = createWorkerNode(env, {
       ...options,
+      background: (work, label) => scope.fork(work, label),
       ...(options?.mode ? {} : { mode: needsFullNode ? "full" : "dispatch" }),
     });
-    const scope = new RequestScope(`queue:${batch.queue}`);
     scope.defer(() => node.close());
     scope.defer(() => node.flushCounters?.());
     // LIFO: finish credit settlements and referral qualifications before node.close() ends the pool.

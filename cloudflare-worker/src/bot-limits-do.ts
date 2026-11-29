@@ -170,43 +170,86 @@ export interface BotLimitsNamespaceLike {
 }
 
 /** How long one sync may take before the event goes on with the isolate's own windows. */
-export const BOT_LIMITS_SYNC_TIMEOUT_MS = 300;
+export const BOT_LIMITS_SYNC_TIMEOUT_MS = 2_000;
 /** A bot with no windows of its own that synced this recently skips its pre-event sync. */
 export const BOT_LIMITS_FRESH_MS = 5_000;
+
+/** At most one sync failure log per minute in an isolate, with the total failure count. */
+export const BOT_LIMITS_LOG_INTERVAL_MS = 60_000;
+
+interface CachedBotLimits {
+  windows: BotLimitWindows;
+  usedAt: number;
+  synced?: { sig: string; at: number };
+}
+
+/** Only timestamps and counters are shared across requests; never a stub, promise, or request's Outbound instance. */
+export interface BotLimitsSyncState {
+  bots: Map<string, CachedBotLimits>;
+  failures: number;
+  skipped: number;
+  lastFailureLogAt?: number;
+  prunedAt?: number;
+}
+
+export function createBotLimitsSyncState(): BotLimitsSyncState {
+  return { bots: new Map(), failures: 0, skipped: 0 };
+}
+
+/** Compare the actual windows: a count and newest timestamp can hide changes in another limiter or key. */
+function windowsSignature(windows: BotLimitWindows): string {
+  return JSON.stringify(Object.keys(windows).sort().map(name => [name,
+    Object.keys(windows[name]!).sort().map(key => [key, windows[name]![key]]),
+  ]));
+}
 
 /**
  * The invocation's `DispatcherOptions.limits`: posts the bot's windows from every limiter in `limiters` to its DO and
  * merges the answer back, in one call bounded by `timeoutMs`. A failure or timeout fails open (the event goes on with
- * the isolate's own windows: a cap is a guard, never an outage), counted, and logged on the first and every 50th.
+ * the isolate's own windows: a cap is a guard, never an outage). Pass an isolate's pure-data `state` to keep windows,
+ * freshness and failure logging across requests while leaving each invocation's I/O and limiters request-local.
  * `before` skips the call for a bot with no windows that synced recently; `after` skips it when the event took nothing
  * from any limiter since the last sync.
  */
 export function createBotLimitsSync(
   namespace: BotLimitsNamespaceLike,
   limiters: Record<string, SyncedLimiter>,
-  options: { secret?: string; timeoutMs?: number; now?: () => number } = {},
+  options: { secret?: string; timeoutMs?: number; now?: () => number; state?: BotLimitsSyncState } = {},
 ): { sync(bot: string, phase?: "before" | "after"): Promise<void>; failures(): number; skipped(): number } {
   const now = options.now ?? (() => Date.now());
-  let failed = 0;
-  let skipped = 0;
-  /** Per bot: the signature of its windows (count, newest timestamp) and the time at its last sync. */
-  const last = new Map<string, { sig: string; at: number }>();
+  const state = options.state ?? createBotLimitsSyncState();
+  const merge = (windows: BotLimitWindows, at: number) => {
+    for (const [name, limiter] of Object.entries(limiters)) {
+      if (windows[name]) limiter.merge(windows[name], at);
+    }
+  };
+  const snapshot = (bot: string, at: number): BotLimitWindows => {
+    const windows: BotLimitWindows = {};
+    for (const [name, limiter] of Object.entries(limiters)) {
+      const mine = limiter.windows(bot, at);
+      if (Object.keys(mine).length) windows[name] = mine;
+    }
+    return windows;
+  };
   return {
-    failures: () => failed,
-    skipped: () => skipped,
+    failures: () => state.failures,
+    skipped: () => state.skipped,
     async sync(bot, phase = "before") {
       const at = now();
-      const windows: BotLimitWindows = {};
-      let count = 0, newest = 0;
-      for (const [name, limiter] of Object.entries(limiters)) {
-        const mine = limiter.windows(bot, at);
-        if (Object.keys(mine).length) windows[name] = mine;
-        for (const times of Object.values(mine)) { count += times.length; if (times.length) newest = Math.max(newest, times[times.length - 1]!); }
+      // An unused bot's cached windows cannot survive any limiter's longest window.
+      if (state.prunedAt === undefined || at - state.prunedAt >= BOT_LIMITS_LOG_INTERVAL_MS) {
+        for (const [key, cached] of state.bots) if (at - cached.usedAt >= BOT_LIMITS_KEEP_MS) state.bots.delete(key);
+        state.prunedAt = at;
       }
-      const sig = `${count}:${newest}`;
-      const prev = last.get(bot);
-      if (phase === "after" ? prev?.sig === sig : count === 0 && prev !== undefined && at - prev.at < BOT_LIMITS_FRESH_MS) {
-        skipped++;
+      const prev = state.bots.get(bot);
+      if (prev) merge(prev.windows, at);
+      const windows = snapshot(bot, at);
+      const sig = windowsSignature(windows);
+      // Save local windows even on a failed sync: a fresh request must still count this one's fetches.
+      const cached: CachedBotLimits = { windows, usedAt: at, ...(prev?.synced ? { synced: prev.synced } : {}) };
+      state.bots.set(bot, cached);
+      if (phase === "after" ? prev?.synced?.sig === sig : Object.keys(windows).length === 0 && prev?.synced !== undefined && at - prev.synced.at < BOT_LIMITS_FRESH_MS) {
+        state.skipped++;
         return;
       }
       try {
@@ -224,20 +267,24 @@ export function createBotLimitsSync(
           throw new Error(`BotLimitsDO answered ${res.status}`);
         }
         const body = (await res.json()) as { windows?: BotLimitWindows };
-        const theirs = body.windows ?? {};
-        for (const [name, limiter] of Object.entries(limiters)) {
-          if (theirs[name]) limiter.merge(theirs[name], at);
-        }
-        // The signature after the merge, so the next `after` compares against what the isolate now holds.
-        let c2 = 0, n2 = 0;
-        for (const limiter of Object.values(limiters)) {
-          for (const times of Object.values(limiter.windows(bot, at))) { c2 += times.length; if (times.length) n2 = Math.max(n2, times[times.length - 1]!); }
-        }
-        last.set(bot, { sig: `${c2}:${n2}`, at });
+        const settledAt = now();
+        const current = state.bots.get(bot);
+        // Another event may take a limit while the network call is pending. Never acknowledge those newer windows
+        // as synced, or let a late response replace another request's windows/freshness.
+        const unchanged = current === cached && windowsSignature(snapshot(bot, settledAt)) === sig;
+        if (current) merge(current.windows, settledAt);
+        merge(body.windows ?? {}, settledAt);
+        const joined = snapshot(bot, settledAt);
+        state.bots.set(bot, {
+          windows: joined,
+          usedAt: settledAt,
+          ...(unchanged ? { synced: { sig: windowsSignature(joined), at: settledAt } } : {}),
+        });
       } catch (error) {
-        failed++;
-        if (failed === 1 || failed % 50 === 0) {
-          console.error(JSON.stringify({ type: "cf_worker_bot_limits_sync_failed", bot, failures: failed, error: error instanceof Error ? error.message : String(error) }));
+        state.failures++;
+        if (state.lastFailureLogAt === undefined || at - state.lastFailureLogAt >= BOT_LIMITS_LOG_INTERVAL_MS) {
+          state.lastFailureLogAt = at;
+          console.error(JSON.stringify({ type: "cf_worker_bot_limits_sync_failed", bot, failures: state.failures, error: error instanceof Error ? error.message : String(error) }));
         }
       }
     },
