@@ -221,7 +221,7 @@
     "BUILDER_PROMPT": "lean",
     "VOICE": "on",
     "HEAL_MODE": "on",
-    "MONEY_JOBS": "dry",
+    "MONEY_JOBS": "on",
     "TEMPLATE_STARTS": "ab",
     "TEMPLATE_AUTO_UPDATES": "on",
     "REFERRALS": "on",
