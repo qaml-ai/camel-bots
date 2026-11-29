@@ -1,16 +1,9 @@
 /**
- * camelRun's end-user credits (camelRun's docs/guides/end-user-credits.md), on for everyone. camelRun keeps each
- * person's daily allowance per bucket or shared pool, holds credit before every model call, and refuses work (402 END_USER_CREDIT) or
- * stops a run (code end_user_credit) at the line: the shared bots pool and camel-builder's allowance are camelRun's, and
- * camel-bots keeps no budget of its own (bot_ai_spend and builder_preview_spend are only the dashboard's records).
- *
- * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
- * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
- * from `builder`. src/shared/free-tier.ts sets the free amounts: 60 credits per builder (100 on the first two
- * UTC days), 45 shared by all of a person's bots, and 5 times the base for creators; the
- * separate `decide:*` allowance is DECIDE_DAILY_USD ($0.25 by default), then decisions use the normal bot wallet; the
- * triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather
- * than free.
+ * Local end-user credits meter each person's builder and bot AI in Postgres. Allowances measure raw model cost.
+ * In daily mode, builder gets 60 credits (100 on the first two UTC days) and all bot:<id> buckets share 45.
+ * In monthly mode, builder and bots share a single UTC calendar month's allowance. The free tier, creator amounts,
+ * and welcome grant are documented in src/shared/free-tier.ts. Active Plus and Pro accounts spend their balance.
+ * Decisions, triage, and healing have separate daily allowances in both modes.
  *
  * Paid credits (docs/paid-credits.md), with CREDIT_SKUS set (`paid`): a person's balance is credits they bought in
  * Discord (src/app/purchases.ts grants them), spent once a free amount is used up, charged at cost +75%
@@ -28,15 +21,17 @@
  */
 import { hasTransferSchema } from "./transfer-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
+import { FREE_TIER } from "../shared/free-tier.ts";
+import { TIER_LIMITS, parseRolloutMode, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
+import { activeOwnerTier, activePaidPlanSql, creatorActiveSql, dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
 import type { CamelRunConfig, EndUserUsage } from "./camelrun.ts";
-import { LOCAL_CREDIT_TENANT, LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError } from "./local-end-user-credits.ts";
+import { LOCAL_CREDIT_TENANT, MONTHLY_POOL_KEY, isUserAiBucket, LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError } from "./local-end-user-credits.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
-import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
+import { CREDIT_MARKUP_BPS, microOfCredits } from "./credit-skus.ts";
 
 export { LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError };
 
@@ -123,7 +118,20 @@ export function refusedAtStart(error: unknown): "budget" | "service" | null {
   return null;
 }
 
+export const welcomeGrantKey = (owner: string) => `welcome:${owner}`;
+export function parseCutoffMs(value?: Date | number | string | null): number | null {
+  if (value == null || (typeof value === "string" && !value.trim())) return null;
+  const ms = typeof value === "string" ? Date.parse(value) : Number(value);
+  if (!Number.isFinite(ms)) throw new Error("MONTHLY_FREE_TIER_CUTOFF must be a valid date");
+  return ms;
+}
+
+type WelcomeResult = { granted: boolean; replayed?: boolean; reason?: "not_covered" | "bot_subject" | "no_user" | "paid" | "legacy" };
+
 export interface CreditsOptions {
+  monthlyFreeTier?: TierRolloutMode;
+  monthlyFreeTierCutoff?: Date | number | string | null;
+  resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   db: pg.Pool;
   camelRun: CamelRunConfig;
   /** Each person's camel-builder allowance per UTC day (src/shared/free-tier.ts). */
@@ -163,6 +171,9 @@ export class EndUserCredits {
   readonly endUsers: EndUsers;
   readonly local: LocalEndUserCredits;
   readonly gptCostMultiplier: number;
+  readonly monthlyFreeTier: TierRolloutMode;
+  readonly monthlyFreeTierCutoffMs: number | null;
+  readonly #welcomeChecked = new Map<string, "granted" | "paid" | "legacy">();
   private v2Runtime?: V2Runtime;
   constructor(options: CreditsOptions) {
     this.options = options;
@@ -172,7 +183,12 @@ export class EndUserCredits {
     }
     this.gptCostMultiplier = mult;
     this.team = new Set(options.team ?? []);
-    const local = new LocalEndUserCredits(options.db, LOCAL_CREDIT_TENANT, this.team);
+    const env = typeof process === "undefined" ? undefined : process.env;
+    this.monthlyFreeTier = options.monthlyFreeTier ?? parseRolloutMode(env?.MONTHLY_FREE_TIER, "off");
+    this.monthlyFreeTierCutoffMs = parseCutoffMs(options.monthlyFreeTierCutoff === undefined ? env?.MONTHLY_FREE_TIER_CUTOFF : options.monthlyFreeTierCutoff);
+    const local = new LocalEndUserCredits(options.db, LOCAL_CREDIT_TENANT, this.team, {
+      monthlyFreeTier: this.monthlyFreeTier, resolvePlanTier: options.resolvePlanTier,
+    });
     this.local = local;
     this.endUsers = {
       settings: () => local.settings() as any,
@@ -185,6 +201,51 @@ export class EndUserCredits {
       adjust: (owner: string, input: EndUserEntryInput) => local.post(owner, { kind: "adjustment", ...input }) as any,
       refund: (owner: string, input: EntryInput) => local.post(owner, { kind: "refund", ...input }) as any,
     } as unknown as EndUsers;
+  }
+
+  isMonthlyCovered(owner: string): boolean {
+    return this.local.monthlyCovered(owner);
+  }
+
+  private rememberWelcome(owner: string, decision: "granted" | "paid" | "legacy") {
+    this.#welcomeChecked.set(owner, decision);
+    if (this.#welcomeChecked.size > 10_000) this.#welcomeChecked.delete(this.#welcomeChecked.keys().next().value!);
+  }
+
+  async ensureWelcomeGrant(owner: string, now = Date.now()): Promise<WelcomeResult> {
+    if (!this.isMonthlyCovered(owner)) return { granted: false, reason: "not_covered" };
+    if (owner.startsWith("bot:")) return { granted: false, reason: "bot_subject" };
+    const cached = this.#welcomeChecked.get(owner);
+    if (cached === "granted") return { granted: false, replayed: true };
+    if (cached) return { granted: false, reason: cached };
+
+    const { db, resolvePlanTier } = this.options;
+    const key = welcomeGrantKey(owner);
+    if ((await db.query("select 1 from end_user_ledger where tenant = $1 and idempotency_key = $2", [this.local.tenant, `entry:${key}`])).rowCount) {
+      this.rememberWelcome(owner, "granted");
+      return { granted: false, replayed: true };
+    }
+    const { rows: [user] } = await db.query<{ created_at: Date }>("select created_at from users where id = $1", [owner]);
+    if (!user) return { granted: false, reason: "no_user" };
+    const at = new Date(now);
+    const tier = resolvePlanTier ? await resolvePlanTier(owner, at) : await activeOwnerTier(db, owner, at);
+    if (tier !== "free") {
+      this.rememberWelcome(owner, "paid");
+      return { granted: false, reason: "paid" };
+    }
+    const { welcomeCredits: credits, welcomeDays: days } = TIER_LIMITS.free;
+    const duration = days * 86_400_000;
+    if (new Date(user.created_at).getTime() < (this.monthlyFreeTierCutoffMs ?? now - duration)) {
+      this.rememberWelcome(owner, "legacy");
+      return { granted: false, reason: "legacy" };
+    }
+    const posted = await this.local.post(owner, {
+      kind: "grant", amount: microOfCredits(credits), key, expiresAt: now + duration,
+      reference: "Welcome credits", description: `${credits} free welcome credits`, metadata: { kind: "welcome", credits, days }, now,
+    });
+    if (!posted.replayed) await creditResumed(db, owner);
+    this.rememberWelcome(owner, "granted");
+    return { granted: !posted.replayed, replayed: posted.replayed };
   }
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
@@ -214,18 +275,21 @@ export class EndUserCredits {
    * off, its allowances still brought up to date, and says so (`paused`).
    */
   async configure(paid = this.options.paid === true): Promise<{ paused: boolean }> {
+    this.#welcomeChecked.clear();
     const settings = await this.local.settings();
     const paused = !settings.enabled && settings.updatedAt !== null;
     const body = { ...(paused ? {} : { enabled: true }), allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), ...(paid ? this.paidSettings() : {}) };
     await this.local.setSettings(body);
     const teamIds = [...this.team];
+    const paidOwners = this.monthlyFreeTier !== "off" && await hasPurchasesSchema(this.options.db)
+      ? ` or ${activePaidPlanSql("users.id")}` : "";
     const { rows } = await this.options.db.query(
-      "select id, (select pool_version from credit_allowances a where a.user_id=users.id) as pool_version, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or id = any($1::text[]) or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id",
+      `select id, (select pool_version from credit_allowances a where a.user_id=users.id) as pool_version, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or id = any($1::text[]) or exists(select 1 from creators c where c.user_id=users.id and c.limits_on)${paidOwners} order by id`,
       [teamIds],
     );
     const applied = new Set<string>();
     for (const row of rows) {
-      if (row.pool_version === 1 && row.creator && this.options.creatorCovered?.(row.id) === false && !this.team.has(row.id)) continue;
+      if (row.pool_version === (this.isMonthlyCovered(row.id) ? 2 : 1) && row.creator && this.options.creatorCovered?.(row.id) === false && !this.team.has(row.id)) continue;
       await this.applyAllowances(row.id);
       applied.add(row.id);
     }
@@ -253,23 +317,40 @@ export class EndUserCredits {
         await change?.(sql);
         const isTeam = this.team.has(owner);
         const { builderDailyUsd, botDailyUsd, decideDailyUsd = 0.25 } = this.options;
-        const { rows: [row] } = await sql.query(`select
-          ${dailyAllowanceSql("u", "$2", "builder", "$4")} as builder,
-          ${dailyAllowanceSql("u", "$3", "bot", "$4")} as bot,
-          ${creatorActiveSql("u.id", "$4")} as active from users u where u.id=$1`, [owner, builderDailyUsd, botDailyUsd, now]);
+        const monthly = this.isMonthlyCovered(owner);
+        const { rows: [row] } = monthly
+          ? await sql.query(`select ${monthlyAllowanceSql("u", "$2", await hasPurchasesSchema(this.options.db, sql))} as monthly,
+              ${creatorActiveSql("u.id", "$2")} as active from users u where u.id=$1`, [owner, now])
+          : await sql.query(`select
+              ${dailyAllowanceSql("u", "$2", "builder", "$4")} as builder,
+              ${dailyAllowanceSql("u", "$3", "bot", "$4")} as bot,
+              ${creatorActiveSql("u.id", "$4")} as active from users u where u.id=$1`, [owner, builderDailyUsd, botDailyUsd, now]);
         if (!row && !isTeam) return;
-        const builderUsd = isTeam ? Math.max(Number(row?.builder ?? builderDailyUsd), TEAM_DAILY_USD) : Number(row.builder);
-        const botUsd = isTeam ? Math.max(Number(row?.bot ?? botDailyUsd), TEAM_DAILY_USD) : Number(row.bot);
+        const teamFloor = (usd: number) => isTeam ? Math.max(usd, TEAM_DAILY_USD) : usd;
         const allowances: Record<string, number | null> = {
-          [BUILDER_BUCKET]: builderUsd !== builderDailyUsd ? microUsd(builderUsd) : null,
-          "bot:*": null,
-          ...(isTeam ? { "decide:*": microUsd(Math.max(decideDailyUsd, TEAM_DAILY_USD)) } : {}),
+          [BUILDER_BUCKET]: null, "bot:*": null,
+          ...(isTeam ? { "decide:*": microUsd(teamFloor(decideDailyUsd)) } : {}),
         };
-        const sharedAllowances = { "bot:*": botUsd !== botDailyUsd ? microUsd(botUsd) : null };
-        await this.local.update(owner, { allowances, sharedAllowances }, sql);
+        const sharedAllowances: Record<string, number | null> = { "bot:*": null };
+        let builder: number, bot: number;
+        if (monthly) {
+          let usd = Number(row?.monthly ?? FREE_TIER.monthlyUsd);
+          if (!isTeam && this.options.resolvePlanTier && await this.options.resolvePlanTier(owner, now) !== "free") usd = 0;
+          builder = bot = microUsd(teamFloor(usd));
+          sharedAllowances[MONTHLY_POOL_KEY] = builder !== microUsd(FREE_TIER.monthlyUsd) ? builder : null;
+        } else {
+          const builderUsd = teamFloor(Number(row?.builder ?? builderDailyUsd));
+          const botUsd = teamFloor(Number(row?.bot ?? botDailyUsd));
+          builder = microUsd(builderUsd);
+          bot = microUsd(botUsd);
+          allowances[BUILDER_BUCKET] = builderUsd !== builderDailyUsd ? builder : null;
+          sharedAllowances["bot:*"] = botUsd !== botDailyUsd ? bot : null;
+          if (this.monthlyFreeTier !== "off") sharedAllowances[MONTHLY_POOL_KEY] = null;
+        }
+        await this.local.update(owner, { allowances, sharedAllowances }, sql, monthly ? now.getTime() : undefined);
         if (row) {
-          await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false, pool_version=1 where user_id=$1`,
-            [owner, microUsd(builderUsd), microUsd(botUsd), now]);
+          await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false, pool_version=$5 where user_id=$1`,
+            [owner, builder, bot, now, monthly ? 2 : 1]);
           await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
         }
       });
@@ -283,16 +364,21 @@ export class EndUserCredits {
     await creditResumed(this.options.db, owner);
   }
 
-  /** Start a new account's first-days override without making sign-up wait on camelRun. The round retries failures. */
+  /** Sign-up returns while the allowance and eligible welcome lot are written. First use retries a missed grant. */
   accountCreated(owner: string): void {
+    if (this.isMonthlyCovered(owner)) {
+      void this.trackPending(this.ensureWelcomeGrant(owner).catch(error => console.error(JSON.stringify({
+        type: "welcome_grant_signup_failed", owner, status: (error as { status?: number }).status ?? null,
+      }))));
+    }
     void this.trackPending(this.applyAllowances(owner).catch(error => console.error(JSON.stringify({
       type: "credit_allowances_signup_failed", owner, status: (error as { status?: number }).status ?? null,
     }))));
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */
-  today(owner: string, buckets: string[], _signal?: AbortSignal): Promise<EndUser> {
-    return this.local.get(owner, buckets) as unknown as Promise<EndUser>;
+  today(owner: string, buckets: string[], _signal?: AbortSignal, now = Date.now()): Promise<EndUser> {
+    return this.local.get(owner, buckets, now) as unknown as Promise<EndUser>;
   }
 
   /** A page of a person's ledger, newest first. */
@@ -301,8 +387,8 @@ export class EndUserCredits {
   }
 
   /** A person as they stand: balance, today's spend, lots. */
-  get(owner: string, buckets: string[] = []): Promise<EndUser> {
-    return this.local.get(owner, buckets) as unknown as Promise<EndUser>;
+  get(owner: string, buckets: string[] = [], now = Date.now()): Promise<EndUser> {
+    return this.local.get(owner, buckets, now) as unknown as Promise<EndUser>;
   }
 
   /** A person's UTC days, newest first, a page at a time (`next` as `to`): what each bucket spent, free and paid, and what entries moved. */
@@ -345,6 +431,7 @@ export class EndUserCredits {
    * bucket have already spent, since a builder turn can start a brief before the turn itself settles.
    */
   async remaining(owner: string, bucket: string, now = Date.now()): Promise<{ enabled: boolean; allowed: boolean; rawUsd: number; refusal?: import("./local-end-user-credits.ts").CreditRefusal }> {
+    if (this.isMonthlyCovered(owner) && isUserAiBucket(bucket) && await this.local.enabled()) await this.ensureWelcomeGrant(owner, now);
     const runtime = this.v2Runtime;
     // Only camel-builder's runs are tracked (builder-v2 turns, manager briefs): bots' turns skip the lookup.
     if (!runtime || bucket !== BUILDER_BUCKET) return this.local.remaining(owner, bucket, now);
@@ -537,8 +624,13 @@ export class EndUserCredits {
    * `expiresAt` (epoch ms), a lot that expires then (a Plus month): spent after the day's free AI and before credit that never expires, and what is
    * left of it then leaves the balance (an `expiry` entry).
    */
-  async grant(owner: string, input: EntryInput & { expiresAt?: number }): Promise<Posted> {
-    const posted = await this.local.post(owner, { kind: "grant", ...input }) as unknown as Posted;
+  async grant(owner: string, input: EntryInput & { expiresAt?: number }, now?: number): Promise<Posted> {
+    const posted = await this.local.post(owner, { kind: "grant", ...input, ...(now !== undefined ? { now } : {}) }) as unknown as Posted;
+    if (this.isMonthlyCovered(owner) && (input.key.startsWith("discord-plan:") || input.key.startsWith("stripe-plan:")
+        || input.metadata?.product === "plan" || input.metadata?.product === "pro")) {
+      this.#welcomeChecked.delete(owner);
+      await this.applyAllowances(owner, new Date(now ?? Date.now())).catch(() => {});
+    }
     await creditResumed(this.options.db, owner);
     return posted;
   }

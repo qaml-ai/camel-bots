@@ -22,7 +22,7 @@
 //   POST   /v1/shards/:id/import
 
 import { DurableObject } from "cloudflare:workers";
-import { parsePositiveInt, ShardQuotaTracker } from "./shard-quota.ts";
+import { checkStorageCeiling, DEFAULT_MAX_STORAGE_BYTES, parsePositiveInt, ShardQuotaTracker, SQLITE_CAP_ENFORCEMENT, type QuotaCheckOptions } from "./shard-quota.ts";
 import { attachExecWebSocket, type ExecuteResult } from "./quickjs-engine.ts";
 
 export interface BotShardEnv {
@@ -41,7 +41,7 @@ export interface BotShardEnv {
   WORKERD_EVENT_MAX_ROWS_READ?: string;
 }
 
-export const DEFAULT_MAX_STORAGE_BYTES = 400 * 1024 * 1024; // 400 MiB (matches LocalDatabase.DEFAULT_LIMITS.maxBytes)
+export { DEFAULT_MAX_STORAGE_BYTES };
 const MAX_TRANSACTIONS = 16;
 const MAX_ROWS = 10_000;
 const MAX_RESULT_BYTES = 4 * 1024 * 1024;
@@ -1162,6 +1162,7 @@ export class NativeSqlSession {
   private readonly maxStorageBytes: number;
   private readonly directWrites: boolean;
   private readonly quota: ShardQuotaTracker | undefined;
+  private readonly quotaLimits?: QuotaCheckOptions;
   private readonly pendingOps: StagedOp[] = [];
   private readonly savepoints: number[] = [];
   private brokenError: Error | null = null;
@@ -1180,14 +1181,16 @@ export class NativeSqlSession {
       maxStorageBytes?: number;
       directWrites?: boolean;
       quota?: ShardQuotaTracker;
+      quotaLimits?: QuotaCheckOptions;
     } = {},
   ) {
     this.storage = storage;
     this.readOnly = opts.readOnly === true;
     this.trusted = opts.trusted === true;
-    this.maxStorageBytes = opts.maxStorageBytes ?? DEFAULT_MAX_STORAGE_BYTES;
+    this.maxStorageBytes = Math.min(opts.maxStorageBytes ?? DEFAULT_MAX_STORAGE_BYTES, DEFAULT_MAX_STORAGE_BYTES);
     this.directWrites = opts.directWrites === true;
     this.quota = opts.quota;
+    this.quotaLimits = opts.quotaLimits;
   }
 
   stats(): {
@@ -1213,22 +1216,26 @@ export class NativeSqlSession {
   ): void {
     const read = cursor.rowsRead;
     const written = cursor.rowsWritten;
-    if (Number.isFinite(read) && read > 0) {
-      this.rowsRead += read;
-      if (checkReadQuota) this.quota?.checkAfterRead(this.rowsRead);
-    }
     if (Number.isFinite(written) && written > 0) {
       if (writeBucket === "committed") this.rowsWritten += written;
       else if (writeBucket === "dry") this.dryRowsWritten += written;
       else this.deliveryRowsWritten += written;
     }
+    if (Number.isFinite(read) && read > 0) {
+      this.rowsRead += read;
+      if (checkReadQuota) this.quota?.checkAfterRead(this.rowsRead, this.quotaLimits);
+    }
   }
 
-  private checkStorageCap(): void {
-    const currentBytes = this.storage.sql.databaseSize;
-    if (currentBytes >= this.maxStorageBytes) {
-      throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+  private checkStorageCap(afterWrite = false): void {
+    const bytes = this.storage.sql.databaseSize;
+    const hardLimit = this.quota ? DEFAULT_MAX_STORAGE_BYTES : this.maxStorageBytes;
+    // At Scale a write may finish exactly at the hard ceiling. Its final size is reported after commit.
+    if (this.maxStorageBytes < DEFAULT_MAX_STORAGE_BYTES || bytes > DEFAULT_MAX_STORAGE_BYTES
+      || (!afterWrite && bytes === DEFAULT_MAX_STORAGE_BYTES)) {
+      this.quota?.checkStorageBytes(bytes, this.maxStorageBytes, this.quotaLimits);
     }
+    checkStorageCeiling(bytes, hardLimit, afterWrite, this.quotaLimits);
   }
 
   private execStatementInternal(
@@ -1342,7 +1349,7 @@ export class NativeSqlSession {
       return { changes: 0, lastInsertRowid: null };
     }
 
-    this.quota?.checkBeforeWrite(this.rowsWritten);
+    this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
 
     // Direct-write fast path (used on Cloudflare DOs when outside an explicit ctx.sql.transaction()):
     // executes 1x directly against DO SQLite with zero O(N^2) runDry() replay amplification.
@@ -1355,9 +1362,7 @@ export class NativeSqlSession {
         } finally {
           this.recordCursor(cursor, "committed", true);
         }
-        if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-          throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-        }
+        this.checkStorageCap(true);
         if (cursor.rowsWritten > 0) this.directWrote = true;
         const metaCursor = this.storage.sql.exec(
           "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
@@ -1383,9 +1388,7 @@ export class NativeSqlSession {
       } finally {
         this.recordCursor(cursor, "dry", true);
       }
-      if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-        throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-      }
+      this.checkStorageCap(true);
       const metaCursor = this.storage.sql.exec(
         "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
       );
@@ -1424,7 +1427,7 @@ export class NativeSqlSession {
     }
 
     if (isWrite) {
-      this.quota?.checkBeforeWrite(this.rowsWritten);
+      this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
       if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length === 0) {
         return this.storage.transactionSync(() => {
           this.checkStorageCap();
@@ -1435,9 +1438,7 @@ export class NativeSqlSession {
           } finally {
             this.recordCursor(cursor, "committed", true);
           }
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
+          this.checkStorageCap(true);
           if (cursor.rowsWritten > 0) this.directWrote = true;
           return collected;
         });
@@ -1454,9 +1455,7 @@ export class NativeSqlSession {
       } finally {
         this.recordCursor(cursor, "dry", true);
       }
-      if (isWrite && this.storage.sql.databaseSize > this.maxStorageBytes) {
-        throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-      }
+      if (isWrite) this.checkStorageCap(true);
       return collected;
     });
 
@@ -1491,7 +1490,7 @@ export class NativeSqlSession {
           const params = decodeSqlParams(item.params ?? []);
           this.stmts++;
           if (isWrite) {
-            this.quota?.checkBeforeWrite(this.rowsWritten);
+            this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
             this.checkStorageCap();
           }
           const cursor = this.execStatementInternal(item.sql, params);
@@ -1502,9 +1501,7 @@ export class NativeSqlSession {
             this.recordCursor(cursor, isWrite ? "committed" : "dry", true);
           }
           if (isWrite) {
-            if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-              throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-            }
+            this.checkStorageCap(true);
             if (cursor.rowsWritten > 0) this.directWrote = true;
             const metaCursor = this.storage.sql.exec(
               "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
@@ -1543,18 +1540,19 @@ export class NativeSqlSession {
         }
         const params = decodeSqlParams(item.params ?? []);
         this.stmts++;
-        if (isWrite) this.checkStorageCap();
+        if (isWrite) {
+          this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
+          this.checkStorageCap();
+        }
         const cursor = this.execStatementInternal(item.sql, params);
         let rows: Record<string, unknown>[];
         try {
           rows = this.collectRows(cursor);
         } finally {
-          this.recordCursor(cursor, "dry");
+          this.recordCursor(cursor, "dry", true);
         }
         if (isWrite) {
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
+          this.checkStorageCap(true);
           const metaCursor = this.storage.sql.exec(
             "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
           );
@@ -1607,22 +1605,20 @@ export class NativeSqlSession {
     // In directWrites mode, flush the outermost explicit transaction immediately so subsequent
     // statements execute 1x directly without replaying committed transaction ops.
     if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length > 0) {
-      this.quota?.checkBeforeWrite(this.rowsWritten);
       try {
         this.storage.transactionSync(() => {
           this.checkStorageCap();
           for (const op of this.pendingOps) {
+            this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
             const cursor = this.execStatementInternal(op.sql, op.params);
             try {
               cursor.toArray();
             } finally {
-              this.recordCursor(cursor, "committed");
+              this.recordCursor(cursor, "committed", true);
             }
             if (cursor.rowsWritten > 0) this.directWrote = true;
           }
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
+          this.checkStorageCap(true);
         });
       } finally {
         this.pendingOps.length = 0;
@@ -1687,17 +1683,16 @@ export class NativeSqlSession {
         if (this.pendingOps.length > 0) {
           this.checkStorageCap();
           for (const op of this.pendingOps) {
+            this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
             const cursor = this.execStatementInternal(op.sql, op.params);
             try {
               cursor.toArray();
             } finally {
-              this.recordCursor(cursor, "committed");
+              this.recordCursor(cursor, "committed", true);
             }
             if (cursor.rowsWritten > 0) wrote = true;
           }
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
+          this.checkStorageCap(true);
         }
         if (delivery && (!this.directWrites || wrote)) {
           const now = Date.now();
@@ -1735,6 +1730,8 @@ export class NativeSqlSession {
             }
             prunedDeliveriesAt = now;
           }
+          // Delivery bookkeeping protects already-committed writes from being replayed.
+          checkStorageCeiling(this.storage.sql.databaseSize, DEFAULT_MAX_STORAGE_BYTES, true, this.quotaLimits);
           deliveryRecorded = true;
         } else if (delivery) {
           deliveryRecorded = true;
@@ -2225,11 +2222,19 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         await this.ensureHydratedFromR2(shardParam);
       }
       const readOnly = url.searchParams.get("readOnly") === "1";
-      const maxStorageParam = Number(url.searchParams.get("maxStorageBytes") ?? "");
-      const maxStorageBytes =
-        Number.isFinite(maxStorageParam) && maxStorageParam > 0
-          ? Math.floor(maxStorageParam)
-          : DEFAULT_MAX_STORAGE_BYTES;
+      const limitParam = (key: string) => parsePositiveInt(url.searchParams.get(key) ?? undefined);
+      const maxStorageBytes = Math.min(limitParam("maxStorageBytes") || DEFAULT_MAX_STORAGE_BYTES, DEFAULT_MAX_STORAGE_BYTES);
+      const enforceParam = url.searchParams.get("enforceCaps");
+      const enforceCaps = enforceParam === "1" ? true : enforceParam === "0" ? false : SQLITE_CAP_ENFORCEMENT;
+      const quotaLimits: QuotaCheckOptions = {
+        maxDailyRowsWritten: limitParam("maxDailyRowsWritten"),
+        maxDailyRowsRead: limitParam("maxDailyRowsRead"),
+        maxEventRowsRead: limitParam("maxEventRowsRead"),
+        maxStorageBytes,
+        ...(enforceParam !== null ? { enforceCaps } : {}),
+        capacityLabel: url.searchParams.get("capacityLabel") || undefined,
+        observations: { limits: [], warnings: [] },
+      };
       const memParam = Number(url.searchParams.get("memoryLimitBytes") ?? "");
       const memoryLimitBytes =
         Number.isFinite(memParam) && memParam > 0 ? Math.floor(memParam) : undefined;
@@ -2248,7 +2253,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
             readOnly,
             maxStorageBytes,
             directWrites,
-            quota: this.quota.enabled ? this.quota : undefined,
+            quota: this.quota.enabledFor(quotaLimits) ? this.quota : undefined,
+            quotaLimits,
           })
         : null;
 
@@ -2268,52 +2274,52 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
           : undefined,
         onAfterExecute: sqlSession
           ? (outcome) => {
-              if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
-                sqlSession.abortAll();
-              } else {
-                const now = Date.now();
-                const shouldPrune =
-                  this.lastDeliveryPruneAt === 0 ||
-                  this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
-                  now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
-                const { wrote, deliveryRecorded } = sqlSession.commitEvent(
-                  delivery
-                    ? {
-                        delivery,
-                        deliveriesReady: this.deliveriesReady,
-                        onDeliveriesReady: () => {
-                          this.deliveriesReady = true;
-                        },
-                        pruneDeliveries: shouldPrune,
-                        onDeliveriesPruned: (prunedAt) => {
-                          this.lastDeliveryPruneAt = prunedAt;
-                          this.deliveryWritesSincePrune = 0;
-                        },
-                      }
-                    : undefined,
-                );
-                if (delivery && deliveryRecorded) {
-                  this.rememberDelivery(delivery);
-                  if (!shouldPrune && wrote) this.deliveryWritesSincePrune++;
+              try {
+                if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
+                  sqlSession.abortAll();
+                } else {
+                  const now = Date.now();
+                  const shouldPrune =
+                    this.lastDeliveryPruneAt === 0 ||
+                    this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
+                    now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
+                  const { wrote, deliveryRecorded } = sqlSession.commitEvent(
+                    delivery
+                      ? {
+                          delivery,
+                          deliveriesReady: this.deliveriesReady,
+                          onDeliveriesReady: () => {
+                            this.deliveriesReady = true;
+                          },
+                          pruneDeliveries: shouldPrune,
+                          onDeliveriesPruned: (prunedAt) => {
+                            this.lastDeliveryPruneAt = prunedAt;
+                            this.deliveryWritesSincePrune = 0;
+                          },
+                        }
+                      : undefined,
+                  );
+                  if (delivery && deliveryRecorded) {
+                    this.rememberDelivery(delivery);
+                    if (!shouldPrune && wrote) this.deliveryWritesSincePrune++;
+                  }
+                  if (wrote) outcome.result.sqlWrote = true;
+                  if (deliveryRecorded) outcome.result.deliveryRecorded = true;
                 }
-                if (wrote) outcome.result.sqlWrote = true;
-                if (deliveryRecorded) outcome.result.deliveryRecorded = true;
-              }
-              const stats = sqlSession.stats();
-              if (this.quota.enabled) {
-                this.quota.recordEvent(
-                  stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten,
-                  stats.rowsRead,
-                );
-                // A failed event has no result to carry them; they stay queued for the shard's next event.
+              } finally {
+                const stats = sqlSession.stats();
+                this.quota.recordEvent(stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten, stats.rowsRead, quotaLimits);
+                const bytes = this.ctx.storage.sql.databaseSize;
+                this.quota.checkStorageBytes(bytes, maxStorageBytes, { ...quotaLimits, enforceCaps: false });
+                const report = outcome.ok ? outcome.result : outcome.extras;
+                const caps = this.quota.drainObservations(quotaLimits);
+                const warnings = this.quota.drainWarnings(quotaLimits);
+                if (caps.length) report.capsObserved = caps;
+                if (warnings.length) report.warningObserved = warnings;
                 if (outcome.ok) {
-                  const capsObserved = this.quota.drainObservations();
-                  if (capsObserved.length > 0) outcome.result.capsObserved = capsObserved;
+                  outcome.result.databaseSizeBytes = bytes;
+                  outcome.result.sqlStats = stats;
                 }
-              }
-              if (outcome.ok) {
-                outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
-                outcome.result.sqlStats = stats;
               }
             }
           : undefined,
@@ -2436,7 +2442,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const dryRun = body.dryRun === true;
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
-          ? Math.floor(body.maxStorageBytes)
+          ? Math.min(Math.floor(body.maxStorageBytes), DEFAULT_MAX_STORAGE_BYTES)
           : DEFAULT_MAX_STORAGE_BYTES;
 
       const executeSql = () => {
@@ -2581,7 +2587,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const sqls = body.sqls as string[];
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
-          ? Math.floor(body.maxStorageBytes)
+          ? Math.min(Math.floor(body.maxStorageBytes), DEFAULT_MAX_STORAGE_BYTES)
           : DEFAULT_MAX_STORAGE_BYTES;
 
       const hashes = sqls.map((s) => sha256Hex(s));
@@ -2865,7 +2871,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       }
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
-          ? Math.floor(body.maxStorageBytes)
+          ? Math.min(Math.floor(body.maxStorageBytes), DEFAULT_MAX_STORAGE_BYTES)
           : DEFAULT_MAX_STORAGE_BYTES;
 
       return await this.withTurn(() => {

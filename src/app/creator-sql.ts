@@ -1,3 +1,5 @@
+import type { Db, Sql } from "../db.ts";
+import type { PlanTier } from "../shared/tiers.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { CREATORS } from "../shared/creators.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
@@ -27,3 +29,47 @@ export const dailyAllowanceSql = (user: string, fallback: string, bucket: "build
 export const firstDaysSql = (user: string, now = "now()") =>
   `((${now}::timestamptz at time zone 'utc')::date >= (${user}.created_at at time zone 'utc')::date
     and (${now}::timestamptz at time zone 'utc')::date < (${user}.created_at at time zone 'utc')::date + ${FREE_TIER.firstDays})`;
+
+const purchasesSchema = new WeakMap<object, Promise<boolean>>();
+export function hasPurchasesSchema(db: Db | Sql, sql: Db | Sql = db): Promise<boolean> {
+  const cached = purchasesSchema.get(db);
+  if (cached) return cached;
+  const check = sql.query<{ ok: boolean }>(
+    "select to_regclass('credit_purchases') is not null and to_regclass('credit_subscriptions') is not null as ok",
+  ).then(result => result.rows[0].ok).catch(error => {
+    purchasesSchema.delete(db);
+    throw error;
+  });
+  purchasesSchema.set(db, check);
+  return check;
+}
+
+/** The latest Discord subscription status can end a cancelled entitlement before its end event arrives. */
+const livePurchasesSql = (owner: string, now: string) => `from credit_purchases p
+  left join lateral (
+    select status, period_end from credit_subscriptions s
+    where s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)
+    order by s.updated_at desc limit 1
+  ) s on true
+  where p.owner = ${owner} and p.product in ('plan', 'pro') and not p.deleted
+    and p.ended_at is null and (p.ends_at is null or p.ends_at > ${now})
+    and not (s.status = 2 and s.period_end is not null and s.period_end <= ${now})`;
+
+export const activePaidPlanSql = (ownerExpr: string, nowExpr = "now()", purchasesAvailable = true): string =>
+  purchasesAvailable ? `exists(select 1 ${livePurchasesSql(ownerExpr, nowExpr)})` : "false";
+
+export async function activeOwnerTier(db: Db | Sql, owner: string, now = new Date(), purchasesAvailable?: boolean): Promise<PlanTier> {
+  if (!(purchasesAvailable ?? await hasPurchasesSchema(db))) return "free";
+  const { rows: [row] } = await db.query<{ product: string }>(
+    `select p.product ${livePurchasesSql("$1", "$2")} order by (p.product = 'pro') desc limit 1`, [owner, now],
+  );
+  return row?.product === "pro" ? "pro" : row?.product === "plan" ? "plus" : "free";
+}
+
+export const monthlyAllowanceSql = (user: string, now = "now()", purchasesAvailable = true): string => `case
+  when ${activePaidPlanSql(`${user}.id`, now, purchasesAvailable)} then 0::numeric
+  when ${creatorActiveSql(`${user}.id`, now)} then greatest((${FREE_TIER.monthlyUsd * FREE_TIER.creatorMultiplier})::numeric, coalesce(${user}.ai_daily_usd, 0::numeric))
+  else coalesce(${user}.ai_daily_usd, (${FREE_TIER.monthlyUsd})::numeric) end`;
+
+export const monthlyCoveredSql = (userExpr: string, modeParam: string, teamParam: string): string =>
+  `(${modeParam} = 'on' or (${modeParam} = 'team' and (${userExpr} like 'pw\\_%' escape '\\' or ${userExpr} = any(${teamParam}::text[]))))`;

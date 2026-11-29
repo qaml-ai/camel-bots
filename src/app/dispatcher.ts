@@ -13,6 +13,9 @@ import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, pageRetryAfterMs, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
+import { TIER_LIMITS, parseRolloutMode, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
+import { activeOwnerTier } from "./creator-sql.ts";
+import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor, type WorkerdScopeOptions } from "../runtime/index.ts";
 import { refusalWords } from "../runtime/run.ts";
@@ -144,6 +147,9 @@ export function pageBusy(outcome: EventOutcome, pastShare: boolean): boolean {
 }
 
 export interface DispatcherOptions {
+  tierGates?: TierRolloutMode;
+  team?: readonly string[];
+  resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   publicUrl?: string;
   copies?: ServerCopies;
   /**
@@ -445,6 +451,8 @@ export class Dispatcher {
   /** This node is draining (Node.drain): its forwards don't wait for another owner to let a bot go. */
   draining = false;
   private readonly options: DispatcherOptions;
+  private readonly botTierCache = new Map<string, { owner: string | null; tier: PlanTier; at: number }>();
+  private tierCachePrunedAt = 0;
   /** Events running here, for drain. */
   readonly running = new Set<Promise<unknown>>();
   /**
@@ -910,13 +918,56 @@ export class Dispatcher {
     return this.runVersion(event, place, metadata, database);
   }
 
+  private async botQuotaScope(bot: string): Promise<WorkerdScopeOptions> {
+    const { db, node, resolvePlanTier } = this.options;
+    const now = Date.now();
+    const expiresBefore = now - 60_000;
+    if (this.tierCachePrunedAt <= expiresBefore) {
+      for (const [key, entry] of this.botTierCache) if (entry.at <= expiresBefore) this.botTierCache.delete(key);
+      this.tierCachePrunedAt = now;
+    }
+    let owner: string | null = null;
+    let tier: PlanTier = "free";
+    let enforceCaps = false;
+    try {
+      let entry = this.botTierCache.get(bot);
+      if (!entry || entry.at <= expiresBefore) {
+        const { rows } = await db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+        owner = rows[0]?.owner ?? null;
+        if (owner) tier = resolvePlanTier ? await resolvePlanTier(owner) : await activeOwnerTier(db, owner);
+        entry = { owner, tier, at: now };
+        this.botTierCache.set(bot, entry);
+      }
+      ({ owner, tier } = entry);
+      const mode = this.options.tierGates ?? parseRolloutMode(typeof process !== "undefined" ? process.env?.TIER_GATES : undefined, "off");
+      const team = this.options.team ?? OPS_MCP_USERS;
+      enforceCaps = mode === "on" || (mode === "team" && owner !== null && (owner.startsWith("pw_") || team.includes(owner)));
+    } catch (error) {
+      tier = "free";
+      console.error(JSON.stringify({ type: "bot_capacity_lookup_failed", bot, error: error instanceof Error ? error.message : String(error) }));
+    }
+    const limits = TIER_LIMITS[tier];
+    return {
+      maxDailyRowsWritten: limits.sqliteMaxDailyRowsWritten,
+      maxDailyRowsRead: limits.sqliteMaxDailyRowsRead,
+      maxEventRowsRead: limits.sqliteMaxEventRowsRead,
+      maxStorageBytes: limits.sqliteMaxStorageBytes,
+      enforceCaps,
+      capacityLabel: limits.capacityLabel,
+      capReport: { owner, db, node, ...(this.options.background ? { background: this.options.background } : {}) },
+    };
+  }
+
   /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true`. */
-  private executionPool(database: BotDatabaseLike, readOnly: boolean, delivery?: string): CodeExecutor | undefined {
+  private executionPool(database: BotDatabaseLike, readOnly: boolean, delivery?: string, quotaScope?: WorkerdScopeOptions): CodeExecutor | undefined {
     const pool = this.options.pool;
     if (!pool) return pool;
     const scopedPool = pool as CodeExecutor & { scoped?: (options: WorkerdScopeOptions) => CodeExecutor };
     if (typeof scopedPool.scoped !== "function") return pool;
+    const bot = storeGroup(database.bot);
     return scopedPool.scoped({
+      ...quotaScope,
+      ...(quotaScope?.capReport && bot !== database.bot ? { capReport: { ...quotaScope.capReport, bot } } : {}),
       shard: database.bot,
       nativeSql: true,
       ...(readOnly ? { readOnly: true } : {}),
@@ -1134,7 +1185,8 @@ export class Dispatcher {
     }
     let outcome: EventOutcome;
     try {
-      const pool = this.executionPool(database, pageRead(event), claimed ? undefined : delivery);
+      const quotaScope = this.options.pool ? await this.botQuotaScope(event.bot) : undefined;
+      const pool = this.executionPool(database, pageRead(event), claimed ? undefined : delivery, quotaScope);
       outcome = await runEvent({ version, event, host, clock, ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();

@@ -1,35 +1,86 @@
-/**
- * SQLite usage caps are OBSERVE-ONLY (workerd/src/bot-shard-do.ts SQLITE_CAP_ENFORCEMENT = false; Miguel turns it back
- * on): a bot over a cap keeps running. BotShardDO reports the first crossing of each cap per UTC day with an event's
- * result (`capsObserved`); the node registers a sink here that records the ops_event `sqlite_cap_observed`.
- */
-export interface CapObservation { cap: string; limit: number; value: number; day: string }
+import type { Db } from "../db.ts";
+import { opsEvent } from "../ops/events.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+
+export interface CapObservation {
+  cap: string;
+  limit: number;
+  value: number;
+  day: string;
+  level?: "warning" | "limit";
+  enforced?: boolean;
+}
+
+export interface CapReportContext {
+  bot?: string;
+  owner?: string | null;
+  db?: Db;
+  node?: string;
+  background?: (work: Promise<unknown>, label?: string) => void;
+}
+
 type Sink = (bot: string, observation: CapObservation) => void;
 
+const limitNames = new Map([
+  ["daily_write", "bot_capacity_writes"],
+  ["daily_read", "bot_capacity_reads"],
+  ["event_read", "bot_capacity_event_reads"],
+  ["storage_bytes", "bot_capacity_storage"],
+]);
+
 let sink: Sink | null = null;
-const seen = new Set<string>();
+let warningSink: Sink | null = null;
+const seenLimits = new Set<string>();
+const seenWarnings = new Set<string>();
+let lastPruned = "";
 
 export function setCapObservedSink(next: Sink | null): void {
   sink = next;
-  seen.clear();
+  seenLimits.clear();
 }
 
-/** Called with the shard (the bot's id) and a result's `capsObserved`; once per bot, cap and day, never throws. */
-export function reportCapsObserved(bot: string | undefined, raw: unknown): void {
-  if (!bot || !Array.isArray(raw)) return;
-  for (const item of raw) {
-    try {
-      const o = item as Partial<CapObservation>;
-      if (typeof o?.cap !== "string" || typeof o.day !== "string") continue;
-      const key = `${o.day}:${bot}:${o.cap}`;
-      if (seen.has(key)) continue;
-      for (const k of seen) if (!k.startsWith(o.day)) seen.delete(k);
-      seen.add(key);
-      const observation = { cap: o.cap, limit: Number(o.limit) || 0, value: Number(o.value) || 0, day: o.day };
-      console.log(JSON.stringify({ type: "sqlite_cap_observed", bot, ...observation }));
-      sink?.(bot, observation);
-    } catch (error) {
-      console.error(JSON.stringify({ type: "sqlite_cap_report_failed", error: (error as Error).message }));
+export function setCapWarningSink(next: Sink | null): void {
+  warningSink = next;
+  seenWarnings.clear();
+}
+
+/** Deliver each level once per bot, cap and UTC day, including reports from failed executions. */
+export function reportCapsObserved(shard: string | undefined, rawCaps: unknown, rawWarnings?: unknown,
+  ctx?: CapReportContext): void {
+  const bot = ctx?.bot ?? shard;
+  if (!bot || (!Array.isArray(rawCaps) && !Array.isArray(rawWarnings))) return;
+  const today = new Date().toISOString().slice(0, 10);
+  if (lastPruned !== today) {
+    // Keep yesterday too: a response in flight at midnight can arrive after today's first.
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    for (const seen of [seenLimits, seenWarnings]) for (const key of seen) if (key < yesterday) seen.delete(key);
+    lastPruned = today;
+  }
+
+  for (const [level, items, seen] of [["limit", rawCaps, seenLimits], ["warning", rawWarnings, seenWarnings]] as const) {
+    if (!Array.isArray(items)) continue;
+    for (const item of items) {
+      try {
+        if (typeof item?.cap !== "string" || typeof item.day !== "string") continue;
+        const key = `${item.day}:${bot}:${level}:${item.cap}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const observation = { cap: item.cap, limit: Number(item.limit) || 0, value: Number(item.value) || 0, day: item.day, level,
+          ...(level === "limit" && typeof item.enforced === "boolean" ? { enforced: item.enforced } : {}) };
+        console.log(JSON.stringify({ type: level === "limit" ? "sqlite_cap_observed" : "sqlite_cap_warning", bot, ...observation }));
+        if (level === "limit") {
+          const name = limitNames.get(observation.cap);
+          if (name) limitHit(name, bot, ctx?.owner ?? null, observation.limit);
+          if (sink) { sink(bot, observation); continue; }
+        }
+        if (ctx?.db) {
+          const write = opsEvent(ctx.db, "sqlite_cap_observed", bot, observation, ctx.node ?? null);
+          ctx.background?.(write, "bot_capacity_observation");
+        }
+        if (level === "warning") warningSink?.(bot, observation);
+      } catch (error) {
+        console.error(JSON.stringify({ type: "sqlite_cap_report_failed", error: (error as Error).message }));
+      }
     }
   }
 }

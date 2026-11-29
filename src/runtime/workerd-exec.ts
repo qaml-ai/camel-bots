@@ -1,7 +1,8 @@
 import { WebSocket, type RawData } from "ws";
 import type { CodeExecutor, Guest } from "./codemode.ts";
 import { errorText, type WireMessage } from "./rpc.ts";
-import { reportCapsObserved } from "../storage/cap-observed.ts";
+import { applyExecScope, defaultExecScope } from "./cf-workerd-client.ts";
+import { reportCapsObserved, type CapReportContext } from "../storage/cap-observed.ts";
 
 export const DEFAULT_WORKERD_MAX_CONCURRENT = 128;
 export const DEFAULT_WORKERD_CONNECT_TIMEOUT_MS = 10_000;
@@ -12,13 +13,21 @@ export const DEFAULT_WORKERD_WS_ABRUPT_CLOSE_RETRIES = 2;
 export const DEFAULT_WORKERD_HTTP_MAX_ATTEMPTS = 5;
 export const DEFAULT_WORKERD_HTTP_RETRY_BASE_MS = 200;
 
-/** Per-execution routing hints sent as query parameters on `/v1/exec`. */
+/** Execution settings for `/v1/exec` and the host that receives its result. */
 export interface WorkerdScopeOptions {
   shard?: string;
   nativeSql?: boolean;
   readOnly?: boolean;
   /** Optional delivery id recorded atomically into `_camel_deliveries` on nativeSql commit. */
   delivery?: string;
+  maxDailyRowsWritten?: number;
+  maxDailyRowsRead?: number;
+  maxEventRowsRead?: number;
+  maxStorageBytes?: number;
+  enforceCaps?: boolean;
+  capacityLabel?: string;
+  /** Host-only reporting context. A server-specific shard reports against its owning bot. */
+  capReport?: CapReportContext;
 }
 
 export interface WorkerdExecOptions extends WorkerdScopeOptions {
@@ -215,10 +224,7 @@ export function execWebSocketUrl(baseUrl: string, scope?: WorkerdScopeOptions): 
   const basePath = url.pathname.replace(/\/+$/, "");
   url.pathname = `${basePath}/v1/exec`;
   url.hash = "";
-  if (scope?.shard) url.searchParams.set("shard", scope.shard);
-  if (scope?.nativeSql) url.searchParams.set("nativeSql", "1");
-  if (scope?.readOnly) url.searchParams.set("readOnly", "1");
-  if (scope?.delivery) url.searchParams.set("delivery", scope.delivery);
+  applyExecScope(url, scope);
   return url.toString();
 }
 
@@ -287,11 +293,7 @@ export class WorkerdExec implements CodeExecutor {
     if (!Number.isInteger(this.maxAbruptCloseRetries) || this.maxAbruptCloseRetries < 0) {
       throw new Error("Invalid workerd maxAbruptCloseRetries");
     }
-    this.defaultScope = {
-      ...(options.shard !== undefined ? { shard: options.shard } : {}),
-      ...(options.nativeSql !== undefined ? { nativeSql: options.nativeSql } : {}),
-      ...(options.readOnly !== undefined ? { readOnly: options.readOnly } : {}),
-    };
+    this.defaultScope = defaultExecScope(options);
   }
 
   /** Number of executions currently waiting for a concurrency slot. */
@@ -569,13 +571,14 @@ export class WorkerdExec implements CodeExecutor {
         ) {
           logged = true;
           const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
-          const res = (parsed as { result?: unknown }).result;
+          const msgObj = parsed as Record<string, unknown>;
+          const res = msgObj.result;
           const resObj = res && typeof res === "object" ? (res as Record<string, unknown>) : undefined;
           const sqlStatsRaw = resObj?.sqlStats;
           const sqlStats = sqlStatsRaw && typeof sqlStatsRaw === "object"
             ? (sqlStatsRaw as Record<string, unknown>)
             : undefined;
-          reportCapsObserved(scope.shard, resObj?.capsObserved);
+          reportCapsObserved(scope.shard, resObj?.capsObserved ?? msgObj.capsObserved, resObj?.warningObserved ?? msgObj.warningObserved, scope.capReport);
           const cpuMs = typeof resObj?.cpuMs === "number" ? resObj.cpuMs : undefined;
           const dbBytes = typeof resObj?.databaseSizeBytes === "number" ? resObj.databaseSizeBytes : undefined;
           console.log(JSON.stringify({

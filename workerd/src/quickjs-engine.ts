@@ -105,13 +105,16 @@ export interface ExecuteResult {
   databaseSizeBytes?: number;
   /** Per-execution DO SQLite row metering reported by `BotShardDO` when native SQL ran. */
   sqlStats?: SqlExecStats;
-  /** First crossings of SQLite usage caps today (observe-only; see shard-quota.ts), for the node to record. */
-  capsObserved?: Array<{ cap: string; limit: number; value: number; day: string }>;
+  /** First crossings per cap and UTC day for the host to record. */
+  capsObserved?: Array<{ cap: string; limit: number; value: number; day: string; enforced?: boolean }>;
+  warningObserved?: Array<{ cap: string; limit: number; value: number; day: string }>;
 }
+
+type CapacityObservations = Pick<ExecuteResult, "capsObserved" | "warningObserved">;
 
 export type WireMessage =
   | { type: "request"; id: string; method: string; params: Record<string, unknown> }
-  | { type: "response"; id: string; result?: unknown; error?: string }
+  | ({ type: "response"; id: string; result?: unknown; error?: string } & CapacityObservations)
   | { type: "event"; event: { type: "output"; text: string } };
 
 /**
@@ -1966,7 +1969,7 @@ export function attachExecWebSocket(
     ) => Promise<unknown> | undefined;
     onBeforeExecute?: () => Promise<void> | void;
     onAfterExecute?: (
-      outcome: { ok: true; result: ExecuteResult } | { ok: false; error: unknown },
+      outcome: { ok: true; result: ExecuteResult } | { ok: false; error: unknown; extras: CapacityObservations },
     ) => Promise<void> | void;
     onCleanup?: () => Promise<void> | void;
     memoryLimitBytes?: number;
@@ -2110,7 +2113,7 @@ export function attachExecWebSocket(
         .then(
           async (result) => {
             if (closed) {
-              await options.onAfterExecute?.({ ok: false, error: new Error("WebSocket closed") });
+              await options.onAfterExecute?.({ ok: false, error: new Error("WebSocket closed"), extras: {} });
               return;
             }
             try {
@@ -2118,17 +2121,18 @@ export function attachExecWebSocket(
               sendJson({ type: "response", id: execId, result });
             } catch (postErr) {
               const message = postErr instanceof Error ? postErr.message : String(postErr);
-              sendJson({ type: "response", id: execId, error: message.slice(0, 4096) });
+              sendJson({ type: "response", id: execId, error: message.slice(0, 4096), capsObserved: result.capsObserved, warningObserved: result.warningObserved });
             }
           },
           async (error) => {
+            const extras: CapacityObservations = {};
             try {
-              await options.onAfterExecute?.({ ok: false, error });
+              await options.onAfterExecute?.({ ok: false, error, extras });
             } catch {
               // ignore cleanup errors on failure path
             }
             const message = error instanceof Error ? error.message : String(error);
-            sendJson({ type: "response", id: execId, error: message.slice(0, 4096) });
+            sendJson({ type: "response", id: execId, error: message.slice(0, 4096), ...extras });
           },
         )
         .finally(async () => {

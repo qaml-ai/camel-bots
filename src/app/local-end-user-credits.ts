@@ -5,11 +5,17 @@
  */
 import { randomUUID } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
+import { FREE_TIER } from "../shared/free-tier.ts";
+import type { PlanTier, TierRolloutMode } from "../shared/tiers.ts";
+import { activeOwnerTier, hasPurchasesSchema } from "./creator-sql.ts";
 
+export const MONTHLY_POOL_KEY = "monthly";
+export const isUserAiBucket = (bucket: string): boolean => bucket === "builder" || bucket.startsWith("bot:");
 export const LOCAL_CREDIT_TENANT = "camel-bots";
 
 const MAX_LOT_MS = 400 * 86_400_000;
 export const MICROS = 1_000_000;
+export const MONTHLY_FREE_ALLOWANCE_MICROS = Math.round(FREE_TIER.monthlyUsd * MICROS);
 export const TEAM_DAILY_USD = 1_000;
 export const TEAM_ALLOWANCE_MICROS = TEAM_DAILY_USD * MICROS;
 const MAX_AMOUNT = 1_000_000 * MICROS;
@@ -132,6 +138,11 @@ export type LocalEndUserDay = {
 
 const MAX_DAYS = 366;
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+export const utcMonthStart = (day: string): string => `${day.slice(0, 7)}-01`;
+export function utcNextMonthStart(day: string): string {
+  const first = new Date(`${utcMonthStart(day)}T00:00:00Z`);
+  return utcDay(first.setUTCMonth(first.getUTCMonth() + 1));
+}
 const dayAfter = (day: string, days: number) => utcDay(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000);
 const dollars = (micros: number) => `${micros < 0 ? "-" : ""}$${(Math.abs(micros) / MICROS).toFixed(2)}`;
 
@@ -207,11 +218,10 @@ function bucketLimitFor(tenant: Allowances, own: Allowances, bucket: string): nu
   return keyedFor({ ...tenant, ...own }, bucket) ?? null;
 }
 
-type DaySpend = { bucket: string; allowance_spent: number | string; paid_spent: number | string };
+type DaySpend = { bucket: string; allowance_spent: number | string; paid_spent: number | string; written_off: number | string };
 type Room = {
   pool: string | null;
   allowanceSpent: number;
-  spent: DaySpend[];
   allowance: number;
   allowanceLeft: number;
   paidRoom: number;
@@ -221,11 +231,17 @@ type Room = {
   bucketLimit: number | null;
 };
 
-function allowanceScope(settings: LocalEndUserSettings, user: any, bucket: string, team?: ReadonlySet<string>) {
+function allowanceScope(settings: LocalEndUserSettings, user: any, bucket: string, team?: ReadonlySet<string>, monthly?: number) {
+  if (monthly !== undefined) {
+    if (isUserAiBucket(bucket)) return { key: MONTHLY_POOL_KEY, allowance: monthly, includes: isUserAiBucket };
+    if (!bucket.startsWith("decide:") && bucket !== "triage" && bucket !== "heal") {
+      return { key: null, allowance: 0, includes: (other: string) => other === bucket };
+    }
+  }
   const isTeam = !!user?.id && !!team?.has(user.id);
   const shared = { ...settings.sharedAllowances, ...user?.shared_allowances };
   if (isTeam) shared["bot:*"] = Math.max(shared["bot:*"] ?? 0, TEAM_ALLOWANCE_MICROS);
-  const key = keyFor(shared, bucket);
+  const key = monthly === undefined ? keyFor(shared, bucket) : undefined;
   const own = isTeam
     ? {
         ...(user?.allowances ?? {}),
@@ -406,16 +422,31 @@ async function lotsOf(sql: Sql | Db, tenant: string, id: string, balance: number
   return lots;
 }
 
-async function room(sql: Sql | Db, tenant: string, user: any, settings: LocalEndUserSettings, bucket: string, day: string, team?: ReadonlySet<string>): Promise<Room> {
-  const { rows: days } = await sql.query<DaySpend>(
-    "select bucket, allowance_spent, paid_spent from end_user_days where tenant = $1 and end_user = $2 and day = $3",
-    [tenant, user.id, day],
-  );
-  const scope = allowanceScope(settings, user, bucket, team);
+/** In a monthly view only user AI's free spend spans days. Paid limits and write-offs always use one UTC day. */
+async function spendByBucket(sql: Sql | Db, tenant: string, id: string, day: string, monthly: boolean): Promise<DaySpend[]> {
+  if (!monthly) return (await sql.query<DaySpend>(
+    "select bucket, allowance_spent, paid_spent, written_off from end_user_days where tenant = $1 and end_user = $2 and day = $3",
+    [tenant, id, day],
+  )).rows;
+  return (await sql.query<DaySpend>(`select bucket, sum(allowance_spent) as allowance_spent,
+      coalesce(sum(paid_spent) filter (where day = $3::date), 0) as paid_spent,
+      coalesce(sum(written_off) filter (where day = $3::date), 0) as written_off
+    from end_user_days where tenant = $1 and end_user = $2 and day >= $4::date and day < $5::date
+      and (day = $3::date or bucket = 'builder' or bucket like 'bot:%')
+    group by bucket`, [tenant, id, day, utcMonthStart(day), utcNextMonthStart(day)])).rows;
+}
+
+function paidLimitFor(settings: LocalEndUserSettings, own: Allowances, bucket: string, monthly: boolean) {
+  return monthly && !isUserAiBucket(bucket) ? 0 : bucketLimitFor(settings.bucketLimits, own, bucket);
+}
+
+async function room(sql: Sql | Db, tenant: string, user: any, settings: LocalEndUserSettings, bucket: string, day: string, team: ReadonlySet<string>, monthly?: number): Promise<Room> {
+  const days = await spendByBucket(sql, tenant, user.id, day, monthly !== undefined && isUserAiBucket(bucket));
+  const scope = allowanceScope(settings, user, bucket, team, monthly);
   const totals = allowanceTotals(scope, days);
   const paidToday = days.reduce((total, row) => total + Number(row.paid_spent), 0);
   const dailyLimit = user.daily_limit !== null && user.daily_limit !== undefined ? Number(user.daily_limit) : settings.dailyLimit;
-  const bucketLimit = bucketLimitFor(settings.bucketLimits, user.bucket_limits ?? {}, bucket);
+  const bucketLimit = paidLimitFor(settings, user.bucket_limits ?? {}, bucket, monthly !== undefined);
   const bucketPaid = Number(days.find(row => row.bucket === bucket)?.paid_spent ?? 0);
   const balance = Number(user.balance);
   const byBalance = balance;
@@ -423,7 +454,6 @@ async function room(sql: Sql | Db, tenant: string, user: any, settings: LocalEnd
   const byBucket = bucketLimit === null ? Infinity : bucketLimit - bucketPaid;
   const least = Math.min(byBalance, byLimit, byBucket);
   return {
-    spent: days,
     pool: scope.key,
     allowance: totals.allowance,
     allowanceSpent: totals.allowanceSpent,
@@ -437,9 +467,10 @@ async function room(sql: Sql | Db, tenant: string, user: any, settings: LocalEnd
 }
 
 function refusalMessage(endUser: string, bucket: string, left: Room): CreditRefusal {
+  const period = left.pool === MONTHLY_POOL_KEY && isUserAiBucket(bucket) ? "for this month" : "today";
   const free = left.allowance <= 0 ? `"${bucket}" has no free allowance`
-    : left.allowanceLeft > 0 ? `${dollars(left.allowanceLeft)} is left of the free ${dollars(left.allowance)} for "${bucket}" today`
-    : `the free ${dollars(left.allowance)} for "${bucket}" today is used up`;
+    : left.allowanceLeft > 0 ? `${dollars(left.allowanceLeft)} is left of the free ${dollars(left.allowance)} for "${bucket}" ${period}`
+    : `the free ${dollars(left.allowance)} for "${bucket}" ${period} is used up`;
   return left.bound === "daily_limit"
     ? { endUser, bucket, reason: "daily_limit", message: `This end user reached their daily credit limit of ${dollars(left.dailyLimit ?? 0)}, and ${free}` }
     : left.bound === "bucket_limit"
@@ -459,10 +490,32 @@ export class LocalEndUserCredits {
   readonly db: Db;
   readonly tenant: string;
   readonly team: ReadonlySet<string>;
-  constructor(db: Db, tenant = LOCAL_CREDIT_TENANT, team: Iterable<string> = []) {
+  readonly monthlyFreeTier: TierRolloutMode;
+  private readonly resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
+  constructor(db: Db, tenant = LOCAL_CREDIT_TENANT, team: Iterable<string> = [], options: {
+    monthlyFreeTier?: TierRolloutMode;
+    resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
+  } = {}) {
     this.db = db;
     this.tenant = tenant;
     this.team = new Set(team);
+    this.monthlyFreeTier = options.monthlyFreeTier ?? "off";
+    this.resolvePlanTier = options.resolvePlanTier;
+  }
+
+  monthlyCovered(id: string): boolean {
+    return this.monthlyFreeTier === "on" || (this.monthlyFreeTier === "team" && (id.startsWith("pw_") || this.team.has(id)));
+  }
+
+  private async monthlyAllowance(sql: Db | Sql, id: string, user: { shared_allowances?: Allowances } | undefined, now: number, bucket?: string) {
+    if (!this.monthlyCovered(id)) return undefined;
+    if (bucket !== undefined && !isUserAiBucket(bucket)) return 0;
+    const at = new Date(now);
+    const tier = this.resolvePlanTier ? await this.resolvePlanTier(id, at)
+      : await activeOwnerTier(sql, id, at, await hasPurchasesSchema(this.db, sql));
+    const allowance = Number(user?.shared_allowances?.[MONTHLY_POOL_KEY] ?? MONTHLY_FREE_ALLOWANCE_MICROS);
+    if (this.team.has(id)) return Math.max(allowance, TEAM_ALLOWANCE_MICROS);
+    return tier === "free" ? allowance : 0;
   }
 
   async settings(sql: Sql | Db = this.db): Promise<LocalEndUserSettings> {
@@ -556,25 +609,35 @@ export class LocalEndUserCredits {
     const [settings, user, days] = await Promise.all([
       this.settings(),
       this.db.query("select * from end_users where tenant = $1 and id = $2", [this.tenant, id]).then(result => result.rows[0]),
-      this.db.query("select bucket, allowance_spent, paid_spent, written_off from end_user_days where tenant = $1 and end_user = $2 and day = $3", [this.tenant, id, day]).then(result => result.rows),
+      spendByBucket(this.db, this.tenant, id, day, this.monthlyCovered(id)),
     ]);
+    const monthly = await this.monthlyAllowance(this.db, id, user, now);
     const own: Allowances = user?.allowances ?? {}, ownLimits: Allowances = user?.bucket_limits ?? {};
-    const names = new Set<string>([
-      ...days.map(row => row.bucket),
-      ...buckets.map(bucket => bucketInput(bucket)),
-      ...[...Object.keys(settings.allowances), ...Object.keys(own), ...Object.keys(settings.sharedAllowances), ...Object.keys(user?.shared_allowances ?? {}), ...Object.keys(settings.bucketLimits), ...Object.keys(ownLimits)].filter(key => !key.endsWith("*")),
-    ]);
     const shared = { ...settings.sharedAllowances, ...user?.shared_allowances };
     if (this.team.has(id)) shared["bot:*"] = Math.max(shared["bot:*"] ?? 0, TEAM_ALLOWANCE_MICROS);
-    const pools: AllowancePool[] = Object.keys(shared).sort().map(key => {
-      const scope = { key, allowance: shared[key]!, includes: (bucket: string) => keyFor(shared, bucket) === key };
-      return { key, ...allowanceTotals(scope, days) };
-    });
+    const configured = { ...settings.allowances, ...own, ...(monthly === undefined ? shared : {}), ...settings.bucketLimits, ...ownLimits };
+    const spentByName = new Map(days.map(row => [row.bucket, row]));
+    const names = new Set<string>([
+      ...spentByName.keys(),
+      ...buckets.map(bucket => monthly !== undefined && bucket === "*" ? bucket : bucketInput(bucket)),
+      ...Object.keys(configured).filter(key => !key.endsWith("*")),
+    ]);
+    let pools: AllowancePool[];
+    if (monthly === undefined) {
+      pools = Object.keys(shared).sort().map(key => {
+        const scope = { key, allowance: shared[key]!, includes: (bucket: string) => keyFor(shared, bucket) === key };
+        return { key, ...allowanceTotals(scope, days) };
+      });
+    } else {
+      const totals = allowanceTotals({ key: MONTHLY_POOL_KEY, allowance: monthly, includes: isUserAiBucket }, days);
+      pools = [{ key: MONTHLY_POOL_KEY, ...totals }, { key: "bot:*", ...totals }];
+    }
     const scopedUser = user ?? { id };
     const today: BucketDay[] = [...names].sort().map(bucket => {
-      const spent = days.find(row => row.bucket === bucket);
-      const scope = allowanceScope(settings, scopedUser, bucket, this.team);
-      const totals = allowanceTotals(scope, days);
+      const spent = spentByName.get(bucket);
+      const scope = allowanceScope(settings, scopedUser, bucket, this.team, monthly);
+      const pool = scope.key === null ? null : pools.find(p => p.key === scope.key)!;
+      const totals = pool ?? allowanceTotals(scope, spent ? [spent] : []);
       return {
         bucket,
         allowance: totals.allowance,
@@ -583,8 +646,8 @@ export class LocalEndUserCredits {
         writtenOff: Number(spent?.written_off ?? 0),
         held: 0,
         allowanceLeft: totals.allowanceLeft,
-        pool: scope.key === null ? null : pools.find(pool => pool.key === scope.key)!,
-        paidLimit: bucketLimitFor(settings.bucketLimits, ownLimits, bucket),
+        pool,
+        paidLimit: paidLimitFor(settings, ownLimits, bucket, monthly !== undefined),
       };
     });
     const ownLimit = user && user.daily_limit !== null ? Number(user.daily_limit) : null;
@@ -616,7 +679,7 @@ export class LocalEndUserCredits {
     };
   }
 
-  async update(id: string, input: Record<string, unknown>, existingSql?: Sql) {
+  async update(id: string, input: Record<string, unknown>, existingSql?: Sql, now = Date.now()) {
     endUserInput(id);
     const unknown = Object.keys(input).find(key => !["allowances", "sharedAllowances", "bucketLimits", "dailyLimit", "lowBalance"].includes(key));
     if (unknown) throw new LocalCreditError(400, `Unknown field ${unknown}`);
@@ -626,7 +689,7 @@ export class LocalEndUserCredits {
     const dailyLimit = input.dailyLimit === undefined ? undefined : amountInput(input.dailyLimit, "dailyLimit", { nullable: true });
     const lowBalance = input.lowBalance === undefined ? undefined : amountInput(input.lowBalance, "lowBalance", { nullable: true });
     const run = async (sql: Sql) => {
-      const user = await lockEndUser(sql, this.tenant, id);
+      const user = await lockEndUser(sql, this.tenant, id, now);
       await sql.query(
         "update end_users set allowances = $3, bucket_limits = $4, daily_limit = $5, low_balance = $6, updated_at = $7, shared_allowances = $8 where tenant = $1 and id = $2",
         [
@@ -636,7 +699,7 @@ export class LocalEndUserCredits {
           JSON.stringify(mergeKeys(user.bucket_limits, bucketLimits, "bucket limit")),
           dailyLimit === undefined ? user.daily_limit : dailyLimit,
           lowBalance === undefined ? user.low_balance : lowBalance,
-          Date.now(),
+          now,
           JSON.stringify(mergeKeys(user.shared_allowances ?? {}, sharedAllowances, "shared allowance")),
         ],
       );
@@ -765,6 +828,7 @@ export class LocalEndUserCredits {
 
   async post(id: string, input: {
     kind: EntryKind;
+    now?: number;
     amount: number;
     key: string;
     reference?: string;
@@ -780,7 +844,7 @@ export class LocalEndUserCredits {
     if (amount === 0) throw new LocalCreditError(400, "amount must not be 0");
     if (typeof input.key !== "string" || !input.key.trim() || input.key.length > 255) throw new LocalCreditError(400, "invalid key");
     const moved = kind === "refund" || kind === "spend" ? -amount : amount;
-    const now = Date.now();
+    const now = input.now ?? Date.now();
     const expiresAtMs = input.expiresAt instanceof Date ? input.expiresAt.getTime() : input.expiresAt;
     if (expiresAtMs !== undefined && (kind !== "grant" || typeof expiresAtMs !== "number" || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now || expiresAtMs > now + MAX_LOT_MS)) {
       throw new LocalCreditError(400, "expiresAt must be a future timestamp within 400 days");
@@ -910,7 +974,8 @@ export class LocalEndUserCredits {
       "select u.*, u.balance - least(greatest(0, u.balance), coalesce((select sum(remaining) from end_user_lots where tenant = u.tenant and end_user = u.id and remaining > 0 and expires_at <= $3), 0)) as balance from end_users u where u.tenant = $1 and u.id = $2",
       [this.tenant, endUser, now],
     )).rows[0] ?? { id: endUser, balance: 0, allowances: {}, shared_allowances: {}, bucket_limits: {}, daily_limit: null };
-    const left = await room(this.db, this.tenant, user, settings, bucket, utcDay(now), this.team);
+    const monthly = await this.monthlyAllowance(this.db, endUser, user, now, bucket);
+    const left = await room(this.db, this.tenant, user, settings, bucket, utcDay(now), this.team, monthly);
     if (left.allowanceLeft <= 0 && left.paidRoom <= 0) {
       return { enabled: true, allowed: false, rawUsd: 0, refusal: refusalMessage(endUser, bucket, left) };
     }
@@ -936,7 +1001,8 @@ export class LocalEndUserCredits {
       const day = typeof metadata.usageDay === "string" ? metadata.usageDay : utcDay(now);
       const user = await lockEndUser(sql, this.tenant, endUser, now);
       const settings = await this.settings(sql);
-      const left = await room(sql, this.tenant, user, settings, bucket, day, this.team);
+      const monthly = await this.monthlyAllowance(sql, endUser, user, now, bucket);
+      const left = await room(sql, this.tenant, user, settings, bucket, day, this.team, monthly);
       const covered = Math.min(raw, left.allowanceLeft);
       const uncovered = raw - covered;
       const charged = marked(uncovered, settings.markupBps);
