@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Dispatched } from "../src/app/dispatcher.ts";
 import type { BotEvent } from "../src/types.ts";
-import { WorkerInbox } from "../cloudflare-worker/src/worker-node.ts";
+import { WorkerInbox, claimInboxSweep, createWorkerNode, scheduleDispatchItem } from "../cloudflare-worker/src/worker-node.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -136,7 +136,7 @@ test("a run that outlived its hold does not finish a row the cron took again", a
   assert.equal(taken.session, "cron");
 });
 
-test("a throw comes back once the row's events settle, and leaves the row held, as before, for the cron's sweep", async () => {
+test("a throw comes back once the row's events settle, the row let go for the caller's retry or the cron's sweep", async () => {
   const ran: string[] = [];
   const wakes: string[] = [];
   const inbox = new WorkerInbox({
@@ -151,10 +151,81 @@ test("a throw comes back once the row's events settle, and leaves the row held, 
   await assert.rejects(inbox.submit("gw:throws", [message("broken"), message("fine")]), /released version lookup failed/);
   // The other event still ran (its delivery key keeps the sweep's re-run from running it twice).
   assert.deepEqual(ran, ["fine"]);
-  const held = await row("gw:throws");
-  assert.equal(held.done_at, null);
-  assert.equal(held.session, "throwing");
+  // Let go, not held by this live invocation: a re-sent item (runClaimed) or the next sweep takes it at once.
+  const left = await row("gw:throws");
+  assert.equal(left.done_at, null);
+  assert.equal(left.session, null);
   assert.deepEqual(wakes, []);
+});
+
+test("runClaimed settles a row the sweep claimed by the dispatcher's answer, and never takes a live run's or a done row", async () => {
+  const answers: Dispatched[] = [OWNER_LOST];
+  const seen: string[] = [];
+  const wakes: Array<{ key: string; attempts: number }> = [];
+  const consumer = new WorkerInbox({
+    db, node: "cf-worker-consumer-inbox", session: "consumer",
+    dispatch: async (_event, delivery) => { seen.push(delivery); return answers.shift() ?? RAN; },
+    wake: async (wake) => { wakes.push(wake); },
+  });
+  const events = [message("b1", "gw:claimed:0"), message("b2")];
+  await db.query("insert into event_inbox (key, events, node, session, created_at) values ('gw:claimed', $1, null, null, now() - interval '1 minute')", [JSON.stringify(events)]);
+  const [claimed] = (await claimInboxSweep(db, "cron")).filter((r) => r.key === "gw:claimed");
+  assert.ok(claimed);
+  // The claim is due again 3 minutes on: the next tick's sweep and step 4b leave it to its run.
+  assert.ok((await row("gw:claimed")).due_in_ms > 120_000);
+  assert.deepEqual((await claimInboxSweep(db, "cron-2")).filter((r) => r.key === "gw:claimed"), []);
+
+  // A `retry` lets it go (before, this path marked it done whatever the dispatcher said), woken after its backoff.
+  assert.equal(await consumer.runClaimed(claimed.key, claimed.events), "retry");
+  let settled = await row("gw:claimed");
+  assert.equal(settled.done_at, null);
+  assert.equal(settled.session, null);
+  assert.equal(settled.attempts, 2);
+  assert.deepEqual(wakes, [{ key: "gw:claimed", attempts: 2 }]);
+  assert.equal(await consumer.retry("gw:claimed", 2), "ran");
+  settled = await row("gw:claimed");
+  assert.ok(settled.done_at);
+  assert.deepEqual(seen, ["gw:claimed:0", "gw:claimed:1", "gw:claimed:0", "gw:claimed:1"]);
+  // Done: a late copy of the claim runs nothing.
+  assert.equal(await consumer.runClaimed(claimed.key, claimed.events), "none");
+  assert.equal(seen.length, 4);
+
+  // Given up by step 4b: not run, and not marked done over it.
+  await db.query("insert into event_inbox (key, events, attempts, done_at, dropped) values ('gw:given-up', $1, 3, now(), 'attempts')", [JSON.stringify([message("b1")])]);
+  assert.equal(await consumer.runClaimed("gw:given-up", [message("b1")]), "none");
+  assert.equal((await row("gw:given-up")).dropped, "attempts");
+  assert.equal(seen.length, 4);
+
+  // Held by a live run (its invocation's heartbeat): left to it, so no two runs have it at once.
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-live-inbox', 'live', now() + interval '5 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  await db.query("insert into event_inbox (key, events, node, session) values ('gw:live', $1, 'cf-worker-live-inbox', 'live')", [JSON.stringify([message("b1")])]);
+  assert.equal(await consumer.runClaimed("gw:live", [message("b1")]), "none");
+  assert.equal((await row("gw:live")).session, "live");
+  assert.equal(seen.length, 4);
+
+  // Never written (its write failed, and the batch sent it back as already in the inbox): run from the item, as before.
+  assert.equal(await consumer.runClaimed("gw:never-written", [message("b3")]), "ran");
+  assert.deepEqual(seen.slice(4), ["gw:never-written"]);
+});
+
+test("an alarm whose owner could not run it is released, and its inbox row is done", async (t) => {
+  const node = createWorkerNode({}, {
+    db, mode: "dispatch",
+    onDispatchEvent: async () => ({ ran: false, retry: true, reason: "workerd unavailable" }),
+  });
+  t.after(() => node.close());
+  assert.ok(node.schedules && node.inbox);
+  await node.schedules.at("alarm-bot", "chain", 1_000);
+  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'chain'");
+  const [alarm] = await node.schedules.claimDue(1);
+  assert.ok(alarm?.once && alarm.claim);
+  assert.equal(await node.schedules.take(alarm), true);
+
+  const item = scheduleDispatchItem(alarm);
+  await node.inbox.accept(item.key, item.events);
+  const { rows } = await db.query("select claim, taken_at from bot_schedules where bot = 'alarm-bot' and name = 'chain'");
+  assert.deepEqual(rows, [{ claim: null, taken_at: null }]);
+  assert.ok((await row(item.key)).done_at);
 });
 
 test("a row's events run side by side, each under its own delivery key", async () => {

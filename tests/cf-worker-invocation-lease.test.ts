@@ -124,5 +124,8 @@ test("the cron's inbox sweep leaves a row a live invocation holds, however old, 
   const taken = await claimInboxSweep(db, "cron-session");
   assert.deepEqual(taken.map(r => r.key), ["orphan"]);
   await lease.close();
-  assert.deepEqual((await claimInboxSweep(db, "cron-session-2")).map(r => r.key).sort(), ["held", "orphan"]);
+  // `orphan` was claimed a moment ago: its run is on its way, so it is due again only 3 minutes on.
+  assert.deepEqual((await claimInboxSweep(db, "cron-session-2")).map(r => r.key).sort(), ["held"]);
+  const { rows: [orphan] } = await db.query("select attempts, due_at > now() + interval '2 minutes' as later from event_inbox where key = 'orphan'");
+  assert.deepEqual(orphan, { attempts: 2, later: true });
 });
