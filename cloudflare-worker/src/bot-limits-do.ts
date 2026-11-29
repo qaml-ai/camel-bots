@@ -24,7 +24,7 @@ export const BOT_LIMITS_MAX_PER_KEY = 200;
 /** Keys kept per bot at most: sub-keys (channels, viewers) past it are dropped oldest-first. */
 export const BOT_LIMITS_MAX_KEYS = 200;
 /** How long a changed blob waits in memory before one alarm persists it (losing a window to an eviction is acceptable). */
-export const BOT_LIMITS_PERSIST_MS = 30_000;
+export const BOT_LIMITS_PERSIST_MS = 300_000;
 
 /** `{ [limiter]: { [key]: timestamps } }`: what an invocation holds, and what the DO answers. */
 export type BotLimitWindows = Record<string, Record<string, number[]>>;
