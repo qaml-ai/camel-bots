@@ -4366,5 +4366,14 @@
   "Want to change anything? Just type in the chat below.": "¿Quieres cambiar algo? Escríbelo en el chat de abajo.",
   "We'll translate your bot's Discord commands and messages into {language} automatically.": "Traduciremos automáticamente al {language} los comandos y mensajes de Discord de tu bot.",
   "Change picture": "Cambiar imagen",
-  "Its own Discord account, profile, and /commands.": "Su propia cuenta de Discord, perfil y /comandos."
+  "Its own Discord account, profile, and /commands.": "Su propia cuenta de Discord, perfil y /comandos.",
+  "{n}d": "{n}d",
+  "in 1 day": "en 1 día",
+  "in {value1} days": "en {value1} días",
+  "You're out of free AI for this month. It comes back {value1}.": "Te quedaste sin IA gratis este mes. Vuelve {value1}.",
+  "About {value1} {value2} of this month's free AI left. It comes back {value3}.": "Te quedan unos {value1} {value2} de IA gratis este mes. Vuelve {value3}.",
+  "Free AI this month": "IA gratis este mes",
+  "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Las cuentas gratis incluyen {monthly} créditos de IA al mes compartidos entre camel-builder y tus bots (las cuentas nuevas empiezan con {welcome} créditos de bienvenida). Después, usan tus créditos.",
+  "Monthly plan credits. Ends {date}.": "Créditos mensuales del plan. Vencen el {date}.",
+  "Monthly plan credits.": "Créditos mensuales del plan."
 }

@@ -124,6 +124,7 @@ export const meSchema = z
           .nullable()
           .optional()
           .transform(value => value ?? null),
+        freePeriod: z.enum(["day", "month"]).optional(),
       })
       .nullable()
       .optional()
@@ -1729,7 +1730,7 @@ export const creditLedgerSchema = z.object({
   expiring: z.object({ credits: z.number().int(), at: z.string() }).nullable(),
   pools: z.array(z.object({ id: z.string(), kind: z.enum(["builder", "bot"]), name: z.string(), deleted: z.boolean() })),
   today: z.object({
-    day: z.string(), resetsAt: z.string(),
+    day: z.string(), resetsAt: z.string(), period: z.enum(["day", "month"]).optional(),
     pools: z.array(z.object({
       pool: z.string(), freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), paidCredits: z.number(),
       decide: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number() }).nullable(),
@@ -1758,6 +1759,7 @@ export type CreditHistoryKind = CreditLedger["history"]["rows"][number]["kind"];
 export const creditsTodaySchema = z.object({
   day: z.string(),
   resetsAt: z.string(),
+  period: z.enum(["day", "month"]).optional(),
   balance: z.number().int().nullable(),
   pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
   botsPool: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), heldCredits: z.number() }).nullable().default(null),

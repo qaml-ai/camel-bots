@@ -4366,5 +4366,14 @@
   "Want to change anything? Just type in the chat below.": "कुछ बदलना चाहते हैं? बस नीचे चैट में लिखें।",
   "We'll translate your bot's Discord commands and messages into {language} automatically.": "आपके बॉट के Discord कमांड और संदेश अपने आप {language} में अनुवाद हो जाएँगे।",
   "Change picture": "तस्वीर बदलें",
-  "Its own Discord account, profile, and /commands.": "अपना खुद का Discord अकाउंट, प्रोफ़ाइल और /कमांड।"
+  "Its own Discord account, profile, and /commands.": "अपना खुद का Discord अकाउंट, प्रोफ़ाइल और /कमांड।",
+  "{n}d": "{n} दिन",
+  "in 1 day": "1 दिन में",
+  "in {value1} days": "{value1} दिनों में",
+  "You're out of free AI for this month. It comes back {value1}.": "इस महीने का आपका मुफ़्त AI खत्म हो गया है। यह {value1} वापस आएगा।",
+  "About {value1} {value2} of this month's free AI left. It comes back {value3}.": "इस महीने के मुफ़्त AI में लगभग {value1} {value2} बाकी हैं। यह {value3} वापस आएगा।",
+  "Free AI this month": "इस महीने का मुफ़्त AI",
+  "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "मुफ़्त खातों में camel-builder और आपके सभी बॉट्स के लिए महीने के {monthly} AI क्रेडिट मिलते हैं (नए खातों को {welcome} वेलकम क्रेडिट से शुरुआत मिलती है)। उसके बाद आपके क्रेडिट इस्तेमाल होते हैं।",
+  "Monthly plan credits. Ends {date}.": "मासिक प्लान क्रेडिट। {date} को समाप्त।",
+  "Monthly plan credits.": "मासिक प्लान क्रेडिट।"
 }

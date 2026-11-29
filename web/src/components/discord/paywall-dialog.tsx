@@ -152,7 +152,8 @@ export function PaywallBody({
   const canInvite = !!invites?.eligible && !!invites.link;
   const offerFree = !!(invites || me.rewards);
   const canApplyCreator = me.creator === "offer" || me.creator === "declined";
-  const words = hardPaywall ? paywallWords(trigger as Exclude<PaywallTrigger, "gift" | "referrals">, tierLimit) : null;
+  const freePeriod = credits?.freePeriod ?? "day";
+  const words = hardPaywall ? paywallWords(trigger as Exclude<PaywallTrigger, "gift" | "referrals">, tierLimit, undefined, freePeriod) : null;
   const held = credits ? [creditsLineWhenAny(credits, locale), planLine(credits, locale)].filter(Boolean).join(" · ") : "";
 
   const buying = credits ? (
@@ -338,7 +339,7 @@ function Buying({
               />
             ))}
           </div>
-          <CompareDisclosure />
+          <CompareDisclosure freePeriod={credits.freePeriod ?? "day"} />
         </div>
       ) : (
         <div className="grid gap-2.5">
@@ -393,7 +394,7 @@ function Buying({
 }
 
 /** Expandable Free vs Plus vs Pro feature table kept tucked away until the user asks for details. */
-export function CompareDisclosure() {
+export function CompareDisclosure({ freePeriod = "month" }: { freePeriod?: "day" | "month" }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
@@ -420,7 +421,9 @@ export function CompareDisclosure() {
             {PLAN_COMPARISON_ROWS.map((row) => (
               <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_54px_60px_68px] items-center gap-x-2 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_70px_76px_84px] sm:gap-x-3">
                 <span className="truncate text-dc-subtle">{row.label}</span>
-                <span className="text-right text-muted-foreground tabular-nums">{row.free}</span>
+                <span className="text-right text-muted-foreground tabular-nums">
+                  {row.label === "Monthly AI credits" && freePeriod === "day" ? "Daily free" : row.free}
+                </span>
                 <span className="text-right text-dc-text tabular-nums">{row.plus}</span>
                 <span className="text-right font-medium text-dc-strong tabular-nums">{row.pro}</span>
               </li>

@@ -156,8 +156,22 @@ export function usageLevel(
   return used >= 0.8 && lowClosedOn !== today ? "low" : null;
 }
 
-/** When the free AI comes back, in the server's words for it (src/app/ai.ts resetsIn), so the app says one time: "in 4 hours", "in about an hour". */
-export function backIn(now = Date.now()): string {
+/**
+ * When free AI comes back: hours until UTC midnight for daily mode ("in 4 hours", "in about an hour"), or days until
+ * the 1st of next UTC month for monthly mode ("in 18 days", "in 1 day", falling back to hours on the last day).
+ */
+export function backIn(now = Date.now(), period: "day" | "month" = "day"): string {
+  if (period === "month") {
+    const current = new Date(now);
+    const nextMonth = Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1);
+    const remaining = nextMonth - now;
+    if (remaining >= 24 * 3_600_000) {
+      const days = Math.max(1, Math.ceil(remaining / 86_400_000));
+      return days === 1 ? translateText("in 1 day") : translateText("in {value1} days", { value1: String(days) });
+    }
+    const hours = Math.max(1, Math.ceil(remaining / 3_600_000));
+    return hours <= 1 ? "in about an hour" : translateText("in {value1} hours", { value1: String(hours) });
+  }
   const midnight = new Date(now);
   midnight.setUTCHours(24, 0, 0, 0);
   const hours = Math.ceil((midnight.getTime() - now) / 3_600_000);
@@ -268,7 +282,24 @@ export function paywallWords(
   trigger: Exclude<PaywallTrigger, "gift" | "referrals">,
   tierLimit?: TierLimitInfo | null,
   now?: number,
+  period: "day" | "month" = "day",
 ): { title: string; line: string } {
+  if (period === "month" && trigger === "out") {
+    return {
+      title: "You're out of free AI for this month",
+      line: tierLimit?.message?.trim()
+        ? tierLimit.message
+        : translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now, "month")) }),
+    };
+  }
+  if (period === "month" && trigger === "low") {
+    return {
+      title: "You've used most of this month's free AI",
+      line: tierLimit?.message?.trim()
+        ? tierLimit.message
+        : translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now, "month")) }),
+    };
+  }
   const base = PAYWALL_WORDS[trigger];
   return {
     title: base.title,
@@ -282,7 +313,15 @@ export function messagesLeft(budget: Pick<BuilderBudget, "dailyUsd" | "spentUsd"
 }
 
 /** The bar above the box. `left`: messagesLeft, for the low bar. */
-export function usageBarText(level: "low" | "out", left: number, now?: number): string {
+export function usageBarText(level: "low" | "out", left: number, now?: number, period: "day" | "month" = "day"): string {
+  if (period === "month") {
+    if (level === "out") return translateText("You're out of free AI for this month. It comes back {value1}.", { value1: String(backIn(now, "month")) });
+    return translateText("About {value1} {value2} of this month's free AI left. It comes back {value3}.", {
+      value1: String(left),
+      value2: String(left === 1 ? translateText("message") : translateText("messages")),
+      value3: String(backIn(now, "month")),
+    });
+  }
   if (level === "out") return translateText("You're out of free AI for today. It comes back {value1}.", { value1: String(backIn(now)) });
   return translateText("About {value1} {value2} of today's free AI left. It comes back {value3}.", {
     value1: String(left),

@@ -4366,5 +4366,14 @@
   "Want to change anything? Just type in the chat below.": "変更したいことはありますか？ 下のチャットに入力してください。",
   "We'll translate your bot's Discord commands and messages into {language} automatically.": "ボットのDiscordコマンドとメッセージは自動で{language}に翻訳されます。",
   "Change picture": "画像を変更",
-  "Its own Discord account, profile, and /commands.": "専用のDiscordアカウント、プロフィール、/コマンド。"
+  "Its own Discord account, profile, and /commands.": "専用のDiscordアカウント、プロフィール、/コマンド。",
+  "{n}d": "{n}日",
+  "in 1 day": "1日後",
+  "in {value1} days": "{value1}日後",
+  "You're out of free AI for this month. It comes back {value1}.": "今月の無料AIを使い切りました。{value1}にリセットされます。",
+  "About {value1} {value2} of this month's free AI left. It comes back {value3}.": "今月の無料AIはあと約{value1}{value2}です。{value3}にリセットされます。",
+  "Free AI this month": "今月の無料AI",
+  "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "無料アカウントにはcamel-builderとすべてのボットで共有できる月{monthly}のAIクレジットが含まれます（新規アカウントはウェルカムクレジット{welcome}付き）。使い切ると保有クレジットが使われます。",
+  "Monthly plan credits. Ends {date}.": "月間プランのクレジット。期限：{date}。",
+  "Monthly plan credits.": "月間プランのクレジット。"
 }

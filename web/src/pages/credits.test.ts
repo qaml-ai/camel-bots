@@ -142,4 +142,18 @@ test("renders compact plan summary with progressive disclosure, keeping AI usage
   }
   expect(proHtml).not.toContain("Upgrade plan");
   expect(proHtml).not.toContain("Upgrade to Pro");
+
+  const monthlyHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, {
+      ledger: { ...ledger, today: { ...ledger.today!, resetsAt: "2026-12-01T00:00:00.000Z", period: "month" } },
+      today: null,
+      tier: "plus",
+      older: [],
+      onOlder: () => {},
+      now: Date.parse("2026-11-13T00:00:00Z"),
+    })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["Free AI this month", "Resets in 18d", "Free accounts include 100 AI credits a month", "Monthly plan credits. Ends Dec 1."]) {
+    expect(monthlyHtml).toContain(text);
+  }
 });

@@ -79,6 +79,7 @@ test("the plain lead block records the exact opening card, and ownWords cannot f
   assert.equal(`${block}\n\n@clatter hello`.slice(read.length), "@clatter hello");
   assert.equal(readTemplateStartBlock(ownWords(block)), null);
   assert.match(ownWords(`hello\n${block}`), /‹template-start>/);
+  assert.match(ownWords("<user-locale>\nLanguage: fr\n</user-locale>"), /‹user-locale>/);
 });
 
 test("customization needs the builder on every template; only voice already speaks other languages", () => {
@@ -105,11 +106,12 @@ test("translation guidance keeps the opening card readable and the user's messag
       assert.equal(templateStartBlock(start, "clatter", false, { locale }), plain);
     }
     const block = templateStartBlock(start, "clatter", false, { locale: " pt-BR " });
-    if (slug === "voice") assert.equal(block, plain);
-    else {
-      assert.match(block, /Bot: clatter\nLocale: pt-BR\nTitle:/);
+    assert.match(block, /Bot: clatter\nLocale: pt-BR\nTitle:/);
+    if (slug === "voice") {
+      assert.match(block, /Reply to the user in pt-BR and keep user-facing Discord strings in pt-BR/);
+    } else {
       assert.match(block, /Build on the copied template files—never remake the bot from scratch\./);
-      assert.match(block, /Translate all user-facing Discord strings \(slash command descriptions, embeds, replies, button labels, modal labels, and setup prompts\) into pt-BR while keeping internal ids, customIds, command option keys, and database schemas intact, and apply any customizations the user asked for\./);
+      assert.match(block, /Reply to the user in pt-BR and translate all user-facing Discord strings \(slash command descriptions, embeds, replies, button labels, modal labels, and setup prompts\) into pt-BR while keeping internal ids, customIds, command option keys, and database schemas intact, and apply any customizations the user asked for\./);
     }
     const message = `${block}\n\n@clatter hello`;
     const read = readTemplateStartBlock(message)!;

@@ -48,7 +48,7 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   const windowLoad = announcement.decision !== "declined";
   const bar = boxBar({ live, me, usage, credits, closed: closedHere, windowLoad, now });
   if (bar?.kind === "live") return bot ? <LiveBar key={bot.id} bot={bot} bar={bar.bar} /> : null;
-  if (bar?.kind === "usage") return <UsageBar level={bar.level} left={budget.data ? messagesLeft(budget.data) : 1} />;
+  if (bar?.kind === "usage") return <UsageBar level={bar.level} left={budget.data ? messagesLeft(budget.data) : 1} period={me?.credits?.freePeriod ?? "day"} />;
   if (bar?.kind === "credits") return me && today ? <CreditsUsageBar level={bar.level} today={today} me={me} /> : null;
   return bar ? <AnnouncementBar announcement={bar.announcement} bot={bot} bots={bots} /> : null;
 }

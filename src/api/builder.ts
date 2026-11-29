@@ -46,6 +46,7 @@ import { ApiError, notFound } from "./http.ts";
 import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { TemplateStarts } from "./template-starts.ts";
+import { isEnglishLocale } from "../shared/template-starts.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
 import { TEMPLATE, filePath, type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
@@ -1198,9 +1199,10 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [deleted, renamed, webReleases, news, apps, unpublished, noServer, sdk] = await Promise.all([
+    const [deleted, renamed, webReleases, news, apps, unpublished, noServer, sdk, userLocale] = await Promise.all([
       this.deletedNews(owner), this.renamedNews(owner), this.webReleaseNews(owner),
       this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner),
+      this.userLocaleNews(owner),
     ]);
     const template = await new TemplateStarts(this.config.db).lead(owner, text, viewing).catch(error => {
       console.error(JSON.stringify({ type: "template_start_lead_failed", owner, error: (error as Error).message }));
@@ -1208,6 +1210,7 @@ export class Builder {
     });
     const blocks = [
       ...(template ? [template] : []),
+      ...(userLocale && !template?.includes("\nLocale: ") ? [userLocale] : []),
       ...team.map(teamMessageBlock),
       ...(sdk ? [sdk] : []),
       ...(deleted ? [deleted] : []),
@@ -1220,6 +1223,30 @@ export class Builder {
     ];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
+  }
+
+  /**
+   * The person's preferred web or Discord language when non-English, as a hidden `<user-locale>` lead block so
+   * camel-builder replies in their language from turn 1 without splitting the shared v2 system prompt cache.
+   */
+  async userLocaleNews(owner: string): Promise<string | null> {
+    try {
+      const { rows: [row] } = await this.config.db.query<{ user_locale: string | null }>(
+        "select coalesce(preferred_locale, locale) as user_locale from users where id = $1",
+        [owner],
+      );
+      const raw = row?.user_locale?.trim();
+      if (!raw || isEnglishLocale(raw)) return null;
+      return [
+        "<user-locale>",
+        `Language: ${raw}`,
+        "Reply to the user in this language unless they write in another language. Keep user-facing bot text (slash command descriptions, replies, embeds, button/modal labels, and setup prompts) in this language unless they ask for another.",
+        "</user-locale>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "user_locale_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**

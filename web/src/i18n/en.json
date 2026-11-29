@@ -4366,5 +4366,14 @@
   "Want to change anything? Just type in the chat below.": "Want to change anything? Just type in the chat below.",
   "We'll translate your bot's Discord commands and messages into {language} automatically.": "We'll translate your bot's Discord commands and messages into {language} automatically.",
   "Change picture": "Change picture",
-  "Its own Discord account, profile, and /commands.": "Its own Discord account, profile, and /commands."
+  "Its own Discord account, profile, and /commands.": "Its own Discord account, profile, and /commands.",
+  "{n}d": "{n}d",
+  "in 1 day": "in 1 day",
+  "in {value1} days": "in {value1} days",
+  "You're out of free AI for this month. It comes back {value1}.": "You're out of free AI for this month. It comes back {value1}.",
+  "About {value1} {value2} of this month's free AI left. It comes back {value3}.": "About {value1} {value2} of this month's free AI left. It comes back {value3}.",
+  "Free AI this month": "Free AI this month",
+  "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.",
+  "Monthly plan credits. Ends {date}.": "Monthly plan credits. Ends {date}.",
+  "Monthly plan credits.": "Monthly plan credits."
 }

@@ -57,11 +57,17 @@ describe("usageLevel", () => {
 });
 
 describe("backIn", () => {
-  it("counts down to UTC midnight in the server's words", () => {
+  it("counts down to UTC midnight in daily mode and to the 1st of next UTC month in monthly mode", () => {
     expect(backIn(NOW)).toBe("in 5 hours");
     expect(backIn(Date.parse("2026-10-30T22:30:00Z"))).toBe("in 2 hours");
     expect(backIn(Date.parse("2026-10-30T23:30:00Z"))).toBe("in about an hour");
     expect(backIn(Date.parse("2026-10-31T00:00:00Z"))).toBe("in 24 hours");
+    expect(backIn(Date.parse("2026-11-13T00:00:00Z"), "month")).toBe("in 18 days");
+    expect(backIn(Date.parse("2026-11-29T12:00:00Z"), "month")).toBe("in 2 days");
+    expect(backIn(Date.parse("2026-11-30T19:00:00Z"), "month")).toBe("in 5 hours");
+    expect(paywallWords("out", null, Date.parse("2026-11-13T00:00:00Z"), "month").title).toBe("You're out of free AI for this month");
+    expect(paywallWords("out", null, Date.parse("2026-11-13T00:00:00Z"), "month").line).toContain("in 18 days");
+    expect(usageBarText("out", 1, Date.parse("2026-11-13T00:00:00Z"), "month")).toBe("You're out of free AI for this month. It comes back in 18 days.");
   });
 });
 

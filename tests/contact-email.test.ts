@@ -12,6 +12,7 @@ import { ApiError } from "../src/api/http.ts";
 import type { OutgoingMail } from "../src/api/mail.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
+import { TIER_LIMITS } from "../src/shared/tiers.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
@@ -111,7 +112,7 @@ test("a code to the address, then the code back: it's their email (added), shown
   assert.deepEqual(wrong.body, { error: { code: "code_wrong", message: "That code isn't right." } });
   const confirmed = await confirm("ana", code);
   assert.equal(confirmed.status, 200);
-  assert.deepEqual(confirmed.body, { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "Ana.New@Example.com", emailSource: "added", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual(confirmed.body, { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "Ana.New@Example.com", emailSource: "added", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], tier: "free", tierLimits: TIER_LIMITS.free });
   assert.deepEqual(emailIn((await call(cookies.ana, "GET", "/api/me")).body), { email: "Ana.New@Example.com", emailSource: "added" });
   const { rows: [user] } = await db.query("select email, contact_email, contact_email_verified_at from users where id = $1", [USERS.ana.id]);
   assert.equal(user.email, "ana@example.com");

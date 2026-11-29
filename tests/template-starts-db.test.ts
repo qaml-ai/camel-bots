@@ -119,19 +119,29 @@ test("template starts: ownership, expiry, claims, failure, deletion and the lead
   assert.equal(delivered.length, 1, "the block is claimed once");
   assert.match(delivered[0].text!, /^<template-start>\n[\s\S]*<\/template-start>\n\n<preview-news>/);
   assert.match(delivered[0].text!, /Bot: clatter\nLocale: pt-BR\n/);
-  assert.match(delivered[0].text!, /Translate all user-facing Discord strings .* into pt-BR/);
+  assert.match(delivered[0].text!, /Reply to the user in pt-BR and translate all user-facing Discord strings .* into pt-BR/);
   assert.equal((await db.query("select answer from template_starts where id = $1", [id])).rows[0].answer, answer.id);
   assert.equal(await starts.pending("ana"), null);
   assert.equal(await starts.lead("ana", "@clatter hello"), null);
 
-  for (const [slug, locale] of [["voice", "pt-BR"], ["dnd", "en"]]) {
-    await db.query("update users set preferred_locale = $1 where id = 'ana'", [locale]);
-    const next = await starts.add("ana", slug, [], "template");
-    await starts.start("ana", next, null, async () => ({ bot: "clatter", templated: true }));
-    const lead = await starts.lead("ana", "hello");
-    assert.ok(lead);
-    assert.doesNotMatch(lead, /Locale:|Translate all/);
-  }
+  // Subsequent non-template turns include <user-locale> for non-English users so camel-builder replies in their language.
+  const followUp = await builder.lead("ana", "@clatter hello");
+  assert.match(followUp.text!, /^<user-locale>\nLanguage: pt-BR\n/);
+
+  await db.query("update users set preferred_locale = 'pt-BR' where id = 'ana'");
+  const voiceNext = await starts.add("ana", "voice", [], "template");
+  await starts.start("ana", voiceNext, null, async () => ({ bot: "clatter", templated: true }));
+  const voiceLead = await starts.lead("ana", "hello");
+  assert.ok(voiceLead);
+  assert.match(voiceLead, /Locale: pt-BR/);
+  assert.doesNotMatch(voiceLead, /translate all user-facing/i);
+
+  await db.query("update users set preferred_locale = 'en' where id = 'ana'");
+  const enNext = await starts.add("ana", "dnd", [], "template");
+  await starts.start("ana", enNext, null, async () => ({ bot: "clatter", templated: true }));
+  const enLead = await starts.lead("ana", "hello");
+  assert.ok(enLead);
+  assert.doesNotMatch(enLead, /Locale:|translate all/i);
   for (const [words, answer] of [["Add my house rule.", "picked"], ["something else", "typed"]]) {
     const next = await starts.add("ana", "dnd", ["crits"], "template");
     await starts.start("ana", next, "Add my house rule.", async () => ({ bot: "clatter", templated: true }));

@@ -322,16 +322,19 @@ export function templateStartCard(start: Pick<PendingTemplateStart, "id" | "bot"
 export function templateStartBlock(start: PendingTemplateStart, name: string, picked: boolean, options?: { locale?: string | null }): string {
   const entry = TEMPLATE_STARTS[start.slug], card = templateStartCard(start, name);
   const page = start.slug === "dnd" ? "dnd-dice-bot" : `${start.slug}-bot`;
+  const userLocale = options?.locale?.trim() && !isEnglishLocale(options.locale) ? options.locale.trim() : null;
   const translateLocale = translationLocale(start.slug, options?.locale);
   return ["<template-start>", `Id: ${start.id}`, `Bot id: ${start.bot}`, `Slug: ${start.slug}`,
     `Page: camelai.com/discord/${page}`, `Templates: ${entry.templates.join(", ")}`, `Bot: ${name}`,
-    ...(translateLocale ? [`Locale: ${translateLocale}`] : []),
+    ...(userLocale ? [`Locale: ${userLocale}`] : []),
     `Title: ${card.title}`, `Body: ${card.body}`, ...(card.after ? [`After: ${card.after}`] : []),
     `Question: ${card.question}`, ...(picked ? [`Answer: ${PICKED_ANSWER.label}`] : []),
     ...entry.answers.map(answer => `Answer: ${answer.label}`),
     translateLocale
-      ? `This bot was just made from these templates and saved, not published. It already works as it is. Build on the copied template files—never remake the bot from scratch. Translate all user-facing Discord strings (slash command descriptions, embeds, replies, button labels, modal labels, and setup prompts) into ${translateLocale} while keeping internal ids, customIds, command option keys, and database schemas intact, and apply any customizations the user asked for.`
-      : "This bot was just made from these templates and saved, not published. It works as it is. Build on it: change it to what they ask, never remake it.",
+      ? `This bot was just made from these templates and saved, not published. It already works as it is. Build on the copied template files—never remake the bot from scratch. Reply to the user in ${translateLocale} and translate all user-facing Discord strings (slash command descriptions, embeds, replies, button labels, modal labels, and setup prompts) into ${translateLocale} while keeping internal ids, customIds, command option keys, and database schemas intact, and apply any customizations the user asked for.`
+      : userLocale
+        ? `This bot was just made from these templates and saved, not published. It works as it is. Build on it: change it to what they ask, never remake it. Reply to the user in ${userLocale} and keep user-facing Discord strings in ${userLocale} unless they ask for another language.`
+        : "This bot was just made from these templates and saved, not published. It works as it is. Build on it: change it to what they ask, never remake it.",
     "</template-start>"].join("\n");
 }
 

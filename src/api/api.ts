@@ -1157,16 +1157,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { pack500, pack1000, pack2500, plan, pro } = paid.skus.sku;
     const url = (sku: string) => storeUrl(paid.applicationId, sku);
     const products = { pack500: url(pack500), pack1000: url(pack1000), pack2500: url(pack2500), plan: url(plan), ...(pro ? { pro: url(pro) } : {}) };
+    const freePeriodField = config.creditLedger?.credits?.isMonthlyCovered?.(user) ? { freePeriod: "month" as const } : {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const wallet = await Promise.race([
         paid.wallet(user),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${WALLET_WAIT_MS} ms`)), WALLET_WAIT_MS); }),
       ]);
-      return { balance: wallet.credits, plan: wallet.plan, store, products };
+      return { balance: wallet.credits, plan: wallet.plan, store, products, ...freePeriodField };
     } catch (error) {
       console.error(JSON.stringify({ type: "wallet_read_failed", user, error: (error as Error).message }));
-      return { balance: null, plan: null, store, products };
+      return { balance: null, plan: null, store, products, ...freePeriodField };
     } finally {
       clearTimeout(timer);
     }

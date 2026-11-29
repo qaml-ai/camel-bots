@@ -85,6 +85,7 @@ export const Me = z.object({
     }).nullable().describe("Their monthly plan while it lasts; null: none, or not read just now"),
     store: z.string().describe("camelBot's store in Discord's App Directory, where credits are bought"),
     products: z.object({ pack500: z.string(), pack1000: z.string(), pack2500: z.string(), plan: z.string(), pro: z.string().optional() }).optional().describe("Each product in Discord's store; absent from older servers"),
+    freePeriod: z.enum(["day", "month"]).optional().describe("Whether free AI resets daily (day) or monthly on the 1st UTC (month)"),
   }).optional().describe("Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
@@ -916,7 +917,7 @@ export const Rewards = z.object({
 
 /** The rail and menu's cached free AI pools and shared credit forecast. */
 export const CreditsToday = z.object({
-  day: z.string(), resetsAt: z.string(), balance: z.number().int().nullable(),
+  day: z.string(), resetsAt: z.string(), period: z.enum(["day", "month"]).optional(), balance: z.number().int().nullable(),
   pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
   botsPool: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), heldCredits: z.number() }).nullable(),
   bots: z.array(z.object({ bot: z.string(), freeCredits: z.number(), paidCredits: z.number(), usesAi: z.boolean() })),
@@ -937,7 +938,7 @@ export const CreditLedger = z.object({
   expiring: z.object({ credits: z.number().int(), at: z.string() }).nullable(),
   pools: z.array(z.object({ id: z.string(), kind: z.enum(["builder", "bot"]), name: z.string(), deleted: z.boolean() })),
   today: z.object({
-    day: z.string(), resetsAt: z.string(),
+    day: z.string(), resetsAt: z.string(), period: z.enum(["day", "month"]).optional(),
     pools: z.array(z.object({
       pool: z.string(), freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), paidCredits: z.number(),
       decide: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number() }).nullable(),

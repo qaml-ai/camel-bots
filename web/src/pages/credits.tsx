@@ -117,6 +117,7 @@ export function CreditsView({
 }) {
   const { t, number } = useI18n();
   const faces = { bots, ledger };
+  const monthly = (ledger.today?.period ?? today?.period ?? credits?.freePeriod) === "month";
   const sections = (
     <>
       {checkoutBanner ? (
@@ -140,15 +141,24 @@ export function CreditsView({
         </div>
       ) : null}
       <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">
-        {t("The standard free AI is {builder} credits a day for camel-builder and {bot} shared by all your bots. After that, they use your credits.", {
-          builder: number(FREE_TIER.builderCredits),
-          bot: number(FREE_TIER.botCredits),
-        })}{" "}
-        {t("camel-builder gets {credits} credits a day on your first two days.", { credits: number(FREE_TIER.firstDaysCredits) })}
+        {monthly ? (
+          t("Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.", {
+            monthly: number(FREE_TIER.monthlyCredits),
+            welcome: number(FREE_TIER.welcomeCredits),
+          })
+        ) : (
+          <>
+            {t("The standard free AI is {builder} credits a day for camel-builder and {bot} shared by all your bots. After that, they use your credits.", {
+              builder: number(FREE_TIER.builderCredits),
+              bot: number(FREE_TIER.botCredits),
+            })}{" "}
+            {t("camel-builder gets {credits} credits a day on your first two days.", { credits: number(FREE_TIER.firstDaysCredits) })}
+          </>
+        )}
       </p>
-      <Balance ledger={ledger} tier={tier} offerFree={offerFree} />
+      <Balance ledger={ledger} tier={tier} monthly={monthly} offerFree={offerFree} />
       <PlanAndPricing tier={tier} credits={credits} />
-      <Today ledger={ledger} today={today} faces={faces} now={now} />
+      <Today ledger={ledger} today={today} faces={faces} now={now} monthly={monthly} />
       <LastSevenDays ledger={ledger} faces={faces} now={now} />
       <HistoryList ledger={ledger} older={older} onOlder={onOlder} />
     </>
@@ -174,7 +184,7 @@ function Card({ labelId, children, className }: { labelId: string; children: Rea
 /** The colour of each part of the balance's bar: plan light gold, other credits that end between, the rest deep. */
 const LOT_COLOR = { plan: "bg-gold-plan", expiring: "bg-gold-other", kept: "bg-gold-kept" } as const;
 
-function Balance({ ledger, tier, offerFree }: { ledger: CreditLedger; tier: PlanTier; offerFree: boolean }) {
+function Balance({ ledger, tier, monthly, offerFree }: { ledger: CreditLedger; tier: PlanTier; monthly: boolean; offerFree: boolean }) {
   const { t, locale } = useI18n();
   const id = useId();
   const buy = useRef<HTMLButtonElement>(null);
@@ -183,7 +193,12 @@ function Balance({ ledger, tier, offerFree }: { ledger: CreditLedger; tier: Plan
   const planLotName = tier === "pro" ? "camelBot Pro" : "camelBot Plus";
   const legend = (part: (typeof parts)[number]) => {
     const amount = whole(part.credits, locale);
-    if (part.kind === "plan") return { name: planLotName, amount, line: part.endsAt ? t("Used after free AI. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Used after free AI.") };
+    if (part.kind === "plan") {
+      const line = monthly
+        ? (part.endsAt ? t("Monthly plan credits. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Monthly plan credits."))
+        : (part.endsAt ? t("Used after free AI. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Used after free AI."));
+      return { name: planLotName, amount, line };
+    }
     if (part.kind === "expiring") return { name: t("Free credits"), amount, line: t("{count} end {date}.", { count: whole(part.endingCredits, locale), date: shortDate(part.endsAt!, locale) }) };
     return { name: t("Bought"), amount, line: t("Used last. Never expire.") };
   };
@@ -395,7 +410,7 @@ function Face({ pool, size, faces }: { pool: string; size: keyof typeof FACE; fa
   return <span aria-hidden className={cn("grid flex-none place-items-center rounded-full bg-secondary text-muted-foreground", FACE[size])}><BotIcon className="size-[58%]" /></span>;
 }
 
-function Today({ ledger, today, faces, now }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number }) {
+function Today({ ledger, today, faces, now, monthly }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number; monthly: boolean }) {
   const { t, locale } = useI18n();
   const id = useId();
   const day = ledger.today;
@@ -409,7 +424,7 @@ function Today({ ledger, today, faces, now }: { ledger: CreditLedger; today: Cre
   return (
     <Card labelId={id} className="px-3.5 pt-3.5 pb-1.5">
       <div className="flex items-center justify-between gap-3 px-1.5 pb-1.5">
-        <Label id={id}>{t("AI today")}</Label>
+        <Label id={id}>{monthly ? t("Free AI this month") : t("AI today")}</Label>
         {day ? (
           <span className="flex items-center gap-1.5 text-[13px] text-dc-subtle">
             <Clock aria-hidden className="size-3.5 text-muted-foreground" />

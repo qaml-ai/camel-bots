@@ -110,7 +110,7 @@ export class TemplateStarts {
   async lead(owner: string, text: string, viewing?: string): Promise<string | null> {
     const pending = await this.pending(owner);
     if (!pending) return null;
-    const { rows: [bot] } = await this.db.query(`select b.name, a.open_bot, u.preferred_locale from discord_bots b
+    const { rows: [bot] } = await this.db.query(`select b.name, a.open_bot, coalesce(u.preferred_locale, u.locale) as user_locale from discord_bots b
       left join builder_agents a on a.owner = $2 left join users u on u.id = $2 where b.bot = $1`, [pending.bot, owner]);
     if (!bot) return null;
     const mention = /^@([^\s]+)(?:\s+|$)/.exec(text);
@@ -122,6 +122,6 @@ export class TemplateStarts {
     const { rows: [claimed] } = await this.db.query(`update template_starts
       set delivered_at = now(), answer = case when $4 = 'typed' and picked_message is not null and picked_message = $3 then 'picked' else $4 end
       where id = $1 and owner = $2 and delivered_at is null returning picked_message`, [pending.id, owner, words, answer]);
-    return claimed ? templateStartBlock(pending, bot.name, !!claimed.picked_message, { locale: bot.preferred_locale }) : null;
+    return claimed ? templateStartBlock(pending, bot.name, !!claimed.picked_message, { locale: bot.user_locale }) : null;
   }
 }

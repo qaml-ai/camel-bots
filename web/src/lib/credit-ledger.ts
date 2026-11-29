@@ -37,16 +37,19 @@ export function shortDate(iso: string, locale = "en"): string {
 }
 
 /**
- * A time left, as everything about credits says it: "42m" under an hour (rounded up, at least 1), else "6h" (rounded).
- * No clock times: the free day runs on UTC, and an hour count reads the same everywhere.
+ * A time left, as everything about credits says it: "42m" under an hour (rounded up, at least 1), "6h" under a day
+ * (rounded), else "18d" for multi-day monthly resets. No clock times: resets run on UTC, so a count reads the same everywhere.
  */
 export function timeLeft(ms: number, locale = "en"): string {
   const minutes = Math.max(1, Math.ceil(ms / 60_000));
   if (minutes < 60) return translate("{n}m", { n: new Intl.NumberFormat(locale).format(minutes) });
-  return translate("{n}h", { n: new Intl.NumberFormat(locale).format(Math.max(1, Math.round(ms / 3_600_000))) });
+  const hours = Math.max(1, Math.round(ms / 3_600_000));
+  if (hours < 24) return translate("{n}h", { n: new Intl.NumberFormat(locale).format(hours) });
+  const days = Math.max(1, Math.round(ms / 86_400_000));
+  return translate("{n}d", { n: new Intl.NumberFormat(locale).format(days) });
 }
 
-/** When the free day comes back (midnight UTC): "6h", "42m". */
+/** When free AI comes back (midnight UTC for daily, 1st UTC for monthly): "18d", "6h", "42m". */
 export function resetsIn(resetsAt: string, now = Date.now(), locale = "en"): string {
   return timeLeft(Date.parse(resetsAt) - now, locale);
 }
