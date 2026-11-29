@@ -182,7 +182,7 @@ Workers control plane has its own test, `tests/cf-worker-control-plane.test.ts`.
   ask the human to run it or to give you access.
 - **Production changes**: use `infra/apply.sh` for Terraform changes (guarded plan and confirmation).
   A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is production: test before merging.
-- **The ops CLI is read-only except twenty-three commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
+- **The ops CLI is read-only except twenty-four commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
   (changes their spend), `referral void <friend> [reason...]` (removes referral credits), `reward block <user> [reason...]`
   and `reward unblock <user>` (stop/resume earned credits), `reward code new <CODE> [options]` (creates free-credit codes),
   and `reward code disable <CODE>` (stops redemptions), `creator approve <user> [--code CODE] [--note TEXT]`,
@@ -191,7 +191,7 @@ Workers control plane has its own test, `tests/cf-worker-control-plane.test.ts`.
   `creator reject-video <user> <videoId> [--reason not_about_camelbot|missing_basics|not_found|not_new|not_yours|other] [--note TEXT]` (creator decisions and limits), `public off <bot> [--remove] [reason...]` (turns off a public link and optionally removes and blocks its other servers), `public unblock <bot>` (lifts a team block; leaves the link off), `ban user <id> [reason...]` and `ban bot <id|name> [reason...]`
   (ban an account and its bots, or one bot: docs/operations/bans.md), `unban user <id> [reason...]` and `unban bot <id|name> [reason...]`
   (lift them; a bot stays paused), `repair migrations <bot> [--steps <file.json>] [--dry-run] [reason...]` (puts back database steps a live
-  version dropped, as a new version; `--steps` sets the exact lists in the file instead, for a step a version edited after it ran; `--dry-run` alone lists the bots failing on their steps in the last 24 hours), `dms pause <app> <reason...>` and `dms resume <app> [note...]`
+  version dropped, as a new version; `--steps` sets the exact lists in the file instead, for a step a version edited after it ran; `--dry-run` alone lists the bots failing on their steps in the last 24 hours), `repair alarms [--since <ISO>] [--bot <id>] [reason...]` (puts back the alarms dropped since 2026-11-24 whose bots are live and have not set them again, once each; `--dry-run` reads only), `dms pause <app> <reason...>` and `dms resume <app> [note...]`
   (pause or resume every DM from that app; `dms` reads the current stops), `picture remove <id> [reason...]` (deletes a page picture and records who removed it and why),
   and `definitions --apply` (deletes unused agent definitions). `pictures <bot|server|user>` only reads picture rows (no links or bytes). `bans` only reads (what is banned
   now, and the history). Run those only with the operator's own words, when they ask.

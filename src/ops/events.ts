@@ -96,6 +96,9 @@ export type OpsEventKind =
   // or 3 retries, closed with `dropped` set (as Node's Inbox did) so the watcher's inbox_dropped sees them: the count, by
   // kind and reason, and a sample of keys. Lost work; none while dispatch never throws.
   | "inbox_abandoned"
+  // The team's repair of dropped alarms (POST /ops/repair/alarms, not a dry run; src/app/alarm-repair.ts): who, why, how
+  // many put back, skipped and refused. Each alarm put back is its own `alarm_repaired` row.
+  | "alarms_repaired"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned"

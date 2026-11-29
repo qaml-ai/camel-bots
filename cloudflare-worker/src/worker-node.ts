@@ -211,6 +211,7 @@ import { RobloxLinks } from "../../src/app/roblox-links.ts";
 import { Erlc } from "../../src/app/erlc.ts";
 import { Bans } from "../../src/app/bans.ts";
 import { MigrationRepair } from "../../src/app/migration-repair.ts";
+import { AlarmRepair } from "../../src/app/alarm-repair.ts";
 import { SourceRepair } from "../../src/app/source-repair.ts";
 import { createApi } from "../../src/api/api.ts";
 import { Auth, sealWith } from "../../src/api/auth.ts";
@@ -2474,6 +2475,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       sources: (bot, version) => drafts.version(bot, version),
     });
     const sourceRepair = new SourceRepair({ db, bots, drafts });
+    const alarmRepair = schedules ? new AlarmRepair({ db, schedules, node: nodeName }) : undefined;
 
     const oauthCounts = new OAuthCounts({ db, node: nodeName });
     oauth = new OAuth({
@@ -2496,6 +2498,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         code: bots,
         bans,
         migrationRepair,
+        ...(alarmRepair ? { alarmRepair } : {}),
         transcripts: builderCamelRun,
         codeUsers: opsAccess.mcpCodeUsers,
         supportUsers: opsAccess.mcpSupportUsers,
@@ -2808,6 +2811,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         publicLinks,
         bans,
         migrationRepair,
+        ...(alarmRepair ? { alarmRepair } : {}),
         sourceRepair,
         ...(workerdStore ? { storage: workerdStore } : {}),
         ...(builder ? { builder } : {}),
