@@ -254,6 +254,15 @@ test("reads: Twitch's answers shaped for bots, cached, at most readsPerMinute ca
   assert.equal((await twitch.channel("b3", "shroud"))!.login, "shroud");
 });
 
+test("a fresh Worker reconciles without listing subscriptions until the hourly audit", async () => {
+  const { fake, twitch } = await world();
+  const listed = () => fake.calls.filter(call => call.startsWith("GET /helix/eventsub/subscriptions")).length;
+  assert.deepEqual(await twitch.reconcile({ audit: false }), { created: 0, deleted: 0, resolved: 0, full: false });
+  assert.equal(listed(), 0);
+  await twitch.reconcile({ audit: true });
+  assert.equal(listed(), 1);
+});
+
 test("the hourly audit: Twitch's list is the truth: failed, unwanted and duplicate subscriptions go, a wanted one the table lost comes back", async () => {
   const { db, fake, twitch, release } = await world();
   fake.user("shroud", "1001");

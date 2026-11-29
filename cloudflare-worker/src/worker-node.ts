@@ -295,6 +295,7 @@ import {
   type PoolPresenceAnswer,
 } from "./app-gateway-pool-do.ts";
 import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
+import { createServerCommandWorker, enqueueJoinedGuild, roundJobs, runRound, type WorkerRounds } from "./worker-rounds.ts";
 import {
   RequestScope,
   packScheduleQueueJobs,
@@ -1071,6 +1072,7 @@ export class WorkerInbox {
 
 /** Assembled pure-Workers control-plane node with full production parity. */
 export interface WorkerNode {
+  readonly rounds?: WorkerRounds;
   readonly env: WorkerEnv;
   readonly db?: Db;
   readonly blobsStore?: R2ObjectStore;
@@ -1519,6 +1521,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   };
 
   let dispatcher: Dispatcher | undefined;
+  let rounds: WorkerRounds | undefined;
   let schedules: Schedules | undefined;
   let sharedThreads: ThreadMap | undefined;
   let botMessages: BotMessageOptions | undefined;
@@ -1858,6 +1861,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const madeWithOff = paidCredits
       ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
       : undefined;
+    rounds = { serverProfiles, registrar, serverCommands: createServerCommandWorker(db, registrar, apps, directory) };
 
     // A builder turn's referral qualification (src/api/builder.ts `counted`) runs in the background: kept here so the
     // request's scope drains it before the pool closes, instead of a `void` that `db.end()` could cut.
@@ -2992,6 +2996,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   return {
     env,
     db,
+    rounds,
     blobsStore,
     picturesStore,
     workerd,
@@ -3505,6 +3510,7 @@ async function handleGatewayDispatch(
           const vis = channelVisibility(type, data);
           if (vis) await node.directory.channelVisibility?.(null, vis).catch(() => {});
           if (type === "GUILD_CREATE") await node.directory.rolesChanged?.(d.id, null).catch(() => {});
+          if (type === "GUILD_CREATE") await enqueueJoinedGuild(node, d.id, data, track);
         }
       } else if (type === "GUILD_DELETE") {
         const d = data as { id?: unknown; unavailable?: boolean };
@@ -4758,6 +4764,8 @@ export async function runWorkerScheduled(
               ? [{ body: { kind: "owner_notices_tick" as const } }] : []),
             // The money jobs (src/app/money-tick.ts): every 5 minutes, two past; MONEY_JOBS=off enqueues none.
             ...(moneyJobsMode(env.MONEY_JOBS) !== "off" && moneyTickDue(now) ? [{ body: { kind: "money_tick" as const, at: now.getTime() } }] : []),
+            // node.ts's other background rounds (cloudflare-worker/src/worker-rounds.ts).
+            ...roundJobs(now, { twitch: Boolean(node.twitch) }),
           ]),
           sendQueueBatches(env.JOBS_QUEUE, [
             { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
@@ -5281,6 +5289,8 @@ export async function handleWorkerQueue(
 
           if (job.kind === "feeds_tick") {
             if (node.feeds) await node.feeds.tick();
+          } else if (job.kind === "round") {
+            await runRound(job, node);
           } else if (job.kind === "help_deliver") {
             if (node.help) await node.help.deliver();
           } else if (job.kind === "managers_sweep") {

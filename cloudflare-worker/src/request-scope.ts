@@ -140,7 +140,11 @@ export interface ScheduleDispatchItem {
   alreadyInInbox?: boolean;
 }
 
+/** node.ts's background rounds that no other Worker job runs (cloudflare-worker/src/worker-rounds.ts). */
+export type RoundName = "server_profiles" | "server_profiles_backfill" | "server_commands" | "guild_commands" | "twitch";
+
 export type WorkerQueueJob =
+  | { kind: "round"; round: RoundName; guild?: string; audit?: boolean }
   | { kind: "schedule"; key: string; events: BotEvent[]; alreadyInInbox?: boolean }
   | { kind: "schedule_batch"; items: ScheduleDispatchItem[] }
   | { kind: "schedule_claim"; round?: number; /** Asked by an alarm set for the job's second (Schedules.onSet), not the cron. */ wake?: true }

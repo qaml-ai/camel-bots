@@ -599,14 +599,14 @@ export class Twitch {
   }
 
   /** Look logins up, then make the subscriptions match the follows. One at a time on this node; null: another node's turn. */
-  reconcile(): Promise<{ created: number; deleted: number; resolved: number; full: boolean } | null> {
-    const running = this.#running ??= this.#reconcile()
+  reconcile(options: { audit?: boolean } = {}): Promise<{ created: number; deleted: number; resolved: number; full: boolean } | null> {
+    const running = this.#running ??= this.#reconcile(options)
       .catch(error => { log("twitch_reconcile_failed", { error: (error as Error).message.slice(0, 300) }); throw error; })
       .finally(() => { this.#running = undefined; });
     return running as Promise<{ created: number; deleted: number; resolved: number; full: boolean } | null>;
   }
 
-  async #reconcile() {
+  async #reconcile(options: { audit?: boolean }) {
     if (!(await this.#lease())) return null;
     const { db, api, callbackUrl, eventsubSecret } = this.#options;
     const resolved = await this.#resolve();
@@ -614,7 +614,7 @@ export class Twitch {
       select distinct f.broadcaster_id, e.action from twitch_follows f join bot_releases r using (bot), unnest(f.events) e(action)
       where f.broadcaster_id is not null`);
     const wanted = new Set(wantedRows.map(row => `${EVENT_TYPES[row.action]}:${row.broadcaster_id}`));
-    if (this.#auditDue || Date.now() - this.#auditedAt > 3600_000) await this.#audit(wanted);
+    if (this.#auditDue || (options.audit ?? Date.now() - this.#auditedAt > 3600_000)) await this.#audit(wanted);
     const { rows: have } = await db.query<{ id: string; type: string; broadcaster_id: string }>("select id, type, broadcaster_id from twitch_subscriptions");
     const had = new Set(have.map(row => `${row.type}:${row.broadcaster_id}`));
     let created = 0, deleted = 0, full = false;
