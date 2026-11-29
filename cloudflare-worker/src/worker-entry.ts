@@ -9,6 +9,7 @@
 export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export { BotLimitsDO } from "./bot-limits-do.ts";
+export { PublicRateLimitDO } from "./public-rate-limit-do.ts";
 
 import type {
   WorkerEnv,

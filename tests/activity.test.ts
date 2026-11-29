@@ -922,16 +922,19 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.deepEqual(logs.find(l => l.type === "activity_session_failed"), { type: "activity_session_failed", app: OWN, stage: "exchange", reason: "activity_code" });
     assert.deepEqual(logs.find(l => l.type === "activity_bot_chosen"), { type: "activity_bot_chosen", app: APP, bot: ALPHA, rights: "member" });
   });
-  await t.test("the session log keeps distinct HTTP(S) ancestor origins in order", async t => {
+  await t.test("the session log keeps distinct Discord HTTPS ancestor origins in order", async t => {
     const lines: string[] = []; t.mock.method(console, "log", (line: string) => lines.push(line));
     const f = fixture(); f.place(APP, "dm", null);
     const start = (ancestors: string[]) => f.request("/session", { app: APP, instance: "dm", code: f.people[0].code, ancestors });
-    const origins = ["https://discord.com", "http://localhost:8080"];
-    assert.equal((await start([origins[0], "https://discord.com/path", origins[0], "file://", origins[1]])).status, 200);
+    const origins = ["https://discord.com", `https://${APP}.discordsays.com`];
+    assert.equal((await start([origins[0], origins[0], origins[1]])).status, 200);
     const started = lines.map(line => JSON.parse(line)).find(l => l.type === "activity_session_started");
     assert.deepEqual(started.ancestors, origins); assert.equal(started.empty, "dm");
     fails(await start(Array(6).fill(origins[0])), 400, "invalid_request");
     fails(await start(["x".repeat(201)]), 400, "invalid_request");
+    for (const ancestor of ["https://discord.com/path", "file://", "http://localhost:8080", "https://discordsays.com.evil.test", "https://evil.test"]) {
+      fails(await start([ancestor]), 400, "invalid_request");
+    }
     assert.equal(f.state.exchanges, 1);
   });
   await t.test("the eleventh session for one person waits until the next minute", async t => {
@@ -949,7 +952,11 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     const secrets = t.mock.method(apps, "clientSecret");
     const f = fixture(), spent = randomBytes(15).toString("hex");
     f.place(APP, "dm", null);
-    const attempt = (ip: string, app = APP, code = spent) => f.request("/session", { app, code, instance: "dm" }, undefined, { "cf-connecting-ip": ip });
+    let attempts = 0;
+    const attempt = (ip: string, app = APP, code = spent) => {
+      attempts++;
+      return f.request("/session", { app, code, instance: "dm" }, undefined, { "cf-connecting-ip": ip });
+    };
     const ip = "2001:db8::1";
     for (const app of [APP, OWN, UNKNOWN]) for (const code of ["a".repeat(19), "a".repeat(65), "-".repeat(30)]) {
       fails(await attempt(ip, app, code), 400, "invalid_request");
@@ -967,7 +974,7 @@ test("Discord Activity sessions, bot selection and page routes", async t => {
     assert.equal(f.state.exchanges, 41);
     assert.deepEqual(takeLimitHits(), [{ limit: "activity_refused_codes", bot: null, owner: null, value: 20, n: 1 }]);
     assert.equal(secrets.mock.callCount(), 0);
-    for (let i = 42; i < 600; i++) busy(await attempt(ip));
+    while (attempts < 600) busy(await attempt(ip));
     const r = await attempt("2001:0db8:0:0::2");
     fails(r, 429, "activity_rate_limited", "Too many tries. Wait a minute, then open it again."); assert.equal(r.retry, "48");
     assert.ok(takeLimitHits().some(hit => hit.limit === "activity_sessions_address"));

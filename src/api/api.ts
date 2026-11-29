@@ -38,9 +38,10 @@ import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
 import { ClientLimit, clientNetwork } from "./client-limit.ts";
-import { APP_ERROR_PER_CLIENT, routeOf } from "../ops/events.ts";
+import { routeOf } from "../ops/events.ts";
+import { PublicApiLimits, TELEMETRY_BODY_BYTES, type PublicRequestLimiter } from "./public-limits.ts";
 import type { Help } from "./help.ts";
-import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
+import { ApiError, badRequest, body, bodyLimited, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import { ConfigKeySchema } from "../runtime/config-schema.ts";
 import { selectedTestSettings, testSettingsHash } from "../app/bot-config.ts";
@@ -74,6 +75,8 @@ const ActivityPageCallInput = PublicPageCallInput.partial({ guild: true }).meta(
 export interface ApiConfig {
   /** The clock the per-minute client limits read (default Date.now): a test pins it, so a minute never rolls mid-test. */
   now?: () => number;
+  /** Workers use durable counters shared across requests and colos. Node defaults to process-local limits. */
+  publicRequestLimiter?: PublicRequestLimiter;
   publicLinks?: PublicLinks;
   journey?: import("../journey/journey.ts").BotJourney;
   auth: Auth;
@@ -295,10 +298,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * POST /api/app-error and /activity/api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send
    * one). An Activity's client is its person when it has a session: everyone in Discord comes through its proxy's addresses.
    */
-  const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT, clock);
-  const checkAppErrorLimit = (key: string) => {
-    if (!appErrors.take(key)) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
-  };
+  const publicLimits = config.publicRequestLimiter ?? new PublicApiLimits(clock);
   let cachedOpsTools: ReturnType<typeof opsTools> | undefined;
   const getOpsTools = () =>
     (cachedOpsTools ??= config.ops
@@ -1062,10 +1062,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   // The front door's counts (src/api/front-door.ts): views of / signed out and its sign-ins, by how the visit came. No
-  // session needed, and nothing about who sent one is kept or logged (its address only caps it, in memory). Past a
+  // session needed, and no raw address is kept or logged. Workers use a hashed-key Durable Object budget. Past a
   // client's or the node's limit a minute, 429 and not counted.
   route("POST", "/api/front-door", async request => {
-    const { event, source } = await body(request, S.FrontDoorEvent);
+    await publicLimits.take("front_door", clientIp(request));
+    const { event, source } = await bodyLimited(request, S.FrontDoorEvent, TELEMETRY_BODY_BYTES);
     if (config.frontDoor && !(await config.frontDoor.add(event, source, clientIp(request)))) {
       throw new ApiError(429, "front_door_limited", "Too many at once. Try again in a minute.", undefined, 60 - new Date().getUTCSeconds());
     }
@@ -1278,8 +1279,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
   route("POST", "/api/app-error", async (request, _params, context) => {
-    const report = await body(request, S.AppError);
-    checkAppErrorLimit(clientIp(request));
+    await publicLimits.take("app_error", clientIp(request));
+    const report = await bodyLimited(request, S.AppError, TELEMETRY_BODY_BYTES);
     auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
@@ -1660,9 +1661,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     };
     route("POST", "/activity/api/session", async request => json(await activities.start(request)));
     route("POST", "/activity/api/app-error", async request => {
-      const report = await body(request, S.AppError);
       const row = await activities.session(request).catch(() => null);
-      checkAppErrorLimit(row ? `activity:${row.user_id}` : clientIp(request));
+      await publicLimits.take("app_error", row ? `activity:${row.user_id}` : clientIp(request));
+      const report = await bodyLimited(request, S.AppError, TELEMETRY_BODY_BYTES);
       auth.appError(row?.user_id ?? null, report, request, "activity");
       return new Response(null, { status: 204 });
     });

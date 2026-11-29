@@ -55,6 +55,7 @@ import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
 import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
 import { sweepActivities } from "../../src/api/activity.ts";
+import { createPublicRequestLimiter } from "./public-rate-limit-do.ts";
 import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
@@ -495,6 +496,8 @@ export interface WorkerEnv {
   APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
   /** One Durable Object per bot: its abuse caps' windows across isolates (bot-limits-do.ts). Unbound: caps are per isolate. */
   BOT_LIMITS?: DurableObjectNamespaceLike;
+  /** Atomic public-request budgets shared across isolates and colos, one DO per hashed client/key. */
+  PUBLIC_LIMITS?: DurableObjectNamespaceLike;
   VOICE_SERVICE?: FetcherLike;
   DISPATCH_SERVICE?: FetcherLike;
   JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
@@ -2949,7 +2952,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     api = createApi({
-      ...(activity ? { activity } : {}),
+      ...(activity ? { activity: { ...activity, startLimiter: createPublicRequestLimiter(env.PUBLIC_LIMITS, { secret: env.INTERNAL_SECRET }) } } : {}),
+      publicRequestLimiter: createPublicRequestLimiter(env.PUBLIC_LIMITS, { secret: env.INTERNAL_SECRET }),
       sharedActivity: activityLaunch.sharedKnown,
       publicLinks,
       ...(pagePictures ? { pagePictures } : {}),
