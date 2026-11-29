@@ -296,7 +296,7 @@ test("alarms: set, replaced and cancelled by name beside schedules, up to the mo
   assert.deepEqual(await schedules.claimDue(500), []);
   const a0 = alarms.find(event => event.bot === "b" && event.name === "a0")!;
   assert.equal((await row("a0")).claim, a0.claim);
-  assert.equal((await row("a0")).attempts, 1);
+  assert.equal((await row("a0")).attempts, 0, "a claim is not a start");
   assert.ok((await row("a0")).next_at.getTime() > Date.now() + SCHEDULE_LIMITS.alarmLeaseMs - 5_000);
 
   // The owner runs a claim that still holds its alarm, marking it taken (a forged claim runs nothing). A taken alarm is
@@ -304,16 +304,25 @@ test("alarms: set, replaced and cancelled by name beside schedules, up to the mo
   assert.equal(await schedules.take({ ...a0, claim: "forged" }), false);
   assert.equal(await schedules.take(a0), true);
   assert.ok((await row("a0")).taken_at);
+  assert.equal((await row("a0")).attempts, 1, "a take is a start");
   assert.deepEqual(await schedules.claimDue(500), []);
   assert.equal(await schedules.take(a0), true);
+  assert.equal((await row("a0")).attempts, 1, "the same claim taken again is the same start");
   await schedules.done(a0);
   assert.equal(await row("a0"), undefined);
   assert.equal(await schedules.take(a0), false);
-  // Taken and never done (its retries given up on): dropped once due an hour later.
+  // Taken and never done (its owner died with it): released once due an hour later, its claim cleared, and claimed again
+  // by the next claim; the lost run's claim takes nothing.
   const a5 = alarms.find(event => event.bot === "b" && event.name === "a5")!;
   assert.equal(await schedules.take(a5), true);
   await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a5'");
   assert.deepEqual(await schedules.claimDue(10), []);
+  assert.deepEqual([(await row("a5")).claim, (await row("a5")).taken_at, (await row("a5")).attempts], [null, null, 1]);
+  assert.equal(await schedules.take(a5), false);
+  const [a5again] = await schedules.claimDue(10);
+  assert.equal(a5again!.name, "a5");
+  assert.equal(await schedules.take(a5again!), true);
+  await schedules.done(a5again!);
   assert.equal(await row("a5"), undefined);
   // Cancelled or replaced while in flight: the claim no longer holds it.
   const a2 = alarms.find(event => event.bot === "b" && event.name === "a2")!, a3 = alarms.find(event => event.bot === "b" && event.name === "a3")!;
@@ -326,7 +335,8 @@ test("alarms: set, replaced and cancelled by name beside schedules, up to the mo
   assert.equal(await schedules.take({ kind: "schedule", bot: "b", name: "s0", at: 0, scheduledAt: 0, firedAt: 0, guild: null, channel: null, user: null }), true);
 
   // A claim whose event never reached the owner lapses: the alarm is claimed again with a new token, and the old
-  // claim, arriving late, runs nothing. After its last attempt it is dropped.
+  // claim, arriving late, runs nothing. However often that happens (the queue's delay, not the bot's), it is kept:
+  // only starts count, and it is dropped after `alarmAttempts` of them (tests/schedule-alarm-attempts.test.ts).
   const a4 = alarms.find(event => event.bot === "b" && event.name === "a4")!;
   await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a4'");
   const [again] = await schedules.claimDue(10);
@@ -334,13 +344,11 @@ test("alarms: set, replaced and cancelled by name beside schedules, up to the mo
   assert.notEqual(again.claim, a4.claim);
   assert.equal(again.scheduledAt, a4.scheduledAt);
   assert.equal(await schedules.take(a4), false);
-  for (let attempt = 2; attempt < SCHEDULE_LIMITS.alarmAttempts; attempt++) {
+  for (let lapse = 2; lapse <= SCHEDULE_LIMITS.alarmAttempts + 2; lapse++) {
     await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a4'");
-    assert.equal((await schedules.claimDue(10)).length, 1);
+    assert.equal((await schedules.claimDue(10)).length, 1, `lapse ${lapse}`);
   }
-  await db.query("update bot_schedules set next_at = now() where bot = 'b' and name = 'a4'");
-  assert.deepEqual(await schedules.claimDue(10), []);
-  assert.equal(await row("a4"), undefined);
+  assert.deepEqual([(await row("a4")).attempts, (await row("a4")).taken_at], [0, null]);
 });
 
 test("scheduler: an alarm set on this node wakes it, to fire within its second; one missed while no scheduler ran fires late when one starts", async t => {

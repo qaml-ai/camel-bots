@@ -43,6 +43,7 @@ export {
   readSharedAppFlags,
   runWorkerScheduled,
   scheduleDispatchItem,
+  settleThrownAlarm,
   wrapFetchForWorkers,
   ALARM_WAKE_WITHIN_MS,
   INBOX_ABANDON_BATCH,

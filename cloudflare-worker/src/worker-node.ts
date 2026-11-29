@@ -1448,7 +1448,15 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
     if (dispatcher) {
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
-      const result = await dispatcher.dispatch(eventWithDelivery);
+      let result;
+      try {
+        result = await dispatcher.dispatch(eventWithDelivery);
+      } catch (error) {
+        // A throw is the platform's (the bot's own failures come back as outcomes): an alarm is released to fire again
+        // rather than left claimed or taken, to be dropped an hour on; the inbox row is done with (no retry of this claim).
+        if (await settleThrownAlarm(schedules, event, error)) return;
+        throw error;
+      }
       if (!result.ran && !result.skipped && !result.recorded) {
         const expectedDrop =
           result.reason === "the bot is paused" ||
@@ -4314,6 +4322,27 @@ export const SCHEDULE_BATCH_CONCURRENCY = 8;
 export const ALARM_WAKE_WITHIN_MS = 60_000;
 /** event_inbox rows the cron gives up on per tick (step 4b): a backlog drains over a few ticks, each one counted. */
 export const INBOX_ABANDON_BATCH = 200;
+
+/**
+ * A dispatch that threw (the shard or workerd, the database, a Durable Object: never the bot's code, whose failures are
+ * outcomes) for an alarm: release the alarm (Schedules.release) so it fires again after `alarmReleaseMs` with its claim
+ * cleared, and say so. True when it was released: the throw is then handled, and the event's inbox row is done with.
+ * False for anything else (the caller rethrows): a repeating schedule's tick is one tick, and the inbox's retries cover
+ * a message; an alarm whose claim no longer matches was replaced or claimed again, and needs nothing.
+ */
+export async function settleThrownAlarm(schedules: Pick<Schedules, "release"> | undefined, event: BotEvent, error: unknown): Promise<boolean> {
+  if (!schedules || event.kind !== "schedule" || !event.once || !event.claim) return false;
+  const message = error instanceof Error ? error.message : String(error);
+  try {
+    const released = await schedules.release(event);
+    console.warn(JSON.stringify({ type: "cf_worker_alarm_released", bot: event.bot, name: event.name, released, error: message.slice(0, 300) }));
+    return released;
+  } catch (releaseError) {
+    // Left claimed: its lease lapses and it is claimed again, no attempt counted; taken, it is released in an hour.
+    console.error(JSON.stringify({ type: "cf_worker_alarm_release_failed", bot: event.bot, name: event.name, error: releaseError instanceof Error ? releaseError.message : String(releaseError) }));
+    return false;
+  }
+}
 
 /** A claimed event as one queue item, keyed once per schedule time (or alarm claim) so a retry never runs it twice. */
 export function scheduleDispatchItem(event: ScheduleEvent): ScheduleDispatchItem {
