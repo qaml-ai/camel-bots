@@ -150,9 +150,12 @@ The package is ready except for the demo video, the domain token and the reviewe
    `plugin.json` and upload the ZIP again.
 9. **Submit** for review with the attestations. Once approved, select Publish.
 
-Keep the reviewer account, its password and greeter for later reviews. Setting a new password
-(`infra/reviewer.sh` with a new PASSWORD_FILE) signs its password sessions out; update Review details when you do. After
-publication OpenAI rescans the server daily; tool changes go live after its checks, with no new ZIP.
+Keep the reviewer account, its password and greeter for later reviews. **Password rotation does not work yet:**
+`infra/reviewer.sh` needs a running ECS task to reach the database and every `camel-bots` service is idle since the move
+to Workers, so the wrapper exits without doing anything. Do not plan a rotation around it. Reviewer provisioning and
+rotation are a follow-up (see [the migration audit](../../docs/operations/workers-migration-cleanup.md)); the account
+tooling added for scanners covers a different account type. After publication OpenAI rescans the server daily; tool
+changes go live after its checks, with no new ZIP.
 
 ## Test cases
 

@@ -86,7 +86,8 @@ production configurer was found in this repository; this audit does not inspect 
   `applyAllowances` and keep that switch (`Creators.reconcile` calls it).
 - Grants are idempotent by key (purchases, referrals and rewards each reserve before granting and retry safely).
 - Rollback is camelRun's metering switch (`PUT /v1/end-user-settings {"enabled": false}`); camelBots keeps no budgets of
-  its own to fall back on.
+  its own to fall back on. **Historical (v1):** this described the pre-Worker credit path and is kept for the October
+  2026 incident. The current Worker ledger has its own rollback — see [rolling back credits](operations/staged-rollouts.md#rolling-back-credits).
 
 ## Gaps and open questions
 
