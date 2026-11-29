@@ -44,6 +44,7 @@ import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parse
 import { limitHit } from "../ops/limit-hits.ts";
 import { serverCommandCaller, serverCommandPaths, type ServerCommands } from "./server-commands.ts";
 import type { BotModal, ServerCommand } from "../types.ts";
+import { unionWindows } from "../shared/time-windows.ts";
 
 class CamelRuleError extends HostError {
   constructor(rule: CamelRule) { super(camelRuleMessage[rule]); }
@@ -138,6 +139,34 @@ export class SendLimiter {
       const recent = this.#recent.get(bot), i = recent?.lastIndexOf(at) ?? -1;
       if (i >= 0) recent!.splice(i, 1);
     };
+  }
+
+  /**
+   * The windows of `bot` and of its sub-keys (`<bot>:public`, `<bot>:<channel>`, `<bot>:viewer:<user>`): each key's
+   * timestamps still within the window, for a store that holds a bot's windows across the processes serving it
+   * (cloudflare-worker/src/bot-limits-do.ts). Empty keys are left out.
+   */
+  windows(bot: string, now = Date.now()): Record<string, number[]> {
+    const out: Record<string, number[]> = {};
+    const prefix = `${bot}:`;
+    for (const [key, times] of this.#recent) {
+      if (key !== bot && !key.startsWith(prefix)) continue;
+      const recent = times.filter((t) => t > now - this.#windowMs);
+      if (recent.length) out[key] = recent;
+    }
+    return out;
+  }
+
+  /**
+   * What the store knows of these keys, joined to what this process took (unionWindows: a multiset, in order), trimmed
+   * to the window. The caps then count every process's actions, not only this one's.
+   */
+  merge(windows: Record<string, number[]>, now = Date.now()): void {
+    for (const [key, theirs] of Object.entries(windows)) {
+      const joined = unionWindows(this.#recent.get(key) ?? [], theirs, now - this.#windowMs);
+      if (joined.length) this.#recent.set(key, joined);
+      else this.#recent.delete(key);
+    }
   }
 
   /** As `take`, but false (and nothing taken) past the limit. */

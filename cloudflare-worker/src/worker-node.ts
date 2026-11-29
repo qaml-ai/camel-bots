@@ -51,6 +51,7 @@ import {
 } from "../../src/analytics/index.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
+import { createBotLimitsSync } from "./bot-limits-do.ts";
 import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
@@ -475,6 +476,8 @@ export interface WorkerEnv {
   CAMELRUN_INGRESS?: FetcherLike;
   SHARED_GATEWAY?: DurableObjectNamespaceLike;
   APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
+  /** One Durable Object per bot: its abuse caps' windows across isolates (bot-limits-do.ts). Unbound: caps are per isolate. */
+  BOT_LIMITS?: DurableObjectNamespaceLike;
   VOICE_SERVICE?: FetcherLike;
   DISPATCH_SERVICE?: FetcherLike;
   JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
@@ -1944,10 +1947,25 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       } catch {
         parsedBreaker = undefined;
       }
+      // A bot's caps across isolates (H6): its Discord limiters and its fetch cap are read from its BotLimitsDO before
+      // each of its events and written back after. Unbound (tests, a deploy without the DO): per isolate, as before.
+      const botLimits = env.BOT_LIMITS
+        ? createBotLimitsSync(env.BOT_LIMITS, {
+            actions: isolateLimiters.limiter,
+            creates: isolateLimiters.createLimiter,
+            moderation: isolateLimiters.moderationLimiter,
+            deletes: isolateLimiters.deleteLimiter,
+            dms: isolateLimiters.dmLimiter,
+            joins: isolateLimiters.joinLimiter,
+            pings: isolateLimiters.pingLimiter,
+            fetch: outbound,
+          }, { ...(internalSecret ? { secret: internalSecret } : {}) })
+        : undefined;
       dispatcher = new Dispatcher({
         copies,
         testServers,
         publicUrl,
+        ...(botLimits ? { limits: botLimits } : {}),
         node: nodeName,
         db,
         store,

@@ -112,6 +112,11 @@
       {
         "name": "APP_GATEWAY_POOL",
         "class_name": "AppGatewayPoolDO"
+      },
+      // One per bot: its abuse caps' windows across every isolate serving it (src/bot-limits-do.ts).
+      {
+        "name": "BOT_LIMITS",
+        "class_name": "BotLimitsDO"
       }
     ]
   },
@@ -120,6 +125,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["SharedGatewayDO", "AppGatewayPoolDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["BotLimitsDO"]
     }
   ],
 

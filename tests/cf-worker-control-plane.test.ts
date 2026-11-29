@@ -203,6 +203,7 @@ describe("Cloudflare Workers pure control plane", () => {
       [
         ["SHARED_GATEWAY", "SharedGatewayDO"],
         ["APP_GATEWAY_POOL", "AppGatewayPoolDO"],
+        ["BOT_LIMITS", "BotLimitsDO"],
       ],
     );
     assert.deepEqual((config.triggers as { crons: string[] }).crons, ["* * * * *"]);

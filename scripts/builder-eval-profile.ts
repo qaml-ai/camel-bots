@@ -87,6 +87,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   WORKERD: infrastructure("Cloudflare Workers Service Binding to camel-bots-workerd is only available in the Workers runtime."),
   APPS_RECONCILE_URL: infrastructure("The gateway pool uses this endpoint to fetch its assigned apps."),
   APP_GATEWAY_POOL: infrastructure("Binds the Worker's Durable Objects for own-app gateways."),
+  BOT_LIMITS: infrastructure("Binds the Worker's per-bot Durable Objects holding abuse-cap windows across isolates."),
   APP_GATEWAY_POOLS: infrastructure("Sizes the Worker's pool of own-app gateways."),
   APP_POOL_COUNT: infrastructure("Sets the pool count used by own-app gateway objects."),
   APP_STATUS_URL: infrastructure("Routes gateway status updates to the control plane."),

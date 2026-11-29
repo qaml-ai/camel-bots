@@ -1,0 +1,160 @@
+// A bot's abuse caps across isolates (cloudflare-worker/src/bot-limits-do.ts). On Workers a bot's events run in many
+// isolates, each with its own SendLimiter windows (src/discord/host.ts) and Outbound minute (src/app/outbound.ts), so a
+// bot that spread its sends got the cap times the isolates. BotLimitsDO holds one bot's windows; an invocation syncs
+// them before and after each of the bot's events (Dispatcher.withLimits), so every isolate's limiters count what the
+// others took. No Postgres: a mock DO storage.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  BOT_LIMITS_MAX_KEYS,
+  BotLimitsController,
+  BotLimitsDO,
+  createBotLimitsSync,
+  mergeWindows,
+  type BotLimitWindows,
+} from "../cloudflare-worker/src/bot-limits-do.ts";
+import type { DurableObjectStateLike, DurableObjectStorageLike } from "../cloudflare-worker/src/gateway-do.ts";
+import { SendLimiter } from "../src/discord/host.ts";
+import { Outbound } from "../src/app/outbound.ts";
+
+class MockStorage implements DurableObjectStorageLike {
+  readonly data = new Map<string, unknown>();
+  async get<T = unknown>(key: string): Promise<T | undefined> { return this.data.get(key) as T | undefined; }
+  async put<T = unknown>(key: string, value: T): Promise<void> { this.data.set(key, structuredClone(value)); }
+  async delete(key: string | string[]): Promise<boolean | number> { return Array.isArray(key) ? key.filter((k) => this.data.delete(k)).length : this.data.delete(key); }
+  async setAlarm(): Promise<void> {}
+  async deleteAlarm(): Promise<void> {}
+}
+
+const state = (storage = new MockStorage()): DurableObjectStateLike & { storage: MockStorage } => ({ storage, waitUntil() {} });
+
+/** A namespace of real BotLimitsDOs, one per name, sharing nothing but the fake network. */
+function namespace(secret?: string) {
+  const objects = new Map<string, BotLimitsDO>();
+  const storages = new Map<string, MockStorage>();
+  let calls = 0;
+  return {
+    calls: () => calls,
+    storages,
+    ns: {
+      idFromName: (name: string) => ({ toString: () => name }),
+      get: (id: { toString(): string }) => ({
+        fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          calls++;
+          const name = id.toString();
+          let object = objects.get(name);
+          if (!object) {
+            const storage = new MockStorage();
+            storages.set(name, storage);
+            objects.set(name, object = new BotLimitsDO(state(storage), secret ? { INTERNAL_SECRET: secret } : {}));
+          }
+          return object.fetch(new Request(String(input), init));
+        },
+      }),
+    },
+  };
+}
+
+describe("BotLimitsDO", () => {
+  it("mergeWindows unions a timestamp once, in order, within the hour, bounded in keys", () => {
+    const now = 1_700_000_000_000;
+    const merged = mergeWindows(
+      { actions: { b1: [now - 5_000, now - 1_000], "b1:ch": [now - 10] } },
+      { actions: { b1: [now - 1_000, now - 2_000, now - 3_700_000, Number.NaN] }, pings: { "b1:ch": [now - 100] } },
+      now,
+    );
+    assert.deepEqual(merged, { actions: { b1: [now - 5_000, now - 2_000, now - 1_000], "b1:ch": [now - 10] }, pings: { "b1:ch": [now - 100] } });
+    // Multisets: three actions in one millisecond stay three, and syncing the same windows again adds nothing.
+    const burst = mergeWindows({ actions: { b1: [now, now, now] } }, { actions: { b1: [now, now] } }, now);
+    assert.deepEqual(burst, { actions: { b1: [now, now, now] } });
+    assert.deepEqual(mergeWindows(burst, burst, now), burst);
+    const many: Record<string, number[]> = { b1: [now] };
+    for (let i = 0; i < BOT_LIMITS_MAX_KEYS + 20; i++) many[`b1:${i}`] = [now - i];
+    const bounded = mergeWindows({}, { actions: many }, now);
+    assert.equal(Object.keys(bounded.actions!).length, BOT_LIMITS_MAX_KEYS);
+    assert.ok(bounded.actions!.b1, "the bot's own key stays");
+    assert.ok(bounded.actions!["b1:0"] && !bounded.actions!["b1:519"], "the least recent sub-keys go");
+  });
+
+  it("the DO joins each sync to what it holds, persists it, and asks for the secret", async () => {
+    const ctx = state();
+    const object = new BotLimitsDO(ctx, { INTERNAL_SECRET: "s" });
+    const headers = { "content-type": "application/json", "x-internal-secret": "s" };
+    const now = Date.now();
+    const post = (windows: BotLimitWindows, h: Record<string, string> = headers) =>
+      object.fetch(new Request("https://do/sync", { method: "POST", headers: h, body: JSON.stringify({ windows }) }));
+    assert.equal((await post({}, { "content-type": "application/json" })).status, 403);
+    const first = await post({ actions: { b1: [now - 100] } });
+    assert.deepEqual(await first.json(), { windows: { actions: { b1: [now - 100] } } });
+    const second = await post({ actions: { b1: [now - 50] }, fetch: { b1: [now - 10] } });
+    assert.deepEqual(await second.json(), { windows: { actions: { b1: [now - 100, now - 50] }, fetch: { b1: [now - 10] } } });
+    assert.deepEqual(ctx.storage.data.get("windows"), { actions: { b1: [now - 100, now - 50] }, fetch: { b1: [now - 10] } });
+    // A new instance over the same storage (an eviction) holds the same windows.
+    const again = new BotLimitsController(ctx.storage);
+    assert.deepEqual(await again.status(), { limiters: 2, keys: 2, timestamps: 3 });
+    assert.equal((await object.fetch(new Request("https://do/sync", { method: "POST", headers, body: "[]" }))).status, 400);
+  });
+
+  it("two isolates share one bot's cap: what one took counts against the other, and the DM, ping and fetch windows ride along", async () => {
+    const { ns, storages, calls } = namespace("s");
+    const isolate = () => {
+      const limiters = {
+        actions: new SendLimiter({ limit: 5, windowMs: 10_000, what: "actions" }),
+        dms: new SendLimiter({ limit: 2, windowMs: 60_000, what: "DMs" }),
+        pings: new SendLimiter({ limit: 1, windowMs: 3_600_000, what: "pings" }),
+        fetch: new Outbound({ perMinute: 3 }),
+      };
+      return { limiters, sync: createBotLimitsSync(ns, limiters, { secret: "s" }) };
+    };
+    const a = isolate(), b = isolate();
+    // Isolate A: three actions, one DM (its public key), one ping in a channel, then its event ends and it publishes.
+    await a.sync.sync("bot1");
+    for (let i = 0; i < 3; i++) assert.equal(a.limiters.actions.tryTake("bot1"), true);
+    assert.equal(a.limiters.dms.tryTake("bot1:public"), true);
+    assert.equal(a.limiters.pings.tryTake("bot1:chan9"), true);
+    await a.sync.sync("bot1");
+    // Isolate B starts an event for the same bot: it has room for two actions, one DM, no ping in that channel.
+    await b.sync.sync("bot1");
+    assert.equal(b.limiters.actions.tryTake("bot1"), true);
+    assert.equal(b.limiters.actions.tryTake("bot1"), true);
+    assert.equal(b.limiters.actions.tryTake("bot1"), false, "the cap counts A's three");
+    assert.equal(b.limiters.dms.tryTake("bot1:public"), true);
+    assert.equal(b.limiters.dms.tryTake("bot1:public"), false);
+    assert.equal(b.limiters.pings.tryTake("bot1:chan9"), false, "A pinged that channel");
+    assert.equal(b.limiters.pings.tryTake("bot1:chan2"), true, "another channel is free");
+    // Another bot's windows are another DO's: untouched.
+    await b.sync.sync("bot2");
+    assert.equal(b.limiters.actions.tryTake("bot2"), true);
+    assert.deepEqual([...storages.keys()], ["bot1", "bot2"]);
+    // B publishes; A's next event sees B's two actions on top of its own three: full.
+    await b.sync.sync("bot1");
+    await a.sync.sync("bot1");
+    assert.equal(a.limiters.actions.tryTake("bot1"), false);
+    assert.ok(a.limiters.actions.msUntilRoom("bot1") > 0);
+    assert.deepEqual(Object.keys(a.limiters.actions.windows("bot1")), ["bot1"]);
+    assert.equal(a.limiters.actions.windows("bot1").bot1!.length, 5);
+    assert.ok(calls() >= 6);
+  });
+
+  it("the fetch cap's minute is shared the same way, and a failing DO leaves the isolate's own windows in force", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const { ns } = namespace();
+    const a = new Outbound({ perMinute: 2 }), b = new Outbound({ perMinute: 2 });
+    const now = Date.now();
+    a.merge({ bot1: [now - 10, now - 5] });
+    assert.deepEqual(Object.keys(a.windows("bot1")), ["bot1"]);
+    const syncA = createBotLimitsSync(ns, { fetch: a }), syncB = createBotLimitsSync(ns, { fetch: b });
+    await syncA.sync("bot1");
+    await syncB.sync("bot1");
+    assert.equal(b.windows("bot1").bot1!.length, 2, "B sees A's two requests");
+    // A DO that answers 500: logged once, the event goes on with what the isolate knows.
+    const broken = createBotLimitsSync(
+      { idFromName: (n) => ({ toString: () => n }), get: () => ({ fetch: async () => new Response("no", { status: 500 }) }) },
+      { fetch: new Outbound() },
+    );
+    await broken.sync("bot1");
+    await broken.sync("bot1");
+    assert.equal(errors.mock.callCount(), 1);
+    assert.match(String(errors.mock.calls[0]?.arguments[0]), /cf_worker_bot_limits_sync_failed/);
+  });
+});
