@@ -4285,6 +4285,8 @@ export interface ScheduledTickSummary {
   /** Shared shards whose intents differed from the camel app's flags, configured and identifying again this tick. */
   sharedIntentsChanged?: number;
   inboxSwept?: number;
+  /** event_inbox rows given up on this tick (`inbox_abandoned` ops event): pending past 30 minutes or 3 retries. */
+  inboxAbandoned?: number;
   feedsTicked?: boolean;
   managersSwept?: boolean;
   errors: string[];
@@ -4310,6 +4312,8 @@ export const SCHEDULE_BATCH_CONCURRENCY = 8;
  * caught by the jobs the cron leaves every 5 s. One job per second an alarm is due in, per node.
  */
 export const ALARM_WAKE_WITHIN_MS = 60_000;
+/** event_inbox rows the cron gives up on per tick (step 4b): a backlog drains over a few ticks, each one counted. */
+export const INBOX_ABANDON_BATCH = 200;
 
 /** A claimed event as one queue item, keyed once per schedule time (or alarm claim) so a retry never runs it twice. */
 export function scheduleDispatchItem(event: ScheduleEvent): ScheduleDispatchItem {
@@ -4794,6 +4798,45 @@ export async function runWorkerScheduled(
       }
     }
 
+    // 4b. Give up, loudly, on what the sweep will never retry again: rows pending past 30 minutes or 3 attempts. Until
+    //     now they stayed pending for good (never swept, never pruned, never counted: 6,184 of them from the 11-26
+    //     cutover on by 11-29). Closed as Node's Inbox closed a row it gave up on: `done_at` set, `dropped` the reason,
+    //     the events kept for the day (data-handling.md) so a row can still be redriven by hand; the watcher's
+    //     inbox_dropped finding counts them, and one `inbox_abandoned` ops event a tick says how many, of what. Up to
+    //     INBOX_ABANDON_BATCH a tick.
+    if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
+      try {
+        const { rows } = await node.db.query<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[] }>(
+          `update event_inbox
+           set done_at = now(), node = null, session = null,
+             dropped = case when attempts >= 3 then 'attempts' else 'expired' end
+           where key in (
+             select key from event_inbox
+             where done_at is null
+               and due_at <= now()
+               and (attempts >= 3 or created_at <= now() - interval '30 minutes')
+             order by created_at asc
+             limit $1
+             for update skip locked
+           )
+           returning key, attempts, created_at,
+             (select coalesce(array_agg(distinct e->>'bot'), '{}') from jsonb_array_elements(events) e) as bots,
+             (select coalesce(array_agg(distinct e->>'kind'), '{}') from jsonb_array_elements(events) e) as kinds`,
+          [INBOX_ABANDON_BATCH],
+        );
+        if (rows.length > 0) {
+          summary.inboxAbandoned = rows.length;
+          const byKind: Record<string, number> = {};
+          for (const row of rows) for (const kind of row.kinds) byKind[kind] = (byKind[kind] ?? 0) + 1;
+          const sample = rows.slice(0, 20).map((row) => ({ key: row.key, bots: row.bots, attempts: row.attempts, ageMin: Math.round((now.getTime() - new Date(row.created_at).getTime()) / 60_000) }));
+          console.warn(JSON.stringify({ type: "cf_worker_inbox_abandoned", count: rows.length, byKind, sample: sample.slice(0, 5) }));
+          await opsEvent(node.db, "inbox_abandoned", null, { count: rows.length, byKind, sample }, "cf-worker");
+        }
+      } catch (error) {
+        summary.errors.push(`inbox_abandon: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
     // 5. Hourly lightweight table retention prune (matches src/app/node.ts hourly prune).
     if (node.db && now.getUTCMinutes() === 0) {
       await node.db
@@ -5040,11 +5083,14 @@ export async function handleWorkerQueue(
             });
             if (failedItems.length > 0) {
               if (env.JOBS_QUEUE) {
-                // Isolate failed items individually so the already-succeeded items in this batch never re-run.
+                // Isolate failed items individually so the already-succeeded items in this batch never re-run. The item's
+                // inbox row exists by now (`accept` wrote it before dispatching), so the retry must run it as one already
+                // in the inbox: as a fresh accept it found the key taken, did nothing, and left the row pending until the
+                // sweep's retries or, past 30 minutes, for good.
                 await sendQueueBatches(
                   env.JOBS_QUEUE,
                   failedItems.map((item) => ({
-                    body: { kind: "schedule" as const, key: item.key, events: item.events, ...(item.alreadyInInbox ? { alreadyInInbox: true } : {}) },
+                    body: { kind: "schedule" as const, key: item.key, events: item.events, alreadyInInbox: true },
                     delaySeconds: 15,
                   })),
                 );

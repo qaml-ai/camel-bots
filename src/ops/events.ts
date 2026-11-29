@@ -92,6 +92,10 @@ export type OpsEventKind =
   // (src/app/schedules.ts nextTick): the count, how many schedules, a sample with how late each claim was. None while the
   // claimers keep up; a count is lag of more than a period. Per claim loop (the Workers cron or a claim job), or per claim on Node.
   | "schedule_ticks_skipped"
+  // event_inbox rows the Workers cron gave up on (cloudflare-worker/src/worker-node.ts, step 4b): pending past 30 minutes
+  // or 3 retries, closed with `dropped` set (as Node's Inbox did) so the watcher's inbox_dropped sees them: the count, by
+  // kind and reason, and a sample of keys. Lost work; none while dispatch never throws.
+  | "inbox_abandoned"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned"
