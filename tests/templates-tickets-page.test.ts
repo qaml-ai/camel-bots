@@ -80,7 +80,25 @@ after(async () => {
   await closePool();
 });
 let seeded: ReturnType<typeof seed>;
-const board = () => (seeded ??= seed());
+// The seed ages every row from an anchor taken when it ran, in whole minutes, so a row sits 30 seconds from the edge of
+// its "N minutes" label. A shard that reaches a test a minute after the seed read "55 minutes" where the test said 56.
+// Each read of the board first moves every row's times forward by the time passed, so the labels are the seed's again.
+async function board() {
+  const b = await (seeded ??= seed());
+  const drift = Date.now() - b.anchor;
+  if (drift <= 0) return b;
+  b.rig.exec(
+    `update tickets_tickets set opened_at=opened_at+?1, asked_at=case when asked_at>0 then asked_at+?1 else 0 end,
+    first_reply_at=case when first_reply_at>0 then first_reply_at+?1 else 0 end, last_at=last_at+?1,
+    close_asked_at=case when close_asked_at>0 then close_asked_at+?1 else 0 end,
+    closed_at=case when closed_at>0 then closed_at+?1 else 0 end where guild_id=?2`,
+    drift,
+    G,
+  );
+  b.anchor += drift;
+  b.tickets = b.rig.query<Stored>("select * from tickets_tickets where guild_id=? order by number", G);
+  return b;
+}
 
 test("Tickets checks clean alone and in the all-in-one and uses three data handlers and two methods", options, async () => {
   const { checked } = await compiled();
