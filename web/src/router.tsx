@@ -163,12 +163,13 @@ const create = createRoute({
     start: z.string().optional(),
     for: z.string().max(64).optional().catch(undefined),
     add: z.string().max(MAX_START_ADD_LENGTH).optional().catch(undefined),
+    lang: z.string().max(16).optional().catch(undefined),
   }),
   component: function Create() {
     const { idea, start } = create.useSearch();
     return (
       <RequireMe termsNext={idea || start ? "start making your bot" : undefined}>
-        {(me) => (!(idea || start) ? <CreateFlow me={me} /> : !me.termsAgreed ? <main className="min-h-dvh" /> : start ? <StartFromTemplate start={start} /> : <StartFromIdea idea={idea!} />)}
+        {(me) => (!(idea || start) ? <CreateFlow me={me} /> : !me.termsAgreed ? <main className="min-h-dvh" /> : start ? <StartFromTemplate start={start} me={me} /> : <StartFromIdea idea={idea!} />)}
       </RequireMe>
     );
   },

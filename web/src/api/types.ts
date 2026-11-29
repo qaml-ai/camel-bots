@@ -1596,7 +1596,17 @@ export const templateStartSchema = z.object({ slug: z.string(), picks: z.array(z
 export type TemplateStart = z.output<typeof templateStartSchema>;
 export const templateStartedSchema = ideaStartedSchema.extend({ templated: z.boolean() });
 export type TemplateStarted = z.output<typeof templateStartedSchema>;
-export type StartTemplate = StartIdea & { pickedMessage?: string };
+export type StartTemplate = {
+  description: string;
+  avatarEmoji?: string;
+  avatarColor?: string;
+  look?: boolean;
+  lookAvatar?: string;
+  lookBio?: string;
+  pickedMessage?: string;
+  customization?: string;
+  locale?: import("@/i18n").Locale;
+} & ({ name: string; appId?: never; picture?: string } | { appId: string; name?: never; picture?: never });
 export type StartIdea = { name: string; description: string; avatarEmoji?: string; avatarColor?: string };
 
 /** `picture`: an uploaded picture (a data: URI) on Camel's app, or null for its emoji again; `avatarColor` null: its emoji's own. */

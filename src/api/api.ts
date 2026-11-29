@@ -32,7 +32,7 @@ import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import type { TemplateStarts } from "./template-starts.ts";
 import { TEMPLATE_STARTS } from "../shared/template-starts.ts";
-import { startPath } from "../shared/create-flow-steps.ts";
+import { startLang, startPath } from "../shared/create-flow-steps.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH } from "../app/builder-v2.ts";
 import type { ContactEmails } from "./contact-email.ts";
@@ -505,18 +505,27 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    */
   const templateLocation = async (owner: string, path: string, lang?: string | null): Promise<string> => {
     const url = new URL(path, origin);
+    const effectiveLang = startLang(lang ?? url.searchParams.get("lang"));
     const starts = config.templateStarts;
     const link = url.pathname === "/new" ? starts?.link(url.searchParams) : null;
     const arm = starts?.arm(owner);
     if (!starts || !link || !arm) return path;
-    const id = await starts.add(owner, link.slug, link.picks, arm);
-    return arm === "template" ? `/new?start=${id}${lang && /^[a-z]{2}(?:-[A-Z]{2})?$/.test(lang) ? `&lang=${lang}` : ""}` : path;
+    if (arm === "template") {
+      const existing = await starts.reusable(owner, link.slug);
+      const id = existing ?? await starts.add(owner, link.slug, link.picks, arm);
+      return `/new?start=${id}${effectiveLang ? `&lang=${effectiveLang}` : ""}`;
+    }
+    await starts.add(owner, link.slug, link.picks, arm);
+    return path;
   };
   /** A sign-in done (the callback's, or a held one finished): signed in, to the idea's new bot, its `next`, or home. */
   const signedInto = async (signed: SignedIn, status: 302 | 303, set: Array<string | null>) => {
     // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
     const { user, idea } = signed;
-    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : await templateLocation(user.id, signed.next ?? "/");
+    const nextPath = signed.next ?? "/";
+    const nextLang = startLang(new URL(nextPath, origin).searchParams.get("lang"));
+    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}${nextLang ? `&lang=${nextLang}` : ""}`
+      : await templateLocation(user.id, nextPath, nextLang);
     auth.signinCompleted(user.id, signed.isNew, signed.ref, signed.path);
     return withCookies(new Response(null, { status, headers: { location, "set-cookie": signed.cookie } }), set);
   };
@@ -1025,7 +1034,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref")), start = startPath(url.searchParams);
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none", ...(start !== "/new" ? { start } : {}) }));
     if (!context.session) return signin(request, start, prompt || ref ? { prompt, ref } : undefined);
-    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : await templateLocation(context.session.user.id, start, url.searchParams.get("lang")));
+    const lang = startLang(url.searchParams.get("lang"));
+    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}${lang ? `&lang=${lang}` : ""}`
+      : await templateLocation(context.session.user.id, start));
   });
   /**
    * A tip's email (src/ops/first-user-notices.ts): Stop these tips, by its signed link, with no sign-in. Its GET only
@@ -1102,10 +1113,24 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!config.templateStarts) throw notFound();
     const user = signedIn(context).user;
     const input = await body(request, S.StartTemplate);
+    if (input.locale) await auth.account(user.id, { preferredLocale: input.locale }).catch(error => {
+      console.error(JSON.stringify({ type: "template_start_locale_failed", user: user.id, error: (error as Error).message }));
+    });
     const started = await config.templateStarts.start(user.id, params.id, input.pickedMessage ?? null, async start => {
       const entry = TEMPLATE_STARTS[start.slug];
       if (!entry) throw notFound();
-      const bot = await bots.create(user.id, { ...input, name: await bots.freeName(user.id, input.name) });
+      const identity = input.appId ? { appId: input.appId }
+        : { name: await bots.freeName(user.id, input.name!), ...(input.picture ? { picture: input.picture } : {}) };
+      const bot = await bots.create(user.id, {
+        ...identity, description: input.description,
+        ...(input.avatarEmoji ? { avatarEmoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatarColor: input.avatarColor } : {}),
+      });
+      if (!bot.app && input.look !== false) {
+        const avatar = input.picture ?? input.lookAvatar;
+        const bio = input.lookBio || undefined;
+        try { await bots.saveServerProfile(user.id, bot.id, { ...(avatar ? { avatar } : {}), ...(bio ? { bio } : {}) }); }
+        catch (error) { console.error(JSON.stringify({ type: "template_start_profile_failed", bot: bot.id, error: (error as Error).message })); }
+      }
       const templated = config.builder ? await config.builder.startTemplate(bot, entry.templates) : false;
       if (templated && entry.demo) {
         try {
@@ -2171,7 +2196,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
           const session = await auth.session(request);
           if (!session) return signin(request, startPath(url.searchParams));
           const arm = starts.arm(session.user.id);
-          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams), url.searchParams.get("lang")));
+          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams)));
           if (arm === "control") await starts.land(session.user.id, link.slug, link.picks);
           return null;
         }

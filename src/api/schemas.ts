@@ -413,9 +413,15 @@ export const IdeaStarted = z.object({
 export const TemplateStart = z.object({
   slug: z.string(), picks: z.array(z.string()), arm: z.enum(["template", "control"]), botId: z.string().nullable(),
 }).meta({ id: "TemplateStart" });
-export const StartTemplate = StartIdea.extend({
+export const StartTemplate = CreateBot.safeExtend({
+  name: StartIdea.shape.name.optional(),
+  look: z.boolean().optional().describe("Save its look in Discord on the camel app (default true)"),
+  lookAvatar: botPicture.optional().describe("Discord profile avatar when no picture was uploaded"),
+  lookBio: z.string().trim().max(ABOUT_ME_MAX.camelApp).optional().describe("Its About me in Discord"),
   pickedMessage: z.string().trim().min(1).max(4_000).optional().describe("The known picked add-ons' sentences, one per line, resolved by the web's start screen"),
-}).meta({ id: "StartTemplate" });
+  customization: z.string().trim().max(4_000).optional().describe("Optional customization asked for on the Quick-Start screen"),
+  locale: PreferredLocale.optional().describe("The web app's active locale when starting the template"),
+}).meta({ id: "StartTemplate", description: "Exactly one of name and appId" });
 export const TemplateStarted = IdeaStarted.extend({ templated: z.boolean() }).meta({ id: "TemplateStarted" });
 export const PendingTemplateStart = z.object({ id: z.string(), bot: z.string(), slug: z.string(), picks: z.array(z.string()), madeAt: z.string().optional().describe("When its bot was made (ISO 8601)") }).meta({ id: "PendingTemplateStart" });
 export const UpdateBot = z.object({

@@ -9,16 +9,19 @@ const control = ids.find(id => templateStartArm(id) === "control")!;
 
 function rig(mode: TemplateStartsMode) {
   const rows: Array<{ id: string; owner: string; slug: string; picks: string[]; arm: TemplateStartArm; landed: boolean }> = [];
+  const unpublished = new Set<string>();
   const starts = new TemplateStarts(null as never, mode, [template]);
   starts.add = async (owner, slug, picks, arm, landed = false) => {
     const id = `start${rows.length}`;
     rows.push({ id, owner, slug, picks, arm, landed });
     return id;
   };
+  starts.reusable = async (owner, slug) => rows.findLast(row => row.owner === owner && row.slug === slug && unpublished.has(row.id))?.id ?? null;
   starts.land = async (owner, slug, picks) => {
-    const waiting = rows.find(row => row.owner === owner && row.slug === slug && !row.landed && row.arm === "control");
+    const recent = rows.filter(row => row.owner === owner && row.slug === slug && row.arm === "control");
+    const waiting = recent.findLast(row => !row.landed && row.picks.join(",") === picks.join(",")) ?? recent.findLast(row => !row.landed);
     if (waiting) waiting.landed = true;
-    else await starts.add(owner, slug, picks, "control", true);
+    else if (!recent.length) await starts.add(owner, slug, picks, "control", true);
   };
   let user: string | null = null, next: string | undefined, from: { prompt?: string | null } | undefined;
   const config = {
@@ -34,11 +37,11 @@ function rig(mode: TemplateStartsMode) {
     publicUrl: "https://bots.example", discord: { clientId: "test", clientSecret: "test" },
   } as unknown as ApiConfig;
   const handle = createApi(config);
-  return { rows, user: (id: string | null) => { user = id; }, get: (path: string) => handle(new Request(`https://bots.example${path}`)) };
+  return { rows, unpublished, user: (id: string | null) => { user = id; }, get: (path: string) => handle(new Request(`https://bots.example${path}`)) };
 }
 
 test("a translated page's language stays on the start's address, when it is one", async () => {
-  for (const [lang, location] of [["pt-BR", "/new?start=start0&lang=pt-BR"], ["es", "/new?start=start0&lang=es"], ["<es>", "/new?start=start0"]] as const) {
+  for (const [lang, location] of [["pt-br", "/new?start=start0&lang=pt-BR"], ["es-419", "/new?start=start0&lang=es-419"], ["<es>", "/new?start=start0"]] as const) {
     for (const ref of ["&ref=seo", ""]) {
       const r = rig("on");
       r.user(template);
@@ -46,6 +49,43 @@ test("a translated page's language stays on the start's address, when it is one"
       assert.equal(response?.headers.get("location"), location);
     }
   }
+});
+
+test("both arms keep the language through sign-in and control page reloads count once", async () => {
+  for (const owner of [template, control]) {
+    const r = rig("ab");
+    const start = await r.get("/new?for=dnd&add=crits&lang=PT-br");
+    assert.equal(start?.headers.get("location"), "https://discord.test/authorize");
+    r.user(owner);
+    const back = await r.get("/auth/discord/callback");
+    const page = "/new?for=dnd&add=crits&lang=pt-BR";
+    assert.equal(back?.headers.get("location"), owner === template ? "/new?start=start0&lang=pt-BR" : page);
+    if (owner === control) {
+      for (const path of [page, page, "/new?for=dnd&lang=pt-BR"]) assert.equal(await r.get(path), null);
+      assert.ok(r.rows[0].landed);
+    }
+    assert.equal(r.rows.length, 1);
+  }
+});
+
+test("a translated idea opens in its language directly and after OAuth", async () => {
+  const r = rig("on"), path = "/new?prompt=a%20bot&lang=ES";
+  assert.equal((await r.get(path))?.headers.get("location"), "https://discord.test/authorize");
+  r.user(template);
+  for (const visit of ["/auth/discord/callback", path]) {
+    assert.equal((await r.get(visit))?.headers.get("location"), "/new?idea=idea1&lang=es");
+  }
+  assert.equal(r.rows.length, 0);
+});
+
+test("returning to a made, unpublished bot reuses its start id even with different picks or language", async () => {
+  const r = rig("on");
+  r.user(template);
+  assert.equal((await r.get("/new?for=dnd"))?.headers.get("location"), "/new?start=start0");
+  r.unpublished.add("start0");
+  assert.equal((await r.get("/new?for=dnd&add=crits&lang=es&lang=FR"))?.headers.get("location"), "/new?start=start0&lang=fr");
+  assert.equal((await r.get("/new?for=dnd&ref=seo"))?.headers.get("location"), "/new?start=start0");
+  assert.equal(r.rows.length, 1);
 });
 
 for (const mode of ["off", "team", "ab", "on"] as const) for (const owner of [template, control]) {

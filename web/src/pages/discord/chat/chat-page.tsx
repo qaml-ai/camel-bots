@@ -13,13 +13,12 @@ import { maskSecrets, secretsHiddenNotice } from "@shared/secrets";
 import { cardPrompt, typedApprovalOf } from "@/lib/cards";
 import { creditStopped, waitingCard } from "@/lib/chat-rows";
 import { chatBot, panelBot } from "@/lib/current-bot";
-import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, sessionStore } from "@/lib/kickoff";
+import { KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, pendingKickoff, sessionStore } from "@/lib/kickoff";
 import { faceOf } from "@/lib/rail";
 import { outOfFreeAi, setPaywallRetry } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import { splitPreviewNews } from "@/lib/preview-news";
 import { templateStartCard } from "@shared/template-starts";
-import { templateAnswers } from "@/lib/template-starts";
 import { ChatLog, TeamMessage, TemplateStartMessage } from "./chat-log";
 import { buildInChat, openDashboard, openServerPicker, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { BoxBar } from "./announcement-bar";
@@ -262,7 +261,8 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
   const waitingTeam = (builder.data?.teamMessages ?? []).filter((message) => !delivered.has(message.id));
   // A message sent while some waited took them along: asked again once camel-builder has answered it.
   const refetchBuilder = builder.refetch;
-  const waitingStart = pendingStart && !deliveredStart && panel?.id === pendingStart.bot ? pendingStart : null;
+  const kickoffPending = !!panel && pendingKickoff([panel], sessionStore());
+  const waitingStart = pendingStart && !deliveredStart && panel?.id === pendingStart.bot && !kickoffPending ? pendingStart : null;
   const [openedAt] = useState(Date.now);
   const hadTeam = waitingTeam.length > 0 || !!pendingStart;
   const wasWorking = useRef(false);
@@ -341,7 +341,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
               : null}
             {snapshot.loaded && waitingStart && panel ? <TemplateStartMessage
               key={waitingStart.id} card={templateStartCard(waitingStart, panel.name)} at={openedAt}
-              actions={{ answers: templateAnswers(waitingStart.slug, waitingStart.picks), busy: working || !chat, send }}
+              actions={{ busy: working || !chat }}
             /> : null}
           </div>
         </div>
