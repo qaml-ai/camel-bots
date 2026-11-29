@@ -27,6 +27,8 @@ import workerDefault, {
   type WorkerEnv,
   type WorkerExecutionContextLike,
 } from "../cloudflare-worker/src/index.ts";
+import { configuredShardCount } from "../cloudflare-worker/src/gateway-do.ts";
+import { sendGatewayVoiceState } from "../cloudflare-worker/src/worker-voice.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import { poolPresenceReader } from "../cloudflare-worker/src/worker-node.ts";
 import { HostError } from "../src/discord/host.ts";
@@ -1044,6 +1046,60 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(dispatchedEvents.length, 1);
     assert.equal(dispatchedEvents[0]!.bot, "bot-cron-1");
     assert.equal(dispatchedEvents[0]!.kind, "schedule");
+  });
+
+  it("scheduled() starts every shard as i of SHARED_SHARD_COUNT and writes gateway_fatal for a shard Discord closed fatally", async (t) => {
+    const at = Date.UTC(2026, 10, 28, 2, 17);
+    // opsEvent's per-minute limit uses Date.now().
+    t.mock.method(Date, "now", () => at);
+    // A fatal shard refuses the start (409) with its persisted close; a started one's status carries none that counts.
+    const sharedDo = makeMockDoNamespace(async (name) => name === "shared-shard-1"
+      ? Response.json({ ok: false, error: "fatal", status: { fatal: { code: 4011, at, shard: "1/3" } } }, { status: 409 })
+      : Response.json({ ok: true, status: { fatal: name === "shared-shard-2" ? { code: 4011, at, shard: "2/1" } : null } }));
+    const inserts: Array<{ sql: string; params: unknown[] }> = [];
+    const db = makeMockDb((sql, params = []) => {
+      if (sql.includes("insert into ops_events")) inserts.push({ sql, params });
+      return { rows: [] };
+    });
+    const env = { INTERNAL_SECRET: "cron-secret", SHARED_SHARD_COUNT: "3", SHARED_GATEWAY: sharedDo.ns };
+    const { ctx, promises } = makeMockCtx();
+    const summary = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: at }, env, ctx, { db });
+    await Promise.all(promises);
+
+    assert.equal(summary.sharedShardsWoken, 2);
+    assert.equal(sharedDo.calls.length, 3);
+    for (const shardId of [0, 1, 2]) {
+      const name = `shared-shard-${shardId}`;
+      assert.deepEqual(sharedDo.calls.find(call => call.name === name), {
+        name, method: "POST", path: "/start", body: { shardId, totalShards: 3 },
+      });
+    }
+    assert.equal(inserts.length, 1);
+    const [kind, subject, detail, node] = inserts[0]!.params;
+    assert.equal(kind, "gateway_fatal");
+    assert.equal(subject, "shared");
+    assert.equal(node, "cf-worker");
+    assert.deepEqual(JSON.parse(String(detail)), { shard: 1, total: 3, code: 4011, since: new Date(at).toISOString(), reason: "sharding_required" });
+    assert.equal(summary.errors.length, 1);
+    assert.match(summary.errors[0]!, /^shared-shard-1: fatal close 4011 .*raise SHARED_SHARD_COUNT/);
+  });
+
+  it("voice joins on camelBot go to the guild's shard", async () => {
+    const sharedDo = makeMockDoNamespace(async () => Response.json({ ok: true }));
+    const env = { SHARED_SHARD_COUNT: "3", SHARED_GATEWAY: sharedDo.ns };
+    const gatewayCount = configuredShardCount(env);
+    assert.ok(gatewayCount === 3, "the shared gateway reads the same three-shard configuration as voice");
+    const APP = "500000000000000001";
+    const channel = "900000000000000001";
+    for (const guild of [String((5n << 22n) | 7n), String((4n << 22n) | 1n)]) {
+      assert.equal(await sendGatewayVoiceState(env, APP, APP, guild, channel, true), true);
+      assert.deepEqual(sharedDo.calls.at(-1), {
+        name: `shared-shard-${(BigInt(guild) >> 22n) % BigInt(gatewayCount)}`, method: "POST", path: "/command",
+        body: { op: 4, d: { guild_id: guild, channel_id: channel, self_mute: false, self_deaf: false } },
+      });
+    }
+    assert.equal(sharedDo.calls.length, 2);
+    assert.notEqual(sharedDo.calls[0]!.name, sharedDo.calls[1]!.name);
   });
 
   it("pure-Workers build & typecheck API works with zero native esbuild / child_process", async () => {

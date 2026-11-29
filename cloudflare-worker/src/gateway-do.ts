@@ -7,6 +7,8 @@
  * - Holds ONE persistent outbound Discord Gateway WebSocket (`wss://gateway.discord.gg?v=10&encoding=json`).
  * - Persists `session_id`, `resume_gateway_url`, and last `seq` in DO storage (`ctx.storage`) so restarts,
  *   deployments, or evictions can send OP 6 RESUME and receive Discord's replay.
+ * - A session belongs to its shard pair. Changing SHARED_SHARD_COUNT drops it so every shard IDENTIFYs as its new
+ *   pair, and shards past the count stop. A fatal close for one pair doesn't hold the shard as another.
  * - Uses DO `alarm()` every 25 s as a watchdog: ensures the WebSocket is alive, sends overdue heartbeats,
  *   detects zombie sockets (unacked heartbeats), reconnects with exponential backoff, and refreshes presence.
  * - Forwards supported Discord dispatch events through a bounded queue to a service binding (`DISPATCH_SERVICE`)
@@ -69,6 +71,12 @@ export const EDGE_INTENTS =
   Intents.GUILD_VOICE_STATES |
   Intents.GUILD_MODERATION;
 
+/**
+ * How long the shared gateway goes without an intent Discord refused (4014) before a new session asks for it again. The
+ * cron configures the intents (sharedIntents from the camel app's flags); a refusal leaves the shard up without one.
+ */
+export const INTENT_RETRY_MS = 24 * 60 * 60_000;
+
 export const AppFlags = {
   GATEWAY_PRESENCE: 1 << 12,
   GATEWAY_PRESENCE_LIMITED: 1 << 13,
@@ -127,6 +135,23 @@ export const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 export const NEW_SESSION_CLOSE_CODES = new Set([4007, 4009]);
 /** Non-1000/1001 close code so Discord preserves the session for RESUME. */
 export const RECONNECT_CLOSE = 4000;
+
+/** What to do about a 4011 (sharding required: a shard may hold at most 2,500 servers). */
+export const SHARDING_REQUIRED_ACTION = "raise SHARED_SHARD_COUNT in cloudflare-worker/wrangler.jsonc and deploy";
+
+/** A shard pair as storage, status and the cron name it: "<shard>/<total>". */
+export function shardPair(shardId: number, totalShards: number): string {
+  return `${shardId}/${totalShards}`;
+}
+
+/** The deploy's shard count: SHARED_SHARD_COUNT (wrangler.jsonc), else DISCORD_TOTAL_SHARDS; undefined when neither is 1..64. */
+export function configuredShardCount(env: Pick<SharedGatewayEnv, "SHARED_SHARD_COUNT" | "DISCORD_TOTAL_SHARDS">): number | undefined {
+  // A var can be a number (an unquoted wrangler value) or anything else at runtime, whatever its type says.
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "");
+  const raw = text(env.SHARED_SHARD_COUNT) || text(env.DISCORD_TOTAL_SHARDS);
+  const count = Number(raw);
+  return raw && Number.isInteger(count) && count >= 1 && count <= 64 ? count : undefined;
+}
 
 export const WS_CONNECTING = 0;
 export const WS_OPEN = 1;
@@ -273,7 +298,10 @@ export interface SharedGatewayStatus {
   resumeGatewayUrl: string | null;
   seq: number | null;
   botUserId: string | null;
+  /** The intents a /start configured (the cron compares them with the camel app's). */
   intents: number;
+  /** Of those, intents Discord refused (4014) in the last INTENT_RETRY_MS: a new session asks without them until then. */
+  refusedIntents: number;
   heartbeatIntervalMs: number | null;
   acked: boolean;
   latencyMs: number | null;
@@ -286,23 +314,31 @@ export interface SharedGatewayStatus {
   dispatchCount: number;
   presence: Presence | null;
   alarmScheduledAt: number | null;
+  /** The pair the current session was made for ("i/N"). */
+  sessionShard: string | null;
   /** The close code that made the shard fatal, and when; persisted, so a cron `/start` cannot undo it. */
-  fatal: { code: number; at: number } | null;
+  fatal: PersistedFatal | null;
   /** IDENTIFYs sent in the last day (persisted). */
   identifiesToday: number;
 }
 
-/** Persisted under `fatal`: the shard stays down across evictions and cron starts until `/reconnect {fresh:true}`. */
+/**
+ * Persisted under `fatal`: the shard stays down across evictions and cron starts until `/reconnect {fresh:true}`, or
+ * until it runs as another shard pair (a changed SHARED_SHARD_COUNT, what a 4011 asks for).
+ */
 export interface PersistedFatal {
   code: number;
   at: number;
+  /** The pair it closed as ("i/N"); one kept without it was the pair in shard_config. */
+  shard?: string;
 }
 
 /**
  * What the shared shard tells the control plane of its own health, as the Node gateway wrote `gateway_closed`,
  * `gateway_stalled` and `gateway_fatal` ops events (src/app/node.ts): the watcher's shared-gateway check and the
  * `health` tool read them. `closed`: Discord closed the socket (not fatal); `stalled`: no READY/RESUMED in time, or
- * heartbeats unanswered; `fatal`: a close code the shard will not retry (persisted; see `fatal`).
+ * heartbeats unanswered; `fatal`: a close code the shard will not retry (persisted; see `fatal`), or a 4014 it retries
+ * without the refused intent (as Node's gateway_fatal on 4014).
  */
 export interface SharedGatewayStatusEvent {
   kind: "closed" | "stalled" | "fatal";
@@ -346,10 +382,12 @@ const STORAGE_KEYS = {
   SESSION_ID: "session_id",
   RESUME_URL: "resume_gateway_url",
   SEQ: "seq",
+  SESSION_SHARD: "session_shard",
   CONFIG: "shard_config",
   PRESENCE: "presence",
   FATAL: "fatal",
   IDENTIFIES: "identify_history",
+  REFUSED_INTENTS: "refused_intents",
 } as const;
 
 export function buildGatewayUrl(baseUrl: string): string {
@@ -390,11 +428,15 @@ export class SharedGatewayController {
   readonly #identifiesPerDay: number;
   readonly #jitter: boolean;
   readonly #useInternalTimers: boolean;
+  /** The deploy's SHARED_SHARD_COUNT, when given to the constructor. It wins over the count a /start saved. */
+  readonly #pinnedTotalShards: number | undefined;
 
   #shardId: number;
   #totalShards: number;
   #token: string;
   #intents: number;
+  /** Intents Discord refused (4014), and when: left out of new sessions for INTENT_RETRY_MS. */
+  #refused: { intents: number; at: number } | null = null;
   #gatewayUrl: string;
   #presence: Presence | null;
   #presenceUnsent = false;
@@ -410,6 +452,8 @@ export class SharedGatewayController {
   #seq: number | null = null;
   #persistedSeq: number | null = null;
   #botUserId: string | null = null;
+  /** The pair the session was made for. A session can't resume as another pair because RESUME carries none. */
+  #sessionShard: string | null = null;
 
   #heartbeatIntervalMs: number | null = null;
   #heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
@@ -466,6 +510,7 @@ export class SharedGatewayController {
 
     this.#shardId = options.shardId ?? 0;
     this.#totalShards = options.totalShards ?? 1;
+    this.#pinnedTotalShards = options.totalShards;
     this.#token = options.token ?? "";
     this.#intents = options.intents ?? EDGE_INTENTS;
     this.#gatewayUrl = options.gatewayUrl ?? DEFAULT_GATEWAY_URL;
@@ -485,6 +530,8 @@ export class SharedGatewayController {
       this.#storage.get<PersistedFatal>(STORAGE_KEYS.FATAL),
       this.#storage.get<number[]>(STORAGE_KEYS.IDENTIFIES),
     ]);
+    const refused = await this.#storage.get<{ intents: number; at: number }>(STORAGE_KEYS.REFUSED_INTENTS);
+    if (typeof refused?.intents === "number" && typeof refused.at === "number") this.#refused = refused;
     if (savedFatal && typeof savedFatal.code === "number") {
       this.#fatal = { code: savedFatal.code, at: typeof savedFatal.at === "number" ? savedFatal.at : 0 };
       this.#state = "fatal";
@@ -508,6 +555,32 @@ export class SharedGatewayController {
     if (savedPresence !== undefined && this.#presence === null) {
       this.#presence = savedPresence;
     }
+    const sessionShard = await this.#storage.get<string>(STORAGE_KEYS.SESSION_SHARD);
+    // The deploy's count wins over the saved one.
+    if (this.#pinnedTotalShards !== undefined) this.#totalShards = this.#pinnedTotalShards;
+    // The pair every /start saved: what a fatal close kept before it named its pair was made as (a fatal shard's
+    // /start saves no config, so this one holds).
+    const savedPair = typeof savedConfig?.shardId === "number" && typeof savedConfig.totalShards === "number"
+      ? shardPair(savedConfig.shardId, savedConfig.totalShards)
+      : null;
+    if (this.#sessionId !== null) {
+      if (typeof sessionShard === "string") {
+        this.#sessionShard = sessionShard;
+      } else {
+        // Saved before session_shard: its pair is unknown. shard_config doesn't say it, since a /start on the code before
+        // this one rewrote the config (say to 0/3, during a deploy's rollout) and kept its 0/1 session; resumed, that
+        // session would keep every server's events while the other shards got theirs. So it goes, and the shard
+        // identifies as its pair.
+        console.log(JSON.stringify({ type: "cf_shared_gateway_reshard", shardId: this.#shardId, from: "unknown", to: this.#shardPair() }));
+        await this.#clearSession();
+      }
+    }
+    if (this.#fatal) {
+      if (typeof savedFatal?.shard === "string") this.#fatal.shard = savedFatal.shard;
+      else if (savedPair) this.#fatal.shard = savedPair;
+    }
+    await this.#clearFatalOfOtherShard();
+    await this.#dropSessionOfOtherShard();
   }
 
   /**
@@ -524,6 +597,13 @@ export class SharedGatewayController {
     presence?: Presence | null;
   }): Promise<boolean> {
     await this.load();
+    // The deploy's count (SHARED_SHARD_COUNT) wins over a /start's: during a rollout, a cron on the code before can
+    // still send the old count.
+    const totalShards = this.#pinnedTotalShards ?? config?.totalShards;
+    // A fatal close as the old pair doesn't hold a /start that names a new one (the count raised after a 4011).
+    if (config && this.#fatal) {
+      await this.#clearFatalOfOtherShard(shardPair(config.shardId ?? this.#shardId, totalShards ?? this.#totalShards));
+    }
     if (this.#fatal) {
       console.error(
         JSON.stringify({
@@ -537,10 +617,16 @@ export class SharedGatewayController {
       return false;
     }
     this.#stopped = false;
+    const pairBefore = this.#shardPair();
     if (config) {
       if (config.shardId !== undefined) this.#shardId = config.shardId;
-      if (config.totalShards !== undefined) this.#totalShards = config.totalShards;
+      if (totalShards !== undefined) this.#totalShards = totalShards;
       if (config.token !== undefined) this.#token = config.token;
+      if (config.intents !== undefined && config.intents !== this.#intents && this.#refused) {
+        // New intents (the camel app's flags changed): a refusal of the old ones says nothing of these, so ask afresh.
+        this.#refused = null;
+        await this.#storage.delete(STORAGE_KEYS.REFUSED_INTENTS);
+      }
       if (config.intents !== undefined) this.#intents = config.intents;
       if (config.gatewayUrl !== undefined) this.#gatewayUrl = config.gatewayUrl;
       if (config.presence !== undefined) this.#presence = config.presence;
@@ -555,6 +641,8 @@ export class SharedGatewayController {
         await this.#storage.put(STORAGE_KEYS.PRESENCE, this.#presence);
       }
     }
+    // A live or saved session (or a socket still identifying) gets its original pair's servers: let it go.
+    await this.#dropSessionOfOtherShard(pairBefore);
     await this.#armWatchdogAlarm();
     if (!this.#ws || (this.#ws.readyState !== WS_OPEN && this.#ws.readyState !== WS_CONNECTING)) {
       // An exhausted shard waits for its IDENTIFY budget; the alarm connects it once `nextReconnectAt` passes.
@@ -579,6 +667,7 @@ export class SharedGatewayController {
     this.#nextReconnectAt = null;
 
     const resuming = this.#canResume();
+    if (!resuming) this.#retryRefusedIntents();
     const base = (resuming && this.#resumeGatewayUrl) || this.#gatewayUrl;
     const url = buildGatewayUrl(base);
 
@@ -766,6 +855,7 @@ export class SharedGatewayController {
       seq: this.#seq,
       botUserId: this.#botUserId,
       intents: this.#intents,
+      refusedIntents: this.#refused?.intents ?? 0,
       heartbeatIntervalMs: this.#heartbeatIntervalMs,
       acked: this.#acked,
       latencyMs: this.#latencyMs,
@@ -778,13 +868,73 @@ export class SharedGatewayController {
       dispatchCount: this.#dispatchCount,
       presence: this.#presence,
       alarmScheduledAt: this.#alarmScheduledAt,
+      sessionShard: this.#sessionId !== null ? this.#sessionShard : null,
       fatal: this.#fatal,
       identifiesToday: this.#pruneIdentifyHistory(this.#now()),
     };
   }
 
+  /** What a new session asks for: the configured intents without those Discord refused (4014) lately. */
+  #effectiveIntents(): number {
+    return this.#intents & ~(this.#refused?.intents ?? 0);
+  }
+
+  /** Before an IDENTIFY: an intent Discord refused INTENT_RETRY_MS ago is asked for again. */
+  #retryRefusedIntents(): void {
+    if (this.#refused && this.#now() - this.#refused.at >= INTENT_RETRY_MS) {
+      this.#refused = null;
+      this.#track(this.#storage.delete(STORAGE_KEYS.REFUSED_INTENTS));
+    }
+  }
+
   #canResume(): boolean {
     return this.#sessionId !== null && this.#seq !== null;
+  }
+
+  #shardPair(): string { return shardPair(this.#shardId, this.#totalShards); }
+
+  /**
+   * A fatal close belongs to the shard pair it closed as. Running as another (SHARED_SHARD_COUNT changed, what a 4011
+   * asks for), the shard may IDENTIFY again as the new pair; a close then makes it fatal again, as that pair.
+   */
+  async #clearFatalOfOtherShard(pair = this.#shardPair()): Promise<void> {
+    if (!this.#fatal?.shard || this.#fatal.shard === pair) return;
+    console.error(JSON.stringify({
+      type: "cf_shared_gateway_fatal_cleared",
+      shardId: this.#shardId,
+      code: this.#fatal.code,
+      from: this.#fatal.shard,
+      to: pair,
+      reason: "shard_count_changed",
+    }));
+    this.#fatal = null;
+    if (this.#state === "fatal") this.#state = "idle";
+    this.#reconnectAttempts = 0;
+    await this.#storage.delete(STORAGE_KEYS.FATAL);
+  }
+
+  /**
+   * A session made for another shard pair (the shard count changed) is let go: resumed, it would still get the old
+   * pair's servers, so their events would come twice. Ends a live socket with 1000 (Discord drops the session) and
+   * clears the saved session, so the next connect IDENTIFYs as this pair. `identifyingAs`: the pair a socket with no
+   * session yet was opened for (start() passes the pair it had before its config), so a socket still between IDENTIFY
+   * and READY when the count changes is let go too, instead of its READY being taken for the new pair.
+   */
+  async #dropSessionOfOtherShard(identifyingAs?: string): Promise<void> {
+    const madeFor = this.#sessionId !== null ? this.#sessionShard : this.#ws ? identifyingAs ?? null : null;
+    if (madeFor === null || madeFor === this.#shardPair()) return;
+    console.log(JSON.stringify({ type: "cf_shared_gateway_reshard", shardId: this.#shardId, from: madeFor, to: this.#shardPair() }));
+    const ws = this.#ws;
+    if (ws) {
+      this.#ws = null;
+      this.#live = false;
+      this.#handshakeStartedAt = null;
+      this.#stopHeartbeat();
+      this.#clearReconnectTimer();
+      try { ws.close(1000, "resharding"); } catch {}
+    }
+    this.#sessionShard = null;
+    await this.#clearSession();
   }
 
   #send(payload: GatewayPayload): void {
@@ -859,6 +1009,8 @@ export class SharedGatewayController {
           this.#state = "connected";
           this.#handshakeStartedAt = null;
           this.#track(this.#persistSession());
+          this.#sessionShard = this.#shardPair();
+          this.#track(this.#storage.put(STORAGE_KEYS.SESSION_SHARD, this.#sessionShard));
           if (this.#presence && this.#presenceUnsent) {
             this.#sendPresence(this.#presence);
           } else if (this.#presence) {
@@ -939,7 +1091,7 @@ export class SharedGatewayController {
       op: GatewayOp.IDENTIFY,
       d: {
         token: this.#token,
-        intents: this.#intents,
+        intents: this.#effectiveIntents(),
         properties: { os: "cloudflare-workers", browser: "camel-bots", device: "camel-bots" },
         shard: [this.#shardId, this.#totalShards],
         ...(this.#presence ? { presence: presencePayload(this.#presence) } : {}),
@@ -1024,11 +1176,28 @@ export class SharedGatewayController {
       this.#state = "stopped";
       return;
     }
+    // 4014: Discord refused a privileged intent (it doesn't say which). As the Node gateway did, connect again without
+    // the newest one asked for (withoutRefusedIntent), so bots keep hearing mentions, DMs and reactions rather than the
+    // shard staying down; each refusal asks for fewer, so this ends, and only an empty choice is fatal.
+    if (code === 4014) {
+      const from = this.#effectiveIntents();
+      const to = withoutRefusedIntent(from);
+      if (to !== from) {
+        this.#refused = { intents: (this.#refused?.intents ?? 0) | (from & ~to), at: this.#now() };
+        console.error(JSON.stringify({ type: "cf_shared_gateway_intent_refused", shardId: this.#shardId, from, to }));
+        this.#track(this.#storage.put(STORAGE_KEYS.REFUSED_INTENTS, this.#refused));
+        // Recorded as the Node gateway did on a 4014: gateway_fatal with the code and the intents refused.
+        this.#reportStatus({ kind: "fatal", code, intents: from });
+        this.#track(this.#clearSession());
+        this.#scheduleReconnect(0);
+        return;
+      }
+    }
     if (FATAL_CLOSE_CODES.has(code)) {
       // Persisted: `start()` (the cron, every minute) and a fresh isolate must not IDENTIFY again with the same token
-      // and intents. Only `reconnect({ fresh: true })` clears it.
+      // and intents. Only `reconnect({ fresh: true })` clears it, or running as another shard pair (#clearFatalOfOtherShard).
       this.#state = "fatal";
-      this.#fatal = { code, at: this.#now() };
+      this.#fatal = { code, at: this.#now(), shard: this.#shardPair() };
       console.error(
         JSON.stringify({
           type: "cf_shared_gateway_fatal",
@@ -1036,6 +1205,7 @@ export class SharedGatewayController {
           totalShards: this.#totalShards,
           code,
           intents: this.#intents,
+          ...(code === 4011 ? { action: SHARDING_REQUIRED_ACTION } : {}),
         }),
       );
       this.#track(Promise.all([this.#storage.put(STORAGE_KEYS.FATAL, this.#fatal), this.#clearSession()]));
@@ -1116,6 +1286,8 @@ export interface SharedGatewayEnv {
   DISCORD_GATEWAY_URL?: string;
   DISCORD_INTENTS?: string;
   DISCORD_TOTAL_SHARDS?: string;
+  /** The deploy's shard count in wrangler.jsonc. DISCORD_TOTAL_SHARDS is the older name, read when this is unset. */
+  SHARED_SHARD_COUNT?: string;
   INTERNAL_SECRET?: string;
   WORKER_ORIGIN?: string;
   DISPATCH_URL?: string;
@@ -1143,6 +1315,11 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
   "GUILD_DELETE",
   "CHANNEL_CREATE",
   "CHANNEL_UPDATE",
+  // Threads' parents, for the Worker's ThreadMap (src/discord/threads.ts): a bot bound to a channel hears its threads.
+  "THREAD_CREATE",
+  "THREAD_UPDATE",
+  "THREAD_DELETE",
+  "THREAD_LIST_SYNC",
   "VOICE_STATE_UPDATE",
   "VOICE_SERVER_UPDATE",
   "GUILD_AUDIT_LOG_ENTRY_CREATE",
@@ -1157,10 +1334,12 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
 ]);
 
 /**
- * Keeps the guild and channel fields used by dispatch. The allowlist excludes heavy arrays such as
- * members, presences, roles, emojis, stickers, threads, stage instances, scheduled events, and sounds.
+ * Keeps the guild and channel fields used by dispatch, and a GUILD_CREATE's active threads as id, type and parent (the
+ * Worker's ThreadMap reads them, so a new session's open threads need no lookup). The allowlist excludes heavy arrays
+ * such as members, presences, roles, emojis, stickers, stage instances, scheduled events, and sounds.
  */
 export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+  if (envelope.type.startsWith("THREAD_")) return trimThreadEnvelope(envelope);
   if ((envelope.type !== "GUILD_CREATE" && envelope.type !== "GUILD_UPDATE") || !envelope.data || typeof envelope.data !== "object") {
     return envelope;
   }
@@ -1173,6 +1352,11 @@ export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayD
         ...(c.name === HIDDEN_CHANNEL_NAME ? { name: c.name } : {}),
       }))
     : undefined;
+  const threads = envelope.type === "GUILD_CREATE" && Array.isArray(d.threads)
+    ? (d.threads as Array<Record<string, unknown>>)
+        .filter((t) => typeof t.id === "string" && typeof t.parent_id === "string")
+        .map((t) => ({ id: t.id, type: t.type, parent_id: t.parent_id }))
+    : [];
   return {
     ...envelope,
     data: {
@@ -1186,8 +1370,20 @@ export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayD
       owner_id: d.owner_id,
       joined_at: d.joined_at,
       ...(channels ? { channels } : {}),
+      ...(threads.length ? { threads } : {}),
     },
   };
+}
+
+/** A thread event, cut to what ThreadMap reads: each thread's id, type and parent (a THREAD_LIST_SYNC's many). */
+export function trimThreadEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+  if (!envelope.data || typeof envelope.data !== "object") return envelope;
+  const d = envelope.data as Record<string, unknown>;
+  const thread = (t: Record<string, unknown>) => ({ id: t.id, type: t.type, parent_id: t.parent_id });
+  const data = envelope.type === "THREAD_LIST_SYNC"
+    ? { guild_id: d.guild_id, threads: Array.isArray(d.threads) ? (d.threads as Array<Record<string, unknown>>).map(thread) : [] }
+    : { ...thread(d), guild_id: d.guild_id };
+  return { ...envelope, data };
 }
 
 export interface GatewayDispatchQueueStats {
@@ -1371,14 +1567,13 @@ export class SharedGatewayDO {
     this.#ctx = ctx;
     this.#env = env;
 
-    const parsedTotal = env.DISCORD_TOTAL_SHARDS ? Number(env.DISCORD_TOTAL_SHARDS) : 1;
     const parsedIntents = env.DISCORD_INTENTS ? Number(env.DISCORD_INTENTS) : EDGE_INTENTS;
 
     this.controller = new SharedGatewayController({
       storage: ctx.storage,
       waitUntil: (p) => ctx.waitUntil(p),
       shardId: options?.shardId ?? parseShardIdFromName(ctx.id?.name),
-      totalShards: options?.totalShards ?? (Number.isInteger(parsedTotal) && parsedTotal >= 1 ? parsedTotal : 1),
+      totalShards: options?.totalShards ?? configuredShardCount(env),
       token: options?.token ?? env.DISCORD_TOKEN ?? "",
       intents: options?.intents ?? (Number.isInteger(parsedIntents) ? parsedIntents : EDGE_INTENTS),
       gatewayUrl: options?.gatewayUrl ?? env.DISCORD_GATEWAY_URL ?? DEFAULT_GATEWAY_URL,
@@ -1389,7 +1584,23 @@ export class SharedGatewayDO {
   }
 
   async alarm(): Promise<void> {
+    if (await this.#retired()) return;
     await this.controller.onAlarm();
+  }
+
+  /**
+   * A shard at or past the deploy's count (SHARED_SHARD_COUNT was lowered) stops itself on its next alarm: the cron
+   * no longer starts it, and left running, its servers' events would come twice (they're also on a lower shard now).
+   */
+  async #retired(): Promise<boolean> {
+    const count = configuredShardCount(this.#env);
+    if (count === undefined) return false;
+    await this.controller.load();
+    const { shardId } = this.controller.status();
+    if (shardId < count) return false;
+    console.log(JSON.stringify({ type: "cf_shared_gateway_retired", shardId, shardCount: count }));
+    await this.controller.stop();
+    return true;
   }
 
   async fetch(request: Request): Promise<Response> {
