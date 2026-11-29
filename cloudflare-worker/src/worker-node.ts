@@ -93,7 +93,7 @@ import {
 } from "../../src/discord/index.ts";
 import { AppDmStops } from "../../src/discord/dm-stops.ts";
 import { BotAuthorizations } from "../../src/discord/authorizations.ts";
-import { createActivityLaunch } from "../../src/discord/activity-launch.ts";
+import { createActivityLaunch, type ActivityState } from "../../src/discord/activity-launch.ts";
 import { createCamelHandler, type CamelSubcommand } from "../../src/discord/camel/index.ts";
 import { addCommand, removeCommand, type ChannelBots } from "../../src/discord/camel/channels.ts";
 import { createCommand } from "../../src/discord/camel/create.ts";
@@ -273,15 +273,19 @@ import type {
   AuthorizedEvent,
   BotEvent,
   InteractionEvent,
+  MemberPresence,
   ScheduleEvent,
+  Snowflake,
   VoiceAudioState,
   VoiceRecording,
 } from "../../src/types.ts";
 import {
   DEFAULT_POOL_COUNT,
   appPoolIndex,
+  appPoolName,
   partitionAppsByPool,
   type PoolAppSpec,
+  type PoolPresenceAnswer,
 } from "./app-gateway-pool-do.ts";
 import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
 import {
@@ -858,6 +862,39 @@ export function parsePositiveInt(raw: string | undefined, fallback: number, max 
   return Number.isInteger(n) && n >= 1 && n <= max ? n : fallback;
 }
 
+/**
+ * ctx.discord.getPresence on Workers: members' presences live in the memory of the AppGatewayPoolDO holding the own
+ * app's connection (src/discord/presences.ts), so the read goes there (POST /presence/read). The shared app's shards keep
+ * none (no SHARED_PRESENCE here), so a shared-app bot is told so, as on a node without its Presence intent.
+ */
+export function poolPresenceReader(
+  env: Pick<WorkerEnv, "APP_GATEWAY_POOL" | "APP_GATEWAY_POOLS" | "APP_POOL_COUNT" | "INTERNAL_SECRET">,
+  sharedAppId: Snowflake,
+): (app: Snowflake, guild: Snowflake, user: Snowflake) => Promise<MemberPresence> {
+  return async (app, guild, user) => {
+    if (app === sharedAppId) {
+      throw new HostError("Discord hasn't given camel's shared app its Presence intent yet: connect the bot's own app to read statuses");
+    }
+    const pools = env.APP_GATEWAY_POOL;
+    if (!pools) throw new HostError("ctx.discord.getPresence isn't available here");
+    const poolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    const response = await pools.get(pools.idFromName(appPoolName(app, poolCount))).fetch("https://gateway.internal/presence/read", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ applicationId: app, guild, user }),
+    });
+    const answer = (await response.json().catch(() => null)) as PoolPresenceAnswer | null;
+    if (answer && "ok" in answer) {
+      if (answer.ok) return answer.presence;
+      throw new HostError(answer.error);
+    }
+    if (!response.ok) throw new Error(`The app gateway pool didn't read the presence (HTTP ${response.status})`);
+    throw new HostError("camel's connection to Discord for that server is reconnecting; try again in a minute");
+  };
+}
+
 export function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -900,6 +937,8 @@ export interface WorkerNodeOptions {
   now?: () => number;
   fetch?: typeof globalThis.fetch;
   onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
+  activityState?: ActivityState;
 }
 
 /** Pure-Workers durable event inbox backed by Postgres `event_inbox` (dedup + dispatch into real `Dispatcher`). */
@@ -1090,6 +1129,27 @@ export interface OpsSpendRefreshResult {
 const sharedBuilds = new WorkerBuilds();
 registerDefaultBuilds(sharedBuilds);
 const presenceBudget = new PresenceBudget();
+/** Whether camel's shared app has its Activity on, as Discord last said in this isolate (createActivityLaunch). */
+const sharedActivityState: ActivityState = {};
+const SHARED_ACTIVITY_MAX_AGE_MS = 10 * 60_000;
+/** How long GET /api/me and camel-builder's tools wait for that read in a new isolate. */
+const SHARED_ACTIVITY_WARM_MS = 1_500;
+/**
+ * A bot's Discord caps (src/discord/host.ts: actions, creates, moderation and role actions, deletes, DMs, people added,
+ * @everyone pings) count across this isolate's requests, as they counted across a node's events. Made per request, as
+ * the node is, each event started at zero and no cap between events ever filled. Isolates don't share them, so a bot
+ * whose events spread over several isolates still gets more than a node allowed; a cap for all of them needs a Durable
+ * Object or Postgres. They hold timestamps only (no I/O), so sharing them across requests is safe.
+ */
+const isolateLimiters = {
+  limiter: new SendLimiter(),
+  createLimiter: createLimiter(),
+  moderationLimiter: moderationLimiter(),
+  deleteLimiter: deleteLimiter(),
+  dmLimiter: dmLimiter(),
+  joinLimiter: joinLimiter(),
+  pingLimiter: pingLimiter(),
+};
 
 const TEMPLATES_R2_KEY = "platform/templates-bundle.json.gz";
 
@@ -1815,13 +1875,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           rest: effectiveRest,
           applicationId: sharedAppId || "0",
           directory,
-          limiter: new SendLimiter(),
-          createLimiter: createLimiter(),
-          moderationLimiter: moderationLimiter(),
-          deleteLimiter: deleteLimiter(),
-          dmLimiter: dmLimiter(),
-          joinLimiter: joinLimiter(),
-          pingLimiter: pingLimiter(),
+          ...isolateLimiters,
           ...(authorizations ? { authorizations } : {}),
           ...(parsedBreaker ? { breaker: parsedBreaker } : {}),
           threads,
@@ -1829,6 +1883,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           ...(personas ? { personas } : {}),
           leave: (bot, guild) => leaveGuild(admin, bot, guild),
           ...(env.SHARED_PRESENCE === "on" ? { sharedPresence: true } : {}),
+          presence: poolPresenceReader(env, sharedAppId || "0"),
         },
       });
     }
@@ -2023,6 +2078,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       directory,
       sharedApp: sharedAppId || "0",
       publicUrl,
+      // This launcher lives one request; what Discord said lives in the isolate, read again after 10 minutes.
+      state: options.activityState ?? sharedActivityState,
+      maxAgeMs: SHARED_ACTIVITY_MAX_AGE_MS,
     });
 
     const effectiveSessionSecret = sessionSecret || "cf-worker-ephemeral-session-secret";
@@ -2823,7 +2881,10 @@ export interface ReadyByoApps {
 /**
  * Loads ready BYO Discord applications from Postgres (over Hyperdrive) and unseals their tokens via
  * `WorkerAesTokenVault`. A database error throws (the caller then reconciles nothing); a token that will not open
- * puts its app in `unresolved` instead of dropping it, so one bad row cannot disconnect a running bot.
+ * puts its app in `unresolved` instead of dropping it, so one bad row cannot disconnect a running bot. No ready app at
+ * all throws too: the cron calls its list complete, and production has thousands, so none means a bad read (the wrong
+ * database, a broken join), not "disconnect every bot". The cost: the very last own app of all, once it stops being
+ * ready, stays connected until another is ready.
  */
 export async function loadReadyByoApps(
   db: Db,
@@ -2848,6 +2909,7 @@ export async function loadReadyByoApps(
     inner join discord_bots b on b.app = a.application_id
     where a.status = 'ready'
   `);
+  if (!rows.length) throw new Error("Postgres listed no ready own apps; their connections are kept as they are");
 
   const specs: PoolAppSpec[] = [];
   const unresolved: string[] = [];
@@ -4085,6 +4147,11 @@ export async function handleWorkerRequest(
     // 8. Full production `createApi(...)` (Discord OAuth `/auth/*`, `/api/me`, `/api/bots/*`, builder chat,
     //    pages, `/mcp`, `/oauth/*`, `/.well-known/*`, paid credits, help, referrals, creators, public links,
     //    `/b/*`, `/bots/:id/add`, `/activity/api/*`)
+    // GET /api/me and camel-builder's tools say whether camelBot's Activity is on from what this isolate knows: a new
+    // isolate asks Discord first, briefly, or it would say off.
+    if (node.activityLaunch && (pathname === "/api/me" || pathname.startsWith("/builder/mcp"))) {
+      await node.activityLaunch.warm(SHARED_ACTIVITY_WARM_MS);
+    }
     if (node.api) {
       const apiResponse = await node.api(request);
       if (apiResponse) return trackStreamingResponse(apiResponse, track, env);

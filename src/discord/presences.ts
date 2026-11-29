@@ -82,6 +82,18 @@ export function memberPresence(raw: RawPresence): MemberPresence {
  */
 export const differs = (a: MemberPresence, b: MemberPresence) => a.customStatus !== b.customStatus || (a.status === "offline") !== (b.status === "offline");
 
+/**
+ * What a presence read on an own app's connection without presences says: the app hasn't the Presence intent (`reads`:
+ * its released version asks for presences), or its version doesn't ask. The node (app-gateways.ts) and the Workers pool
+ * (cloudflare-worker/src/app-gateway-pool-do.ts) both say this. Check again reads the app's intents from Discord, and
+ * the next reconcile connects with them.
+ */
+export function presencesOff(app: Snowflake, reads: boolean): string {
+  return reads
+    ? `Discord gives presences only to an app with its Presence Intent, which this bot's app doesn't have: switch on Bot > Presence Intent in Discord's Developer Portal (https://discord.com/developers/applications/${app}/bot), then press Check again on the bot's Discord app in camelBots`
+    : "This bot's released version doesn't ask for presences: add `presence: true` to its manifest and publish";
+}
+
 interface Guild {
   /** Seen whole (its GUILD_CREATE kept): a member not kept is offline. */
   whole: boolean;

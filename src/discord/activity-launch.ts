@@ -13,42 +13,70 @@ const ephemeral = (content: string) => json({ type: ResponseType.CHANNEL_MESSAGE
 
 type OwnApp = { id: Snowflake; bot: BotProfile };
 
+/**
+ * What is known of the shared app's Activity: `on` once a read has answered (`at`), and when one last failed. A node
+ * keeps its own; a Cloudflare Worker, which makes a new launcher for every request, keeps one per isolate and passes it
+ * in, so a read answers more than the request that made it.
+ */
+export interface ActivityState { on?: boolean; at?: number; failedAt?: number }
+
 /** Record which bot and page the presser chose before Discord opens the Activity. */
 export function createActivityLaunch(options: {
   db: Pick<Sql, "query">; rest: DiscordRest; directory: BotDirectory; sharedApp: Snowflake; publicUrl: string; intervalMs?: number;
+  /** Where what is known is kept (default: this launcher's own). */
+  state?: ActivityState;
+  /** After this long what is known is read again (default: never; a node reads every `intervalMs` instead). */
+  maxAgeMs?: number;
 }) {
   const { db, rest, directory, sharedApp } = options;
-  let on: boolean | undefined;
+  const state = options.state ?? {};
+  const maxAgeMs = options.maxAgeMs ?? Infinity;
+  // This launcher's own: a Worker must never share an in-flight read across requests.
   let reading: Promise<void> | undefined;
-  let failedAt = -Infinity;
   let timer: NodeJS.Timeout | undefined;
 
   function refresh(): Promise<void> {
     return reading ??= rest.get<Array<{ type?: number }>>(`/applications/${sharedApp}/commands`).then(commands => {
       const next = (commands ?? []).some(command => command.type === CommandType.PRIMARY_ENTRY_POINT);
-      if (next !== on) {
-        on = next;
-        console.log(JSON.stringify({ type: "activity_entry_point", on }));
+      state.at = Date.now();
+      if (next !== state.on) {
+        state.on = next;
+        console.log(JSON.stringify({ type: "activity_entry_point", on: next }));
       }
     }).catch(error => {
-      failedAt = Date.now();
+      state.failedAt = Date.now();
       console.error(JSON.stringify({ type: "activity_entry_point_failed", error: error instanceof Error ? error.message : String(error) }));
     }).finally(() => { reading = undefined; });
   }
 
+  const stale = () => state.on === undefined || Date.now() - (state.at ?? 0) >= maxAgeMs;
+  // At most once a minute after a failed read, so page loads don't each ask Discord while it refuses.
+  const mayRead = () => Date.now() - (state.failedAt ?? -Infinity) >= 60_000;
+
   async function sharedOn(): Promise<boolean> {
-    if (on === undefined) await refresh();
-    return on ?? false;
+    if (stale()) await refresh();
+    return state.on ?? false;
   }
 
   /**
-   * What's known now, for GET /api/me, which must never wait on Discord: false until a read has answered (this starts
-   * one when none has, at most once a minute after a failed one, so page loads don't each ask Discord while it refuses).
-   * A press still waits for the answer (`sharedOn`).
+   * What's known now, for GET /api/me, which must never wait long on Discord: false until a read has answered (this
+   * starts one when none has, or what is known is older than `maxAgeMs`). A press still waits for the answer
+   * (`sharedOn`).
    */
   function sharedKnown(): boolean {
-    if (on === undefined && Date.now() - failedAt >= 60_000) void refresh();
-    return on ?? false;
+    if (stale() && mayRead()) void refresh();
+    return state.on ?? false;
+  }
+
+  /**
+   * Read now when nothing (or nothing fresh) is known, waiting at most `timeoutMs`: a Worker's request that answers
+   * with `sharedKnown` (GET /api/me, camel-builder's tools) first gives a new isolate one short read.
+   */
+  async function warm(timeoutMs: number): Promise<void> {
+    if (!stale() || !mayRead()) return;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([refresh(), new Promise<void>(resolve => { timeout = setTimeout(resolve, timeoutMs); })]);
+    clearTimeout(timeout);
   }
 
   async function press(interaction: RawInteraction, ownApp?: OwnApp): Promise<Response | null> {
@@ -90,6 +118,7 @@ export function createActivityLaunch(options: {
     own: (interaction: RawInteraction, app: OwnApp) => press(interaction, app),
     sharedOn,
     sharedKnown,
+    warm,
     refresh,
     start() {
       if (timer) return;

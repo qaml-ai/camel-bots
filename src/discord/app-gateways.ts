@@ -53,7 +53,7 @@ import type { BotEvent, MemberPresence, Snowflake } from "../types.ts";
 import { Intents, InteractionType, MessageFlags, ResponseType, type RawInteraction, type RawMessage } from "./api.ts";
 import { AppFlags, TOKEN_RESET_DETAIL, appIntents, appPresence, discordFailure, type AppClient, type AppGateway, type AppRecord, type CommandsProblem, type DiscordApps } from "./apps.ts";
 import { HostError } from "./manage.ts";
-import { PresenceBudget, PresenceFeed, Presences, routeAppPresence, type PresenceChange } from "./presences.ts";
+import { PresenceBudget, PresenceFeed, Presences, presencesOff, routeAppPresence, type PresenceChange } from "./presences.ts";
 import { registrationDetail, syncAppCommands } from "./commands.ts";
 import type { BotDirectory } from "./directory.ts";
 import { Gateway, SessionLimitError, dispatchKey, type DispatchMeta, type SessionLimit } from "./gateway.ts";
@@ -285,9 +285,7 @@ export class AppGateways {
     const shard = connection?.gateway?.shards[0];
     if (!connection || !shard?.live) return null;
     if (!connection.presences) {
-      return Promise.reject(new HostError(connection.readsPresence
-        ? `Discord gives presences only to an app with its Presence Intent, which this bot's app doesn't have: switch on Bot > Presence Intent in Discord's Developer Portal (https://discord.com/developers/applications/${app}/bot), and camel reconnects with it within 5 minutes`
-        : "This bot's released version doesn't ask for presences: add `presence: true` to its manifest and publish"));
+      return Promise.reject(new HostError(presencesOff(app, connection.readsPresence)));
     }
     return connection.presences.read(guild, user, (op, d) => shard.command(op, d));
   }

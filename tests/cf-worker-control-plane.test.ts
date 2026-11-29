@@ -28,6 +28,8 @@ import workerDefault, {
   type WorkerExecutionContextLike,
 } from "../cloudflare-worker/src/index.ts";
 import { FakeRest } from "./discord/fakes.ts";
+import { poolPresenceReader } from "../cloudflare-worker/src/worker-node.ts";
+import { HostError } from "../src/discord/host.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
@@ -787,6 +789,32 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual((pool0!.body as { apps: unknown[]; unresolved: string[]; complete: boolean }), { poolIndex: 0, poolCount: 4, apps: [], unresolved: [], complete: true } as unknown);
   });
 
+  it("scheduled() reconciles no pool when Postgres lists no ready own app at all, and the pull route answers no list", async (t) => {
+    t.mock.method(console, "error", () => {});
+    const keyHex = "a".repeat(64);
+    const db = makeMockDb(() => ({ rows: [] }));
+    const poolDo = makeMockDoNamespace(async () => new Response(JSON.stringify({ ok: true })));
+    const env: WorkerEnv = { INTERNAL_SECRET: "cron-secret", TOKEN_ENCRYPTION_KEY: keyHex, APP_GATEWAY_POOLS: "4", APP_GATEWAY_POOL: poolDo.ns };
+    const nowMs = Date.UTC(2026, 10, 28, 2, 0, 0);
+
+    // A read that answers none would go out as a complete empty list, disconnecting every own app's bot.
+    const empty = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: nowMs }, env, undefined, { db, now: () => nowMs });
+    assert.equal(empty.appPoolsReconciled, 0);
+    assert.ok(empty.errors.some((e) => e.startsWith("load_byo_apps: Postgres listed no ready own apps")), empty.errors.join("; "));
+    assert.deepEqual(poolDo.calls.filter((c) => c.path === "/reconcile"), []);
+
+    // The pull route fails as it does on a database error (the Worker answers 500), so the pool's pull changes nothing.
+    await assert.rejects(
+      handleWorkerRequest(
+        new Request("https://bots.camelai.com/_internal/gateway/apps?pool=0&poolCount=4", { headers: { "x-internal-secret": "cron-secret" } }),
+        env,
+        undefined,
+        { db },
+      ),
+      /Postgres listed no ready own apps/,
+    );
+  });
+
   it("clears the refused intent's flags on intent_refused and forwards a fresh reconnect to a shared shard", async (t) => {
     t.mock.method(console, "error", () => {});
     const writes: Array<{ sql: string; params?: unknown[] }> = [];
@@ -1107,6 +1135,90 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok(location.startsWith("https://discord.com/oauth2/authorize?"), `unexpected location: ${location}`);
     assert.ok(location.includes("code_challenge_method=S256"));
     assert.equal(insertedStates.length, 1);
+  });
+
+  it("GET /api/me says camelBot's Activity is on from the first request, and later requests don't ask Discord again", async (t) => {
+    const db = makeMockDb((sql) => {
+      if (sql.includes("from sessions")) {
+        return { rows: [{ id: "sess-test-1", user_id: "user-123", name: "Alice", avatar_url: null, expires_at: new Date(Date.now() + 3600_000), banned_at: null }] };
+      }
+      return { rows: [] };
+    });
+    const env: WorkerEnv = {
+      PUBLIC_URL: "https://bots.camelai.com",
+      DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_CLIENT_SECRET: "test-discord-client-secret",
+      SESSION_SECRET: "test-session-secret-0123456789abcdef",
+      DISCORD_TOKEN: "test-discord-token",
+      DISCORD_API_BASE: "https://discord.test/api/v10",
+    };
+    let commandReads = 0;
+    const realFetch = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith("https://discord.test/api/v10/applications/123456789012345678/commands")) {
+        commandReads++;
+        return new Response(JSON.stringify([{ id: "1", type: 4, name: "launch" }]), { headers: { "content-type": "application/json" } });
+      }
+      return realFetch(input, init);
+    });
+    const activityState = {};
+    const node = createWorkerNode(env, { db, activityState });
+    const cookie = `${SESSION_COOKIE}=${node.auth!.seal("sess-test-1")}`;
+    await node.close();
+
+    // Each request makes its own node, as production does.
+    for (let i = 0; i < 2; i++) {
+      const res = await handleWorkerRequest(new Request("https://bots.camelai.com/api/me", { headers: { cookie } }), env, undefined, { db, activityState });
+      assert.equal(res.status, 200);
+      assert.equal(((await res.json()) as { sharedActivity: boolean }).sharedActivity, true);
+    }
+    assert.equal(commandReads, 1);
+  });
+
+  it("gives bots ctx.discord.getPresence, read from the app gateway pool holding the own app's connection", async () => {
+    const pools = makeMockDoNamespace(async (_name, req) => {
+      const { applicationId, user } = (await req.json()) as { applicationId: string; user: string };
+      if (applicationId === "100000000000000002") return Response.json({ notHere: true });
+      if (user === "300000000000000009") return Response.json({ ok: false, error: "Discord didn't say that member's presence in time; try again" });
+      return Response.json({ ok: true, presence: { status: "idle", activities: [] } });
+    });
+    const env: WorkerEnv = { APP_GATEWAY_POOL: pools.ns, APP_GATEWAY_POOLS: "4", INTERNAL_SECRET: "pool-secret" };
+    const read = poolPresenceReader(env, "123456789012345678");
+
+    assert.deepEqual(await read("100000000000000001", "400000000000000001", "300000000000000001"), { status: "idle", activities: [] });
+    // 100000000000000001 % 4 === 1: the pool holding that app's connection.
+    assert.deepEqual(pools.calls.map((call) => [call.name, call.path, (call.body as { guild: string }).guild]), [["app-pool-1", "/presence/read", "400000000000000001"]]);
+    await assert.rejects(read("100000000000000001", "400000000000000001", "300000000000000009"), (error: Error) => error instanceof HostError && /in time/.test(error.message));
+    await assert.rejects(read("100000000000000002", "400000000000000001", "300000000000000001"), (error: Error) => error instanceof HostError && /reconnecting/.test(error.message));
+    await assert.rejects(read("123456789012345678", "400000000000000001", "300000000000000001"), (error: Error) => error instanceof HostError && /shared app/.test(error.message));
+    assert.equal(pools.calls.length, 3, "the shared app's read never reaches a pool");
+
+    // Wired into the Dispatcher's Discord host options.
+    const node = createWorkerNode({ ...env, WORKERD: { fetch: async () => new Response("{}") } }, { db: makeMockDb(() => ({ rows: [] })) });
+    try {
+      const discord = (node.dispatcher as unknown as { options: { discord: { presence?: unknown } } } | undefined)?.options.discord;
+      assert.equal(typeof discord?.presence, "function");
+    } finally {
+      await node.close();
+    }
+  });
+
+  it("counts a bot's DM, @everyone, create and other Discord caps across requests, not from zero in each", async () => {
+    type Limiter = { limit: number; tryTake(bot: string): boolean };
+    const names = ["limiter", "createLimiter", "moderationLimiter", "deleteLimiter", "dmLimiter", "joinLimiter", "pingLimiter"] as const;
+    const limitersOf = async () => {
+      const node = createWorkerNode({ WORKERD: { fetch: async () => new Response("{}") } }, { db: makeMockDb(() => ({ rows: [] })) });
+      await node.close();
+      return (node.dispatcher as unknown as { options: { discord: Record<(typeof names)[number], Limiter> } }).options.discord;
+    };
+    // Two requests, each with its own node.
+    const [first, second] = [await limitersOf(), await limitersOf()];
+    for (const name of names) {
+      const bot = `caps-test-${name}`;
+      for (let i = 0; i < first[name].limit; i++) assert.equal(first[name].tryTake(bot), true, name);
+      assert.equal(second[name].tryTake(bot), false, `${name}: the next request's event finds the cap full`);
+    }
   });
 
   it("mounts real opsHandler routes (/ops/storage, /ops/bans) alongside Workers-native /ops/workerd", async () => {
