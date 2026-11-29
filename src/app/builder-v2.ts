@@ -780,8 +780,9 @@ export class BuilderV2 {
             void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId, startedAt)
               .catch(error => console.error(JSON.stringify({ type: "local_credit_v2_settle_failed", run: event.runId, owner: this.config.owner, error: (error as Error).message })));
           } else {
+            // A failed read is logged, never lost: the tracked run stays in end_user_v2_runs for the sweep.
             void this.call<V2Run>(this.agentPath + "/runs/" + encodeURIComponent(event.runId), undefined, AbortSignal.timeout(10_000))
-              .then(run => this.settleRun(run), () => {});
+              .then(run => this.settleRun(run), error => console.error(JSON.stringify({ type: "local_credit_v2_settle_read_failed", run: event.runId, owner: this.config.owner, error: (error as Error).message })));
           }
         }
         const runError = event.type === "run_failed"
