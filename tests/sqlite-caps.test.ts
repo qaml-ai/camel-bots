@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ShardQuotaTracker, SQLITE_CAP_ENFORCEMENT } from "../workerd/src/shard-quota.ts";
-import { reportCapsObserved, setCapObservedSink } from "../src/storage/cap-observed.ts";
+import { reportCapsObserved, setCapObservedSink, type CapObservation } from "../src/storage/cap-observed.ts";
+import { CfWorkerdExec } from "../src/runtime/cf-workerd-client.ts";
+import { createWorkerNode } from "../cloudflare-worker/src/worker-node.ts";
+import { RequestScope } from "../cloudflare-worker/src/request-scope.ts";
 
 const storage = {
   sql: { exec: () => ({ toArray: () => [] }) },
@@ -52,4 +55,103 @@ test("with enforcement switched on the old errors return", { skip: !SQLITE_CAP_E
   const t = new ShardQuotaTracker(storage, { maxDailyRowsWritten: 10, maxDailyRowsRead: 0, maxEventRowsRead: 0 });
   t.recordEvent(10, 0);
   assert.throws(() => t.checkBeforeWrite(1), /daily write limit reached/);
+});
+
+/** Fake CF WebSocket Response returned by a Service Binding / fetch upgrade that answers execute with `capsObserved`. */
+function makeCapsWorkerdFetcher(capsObserved: CapObservation[]) {
+  return {
+    async fetch() {
+      const listeners = new Map<string, Array<(event: unknown) => void>>();
+      const emit = (type: string, event: unknown) => {
+        for (const fn of listeners.get(type) ?? []) fn(event);
+      };
+      const ws = {
+        accept() {},
+        addEventListener(type: string, fn: (event: unknown) => void) {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        send(raw: string) {
+          const msg = JSON.parse(raw) as { type?: string; id?: string; method?: string };
+          if (msg.type === "request" && msg.method === "execute") {
+            queueMicrotask(() => {
+              emit("message", {
+                data: JSON.stringify({
+                  type: "response",
+                  id: msg.id,
+                  result: { output: [], truncated: false, capsObserved },
+                }),
+              });
+            });
+          }
+        },
+        close() {},
+      };
+      return { status: 101, webSocket: ws } as unknown as Response;
+    },
+  };
+}
+
+test("CfWorkerdExec reports capsObserved to its per-request onCapObserved sink", async () => {
+  setCapObservedSink(null); // reset isolate dedup set
+  const day = "2026-11-29";
+  const got: Array<[string, CapObservation]> = [];
+  const exec = new CfWorkerdExec({
+    fetcher: makeCapsWorkerdFetcher([{ cap: "daily_read", limit: 250_000, value: 300_000, day }]),
+    onCapObserved: (bot, o) => got.push([bot, o]),
+  });
+  const guest = exec.exec({ shard: "bot-cf-1", nativeSql: true });
+  const reply = new Promise<unknown>((resolve, reject) => guest.listen(resolve, (reason) => reject(new Error(reason))));
+  guest.send({ type: "request", id: "exec-1", method: "execute", params: {} });
+  await reply;
+  guest.end();
+  exec.close();
+  assert.deepEqual(got, [["bot-cf-1", { cap: "daily_read", limit: 250_000, value: 300_000, day }]]);
+});
+
+test("WorkerNode records sqlite_cap_observed into ops_events via RequestScope when workerd reports capsObserved", async () => {
+  setCapObservedSink(null); // reset isolate dedup set
+  const day = "2026-11-29";
+  const inserts: Array<{ sql: string; params: unknown[] }> = [];
+  let releaseInsert!: () => void;
+  const insertGate = new Promise<void>((resolve) => { releaseInsert = resolve; });
+  let ended = false;
+  const db = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes("insert into ops_events")) {
+        await insertGate;
+        assert.equal(ended, false, "ops_events insert finishes before RequestScope closes the pool");
+        inserts.push({ sql, params });
+        return { rows: [{ id: 1, at: new Date() }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    async end() { ended = true; },
+  } as never;
+
+  const scope = new RequestScope("sqlite-caps-test");
+  scope.defer(() => (db as { end(): Promise<void> }).end());
+  const node = createWorkerNode(
+    { WORKERD: makeCapsWorkerdFetcher([{ cap: "daily_write", limit: 25_000, value: 31_000, day }]) },
+    { db, background: (work, label) => scope.fork(work, label) },
+  );
+  assert.ok(node.workerdExec);
+  const guest = node.workerdExec.exec({ shard: "bot-cf-worker", nativeSql: true });
+  const reply = new Promise<unknown>((resolve, reject) => guest.listen(resolve, (reason) => reject(new Error(reason))));
+  guest.send({ type: "request", id: "exec-2", method: "execute", params: {} });
+  await reply;
+  guest.end();
+
+  const draining = scope.close();
+  await Promise.resolve();
+  assert.equal(ended, false, "RequestScope keeps db alive until sqlite_cap_observed finishes");
+  releaseInsert();
+  await draining;
+  assert.equal(ended, true);
+  assert.equal(inserts.length, 1);
+  assert.equal(inserts[0]!.params[0], "sqlite_cap_observed");
+  assert.equal(inserts[0]!.params[1], "bot-cf-worker");
+  assert.deepEqual(JSON.parse(String(inserts[0]!.params[2])), { cap: "daily_write", limit: 25_000, value: 31_000, day });
+  await node.close();
 });

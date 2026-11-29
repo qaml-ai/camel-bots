@@ -608,6 +608,13 @@ export class Twitch {
     return !!rowCount;
   }
 
+  /** Releases the lease once this reconcile pass finishes, only if this node still owns it. */
+  async #releaseLease(): Promise<void> {
+    await this.#options.db
+      .query("delete from twitch_lease where id = 1 and node = $1", [this.#options.node])
+      .catch(() => {});
+  }
+
   /** Look logins up, then make the subscriptions match the follows. One at a time on this node; null: another node's turn. */
   reconcile(options: { audit?: boolean } = {}): Promise<{ created: number; deleted: number; resolved: number; full: boolean } | null> {
     const running = this.#running ??= this.#reconcile(options)
@@ -618,36 +625,40 @@ export class Twitch {
 
   async #reconcile(options: { audit?: boolean }) {
     if (!(await this.#lease())) return null;
-    const { db, api, callbackUrl, eventsubSecret } = this.#options;
-    const resolved = await this.#resolve();
-    const { rows: wantedRows } = await db.query<{ broadcaster_id: string; action: TwitchAction }>(`
-      select distinct f.broadcaster_id, e.action from twitch_follows f join bot_releases r using (bot), unnest(f.events) e(action)
-      where f.broadcaster_id is not null`);
-    const wanted = new Set(wantedRows.map(row => `${EVENT_TYPES[row.action]}:${row.broadcaster_id}`));
-    if (this.#auditDue || (options.audit ?? Date.now() - this.#auditedAt > 3600_000)) await this.#audit(wanted);
-    const { rows: have } = await db.query<{ id: string; type: string; broadcaster_id: string }>("select id, type, broadcaster_id from twitch_subscriptions");
-    const had = new Set(have.map(row => `${row.type}:${row.broadcaster_id}`));
-    let created = 0, deleted = 0, full = false;
-    for (const row of have) {
-      if (wanted.has(`${row.type}:${row.broadcaster_id}`)) continue;
-      if (deleted >= this.limits.createsPerPass) break;
-      await api.unsubscribe(row.id);
-      await db.query("delete from twitch_subscriptions where id = $1", [row.id]);
-      deleted++;
+    try {
+      const { db, api, callbackUrl, eventsubSecret } = this.#options;
+      const resolved = await this.#resolve();
+      const { rows: wantedRows } = await db.query<{ broadcaster_id: string; action: TwitchAction }>(`
+        select distinct f.broadcaster_id, e.action from twitch_follows f join bot_releases r using (bot), unnest(f.events) e(action)
+        where f.broadcaster_id is not null`);
+      const wanted = new Set(wantedRows.map(row => `${EVENT_TYPES[row.action]}:${row.broadcaster_id}`));
+      if (this.#auditDue || (options.audit ?? Date.now() - this.#auditedAt > 3600_000)) await this.#audit(wanted);
+      const { rows: have } = await db.query<{ id: string; type: string; broadcaster_id: string }>("select id, type, broadcaster_id from twitch_subscriptions");
+      const had = new Set(have.map(row => `${row.type}:${row.broadcaster_id}`));
+      let created = 0, deleted = 0, full = false;
+      for (const row of have) {
+        if (wanted.has(`${row.type}:${row.broadcaster_id}`)) continue;
+        if (deleted >= this.limits.createsPerPass) break;
+        await api.unsubscribe(row.id);
+        await db.query("delete from twitch_subscriptions where id = $1", [row.id]);
+        deleted++;
+      }
+      for (const key of wanted) {
+        if (had.has(key)) continue;
+        if (created >= this.limits.createsPerPass) break;
+        const [type, broadcaster] = key.split(":") as [string, string];
+        const made = await api.subscribe(type, broadcaster, callbackUrl, eventsubSecret);
+        if (made === "full") { full = true; log("twitch_subscriptions_full", { wanted: wanted.size }); break; }
+        // Twitch has it, and we lost its row: the audit finds it.
+        if (made === "exists") { this.#auditDue = true; continue; }
+        await db.query("insert into twitch_subscriptions (id, type, broadcaster_id, status) values ($1, $2, $3, $4) on conflict do nothing", [made.id, type, broadcaster, made.status]);
+        created++;
+      }
+      if (created || deleted || resolved) log("twitch_reconciled", { created, deleted, resolved, wanted: wanted.size, full });
+      return { created, deleted, resolved, full };
+    } finally {
+      await this.#releaseLease();
     }
-    for (const key of wanted) {
-      if (had.has(key)) continue;
-      if (created >= this.limits.createsPerPass) break;
-      const [type, broadcaster] = key.split(":") as [string, string];
-      const made = await api.subscribe(type, broadcaster, callbackUrl, eventsubSecret);
-      if (made === "full") { full = true; log("twitch_subscriptions_full", { wanted: wanted.size }); break; }
-      // Twitch has it, and we lost its row: the audit finds it.
-      if (made === "exists") { this.#auditDue = true; continue; }
-      await db.query("insert into twitch_subscriptions (id, type, broadcaster_id, status) values ($1, $2, $3, $4) on conflict do nothing", [made.id, type, broadcaster, made.status]);
-      created++;
-    }
-    if (created || deleted || resolved) log("twitch_reconciled", { created, deleted, resolved, wanted: wanted.size, full });
-    return { created, deleted, resolved, full };
   }
 
   /** Logins not looked up yet (and those Twitch didn't know a day ago): 100 a call. */

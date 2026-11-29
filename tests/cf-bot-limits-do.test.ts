@@ -210,6 +210,127 @@ describe("BotLimitsDO write volume", () => {
     assert.equal(storage.puts, 1);
   });
 
+  it("keeps concurrent sync() mutations dirty during an in-flight storage.put() and persists them on the next alarm", async () => {
+    let releasePut!: () => void;
+    let releaseFirstPutReady!: () => void;
+    let putBlocked = true;
+    const firstPutStarted = new Promise<void>((resolve) => { releaseFirstPutReady = resolve; });
+    const storage = new MockStorage();
+    const origPut = storage.put.bind(storage);
+    storage.put = async <T = unknown>(key: string, value: T) => {
+      if (putBlocked) {
+        putBlocked = false;
+        releaseFirstPutReady();
+        await new Promise<void>((resolve) => { releasePut = resolve; });
+      }
+      return origPut(key, value);
+    };
+    const now = 1_700_000_000_000;
+    const controller = new BotLimitsController(storage, () => now);
+    await controller.sync({ actions: { b1: [now - 100] } });
+    assert.equal(storage.alarms, 1);
+    const flushing = controller.flush();
+    await firstPutStarted;
+    // A concurrent sync arrives while storage.put() is still in flight.
+    await controller.sync({ actions: { b1: [now - 50] } });
+    assert.equal(storage.alarms, 2, "concurrent mutation arms a follow-up alarm");
+    releasePut();
+    await flushing;
+    // The first put persisted only the snapshot before the concurrent sync.
+    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100] } });
+    // The next alarm sees #dirty is still true and persists the concurrent mutation.
+    await controller.flush();
+    assert.equal(storage.puts, 2);
+    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100, now - 50] } });
+  });
+
+  it("does not permanently wedge #alarmArmed when setAlarm() throws", async () => {
+    const storage = new MockStorage();
+    let failAlarm = true;
+    const origSetAlarm = storage.setAlarm.bind(storage);
+    storage.setAlarm = async () => {
+      if (failAlarm) throw new Error("alarm unavailable");
+      return origSetAlarm();
+    };
+    const now = 1_700_000_000_000;
+    const controller = new BotLimitsController(storage, () => now);
+    await assert.rejects(controller.sync({ actions: { b1: [now - 100] } }), /alarm unavailable/);
+    assert.equal(storage.alarms, 0);
+    failAlarm = false;
+    // Even an unchanged sync re-arms the alarm because the controller is still dirty and unarmed.
+    await controller.sync({ actions: { b1: [now - 100] } });
+    assert.equal(storage.alarms, 1);
+    await controller.flush();
+    assert.equal(storage.puts, 1);
+    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100] } });
+  });
+
+  it("persists @everyone pings immediately so an idle DO eviction before the 5-minute alarm never leaks the hourly ping limit", async () => {
+    const storage = new MockStorage();
+    const initial = Date.now() - 120_000;
+    let now = initial;
+    const first = new BotLimitsController(storage, () => now);
+    await first.sync({ pings: { "bot1:chan9": [initial - 2_000, initial - 1_000, initial] } });
+    assert.equal(storage.puts, 1, "pings are persisted immediately without waiting for the 5-minute alarm");
+
+    // Simulate idle DO eviction 2 minutes later (NO alarm() ever ran!): a fresh controller loads from storage.
+    now = Date.now();
+    const evicted = new BotLimitsController(storage, () => now);
+    const synced = await evicted.sync({});
+    assert.deepEqual(synced.pings, { "bot1:chan9": [initial - 2_000, initial - 1_000, initial] });
+
+    // A second isolate merging from the evicted DO still enforces the 3/hour @everyone ping cap.
+    const pings = new SendLimiter({ limit: 3, windowMs: 3_600_000, what: "@everyone pings" });
+    pings.merge(synced.pings!, now);
+    assert.equal(pings.tryTake("bot1:chan9"), false, "3 pings already used within the hour");
+    assert.equal(pings.tryTake("bot1:chan2"), true, "another channel is unaffected");
+  });
+
+  it("serializes immediate pings persistence behind an in-flight flush so older snapshots cannot overwrite new pings", async () => {
+    let releasePut!: () => void;
+    let firstPutStarted!: () => void;
+    const started = new Promise<void>((resolve) => { firstPutStarted = resolve; });
+    let blockFirst = true;
+    const storage = new MockStorage();
+    const origPut = storage.put.bind(storage);
+    storage.put = async <T = unknown>(key: string, value: T) => {
+      if (blockFirst) {
+        blockFirst = false;
+        firstPutStarted();
+        await new Promise<void>((resolve) => { releasePut = resolve; });
+      }
+      return origPut(key, value);
+    };
+    const now = 1_700_000_000_000;
+    const controller = new BotLimitsController(storage, () => now);
+    await controller.sync({ actions: { b1: [now - 100] } });
+    const flushing = controller.flush();
+    await started;
+
+    const pingSync = controller.sync({ pings: { "b1:ch1": [now] } });
+    await Promise.resolve();
+    releasePut();
+    await Promise.all([flushing, pingSync]);
+    assert.equal(storage.puts, 2);
+    assert.deepEqual((storage.data.get("windows") as BotLimitWindows).pings, { "b1:ch1": [now] });
+  });
+
+  it("fails open and arms the retry alarm when immediate pings persistence fails", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const storage = new MockStorage();
+    storage.failPuts = true;
+    const now = 1_700_000_000_000;
+    const controller = new BotLimitsController(storage, () => now);
+    const merged = await controller.sync({ pings: { "b1:ch1": [now] } });
+    assert.deepEqual(merged.pings, { "b1:ch1": [now] });
+    assert.equal(errors.mock.callCount(), 1);
+    assert.equal(storage.alarms, 1, "retry alarm armed after failed immediate put");
+    storage.failPuts = false;
+    await controller.flush();
+    assert.equal(storage.puts, 1);
+    assert.deepEqual((storage.data.get("windows") as BotLimitWindows).pings, { "b1:ch1": [now] });
+  });
+
   it("the invocation skips the after-sync when nothing was taken, and the before-sync for a bot with no windows that synced lately", async () => {
     const { ns, calls } = namespace();
     let at = 1_700_000_000_000;

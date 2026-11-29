@@ -55,8 +55,11 @@ export class Ownership {
     (this.timer as { unref?: () => void }).unref?.();
   }
 
-  /** Called when this node fences itself: everything it served must stop. */
-  onFence(listener: (reason: string) => void) { this.fenced.add(listener); }
+  /** Called when this node fences itself: everything it served must stop. Returns an unsubscribe callback. */
+  onFence(listener: (reason: string) => void): () => void {
+    this.fenced.add(listener);
+    return () => { this.fenced.delete(listener); };
+  }
 
   get sessionId() { return this.session; }
 

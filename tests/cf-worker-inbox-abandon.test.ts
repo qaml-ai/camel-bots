@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Db } from "../src/db.ts";
 import type { BotEvent, CommandEvent, ScheduleEvent } from "../src/types.ts";
-import { INBOX_ABANDON_BATCH, WORKER_INBOX_LIMITS, handleWorkerQueue, runWorkerScheduled, scheduleDispatchItem, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
+import { INBOX_ABANDON_BATCH, INBOX_SWEEP_BATCH, INBOX_SWEEP_MAX_BATCHES, WORKER_INBOX_LIMITS, handleWorkerQueue, runWorkerScheduled, scheduleDispatchItem, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
 import type { WorkerQueueJob } from "../cloudflare-worker/src/request-scope.ts";
 
 const NOW = Date.UTC(2026, 10, 29, 3, 0, 0);
@@ -124,5 +124,79 @@ describe("event_inbox rows on Workers", () => {
     assert.deepEqual(calls, ["inbox_abandoned", command]);
     const warning = warn.mock.calls.map(call => JSON.parse(String(call.arguments[0]))).find(line => line.type === "cf_worker_inbox_abandoned");
     assert.equal(warning?.told, 1);
+  });
+
+  it("runWorkerScheduled loops claimInboxSweep in a bounded wave (stopping on < 100 or INBOX_SWEEP_MAX_BATCHES)", async () => {
+    const { queue } = makeQueue();
+    let sweepCalls = 0;
+    const makeBatch = (count: number, offset: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        key: `feed:bot-${offset + i}:${offset + i}`,
+        events: [scheduleEvent(offset + i)],
+      }));
+    const db = makeMockDb((sql) => {
+      if (sql.includes("row_number() over (partition by coalesce(e.events->0->>'bot', e.key)")) {
+        sweepCalls++;
+        if (sweepCalls <= 2) return { rows: makeBatch(INBOX_SWEEP_BATCH, sweepCalls * 1000) };
+        return { rows: makeBatch(30, sweepCalls * 1000) };
+      }
+      return { rows: [] };
+    });
+    const summary = await runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: NOW },
+      { INTERNAL_SECRET: "s", JOBS_QUEUE: queue },
+      undefined,
+      { db, now: () => NOW },
+    );
+    assert.deepEqual(summary.errors, []);
+    assert.equal(sweepCalls, 3, "stops as soon as a batch returns < INBOX_SWEEP_BATCH rows");
+    assert.equal(summary.inboxSwept, INBOX_SWEEP_BATCH * 2 + 30);
+
+    // Bounded cap: even if every batch is full (100 rows), stops after INBOX_SWEEP_MAX_BATCHES (500 rows).
+    let cappedCalls = 0;
+    const cappedDb = makeMockDb((sql) => {
+      if (sql.includes("row_number() over (partition by coalesce(e.events->0->>'bot', e.key)")) {
+        cappedCalls++;
+        return { rows: makeBatch(INBOX_SWEEP_BATCH, cappedCalls * 1000) };
+      }
+      return { rows: [] };
+    });
+    const capped = await runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: NOW },
+      { INTERNAL_SECRET: "s", JOBS_QUEUE: makeQueue().queue },
+      undefined,
+      { db: cappedDb, now: () => NOW },
+    );
+    assert.deepEqual(capped.errors, []);
+    assert.equal(cappedCalls, INBOX_SWEEP_MAX_BATCHES);
+    assert.equal(capped.inboxSwept, INBOX_SWEEP_BATCH * INBOX_SWEEP_MAX_BATCHES);
+  });
+
+  it("inbox_retry queue redelivery passes expectedAttempts to runClaimed so stale retries are guarded in SQL", async () => {
+    let capturedSql = "";
+    let capturedParams: unknown[] | undefined;
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("update event_inbox e")) {
+        capturedSql = sql;
+        capturedParams = params;
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+    const res = await handleWorkerQueue(
+      {
+        queue: "camel-bots-jobs",
+        messages: [{ id: "m-ir", timestamp: new Date(NOW), body: { kind: "inbox_retry", key: "int:guarded", attempts: 2 }, attempts: 2, ack() {}, retry() {} }],
+        ackAll() {},
+        retryAll() {},
+      },
+      { INTERNAL_SECRET: "s" },
+      undefined,
+      { db },
+    );
+    assert.equal(res.acked, 1);
+    assert.match(capturedSql, /e\.attempts in \(\$6::int, \$6::int \+ 1\)/);
+    assert.match(capturedSql, /e\.created_at > now\(\) - \$8 \* interval '1 millisecond'/);
+    assert.equal(capturedParams?.[5], 2);
   });
 });

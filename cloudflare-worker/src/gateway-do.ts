@@ -21,6 +21,7 @@
  */
 
 import { HIDDEN_CHANNEL_NAME } from "../../src/discord/api.ts";
+import { VoiceStates, type VoiceChange, type VoiceOccupant } from "../../src/discord/server-events.ts";
 
 export const API_VERSION = 10;
 export const DEFAULT_GATEWAY_URL = "wss://gateway.discord.gg";
@@ -200,6 +201,16 @@ export function presencePayload(presence: Presence): {
   };
 }
 
+/** OP 3 payload that clears an active presence on Discord immediately. */
+export function clearPresencePayload(): {
+  since: null;
+  activities: [];
+  status: "online";
+  afk: false;
+} {
+  return { since: null, activities: [], status: "online", afk: false };
+}
+
 /** Minimal structural subset of Cloudflare DurableObjectStorage (compatible with SQLite & KV DOs). */
 export interface DurableObjectStorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -267,6 +278,12 @@ export interface GatewayDispatchEnvelope {
   data: unknown;
   meta: GatewayDispatchMeta;
   receivedAt: number;
+  /** True when the gateway DO tracked GUILD_CREATE/GUILD_DELETE/VOICE_STATE_UPDATE in its stateful VoiceStates. */
+  voiceObserved?: boolean;
+  /** The VoiceChange derived by VoiceStates.observe() (null for non-channel updates like mute/deafen/stream). */
+  voiceChange?: VoiceChange | null;
+  /** Complete voice channel occupant snapshot from DO VoiceStates when the guild was seeded by GUILD_CREATE. */
+  channelOccupants?: VoiceOccupant[];
 }
 
 export interface PersistedShardConfig {
@@ -480,6 +497,11 @@ export class SharedGatewayController {
   #fatal: PersistedFatal | null = null;
   /** IDENTIFY timestamps in the last day, oldest first; persisted so an eviction does not refill the budget. */
   #identifyHistory: number[] = [];
+  readonly #pendingStatusReports: Array<{ event: SharedGatewayStatusEvent; tries: number; nextRetryAt: number }> = [];
+  #statusReportInFlight = false;
+  #statusReportTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Per-shard voice channel occupancy, seeded by raw GUILD_CREATE before envelope trimming. */
+  readonly #voiceStates = new VoiceStates();
 
   constructor(options: SharedGatewayControllerOptions) {
     this.#storage = options.storage;
@@ -625,6 +647,7 @@ export class SharedGatewayController {
     this.#stopped = false;
     const pairBefore = this.#shardPair();
     if (config) {
+      const hadPresence = this.#presence !== null;
       if (config.shardId !== undefined) this.#shardId = config.shardId;
       if (totalShards !== undefined) this.#totalShards = totalShards;
       if (config.token !== undefined) this.#token = config.token;
@@ -645,6 +668,11 @@ export class SharedGatewayController {
       });
       if (config.presence !== undefined) {
         await this.#storage.put(STORAGE_KEYS.PRESENCE, this.#presence);
+        if (config.presence === null && hadPresence && this.#live && this.#ws?.readyState === WS_OPEN) {
+          this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: clearPresencePayload() });
+          this.#presenceUnsent = false;
+          this.#lastPresenceSentAt = this.#now();
+        }
       }
     }
     // A live or saved session (or a socket still identifying) gets its original pair's servers: let it go.
@@ -698,6 +726,7 @@ export class SharedGatewayController {
     });
 
     ws.addEventListener("error", (event) => {
+      if (this.#ws !== ws) return;
       this.#onError(event);
     });
   }
@@ -710,6 +739,7 @@ export class SharedGatewayController {
    */
   async onAlarm(): Promise<void> {
     await this.load();
+    this.#flushStatusReports();
     if (this.#stopped || this.#fatal) {
       // Fatal: nothing to watch, and re-arming would only wake the DO every 25 s. `/reconnect {fresh:true}` re-arms.
       this.#alarmScheduledAt = null;
@@ -781,10 +811,15 @@ export class SharedGatewayController {
   /** Updates bot presence immediately when live, or queues it for READY/RESUMED, and persists to storage. */
   async setPresence(presence: Presence | null): Promise<boolean> {
     await this.load();
+    const hadPresence = this.#presence !== null;
     this.#presence = presence;
     await this.#storage.put(STORAGE_KEYS.PRESENCE, presence);
     if (!presence) {
       this.#presenceUnsent = false;
+      if (hadPresence && this.#live && this.#ws?.readyState === WS_OPEN) {
+        this.#send({ op: GatewayOp.PRESENCE_UPDATE, d: clearPresencePayload() });
+        this.#lastPresenceSentAt = this.#now();
+      }
       return true;
     }
     if (this.#live && this.#ws?.readyState === WS_OPEN) {
@@ -841,6 +876,7 @@ export class SharedGatewayController {
     this.#state = "stopped";
     this.#stopHeartbeat();
     this.#clearReconnectTimer();
+    this.#clearStatusReportTimer();
     const ws = this.#ws;
     this.#ws = null;
     try {
@@ -1009,6 +1045,7 @@ export class SharedGatewayController {
         this.#dispatchCount++;
 
         if (payload.t === "READY") {
+          this.#voiceStates.clear();
           const d = (payload.d ?? {}) as {
             session_id?: string;
             resume_gateway_url?: string;
@@ -1038,6 +1075,20 @@ export class SharedGatewayController {
           }
         }
 
+        let voiceObserved = false;
+        let voiceChange: VoiceChange | null = null;
+        let channelOccupants: VoiceOccupant[] | null = null;
+        if (payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE" || payload.t === "VOICE_STATE_UPDATE") {
+          voiceChange = this.#voiceStates.observe(payload.t, payload.d);
+          voiceObserved = payload.t === "VOICE_STATE_UPDATE";
+          if (voiceObserved && payload.d && typeof payload.d === "object") {
+            const vs = payload.d as { guild_id?: unknown; channel_id?: unknown };
+            if (typeof vs.guild_id === "string" && typeof vs.channel_id === "string" && vs.channel_id) {
+              channelOccupants = this.#voiceStates.channelOccupants(vs.guild_id, vs.channel_id);
+            }
+          }
+        }
+
         if (payload.t && this.#dispatchQueue && FORWARDED_GATEWAY_EVENTS.has(payload.t)) {
           this.#dispatchQueue.enqueue({
             source: "shared",
@@ -1047,6 +1098,8 @@ export class SharedGatewayController {
             data: payload.d,
             meta: { session: this.#sessionId, seq: typeof payload.s === "number" ? payload.s : this.#seq },
             receivedAt: this.#lastDispatchAt,
+            ...(voiceObserved ? { voiceObserved: true, voiceChange } : {}),
+            ...(channelOccupants ? { channelOccupants } : {}),
           });
         }
         return;
@@ -1121,10 +1174,13 @@ export class SharedGatewayController {
     this.#stopHeartbeat();
     this.#acked = true;
     if (!this.#useInternalTimers) return;
+    const ws = this.#ws;
+    if (!ws) return;
 
     const beat = () => {
-      if (!this.#ws || this.#ws.readyState !== WS_OPEN) return;
+      if (this.#ws !== ws || ws.readyState !== WS_OPEN) return;
       if (!this.#acked) {
+        this.#reportStatus({ kind: "stalled" });
         this.#reconnect(true);
         return;
       }
@@ -1133,8 +1189,9 @@ export class SharedGatewayController {
 
     const firstDelay = this.#jitter ? Math.max(10, Math.floor(intervalMs * Math.random())) : intervalMs;
     this.#heartbeatTimer = setTimeout(() => {
+      if (this.#ws !== ws) return;
       beat();
-      if (this.#ws && !this.#stopped) {
+      if (this.#ws === ws && !this.#stopped) {
         this.#heartbeatTimer = setInterval(beat, intervalMs);
       }
     }, firstDelay);
@@ -1287,9 +1344,77 @@ export class SharedGatewayController {
     this.#waitUntil(promise.catch((err) => this.#onError(err)));
   }
 
+  #clearStatusReportTimer(): void {
+    if (this.#statusReportTimer !== null) {
+      clearTimeout(this.#statusReportTimer);
+      this.#statusReportTimer = null;
+    }
+  }
+
+  #armStatusReportTimer(delayMs: number): void {
+    this.#clearStatusReportTimer();
+    if (!this.#useInternalTimers) return;
+    this.#statusReportTimer = setTimeout(() => {
+      this.#statusReportTimer = null;
+      this.#flushStatusReports();
+    }, Math.max(0, delayMs));
+  }
+
   #reportStatus(event: Omit<SharedGatewayStatusEvent, "shardId" | "totalShards">): void {
     if (!this.#onStatus) return;
-    this.#track(Promise.resolve(this.#onStatus({ ...event, shardId: this.#shardId, totalShards: this.#totalShards })));
+    if (this.#pendingStatusReports.length >= 32) {
+      this.#pendingStatusReports.shift();
+    }
+    this.#pendingStatusReports.push({
+      event: { ...event, shardId: this.#shardId, totalShards: this.#totalShards },
+      tries: 0,
+      nextRetryAt: this.#now(),
+    });
+    this.#flushStatusReports();
+  }
+
+  #flushStatusReports(): void {
+    if (!this.#onStatus || this.#statusReportInFlight || this.#pendingStatusReports.length === 0) return;
+    const head = this.#pendingStatusReports[0]!;
+    const remaining = head.nextRetryAt - this.#now();
+    if (remaining > 0) {
+      this.#armStatusReportTimer(remaining);
+      return;
+    }
+    this.#clearStatusReportTimer();
+    this.#statusReportInFlight = true;
+    this.#track(this.#drainStatusReports());
+  }
+
+  async #drainStatusReports(): Promise<void> {
+    try {
+      while (this.#onStatus && this.#pendingStatusReports.length > 0) {
+        const item = this.#pendingStatusReports[0]!;
+        const remaining = item.nextRetryAt - this.#now();
+        if (remaining > 0) {
+          this.#armStatusReportTimer(remaining);
+          break;
+        }
+        try {
+          await this.#onStatus(item.event);
+          this.#pendingStatusReports.shift();
+        } catch (error) {
+          const delayMs = DISPATCH_RETRY_DELAYS_MS[item.tries];
+          const retryable = !(error instanceof GatewayForwardError) || error.retryable;
+          if (delayMs === undefined || !retryable) {
+            this.#pendingStatusReports.shift();
+            this.#onError(error);
+            continue;
+          }
+          item.tries++;
+          item.nextRetryAt = this.#now() + delayMs;
+          this.#armStatusReportTimer(delayMs);
+          break;
+        }
+      }
+    } finally {
+      this.#statusReportInFlight = false;
+    }
   }
 }
 
@@ -1563,7 +1688,7 @@ export function createStatusReporter(
     if (env.DISPATCH_SERVICE) {
       const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", { method: "POST", headers, body });
       await res.arrayBuffer().catch(() => {});
-      if (!res.ok) throw new Error(`DISPATCH_SERVICE rejected shared status ${event.kind} (${res.status})`);
+      if (!res.ok) throw new GatewayForwardError(`DISPATCH_SERVICE rejected shared status ${event.kind} (${res.status})`, res.status);
       return;
     }
     const endpoint =
@@ -1572,7 +1697,7 @@ export function createStatusReporter(
     if (!endpoint) return;
     const res = await fetchImpl(endpoint, { method: "POST", headers, body });
     await res.arrayBuffer().catch(() => {});
-    if (!res.ok) throw new Error(`App status endpoint ${endpoint} rejected shared status ${event.kind} (${res.status})`);
+    if (!res.ok) throw new GatewayForwardError(`App status endpoint ${endpoint} rejected shared status ${event.kind} (${res.status})`, res.status);
   };
 }
 

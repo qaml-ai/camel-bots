@@ -55,26 +55,12 @@ Without `ROBLOX_CLIENT_ID` and `ROBLOX_CLIENT_SECRET` the link page offers only 
    - Save, copy the client id, and generate the client secret (Roblox shows it once).
    - If Roblox limits an unreviewed app to a few users, submit it for review; until then only those users can link
      with Roblox's sign-in, and everyone else can still use the code.
-2. **Merge** the change that adds the secrets (it changes no task definition).
-3. **Create the two secrets**: `infra/apply.sh`. The plan lists exactly
-   `create aws_secretsmanager_secret.optional["ROBLOX_CLIENT_ID"]` and `…["ROBLOX_CLIENT_SECRET"]`, 2 to add.
-4. **Set them**, from the clipboard so they're in no shell history:
+2. **Set the Worker secrets.** Publish `ROBLOX_CLIENT_ID` and `ROBLOX_CLIENT_SECRET` together on
+   `camel-bots-worker`. See [Worker secrets](manual-secrets.md).
+3. **Check.** Open https://bots.camelai.com/roblox/link, sign in with Discord, and use "Link with Roblox" to link
+   and unlink your own account. Worker logs show `roblox_link` with `discord_ok`, `linked` (`via: oauth`) and `unlinked`.
 
-   ```sh
-   pbpaste | infra/secrets.sh set ROBLOX_CLIENT_ID       # with the client id copied
-   pbpaste | infra/secrets.sh set ROBLOX_CLIENT_SECRET   # with the secret copied
-   infra/secrets.sh status                               # set  ROBLOX_CLIENT_ID, set  ROBLOX_CLIENT_SECRET
-   ```
-
-5. **Wire them in**:
-   `ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh inject_roblox_oauth=true`
-   (the plan: both task definitions replaced, `aws_iam_role_policy.task_execution_secrets` updated; apply.sh refuses
-   while either secret has no value), then roll as manual-secrets.md step 6.
-6. **Check**: open https://bots.camelai.com/roblox/link, sign in with Discord, and the page shows "Link with Roblox";
-   link and unlink your own account. The logs show `roblox_link` `discord_ok`, `linked` (`via` oauth), `unlinked`.
-
-Rollback: `infra/apply.sh inject_roblox_oauth=false` (same ALLOW_DESTROY) and roll: the page goes back to codes only;
-links made stay.
+Removing either binding returns the page to profile codes. Existing links stay in place.
 
 ## When something is wrong
 
@@ -125,9 +111,6 @@ links made stay.
 1. At PRC's API dashboard (https://api.erlc.gg/developers/applications), signed in as camel's account, create an
    application "camel bots": description, features (reads, log events, commands for owners' bots), privacy policy
    `https://camelai.com/bot/privacy`, terms `https://camelai.com/bot/terms`. Copy its global API key (shown once).
-2. After the merge: `infra/apply.sh` creates `camel-bots/ERLC_API_KEY` (1 to add), then
-   `pbpaste | infra/secrets.sh set ERLC_API_KEY`.
-3. `ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh inject_erlc_api_key=true`,
-   then roll (manual-secrets.md step 6).
-4. Check: the logs have no `erlc_unauthenticated_refused`; a bot with an `erlc` handler publishes; `erlc_servers` rows
+2. Set `ERLC_API_KEY` on `camel-bots-worker`. See [Worker secrets](manual-secrets.md).
+3. Check: the Worker logs have no `erlc_unauthenticated_refused`; a bot with an `erlc` handler publishes; `erlc_servers` rows
    get a `name` and no `last_error`.

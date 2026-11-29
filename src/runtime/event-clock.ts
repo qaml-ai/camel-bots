@@ -12,6 +12,8 @@ export class EventClock {
   readonly #mayWait: () => boolean;
   #started = Date.now();
   #waited = 0;
+  /** True while queued waiting for BotShardDO's per-bot execution lock before user code starts. */
+  #queued = false;
   /** Slow calls running that stop the clock, and since when the first has. */
   #waiting = 0;
   #since = 0;
@@ -28,6 +30,22 @@ export class EventClock {
   start(now = Date.now()) {
     this.#started = now;
     this.#waited = 0;
+    this.#queued = false;
+  }
+
+  /**
+   * The execution is queued waiting for BotShardDO's per-bot turn lock before user code runs: hold at the outer
+   * `maxMs` ceiling (and any absolute `deadline`) so lock wait never burns the handler's `wallMs` execution budget.
+   */
+  beginQueueWait() {
+    this.#queued = true;
+  }
+
+  /** BotShardDO acquired the turn lock and user code begins now: grant the handler its full `wallMs` budget. */
+  endQueueWait(now = Date.now()) {
+    this.#queued = false;
+    this.#started = now;
+    this.#waited = 0;
   }
 
   /** The handler has ended: what the host does for it now (its last answer) has no deadline of the event's. */
@@ -37,6 +55,7 @@ export class EventClock {
 
   /** When the event's time is up, as it stands now (epoch ms). */
   end(now = Date.now()): number {
+    if (this.#queued) return Math.min(this.#started + this.maxMs, this.#deadline);
     const waited = this.#waited + (this.#waiting ? now - this.#since : 0);
     return Math.min(this.#started + this.wallMs + waited, this.#started + this.maxMs, this.#deadline);
   }

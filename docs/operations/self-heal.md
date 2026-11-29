@@ -136,7 +136,7 @@ The limits are `HEAL_LIMITS` in src/ops/heal-verdict.ts.
 
 Every attempt is a `heal_attempts` row: the prompt, the worker's answer, the diff and its size, whether `check` passed
 (and its problems), the replay's per-event results, the cost, and when. Logged as `heal_attempted`, then
-`heal_verified` or `heal_failed` (CloudWatch and `ops_events`). Team only; kept 30 days; deleted with the bot (its heal
+`heal_verified` or `heal_failed` (Worker logs and `ops_events`). Team only; kept 30 days; deleted with the bot (its heal
 worker too).
 
 ### The `failures` tool
@@ -160,9 +160,9 @@ those that ended.
 
 ### Turning shadow mode on
 
-A production setting, so the operator's: add `HEAL_MODE = "shadow"` to `var.app_env` in infra/terraform/variables.tf
-(production's default) in a PR, merge it, apply it with `infra/apply.sh`, and roll the services (operations README,
-"Model settings"). Off again: remove it and apply. Watch `heal --attempts` and the day's spend.
+Set `HEAL_MODE` to `shadow` in [`cloudflare-worker/wrangler.jsonc`](../../cloudflare-worker/wrangler.jsonc)
+and release through the [Deploy workflow](../../.github/workflows/deploy.yml). To disable it, set `HEAL_MODE` to `off`
+and release again. Watch `heal --attempts` and the day's spend.
 
 
 ## Phase 1b: prompt the owner's builder (`HEAL_MODE=on`)

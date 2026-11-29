@@ -1,5 +1,7 @@
 # Self-Hosted `workerd` Phase 1 Rollout
 
+This records the ECS rollout design. Production now deploys BotShardDO with Wrangler through the [Deploy workflow](../../.github/workflows/deploy.yml).
+
 Phase 1 moves untrusted bot JavaScript execution off per-node `v8-exec` subprocesses onto a private `cloudflare/workerd` fleet while keeping `camel-bots`'s Gateway, Voice, Discord REST, Postgres, and Control Plane in front with **zero breaking changes** to non-canary traffic.
 
 `V8Exec` stays intact as the default fallback throughout Phase 1. When `WORKERD_URL` is unset or empty, every Phase 1 code path is off and `camel-bots` behaves identically to before.
@@ -86,7 +88,7 @@ When running `workerd` with S3-backed Durable Object storage:
 
 ## Canary Rollout Runbook
 
-Follow the standard staged rollout workflow in [staged-rollouts.md](staged-rollouts.md) (`app_env` changes in `infra/terraform/variables.tf` + `infra/apply.sh`).
+The ECS rollout used `app_env` in `infra/terraform/variables.tf`. See [staged rollouts](staged-rollouts.md) for the current Worker procedure.
 
 1. **Stage 0 — Dark ship host code**
    - Merge host-side `WorkerdExec` and canary wiring with `WORKERD_URL` unset.

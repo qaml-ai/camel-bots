@@ -15,20 +15,172 @@
  *   POST /voice/v2/drain              -> mark draining and close all active calls
  */
 import { timingSafeEqual } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { request as httpsRequest } from "node:https";
+import { isIP, type AddressInfo, type LookupFunction } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 const CALL_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 5_000;
+/** Leave a voice channel cleanly once no non-bot member has been in it for this long. */
+export const EMPTY_CALL_MS = 60_000;
 /** Matches src/app/node.ts: 10 MiB audio upload base64-encoded + JSON envelope headroom. */
 const MAX_AUDIO_FILE_BYTES = 10 << 20;
 const MAX_RPC_BODY_BYTES = Math.ceil(MAX_AUDIO_FILE_BYTES / 3) * 4 + 65_536;
 const DEFAULT_BODY_BYTES = 1 << 20;
+const MAX_SOURCE_REDIRECTS = 5;
+const SOURCE_TIMEOUT_MS = 20_000;
+const MAX_SPEAKERS = 50;
 
 export const INTERNAL_SECRET_HEADER = "x-internal-secret";
 export const LEGACY_INTERNAL_SECRET_HEADER = "x-camel-internal";
+
+const BLOCKED_V4 = [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.0.0.0/24",
+  "192.0.2.0/24",
+  "192.88.99.0/24",
+  "192.168.0.0/16",
+  "198.18.0.0/15",
+  "198.51.100.0/24",
+  "203.0.113.0/24",
+  "224.0.0.0/4",
+  "240.0.0.0/4",
+];
+const BLOCKED_V6 = [
+  "::/96",
+  "64:ff9b:1::/48",
+  "100::/64",
+  "2001::/32",
+  "2001:db8::/32",
+  "fc00::/7",
+  "fe80::/10",
+  "fec0::/10",
+  "ff00::/8",
+];
+
+type Cidr = { bytes: Uint8Array; prefix: number };
+
+function addressBytes(address: string): Uint8Array | undefined {
+  const version = isIP(address);
+  if (version === 4) return Uint8Array.from(address.split(".").map(Number));
+  if (version !== 6) return undefined;
+  let text = address.toLowerCase().split("%")[0]!;
+  let tail: number[] = [];
+  const dotted = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (dotted) {
+    const v4 = dotted[2]!.split(".").map(Number);
+    tail = [(v4[0]! << 8) | v4[1]!, (v4[2]! << 8) | v4[3]!];
+    text = dotted[1]!.endsWith("::") ? dotted[1]! : dotted[1]!.slice(0, -1);
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return undefined;
+  const groups = (part: string | undefined) => (part ? part.split(":").map((group) => parseInt(group, 16)) : []);
+  const left = groups(halves[0]);
+  const right = groups(halves[1]);
+  const zeros = halves.length > 1 ? 8 - tail.length - left.length - right.length : 0;
+  const all = [...left, ...Array(Math.max(0, zeros)).fill(0), ...right, ...tail];
+  if (all.length !== 8 || all.some((g) => !Number.isInteger(g) || g < 0 || g > 0xffff)) return undefined;
+  const bytes = new Uint8Array(16);
+  all.forEach((group, index) => {
+    bytes[index * 2] = group >> 8;
+    bytes[index * 2 + 1] = group & 0xff;
+  });
+  return bytes;
+}
+
+function parseCidr(text: string): Cidr {
+  const [address, bits] = text.trim().split("/");
+  const bytes = addressBytes(address!);
+  const prefix = bits === undefined ? (bytes?.length ?? 0) * 8 : Number(bits);
+  if (!bytes || !Number.isInteger(prefix) || prefix < 0 || prefix > bytes.length * 8) {
+    throw new Error(`Invalid CIDR ${text}`);
+  }
+  return { bytes, prefix };
+}
+
+function withinCidr(bytes: Uint8Array, range: Cidr): boolean {
+  if (bytes.length !== range.bytes.length) return false;
+  for (let bit = 0; bit < range.prefix; bit += 8) {
+    const mask = range.prefix - bit >= 8 ? 0xff : (0xff << (8 - (range.prefix - bit))) & 0xff;
+    if ((bytes[bit / 8]! & mask) !== (range.bytes[bit / 8]! & mask)) return false;
+  }
+  return true;
+}
+
+const BUILT_IN_BLOCKED_CIDRS = [...BLOCKED_V4, ...BLOCKED_V6].map(parseCidr);
+const IPV4_MAPPED_CIDR = parseCidr("::ffff:0:0/96");
+const NAT64_CIDR = parseCidr("64:ff9b::/96");
+const SIX_TO_FOUR_CIDR = parseCidr("2002::/16");
+
+/** Returns a refusal reason if `address` is private, loopback, link-local, metadata, or reserved. */
+export function isBlockedVoiceSourceIp(address: string): string | undefined {
+  const clean = address.replace(/^\[(.*)\]$/, "$1");
+  const bytes = addressBytes(clean);
+  if (!bytes) return "not an IP address";
+  if (BUILT_IN_BLOCKED_CIDRS.some((range) => withinCidr(bytes, range))) {
+    return "a private, local or reserved address";
+  }
+  const inner =
+    bytes.length === 16 && (withinCidr(bytes, IPV4_MAPPED_CIDR) || withinCidr(bytes, NAT64_CIDR))
+      ? bytes.slice(12)
+      : bytes.length === 16 && withinCidr(bytes, SIX_TO_FOUR_CIDR)
+        ? bytes.slice(2, 6)
+        : undefined;
+  return inner ? isBlockedVoiceSourceIp(inner.join(".")) : undefined;
+}
+
+export type HostResolver = (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+
+export interface VoiceOccupantInput {
+  userId: string;
+  channelId?: string;
+  name?: string;
+  bot?: boolean;
+}
+
+function sanitizeSpeakerName(rawName: unknown): string {
+  if (typeof rawName !== "string") return "";
+  return rawName.replace(/[\[\]\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+function memberDisplayName(member: unknown): string {
+  if (!member || typeof member !== "object") return "";
+  const m = member as { nick?: unknown; user?: { global_name?: unknown; username?: unknown } };
+  const raw =
+    (typeof m.nick === "string" && m.nick) ||
+    (typeof m.user?.global_name === "string" && m.user.global_name) ||
+    (typeof m.user?.username === "string" && m.user.username) ||
+    "";
+  return sanitizeSpeakerName(raw);
+}
+
+function encodeRecordedPayload(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  const rec = value as { files?: Array<{ data?: unknown; [k: string]: unknown }>; [k: string]: unknown };
+  if (!Array.isArray(rec.files)) return value;
+  return {
+    ...rec,
+    files: rec.files.map((file) => {
+      if (file?.data instanceof Uint8Array) {
+        return {
+          ...file,
+          data: {
+            voiceBytes: Buffer.from(file.data.buffer, file.data.byteOffset, file.data.byteLength).toString("base64"),
+          },
+        };
+      }
+      return file;
+    }),
+  };
+}
 
 export interface CallWorkerSettings {
   speak: boolean;
@@ -66,6 +218,9 @@ export interface StartSessionRequest {
   channelId?: string;
   settings: CallWorkerSettings;
   callbackUrl?: string;
+  occupants?: VoiceOccupantInput[];
+  /** True ONLY when `occupants` is a complete channel snapshot (e.g. from GUILD_CREATE-seeded gateway VoiceStates). */
+  occupantsComplete?: boolean;
 }
 
 export interface WorkerLike {
@@ -83,10 +238,12 @@ export interface VoiceServerOptions {
   host?: string;
   port?: number;
   callTimeoutMs?: number;
+  emptyCallMs?: number;
   workerFactory?: WorkerFactory;
   fetchImpl?: typeof globalThis.fetch;
+  resolveHost?: HostResolver;
   onEvent?: (event: {
-    type: "lost" | "transcript" | "recording" | "turn";
+    type: "lost" | "transcript" | "recording" | "turn" | "people";
     session: string;
     app: string;
     guild: string;
@@ -167,6 +324,12 @@ function defaultWorkerFactory(settings: CallWorkerSettings): WorkerLike {
   return new Worker(workerUrl, { workerData: settings }) as unknown as WorkerLike;
 }
 
+interface TrackedOccupant {
+  channelId: string;
+  name: string;
+  bot: boolean;
+}
+
 class ManagedCallWorker {
   session: string;
   readonly app: string;
@@ -178,6 +341,7 @@ class ManagedCallWorker {
   readonly callbackUrl?: string;
   lastRpcAt: number;
   connected = false;
+  recordingActive = false;
   readonly credentials: {
     guildId: string;
     channelId: string;
@@ -189,23 +353,40 @@ class ManagedCallWorker {
   private readonly credentialsReady = createDeferred<void>();
   private credentialsSettled = false;
   private readonly onLostHandler: (reason: string) => void;
+  private readonly onRecordingHandler: (recording: unknown) => void;
+  private readonly onPeopleHandler: (payload: {
+    speakers: Record<string, string>;
+    ignore: string[];
+    joinedHuman?: boolean;
+  }) => void;
 
   private readonly worker: WorkerLike;
   private readonly pending = new Map<number, Deferred<unknown>>();
   private readonly callTimeoutMs: number;
+  private readonly emptyCallMs: number;
+  private readonly baseIgnore: string[];
+  private readonly baseSpeakers: Record<string, string>;
+  private readonly occupants = new Map<string, TrackedOccupant>();
+  private readonly leftUsers = new Set<string>();
+  private readonly occupantsComplete: boolean;
+  private lastPeopleKey = "";
+  private emptyTimer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
   private closed = false;
+  private leavingLocally = false;
   private closingPromise?: Promise<{ left: boolean; recording?: unknown }>;
 
   constructor(
     input: StartSessionRequest,
     factory: WorkerFactory,
     callTimeoutMs: number,
+    emptyCallMs: number,
     handlers: {
       onLost(reason: string): void;
       onTranscript(utterance: unknown): void;
       onRecording(recording: unknown): void;
       onTurn(turn: unknown): void;
+      onPeople(payload: { speakers: Record<string, string>; ignore: string[]; joinedHuman?: boolean }): void;
       onSource(url: string): Promise<Uint8Array>;
     },
   ) {
@@ -219,7 +400,12 @@ class ManagedCallWorker {
     this.lastRpcAt = this.startedAt;
     this.callbackUrl = input.callbackUrl;
     this.callTimeoutMs = callTimeoutMs;
+    this.emptyCallMs = emptyCallMs;
+    this.baseIgnore = Array.isArray(input.settings.ignore) ? [...input.settings.ignore] : [];
+    this.baseSpeakers = { ...(input.settings.speakers ?? {}) };
     this.onLostHandler = handlers.onLost;
+    this.onRecordingHandler = handlers.onRecording;
+    this.onPeopleHandler = handlers.onPeople;
     this.credentials = {
       guildId: input.guild,
       channelId: input.channelId ?? "",
@@ -227,8 +413,28 @@ class ManagedCallWorker {
     };
     void this.credentialsReady.promise.catch(() => {});
 
+    this.occupantsComplete = input.occupantsComplete === true;
+    if (Array.isArray(input.occupants)) {
+      for (const occ of input.occupants) {
+        if (!occ || typeof occ.userId !== "string" || !occ.userId) continue;
+        if (this.botUserId && occ.userId === this.botUserId) continue;
+        const occChannel = typeof occ.channelId === "string" && occ.channelId ? occ.channelId : this.channelId ?? "";
+        if (!occChannel) continue;
+        this.occupants.set(occ.userId, {
+          channelId: occChannel,
+          name: sanitizeSpeakerName(occ.name),
+          bot: occ.bot === true,
+        });
+      }
+    }
+
+    const initialPeople = this.computePeople();
+    this.lastPeopleKey = JSON.stringify(initialPeople);
+
     this.worker = factory({
       ...input.settings,
+      speakers: initialPeople.speakers,
+      ignore: initialPeople.ignore,
       session: input.settings.session ?? input.session,
       provider: this.provider,
     });
@@ -250,7 +456,8 @@ class ManagedCallWorker {
         return;
       }
       if (message.type === "recording") {
-        handlers.onRecording(message.recording);
+        this.recordingActive = false;
+        handlers.onRecording(encodeRecordedPayload(message.recording));
         return;
       }
       if (message.type === "turn" && message.turn) {
@@ -285,6 +492,105 @@ class ManagedCallWorker {
     });
   }
 
+  private computePeople(): { speakers: Record<string, string>; ignore: string[] } {
+    const speakers: Record<string, string> = {};
+    const ignore = new Set<string>(this.baseIgnore);
+    if (!this.occupantsComplete) {
+      for (const [id, name] of Object.entries(this.baseSpeakers)) {
+        if (this.botUserId && id === this.botUserId) continue;
+        if (this.leftUsers.has(id)) continue;
+        if (Object.keys(speakers).length < MAX_SPEAKERS) speakers[id] = name;
+      }
+    }
+    for (const [id, member] of this.occupants) {
+      if (this.botUserId && id === this.botUserId) continue;
+      if (member.bot) {
+        delete speakers[id];
+        ignore.add(id);
+      } else if (
+        (!this.channelId || member.channelId === this.channelId) &&
+        member.name &&
+        (id in speakers || Object.keys(speakers).length < MAX_SPEAKERS)
+      ) {
+        speakers[id] = member.name;
+      } else if (this.channelId && member.channelId !== this.channelId) {
+        delete speakers[id];
+      }
+    }
+    return { speakers, ignore: [...ignore] };
+  }
+
+  private hasHumanInChannel(): boolean {
+    if (!this.channelId) return true;
+    for (const [id, member] of this.occupants) {
+      if (id !== this.botUserId && !member.bot && member.channelId === this.channelId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private clearEmptyTimer(): void {
+    if (this.emptyTimer) {
+      clearTimeout(this.emptyTimer);
+      this.emptyTimer = undefined;
+    }
+  }
+
+  private scheduleEmptyCheck(): void {
+    if (this.closed || this.leavingLocally || !this.connected || !this.channelId || !this.occupantsComplete) {
+      this.clearEmptyTimer();
+      return;
+    }
+    if (this.hasHumanInChannel()) {
+      this.clearEmptyTimer();
+      return;
+    }
+    if (this.emptyTimer) return;
+    this.emptyTimer = setTimeout(() => {
+      this.emptyTimer = undefined;
+      if (this.closed || this.leavingLocally || !this.connected) return;
+      if (this.hasHumanInChannel()) return;
+      log("voice_v2_empty", { session: this.session, app: this.app, guild: this.guild, channel: this.channelId });
+      this.leaveLocally("idle");
+    }, this.emptyCallMs);
+    this.emptyTimer.unref?.();
+  }
+
+  private leaveLocally(reason: string): void {
+    if (this.closed || this.leavingLocally) return;
+    this.leavingLocally = true;
+    this.clearEmptyTimer();
+    if (!this.recordingActive) {
+      this.handleFailure(reason, this.onLostHandler);
+      void this.close();
+      return;
+    }
+    void this.close()
+      .then((res) => {
+        if (res.recording && typeof res.recording === "object") {
+          this.recordingActive = false;
+          this.onRecordingHandler(encodeRecordedPayload({ ...(res.recording as Record<string, unknown>), callEnded: true }));
+        }
+      })
+      .finally(() => {
+        this.onLostHandler(reason);
+      });
+  }
+
+  private pushPeopleUpdate(joinedHuman: boolean): void {
+    const current = this.computePeople();
+    const serialized = JSON.stringify(current);
+    const changed = serialized !== this.lastPeopleKey;
+    if (changed) {
+      this.lastPeopleKey = serialized;
+      void this.send({ op: "people", ...current }).catch(() => {});
+    }
+    if (changed || joinedHuman) {
+      this.onPeopleHandler({ ...current, ...(joinedHuman ? { joinedHuman: true } : {}) });
+    }
+  }
+
   private resolveCredentialsReady(): void {
     if (this.credentialsSettled) return;
     this.credentialsSettled = true;
@@ -298,7 +604,7 @@ class ManagedCallWorker {
   }
 
   onGatewayEvent(type: string, data: Record<string, unknown>): void {
-    if (this.closed) return;
+    if (this.closed || this.leavingLocally) return;
     this.lastRpcAt = Date.now();
     if (type === "VOICE_SERVER_UPDATE") {
       if (typeof data.token !== "string") return;
@@ -306,20 +612,47 @@ class ManagedCallWorker {
       this.credentials.token = data.token;
     } else if (type === "VOICE_STATE_UPDATE") {
       const userId = typeof data.user_id === "string" ? data.user_id : "";
-      if (!userId || (this.botUserId && userId !== this.botUserId)) return;
-      if (!this.credentials.userId) this.credentials.userId = userId;
-      const channelId = typeof data.channel_id === "string" ? data.channel_id : null;
-      if (this.channelId && channelId !== this.channelId) {
-        if (this.connected) {
-          this.handleFailure("kicked", this.onLostHandler);
-          void this.close();
-        } else {
-          this.rejectCredentialsReady(new VoiceHttpError(409, "Discord moved the bot out of the voice channel"));
+      if (!userId) return;
+      const isBotSelf = this.botUserId
+        ? userId === this.botUserId
+        : !this.credentials.userId || userId === this.credentials.userId;
+      const channelId = typeof data.channel_id === "string" && data.channel_id ? data.channel_id : null;
+
+      if (isBotSelf) {
+        if (!this.credentials.userId) this.credentials.userId = userId;
+        if (this.channelId && channelId !== this.channelId) {
+          if (this.connected) {
+            this.leaveLocally("kicked");
+          } else {
+            this.rejectCredentialsReady(new VoiceHttpError(409, "Discord moved the bot out of the voice channel"));
+          }
+          return;
         }
+        if (typeof data.session_id === "string" && data.session_id) {
+          this.credentials.sessionId = data.session_id;
+        }
+      } else {
+        const before = this.occupants.get(userId);
+        const member = data.member && typeof data.member === "object" ? (data.member as { user?: { bot?: unknown } }) : undefined;
+        const isOtherBot = typeof member?.user?.bot === "boolean" ? member.user.bot : before?.bot ?? false;
+        const name = memberDisplayName(member) || before?.name || "";
+        if (!channelId) {
+          this.occupants.delete(userId);
+          this.leftUsers.add(userId);
+        } else {
+          this.occupants.set(userId, { channelId, name, bot: isOtherBot });
+          if (this.channelId && channelId === this.channelId) this.leftUsers.delete(userId);
+          else if (this.channelId && channelId !== this.channelId) this.leftUsers.add(userId);
+        }
+        const joinedHuman = Boolean(
+          this.channelId &&
+            channelId === this.channelId &&
+            (!before || before.channelId !== this.channelId) &&
+            !isOtherBot,
+        );
+        this.pushPeopleUpdate(joinedHuman);
+        this.scheduleEmptyCheck();
         return;
-      }
-      if (typeof data.session_id === "string" && data.session_id) {
-        this.credentials.sessionId = data.session_id;
       }
     } else {
       return;
@@ -353,12 +686,14 @@ class ManagedCallWorker {
     if (this.closed) throw new VoiceHttpError(409, "The voice call was cancelled");
     await this.send({ op: "connect", credentials: this.credentials });
     this.connected = true;
+    this.scheduleEmptyCheck();
     return { sessionId: this.credentials.sessionId! };
   }
 
   private handleFailure(reason: string, onLost: (reason: string) => void) {
     if (this.closed) return;
     this.closed = true;
+    this.clearEmptyTimer();
     this.rejectCredentialsReady(new VoiceHttpError(409, reason));
     for (const pending of this.pending.values()) {
       pending.reject(new VoiceHttpError(409, reason));
@@ -389,6 +724,7 @@ class ManagedCallWorker {
   close(): Promise<{ left: boolean; recording?: unknown }> {
     if (this.closingPromise) return this.closingPromise;
     this.closingPromise = (async () => {
+      this.clearEmptyTimer();
       let recording: unknown;
       if (!this.closed) {
         try {
@@ -398,6 +734,7 @@ class ManagedCallWorker {
         }
       }
       this.closed = true;
+      this.recordingActive = false;
       for (const pending of this.pending.values()) {
         pending.reject(new VoiceHttpError(409, "The voice worker has ended"));
       }
@@ -407,7 +744,7 @@ class ManagedCallWorker {
       } catch {
         // Worker may already have exited.
       }
-      return recording !== undefined ? { left: true, recording } : { left: true };
+      return recording !== undefined ? { left: true, recording: encodeRecordedPayload(recording) } : { left: true };
     })();
     return this.closingPromise;
   }
@@ -450,12 +787,181 @@ export interface VoiceServerHandle {
   close(): Promise<void>;
 }
 
+export async function validateVoiceSourceUrl(
+  rawUrl: string,
+  resolveHost: HostResolver = (hostname) => dnsLookup(hostname, { all: true, verbatim: true }),
+): Promise<{ url: URL; pinned: { address: string; family: number } }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new VoiceHttpError(400, "Voice audio needs a valid HTTPS URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new VoiceHttpError(400, "Voice audio needs an HTTPS URL");
+  }
+  if (parsed.username || parsed.password) {
+    throw new VoiceHttpError(400, "Voice audio URL may not carry credentials");
+  }
+  const host = parsed.hostname.replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
+  if (!host) {
+    throw new VoiceHttpError(400, "Voice audio needs a valid HTTPS URL");
+  }
+  let addresses: Array<{ address: string; family: number }>;
+  const literalFamily = isIP(host);
+  if (literalFamily) {
+    addresses = [{ address: host, family: literalFamily }];
+  } else {
+    try {
+      addresses = await resolveHost(host);
+    } catch {
+      throw new VoiceHttpError(400, `Audio host ${host} does not resolve`);
+    }
+    if (!addresses.length) {
+      throw new VoiceHttpError(400, `Audio host ${host} does not resolve`);
+    }
+  }
+  for (const entry of addresses) {
+    const reason = isBlockedVoiceSourceIp(entry.address);
+    if (reason) {
+      throw new VoiceHttpError(400, `Audio host ${host} ${literalFamily ? "is" : `resolves to ${entry.address},`} ${reason}`);
+    }
+  }
+  const pinned = addresses.find((a) => a.family === 4) ?? addresses[0]!;
+  return { url: parsed, pinned };
+}
+
+function isRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
+}
+
+async function readResponseWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new VoiceHttpError(413, "Audio file exceeds maximum allowed size");
+  }
+  if (!response.body) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new VoiceHttpError(413, "Audio file exceeds maximum allowed size");
+    return bytes;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new VoiceHttpError(413, "Audio file exceeds maximum allowed size");
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function fetchHttpsPinned(
+  url: URL,
+  pinned: { address: string; family: number },
+  maxBytes: number,
+  timeoutMs: number,
+): Promise<{ status: number; location?: string; bytes?: Uint8Array }> {
+  return new Promise((resolve, reject) => {
+    const lookup: LookupFunction = (_hostname, opts, cb) =>
+      setImmediate(() => {
+        if (opts.all) {
+          (cb as (err: null, addresses: Array<{ address: string; family: number }>) => void)(null, [pinned]);
+        } else {
+          cb(null, pinned.address, pinned.family);
+        }
+      });
+
+    let settled = false;
+    const finish = (err?: unknown, value?: { status: number; location?: string; bytes?: Uint8Array }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      if (err) reject(err);
+      else resolve(value!);
+    };
+
+    const req = httpsRequest(url, { method: "GET", lookup, timeout: timeoutMs }, (res) => {
+      const status = res.statusCode ?? 0;
+      const locationHeader = res.headers.location;
+      const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
+      if (isRedirectStatus(status)) {
+        res.resume();
+        finish(undefined, { status, location });
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        res.resume();
+        finish(new VoiceHttpError(502, `Audio URL answered ${status}`));
+        return;
+      }
+      const declared = Number(res.headers["content-length"]);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        res.destroy();
+        finish(new VoiceHttpError(413, "Audio file exceeds maximum allowed size"));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on("data", (chunk: Buffer) => {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          req.destroy();
+          finish(new VoiceHttpError(413, "Audio file exceeds maximum allowed size"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        finish(undefined, { status, bytes: Uint8Array.from(Buffer.concat(chunks, total)) });
+      });
+      res.on("error", (err) => finish(new VoiceHttpError(502, `Audio download failed: ${err.message}`)));
+    });
+
+    const deadline = setTimeout(() => {
+      req.destroy();
+      finish(new VoiceHttpError(504, "Audio download timed out"));
+    }, timeoutMs);
+    deadline.unref?.();
+
+    req.on("timeout", () => {
+      req.destroy();
+      finish(new VoiceHttpError(504, "Audio download timed out"));
+    });
+    req.on("error", (err) => {
+      finish(new VoiceHttpError(502, `Audio download failed: ${err.message}`));
+    });
+    req.end();
+  });
+}
+
 export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandle {
   const host = options.host ?? "0.0.0.0";
   const port = options.port ?? 8080;
   const callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
+  const emptyCallMs = options.emptyCallMs ?? EMPTY_CALL_MS;
   const workerFactory = options.workerFactory ?? defaultWorkerFactory;
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const customFetchImpl = options.fetchImpl;
+  const fetchImpl = customFetchImpl ?? globalThis.fetch;
+  const resolveHost: HostResolver =
+    options.resolveHost ?? ((hostname) => dnsLookup(hostname, { all: true, verbatim: true }));
 
   const startedAt = Date.now();
   const sessions = new Map<string, ManagedCallWorker>();
@@ -482,11 +988,12 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
 
   async function emitCallback(
     managed: ManagedCallWorker,
-    type: "lost" | "transcript" | "recording" | "turn",
+    type: "lost" | "transcript" | "recording" | "turn" | "people",
     payload: unknown,
   ): Promise<void> {
+    const session = managed.session;
     if (options.onEvent) {
-      await options.onEvent({ type, session: managed.session, app: managed.app, guild: managed.guild, payload });
+      await options.onEvent({ type, session, app: managed.app, guild: managed.guild, payload });
     }
     if (!managed.callbackUrl) return;
     try {
@@ -498,17 +1005,17 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
         },
         body: serializeVoiceJson({
           type,
-          session: managed.session,
+          session,
           app: managed.app,
           guild: managed.guild,
           payload,
         }),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(type === "recording" ? 30_000 : 10_000),
       });
     } catch (error) {
       log("voice_worker_callback_failed", {
         type,
-        session: managed.session,
+        session,
         guild: managed.guild,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -516,27 +1023,52 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
   }
 
   async function downloadSource(url: string): Promise<Uint8Array> {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new VoiceHttpError(400, "Voice audio needs a valid HTTPS URL");
+    const deadlineAt = Date.now() + SOURCE_TIMEOUT_MS;
+    let currentUrl = url;
+    for (let hop = 0; hop <= MAX_SOURCE_REDIRECTS; hop++) {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        throw new VoiceHttpError(504, "Audio download timed out");
+      }
+      const { url: parsed, pinned } = await validateVoiceSourceUrl(currentUrl, resolveHost);
+      if (!customFetchImpl) {
+        const result = await fetchHttpsPinned(parsed, pinned, MAX_AUDIO_FILE_BYTES, remainingMs);
+        if (isRedirectStatus(result.status)) {
+          if (!result.location) {
+            throw new VoiceHttpError(502, `Audio URL answered ${result.status}`);
+          }
+          if (hop === MAX_SOURCE_REDIRECTS) {
+            throw new VoiceHttpError(400, "Audio URL redirected too many times");
+          }
+          currentUrl = new URL(result.location, parsed).toString();
+          continue;
+        }
+        return result.bytes ?? new Uint8Array(0);
+      }
+
+      const response = await customFetchImpl(parsed.toString(), {
+        redirect: "manual",
+        signal: AbortSignal.timeout(remainingMs),
+      });
+      if (isRedirectStatus(response.status)) {
+        const location = response.headers.get("location");
+        await response.body?.cancel().catch(() => {});
+        if (!location) {
+          throw new VoiceHttpError(502, `Audio URL answered ${response.status}`);
+        }
+        if (hop === MAX_SOURCE_REDIRECTS) {
+          throw new VoiceHttpError(400, "Audio URL redirected too many times");
+        }
+        currentUrl = new URL(location, parsed).toString();
+        continue;
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw new VoiceHttpError(502, `Audio URL answered ${response.status}`);
+      }
+      return readResponseWithLimit(response, MAX_AUDIO_FILE_BYTES);
     }
-    if (parsed.protocol !== "https:") {
-      throw new VoiceHttpError(400, "Voice audio needs an HTTPS URL");
-    }
-    const response = await fetchImpl(parsed.toString(), {
-      redirect: "follow",
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) {
-      throw new VoiceHttpError(502, `Audio URL answered ${response.status}`);
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_AUDIO_FILE_BYTES) {
-      throw new VoiceHttpError(413, "Audio file exceeds maximum allowed size");
-    }
-    return bytes;
+    throw new VoiceHttpError(400, "Audio URL redirected too many times");
   }
 
   function isAuthorized(req: IncomingMessage): boolean {
@@ -590,9 +1122,12 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
         ...(typeof input.channelId === "string" ? { channelId: input.channelId } : {}),
         settings,
         ...(typeof input.callbackUrl === "string" ? { callbackUrl: input.callbackUrl } : {}),
+        ...(Array.isArray(input.occupants) ? { occupants: input.occupants } : {}),
+        ...(typeof input.occupantsComplete === "boolean" ? { occupantsComplete: input.occupantsComplete } : {}),
       },
       workerFactory,
       callTimeoutMs,
+      emptyCallMs,
       {
         onLost: (reason) => {
           const removed = removeSession(managed);
@@ -609,6 +1144,9 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
         },
         onTurn: (turn) => {
           void emitCallback(managed, "turn", turn);
+        },
+        onPeople: (people) => {
+          void emitCallback(managed, "people", people);
         },
         onSource: (url) => downloadSource(url),
       },
@@ -680,6 +1218,18 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
       return held.waitAndConnect(timeoutMs);
     }
 
+    if (op === "recordStart") {
+      const result = await held.send(decoded.command);
+      held.recordingActive = true;
+      return result;
+    }
+
+    if (op === "recordStop") {
+      const recorded = await held.send(decoded.command);
+      held.recordingActive = false;
+      return encodeRecordedPayload(recorded);
+    }
+
     if (op === "say" && decoded.command.audio instanceof Uint8Array && !(decoded.command.pcm instanceof Uint8Array)) {
       const { decodeAudio } = await import("../src/app/voice-v2/media/audio-decode.ts");
       const rawBytes = new Uint8Array(
@@ -702,7 +1252,7 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
     return held.send(decoded.command);
   }
 
-  function handleGatewayEvent(rawBody: unknown): { ok: true; delivered: boolean } {
+  function handleGatewayEvent(rawBody: unknown): { ok: true; delivered?: boolean; ignored?: boolean } {
     const body = (rawBody ?? {}) as {
       type?: unknown;
       app?: unknown;
@@ -723,8 +1273,11 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
       (typeof body.app === "string" && body.app) ||
       (typeof body.applicationId === "string" && body.applicationId) ||
       "";
-    let managed = app && guild ? sessions.get(keyOf(app, guild)) : undefined;
-    if (!managed && guild) {
+    let managed: ManagedCallWorker | undefined;
+    if (app && guild) {
+      managed = sessions.get(keyOf(app, guild));
+      if (!managed) return { ok: true, ignored: true };
+    } else if (guild) {
       for (const candidate of sessions.values()) {
         if (candidate.guild === guild) {
           managed = candidate;

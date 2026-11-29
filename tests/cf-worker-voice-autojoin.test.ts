@@ -476,13 +476,24 @@ test("failed auto-join records 'failed' hold and bot_logs warning; voice.session
     [{ reason: "kicked" }],
   );
 
-  // Pending (pre-identify) lost callback skips camelRun.endVoiceCall and cleans up joining row.
+  // Pending (pre-identify) lost callback skips camelRun.endVoiceCall and cleans up ONLY its matching joining row.
   const endsBeforePending = camelRunEnds.length;
   await db.query(
     `insert into voice_calls (app, guild, bot, channel, state, session, node, v2)
-     values ($1, $2, 'auto-kick-bot', $3, 'joining', null, 'cf-worker', true)`,
+     values ($1, $2, 'auto-kick-bot', $3, 'joining', 'pending_dead_1', 'cf-worker', true)`,
     [SHARED_APP, guildKick, chanKick],
   );
+  // A delayed callback for a DIFFERENT pending attempt must NOT delete this joining row.
+  await controller.handleCallback({
+    type: "lost",
+    session: "pending_old_other",
+    app: SHARED_APP,
+    guild: guildKick,
+    payload: { reason: "Voice worker exited (1)" },
+  });
+  assert.equal((await db.query("select 1 from voice_calls where app = $1 and guild = $2 and session = 'pending_dead_1'", [SHARED_APP, guildKick])).rowCount, 1);
+
+  // Callback for the matching pending token cleans up its own joining row without calling camelRun.endVoiceCall.
   await controller.handleCallback({
     type: "lost",
     session: "pending_dead_1",

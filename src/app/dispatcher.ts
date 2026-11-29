@@ -479,8 +479,12 @@ export class Dispatcher {
   constructor(options: DispatcherOptions) { this.options = options; this.feeds = options.feeds ?? new Feeds(options.db); }
 
   /** Run `event`, queued in its `place` in the bot's line (taken now when not given). */
-  dispatch(event: BotEvent, place: Place = this.order.take(event.bot)): Promise<Dispatched> {
-    const run = this.withLimits(event.bot, () => this.route(event, place)).finally(() => place.go());
+  dispatch(event: BotEvent, place: Place = this.order.take(event.bot), signal?: AbortSignal): Promise<Dispatched> {
+    if (signal?.aborted) {
+      place.go();
+      return Promise.resolve({ ran: false, reason: "invocation lease fenced", retry: true });
+    }
+    const run = this.withLimits(event.bot, () => this.route(event, place, signal)).finally(() => place.go());
     this.running.add(run);
     void run.finally(() => this.running.delete(run)).catch(() => {});
     return run;
@@ -499,9 +503,11 @@ export class Dispatcher {
     }
   }
 
-  private async route(event: BotEvent, place: Place): Promise<Dispatched> {
+  private async route(event: BotEvent, place: Place, signal?: AbortSignal): Promise<Dispatched> {
+    if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     const { versions, db } = this.options;
     const version = await versions.releasedMetadata(event.bot);
+    if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     if (!version) {
       await this.countDm(event, "not_run");
       return { ran: false, reason: "the bot has no released version" };
@@ -541,9 +547,11 @@ export class Dispatcher {
     if (rows[0]?.shared_app && choseForDm(event) && event.user) {
       await this.options.discord.directory.recordChoice(event.bot, event.user.id, event.at);
     }
+    if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     try {
-      return await this.runOnce(event, place);
+      return await this.runOnce(event, place, signal);
     } catch (error) {
+      if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
       // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
       console.error(JSON.stringify({ type: "event_not_run", bot: event.bot, kind: event.kind, reason: (error as Error).message }));
       return { ran: false, reason: (error as Error).message, retry: true };
@@ -826,9 +834,9 @@ export class Dispatcher {
    * inbox retries it while it still waits here; before (2026-10-19's backlog), each retry queued one more copy behind
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
-  private runOnce(event: BotEvent, place?: Place): Promise<Dispatched> {
+  private runOnce(event: BotEvent, place?: Place, signal?: AbortSignal): Promise<Dispatched> {
     const delivery = "delivery" in event ? event.delivery : undefined;
-    if (!delivery) return this.runHere(event, place);
+    if (!delivery) return this.runHere(event, place, signal);
     const key = `${event.bot}\n${delivery}`;
     const running = this.delivering.get(key);
     if (running) {
@@ -836,7 +844,7 @@ export class Dispatcher {
       place?.go();
       return running;
     }
-    const run = this.runHere(event, place).finally(() => this.delivering.delete(key));
+    const run = this.runHere(event, place, signal).finally(() => this.delivering.delete(key));
     this.delivering.set(key, run);
     return run;
   }
@@ -868,11 +876,13 @@ export class Dispatcher {
     if (!queue.users && !queue.queued && this.storageTurns.get(key) === queue) this.storageTurns.delete(key);
   }
 
-  private async runHere(event: BotEvent, place?: Place): Promise<Dispatched> {
+  private async runHere(event: BotEvent, place?: Place, signal?: AbortSignal): Promise<Dispatched> {
+    if (signal?.aborted) { place?.go(); return { ran: false, reason: "invocation lease fenced", retry: true }; }
     const release = this.reservePage(event);
     if (!release) { place?.go(); return { ran: false, reason: "page_calls_queued" }; }
-    try { return await this.runUncapped(event, place); }
+    try { return await this.runUncapped(event, place, signal); }
     catch (error) {
+      if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
       if (error instanceof TurnExpired) return { ran: false, reason: "page_call_expired" };
       if (!(error instanceof MigrationError)) throw error;
       const outcome: EventOutcome = { ok: false, reason: "code", error: error.message, wallMs: 0, logs: [] };
@@ -882,7 +892,8 @@ export class Dispatcher {
     } finally { release(); }
   }
 
-  private async runUncapped(event: BotEvent, place?: Place): Promise<Dispatched> {
+  private async runUncapped(event: BotEvent, place?: Place, signal?: AbortSignal): Promise<Dispatched> {
+    if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     const database = await this.options.store.open(event.bot);
     const backlog = this.storageTurns.get(event.bot) ?? database;
     if (shedAtBacklog(event, ownBacklog(backlog), backlog.waitingIn("interactive", { pages: false }))) {
@@ -898,16 +909,17 @@ export class Dispatcher {
     // Keep the old single-database path's order: open, shed, then read the released version.
     const metadata = await this.options.versions.releasedMetadata(event.bot);
     if (!metadata) return { ran: false, reason: "the bot has no released version" };
+    if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     if (metadata.storage === "server" || metadata.hasMigrations || this.storageTurns.has(event.bot)) {
       const queue = this.storageQueue(event.bot);
       queue.users++;
-      try { return await this.runVersion(event, place, metadata, database, queue); }
+      try { return await this.runVersion(event, place, metadata, database, queue, signal); }
       finally {
         queue.users--;
         if (!queue.users && !queue.queued && this.storageTurns.get(event.bot) === queue) this.storageTurns.delete(event.bot);
       }
     }
-    return this.runVersion(event, place, metadata, database);
+    return this.runVersion(event, place, metadata, database, undefined, signal);
   }
 
   /** Scope `WorkerdExec` / `LocalWorkerdExec` to `BotShardDO` with `nativeSql: true`. */
@@ -924,7 +936,7 @@ export class Dispatcher {
     });
   }
 
-  private async runVersion(event: BotEvent, place: Place | undefined, metadata: VersionMetadata, base: BotDatabaseLike, queue?: StorageTurns): Promise<Dispatched> {
+  private async runVersion(event: BotEvent, place: Place | undefined, metadata: VersionMetadata, base: BotDatabaseLike, queue?: StorageTurns, signal?: AbortSignal): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
     let database = base;
     const backlog = queue ?? base;
@@ -965,6 +977,7 @@ export class Dispatcher {
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again. One whose
     // handler failed on the platform's side (the sandbox or host, its writes not saved by us, Postgres refusing a host
     // call's statement) is kept to fire again instead (Schedules.retry): the bot's own failure deletes it, as before.
+    if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
     const done = async (failed?: EventOutcome) => {
       if (event.kind !== "schedule") return;
@@ -1044,6 +1057,7 @@ export class Dispatcher {
     // it, and the next may.
     const asked = Date.now();
     if (place) await place.ready;
+    if (signal?.aborted) { place?.go(); return { ran: false, reason: "invocation lease fenced", retry: true }; }
     const waiting = backlog.queued;
     // A page call's turn is counted apart (`ownBacklog`).
     const turn = queue ? queue.enter(eventLane(event), event.kind === "page" ? pageDeadline(event) : undefined, event.kind === "page") : null;
@@ -1059,6 +1073,10 @@ export class Dispatcher {
       throw error;
     }
     try {
+      if (signal?.aborted) {
+        if (!queue) database.abortEvent();
+        return { ran: false, reason: "invocation lease fenced", retry: true };
+      }
       // Events may have waited in the queue since the route check. A team block wins before their handler starts. For
       // code that names ctx.othersServer, the same statement says whether the event's server is someone else's: it
       // runs for such an own app's event in a server too, its one more read per event, and a failed read fails the
@@ -1132,14 +1150,31 @@ export class Dispatcher {
       database.abortEvent();
       return { ran: false, reason: "the interaction waited too long for the bot's turn: it was given up on" };
     }
+    if (signal?.aborted) {
+      database.abortEvent();
+      await stores.abort();
+      return { ran: false, reason: "invocation lease fenced", retry: true };
+    }
     let outcome: EventOutcome;
     try {
       const pool = this.executionPool(database, pageRead(event), claimed ? undefined : delivery);
-      outcome = await runEvent({ version, event, host, clock, ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
+      outcome = await runEvent({ version, event, host, clock, ...(signal ? { signal } : {}), ...(pool ? { pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
       await stores.abort();
+      if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
       throw error;
+    }
+    if (outcome.alreadyDelivered) {
+      database.abortEvent();
+      await stores.abort();
+      await done();
+      return { ran: false, reason: "the event was delivered already", skipped: true };
+    }
+    if (signal?.aborted && !outcome.deliveryRecorded) {
+      database.abortEvent();
+      await stores.abort();
+      return { ran: false, reason: "invocation lease fenced", retry: true };
     }
     // A page call whose handler failed with its share's refusal is told the bot is busy, as when too many page calls
     // wait (page_calls_queued: 429): its bot's own events came first, its code didn't fail. It may ask again once what
@@ -1168,7 +1203,7 @@ export class Dispatcher {
     this.noteBackloggedTurn(event, outcome, backlog.backlog, performance.now() - turnStarted, discord.spent, aiFetchMs);
     // The handler failed, or its writes were not saved: they are gone, and its delivery is recorded alone, so it is not
     // run again.
-    if (!outcome.ok && delivery) {
+    if (!outcome.ok && delivery && !outcome.deliveryRecorded) {
       try {
         await database.beginEvent(eventLane(event));
         await database.commitEvent({ delivery });

@@ -1,16 +1,19 @@
 # camelBot conversion tracking: handoff to the Google-connected project
 
-Updated 19 October 2026 for automatic bot measurement (export schema 2). This is the connection task to give the project with Google access. The implementation does not call Google, create conversion actions, change advertising settings, or deploy itself.
+Updated 19 October 2026 for automatic bot measurement (export schema 2). This records the Node implementation
+and the proposed connection to Google Ads. Production moved to Workers in November 2026. The Worker has no
+sales resolver or signed conversion outbox wired up, so connecting Google Ads requires a Worker implementation
+and an end-to-end check first. The ops MCP's journey tools can read recorded milestones.
 
 ## Task for the Google-connected project
 
-Connect the confirmed camelBot milestones below to Google Ads. Read this document and the implementation in `qaml-ai/camel-bots` together with the sales-site changes in `qaml-ai/camelai-salessite`. Preserve the first-party attribution model and stable event IDs. Use the authenticated outbox rather than inferring success from page URLs or button clicks.
+Once export is available on Workers, connect the confirmed camelBot milestones below to Google Ads. Read this document and the implementation in `qaml-ai/camel-bots` together with the sales-site changes in `qaml-ai/camelai-salessite`. Preserve the first-party attribution model and stable event IDs. Use the authenticated outbox as the source of confirmed milestones.
 
 The preferred connection is a server-side import into Google Ads through the Data Manager API. This keeps a persisted backend milestone as the source and uses captured Google click identifiers directly. GA4 can separately receive a reporting copy, but do not make that copy a second biddable conversion for the same milestone.
 
 Do not assume an existing Google sign-in includes Google Ads or Data Manager permissions. Inspect the actual advertiser account, conversion owner, enabled APIs and authorized scopes first. Keep Google credentials in this connected project, not in browser code or these repositories.
 
-## What is implemented
+## What the Node implementation recorded
 
 | Event | Meaning | Storage / Ads role |
 | --- | --- | --- |
@@ -36,14 +39,12 @@ For an account acquired while tracking was enabled, `first_touch` and `signup_to
 
 No prompts, bot code, bot/server names, Discord user IDs, emails, IP addresses or authentication codes are included in conversion exports. Paths containing resource identifiers become templates. Google client/session IDs are optional observed values, not generated substitutes.
 
-## First-party rollout, before connecting Google
+## Legacy first-party configuration
 
-Production changes still go through the operator. A merge to bots `main` deploys automatically. Migration `101` is already on main. Migration `102_bot_journey_automatic.sql` adds compatibility defaults and removes the funnel permission filter. Number `102` was free on origin/main when this change was prepared; recheck before merge.
-
-1. Deploy the sales change first. It extends the existing signed `/api/marketing-attribution/resolve` route to normalized bot routes and exposes the latest Google ad touch independently from referrals.
-2. In the sales site's secret configuration, add `JOURNEY_BOT_WEBHOOK_SECRET`. Use a new `whsec_` plus base64-encoded random key of at least 32 bytes. Store it directly through the normal secret-management workflow. Do not print or paste it into logs, documents or chat. Do not reuse the Run signing key.
-3. Apply migrations through the normal release. The journey tables are `bot_journey_visitors`, `bot_journey_accounts`, `bot_journey_events`; it also extends OAuth state. `bot_journey_funnel` is a reporting view.
-4. Configure bots:
+The sales change extended the signed `/api/marketing-attribution/resolve` route to normalized bot routes and supplied
+the latest Google ad touch independently from referrals. The journey tables are `bot_journey_visitors`,
+`bot_journey_accounts` and `bot_journey_events`. The migration also extended OAuth state and added a reporting view,
+`bot_journey_funnel`. The former Node deployment used these settings.
 
 | Variable | Value / purpose |
 | --- | --- |
@@ -56,18 +57,14 @@ Production changes still go through the operator. A merge to bots `main` deploys
 
 For a staging builder, configure its hostname explicitly in sales `JOURNEY_BOT_HOSTS` (comma-separated; production default `bots.camelai.com`). The sales URL must use HTTPS on a camelAI subdomain, or localhost for development. Keep staging credentials and conversion destinations separate.
 
-The Terraform setting is `bot_journey_enabled` (default false). It supplies the flag, sales URL and both Secrets Manager references to both ECS services, and grants the task execution role access. The secrets must already exist at `camel-bots/BOT_JOURNEY_SALES_SECRET` and `camel-bots/BOT_JOURNEY_EXPORT_SECRET`; Terraform reads metadata only. The apply guard requires an `AWSCURRENT` value for each.
+The former ECS configuration used the Terraform setting `bot_journey_enabled` and the AWS Secrets Manager entries
+`camel-bots/BOT_JOURNEY_SALES_SECRET` and `camel-bots/BOT_JOURNEY_EXPORT_SECRET`. The entries remain on the Worker
+secret sync allowlist. Confirm the status of sales and export consumers before retiring those copies.
 
-After this configuration is merged, the operator enables it with:
-
-```sh
-CONFIRM=apply ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' infra/apply.sh bot_journey_enabled=true
-infra/ecs-deploy.sh <current-image-tag>
-```
-
-The settings apply registers revisions; the deploy rolls both services and waits for the production smoke. Check `/journey/config` for `{"enabled":true}` afterward. Roll back with `bot_journey_enabled=false` through the same apply and roll.
-
-5. Verify the complete sales → builder → Discord sign-in → publish → server-placement journey before enabling campaign optimization. Do not manufacture a real Google click ID or use a synthetic one to assert attribution success.
+If the integration returns to production, ship it through the [Worker Deploy workflow](../.github/workflows/deploy.yml)
+and configure its [Worker secret bindings](operations/manual-secrets.md). Verify the complete sales → builder →
+Discord sign-in → publish → server placement journey before enabling campaign optimization. Attribution
+verification requires a real Google click ID from that journey.
 
 ## Automatic collection and export
 
@@ -89,21 +86,22 @@ The public privacy policy checked on 19 October says Google Analytics requires a
 
 ## Read and acknowledge the outbox
 
-Endpoint: `POST https://bots.camelai.com/journey/conversions`.
+The Node endpoint was `POST /journey/conversions`. The example below documents its signing and acknowledgement
+contract for a deployment that provides the outbox.
 
 Use Standard Webhooks HMAC-SHA256 headers over the exact UTF-8 request body. The request ID is a new random UUID; timestamp is Unix seconds within five minutes. The key is the decoded base64 suffix after `whsec_`.
 
 ```js
 import { createHmac, randomUUID } from 'node:crypto';
 
-async function botOutbox(value) {
+async function botOutbox(endpoint, value) {
   const secret = process.env.BOT_JOURNEY_EXPORT_SECRET;
   if (!secret?.startsWith('whsec_')) throw new Error('Missing bot outbox secret');
   const body = JSON.stringify(value);
   const id = randomUUID(), timestamp = String(Math.floor(Date.now() / 1000));
   const signature = createHmac('sha256', Buffer.from(secret.slice(6), 'base64'))
     .update(`${id}.${timestamp}.${body}`).digest('base64');
-  const response = await fetch('https://bots.camelai.com/journey/conversions', {
+  const response = await fetch(endpoint, {
     method: 'POST', body,
     headers: {
       'content-type': 'application/json',
@@ -115,10 +113,11 @@ async function botOutbox(value) {
   return response.json();
 }
 
-const batch = await botOutbox({ action: 'list', limit: 100, after: '0' });
+const endpoint = process.env.BOT_JOURNEY_EXPORT_URL;
+const batch = await botOutbox(endpoint, { action: 'list', limit: 100, after: '0' });
 // Process privately. Never log full events, click IDs or credentials.
 // After confirmed downstream processing only:
-// await botOutbox({ action: 'ack', event_ids: successfulEventIds });
+// await botOutbox(endpoint, { action: 'ack', event_ids: successfulEventIds });
 ```
 
 The response has `schema_version: 2`, `events`, and `next_after`. Each event has a string `sequence`, UUID `event_id`, `name`, ISO timestamp `occurred_at`, and `payload` containing `product: "bots"`, an opaque `account_ref`, `first_touch`, `signup_touch`, `latest_touch`, `latest_ad_touch`, `capture_quality`, and optional observed Google IDs. Payloads also declare `schema_version: 2`; they contain no permission states or permission timestamp. Touches include their own timestamp and `campaign` object with the allowlisted UTMs/click identifiers.

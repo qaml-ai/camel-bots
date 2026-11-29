@@ -74,6 +74,9 @@ function guestMessage(value: any): WireMessage {
   if (value?.type === "event" && value.event?.type === "output" && typeof value.event.text === "string") {
     return { type: "event", event: { type: "output", text: value.event.text } };
   }
+  if (value?.type === "event" && (value.event?.type === "queued" || value.event?.type === "started")) {
+    return { type: "event", event: { type: value.event.type } };
+  }
   throw new Error("Codemode sandbox sent an invalid message");
 }
 
@@ -81,7 +84,7 @@ function guestMessage(value: any): WireMessage {
 export type Returned = { index?: number; json: boolean; truncated: boolean };
 
 /** What an execution printed, in order (its return value included), what it returned, and the guest's CPU time (as the sandbox reports it). */
-export type CodeResult = { output: string[]; truncated: boolean; returned?: Returned; cpuMs?: number; sqlWrote?: boolean; deliveryRecorded?: boolean; databaseSizeBytes?: number };
+export type CodeResult = { output: string[]; truncated: boolean; returned?: Returned; cpuMs?: number; sqlWrote?: boolean; deliveryRecorded?: boolean; alreadyDelivered?: boolean; databaseSizeBytes?: number };
 
 function guestResult(value: any, maxOutputCharacters: number): CodeResult {
   const output = value?.output;
@@ -95,8 +98,9 @@ function guestResult(value: any, maxOutputCharacters: number): CodeResult {
   const cpuMs = Number.isSafeInteger(value.cpuMs) && value.cpuMs >= 0 ? value.cpuMs as number : undefined;
   const sqlWrote = value.sqlWrote === true ? true : undefined;
   const deliveryRecorded = value.deliveryRecorded === true ? true : undefined;
+  const alreadyDelivered = value.alreadyDelivered === true ? true : undefined;
   const databaseSizeBytes = Number.isSafeInteger(value.databaseSizeBytes) && value.databaseSizeBytes >= 0 ? value.databaseSizeBytes as number : undefined;
-  return { output, truncated: value.truncated, ...(returned ? { returned: { ...(returned.index !== undefined ? { index: returned.index } : {}), json: returned.json, truncated: returned.truncated } } : {}), ...(cpuMs !== undefined ? { cpuMs } : {}), ...(sqlWrote ? { sqlWrote } : {}), ...(deliveryRecorded ? { deliveryRecorded } : {}), ...(databaseSizeBytes !== undefined ? { databaseSizeBytes } : {}) };
+  return { output, truncated: value.truncated, ...(returned ? { returned: { ...(returned.index !== undefined ? { index: returned.index } : {}), json: returned.json, truncated: returned.truncated } } : {}), ...(cpuMs !== undefined ? { cpuMs } : {}), ...(sqlWrote ? { sqlWrote } : {}), ...(deliveryRecorded ? { deliveryRecorded } : {}), ...(alreadyDelivered ? { alreadyDelivered } : {}), ...(databaseSizeBytes !== undefined ? { databaseSizeBytes } : {}) };
 }
 
 export async function executeCode(options: {
@@ -105,6 +109,10 @@ export async function executeCode(options: {
   /** When the time is up, if it can be later than `timeoutMs`, asked again when it passes (epoch ms); never past `maxTimeoutMs`. */
   until?: () => number; maxTimeoutMs?: number;
   onEvent?: (event: { type: "output"; text: string }) => void;
+  /** Fired when `BotShardDO` queues this execution behind an active per-bot turn lock. */
+  onQueued?: () => void;
+  /** Fired when `BotShardDO` acquires the per-bot turn lock and begins executing user code. */
+  onStarted?: () => void;
   /** Where to run: by default this process's workerd runner (`workerdExec`). */
   pool?: CodeExecutor;
 }): Promise<CodeResult> {
@@ -116,7 +124,7 @@ export async function executeCode(options: {
   if (!Number.isInteger(cpuMs) || cpuMs < 1 || cpuMs > SANDBOX_LIMITS.maxCpuMs) throw new Error(`cpuMs must be 1..${SANDBOX_LIMITS.maxCpuMs}`);
   if (!Number.isInteger(maxOutputCharacters) || maxOutputCharacters < 1 || maxOutputCharacters > SANDBOX_LIMITS.maxOutputCharacters) throw new Error(`maxOutputCharacters must be 1..${SANDBOX_LIMITS.maxOutputCharacters}`);
   if (typeof options.code !== "string" || options.code.length > SANDBOX_LIMITS.codeCharacters) throw new Error("Invalid or oversized code");
-  const started = performance.now();
+  let started = performance.now();
   const pool = options.pool ?? workerdExec();
   // Tool calls still running, by name: a timeout while one runs names it.
   const pending = new Map<string, number>();
@@ -160,7 +168,22 @@ export async function executeCode(options: {
     // The worker bounds output too; this side holds the same line in case it does not.
     let remaining = maxOutputCharacters;
     let events = 0;
+    let startedExecution = false;
     channel.onEvent = event => {
+      if (event.type === "queued") {
+        if (!startedExecution) options.onQueued?.();
+        return;
+      }
+      if (event.type === "started") {
+        if (startedExecution || controller.signal.aborted) return;
+        startedExecution = true;
+        started = performance.now();
+        options.onStarted?.();
+        clearTimeout(timer);
+        const nextMs = options.until ? Math.max(1, options.until() - Date.now()) : timeoutMs;
+        timer = setTimeout(expire, nextMs);
+        return;
+      }
       const text = event.text.slice(0, remaining);
       if (!text || ++events > SANDBOX_LIMITS.outputEvents) return;
       remaining -= text.length;
@@ -197,7 +220,8 @@ export async function executeCode(options: {
     // Rounded up, so the guest's own deadline never falls before this side's timer: its
     // answer at that moment is a wall-clock failure, which should read as the timeout.
     const remainingMs = Math.max(1, Math.ceil(maxTimeoutMs - (performance.now() - started)));
-    const result = await channel.request("execute", { code: options.code, tools: options.bridge.names, maxOutputCharacters, timeoutMs: remainingMs, cpuMs });
+    const notifyStarted = Boolean(options.onQueued || options.onStarted);
+    const result = await channel.request("execute", { code: options.code, tools: options.bridge.names, maxOutputCharacters, timeoutMs: remainingMs, cpuMs, ...(notifyStarted ? { notifyStarted: true } : {}) });
     return guestResult(result, maxOutputCharacters);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;

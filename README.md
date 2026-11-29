@@ -5,15 +5,9 @@ Describe a Discord bot, try it, and it is in your server. The first application 
 
 The previous build is archived as branch `legacy-codex` (and tag `legacy-codex-main`).
 
-Bot code runs in v8-exec (`sandbox/`, vendored from qaml-ai/run). Build it once with `npm run build:v8-exec` (needs a
-Rust toolchain); its tests skip locally without it, and CI builds it. Without seccomp on macOS, as in camelRun.
-
-An event runs in a fresh v8-exec process; the pool keeps two started ahead (AGENT_V8_PRESPAWN). An event of one
-`ctx.kv.set` and a `ctx.reply` (tests/runtime.test.ts) takes p50 6.7 ms and p95 11.1 ms on CI (Linux x86_64, seccomp on,
-test files running alongside), and p50 1.4 ms and p95 2.5 ms on an M-series Mac (no seccomp). Without a process started
-ahead it is p50 4.5–5.2 ms on the Mac. A ~220 KB script takes about 8.5 ms at p50.
-
-Production runs on ECS Fargate at https://bots.camelai.com: [infra/terraform/README.md](infra/terraform/README.md).
+Production runs on Cloudflare Workers at https://bots.camelai.com. The control plane connects to PlanetScale
+Postgres through Hyperdrive. Bot code runs in QuickJS-NG in the workerd Worker's Durable Objects. See the
+[operations runbook](docs/operations/README.md) for deploys, rollback and the team ops MCP.
 
 Coding agents (and people new to the repo): start with [AGENTS.md](AGENTS.md), which covers building, testing, the
 conventions and the alert-triage agent's GitHub issues.
@@ -29,16 +23,15 @@ app's other `/camel` subcommands on startup when the web API is enabled.
 
 ## Run locally
 
-A node is one process (`src/app/main.ts`): Discord's interactions endpoint and gateway shards, the bots' SQLite
-databases (durable in Postgres, snapshotted to S3 or a folder), v8-exec for their code, and the scheduler (bots'
-schedules and one-time alarms, claimed in Postgres: docs/bot-authoring.md). Every node
-runs the same code; a bot's events go to the node that owns it.
+These steps are for the local or self-hosted Node process (`src/app/main.ts`). See the
+[Worker configuration](cloudflare-worker/wrangler.jsonc) for production. The Node process serves Discord
+interactions, gateway shards and the bot scheduler. It runs bot code in a local workerd subprocess by default.
+Set `WORKERD_URL` to connect to an existing workerd service.
 
-You need Node 22.12+, Postgres 16, a C compiler (the SQLite guard, `npm run build:native`) and Rust (`npm run
-build:v8-exec`).
+You need Node 22.12+ and Postgres 16.
 
 ```sh
-npm ci && npm run build:native && npm run build:v8-exec
+npm ci && npm --prefix workerd ci && npm run build:workerd
 docker run -d --name camel-bots-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16-alpine
 export DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres
 export INTERNAL_SECRET=$(openssl rand -hex 24)
@@ -48,7 +41,7 @@ npm start
 
 | Variable | |
 |---|---|
-| `DATABASE_URL` | Postgres; the node creates its tables on start. `DATABASE_HOST`, when set, replaces its host (production: the RDS Proxy, infra/terraform/rds-proxy.tf). `DATABASE_POOL_SIZE`: connections per process (default 10). |
+| `DATABASE_URL` | Direct Postgres connection for Node. The node applies pending migrations on start. `DATABASE_HOST`, when set, replaces the URL's host. `DATABASE_POOL_SIZE` sets connections per process (default 10). |
 | `INTERNAL_SECRET` | Shared by every node: they forward events to each other with it, and `npm run release` uses it. |
 | `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY` | The shared camel app, from the developer portal. |
 | `DISCORD_SHARDS` | `all` (default), `none`, or `<ids>/<total>` (`0,1/4`). Give each shard to exactly one node. |
@@ -66,16 +59,16 @@ npm start
 | `DATA_DIR` | Bots' local files (default `./data`); snapshots go to `S3_BUCKET` (`S3_PREFIX`) or `$DATA_DIR/objects`. |
 | `TOKEN_KMS_KEY_ID` or `TOKEN_ENCRYPTION_KEY` | Turns on bring-your-own Discord apps (with `PUBLIC_URL`): their bot tokens are sealed with this KMS key, or locally with this AES key (64 hex characters, `openssl rand -hex 32`). |
 | `DISCORD_SIGNIN_CLIENT_ID`, `DISCORD_SIGNIN_CLIENT_SECRET` | Optional pair for a separate website sign-in application. Register `<PUBLIC_URL>/auth/discord/callback` on that app. Main sign-in requests only `identify guilds email`. Keep the original shared app credentials and `SESSION_SECRET` unchanged: existing sessions refresh through the original app, and user identities stay keyed by Discord user id. A sign-in already under way during the switch may need to be restarted. This does not restore restricted shared-app installs. The Roblox link page's Discord step (`/roblox/link`) uses this app too, through the same redirect, with `identify` only; without it, camelBot. |
-| `PUBLIC_URL` | Turns on the web API (`/api`, `/auth`, `/builder/mcp`; [openapi.json](openapi.json)): where browsers reach the app, and camelRun the builder's tools. Needs `DISCORD_CLIENT_SECRET` and `SESSION_SECRET` (32+ characters). `BUILDER_MODEL` picks the builder's model (default camelRun's; one that can't see pictures has them described by `BUILDER_VISION_MODEL`, by default the cheapest catalog model with a key that sees them) and `BUILDER_THINKING` its thinking level (production sets both in `var.app_env`, [infra/terraform/README.md](infra/terraform/README.md)), `BUILDER_PROMPT` what it is told (`full`, the default: its whole guide; `lean`: a short core and an index of guides it reads with `read_guide`, plus `check` warnings about the draft's code, [src/api/guides.ts](src/api/guides.ts)), and the free tier is set in `src/shared/free-tier.ts`: 60 builder credits a UTC day, 100 on the first two UTC days, creators 5 times the free AI (with at most 600 messages in 10 minutes, from the web or Discord alike). |
+| `PUBLIC_URL` | Turns on the web API (`/api`, `/auth`, `/builder/mcp`; [openapi.json](openapi.json)): where browsers reach the app, and camelRun the builder's tools. Needs `DISCORD_CLIENT_SECRET` and `SESSION_SECRET` (32+ characters). `BUILDER_MODEL` picks the builder's model (default camelRun's; one that can't see pictures has them described by `BUILDER_VISION_MODEL`, by default the cheapest catalog model with a key that sees them) and `BUILDER_THINKING` its thinking level, `BUILDER_PROMPT` what it is told (`full`, the default: its whole guide; `lean`: a short core and an index of guides it reads with `read_guide`, plus `check` warnings about the draft's code, [src/api/guides.ts](src/api/guides.ts)), and the free tier is set in `src/shared/free-tier.ts`: 60 builder credits a UTC day, 100 on the first two UTC days, creators 5 times the free AI (with at most 600 messages in 10 minutes, from the web or Discord alike). |
 | `PUBLIC_ALIASES` | Other URLs the app answers at, comma-separated (`https://bots-next.camelai.com`): the builder's tools also accept identity tokens for them. |
 | `ISSUE_REPORT_TO`, `ISSUE_REPORT_FROM` | Where camel-builder's bug reports and feedback (`report_issue`) are emailed (comma-separated), and the sender, through Amazon SES (the AWS credentials, `AWS_REGION`). Without both, reports are only stored (`issue_reports`). `GIT_SHA` names the commit in them (default on ECS the image's tag). |
 | `HELP_TO` | Where Get help's requests (the web app's ? button, `src/api/help.ts`) are emailed, comma-separated (default support@camelai.com), through the issue reports' SES settings: the team's email always, and a confirmation to the team with the person CC'd when they have an email. Without `ISSUE_REPORT_FROM` they are only stored (`issue_reports`, kind `help`); reply with `scripts/ops.ts reply HR-XXXX`. The same settings send the codes that confirm an email a person adds. |
-| `SES_CONFIGURATION_SET` | Optional. The SES configuration set that every email sent through SES names (`ConfigurationSetName`). In production it is `camel-bots-mail`, whose bounces and complaints go to support@camelai.com, and it is set only once that route is confirmed (infra/terraform/README.md, "Bounces and complaints"). The AWS credentials must be allowed to send in it, and it must exist, or every send fails. Unset: no configuration set. `MAIL=log` ignores it. |
+| `SES_CONFIGURATION_SET` | Optional. The SES configuration set that every email sent through SES names (`ConfigurationSetName`). The AWS credentials must be allowed to send in it, and it must exist, or every send fails. Unset: no configuration set. `MAIL=log` ignores it. |
 | `MAIL` | `log`: send no email at all, and log each one's addresses and subject instead (`mail_logged`), from `ISSUE_REPORT_FROM` or camel-bots@mail.camelai.com. For local runs; `npm run dev:web-api` always logs. |
 | `OPS_TOKEN`, `OPS_ALERT_TO` | The operator API (`/ops/`, `scripts/ops.ts`): served only with `OPS_TOKEN`, its bearer token. The watcher's alerts go to `OPS_ALERT_TO` (comma-separated; default support@camelai.com) through the issue reports' SES settings. See docs/operations/observability.md. |
 | `OPS_MCP_USERS`, `OPS_MCP_CODE_USERS`, `OPS_MCP_SUPPORT_USERS` | Retired environment overrides, ignored by the production entrypoint. Only Miguel, Illiana and lettucee may use `/ops/mcp`, all with equal access to every tool, including writes. Identity and reasons are audited. See docs/operations/observability.md. |
 | `PROMPT_CATEGORIES`, `PROMPT_CATEGORIES_MONTHLY_USD` | The category graph of what people ask for (src/ops/prompt-categories.ts): off unless `PROMPT_CATEGORIES=on`, and then only on production, every 15 minutes on the node holding `ops:categories`, each person's first message to camel-builder and the ideas `/new?prompt=` links carried are put in a node of the graph by the decision model (Jev), under its own month's cap `PROMPT_CATEGORIES_MONTHLY_USD` ($5). See docs/operations/observability.md, "What people ask for". |
-| `TRIAGE`, `TRIAGE_WRITES`, `TRIAGE_DIGEST`, `TRIAGE_REPO`, `TRIAGE_USER_FAULT_BOTS`, `TRIAGE_USER_FAULT_HOURS`, `TRIAGE_SIGNAL_PEOPLE`, `TRIAGE_SIGNAL_HOURS`, `TRIAGE_SIGNAL_QUIET_HOURS`, `TRIAGE_ALARM_PREFIXES`, `TRIAGE_ALARM_BLIP_TIMES`, `TRIAGE_ALARM_BLIP_MINUTES`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | The alert-triage agent's tool server at `/ops/triage/mcp`: served only with `TRIAGE=on` and the `camel-triage` GitHub App's three credentials (a 404 otherwise). It files GitHub issues in `TRIAGE_REPO` (qaml-ai/camel-bots) from the watcher's findings, in dry-run unless `TRIAGE_WRITES=on` (`off` refuses every write); `TRIAGE_DIGEST=email` sends its daily digest to `OPS_ALERT_TO`. One issue per problem, not per bot; a user's fault gets one only once `TRIAGE_USER_FAULT_BOTS` (3) bots have it or one has had it `TRIAGE_USER_FAULT_HOURS` (24) hours; a product signal once `TRIAGE_SIGNAL_PEOPLE` (3) people or bots had it in a day or one lasted `TRIAGE_SIGNAL_HOURS` (3) hours, closing after `TRIAGE_SIGNAL_QUIET_HOURS` (24) quiet. `TRIAGE_ALARM_PREFIXES` (comma separated) has it read the CloudWatch alarms of those names on each tick and keep them as occurrences. See docs/operations/triage-agent.md. |
+| `TRIAGE`, `TRIAGE_WRITES`, `TRIAGE_DIGEST`, `TRIAGE_REPO`, `TRIAGE_USER_FAULT_BOTS`, `TRIAGE_USER_FAULT_HOURS`, `TRIAGE_SIGNAL_PEOPLE`, `TRIAGE_SIGNAL_HOURS`, `TRIAGE_SIGNAL_QUIET_HOURS`, `TRIAGE_ALARM_PREFIXES`, `TRIAGE_ALARM_BLIP_TIMES`, `TRIAGE_ALARM_BLIP_MINUTES`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` | The alert-triage agent's tool server at `/ops/triage/mcp`: served only with `TRIAGE=on` and the `camel-triage` GitHub App's three credentials (a 404 otherwise). It files GitHub issues in `TRIAGE_REPO` (qaml-ai/camel-bots) from the watcher's findings, in dry-run unless `TRIAGE_WRITES=on` (`off` refuses every write); `TRIAGE_DIGEST=email` sends its daily digest to `OPS_ALERT_TO`. One issue per problem, not per bot; a user's fault gets one only once `TRIAGE_USER_FAULT_BOTS` (3) bots have it or one has had it `TRIAGE_USER_FAULT_HOURS` (24) hours; a product signal once `TRIAGE_SIGNAL_PEOPLE` (3) people or bots had it in a day or one lasted `TRIAGE_SIGNAL_HOURS` (3) hours, closing after `TRIAGE_SIGNAL_QUIET_HOURS` (24) quiet. On Node, `TRIAGE_ALARM_PREFIXES` (comma separated) enables polling for matching CloudWatch alarms. See docs/operations/triage-agent.md. |
 | `OWNER_NOTICES` | Owners are told when their own app's bot goes offline, or Discord refuses a bot's sends for Missing Permissions (a DM from camel, and an email through the issue reports' SES settings); `off` stops it. `scripts/ops.ts notices` shows who would be told. See docs/operations/owner-notices.md. |
 | `MCP_WIN_BACK` | `on` sends the win-back: one DM (or email) to someone whose first bot camel-builder built from the MCP consent page, who never came back to the app (docs/operations/owner-notices.md). Off by default. |
 | `HEAL_MODE` | Self-healing (docs/operations/self-heal.md): `shadow` attempts, checks and replays fixes of live bots' validation and AI-timeout failures on the watcher's rounds and records them (`scripts/ops.ts heal --attempts`), never releasing one; `off` (the default) attempts nothing. Needs `PUBLIC_URL`. Each attempt is the bot's worker on a scratch copy of its live version. |
@@ -97,7 +90,8 @@ npm start
 The web API also serves an MCP endpoint, `/mcp`, with an OAuth 2.1 server of its own (`/oauth/*` and the
 `/.well-known/` metadata; keys derived from `SESSION_SECRET`): the ChatGPT app ([plugins/chatgpt](plugins/chatgpt/README.md))
 builds, publishes and installs a person's bots through it, signed in with Discord, or with an email and password for
-accounts an operator makes (`infra/reviewer.sh`, for the app directory's reviewers).
+existing reviewer accounts. Provisioning and password resets are currently unavailable in production. See the
+[reviewer runbook](docs/operations/README.md#reviewer-accounts).
 
 Authorized scanners can sign in through an off-by-default [scan login](docs/operations/scan-login.md).
 
@@ -141,7 +135,7 @@ SIGTERM drains a node: it stops taking work, finishes running events, snapshots 
 
 ## First-party attribution and conversion milestones
 
-Bot journey tracking is off unless `BOT_JOURNEY_ENABLED=true`. When enabled, collection is automatic, with no consent popup or accept/decline dependency. It preserves sales-site attribution through Discord sign-in, records confirmed milestones once per account, and exposes a signed outbox. It sends nothing to Google. See [the Google connection handoff](docs/google-ads-connection-handoff.md) for deployment variables, exact events, export schema 2, signing and the remaining Google setup. See [the tracker audit](docs/tracker-audit.md) for the Octolane/RB2B findings.
+The Node integration used `BOT_JOURNEY_ENABLED=true`. The production Worker has no journey export binding. When enabled on Node, collection is automatic, with no consent popup or accept/decline dependency. It preserves sales-site attribution through Discord sign-in, records confirmed milestones once per account, and exposes a signed outbox. It sends nothing to Google. See [the Google connection handoff](docs/google-ads-connection-handoff.md) for deployment variables, exact events, export schema 2, signing and the remaining Google setup. See [the tracker audit](docs/tracker-audit.md) for the Octolane/RB2B findings.
 
 ### Pages
 

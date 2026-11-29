@@ -1,5 +1,6 @@
 import type { CodeExecutor, Guest } from "./codemode.ts";
 import type { WireMessage } from "./rpc.ts";
+import { reportCapsObserved, type CapObservation } from "../storage/cap-observed.ts";
 import type {
   WorkerdExportRequest,
   WorkerdExportResponse,
@@ -66,6 +67,8 @@ export interface CfWorkerdClientOptions {
   fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** WebSocket transport override for `open()` / `exec()` (default: `"auto"`). */
   transport?: "auto" | "fetch" | "websocket";
+  /** Optional per-request sink for observe-only SQLite cap crossings reported by BotShardDO (`capsObserved`). */
+  onCapObserved?: (bot: string, observation: CapObservation) => void;
 }
 
 export interface CfWorkerdExecOptions extends WorkerdScopeOptions {
@@ -96,6 +99,8 @@ export interface CfWorkerdExecOptions extends WorkerdScopeOptions {
   connectRetryBaseMs?: number;
   /** Maximum retries on post-open abrupt 1006 close before any guest activity (default: 2). */
   maxAbruptCloseRetries?: number;
+  /** Optional per-request sink for observe-only SQLite cap crossings reported by BotShardDO (`capsObserved`). */
+  onCapObserved?: (bot: string, observation: CapObservation) => void;
 }
 
 export class CfWorkerdHttpError extends Error {
@@ -247,6 +252,7 @@ export class CfWorkerdExec implements CodeExecutor {
   private readonly fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   private readonly authToken: string | undefined;
   private readonly transport: "fetch" | "websocket";
+  private readonly onCapObserved?: (bot: string, observation: CapObservation) => void;
   private readonly defaultScope: WorkerdScopeOptions;
   private readonly waiting: Array<{ admit: () => void; abort: (reason: string) => void }> = [];
   private readonly active = new Set<(reason: string) => void>();
@@ -258,6 +264,7 @@ export class CfWorkerdExec implements CodeExecutor {
     this.customFetch = options.fetch;
     this.fetchImpl = resolveFetchFn(options);
     this.authToken = options.authToken?.trim() || undefined;
+    this.onCapObserved = options.onCapObserved;
     this.max = options.max ?? DEFAULT_CF_WORKERD_MAX_CONCURRENT;
     this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CF_WORKERD_CONNECT_TIMEOUT_MS;
     this.maxConnectAttempts = options.maxConnectAttempts ?? DEFAULT_CF_WORKERD_WS_CONNECT_ATTEMPTS;
@@ -544,6 +551,7 @@ export class CfWorkerdExec implements CodeExecutor {
             const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
             const res = (parsed as { result?: unknown }).result;
             const resObj = res && typeof res === "object" ? (res as Record<string, unknown>) : undefined;
+            reportCapsObserved(scope.shard, resObj?.capsObserved, this.onCapObserved);
             const cpuMs = typeof resObj?.cpuMs === "number" ? resObj.cpuMs : undefined;
             const dbBytes = typeof resObj?.databaseSizeBytes === "number" ? resObj.databaseSizeBytes : undefined;
             console.log(JSON.stringify({
@@ -808,6 +816,7 @@ export class CfWorkerdClient implements CodeExecutor {
   private readonly fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   private readonly authToken: string | undefined;
   private readonly transport?: "auto" | "fetch" | "websocket";
+  private readonly onCapObserved?: (bot: string, observation: CapObservation) => void;
   private execPool?: CfWorkerdExec;
 
   constructor(options: CfWorkerdClientOptions) {
@@ -817,6 +826,7 @@ export class CfWorkerdClient implements CodeExecutor {
     this.fetchImpl = resolveFetchFn(options);
     this.authToken = options.authToken?.trim() || undefined;
     this.transport = options.transport;
+    this.onCapObserved = options.onCapObserved;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_CF_WORKERD_HTTP_TIMEOUT_MS;
     this.maxAttempts = options.maxAttempts ?? DEFAULT_CF_WORKERD_HTTP_MAX_ATTEMPTS;
     this.retryBaseMs = options.retryBaseMs ?? DEFAULT_CF_WORKERD_HTTP_RETRY_BASE_MS;
@@ -840,6 +850,7 @@ export class CfWorkerdClient implements CodeExecutor {
         baseUrl: this.url,
         ...(this.authToken ? { authToken: this.authToken } : {}),
         ...(this.transport ? { transport: this.transport } : {}),
+        ...(this.onCapObserved ? { onCapObserved: this.onCapObserved } : {}),
       });
     }
     return this.execPool;

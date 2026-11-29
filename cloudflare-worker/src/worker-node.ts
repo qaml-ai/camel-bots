@@ -51,6 +51,7 @@ import {
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
+import type { CapObservation } from "../../src/storage/cap-observed.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
 import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
@@ -60,7 +61,6 @@ import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
   ASK_PREFIX,
-  BotChatBreaker,
   BotRoles,
   CommandRegistrar,
   DM_PREFIX,
@@ -98,7 +98,12 @@ import {
   type RequestOptions,
   type TokenVault,
 } from "../../src/discord/index.ts";
-import { AppDmStops } from "../../src/discord/dm-stops.ts";
+import { AppDmStops, configureDmStops } from "../../src/discord/dm-stops.ts";
+import { discordFailure, type CommandsProblem } from "../../src/discord/apps.ts";
+import { registrationDetail, syncAppCommands } from "../../src/discord/commands.ts";
+import { byBot } from "../../src/discord/hear-bots.ts";
+import { recordUnheard } from "../../src/discord/reach.ts";
+import { DiscordTimeoutError } from "../../src/discord/rest.ts";
 import { BotAuthorizations } from "../../src/discord/authorizations.ts";
 import { createActivityLaunch, type ActivityState } from "../../src/discord/activity-launch.ts";
 import { createCamelHandler, type CamelSubcommand } from "../../src/discord/camel/index.ts";
@@ -141,6 +146,8 @@ import {
   routeBoost,
   routeVoice,
   type RawAuditLogEntry,
+  type RawVoiceState,
+  type VoiceChange,
 } from "../../src/discord/server-events.ts";
 import {
   appGuildEvent,
@@ -157,7 +164,7 @@ import {
   routePresence,
   type PresenceChange,
 } from "../../src/discord/presences.ts";
-import { OVER_GATEWAY } from "../../src/discord/app-gateways.ts";
+import { OVER_GATEWAY, codeGrantDetail } from "../../src/discord/app-gateways.ts";
 import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
 import { breakerLimits } from "../../src/discord/breaker.ts";
 import { Versions } from "../../src/app/versions.ts";
@@ -222,7 +229,7 @@ import { Bans } from "../../src/app/bans.ts";
 import { MigrationRepair } from "../../src/app/migration-repair.ts";
 import { AlarmRepair } from "../../src/app/alarm-repair.ts";
 import { SourceRepair } from "../../src/app/source-repair.ts";
-import { createApi } from "../../src/api/api.ts";
+import { createApi, createApiState, type ApiState } from "../../src/api/api.ts";
 import { Auth, migrateSessionCookie, sealWith } from "../../src/api/auth.ts";
 import { ClientLimit } from "../../src/api/client-limit.ts";
 import { createScanLogin } from "../../src/api/scan-login.ts";
@@ -302,6 +309,11 @@ import {
 import { createWorkerVoice, staleWorkerVoiceCall, type WorkerVoiceController } from "./worker-voice.ts";
 import { createServerCommandWorker, enqueueJoinedGuild, roundJobs, runRound, type WorkerRounds } from "./worker-rounds.ts";
 import {
+  WorkerBotChatBreaker,
+  createBotChatBreakerState,
+  type BotChatBreakerState,
+} from "./worker-bot-chat-breaker.ts";
+import {
   RequestScope,
   packScheduleQueueJobs,
   runPool,
@@ -337,17 +349,18 @@ const SENT_RETENTION_MS = 30 * 24 * 3600_000;
  * (`event_inbox`, `dm_held`, `bot_owners`) read as held while it lives, and as a dead node's once it is gone. One name
  * for the whole deploy, as before, made every invocation's registration replace the others' sessions.
  *
- * Once joined, `Ownership` (`autoRenew: true`) actively renews its heartbeat every `INVOCATION_HEARTBEAT_MS` (20 s):
- * - Fast requests (<20 s, 99%+ of traffic) issue zero extra renewal queries and drop their `nodes` row in `close()`.
- * - Long-running live invocations (slow handlers, queued bot runs, ops/money/servers ticks) renew continuously so
+ * Once joined, `Ownership` (`autoRenew: true`) actively renews its heartbeat every `INVOCATION_HEARTBEAT_MS` (10 s):
+ * - Fast requests (<10 s, 99%+ of traffic) issue zero extra renewal queries and drop their `nodes` row in `close()`.
+ * - Long-running live invocations (slow handlers, queued bot runs, ops/money/servers ticks) renew continuously with
+ *   ~8 retry attempts before fencing (surviving ~75 s transient DB hiccups, matching Node's cadence) so
  *   `claimInboxSweep`, `abandonInboxRows`, and peers never steal their work.
  * - Crashed/evicted invocations (deploy cutover, OOM, CPU limit kill where `close()` never runs) expire within
- *   `INVOCATION_LEASE_MS` (60 s), so the next 1-minute cron tick recovers orphaned events in ~1–2 minutes — well within
+ *   `INVOCATION_LEASE_MS` (90 s), so the next 1-minute cron tick recovers orphaned events in ~90–150 s — well within
  *   the 14-minute retry budget and Discord's 15-minute slash-command token window.
  */
-export const INVOCATION_LEASE_MS = 60_000;
-/** Active heartbeat renewal cadence while a joined Worker invocation stays alive (`ttlMs / 3`). */
-export const INVOCATION_HEARTBEAT_MS = 20_000;
+export const INVOCATION_LEASE_MS = 90_000;
+/** Active heartbeat renewal cadence while a joined Worker invocation stays alive (~8 tries before the 81 s fence). */
+export const INVOCATION_HEARTBEAT_MS = 10_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
 const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
@@ -986,11 +999,15 @@ export interface WorkerNodeOptions {
   /** Own background work until it settles, before this invocation closes its database pool. */
   background?: (work: Promise<unknown>, label?: string) => void;
   /** Tests: run events here instead of the Dispatcher; a returned `Dispatched` is the inbox's to act on. */
-  onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
+  onDispatchEvent?: (event: BotEvent, deliveryKey: string, signal?: AbortSignal) => Promise<Dispatched | void>;
   /** Tests: who is told when the cron's step 4b gives up an interaction (default: Dispatcher.giveUp). */
   onGiveUp?: (event: BotEvent) => Promise<void>;
   /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
   activityState?: ActivityState;
+  /** Isolate-persistent pure-data state for createApi() ClientLimits, PageGuards, and Activities (default: this isolate's). */
+  apiState?: ApiState;
+  /** Pure-data `WorkerBotChatBreaker` state (default: this isolate's; tests pass their own). */
+  botChatBreakerState?: BotChatBreakerState;
 }
 
 /**
@@ -1040,9 +1057,11 @@ export interface WorkerInboxOptions {
   /** This invocation's heartbeat session (a getter tracks session rotation if Ownership ever fences). */
   session: string | (() => string);
   /** Run one event (Dispatcher.dispatch): its `retry` lets the row go to be tried again. */
-  dispatch: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
+  dispatch: (event: BotEvent, deliveryKey: string, signal?: AbortSignal) => Promise<Dispatched | void>;
   /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
   join?: () => Promise<void>;
+  /** Subscribe to invocation lease fences so queued and in-flight dispatches for a fenced session stop at once. */
+  onFence?: (listener: (reason: string) => void) => (() => void) | void;
   /** Wake a row again after `delayMs` (a JOBS_QUEUE `inbox_retry` job). Without it, the cron's sweep finds it. */
   wake?: (wake: InboxWake, delayMs: number) => Promise<void>;
   limits?: Partial<WorkerInboxLimits>;
@@ -1067,20 +1086,35 @@ export class WorkerInbox {
   readonly #db: Db;
   readonly #node: string;
   readonly #session: () => string;
+  readonly #dynamicSession: boolean;
   readonly #dispatch: WorkerInboxOptions["dispatch"];
   readonly #joinCluster?: () => Promise<void>;
   #joining?: Promise<void>;
+  readonly #activeRuns = new Map<string, Set<AbortController>>();
   readonly #wake?: WorkerInboxOptions["wake"];
   readonly #limits: WorkerInboxLimits;
 
   constructor(options: WorkerInboxOptions) {
     this.#db = options.db;
     this.#node = options.node;
+    this.#dynamicSession = typeof options.session === "function";
     this.#session = typeof options.session === "function" ? options.session : () => options.session as string;
     this.#dispatch = options.dispatch;
     this.#joinCluster = options.join;
     this.#wake = options.wake;
     this.#limits = { ...WORKER_INBOX_LIMITS, ...options.limits };
+    options.onFence?.((reason) => {
+      const current = this.#session();
+      for (const [runSession, controllers] of this.#activeRuns) {
+        if (!this.#dynamicSession || runSession !== current) {
+          for (const controller of controllers) {
+            if (!controller.signal.aborted) {
+              controller.abort(new Error(`Invocation lease fenced: ${reason}`));
+            }
+          }
+        }
+      }
+    });
   }
 
   /** This invocation's heartbeat row: coalesces concurrent calls and re-joins if Ownership ever fenced. */
@@ -1166,22 +1200,49 @@ export class WorkerInbox {
    * One never written (its write failed) runs from the item, with no row to settle, as before. "none": done, or held by
    * a live run.
    */
-  async runClaimed(key: string, events: BotEvent[], options: { takeOver?: boolean } = {}): Promise<"ran" | "retry" | "none"> {
+  async runClaimed(
+    key: string,
+    events: BotEvent[],
+    options: { takeOver?: boolean; expectedAttempts?: number } = {},
+  ): Promise<"ran" | "retry" | "none"> {
     await this.join();
     const session = this.#session();
+    const expectedAttempts = typeof options.expectedAttempts === "number" ? options.expectedAttempts : null;
     const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
-      `update event_inbox e set node = $2, session = $3, due_at = now() + $4 * interval '1 millisecond'
+      `update event_inbox e
+       set node = $2,
+           session = $3,
+           attempts = case when $6::int is not null and e.attempts = $6::int then e.attempts + 1 else e.attempts end,
+           due_at = now() + $4 * interval '1 millisecond'
        where e.key = $1 and e.done_at is null
          and ($5::boolean or e.session is null or not exists (
            select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
+         and ($6::int is null or (
+           e.attempts in ($6::int, $6::int + 1)
+           and (case when e.attempts = $6::int then e.attempts + 1 else e.attempts end) <= $7::int
+           and e.created_at > now() - $8 * interval '1 millisecond'
+         ))
        returning e.events, e.attempts`,
-      [key, this.#node, session, this.#limits.leaseMs, options.takeOver === true],
+      [
+        key,
+        this.#node,
+        session,
+        this.#limits.leaseMs,
+        options.takeOver === true,
+        expectedAttempts,
+        this.#limits.attempts,
+        this.#limits.maxAgeMs,
+      ],
     );
     if (row) return await this.#run(key, Array.isArray(row.events) ? row.events : events, row.attempts, session);
+    if (events.length === 0) return "none";
     const { rowCount } = await this.#db.query("select 1 from event_inbox where key = $1", [key]);
     if (rowCount) return "none";
-    for (let index = 0; index < events.length; index++) await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index));
-    return "ran";
+    // Attempt 1 crashed before inserting into `event_inbox`: insert durably via `#write` + `#run` so
+    // `{ ran: false, retry: true }` is retried with backoff and `done_at` is recorded against future redeliveries.
+    const written = await this.#write(key, events);
+    if (written === null) return "none";
+    return await this.#run(key, events, 1, written);
   }
 
   async #write(key: string, events: BotEvent[]): Promise<string | null> {
@@ -1201,27 +1262,64 @@ export class WorkerInbox {
    * update stays held: the cron sweep's once this invocation's heartbeat is gone.
    */
   async #run(key: string, events: BotEvent[], attempts: number, session: string): Promise<"ran" | "retry"> {
+    const controller = new AbortController();
+    let controllers = this.#activeRuns.get(session);
+    if (!controllers) {
+      controllers = new Set();
+      this.#activeRuns.set(session, controllers);
+    }
+    controllers.add(controller);
+    const isFenced = () => {
+      if (controller.signal.aborted) return true;
+      if (this.#session() !== session) {
+        controller.abort(new Error("Invocation lease fenced"));
+        return true;
+      }
+      return false;
+    };
+
     const results: Array<Dispatched | void> = new Array(events.length);
     const thrown: unknown[] = [];
     const order = events.map((_, index) => index);
+    let fenced = false;
     // Each runner takes the next event at once, so the first ones start (and take their places in their bots' lines)
     // in the order they came.
-    const runner = async () => {
-      for (let index = order.shift(); index !== undefined; index = order.shift()) {
-        try {
-          results[index] = await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index));
-        } catch (error) {
-          thrown.push(error);
+    try {
+      const runner = async () => {
+        for (let index = order.shift(); index !== undefined; index = order.shift()) {
+          if (isFenced()) {
+            fenced = true;
+            break;
+          }
+          try {
+            results[index] = await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index), controller.signal);
+          } catch (error) {
+            if (isFenced()) {
+              fenced = true;
+              break;
+            }
+            thrown.push(error);
+          }
         }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.#limits.concurrency, events.length)) }, runner));
+      };
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(this.#limits.concurrency, events.length)) }, runner));
+      if (isFenced()) fenced = true;
+    } finally {
+      controllers.delete(controller);
+      if (controllers.size === 0) this.#activeRuns.delete(session);
+    }
     if (thrown.length > 0) {
       // This run is done with it: held, a retry's runClaimed would leave it to this live invocation and wait for the sweep.
+      // Pull `due_at` back to `now()` if a claim/retry lease parked it in the future so the next sweep retries immediately.
       await this.#db
-        .query("update event_inbox set node = null, session = null where key = $1 and done_at is null and session = $2", [key, session])
+        .query("update event_inbox set node = null, session = null, due_at = least(due_at, now()) where key = $1 and done_at is null and session = $2", [key, session])
         .catch((error) => console.error(JSON.stringify({ type: "inbox_update_failed", key, error: error instanceof Error ? error.message : String(error) })));
       throw thrown[0];
+    }
+    if (fenced) {
+      // This session lost its heartbeat lease: stop all work for it without marking the row done or writing to Postgres.
+      // The cron sweep reclaims the row as soon as the expired `nodes` row drops out.
+      return "retry";
     }
     const retry = results.find((result): result is Extract<Dispatched, { ran: false }> => Boolean(result && !result.ran && result.retry));
     try {
@@ -1289,11 +1387,13 @@ export interface WorkerNode {
    */
   readonly threads?: ThreadMap;
   /**
-   * How the shared gateway's messages reach bots (src/discord/messages.ts BotMessageOptions), as src/app/node.ts routes
-   * them: the camel app's users, its roles (a role mention addresses the bot it belongs to) and the bots-hearing-bots
-   * breaker. The breaker lives as long as this node, one Worker invocation; Node's lived as long as the process.
+   * How the shared and BYO gateways' messages reach bots (src/discord/messages.ts BotMessageOptions), as src/app/node.ts routes
+   * them: the camel app's users, its roles (a role mention addresses the bot it belongs to) and the durable bots-hearing-bots
+   * breaker (`WorkerBotChatBreaker`, backed by isolate state + `BotLimitsDO`).
    */
   readonly botMessages?: BotMessageOptions;
+  readonly botChatBreaker?: WorkerBotChatBreaker;
+  readonly testServers?: TestServerCounts;
   readonly feeds?: Feeds;
   readonly webhooks?: Webhooks;
   readonly pagePictures?: PagePictures;
@@ -1378,6 +1478,8 @@ registerDefaultBuilds(sharedBuilds);
 const presenceBudget = new PresenceBudget();
 /** Whether camel's shared app has its Activity on, as Discord last said in this isolate (createActivityLaunch). */
 const sharedActivityState: ActivityState = {};
+/** Isolate-persistent pure-data state for createApi() rate limits, page guards, and Activities caches/holds (no Promises/I/O). */
+const isolateApiState: ApiState = createApiState();
 // Worker nodes are constructed per request. Keep the scan rate-limit window across requests in this isolate.
 let scanLoginLimit: ClientLimit | undefined;
 let lastScanLoginOff: string | undefined;
@@ -1402,6 +1504,10 @@ const isolateLimiters = {
 };
 // Only timestamp windows and counters survive requests. Sync clients and I/O stay invocation-local.
 const isolateBotLimitsState = createBotLimitsSyncState();
+const isolateBotChatBreakerState = createBotChatBreakerState();
+/** Per-app cooldown (ms) for BYO Interactions Endpoint URL repair triggered by gateway INTERACTION_CREATE. */
+const isolateAppRepairAt = new Map<string, number>();
+const APP_REPAIR_COOLDOWN_MS = 60_000;
 
 /**
  * What this isolate's gateway dispatches and lookups taught it: which channels are threads and their parents
@@ -1559,6 +1665,19 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     : undefined;
 
   const workerdToken = env.CF_WORKERD_AUTH_TOKEN?.trim() || env.WORKERD_AUTH_TOKEN?.trim();
+  const onCapObserved = db
+    ? (bot: string, o: CapObservation) => {
+        const work = opsEvent(
+          db,
+          "sqlite_cap_observed",
+          bot,
+          { cap: o.cap, limit: o.limit, value: o.value, day: o.day },
+          WORKER_NODE_NAME,
+        );
+        if (options.background) options.background(work, "sqlite_cap_observed");
+        else void work;
+      }
+    : undefined;
   const workerd =
     env.WORKERD || env.CF_WORKERD_URL?.trim()
       ? new CfWorkerdClient({
@@ -1566,6 +1685,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
           ...(workerdToken ? { authToken: workerdToken } : {}),
           ...(options.fetch ? { fetch: options.fetch } : {}),
+          ...(onCapObserved ? { onCapObserved } : {}),
         })
       : undefined;
 
@@ -1576,6 +1696,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
           ...(workerdToken ? { authToken: workerdToken } : {}),
           ...(options.fetch ? { fetch: options.fetch } : {}),
+          ...(onCapObserved ? { onCapObserved } : {}),
         })
       : undefined;
 
@@ -1661,6 +1782,23 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       })
     : undefined;
 
+  const alertTo = (env.OPS_ALERT_TO ?? "support@camelai.com")
+    .split(",")
+    .map((address) => address.trim())
+    .filter(Boolean);
+  const alertMail = mailer && alertTo.length ? { mailer: mailer.mailer, from: mailer.from, to: alertTo } : undefined;
+  let signinCfg: ReturnType<typeof signinClientFromEnv> | undefined;
+  try {
+    signinCfg = signinClientFromEnv(envMap);
+  } catch {
+    signinCfg = undefined;
+  }
+  if (db) {
+    const signinId = signinCfg?.clientId ?? env.DISCORD_SIGNIN_CLIENT_ID?.trim();
+    const camelIds = [sharedAppId, ...(signinId ? [signinId] : [])].filter(Boolean);
+    configureDmStops(db, camelIds, alertMail);
+  }
+
   const rest = env.DISCORD_TOKEN
     ? new DiscordRest({
         ...(db ? { dmStops: new AppDmStops(db, "camel") } : {}),
@@ -1730,6 +1868,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let schedules: Schedules | undefined;
   let sharedThreads: ThreadMap | undefined;
   let botMessages: BotMessageOptions | undefined;
+  let botChatBreaker: WorkerBotChatBreaker | undefined;
+  let testServers: TestServerCounts | undefined;
+  let ownerNoticesLease: Ownership | undefined;
   let feeds: Feeds | undefined;
   let webhooks: Webhooks | undefined;
   let pagePictures: PagePictures | undefined;
@@ -1779,26 +1920,31 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const flushes: Array<{ name: string; flush: () => Promise<void> }> = [];
 
   // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
-  const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<Dispatched | void> => {
+  // Throws and `{ ran: false, retry: true }` outcomes (including one-off alarms after a lost workerd/network answer)
+  // stay with `WorkerInbox`, which retries the exact same claim and delivery key — matching Node's `Inbox` — so
+  // `BotDatabase.delivered(delivery)` sees an already-committed alarm handler and deletes it instead of firing twice.
+  const dispatchEvent = async (event: BotEvent, deliveryKey: string, signal?: AbortSignal): Promise<Dispatched | void> => {
+    if (signal?.aborted) {
+      return { ran: false, reason: "invocation lease fenced", retry: true };
+    }
     if (options.onDispatchEvent || dispatcher) {
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
       let result: Dispatched | void;
       try {
         result = options.onDispatchEvent
-          ? await options.onDispatchEvent(event, deliveryKey)
-          : await dispatcher?.dispatch(eventWithDelivery);
+          ? await options.onDispatchEvent(event, deliveryKey, signal)
+          : await dispatcher?.dispatch(eventWithDelivery, undefined, signal);
       } catch (error) {
-        // A throw is the platform's (the bot's own failures come back as outcomes): an alarm is released to fire again
-        // rather than left claimed or taken, to be dropped an hour on; the inbox row is done with (no retry of this claim).
-        if (await settleThrownAlarm(schedules, event, error)) return;
+        if (signal?.aborted) {
+          return { ran: false, reason: "invocation lease fenced", retry: true };
+        }
         throw error;
       }
       if (!result || result.ran) return result;
-      if (result.retry) {
-        // An alarm its owner could not run is released the same way: its claim cleared, it fires again.
-        // Any other `retry` is the inbox's (WorkerInbox, which logs `event_retry`), not a drop.
-        if (await settleThrownAlarm(schedules, event, new Error(result.reason))) return;
-      } else if (!result.skipped && !result.recorded) {
+      if (signal?.aborted) {
+        return { ran: false, reason: "invocation lease fenced", retry: true };
+      }
+      if (!result.retry && !result.skipped && !result.recorded) {
         const expectedDrop =
           result.reason === "the bot is paused" ||
           result.reason === "the bot has no released version" ||
@@ -1859,6 +2005,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       session: () => invocation.sessionId,
       dispatch: dispatchEvent,
       join: () => invocation.join(),
+      onFence: (listener) => invocation.onFence(listener),
       // A retry is woken by the queue after its backoff; without one (tests, local), by the cron sweep.
       ...(jobs
         ? {
@@ -1911,28 +2058,35 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(paidOn ? { madeWithOff: true } : {}),
     });
     sharedThreads = threads;
-    // Bots hearing bots (src/discord/hear-bots.ts): the breaker's trips go in the bots' logs (event 0, which
-    // camel-builder's logs tool reads) and in the node's, as on Node.
+    // Bots hearing bots (src/discord/hear-bots.ts): durable across isolates (isolate state + BotLimitsDO),
+    // with trip logs tracked in RequestScope so `db.end()` never cancels the `bot_logs` insert.
+    botChatBreaker = new WorkerBotChatBreaker({
+      state: options.botChatBreakerState ?? isolateBotChatBreakerState,
+      ...(env.BOT_LIMITS ? { namespace: env.BOT_LIMITS } : {}),
+      ...(internalSecret ? { secret: internalSecret } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      tripped: (note) => {
+        console.log(JSON.stringify({ type: "bot_chat_breaker", scope: note.scope, channel: note.channel, author: note.author, bots: note.bots, until: new Date(note.until).toISOString() }));
+        for (const bot of note.bots) limitHit(`bot_chat_${note.scope}`, bot, null);
+        const logTrip = db
+          .query<{ id: string | number; bot: string; at: Date }>(
+            "insert into bot_logs (bot, event_id, level, message, at) select bot, 0, 'warn', $2, now() from unnest($1::text[]) as bot returning id, bot, at",
+            [note.bots, note.message],
+          )
+          .then((result) => {
+            if (analyticsSink && result.rows.length) {
+              analyticsSink.recordBotLogs(result.rows.map((row) => ({ id: row.id, bot: row.bot, event_id: 0, level: "warn", message: note.message, at: row.at ?? new Date() })));
+            }
+          })
+          .catch((error) => console.error(JSON.stringify({ type: "bot_chat_breaker_log_failed", error: error instanceof Error ? error.message : String(error) })));
+        if (options.background) options.background(logTrip, "bot_chat_breaker_log");
+        else void logTrip;
+      },
+    });
     botMessages = {
       camelUsers: sharedAppId ? [sharedAppId] : [],
       roles: botRoles,
-      breaker: new BotChatBreaker({
-        tripped: (note) => {
-          console.log(JSON.stringify({ type: "bot_chat_breaker", scope: note.scope, channel: note.channel, author: note.author, bots: note.bots, until: new Date(note.until).toISOString() }));
-          for (const bot of note.bots) limitHit(`bot_chat_${note.scope}`, bot, null);
-          void db
-            .query<{ id: string | number; bot: string; at: Date }>(
-              "insert into bot_logs (bot, event_id, level, message, at) select bot, 0, 'warn', $2, now() from unnest($1::text[]) as bot returning id, bot, at",
-              [note.bots, note.message],
-            )
-            .then((result) => {
-              if (analyticsSink && result.rows.length) {
-                analyticsSink.recordBotLogs(result.rows.map((row) => ({ id: row.id, bot: row.bot, event_id: 0, level: "warn", message: note.message, at: row.at ?? new Date() })));
-              }
-            })
-            .catch((error) => console.error(JSON.stringify({ type: "bot_chat_breaker_log_failed", error: error instanceof Error ? error.message : String(error) })));
-        },
-      }),
+      breaker: botChatBreaker,
     };
     secrets = vault ? new BotSecrets({ db, vault }) : undefined;
     personas =
@@ -1958,9 +2112,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         const second = Math.floor(at.getTime() / 1000);
         if (woken.has(second)) return;
         woken.add(second);
-        void queue
+        const send = queue
           .send({ kind: "schedule_claim", round: 0, wake: true }, { delaySeconds: Math.max(0, Math.ceil(delayMs / 1000)) })
           .catch((error) => console.error(JSON.stringify({ type: "cf_worker_alarm_wake_failed", at: at.toISOString(), error: error instanceof Error ? error.message : String(error) })));
+        if (options.background) options.background(send, "schedule_alarm_wake");
+        else void send;
       };
     }
     webhooks = new Webhooks(db, publicUrl);
@@ -2087,6 +2243,15 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const madeWithOff = paidCredits
       ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
       : undefined;
+    if (purchases && madeWithOff) {
+      purchases.onPlan = (owner) => {
+        const work = madeWithOff.refreshOwner(owner).catch((error) => {
+          console.error(JSON.stringify({ type: "made_with_off_refresh_owner_failed", owner, error: error instanceof Error ? error.message : String(error) }));
+        });
+        if (options.background) options.background(work, "made_with_off_refresh_owner");
+        else void work;
+      };
+    }
     rounds = { serverProfiles, registrar, serverCommands: createServerCommandWorker(db, registrar, apps, directory) };
 
     // A builder turn's referral qualification (src/api/builder.ts `counted`) runs in the background: kept here so the
@@ -2155,11 +2320,15 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ? new PreviewFiles({ db, objects: blobsStore, publicUrl, secret: sessionSecret })
         : undefined;
 
+    // Unique per-invocation lease owner for `BotAgents` and `Turns` (matching `BuilderDm`), so concurrent Workers
+    // cannot share `"cf-worker"` and steal or double-stream each other's active agent turns.
+    const turnsNode = `${nodeName}:${crypto.randomUUID()}`;
+
     agents = new BotAgents({
       db,
       camelRun: camelRunConfig,
       versions,
-      node: nodeName,
+      node: turnsNode,
       dailyUsd,
       transcribe: (bot, audio) => ai!.transcribe(bot, audio),
       credits,
@@ -2172,7 +2341,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       onStarted: (turnId) => {
         const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
         if (q) {
-          void q.send({ kind: "agent_turn", turnId }).catch((error) => {
+          const send = q.send({ kind: "agent_turn", turnId, leaseNode: turnsNode }).catch((error) => {
             console.error(
               JSON.stringify({
                 type: "cf_worker_agent_turn_enqueue_failed",
@@ -2181,6 +2350,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
               }),
             );
           });
+          if (options.background) options.background(send, "agent_turn_enqueue");
+          else void send;
         }
       },
     });
@@ -2233,7 +2404,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     dms = new DmCounts(db);
-    const testServers = new TestServerCounts(db);
+    testServers = new TestServerCounts(db);
     const interactionInbox = (event: InteractionEvent) =>
       inbox!.submit(`int:${event.interaction.id}`, [{ ...event, delivery: `int:${event.interaction.id}` }]).then(() => {});
     dmChat = new DmChat({
@@ -2245,18 +2416,60 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       dispatch: interactionInbox,
       publicUrl,
     });
+    // Instantiate `DmAsks` outside `mode !== "dispatch"` so `/_internal/gateway/dispatch` can hold DMs, ask
+    // "Who's this for?", handle cant-read notes, and track DM edits/deletes without assembling the full web API.
+    const asksGatewayState = new PgGatewayState(db);
+    asks = new DmAsks({
+      db,
+      node: ownership.node,
+      session: () => ownership.sessionId,
+      rest: effectiveRest,
+      directory,
+      chat: dmChat,
+      dms,
+      inbox: (key, events) => inbox!.submit(`shared:${key}`, events),
+      builder: async (message, via) => {
+        const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+        if (q) {
+          await q.send({ kind: "builder_dm_message", message, via });
+          return;
+        }
+        if (builderDm) {
+          builderDm.start();
+          await builderDm.receive(message, via);
+          await builderDm.drainFor(45_000);
+        }
+      },
+      claim: (key) => asksGatewayState.claim(`shared:${key}`),
+    });
 
     const twitchCfg = twitchFromEnv(envMap);
     twitch = !("off" in twitchCfg)
       ? new Twitch({
           db,
-          node: nodeName,
+          // Unique per invocation so concurrent Worker invocations never share `twitch_lease`.
+          node: `${nodeName}:${crypto.randomUUID()}`,
           api: new TwitchApi({ ...twitchCfg, ...(options.fetch ? { fetch: options.fetch } : {}) }),
           eventsubSecret: twitchCfg.eventsubSecret,
           callbackUrl: new URL(TWITCH_WEBHOOK_PATH, publicUrl).toString(),
           dispatch: (key, events) => inbox!.accept(key, events),
         })
       : undefined;
+    if (twitch) {
+      // On Workers, never arm a 1s setTimeout that fires after `db.end()`; enqueue a `twitch` round instead.
+      let twitchKicked = false;
+      twitch.kick = () => {
+        if (twitchKicked) return;
+        twitchKicked = true;
+        const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
+        if (!q) return;
+        const send = q.send({ kind: "round", round: "twitch" }, { delaySeconds: 1 }).catch((error) => {
+          console.error(JSON.stringify({ type: "cf_worker_twitch_kick_enqueue_failed", error: error instanceof Error ? error.message : String(error) }));
+        });
+        if (options.background) options.background(send, "twitch_kick");
+        else void send;
+      };
+    }
 
     const copies = new PgServerCopies({
       db,
@@ -2339,7 +2552,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     turns = new Turns({
       db,
-      node: nodeName,
+      node: turnsNode,
       agents,
       dailyUsd,
       credits,
@@ -2387,6 +2600,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       twitch?.kick();
       await releaseBot(admin, bot, stored.manifest);
       await agents!.apply(bot, prepared);
+      if (voice && "released" in voice && typeof voice.released === "function") {
+        const releasedManifest = stored.manifest;
+        const work = Promise.resolve(voice.released(bot, releasedManifest)).catch((error) => {
+          console.error(JSON.stringify({ type: "voice_released_failed", bot, error: error instanceof Error ? error.message : String(error) }));
+        });
+        if (options.background) options.background(work, "voice_released");
+        else await work;
+      }
     };
 
     const usageCamelRun = new CamelRun(camelRunConfig);
@@ -2530,7 +2751,6 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     const effectiveSessionSecret = sessionSecret || "cf-worker-ephemeral-session-secret";
     const discordClientSecret = env.DISCORD_CLIENT_SECRET?.trim() || "";
-    const signinCfg = signinClientFromEnv(envMap);
     const signinApp = webSigninClient(
       { clientSecret: discordClientSecret, ...(signinCfg ? { signin: signinCfg } : {}) },
       sharedAppId || "0",
@@ -2697,7 +2917,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         managerOnFollow: (id) => {
           const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
           if (q) {
-            void q.send({ kind: "manager_step", briefId: id }, { delaySeconds: 3 }).catch((error) => {
+            const send = q.send({ kind: "manager_step", briefId: id }, { delaySeconds: 3 }).catch((error) => {
               console.error(
                 JSON.stringify({
                   type: "cf_worker_manager_step_enqueue_failed",
@@ -2706,6 +2926,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
                 }),
               );
             });
+            if (options.background) options.background(send, "manager_step_enqueue");
+            else void send;
           }
         },
         ...(env.BUILDER_VISION_MODEL ? { visionModel: env.BUILDER_VISION_MODEL } : {}),
@@ -2757,29 +2979,6 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(paidCredits ? { paidCredits } : {}),
       });
       if (firstUsers) firstUsers.builder = builderDm;
-      const gatewayState = new PgGatewayState(db);
-      const builderDms = builderDm;
-      asks = new DmAsks({
-        db,
-        node: ownership.node,
-        session: () => ownership.sessionId,
-        rest: effectiveRest,
-        directory,
-        chat: dmChat,
-        dms,
-        inbox: (key, events) => inbox!.submit(`shared:${key}`, events),
-        builder: async (message, via) => {
-          const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
-          if (q) {
-            await q.send({ kind: "builder_dm_message", message, via });
-            return;
-          }
-          builderDms.start();
-          await builderDms.receive(message, via);
-          await builderDms.drainFor(45_000);
-        },
-        claim: (key) => gatewayState.claim(`shared:${key}`),
-      });
     }
 
     // `/camel`, the shared app's own command, as src/app/node.ts builds it (handleSharedInteractions answers it).
@@ -2964,6 +3163,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     api = createApi({
+      ...(options.now ? { now: options.now } : {}),
+      state: options.apiState ?? isolateApiState,
       ...(activity ? { activity: { ...activity, startLimiter: createPublicRequestLimiter(env.PUBLIC_LIMITS, { secret: env.INTERNAL_SECRET }) } } : {}),
       publicRequestLimiter: createPublicRequestLimiter(env.PUBLIC_LIMITS, { secret: env.INTERNAL_SECRET }),
       sharedActivity: activityLaunch.sharedKnown,
@@ -3039,11 +3240,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
       });
-      ownerNotices = notices(new Ownership(db, {
+      ownerNoticesLease = new Ownership(db, {
         node: `${sessionId}-notices`,
         ttlMs: INVOCATION_LEASE_MS,
         heartbeatMs: INVOCATION_HEARTBEAT_MS,
-      }));
+      });
+      ownerNotices = notices(ownerNoticesLease);
       runOwnerNotices = async () => {
         const lease = new Ownership(db, {
           node: `${sessionId}-notices`,
@@ -3061,8 +3263,6 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     // The ops plane on Workers (src/ops/tick.ts): what src/app/node.ts starts on timers runs here from the `ops_tick`
     // and `ops_servers_refresh` queue jobs the cron enqueues, each invocation under a lease of its own.
-    const alertTo = (env.OPS_ALERT_TO ?? "support@camelai.com").split(",").map((address) => address.trim()).filter(Boolean);
-    const alertMail = mailer && alertTo.length ? { mailer: mailer.mailer, from: mailer.from, to: alertTo } : undefined;
 
     // The alert-triage agent's tools (/ops/triage/mcp, docs/operations/triage-agent.md): with TRIAGE=on and the
     // camel-triage GitHub App's three credentials as Worker secrets; built on first use (a request, the ops tools, a tick).
@@ -3195,6 +3395,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         heartbeat: { node: nodeName, url: publicUrl, session: sessionId, release: { sha: releaseSha }, gateway: "durable-objects" },
         pruneNodesLike: `${nodeName}-%`,
         now,
+        ...(options.background ? { background: options.background } : {}),
       });
     };
     refreshOpsServers = (now = new Date()) => {
@@ -3287,6 +3488,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     schedules,
     threads: sharedThreads,
     botMessages,
+    botChatBreaker,
+    testServers,
     feeds,
     webhooks,
     pagePictures,
@@ -3361,10 +3564,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         registerClickHouseReader(db, null);
         registerOpsAnalyticsSink(db, null);
       }
+      twitch?.stop();
       workerd?.close();
       workerdExec?.close();
       if (analyticsSink) {
         await analyticsSink.drain().catch(() => {});
+      }
+      if (ownerNoticesLease) {
+        await ownerNoticesLease.close().catch((error) => console.error(JSON.stringify({ type: "cf_worker_notices_lease_close_failed", error: error instanceof Error ? error.message : String(error) })));
       }
       // Leave the cluster: rows this invocation still names (an inbox row whose run failed before done_at) are a dead
       // node's at once, not after INVOCATION_LEASE_MS. Never registered: nothing to delete, one no-op statement.
@@ -3692,6 +3899,135 @@ async function handleAppInteractions(
   return handler(request, appId);
 }
 
+/**
+ * Extracts the voice channel transition for a VOICE_STATE_UPDATE envelope.
+ * When the gateway DO observed GUILD_CREATE/GUILD_DELETE/VOICE_STATE_UPDATE in its stateful VoiceStates
+ * (`voiceObserved === true`), trusts `voiceChange` directly (so `null` suppresses mute/deafen/camera toggles and
+ * `move`/`leave` keep their `from` channel). Falls back to stateless observation only for legacy envelopes without it.
+ */
+function voiceChangeFromEnvelope(envelope: GatewayDispatchEnvelope): VoiceChange | null {
+  if (envelope.voiceObserved) {
+    if (!envelope.voiceChange) return null;
+    return envelope.voiceChange.raw
+      ? envelope.voiceChange
+      : { ...envelope.voiceChange, raw: envelope.data as RawVoiceState };
+  }
+  return new VoiceStates().observe(envelope.type, envelope.data);
+}
+
+const VOICE_RECORDING_PREFIX = (id: string) => `voice-v2/${id}/`;
+
+/**
+ * Prunes expired `voice_recordings` rows (`expires_at <= now()`) and removes their R2 `voice-v2/<id>/*`
+ * audio objects via `blobsStore`. If R2 deletion fails for a recording, its DB row is kept for the next
+ * hourly sweep so audio files are never orphaned.
+ */
+export async function pruneExpiredVoiceRecordings(
+  db: Pick<Db, "query">,
+  blobsStore?: Pick<R2ObjectStore, "list" | "delete">,
+  limit = 100,
+): Promise<number> {
+  const { rows } = await db.query<{ id: string }>(
+    `select id from voice_recordings
+     where expires_at is not null and expires_at <= now()
+     order by expires_at asc
+     limit $1`,
+    [limit],
+  );
+  let pruned = 0;
+  for (const { id } of rows) {
+    try {
+      if (blobsStore) {
+        for await (const { key } of blobsStore.list(VOICE_RECORDING_PREFIX(id))) {
+          await blobsStore.delete(key);
+        }
+      }
+      const { rowCount } = await db.query(
+        "delete from voice_recordings where id = $1 and expires_at is not null and expires_at <= now()",
+        [id],
+      );
+      if (rowCount) pruned++;
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          type: "cf_worker_voice_recording_prune_failed",
+          id,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  }
+  return pruned;
+}
+
+/**
+ * Restores a BYO app's Interactions Endpoint URL and global commands (matching `AppGateways.#audit`),
+ * invoked when Discord sends an `INTERACTION_CREATE` over a BYO gateway because the portal's URL was cleared.
+ */
+export async function repairAppEndpoint(
+  node: Pick<WorkerNode, "apps" | "directory">,
+  appId: Snowflake,
+): Promise<{ restored: boolean; problem: CommandsProblem | null }> {
+  const { apps, directory } = node;
+  if (!apps) return { restored: false, problem: null };
+  const client = await apps.client(appId);
+  const appInfo = await apps.find(appId).catch(() => null);
+  const appName = appInfo?.name ?? appId;
+  const fields = { app: appId, generation: client.generation };
+  const found = await client.rest.get<{
+    interactions_endpoint_url?: string | null;
+    bot_require_code_grant?: boolean;
+    flags?: number;
+    redirect_uris?: string[];
+  }>("/applications/@me");
+  await apps.setOAuthRedirect(appId, found.redirect_uris).catch((error) => {
+    console.error(JSON.stringify({ type: "app_oauth_redirect_update_failed", ...fields, error: error instanceof Error ? error.message : String(error) }));
+  });
+  const ours = apps.interactionsUrl(appId);
+  const url = found.interactions_endpoint_url || null;
+  let restored = false;
+  let problem: CommandsProblem | null = null;
+  if (!url) {
+    try {
+      await client.rest.patch("/applications/@me", { body: { interactions_endpoint_url: ours }, retries: 0 });
+      restored = true;
+      console.log(JSON.stringify({ type: "app_endpoint_restored", ...fields }));
+    } catch (error) {
+      if (error instanceof DiscordTimeoutError) throw error;
+      problem = {
+        kind: "endpoint",
+        detail: `${discordFailure(`Discord didn't take camel's interactions endpoint for ${appName}`, error, appId)}, so its slash commands and buttons don't reach the bot ("The application did not respond"). camel tries again every 5 minutes.`,
+      };
+    }
+  } else if (url !== ours) {
+    problem = {
+      kind: "endpoint",
+      detail: `${appName}'s Interactions Endpoint URL is ${url}, not camel's, so Discord sends its slash commands and buttons there and they never reach the bot ("The application did not respond"). Empty that field on the app's General Information page in the Developer Portal and save: camel sets its own again.`,
+    };
+  }
+  if (!problem && directory) {
+    const bot = await directory.appBot(appId);
+    if (bot) {
+      try {
+        const { changed, entryPoint, drift } = await syncAppCommands(client.rest, appId, bot, await directory.manifest(bot.id));
+        if (changed) console.log(JSON.stringify({ type: "app_commands_restored", ...fields, bot: bot.id, ...drift }));
+        await apps.setEntryPoint(appId, entryPoint);
+      } catch (error) {
+        if (error instanceof DiscordTimeoutError) throw error;
+        problem = { kind: "registration", detail: registrationDetail(bot.name, error, appId) };
+      }
+      await directory.serverCommands?.audit(bot.id).catch((error) => {
+        console.error(JSON.stringify({ type: "app_server_commands_audit_failed", ...fields, bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
+      });
+    }
+  }
+  if (!problem && found.bot_require_code_grant && !appInfo?.hasClientSecret) {
+    problem = { kind: "code_grant", detail: codeGrantDetail(appName) };
+  }
+  await apps.setCommandsProblem(appId, client.generation, problem);
+  return { restored, problem };
+}
+
 async function handleGatewayDispatch(
   request: Request,
   node: WorkerNode,
@@ -3756,8 +4092,12 @@ async function handleGatewayDispatch(
       }
     }
     if (envelope.type === "VOICE_STATE_UPDATE" && appId && node.voiceController) {
+      const completeOccupants = Array.isArray(envelope.channelOccupants) ? envelope.channelOccupants : undefined;
       const autoJoin = node.voiceController
-        .maybeAutoJoinVoice(appId, envelope.data, { hasActiveCall })
+        .maybeAutoJoinVoice(appId, envelope.data, {
+          hasActiveCall,
+          ...(completeOccupants ? { occupants: completeOccupants, occupantsComplete: true } : {}),
+        })
         .catch((err) =>
           console.error(
             JSON.stringify({
@@ -3779,12 +4119,18 @@ async function handleGatewayDispatch(
     envelope.source === "shared" &&
     (envelope.type.startsWith("ENTITLEMENT_") || envelope.type.startsWith("SUBSCRIPTION_"))
   ) {
+    const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
+    if (slowQueue) {
+      // Fast non-blocking write into `credit_events` + immediate queue handoff: never block gateway dispatch on
+      // Discord REST / CamelRun calls or full 31-day entitlement reconciliation.
+      const recorded = await node.purchases.receive(envelope.type, envelope.data, { run: false });
+      if (recorded) {
+        await slowQueue.send({ kind: "purchases_reconcile" }).catch(() => {});
+      }
+      return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: recorded, dedupKey });
+    }
     const recorded = await node.purchases.receive(envelope.type, envelope.data);
     await node.purchases.settled();
-    const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
-    if (recorded && slowQueue) {
-      await slowQueue.send({ kind: "purchases_reconcile" }, { delaySeconds: 2 }).catch(() => {});
-    }
     return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: recorded, dedupKey });
   }
 
@@ -3819,8 +4165,6 @@ async function handleGatewayDispatch(
         messageDedupKey = `MESSAGE_CREATE:${rawMsg.id}`;
         if (!rawMsg.guild_id && !rawMsg.author?.bot && !rawMsg.webhook_id) {
           const { route: dm, talk } = await routeDm(node.directory, rawMsg);
-          // Joined first: a pick (dm_held.picked_node/picked_session) reads as held only under a live heartbeat.
-          if (node.asks) await node.inbox?.join().catch(() => {});
           const heldByAsks = node.asks
             ? await node.asks.typed(rawMsg, dm, talk).catch((error) => {
                 console.error(JSON.stringify({ type: "dm_asks_typed_failed", error: error instanceof Error ? error.message : String(error) }));
@@ -3863,21 +4207,36 @@ async function handleGatewayDispatch(
         } else {
           // With the thread map and the message options, as src/discord/gateway.ts routes on Node: without them a
           // message in a thread of a bound channel reached no bot, a role mention addressed none, and bots' messages
-          // were attributed and admitted without the node's breaker (2026-11-26..28: message used -30 %, heard +20 %).
+          // were attributed and admitted without the durable breaker.
+          const syncBreaker = Boolean(rawMsg.guild_id && byBot(rawMsg) && node.botChatBreaker);
+          if (syncBreaker) await node.botChatBreaker!.sync(rawMsg.channel_id, "before");
           const [msgs, boosts] = await Promise.all([
             routeMessage(node.directory, appUserId, rawMsg, node.threads, node.botMessages),
             routeBoost(node.directory, rawMsg),
           ]);
+          if (syncBreaker && node.botChatBreaker!.dirty(rawMsg.channel_id)) {
+            const after = node.botChatBreaker!.sync(rawMsg.channel_id, "after");
+            if (track) track(after);
+            else await after;
+          }
           routedEvents = [...msgs, ...boosts];
         }
       } else if ((type === "MESSAGE_REACTION_ADD" || type === "MESSAGE_REACTION_REMOVE") && appUserId) {
         routedEvents = await routeReaction(node.directory, appUserId, REACTION_TYPES[type], data as RawReaction, node.threads);
-      } else if ((type === "MESSAGE_UPDATE" || type === "MESSAGE_DELETE" || type === "MESSAGE_DELETE_BULK") && appUserId) {
-        routedEvents = await routeMessageChange(node.directory, appUserId, type, data as RawMessageUpdate | RawMessageDelete, node.threads);
+      } else if (type === "MESSAGE_UPDATE" || type === "MESSAGE_DELETE" || type === "MESSAGE_DELETE_BULK") {
+        const change = data as RawMessageUpdate | RawMessageDelete;
+        // In a DM, only what camelBot holds changes with it (dm-asks.ts): bots get no DM edits or deletes.
+        if (!change.guild_id) {
+          await node.asks?.changed(type, change).catch((error) => {
+            console.error(JSON.stringify({ type: "dm_asks_changed_failed", error: error instanceof Error ? error.message : String(error) }));
+          });
+        } else if (appUserId) {
+          routedEvents = await routeMessageChange(node.directory, appUserId, type, change, node.threads);
+        }
       } else if ((type === "GUILD_MEMBER_ADD" || type === "GUILD_MEMBER_REMOVE") && appUserId) {
         routedEvents = await routeMember(node.directory, appUserId, MEMBER_TYPES[type], data as RawMemberEvent);
       } else if (type === "VOICE_STATE_UPDATE" && appUserId) {
-        const moved = new VoiceStates().observe(type, data);
+        const moved = voiceChangeFromEnvelope(envelope);
         routedEvents = await routeVoice(node.directory, appUserId, moved);
       } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
         routedEvents = await routeAudit(node.directory, data as RawAuditLogEntry);
@@ -3926,6 +4285,25 @@ async function handleGatewayDispatch(
               .catch(() => {});
           }
         }
+        // Restore the app's Interactions Endpoint URL (rate-limited per app so a burst never hammers Discord).
+        const nowMs = Date.now();
+        const lastRepair = isolateAppRepairAt.get(appId) ?? 0;
+        if (nowMs - lastRepair >= APP_REPAIR_COOLDOWN_MS) {
+          if (isolateAppRepairAt.size > 1_000) {
+            for (const [k, t] of isolateAppRepairAt) if (nowMs - t >= APP_REPAIR_COOLDOWN_MS) isolateAppRepairAt.delete(k);
+          }
+          isolateAppRepairAt.set(appId, nowMs);
+          const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
+          const repair = slowQueue
+            ? slowQueue.send({ kind: "app_repair_endpoint", applicationId: appId }).catch((error) => {
+                console.error(JSON.stringify({ type: "cf_worker_app_repair_enqueue_failed", app: appId, error: error instanceof Error ? error.message : String(error) }));
+              })
+            : repairAppEndpoint(node, appId).catch((error) => {
+                console.error(JSON.stringify({ type: "cf_worker_app_repair_failed", app: appId, error: error instanceof Error ? error.message : String(error) }));
+              });
+          if (track) track(repair);
+          else await repair;
+        }
       } else if (
         type === "MESSAGE_CREATE" ||
         type in REACTION_TYPES ||
@@ -3937,8 +4315,8 @@ async function handleGatewayDispatch(
       ) {
         const [appBot, appRowRes] = await Promise.all([
           node.directory.appBot(appId),
-          node.db.query<{ bot_user_id: string; name: string }>(
-            `select bot_user_id, name from discord_apps where application_id = $1 and status = 'ready'`,
+          node.db.query<{ bot_user_id: string; name: string; owner: string | null }>(
+            `select bot_user_id, name, owner from discord_apps where application_id = $1 and status = 'ready'`,
             [appId],
           ),
         ]);
@@ -3952,10 +4330,32 @@ async function handleGatewayDispatch(
           if (type === "MESSAGE_CREATE") {
             const rawMsg = data as RawMessage;
             messageDedupKey = `app:${appId}:MESSAGE_CREATE:${rawMsg.id}`;
+            const syncBreaker = Boolean(rawMsg.guild_id && byBot(rawMsg) && node.botChatBreaker);
+            if (syncBreaker) await node.botChatBreaker!.sync(rawMsg.channel_id, "before");
             const [msgs, boosts] = await Promise.all([
-              routeAppMessage(node.directory, appBot, appRow.bot_user_id, rawMsg, node.threads, appRest, appRow.name, { roles: isolateBotRoles(appRest) }),
+              routeAppMessage(
+                node.directory,
+                appBot,
+                appRow.bot_user_id,
+                rawMsg,
+                node.threads,
+                appRest,
+                appRow.name,
+                { ...node.botMessages, roles: isolateBotRoles(appRest) },
+              ),
               routeAppBoost(node.directory, appBot, rawMsg),
             ]);
+            if (syncBreaker && node.botChatBreaker!.dirty(rawMsg.channel_id)) {
+              const after = node.botChatBreaker!.sync(rawMsg.channel_id, "after");
+              if (track) track(after);
+              else await after;
+            }
+            if (!msgs.length && !boosts.length) {
+              // Not addressed and not in its channels (routeAppMessage): only its owner's, who expects it to hear them.
+              if (rawMsg.guild_id && appRow.owner && rawMsg.author?.id === appRow.owner && !rawMsg.author.bot && !rawMsg.webhook_id) {
+                await recordUnheard(node.db, appBot.id, rawMsg.guild_id, rawMsg.channel_id).catch(() => {});
+              }
+            }
             const filteredMsgs =
               !hearsMessages(appBot) || (addressedOnly(appBot) && msgs.some((ev) => ev.kind === "message" && !ev.message.mentionsBot))
                 ? []
@@ -3990,7 +4390,7 @@ async function handleGatewayDispatch(
               data as RawMemberEvent,
             );
           } else if (type === "VOICE_STATE_UPDATE") {
-            const moved = new VoiceStates().observe(type, data);
+            const moved = voiceChangeFromEnvelope(envelope);
             routedEvents = await routeAppVoice(node.directory, appBot, appRow.bot_user_id, moved);
           } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
             routedEvents = await routeAppAudit(node.directory, appBot, data as RawAuditLogEntry);
@@ -4391,11 +4791,15 @@ export async function handleWorkerRequest(
   });
   scope.defer(() => node.close());
   scope.defer(() => node.flushCounters?.());
-  // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
+  // LIFO: drain any in-process help delivery, DM/test-server counts, DM chat/ask work, and background credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
   scope.defer(() => node.credits?.settled());
   scope.defer(() => node.purchases?.settled());
   scope.defer(() => node.referralsSettled?.());
+  scope.defer(() => node.dms?.settled());
+  scope.defer(() => node.dmChat?.settled());
+  scope.defer(() => node.asks?.settled());
+  scope.defer(() => node.testServers?.settled());
   const track = (promise: Promise<unknown>) => scope.fork(promise);
   const record5xx = (status: number, error?: unknown) => {
     if (!node.db) return;
@@ -4490,6 +4894,9 @@ export async function handleWorkerRequest(
           detail?: string | null;
           refusedIntent?: string;
           state?: string;
+          resumed?: boolean;
+          fresh?: boolean;
+          identified?: boolean;
           kind?: string;
           shardId?: number;
           totalShards?: number;
@@ -4516,7 +4923,18 @@ export async function handleWorkerRequest(
         if (!body.applicationId) {
           return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
         }
-        if (node.db) {
+        const notifyVoiceIdentified = (applicationId: string) => {
+          const fn = (node.voice as { identified?: (app: string) => Promise<void> | void } | undefined)?.identified;
+          if (!fn) return;
+          track(
+            Promise.resolve(fn.call(node.voice, applicationId)).catch((error) => {
+              console.error(JSON.stringify({ type: "voice_identified_failed", applicationId, error: error instanceof Error ? error.message : String(error) }));
+            }),
+          );
+        };
+        if (body.event === "ready" || body.event === "identified") {
+          notifyVoiceIdentified(body.applicationId);
+        } else if (node.db) {
           if (body.event === "gateway") {
             // An app's gateway state, from its pool (AppGatewayPoolDO onGatewayState), on the record as the Node
             // gateways kept it (DiscordApps.setGateway: `connected`/`reconnecting`/`offline`, since, and one
@@ -4529,18 +4947,29 @@ export async function handleWorkerRequest(
             }
             if (!node.apps) return jsonResponse({ ok: false, error: "no_apps" }, 503);
             await node.apps.setGateway(body.applicationId, body.generation ?? 1, state, body.detail ?? null);
+            if (state === "connected" && (body.resumed === false || body.fresh === true || body.identified === true)) {
+              notifyVoiceIdentified(body.applicationId);
+            }
           } else if (body.event === "needs_token") {
-            await node.db.query(
+            const { rowCount } = await node.db.query(
               `update discord_apps
                set status = 'needs_token',
                    status_detail = $3,
                    token_refused_at = now(),
+                   gone_checked_at = null,
                    gateway_state = 'offline',
                    gateway_detail = $3,
                    updated_at = now()
                where application_id = $1 and token_generation = $2`,
               [body.applicationId, body.generation ?? 1, body.detail ?? "Discord refused the bot token (4004)"],
             );
+            if (node.apps && (rowCount ?? 0) > 0) {
+              track(
+                node.apps.checkGone(body.applicationId).catch((error) => {
+                  console.error(JSON.stringify({ type: "cf_worker_app_check_gone_failed", applicationId: body.applicationId, error: error instanceof Error ? error.message : String(error) }));
+                }),
+              );
+            }
           } else if (body.event === "intent_refused") {
             // As the Node gateways did: Discord won't give the app that intent (the portal's switch is off), so the
             // record stops asking for it. That makes the downgrade durable across pool DO evictions, and the next
@@ -4864,6 +5293,11 @@ export const SCHEDULE_BATCH_CONCURRENCY = 8;
  * caught by the jobs the cron leaves every 5 s. One job per second an alarm is due in, per node.
  */
 export const ALARM_WAKE_WITHIN_MS = 60_000;
+/** event_inbox rows the cron sweeps per batch, per bot per batch, and wave bounds per cron tick (step 4). */
+export const INBOX_SWEEP_BATCH = 100;
+export const INBOX_SWEEP_PER_BOT = 20;
+export const INBOX_SWEEP_MAX_BATCHES = 5;
+export const INBOX_SWEEP_BUDGET_MS = 10_000;
 /** event_inbox rows the cron gives up on per tick (step 4b): a backlog drains over a few ticks, each one counted. */
 export const INBOX_ABANDON_BATCH = 200;
 
@@ -4951,12 +5385,18 @@ export async function claimScheduleWave(
  * any static age delay. A row this sweep just claimed (`node = 'cf-worker'`, no `nodes` row) is due again `leaseMs`
  * (3 minutes) on so neither the next tick's sweep nor step 4b takes it while its job travels through `JOBS_QUEUE`.
  */
-export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, session: string): Promise<Array<{ key: string; events: BotEvent[] }>> {
+export async function claimInboxSweep(
+  db: Pick<import("pg").Pool, "query">,
+  session: string,
+  options: { limit?: number; perBot?: number } = {},
+): Promise<Array<{ key: string; events: BotEvent[] }>> {
+  const limit = Math.max(1, Math.min(500, options.limit ?? INBOX_SWEEP_BATCH));
+  const perBot = Math.max(1, Math.min(limit, options.perBot ?? INBOX_SWEEP_PER_BOT));
   const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
-    `update event_inbox
-     set node = $1, session = $2, attempts = attempts + 1, due_at = now() + $3 * interval '1 millisecond'
-     where key in (
-       select e.key from event_inbox e
+    `with eligible as (
+       select e.key, e.attempts,
+         row_number() over (partition by coalesce(e.events->0->>'bot', e.key) order by e.due_at asc, e.key asc) as bot_rank
+       from event_inbox e
        where e.done_at is null
          and e.attempts < $4
          and e.created_at > now() - $5 * interval '1 millisecond'
@@ -4966,12 +5406,21 @@ export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, sess
              and (e.node is distinct from $1 or e.due_at <= now())
              and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
          )
-       order by e.due_at asc
-       limit 100
-       for update skip locked
      )
-     returning key, events`,
-    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs],
+     update event_inbox i
+     set node = $1, session = $2, attempts = i.attempts + 1, due_at = now() + $3 * interval '1 millisecond'
+     from (
+       select e.key from event_inbox e
+       join eligible r on r.key = e.key and r.attempts = e.attempts
+       where r.bot_rank <= $6
+         and e.done_at is null
+       order by e.due_at asc, e.key asc
+       limit $7
+       for update of e skip locked
+     ) due
+     where i.key = due.key
+     returning i.key, i.events`,
+    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, perBot, limit],
   );
   return rows;
 }
@@ -5062,6 +5511,10 @@ export async function runWorkerScheduled(
   });
   scope.defer(() => node.close());
   scope.defer(() => node.flushCounters?.());
+  scope.defer(() => node.dms?.settled());
+  scope.defer(() => node.dmChat?.settled());
+  scope.defer(() => node.asks?.settled());
+  scope.defer(() => node.testServers?.settled());
   const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
   const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
   const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
@@ -5110,6 +5563,8 @@ export async function runWorkerScheduled(
             { body: { kind: "preview_alarms" }, delaySeconds: 45 },
             ...(now.getUTCMinutes() % 2 === 0 ? [{ body: { kind: "purchases_reconcile" as const } }] : []),
             ...(now.getUTCMinutes() % 5 === 0 ? [{ body: { kind: "ops_spend_refresh" as const } }] : []),
+            ...(now.getUTCMinutes() % 15 === 0 ? [{ body: { kind: "apps_check_due" as const } }] : []),
+            ...(now.getUTCMinutes() === 0 ? [{ body: { kind: "agents_sweep_idle" as const } }] : []),
             // The ops plane (src/ops/tick.ts): the watcher's round every 5 minutes, every app's servers hourly.
             ...(env.OPS_WATCH !== "off" && opsTickDue(now) ? [{ body: { kind: "ops_tick" as const } }] : []),
             ...(env.OPS_WATCH !== "off" && opsServersRefreshDue(now) ? [{ body: { kind: "ops_servers_refresh" as const } }] : []),
@@ -5436,21 +5891,30 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback.
+    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback,
+    //    in a bounded wave (up to INBOX_SWEEP_MAX_BATCHES batches / INBOX_SWEEP_BUDGET_MS) so brief blips drain quickly
+    //    without starving healthy bots behind a noisy one.
     if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
-        const rows = await claimInboxSweep(node.db, node.sessionId);
-        const valid: ScheduleDispatchItem[] = rows
-          .filter((r) => Array.isArray(r.events) && r.events.length > 0)
-          .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
-        if (valid.length > 0) {
-          if (env.JOBS_QUEUE) {
-            await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(valid, 10));
-            summary.inboxSwept = valid.reduce((acc, item) => acc + item.events.length, 0);
-          } else {
-            summary.inboxSwept = await dispatchScheduledBatch(valid);
+        const sweepStarted = Date.now();
+        let totalSwept = 0;
+        for (let wave = 0; wave < INBOX_SWEEP_MAX_BATCHES; wave++) {
+          if (wave > 0 && Date.now() - sweepStarted >= INBOX_SWEEP_BUDGET_MS) break;
+          const rows = await claimInboxSweep(node.db, node.sessionId);
+          const valid: ScheduleDispatchItem[] = rows
+            .filter((r) => Array.isArray(r.events) && r.events.length > 0)
+            .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
+          if (valid.length > 0) {
+            if (env.JOBS_QUEUE) {
+              await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(valid, 10));
+              totalSwept += valid.reduce((acc, item) => acc + item.events.length, 0);
+            } else {
+              totalSwept += await dispatchScheduledBatch(valid);
+            }
           }
+          if (rows.length < INBOX_SWEEP_BATCH) break;
         }
+        if (totalSwept > 0) summary.inboxSwept = totalSwept;
       } catch (error) {
         summary.errors.push(`inbox_sweep: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -5517,6 +5981,20 @@ export async function runWorkerScheduled(
       await prune("activities", () => sweepActivities(db));
       await prune("preview_files", () => node.previewFiles?.sweep() ?? Promise.resolve(0));
       await prune("transfer_limits", () => pruneTransferLimits(db));
+      await prune("bot_agent_turns", () =>
+        deleteBatched(db, "bot_agent_turns", "s.state = 'delivered' and s.delivered_at < now() - interval '7 days'"),
+      );
+      await prune("voice_recordings", async () => {
+        const voiceSweeper = node.voice as { sweepRecordings?: () => Promise<number | void> } | undefined;
+        if (voiceSweeper?.sweepRecordings) {
+          const swept = await voiceSweeper.sweepRecordings();
+          return typeof swept === "number" ? swept : 0;
+        }
+        return pruneExpiredVoiceRecordings(db, node.blobsStore);
+      });
+      if (!env.JOBS_QUEUE && node.agents) {
+        await prune("idle_agents", () => node.agents!.sweepIdle(30));
+      }
     }
 
     return summary;
@@ -5577,9 +6055,13 @@ export async function handleWorkerQueue(
     });
     scope.defer(() => node.close());
     scope.defer(() => node.flushCounters?.());
-    // LIFO: finish credit settlements and referral qualifications before node.close() ends the pool.
+    // LIFO: finish credit settlements, referral qualifications, and DM/test-server work before node.close() ends the pool.
     scope.defer(() => node.credits?.settled());
     scope.defer(() => node.referralsSettled?.());
+    scope.defer(() => node.dms?.settled());
+    scope.defer(() => node.dmChat?.settled());
+    scope.defer(() => node.asks?.settled());
+    scope.defer(() => node.testServers?.settled());
 
     const summary: QueueBatchSummary = {
       queue: batch.queue,
@@ -5696,6 +6178,20 @@ export async function handleWorkerQueue(
               await node.purchases.run();
               await node.purchases.settled();
             }
+          } else if (job.kind === "agents_sweep_idle") {
+            if (node.agents) {
+              const deleted = await node.agents.sweepIdle(30);
+              if (deleted > 0) console.log(JSON.stringify({ type: "cf_worker_pruned", name: "idle_agents", gone: deleted }));
+            }
+          } else if (job.kind === "apps_check_due") {
+            if (node.apps) {
+              const checked = await node.apps.checkDue({ everyMs: 900_000, limit: 10 });
+              if (checked > 0) console.log(JSON.stringify({ type: "cf_worker_apps_check_due", checked }));
+            }
+          } else if (job.kind === "app_repair_endpoint") {
+            if (node.apps && isSnowflake(job.applicationId)) {
+              await repairAppEndpoint(node, job.applicationId);
+            }
           } else if (job.kind === "builder_dm_message") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             // Once per Discord message, as the ECS gateway's claim did: a gateway DO resumes up to 25 s back and replays
@@ -5733,18 +6229,19 @@ export async function handleWorkerQueue(
             if (node.turns) {
               const swept = await node.turns.claimSweep(job.limit ?? 40);
               if (swept.running.length > 0 && slowQueue) {
+                const leaseNode = node.turns.node;
                 await sendQueueBatches(
                   slowQueue,
-                  swept.running.map((turnId) => ({ body: { kind: "agent_turn" as const, turnId } })),
+                  swept.running.map((turnId) => ({ body: { kind: "agent_turn" as const, turnId, leaseNode } })),
                 );
               }
             }
           } else if (job.kind === "agent_turn") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             if (node.turns && job.turnId) {
-              const outcome = await node.turns.runOne(job.turnId, 45_000);
+              const outcome = await node.turns.runOne(job.turnId, 45_000, job.leaseNode);
               if (outcome === "reschedule" && slowQueue) {
-                await slowQueue.send({ kind: "agent_turn", turnId: job.turnId }, { delaySeconds: 2 });
+                await slowQueue.send({ kind: "agent_turn", turnId: job.turnId, leaseNode: node.turns.node }, { delaySeconds: 2 });
               }
             }
           } else if (job.kind === "schedule_claim") {
@@ -5753,10 +6250,18 @@ export async function handleWorkerQueue(
             }
           } else if (job.kind === "inbox_retry") {
             // A redelivery (the first went to a consumer that threw or was killed, maybe holding the row it took)
-            // takes the row over, done rows aside; a first delivery takes it only at the tries it was sent after.
+            // takes the row over ONLY if it has not already moved past `job.attempts + 1`, exhausted attempts, or expired;
+            // a first delivery takes it only while unheld at the exact tries it was sent after.
             if (node.inbox && typeof job.key === "string") {
-              if (message.attempts > 1) await node.inbox.runClaimed(job.key, [], { takeOver: true });
-              else await node.inbox.retry(job.key, typeof job.attempts === "number" ? job.attempts : undefined);
+              const expectedAttempts = typeof job.attempts === "number" ? job.attempts : undefined;
+              if (message.attempts > 1) {
+                await node.inbox.runClaimed(job.key, [], {
+                  takeOver: true,
+                  ...(expectedAttempts !== undefined ? { expectedAttempts } : {}),
+                });
+              } else {
+                await node.inbox.retry(job.key, expectedAttempts);
+              }
             }
           } else if (job.kind === "schedule") {
             await runScheduleItem(job, message.attempts);

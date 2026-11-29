@@ -70,8 +70,8 @@ no new rollout flag and no infra apply is needed. Both tenant maps are replaced 
 round re-applies them once, still capped at 200 people per round. An old node clearing `dirty` cannot erase the
 version check. Creators outside the current rollout also migrate once; later writes respect the rollout. SDK 0.22.1 is retained; `CamelRun` raw calls carry the maps it does not type yet. The next infra apply removes the retired env entries.
 
-Repository audit: `main.ts` is the production entrypoint; `bots-next.camelai.com` is an alias of the same ECS service,
-not a separate staging configurer. `builder-eval.ts` restricts itself to its eval tenant and rejects `camel-bots`;
+Before the Workers cutover, the repository audit found that `main.ts` was the production entrypoint and
+`bots-next.camelai.com` pointed at the same ECS service. Both production names now serve the control-plane Worker. `builder-eval.ts` restricts itself to its eval tenant and rejects `camel-bots`;
 `agents-live.ts` and `workers-live.ts` also reject that production tenant. Their explicit eval budgets remain local to
 those tenants. `dev-web.ts` uses its local fake camelRun. Tests use fake or isolated camelRun connections. No other
 production configurer was found in this repository; this audit does not inspect external services or secrets.
@@ -86,7 +86,8 @@ production configurer was found in this repository; this audit does not inspect 
   `applyAllowances` and keep that switch (`Creators.reconcile` calls it).
 - Grants are idempotent by key (purchases, referrals and rewards each reserve before granting and retry safely).
 - Rollback is camelRun's metering switch (`PUT /v1/end-user-settings {"enabled": false}`); camelBots keeps no budgets of
-  its own to fall back on.
+  its own to fall back on. **Historical (v1):** this described the pre-Worker credit path and is kept for the October
+  2026 incident. The current Worker ledger has its own rollback — see [rolling back credits](operations/staged-rollouts.md#rolling-back-credits).
 
 ## Gaps and open questions
 
@@ -147,26 +148,10 @@ Stable bucket names and a labelled reason on every ledger entry make the log a r
 
 ## One-offs
 
-`scripts/expire-free-credits.ts` marks existing free balances as camelRun lots with one end date. Run it inside a
-production task through ECS Exec; the task supplies `DATABASE_URL`, `CAMELRUN_API_KEY`, `CAMELRUN_URL` and
-`OPS_MCP_USERS` when set (otherwise the default team list in `src/ops/mcp.ts`, as the app does). It skips team ids and `pw_` accounts. It subtracts live lots and every granted, non-test,
-non-deleted pack purchase from the balance, assuming bought credits are unspent. Less than one free credit is left
-alone. Plus lots keep their own dates. Marking moves no balance now; camelRun expires the remainder on the chosen date.
-
-First run a dry run. It prints anonymous counts, protected pack credits and the total, median, 90th percentile and
-maximum free credits to mark. Without `--expires`, it previews 30 days from now (`FREE_CREDIT_DAYS`). Then choose
-one ISO date-time 30 days after the run and apply it (the accepted range is 1–60 days ahead):
-
-```sh
-node --experimental-strip-types scripts/expire-free-credits.ts
-node --experimental-strip-types scripts/expire-free-credits.ts --apply --expires 2026-12-10T18:00:00Z
-```
-
-Replace the example date with the chosen end date. `--concurrency` defaults to 4. Reruns keep the same
-`--expires`: the key `free-credits-2026-11:<owner>` makes marks idempotent. The summary counts marks, earlier marks,
-people gone since listing and failures by HTTP status; any failure exits non-zero. Retry after fixing failures;
-already marked lots are never extended. If a balance moves before marking, the script rechecks bought credits
-and reduces the amount to what is still free.
+`scripts/expire-free-credits.ts` marked legacy free balances as camelRun lots with one end date. It skipped team
+and password accounts, protected bought and plan lots, and used an idempotency key to avoid extending an earlier
+mark. The ECS Exec procedure belonged to the retired credit model. Current balances are managed in camelBots
+Postgres. Use the [ops runbook](operations/README.md) for current credit diagnostics.
 
 ## Tests
 

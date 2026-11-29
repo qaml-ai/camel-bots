@@ -624,6 +624,33 @@ type Question = { question: string; header?: string; options: { label: string; d
 
 /** How often a banned account's DMs are answered (BuilderDm.accountFor): a flood of DMs gets one answer. */
 const BANNED_TOLD_MS = 10 * 60_000;
+/** ops_state key throttling the hourly builder_dm_waiting prune across Worker invocations. */
+export const BUILDER_DM_PRUNED_WAITING_AT_KEY = "builder_dm_pruned_waiting_at";
+const WAITING_PRUNE_MS = 3_600_000;
+
+async function claimWaitingPrune(db: pg.Pool, now: Date): Promise<{ claimed: boolean; updatedAt: number | null }> {
+  const secs = Math.max(1, Math.floor(WAITING_PRUNE_MS / 1000));
+  try {
+    const { rows: [row] } = await db.query<{ claimed: boolean; updated_at: Date | string }>(
+      `with claimed as (
+         insert into ops_state (key, value, updated_at) values ($1, $2, $3::timestamptz)
+         on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at
+         where ops_state.updated_at <= $3::timestamptz - make_interval(secs => $4)
+         returning updated_at
+       )
+       select true as claimed, updated_at from claimed
+       union all
+       select false as claimed, updated_at from ops_state where key = $1 and not exists (select 1 from claimed)`,
+      [BUILDER_DM_PRUNED_WAITING_AT_KEY, now.toISOString(), now, secs],
+    );
+    if (!row) return { claimed: false, updatedAt: null };
+    const updatedAt = row.updated_at instanceof Date ? row.updated_at.getTime() : Date.parse(String(row.updated_at));
+    return { claimed: row.claimed === true, updatedAt: Number.isNaN(updatedAt) ? null : updatedAt };
+  } catch (error) {
+    if ((error as { code?: string })?.code === "42P01") return { claimed: true, updatedAt: now.getTime() };
+    throw error;
+  }
+}
 
 export class BuilderDm {
   private readonly options: BuilderDmOptions;
@@ -1649,10 +1676,16 @@ export class BuilderDm {
         returning *`, [node, BUILDER_DM_LIMITS.leaseMs]);
       for (const turn of rows as TurnRow[]) this.follow(turn);
       await db.query("delete from builder_dm_turns where state = 'ended' and updated_at < now() - interval '7 days'");
-      // What waited for the Terms goes after 23 hours, hourly: Discord's links to its files expire after about a day.
-      if (Date.now() - this.prunedWaitingAt > 3_600_000) {
-        this.prunedWaitingAt = Date.now();
-        await db.query("delete from builder_dm_waiting where created_at < now() - $1 * interval '1 hour'", [BUILDER_DM_LIMITS.waitingHours]);
+      // What waited for the Terms goes after 23 hours, hourly (persisted in ops_state across Worker invocations): Discord's links to its files expire after about a day.
+      const nowMs = Date.now();
+      if (nowMs - this.prunedWaitingAt >= WAITING_PRUNE_MS) {
+        const gate = await claimWaitingPrune(db, new Date(nowMs));
+        if (gate.claimed) {
+          this.prunedWaitingAt = nowMs;
+          await db.query("delete from builder_dm_waiting where created_at < now() - $1 * interval '1 hour'", [BUILDER_DM_LIMITS.waitingHours]);
+        } else if (gate.updatedAt !== null) {
+          this.prunedWaitingAt = gate.updatedAt > nowMs - WAITING_PRUNE_MS ? gate.updatedAt : nowMs;
+        }
       }
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_dm_tick_failed", error: (error as Error).message }));

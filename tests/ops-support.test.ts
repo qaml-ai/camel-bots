@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { OAuth } from "../src/api/oauth.ts";
 import { createOpsMcp, opsTools } from "../src/ops/mcp.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
-import { Purchases } from "../src/app/purchases.ts";
+import { PURCHASES_LEASE_KEY, Purchases } from "../src/app/purchases.ts";
 import { parseCreditSkus, CREDIT_MICRO_USD } from "../src/app/credit-skus.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { Ownership } from "../src/storage/index.ts";
@@ -227,17 +227,20 @@ test("local ownership and revocation mismatches cannot receive support grants", 
 
 test("repair and background rounds refuse the same active purchase lock without side effects", async () => {
   const pack = store.buy(ids.pack500, owner);
-  const sql = await db.connect();
   const before = await balance();
   try {
-    await sql.query("begin");
-    await sql.query("select pg_advisory_xact_lock(hashtextextended(current_schema() || ':camel-bots:purchases',0))");
+    await db.query(
+      "insert into ops_state (key, value, updated_at) values ($1, 'held-by-test', now()) on conflict (key) do update set value = excluded.value, updated_at = now()",
+      [PURCHASES_LEASE_KEY],
+    );
     const result = await rpc("purchase_reconcile", { ...args, entitlement: pack.id });
     bad(result);
     assert.match(result.result.content[0].text, /busy/);
     assert.equal(await purchases.run(), undefined);
     assert.equal(await balance(), before);
-  } finally { await sql.query("rollback"); sql.release(); }
+  } finally {
+    await db.query("delete from ops_state where key = $1 and value = 'held-by-test'", [PURCHASES_LEASE_KEY]);
+  }
   good(await rpc("purchase_reconcile", { ...args, entitlement: pack.id }));
   assert.equal((await balance()) - before, 500);
 });

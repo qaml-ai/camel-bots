@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, choiceForm, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
 import { APPROVED_TOOLS, typedApproval } from "../src/shared/card-answers.ts";
-import { APPROVALS, BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { APPROVALS, BuilderDm, BUILDER_DM_LIMITS, BUILDER_DM_PRUNED_WAITING_AT_KEY, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
@@ -2437,6 +2437,36 @@ test("a running turn untouched for a day ends at the next tick, without a post",
   } finally {
     camelRun.end(agentOf("wm")!.id, prompt.requestId, { reply: "Done." });
   }
+});
+
+test("builder_dm_waiting prune persists its hourly cadence in ops_state across fresh BuilderDm instances", async () => {
+  await db.query("delete from ops_state where key = $1", [BUILDER_DM_PRUNED_WAITING_AT_KEY]);
+  const options = (node.builderDm as unknown as { options: ConstructorParameters<typeof BuilderDm>[0] }).options;
+  const sqls: string[] = [];
+  const spyDb = {
+    query: (sql: string, params?: unknown[]) => {
+      sqls.push(sql);
+      return db.query(sql, params);
+    },
+  } as unknown as typeof db;
+  const runFreshTick = async () => {
+    sqls.length = 0;
+    const dmInstance = new BuilderDm({ ...options, db: spyDb, node: "dm-prune-tick", tickMs: 600_000, gatherMs: 0 });
+    dmInstance.start();
+    try {
+      await dmInstance.tick();
+    } finally {
+      await dmInstance.stop();
+    }
+    return sqls.some(sql => sql.includes("delete from builder_dm_waiting"));
+  };
+  // First fresh BuilderDm invocation claims builder_dm_pruned_waiting_at and runs the waiting prune.
+  assert.equal(await runFreshTick(), true);
+  // Second fresh BuilderDm invocation within an hour skips the waiting prune.
+  assert.equal(await runFreshTick(), false);
+  // Once aged past an hour, the next fresh invocation runs it again.
+  await db.query("update ops_state set updated_at = now() - interval '61 minutes' where key = $1", [BUILDER_DM_PRUNED_WAITING_AT_KEY]);
+  assert.equal(await runFreshTick(), true);
 });
 
 test("a turn whose node died goes on from its row on another node", async () => {

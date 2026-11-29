@@ -50,6 +50,8 @@ export interface Env {
   IDLE_SLEEP_MS?: string;
   ACTIVE_KEEPALIVE_MS?: string;
   ALARM_INTERVAL_MS?: string;
+  PROBE_RETRY_INTERVAL_MS?: string;
+  MAX_CONSECUTIVE_NULL_PROBES?: string;
 
   // Additional string vars forwarded into the voice container
   [key: string]: unknown;
@@ -59,6 +61,8 @@ export const VOICE_CONTAINER_PORT = 8080;
 export const DEFAULT_IDLE_SLEEP_MS = 2 * 60_000;
 export const DEFAULT_ACTIVE_KEEPALIVE_MS = 3 * 60_000;
 export const DEFAULT_ALARM_INTERVAL_MS = 60_000;
+export const DEFAULT_PROBE_RETRY_INTERVAL_MS = 15_000;
+export const DEFAULT_MAX_CONSECUTIVE_NULL_PROBES = 4;
 export const DEFAULT_MAX_INSTANCES = 32;
 export const STARTUP_TIMEOUT_MS = 30_000;
 
@@ -75,6 +79,8 @@ const WORKER_ONLY_KEYS = new Set([
   "IDLE_SLEEP_MS",
   "ACTIVE_KEEPALIVE_MS",
   "ALARM_INTERVAL_MS",
+  "PROBE_RETRY_INTERVAL_MS",
+  "MAX_CONSECUTIVE_NULL_PROBES",
 ]);
 
 /** Constant-time string comparison safe for Cloudflare Workers & Node. */
@@ -210,12 +216,19 @@ export interface HealthProbe {
   activeCalls: number;
 }
 
+function parsePositiveInt(raw: string | undefined, fallback: number, min = 1, max = 20): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
 export class VoiceContainerDO {
   private readonly ctx: VoiceDurableObjectStateLike;
   private readonly env: Env;
   private starting?: Promise<void>;
   private monitoring?: Promise<void>;
   private guildId = "";
+  private ready = false;
+  private consecutiveNullProbes = 0;
 
   constructor(ctx: VoiceDurableObjectStateLike, env: Env) {
     this.ctx = ctx;
@@ -237,6 +250,14 @@ export class VoiceContainerDO {
     return parsePositiveMs(this.env.ALARM_INTERVAL_MS, DEFAULT_ALARM_INTERVAL_MS);
   }
 
+  private get probeRetryIntervalMs(): number {
+    return parsePositiveMs(this.env.PROBE_RETRY_INTERVAL_MS, DEFAULT_PROBE_RETRY_INTERVAL_MS);
+  }
+
+  private get maxConsecutiveNullProbes(): number {
+    return parsePositiveInt(this.env.MAX_CONSECUTIVE_NULL_PROBES, DEFAULT_MAX_CONSECUTIVE_NULL_PROBES);
+  }
+
   async fetch(request: Request): Promise<Response> {
     // Defense-in-depth auth check inside the DO itself.
     if (!isAuthorizedRequest(request, this.env)) {
@@ -256,10 +277,15 @@ export class VoiceContainerDO {
       return jsonResponse({ ok: true, ignored: true });
     }
 
-    this.starting ??= this.startAndWait().finally(() => {
-      this.starting = undefined;
-    });
-    await this.starting;
+    if (!this.ctx.container?.running) {
+      this.ready = false;
+    }
+    if (!this.ready) {
+      this.starting ??= this.startAndWait().finally(() => {
+        this.starting = undefined;
+      });
+      await this.starting;
+    }
 
     const container = this.ctx.container!;
 
@@ -276,22 +302,10 @@ export class VoiceContainerDO {
 
     const response = await container.getTcpPort(VOICE_CONTAINER_PORT).fetch(forwarded);
 
-    // Update inactivity timeout & alarm keepalive schedule based on request type.
-    if (isReadOnlyProbe) {
-      // Don't extend keepalive unnecessarily on a bare health/metrics probe unless calls are active.
-      const health = await this.probeHealth(container);
-      await this.applyKeepalivePolicy(container, health?.activeCalls ?? 0);
-    } else {
-      // Mutating/RPC request: check live active call count to decide keepalive vs idle auto-sleep.
-      const health = await this.probeHealth(container);
-      if (health && health.activeCalls > 0) {
-        await container.setInactivityTimeout(this.activeKeepaliveMs);
-        await this.ctx.storage.setAlarm(Date.now() + this.alarmIntervalMs);
-      } else {
-        await container.setInactivityTimeout(this.idleSleepMs);
-        await this.ctx.storage.deleteAlarm();
-      }
-    }
+    // Update inactivity timeout & alarm keepalive schedule based on live health probe.
+    // A transient null health probe must NEVER immediately drop keepalive or delete the alarm.
+    const health = await this.probeHealth(container);
+    await this.applyKeepalivePolicy(container, health, { deleteAlarmOnIdle: !isReadOnlyProbe });
 
     return response;
   }
@@ -300,6 +314,9 @@ export class VoiceContainerDO {
    * Periodic 60s keepalive check while a voice call is active:
    * - If `GET http://container/healthz` reports `activeCalls > 0`:
    *   extends `setInactivityTimeout(3 * 60_000)` and reschedules alarm in 60s.
+   * - If `probeHealth()` returns `null` (transient TCP/CPU hiccup):
+   *   retains active keepalive and retries on a shorter 15s alarm up to `maxConsecutiveNullProbes`
+   *   consecutive failures before assuming the container is genuinely gone/idle.
    * - If `activeCalls === 0` (or container stopped):
    *   sets `setInactivityTimeout(2 * 60_000)` and stops rescheduling so the container
    *   cleanly auto-sleeps ($0 idle cost).
@@ -307,19 +324,59 @@ export class VoiceContainerDO {
   async alarm(): Promise<void> {
     const container = this.ctx.container;
     if (!container || !container.running) {
+      this.consecutiveNullProbes = 0;
       return;
     }
 
     const health = await this.probeHealth(container);
-    await this.applyKeepalivePolicy(container, health?.activeCalls ?? 0);
+    await this.applyKeepalivePolicy(container, health, { deleteAlarmOnIdle: false });
   }
 
-  private async applyKeepalivePolicy(container: VoiceContainerLike, activeCalls: number): Promise<void> {
-    if (activeCalls > 0) {
+  private async applyKeepalivePolicy(
+    container: VoiceContainerLike,
+    health: HealthProbe | null,
+    options: { deleteAlarmOnIdle: boolean },
+  ): Promise<void> {
+    if (health === null) {
+      this.consecutiveNullProbes++;
+      const limit = this.maxConsecutiveNullProbes;
+      if (this.consecutiveNullProbes < limit) {
+        console.warn(
+          JSON.stringify({
+            type: "cf_voice_health_probe_transient_failure",
+            guild: this.guildId || null,
+            consecutiveNullProbes: this.consecutiveNullProbes,
+            maxConsecutiveNullProbes: limit,
+          }),
+        );
+        await container.setInactivityTimeout(this.activeKeepaliveMs);
+        await this.ctx.storage.setAlarm(Date.now() + this.probeRetryIntervalMs);
+        return;
+      }
+      console.error(
+        JSON.stringify({
+          type: "cf_voice_health_probe_exhausted",
+          guild: this.guildId || null,
+          consecutiveNullProbes: this.consecutiveNullProbes,
+        }),
+      );
+      this.consecutiveNullProbes = 0;
+      await container.setInactivityTimeout(this.idleSleepMs);
+      if (options.deleteAlarmOnIdle) {
+        await this.ctx.storage.deleteAlarm();
+      }
+      return;
+    }
+
+    this.consecutiveNullProbes = 0;
+    if (health.activeCalls > 0) {
       await container.setInactivityTimeout(this.activeKeepaliveMs);
       await this.ctx.storage.setAlarm(Date.now() + this.alarmIntervalMs);
     } else {
       await container.setInactivityTimeout(this.idleSleepMs);
+      if (options.deleteAlarmOnIdle) {
+        await this.ctx.storage.deleteAlarm();
+      }
       // Do NOT reschedule alarm — container auto-sleeps after IDLE_SLEEP_MS ($0 idle).
     }
   }
@@ -344,6 +401,7 @@ export class VoiceContainerDO {
     }
 
     if (!container.running) {
+      this.consecutiveNullProbes = 0;
       container.start({
         enableInternet: true,
         env: buildContainerEnv(this.env, this.guildId),
@@ -360,7 +418,10 @@ export class VoiceContainerDO {
       }
       try {
         const res = await container.getTcpPort(VOICE_CONTAINER_PORT).fetch("http://container/healthz");
-        if (res.ok) return;
+        if (res.ok) {
+          this.ready = true;
+          return;
+        }
       } catch {
         // Container still booting Node 22 voice server.
       }
@@ -389,6 +450,8 @@ export class VoiceContainerDO {
       })
       .finally(() => {
         this.monitoring = undefined;
+        this.ready = false;
+        this.consecutiveNullProbes = 0;
       });
     this.ctx.waitUntil(this.monitoring);
   }

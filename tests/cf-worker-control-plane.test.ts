@@ -2001,9 +2001,9 @@ describe("Cloudflare Workers pure control plane", () => {
             bot: params[2],
             channel: params[3],
             state: "joining",
-            session: null,
-            speak: params[5],
-            options: JSON.parse(String(params[7])),
+            session: params[4],
+            speak: params[6],
+            options: JSON.parse(String(params[8])),
             created_at: new Date(),
             v2: true,
           };
@@ -2017,7 +2017,7 @@ describe("Cloudflare Workers pure control plane", () => {
           if (storedCall) storedCall.state = "live";
           return { rows: [], rowCount: 1 };
         }
-        if (sql.includes("select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls")) {
+        if (sql.startsWith("select ") && sql.includes("from voice_calls")) {
           return { rows: storedCall ? [storedCall] : [], rowCount: storedCall ? 1 : 0 };
         }
         if (sql.includes("delete from voice_calls")) {
