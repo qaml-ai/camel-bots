@@ -20,9 +20,11 @@ import { unionWindows } from "../../src/shared/time-windows.ts";
 /** The longest limiter window (@everyone pings: an hour): older timestamps are forgotten. */
 export const BOT_LIMITS_KEEP_MS = 3_600_000;
 /** Timestamps kept per key at most: a window never needs more than its cap, and no cap is this high. */
-export const BOT_LIMITS_MAX_PER_KEY = 1_000;
+export const BOT_LIMITS_MAX_PER_KEY = 200;
 /** Keys kept per bot at most: sub-keys (channels, viewers) past it are dropped oldest-first. */
-export const BOT_LIMITS_MAX_KEYS = 500;
+export const BOT_LIMITS_MAX_KEYS = 200;
+/** How long a changed blob waits in memory before one alarm persists it (losing a window to an eviction is acceptable). */
+export const BOT_LIMITS_PERSIST_MS = 30_000;
 
 /** `{ [limiter]: { [key]: timestamps } }`: what an invocation holds, and what the DO answers. */
 export type BotLimitWindows = Record<string, Record<string, number[]>>;
@@ -57,6 +59,9 @@ export class BotLimitsController {
   readonly #now: () => number;
   #windows: BotLimitWindows | null = null;
   #loading: Promise<BotLimitWindows> | null = null;
+  #dirty = false;
+  #alarmArmed = false;
+  #putFailedLogged = false;
 
   constructor(storage: DurableObjectStorageLike, now: () => number = () => Date.now()) {
     this.#storage = storage;
@@ -65,17 +70,42 @@ export class BotLimitsController {
 
   async #load(): Promise<BotLimitWindows> {
     if (this.#windows) return this.#windows;
-    this.#loading ??= this.#storage.get<BotLimitWindows>(STORAGE_KEY).then((stored) => (this.#windows = stored ?? {}));
+    this.#loading ??= this.#storage.get<BotLimitWindows>(STORAGE_KEY).then((stored) => (this.#windows ??= stored ?? {}));
     try { return await this.#loading; } finally { this.#loading = null; }
   }
 
-  /** Joins `windows` to what is held, persists the union, and answers it. */
+  /**
+   * Joins `windows` to what is held and answers the union. Held in memory: a changed union is persisted by one alarm
+   * BOT_LIMITS_PERSIST_MS later (`flush`), an unchanged one writes nothing.
+   */
   async sync(windows: BotLimitWindows): Promise<BotLimitWindows> {
     const held = await this.#load();
     const merged = mergeWindows(held, windows, this.#now());
-    this.#windows = merged;
-    await this.#storage.put(STORAGE_KEY, merged);
+    if (JSON.stringify(merged) !== JSON.stringify(held)) {
+      this.#windows = merged;
+      this.#dirty = true;
+      if (!this.#alarmArmed) {
+        this.#alarmArmed = true;
+        await this.#storage.setAlarm(this.#now() + BOT_LIMITS_PERSIST_MS);
+      }
+    }
     return merged;
+  }
+
+  /** The alarm: persists the held windows when they changed. A failed put is logged once and rethrown (the alarm retries). */
+  async flush(): Promise<void> {
+    this.#alarmArmed = false;
+    if (!this.#dirty || !this.#windows) return;
+    try {
+      await this.#storage.put(STORAGE_KEY, this.#windows);
+      this.#dirty = false;
+    } catch (error) {
+      if (!this.#putFailedLogged) {
+        this.#putFailedLogged = true;
+        console.error(JSON.stringify({ type: "cf_worker_bot_limits_put_failed", error: error instanceof Error ? error.message : String(error) }));
+      }
+      throw error;
+    }
   }
 
   /** What is held now (GET /status). */
@@ -104,6 +134,10 @@ export class BotLimitsDO {
   constructor(ctx: DurableObjectStateLike, env: BotLimitsEnv) {
     this.#env = env;
     this.controller = new BotLimitsController(ctx.storage);
+  }
+
+  async alarm(): Promise<void> {
+    await this.controller.flush();
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -136,27 +170,44 @@ export interface BotLimitsNamespaceLike {
 }
 
 /** How long one sync may take before the event goes on with the isolate's own windows. */
-export const BOT_LIMITS_SYNC_TIMEOUT_MS = 2_000;
+export const BOT_LIMITS_SYNC_TIMEOUT_MS = 300;
+/** A bot with no windows of its own that synced this recently skips its pre-event sync. */
+export const BOT_LIMITS_FRESH_MS = 5_000;
 
 /**
  * The invocation's `DispatcherOptions.limits`: posts the bot's windows from every limiter in `limiters` to its DO and
- * merges the answer back. A failure (the DO slow, unreachable) is logged once per invocation and the event goes on
- * with the isolate's own windows, as before this store: a cap is a guard, never an outage.
+ * merges the answer back, in one call bounded by `timeoutMs`. A failure or timeout fails open (the event goes on with
+ * the isolate's own windows: a cap is a guard, never an outage), counted, and logged on the first and every 50th.
+ * `before` skips the call for a bot with no windows that synced recently; `after` skips it when the event took nothing
+ * from any limiter since the last sync.
  */
 export function createBotLimitsSync(
   namespace: BotLimitsNamespaceLike,
   limiters: Record<string, SyncedLimiter>,
   options: { secret?: string; timeoutMs?: number; now?: () => number } = {},
-): { sync(bot: string): Promise<void> } {
+): { sync(bot: string, phase?: "before" | "after"): Promise<void>; failures(): number; skipped(): number } {
   const now = options.now ?? (() => Date.now());
-  let failedLogged = false;
+  let failed = 0;
+  let skipped = 0;
+  /** Per bot: the signature of its windows (count, newest timestamp) and the time at its last sync. */
+  const last = new Map<string, { sig: string; at: number }>();
   return {
-    async sync(bot) {
+    failures: () => failed,
+    skipped: () => skipped,
+    async sync(bot, phase = "before") {
       const at = now();
       const windows: BotLimitWindows = {};
+      let count = 0, newest = 0;
       for (const [name, limiter] of Object.entries(limiters)) {
         const mine = limiter.windows(bot, at);
         if (Object.keys(mine).length) windows[name] = mine;
+        for (const times of Object.values(mine)) { count += times.length; if (times.length) newest = Math.max(newest, times[times.length - 1]!); }
+      }
+      const sig = `${count}:${newest}`;
+      const prev = last.get(bot);
+      if (phase === "after" ? prev?.sig === sig : count === 0 && prev !== undefined && at - prev.at < BOT_LIMITS_FRESH_MS) {
+        skipped++;
+        return;
       }
       try {
         const headers: Record<string, string> = { "content-type": "application/json" };
@@ -177,10 +228,17 @@ export function createBotLimitsSync(
         for (const [name, limiter] of Object.entries(limiters)) {
           if (theirs[name]) limiter.merge(theirs[name], at);
         }
+        // The signature after the merge, so the next `after` compares against what the isolate now holds.
+        let c2 = 0, n2 = 0;
+        for (const limiter of Object.values(limiters)) {
+          for (const times of Object.values(limiter.windows(bot, at))) { c2 += times.length; if (times.length) n2 = Math.max(n2, times[times.length - 1]!); }
+        }
+        last.set(bot, { sig: `${c2}:${n2}`, at });
       } catch (error) {
-        if (failedLogged) return;
-        failedLogged = true;
-        console.error(JSON.stringify({ type: "cf_worker_bot_limits_sync_failed", bot, error: error instanceof Error ? error.message : String(error) }));
+        failed++;
+        if (failed === 1 || failed % 50 === 0) {
+          console.error(JSON.stringify({ type: "cf_worker_bot_limits_sync_failed", bot, failures: failed, error: error instanceof Error ? error.message : String(error) }));
+        }
       }
     },
   };

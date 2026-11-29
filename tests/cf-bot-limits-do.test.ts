@@ -19,10 +19,17 @@ import { Outbound } from "../src/app/outbound.ts";
 
 class MockStorage implements DurableObjectStorageLike {
   readonly data = new Map<string, unknown>();
+  puts = 0;
+  alarms = 0;
+  failPuts = false;
   async get<T = unknown>(key: string): Promise<T | undefined> { return this.data.get(key) as T | undefined; }
-  async put<T = unknown>(key: string, value: T): Promise<void> { this.data.set(key, structuredClone(value)); }
+  async put<T = unknown>(key: string, value: T): Promise<void> {
+    if (this.failPuts) throw new Error("storage down");
+    this.puts++;
+    this.data.set(key, structuredClone(value));
+  }
   async delete(key: string | string[]): Promise<boolean | number> { return Array.isArray(key) ? key.filter((k) => this.data.delete(k)).length : this.data.delete(key); }
-  async setAlarm(): Promise<void> {}
+  async setAlarm(): Promise<void> { this.alarms++; }
   async deleteAlarm(): Promise<void> {}
 }
 
@@ -73,7 +80,7 @@ describe("BotLimitsDO", () => {
     const bounded = mergeWindows({}, { actions: many }, now);
     assert.equal(Object.keys(bounded.actions!).length, BOT_LIMITS_MAX_KEYS);
     assert.ok(bounded.actions!.b1, "the bot's own key stays");
-    assert.ok(bounded.actions!["b1:0"] && !bounded.actions!["b1:519"], "the least recent sub-keys go");
+    assert.ok(bounded.actions!["b1:0"] && !bounded.actions!["b1:219"], "the least recent sub-keys go");
   });
 
   it("the DO joins each sync to what it holds, persists it, and asks for the secret", async () => {
@@ -88,6 +95,8 @@ describe("BotLimitsDO", () => {
     assert.deepEqual(await first.json(), { windows: { actions: { b1: [now - 100] } } });
     const second = await post({ actions: { b1: [now - 50] }, fetch: { b1: [now - 10] } });
     assert.deepEqual(await second.json(), { windows: { actions: { b1: [now - 100, now - 50] }, fetch: { b1: [now - 10] } } });
+    assert.equal(ctx.storage.puts, 0, "nothing is written until the alarm");
+    await object.alarm();
     assert.deepEqual(ctx.storage.data.get("windows"), { actions: { b1: [now - 100, now - 50] }, fetch: { b1: [now - 10] } });
     // A new instance over the same storage (an eviction) holds the same windows.
     const again = new BotLimitsController(ctx.storage);
@@ -156,5 +165,78 @@ describe("BotLimitsDO", () => {
     await broken.sync("bot1");
     assert.equal(errors.mock.callCount(), 1);
     assert.match(String(errors.mock.calls[0]?.arguments[0]), /cf_worker_bot_limits_sync_failed/);
+  });
+});
+
+
+describe("BotLimitsDO write volume", () => {
+  it("writes a row only on an alarm after a change, and not at all for syncs that change nothing", async () => {
+    const storage = new MockStorage();
+    const object = new BotLimitsDO(state(storage), {});
+    const now = Date.now();
+    const post = (windows: BotLimitWindows) => object.fetch(new Request("https://do/sync", { method: "POST", body: JSON.stringify({ windows }) }));
+    await post({ actions: { b1: [now - 100] } });
+    await post({ actions: { b1: [now - 100] } });
+    await post({});
+    await post({ actions: { b1: [now - 50] } });
+    assert.equal(storage.puts, 0);
+    assert.equal(storage.alarms, 1, "one alarm armed for the burst");
+    await object.alarm();
+    assert.equal(storage.puts, 1);
+    await post({ actions: { b1: [now - 50] } });
+    await object.alarm();
+    assert.equal(storage.puts, 1, "an unchanged union is not written again");
+  });
+
+  it("logs a failing put once, loudly, and keeps the windows for the retry", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const storage = new MockStorage();
+    const controller = new BotLimitsController(storage);
+    await controller.sync({ actions: { b1: [Date.now()] } });
+    storage.failPuts = true;
+    await assert.rejects(controller.flush(), /storage down/);
+    await assert.rejects(controller.flush(), /storage down/);
+    assert.equal(errors.mock.callCount(), 1);
+    assert.match(String(errors.mock.calls[0]?.arguments[0]), /cf_worker_bot_limits_put_failed/);
+    storage.failPuts = false;
+    await controller.flush();
+    assert.equal(storage.puts, 1);
+  });
+
+  it("the invocation skips the after-sync when nothing was taken, and the before-sync for a bot with no windows that synced lately", async () => {
+    const { ns, calls } = namespace();
+    let at = 1_700_000_000_000;
+    const limiter = new SendLimiter({ limit: 5, windowMs: 10_000, what: "actions" });
+    const sync = createBotLimitsSync(ns, { actions: limiter }, { now: () => at });
+    await sync.sync("bot1", "before");
+    assert.equal(calls(), 1);
+    await sync.sync("bot1", "after");
+    assert.equal(calls(), 1, "an event that took nothing posts nothing");
+    at += 1_000;
+    await sync.sync("bot1", "before");
+    assert.equal(calls(), 1, "no windows and synced a second ago");
+    at += 10_000;
+    await sync.sync("bot1", "before");
+    assert.equal(calls(), 2, "stale: sync again");
+    assert.equal(limiter.tryTake("bot1"), true);
+    await sync.sync("bot1", "after");
+    assert.equal(calls(), 3, "an event that took a send posts it");
+    await sync.sync("bot1", "after");
+    assert.equal(calls(), 3);
+    assert.equal(sync.skipped(), 3);
+  });
+
+  it("a slow DO is given up on after the short timeout, counted and logged on the first", async (t) => {
+    const errors = t.mock.method(console, "error", () => {});
+    const hang = { idFromName: (n: string) => ({ toString: () => n }), get: () => ({ fetch: (_u: unknown, init?: RequestInit) => new Promise<Response>((_r, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")))) }) };
+    const sync = createBotLimitsSync(hang, { fetch: new Outbound() }, { timeoutMs: 20 });
+    const started = Date.now();
+    const keepAlive = setTimeout(() => {}, 2_000); // AbortSignal.timeout's timer is unref'd
+    await sync.sync("bot1");
+    await sync.sync("bot1");
+    clearTimeout(keepAlive);
+    assert.ok(Date.now() - started < 1_000);
+    assert.equal(sync.failures(), 2);
+    assert.equal(errors.mock.callCount(), 1);
   });
 });

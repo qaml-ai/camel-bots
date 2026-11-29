@@ -151,7 +151,7 @@ export interface DispatcherOptions {
    * windows before the bot's event runs, and publishes this process's after it (cloudflare-worker/src/bot-limits-do.ts).
    * Never throws. Without it the caps count this process's actions alone, as one node's did.
    */
-  limits?: { sync(bot: string): Promise<void> };
+  limits?: { sync(bot: string, phase?: "before" | "after"): Promise<void> };
   node: string;
   db: pg.Pool;
   store: BotStoreLike;
@@ -488,9 +488,9 @@ export class Dispatcher {
   private async withLimits<T>(bot: string, run: () => Promise<T>): Promise<T> {
     const limits = this.options.limits;
     if (!limits) return run();
-    await limits.sync(bot);
+    await limits.sync(bot, "before");
     try { return await run(); }
-    finally { await limits.sync(bot); }
+    finally { await limits.sync(bot, "after"); }
   }
 
   private async route(event: BotEvent, place: Place): Promise<Dispatched> {
