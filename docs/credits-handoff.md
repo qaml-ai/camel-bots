@@ -145,7 +145,7 @@ Stable bucket names and a labelled reason on every ledger entry make the log a r
 - `scripts/ops.ts creators`: creators and `limits_on`.
 - `/ops` Money tab, ops MCP `spend` and `money`: totals.
 
-## Historical one-off
+## One-offs
 
 `scripts/expire-free-credits.ts` marked legacy free balances as camelRun lots with one end date. It skipped team
 and password accounts, protected bought and plan lots, and used an idempotency key to avoid extending an earlier

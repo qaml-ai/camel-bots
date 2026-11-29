@@ -76,8 +76,8 @@ Node runner. [Retained Terraform alarms](../../infra/terraform/README.md#alarms)
 - Deploy verifies `/healthz?db=1` on both production hosts and a 302 from `/roblox/link`, then records the commit
   in a `deployed-sha-<sha>` artifact. To confirm what's serving, check the active deployments for all affected
   Workers in Cloudflare Workers & Pages. The ops MCP `health` tool reports the control plane's version ID and
-  upload time. Check `errors`, `findings` and `inbox`, and exercise the affected feature. On 2026-10-15, every
-  agent turn failed while `/healthz` was green. [Staged rollouts](staged-rollouts.md)
+  upload time. Check the MCP's `errors` and `findings`, check `scripts/ops.ts inbox`, and exercise the affected
+  feature. On 2026-10-15, every agent turn failed while `/healthz` was green. [Staged rollouts](staged-rollouts.md)
 - For an urgent rollback, an operator can run `npx wrangler rollback <version-id>` from the affected Worker's
   directory using an approved Cloudflare account. Confirm the target version's compatibility with the other
   Workers, bindings and applied schema. The rollback leaves Postgres migrations in place. Verify the active
