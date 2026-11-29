@@ -8,6 +8,8 @@ import { describe, it } from "node:test";
 import type { Db } from "../src/db.ts";
 import { GITHUB_TOKEN_PATH, TRIAGE_PATH } from "../src/ops/triage-agent.ts";
 import { WATCHER_ACTOR } from "../src/ops/watcher.ts";
+import { runOpsTick } from "../src/ops/tick.ts";
+import { RequestScope } from "../cloudflare-worker/src/request-scope.ts";
 import { handleWorkerQueue, handleWorkerRequest, runWorkerScheduled, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
 
 function makeMockDb(handler: (sql: string, params?: unknown[]) => { rows: unknown[]; rowCount?: number }): Db {
@@ -156,5 +158,89 @@ describe("Workers ops plane: the watcher, healing and triage from the cron and q
     // A malformed key leaves triage off, and says so, instead of failing requests.
     const broken = await handleWorkerRequest(request(TRIAGE_PATH), { ...env, GITHUB_APP_PRIVATE_KEY: "not a key" }, undefined, { db });
     assert.equal(broken.status, 404);
+  });
+
+  it("drains timed-out OpsWatcher settled() work and its lease in the background scope before db.end", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const events: string[] = [];
+    let ended = false;
+    const db = {
+      async query(sql: string) {
+        assert.equal(ended, false, "no query may run after the request's pool ends");
+        events.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+      async end() { ended = true; events.push("end"); },
+    } as unknown as Db;
+    const scope = new RequestScope("ops-tick-test");
+    scope.defer(() => db.end());
+    scope.defer(() => { events.push("finalizer"); });
+    const ownership = { async close() { await db.query("lease_close"); } };
+    let stopped = 0;
+    const bgWork = (async () => {
+      await gate;
+      await db.query("late_ops_watcher_query");
+    })();
+    const watcher = {
+      async run() { return { found: 0 }; },
+      stop() { stopped++; },
+      settled() { return bgWork; },
+    };
+    const result = await runOpsTick({
+      db, ownership, watcher, budgetMs: 20, settleGraceMs: 20,
+      background: (work, label) => scope.fork(work, label),
+    });
+    assert.equal(result.watcher, "ran");
+    assert.equal(result.settled, false);
+    assert.equal(stopped, 1);
+    assert.equal(scope.size, 1);
+    const draining = scope.close();
+    await Promise.resolve();
+    assert.equal(ended, false);
+    assert.deepEqual(events, [], "lease stays held while late OpsWatcher work is in flight");
+    release();
+    await draining;
+    assert.deepEqual(events, ["late_ops_watcher_query", "lease_close", "finalizer", "end"]);
+  });
+
+  it("drains a timed-out OpsWatcher run() and its lease in the background scope before db.end", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const events: string[] = [];
+    let ended = false;
+    const db = {
+      async query(sql: string) {
+        assert.equal(ended, false, "no query may run after the request's pool ends");
+        events.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+      async end() { ended = true; events.push("end"); },
+    } as unknown as Db;
+    const scope = new RequestScope("ops-tick-run-timeout-test");
+    scope.defer(() => db.end());
+    const ownership = { async close() { await db.query("lease_close"); } };
+    const watcher = {
+      async run() {
+        await gate;
+        await db.query("late_round_query");
+        return { found: 0 };
+      },
+      stop() {},
+      async settled() {},
+    };
+    const result = await runOpsTick({
+      db, ownership, watcher, budgetMs: 20, settleGraceMs: 20,
+      background: (work, label) => scope.fork(work, label),
+    });
+    assert.equal(result.watcher, "timed_out");
+    assert.equal(scope.size, 1);
+    const draining = scope.close();
+    await Promise.resolve();
+    assert.equal(ended, false);
+    assert.deepEqual(events, []);
+    release();
+    await draining;
+    assert.deepEqual(events, ["late_round_query", "lease_close", "end"]);
   });
 });

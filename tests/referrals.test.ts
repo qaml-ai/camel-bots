@@ -593,3 +593,28 @@ test("receiving a published bot neither qualifies a referral nor unlocks a refer
   await f.service.qualify(friend);
   assert.equal((await row(friend)).qualified_by, "publish");
 });
+
+test("round({ limit }) and preview({ limit }) order by qualified_at before claimed_at so earlier-qualified claims are not starved", async () => {
+  // Budget holds exactly 1 referral (friend + referrer = 2 grants).
+  const f = await fixture({ mode: "off", monthlyUsd: 2 * REFERRAL_CREDITS / 100 });
+  f.time(new Date("2027-03-01T12:00:00Z"));
+  const earlyClaim1 = await person();
+  const earlyClaim2 = await person();
+  const earlyQual = await person();
+  for (const friend of [earlyClaim1, earlyClaim2, earlyQual]) await f.startBuilding(friend);
+  // earlyClaim1 & earlyClaim2 were claimed earlier, but qualified LATER than earlyQual.
+  await db.query("update referrals set claimed_at = $2, qualified_at = $3 where friend = $1", [earlyClaim1, new Date("2027-03-01T12:01:00Z"), new Date("2027-03-01T12:10:00Z")]);
+  await db.query("update referrals set claimed_at = $2, qualified_at = $3 where friend = $1", [earlyClaim2, new Date("2027-03-01T12:02:00Z"), new Date("2027-03-01T12:11:00Z")]);
+  await db.query("update referrals set claimed_at = $2, qualified_at = $3 where friend = $1", [earlyQual,   new Date("2027-03-01T12:03:00Z"), new Date("2027-03-01T12:05:00Z")]);
+  f.service.options.mode = "on";
+
+  // With limit: 2, ordering by claimed_at would pick only [earlyClaim1, earlyClaim2], both blocked behind earlyQual's budget ahead count!
+  const prev = await f.service.preview(db, { limit: 2 });
+  assert.equal(prev.wouldPaySides, 2);
+  const res = await f.service.round({ limit: 2 });
+  assert.equal(res.claims, 2);
+  assert.equal(await balance(earlyQual), REFERRAL_CREDITS, "earlier-qualified claim is paid, not starved");
+  assert.equal(await balance(f.referrer), REFERRAL_CREDITS);
+  assert.equal(await balance(earlyClaim1), 0);
+  assert.equal(await balance(earlyClaim2), 0);
+});

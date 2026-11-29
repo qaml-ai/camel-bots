@@ -210,6 +210,61 @@ describe("BotLimitsDO write volume", () => {
     assert.equal(storage.puts, 1);
   });
 
+  it("keeps concurrent sync() mutations dirty during an in-flight storage.put() and persists them on the next alarm", async () => {
+    let releasePut!: () => void;
+    let releaseFirstPutReady!: () => void;
+    let putBlocked = true;
+    const firstPutStarted = new Promise<void>((resolve) => { releaseFirstPutReady = resolve; });
+    const storage = new MockStorage();
+    const origPut = storage.put.bind(storage);
+    storage.put = async <T = unknown>(key: string, value: T) => {
+      if (putBlocked) {
+        putBlocked = false;
+        releaseFirstPutReady();
+        await new Promise<void>((resolve) => { releasePut = resolve; });
+      }
+      return origPut(key, value);
+    };
+    const now = 1_700_000_000_000;
+    const controller = new BotLimitsController(storage, () => now);
+    await controller.sync({ actions: { b1: [now - 100] } });
+    assert.equal(storage.alarms, 1);
+    const flushing = controller.flush();
+    await firstPutStarted;
+    // A concurrent sync arrives while storage.put() is still in flight.
+    await controller.sync({ actions: { b1: [now - 50] } });
+    assert.equal(storage.alarms, 2, "concurrent mutation arms a follow-up alarm");
+    releasePut();
+    await flushing;
+    // The first put persisted only the snapshot before the concurrent sync.
+    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100] } });
+    // The next alarm sees #dirty is still true and persists the concurrent mutation.
+    await controller.flush();
+    assert.equal(storage.puts, 2);
+    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100, now - 50] } });
+  });
+
+  it("does not permanently wedge #alarmArmed when setAlarm() throws", async () => {
+    const storage = new MockStorage();
+    let failAlarm = true;
+    const origSetAlarm = storage.setAlarm.bind(storage);
+    storage.setAlarm = async () => {
+      if (failAlarm) throw new Error("alarm unavailable");
+      return origSetAlarm();
+    };
+    const now = 1_700_000_000_000;
+    const controller = new BotLimitsController(storage, () => now);
+    await assert.rejects(controller.sync({ actions: { b1: [now - 100] } }), /alarm unavailable/);
+    assert.equal(storage.alarms, 0);
+    failAlarm = false;
+    // Even an unchanged sync re-arms the alarm because the controller is still dirty and unarmed.
+    await controller.sync({ actions: { b1: [now - 100] } });
+    assert.equal(storage.alarms, 1);
+    await controller.flush();
+    assert.equal(storage.puts, 1);
+    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100] } });
+  });
+
   it("the invocation skips the after-sync when nothing was taken, and the before-sync for a bot with no windows that synced lately", async () => {
     const { ns, calls } = namespace();
     let at = 1_700_000_000_000;

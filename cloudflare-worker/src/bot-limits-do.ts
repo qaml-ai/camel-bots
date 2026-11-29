@@ -74,6 +74,17 @@ export class BotLimitsController {
     try { return await this.#loading; } finally { this.#loading = null; }
   }
 
+  async #armAlarm(): Promise<void> {
+    if (this.#alarmArmed) return;
+    this.#alarmArmed = true;
+    try {
+      await this.#storage.setAlarm(this.#now() + BOT_LIMITS_PERSIST_MS);
+    } catch (error) {
+      this.#alarmArmed = false;
+      throw error;
+    }
+  }
+
   /**
    * Joins `windows` to what is held and answers the union. Held in memory: a changed union is persisted by one alarm
    * BOT_LIMITS_PERSIST_MS later (`flush`), an unchanged one writes nothing.
@@ -84,10 +95,9 @@ export class BotLimitsController {
     if (JSON.stringify(merged) !== JSON.stringify(held)) {
       this.#windows = merged;
       this.#dirty = true;
-      if (!this.#alarmArmed) {
-        this.#alarmArmed = true;
-        await this.#storage.setAlarm(this.#now() + BOT_LIMITS_PERSIST_MS);
-      }
+    }
+    if (this.#dirty && !this.#alarmArmed) {
+      await this.#armAlarm();
     }
     return merged;
   }
@@ -96,13 +106,22 @@ export class BotLimitsController {
   async flush(): Promise<void> {
     this.#alarmArmed = false;
     if (!this.#dirty || !this.#windows) return;
+    // Snapshot and clear #dirty before awaiting put so concurrent sync() mutations during storage.put() stay dirty.
+    const snapshot = this.#windows;
+    this.#dirty = false;
     try {
-      await this.#storage.put(STORAGE_KEY, this.#windows);
-      this.#dirty = false;
+      await this.#storage.put(STORAGE_KEY, snapshot);
+      if (this.#dirty && !this.#alarmArmed) {
+        await this.#armAlarm().catch(() => {});
+      }
     } catch (error) {
+      this.#dirty = true;
       if (!this.#putFailedLogged) {
         this.#putFailedLogged = true;
         console.error(JSON.stringify({ type: "cf_worker_bot_limits_put_failed", error: error instanceof Error ? error.message : String(error) }));
+      }
+      if (!this.#alarmArmed) {
+        await this.#armAlarm().catch(() => {});
       }
       throw error;
     }

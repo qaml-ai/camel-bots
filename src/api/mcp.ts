@@ -105,6 +105,8 @@ const PRESENTED_LINK_SECONDS = 86_400;
 const ABANDONED_MINUTES = 15;
 /** How often a node looks for abandoned turns (on a request: no timer), and how long mcp_turns rows are kept. */
 const TURN_SWEEP_MS = 10 * 60_000;
+/** ops_state key throttling MCP turn/install sweeps across stateless Worker invocations. */
+export const MCP_SWEPT_AT_KEY = "mcp_swept_at";
 const TURN_DAYS = 30;
 /** How long bot_installs rows are kept, and so how long a server added on Discord's screen is offered again. */
 const INSTALLS_DAYS = 90;
@@ -348,10 +350,39 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     },
   };
   let sweptAt = 0;
-  /** At most every TURN_SWEEP_MS on a node: turns nobody fetched, each logged once (and whether camelRun finished it); old rows go. */
+  const claimSweep = async (now: Date): Promise<{ claimed: boolean; updatedAt: number | null }> => {
+    const secs = Math.max(1, Math.floor(TURN_SWEEP_MS / 1000));
+    try {
+      const { rows: [row] } = await db.query<{ claimed: boolean; updated_at: Date | string }>(
+        `with claimed as (
+           insert into ops_state (key, value, updated_at) values ($1, $2, $3::timestamptz)
+           on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at
+           where ops_state.updated_at <= $3::timestamptz - make_interval(secs => $4)
+           returning updated_at
+         )
+         select true as claimed, updated_at from claimed
+         union all
+         select false as claimed, updated_at from ops_state where key = $1 and not exists (select 1 from claimed)`,
+        [MCP_SWEPT_AT_KEY, now.toISOString(), now, secs],
+      );
+      if (!row) return { claimed: false, updatedAt: null };
+      const updatedAt = row.updated_at instanceof Date ? row.updated_at.getTime() : Date.parse(String(row.updated_at));
+      return { claimed: row.claimed === true, updatedAt: Number.isNaN(updatedAt) ? null : updatedAt };
+    } catch (error) {
+      if ((error as { code?: string })?.code === "42P01") return { claimed: true, updatedAt: now.getTime() };
+      throw error;
+    }
+  };
+  /** At most every TURN_SWEEP_MS across nodes/workers: turns nobody fetched, each logged once (and whether camelRun finished it); old rows go. */
   const sweep = async () => {
-    if (Date.now() - sweptAt < TURN_SWEEP_MS) return;
-    sweptAt = Date.now();
+    const nowMs = Date.now();
+    if (nowMs - sweptAt < TURN_SWEEP_MS) return;
+    const gate = await claimSweep(new Date(nowMs));
+    if (!gate.claimed) {
+      if (gate.updatedAt !== null) sweptAt = gate.updatedAt > nowMs - TURN_SWEEP_MS ? gate.updatedAt : nowMs;
+      return;
+    }
+    sweptAt = nowMs;
     const { rows } = await db.query(`
       update mcp_turns set abandoned_at = now() where request_id in (
         select request_id from mcp_turns where delivered_at is null and abandoned_at is null and started_at < now() - make_interval(mins => $1)

@@ -3299,7 +3299,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         external: { appReach },
         ...(healer ? { heal: (signal: AbortSignal) => healer.round(signal) } : {}),
       });
-      const opsTickOptions: Parameters<typeof runOpsTick>[0] & { background?: WorkerNodeOptions["background"] } = {
+      return runOpsTick({
         db,
         ownership: lease,
         watcher,
@@ -3308,8 +3308,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         pruneNodesLike: `${nodeName}-%`,
         now,
         ...(options.background ? { background: options.background } : {}),
-      };
-      return runOpsTick(opsTickOptions);
+      });
     };
     refreshOpsServers = (now = new Date()) => {
       const lease = new Ownership(db, {
