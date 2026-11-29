@@ -2259,7 +2259,7 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(first.acked, 1);
     assert.equal(retried.length, 0);
     // A copy: assert.deepEqual narrows what it is given to the literal's type.
-    assert.deepEqual([...enqueued], [{ body: { kind: "inbox_retry", key: "fail-key" }, delaySeconds: 1 }]);
+    assert.deepEqual([...enqueued], [{ body: { kind: "inbox_retry", key: "fail-key", attempts: 1 }, delaySeconds: 1 }]);
 
     hiccup = false;
     const woken = await handleWorkerQueue(

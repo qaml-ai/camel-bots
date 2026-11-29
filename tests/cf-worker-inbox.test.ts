@@ -29,13 +29,13 @@ async function row(key: string) {
 
 test("a run its owner could not take is let go with a backoff, woken, and run again under the same delivery key until it runs", async () => {
   const seen: string[] = [];
-  const wakes: Array<{ key: string; delayMs: number }> = [];
+  const wakes: Array<{ key: string; attempts: number; delayMs: number }> = [];
   const results: Dispatched[] = [OWNER_LOST, DB_HICCUP];
   const dispatch = async (_event: BotEvent, delivery: string) => {
     seen.push(delivery);
     return results.shift() ?? RAN;
   };
-  const wake = async (key: string, delayMs: number) => { wakes.push({ key, delayMs }); };
+  const wake = async ({ key, attempts }: { key: string; attempts: number }, delayMs: number) => { wakes.push({ key, attempts, delayMs }); };
   const inbox = new WorkerInbox({ db, node: "cf-worker-first-inbox", session: "first", dispatch, wake });
 
   assert.equal(await inbox.submit("int:1", [command("b1", "1")]), true);
@@ -44,20 +44,23 @@ test("a run its owner could not take is let go with a backoff, woken, and run ag
   assert.equal(held.done_at, null);
   assert.equal(held.session, null);
   assert.ok(held.due_in_ms > 0 && held.due_in_ms <= 1_000, String(held.due_in_ms));
-  assert.deepEqual(wakes, [{ key: "int:1", delayMs: 1_000 }]);
+  assert.deepEqual(wakes, [{ key: "int:1", attempts: 1, delayMs: 1_000 }]);
 
   // Its wake-up comes to another invocation, which joins the cluster before it takes the row: this time the run hits a
   // database hiccup, so again, 2 s later.
   let joins = 0;
   const woken = new WorkerInbox({ db, node: "cf-worker-second-inbox", session: "second", dispatch, wake, join: async () => { joins++; } });
-  assert.equal(await woken.retry("int:1"), "retry");
+  assert.equal(await woken.retry("int:1", 1), "retry");
   assert.equal(joins, 1);
   held = await row("int:1");
   assert.equal(held.attempts, 2);
   assert.equal(held.done_at, null);
-  assert.deepEqual(wakes.at(-1), { key: "int:1", delayMs: 2_000 });
+  assert.deepEqual(wakes.at(-1), { key: "int:1", attempts: 2, delayMs: 2_000 });
+  // A late or second wake-up for the first try finds it tried since: it would skip the backoff, so it does nothing.
+  assert.equal(await woken.retry("int:1", 1), "none");
+  assert.equal((await row("int:1")).attempts, 2);
 
-  assert.equal(await woken.retry("int:1"), "ran");
+  assert.equal(await woken.retry("int:1", 2), "ran");
   held = await row("int:1");
   assert.equal(held.attempts, 3);
   assert.ok(held.done_at);
@@ -66,7 +69,7 @@ test("a run its owner could not take is let go with a backoff, woken, and run ag
   // Each try carried the same delivery key, which the bot's database records: once into the bot.
   assert.deepEqual(seen, ["int:1", "int:1", "int:1"]);
   // Done: a late or second wake-up runs nothing, nor does the same key written again.
-  assert.equal(await woken.retry("int:1"), "none");
+  assert.equal(await woken.retry("int:1", 3), "none");
   assert.equal(await inbox.submit("int:1", [command("b1", "1")]), false);
   assert.equal(seen.length, 3);
 });
@@ -100,20 +103,37 @@ test("a wake-up takes only a row that was let go, and holds it past the cron's d
   assert.ok((await row("gw:let-go")).done_at);
 });
 
-test("a row still failing after its tries is not woken again: the cron's give-up (step 4b) has it", async () => {
-  const wakes: string[] = [];
+test("only the first tries are woken through the queue; later ones are the cron's", async () => {
+  const wakes: Array<{ key: string; attempts: number }> = [];
   const inbox = new WorkerInbox({
-    db, node: "cf-worker-giving-up-inbox", session: "giving-up",
+    db, node: "cf-worker-capped-inbox", session: "capped",
     dispatch: async () => OWNER_LOST,
-    wake: async (key) => { wakes.push(key); },
-    limits: { attempts: 2 },
+    wake: async (wake) => { wakes.push(wake); },
   });
   assert.equal(await inbox.submit("int:2", [command("b2", "2")]), true);
-  assert.equal(await inbox.retry("int:2"), "retry");
-  assert.deepEqual(wakes, ["int:2"]);
+  for (let attempts = 1; attempts <= 4; attempts++) assert.equal(await inbox.retry("int:2", attempts), "retry");
+  // Tries 1-4 woken after 1, 2, 4 and 8 s; the fifth is left to the cron (before, a job per try, ~15k a minute in a
+  // hiccup everywhere, on the queue schedules and feeds share).
+  assert.deepEqual(wakes.map((wake) => wake.attempts), [1, 2, 3, 4]);
   const left = await row("int:2");
   assert.equal(left.done_at, null);
-  assert.equal(left.attempts, 2);
+  assert.equal(left.session, null);
+  assert.equal(left.attempts, 5);
+});
+
+test("a run that outlived its hold does not finish a row the cron took again", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const inbox = new WorkerInbox({ db, node: "cf-worker-late-inbox", session: "late", dispatch: async () => { await gate; return RAN; } });
+  const run = inbox.submit("gw:late", [message("b1")]);
+  while ((await row("gw:late").catch(() => undefined))?.session !== "late") await new Promise((resolve) => setTimeout(resolve, 5));
+  // The cron's sweep took it as a dead invocation's (claimInboxSweep).
+  await db.query("update event_inbox set node = 'cf-worker', session = 'cron', attempts = attempts + 1 where key = 'gw:late'");
+  release();
+  assert.equal(await run, true);
+  const taken = await row("gw:late");
+  assert.equal(taken.done_at, null);
+  assert.equal(taken.session, "cron");
 });
 
 test("a throw comes back once the row's events settle, and leaves the row held, as before, for the cron's sweep", async () => {
@@ -126,7 +146,7 @@ test("a throw comes back once the row's events settle, and leaves the row held, 
       ran.push(event.bot);
       return RAN;
     },
-    wake: async (key) => { wakes.push(key); },
+    wake: async ({ key }) => { wakes.push(key); },
   });
   await assert.rejects(inbox.submit("gw:throws", [message("broken"), message("fine")]), /released version lookup failed/);
   // The other event still ran (its delivery key keeps the sweep's re-run from running it twice).

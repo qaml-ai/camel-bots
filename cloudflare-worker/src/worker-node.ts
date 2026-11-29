@@ -304,6 +304,7 @@ import {
   runPool,
   sendQueueBatches,
   type QueueMessageBatchLike,
+  type InboxWake,
   type QueueProducerLike,
   type ScheduleDispatchItem,
   type WorkerQueueJob,
@@ -974,14 +975,18 @@ export interface WorkerNodeOptions {
 }
 
 /**
- * The inbox's retries on Workers: src/app/inbox.ts's backoff (1 s doubling to 15 s) and tries (20), how long a retry
- * holds its row, and how many of a row's events run at once.
+ * The inbox's retries on Workers: src/app/inbox.ts's backoff (1 s doubling to 15 s), how many tries are woken, how
+ * long a retry holds its row, and how many of a row's events run at once.
  */
 export const WORKER_INBOX_LIMITS = Object.freeze({
   backoffMs: INBOX_LIMITS.backoffMs,
   maxBackoffMs: INBOX_LIMITS.maxBackoffMs,
-  /** Tries woken by a JOBS_QUEUE job; a row still failing after them is left to the cron's give-up (step 4b). */
-  attempts: INBOX_LIMITS.attempts,
+  /**
+   * Tries woken by their own JOBS_QUEUE job after the backoff (1, 2, 4 and 8 s), so a hiccup everywhere doesn't flood
+   * the queue schedules and feeds share (a job per try was ~15k a minute). A row still failing after them is left to
+   * the cron: its sweep (claimInboxSweep) takes rows under 3 tries, and its step 4b gives up the rest.
+   */
+  queueWakes: 4,
   /**
    * While a retry runs, its row's `due_at` is this far on (past a handler's longest wall time, 120 s): the cron's sweep
    * and its give-up (step 4b) take only due rows, so they leave it alone.
@@ -1011,8 +1016,8 @@ export interface WorkerInboxOptions {
   dispatch: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
   /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
   join?: () => Promise<void>;
-  /** Wake the row `key` again after `delayMs` (a JOBS_QUEUE `inbox_retry` job). Without it, the cron's sweep finds it. */
-  wake?: (key: string, delayMs: number) => Promise<void>;
+  /** Wake a row again after `delayMs` (a JOBS_QUEUE `inbox_retry` job). Without it, the cron's sweep finds it. */
+  wake?: (wake: InboxWake, delayMs: number) => Promise<void>;
   limits?: Partial<WorkerInboxLimits>;
 }
 
@@ -1022,11 +1027,12 @@ export interface WorkerInboxOptions {
  * session, a re-sent forward) and is skipped. The invocation that wrote a row runs its events at once, side by side,
  * holding the row meanwhile (its node and session, under the invocation's heartbeat: `join`). When an owner could not
  * run one (the dispatcher's `retry`: a store, workerd or database hiccup in its run), the row is let go and tried
- * again after src/app/inbox.ts's backoff, woken by a JOBS_QUEUE `inbox_retry` job (`retry`). Each try carries the same
- * delivery key per event, which the bot's database records with the handler's writes (or alone when it failed), so a
- * retry of an event that ran does nothing. A throw leaves the row held, as before: the cron's sweep runs it again once
- * this invocation is gone (claimInboxSweep), and a packed schedule item goes back to the queue. The cron gives up rows
- * past 3 tries or 30 minutes (its step 4b).
+ * again after src/app/inbox.ts's backoff, its first four tries woken by a JOBS_QUEUE `inbox_retry` job (`retry`), one
+ * still failing then left to the cron. A run marks done or lets go only a row it still holds. Each try carries the
+ * same delivery key per event, which the bot's database records with the handler's writes (or alone when it failed),
+ * so a retry of an event that ran does nothing. A throw leaves the row held, as before: the cron's sweep runs it again
+ * once this invocation is gone (claimInboxSweep), and a packed schedule item goes back to the queue. The cron gives up
+ * rows past 3 tries or 30 minutes (its step 4b).
  *
  * Before: a run that came back `retry` was marked done, so a hiccup lost the event.
  */
@@ -1102,16 +1108,17 @@ export class WorkerInbox {
 
   /**
    * Try a row again after its backoff (its `inbox_retry` wake-up): take it while it is still let go, then run it.
-   * "none": done, taken since (the cron's sweep), or gone.
+   * `attempts`: the tries its wake-up was sent after; a row tried since is not taken (a late or second wake-up would
+   * skip its backoff). "none": done, taken or tried since (the cron's sweep), or gone.
    */
-  async retry(key: string): Promise<"ran" | "retry" | "none"> {
+  async retry(key: string, attempts?: number): Promise<"ran" | "retry" | "none"> {
     // Joined first: the row then reads as held while this run has it.
     await this.join();
     const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
       `update event_inbox set node = $2, session = $3, attempts = attempts + 1, due_at = now() + $4 * interval '1 millisecond'
-       where key = $1 and done_at is null and session is null
+       where key = $1 and done_at is null and session is null and ($5::int is null or attempts = $5::int)
        returning events, attempts`,
-      [key, this.#node, this.#session, this.#limits.leaseMs],
+      [key, this.#node, this.#session, this.#limits.leaseMs, attempts ?? null],
     );
     if (!row) return "none";
     return await this.#run(key, Array.isArray(row.events) ? row.events : [], row.attempts);
@@ -1151,23 +1158,27 @@ export class WorkerInbox {
     const retry = results.find((result): result is Extract<Dispatched, { ran: false }> => Boolean(result && !result.ran && result.retry));
     try {
       if (!retry) {
+        // Only while this run still holds it: one that outlived its hold must not finish a row the cron took again or
+        // gave up.
         await this.#db.query(
-          `update event_inbox set done_at = now(), node = null, session = null, events = ${STRIPPED_INBOX_EVENTS} where key = $1`,
-          [key],
+          `update event_inbox set done_at = now(), node = null, session = null, events = ${STRIPPED_INBOX_EVENTS}
+           where key = $1 and done_at is null and session = $2`,
+          [key, this.#session],
         );
         return "ran";
       }
       const { backoffMs, maxBackoffMs } = this.#limits;
       const delayMs = Math.min(maxBackoffMs, backoffMs * 2 ** (attempts - 1));
-      console.error(JSON.stringify({ type: "event_retry", key, attempts, delayMs, reason: retry.reason }));
+      // Expected now and then (a hiccup), so a warning, not an error for Workers Issues.
+      console.warn(JSON.stringify({ type: "event_retry", key, attempts, delayMs, reason: retry.reason }));
       // Only while this run still holds it.
       const { rowCount } = await this.#db.query(
         "update event_inbox set node = null, session = null, due_at = now() + $2 * interval '1 millisecond' where key = $1 and done_at is null and session = $3",
         [key, delayMs, this.#session],
       );
-      if (rowCount && this.#wake && attempts < this.#limits.attempts) {
-        await this.#wake(key, delayMs).catch((error) => {
-          // The cron's sweep finds it.
+      // The first tries are woken after their backoff; later ones, and any whose wake-up failed, are the cron's.
+      if (rowCount && this.#wake && attempts <= this.#limits.queueWakes) {
+        await this.#wake({ key, attempts }, delayMs).catch((error) => {
           console.error(JSON.stringify({ type: "inbox_wake_failed", key, error: error instanceof Error ? error.message : String(error) }));
         });
       }
@@ -1760,8 +1771,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       // A retry is woken by the queue after its backoff; without one (tests, local), by the cron sweep.
       ...(jobs
         ? {
-            wake: (key: string, delayMs: number) =>
-              jobs.send({ kind: "inbox_retry", key }, { delaySeconds: Math.max(1, Math.ceil(delayMs / 1000)) }),
+            wake: (wake: InboxWake, delayMs: number) =>
+              jobs.send({ kind: "inbox_retry", ...wake }, { delaySeconds: Math.max(1, Math.ceil(delayMs / 1000)) }),
           }
         : {}),
     });
@@ -5530,7 +5541,8 @@ export async function handleWorkerQueue(
               await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 20_000, claimer: job.wake ? "cf-worker-wake" : `cf-worker-claim-${job.round ?? 0}` });
             }
           } else if (job.kind === "inbox_retry") {
-            if (node.inbox && typeof job.key === "string") await node.inbox.retry(job.key);
+            // A throw retries the job; the row it took counts that try, so the second delivery does nothing.
+            if (node.inbox && typeof job.key === "string") await node.inbox.retry(job.key, typeof job.attempts === "number" ? job.attempts : undefined);
           } else if (job.kind === "schedule") {
             await runScheduleItem(job, message.attempts);
           } else if (job.kind === "schedule_batch") {
