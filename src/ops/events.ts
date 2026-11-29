@@ -55,6 +55,8 @@ export type OpsEventKind =
   // A node could not configure camelRun's end-user credits as it started (still trying), and its
   // success after (src/app/node.ts startCredits): the watcher's end_user_credits.
   | "end_user_credits_unconfigured" | "end_user_credits_configured"
+  // A tracked CamelRun v2 run remained unreadable (`unknown`) past the max retention age and was dropped by sweepV2Runs.
+  | "v2_run_abandoned"
   // A voice call's cost could not be charged to its owner's credit (step debit) or its voice_sessions_ended row could
   // not be written (step record) as it ended (src/app/voice-v2/spend.ts): the bot, the session and the error's words.
   // `/ops/voice` lists them; before this they were a swallowed catch on the Workers deploy.

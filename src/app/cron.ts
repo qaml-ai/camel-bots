@@ -18,13 +18,13 @@ export function parseCron(spec: string): Cron {
       const from = match[1] === "*" ? min : Number(match[2]);
       const to = match[1] === "*" ? max : match[3] !== undefined ? Number(match[3]) : match[4] !== undefined ? max : from;
       const step = match[4] !== undefined ? Number(match[4]) : 1;
-      if (from < min || to > max || from > to || step < 1) throw new Error(`Cron field "${item}" is outside ${min}-${max} in "${spec}"`);
+      if (from < min || to > max || from > to || step < 1 || !Number.isSafeInteger(step)) throw new Error(`Cron field "${item}" is outside ${min}-${max} in "${spec}"`);
       for (let value = from; value <= to; value += step) values.add(name === "weekday" && value === 7 ? 0 : value);
     }
     cron[name] = values;
   });
-  cron.anyDay = parts[2] === "*";
-  cron.anyWeekday = parts[4] === "*";
+  cron.anyDay = parts[2].split(",").some(item => item === "*" || item.startsWith("*/"));
+  cron.anyWeekday = parts[4].split(",").some(item => item === "*" || item.startsWith("*/"));
   return cron;
 }
 
@@ -36,7 +36,7 @@ export function nextCron(cron: Cron, after: Date): Date {
   const limit = after.getTime() + 4 * 366 * 24 * 3600_000;
   while (at.getTime() <= limit) {
     const day = cron.day.has(at.getUTCDate()), weekday = cron.weekday.has(at.getUTCDay());
-    const dayMatches = cron.anyDay && cron.anyWeekday ? true : cron.anyDay ? weekday : cron.anyWeekday ? day : day || weekday;
+    const dayMatches = (cron.anyDay || cron.anyWeekday) ? (day && weekday) : (day || weekday);
     if (!cron.month.has(at.getUTCMonth() + 1) || !dayMatches) {
       at.setUTCDate(at.getUTCDate() + 1);
       at.setUTCHours(0, 0);

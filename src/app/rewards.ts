@@ -28,6 +28,8 @@ export interface RewardsRoundOptions {
   scans?: number;
   /** At most this many rewards tried (paid or found not payable), reserved first. */
   pay?: number;
+  /** At most this many reward notices per query (immediate and weekly digest). Defaults to DEFAULT_REWARD_NOTICES. */
+  notices?: number;
   /** A reward paid this round but earned before this gets no DM: marked notified. */
   staleNoticesBefore?: Date;
 }
@@ -55,6 +57,8 @@ interface Event {
 const DAY = 86_400_000;
 const SETTLE_MS = 60_000;
 const BATCH = 500;
+/** Default max notice candidates read per notice query (immediate and weekly digest) in one round. */
+export const DEFAULT_REWARD_NOTICES = 40;
 /** How many due rewards of each kind (reserved, waiting) a preview reads at most (src/app/money-tick.ts's dry tick). */
 const REWARDS_PREVIEW_ROWS = 5_000;
 const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
@@ -346,7 +350,7 @@ export class Rewards {
         const last = due.rows.at(-1)!; after = { at: last.earned_at, key: last.key };
       }
     }
-    await this.sendNotices();
+    await this.sendNotices(options.notices);
     return result;
   }
 
@@ -402,12 +406,15 @@ export class Rewards {
     preview.waitingUsd = preview.waitingCredits / 100;
     return preview;
   }
-  private async sendNotices(): Promise<void> {
+  private async sendNotices(limit = DEFAULT_REWARD_NOTICES): Promise<void> {
     const { db, notices } = this.options;
     if (!notices) return;
+    const cap = Math.max(0, Math.floor(limit));
+    if (cap === 0) return;
     const link = new URL("/free-credits", notices.publicUrl).toString();
     const immediate = await db.query(`select key, user_id from credit_rewards where kind in ('maker','friend_bot')
-      and granted_at is not null and notified_at is null order by granted_at, key`);
+      and granted_at is not null and notified_at is null and ${coveredSql("user_id")} order by granted_at, key limit $3`,
+      [this.options.team, this.options.mode, cap]);
     for (const { key, user_id: user } of immediate.rows) {
       if (!this.covered(user)) continue;
       const claimed = await transaction(db, async sql => {
@@ -422,7 +429,16 @@ export class Rewards {
       try { await notices.dm(user, text, `reward_${claimed.kind}`); }
       catch (error) { console.error(JSON.stringify({ type: "reward_notice_failed", owner: user, channel: "dm", error: clip(error) })); }
     }
-    const pending = await db.query(`select distinct user_id from credit_rewards where kind in ('person','server') and granted_at is not null and notified_at is null`);
+    const digestCutoff = new Date(this.now().getTime() - REWARDS.noticeDays * DAY);
+    const pending = await db.query(`select r.user_id from (
+        select distinct user_id from credit_rewards
+        where kind in ('person','server') and granted_at is not null and notified_at is null and ${coveredSql("user_id")}
+      ) r
+      join users u on u.id = r.user_id
+      where not u.notify_referrals or u.rewards_notified_at is null or u.rewards_notified_at <= $3
+      order by u.rewards_notified_at asc nulls first, r.user_id
+      limit $4`,
+      [this.options.team, this.options.mode, digestCutoff, cap]);
     for (const { user_id: user } of pending.rows) {
       if (!this.covered(user)) continue;
       const claimed = await transaction(db, async sql => {

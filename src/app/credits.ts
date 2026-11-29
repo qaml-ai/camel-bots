@@ -36,6 +36,7 @@ import type { CamelRunConfig, EndUserUsage } from "./camelrun.ts";
 import { LOCAL_CREDIT_TENANT, LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError } from "./local-end-user-credits.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
+import { opsEvent } from "../ops/events.ts";
 import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
 
 export { LocalCreditError, LocalEndUserCredits, TEAM_DAILY_USD, creditError };
@@ -51,6 +52,12 @@ export const decideBucket = (bot: string) => bot.length <= 93 ? `decide:${bot}` 
  * ran without prompt-cache discounting and must never be retroactively billed when a user returns to chat.
  */
 export const V2_RUN_BILLING_CUTOFF_MS = Date.parse("2026-11-22T04:00:00Z");
+
+/** Stale `running` v2 runs older than this are settled for their accrued cost and removed from tracking. */
+export const V2_RUN_STALE_RUNNING_MS = 24 * 3600_000;
+
+/** Persistently unreadable (`unknown`) v2 runs older than this are quarantined/dropped with an ops event. */
+export const V2_RUN_MAX_UNKNOWN_MS = 7 * 24 * 3600_000;
 
 /** Production default Azure GPT end-user credit multiplier: 1, people pay the run's cost (0.2 would be 80% off, 5x the AI on the same credits). */
 export const DEFAULT_GPT_COST_MULTIPLIER = 1;
@@ -224,18 +231,36 @@ export class EndUserCredits {
       [teamIds],
     );
     const applied = new Set<string>();
+    const failures: Array<{ id: string; error: unknown }> = [];
     for (const row of rows) {
       if (row.pool_version === 1 && row.creator && this.options.creatorCovered?.(row.id) === false && !this.team.has(row.id)) continue;
-      await this.applyAllowances(row.id);
       applied.add(row.id);
+      try {
+        await this.applyAllowances(row.id);
+      } catch (error) {
+        failures.push({ id: row.id, error });
+        console.error(JSON.stringify({ type: "end_user_credits_configure_user_failed", owner: row.id, error: error instanceof Error ? error.message : String(error) }));
+      }
     }
     for (const id of this.team) {
-      if (!applied.has(id)) await this.applyAllowances(id);
+      if (applied.has(id)) continue;
+      try {
+        await this.applyAllowances(id);
+      } catch (error) {
+        failures.push({ id, error });
+        console.error(JSON.stringify({ type: "end_user_credits_configure_user_failed", owner: id, error: error instanceof Error ? error.message : String(error) }));
+      }
     }
     // The tenant's allowances may have changed: bots marked out of credit try again.
     await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off: no daily budgets hold" }));
-    console.log(JSON.stringify({ type: "end_user_credits_configured", local: true, allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), own: rows.length, team: teamIds.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
+    console.log(JSON.stringify({ type: "end_user_credits_configured", local: true, allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), own: rows.length, team: teamIds.length, failed: failures.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
+    if (failures.length) {
+      throw new AggregateError(
+        failures.map(f => f.error),
+        `Failed to apply credit allowances for ${failures.length} user(s): ${failures.map(f => f.id).slice(0, 10).join(", ")}`,
+      );
+    }
     return { paused };
   }
 
@@ -465,27 +490,46 @@ export class EndUserCredits {
     v2ApiKey: string,
     fetcher: typeof fetch = this.options.camelRun.fetch ?? fetch,
     limit = 30,
+    now = Date.now(),
   ): Promise<number> {
     const { rows } = await this.options.db.query<TrackedV2Run & { created_at: Date }>(
-      "select run_id, agent_id, end_user, bucket, created_at from end_user_v2_runs order by created_at asc limit $1",
+      "select run_id, agent_id, end_user, bucket, created_at from end_user_v2_runs order by last_checked_at asc nulls first, created_at asc limit $1",
       [limit],
     );
     let settled = 0;
+    const checkedAt = new Date(now);
     const runtime = { baseUrl: v2BaseUrl, apiKey: v2ApiKey, fetcher };
     for (const row of rows) {
       try {
         const run = await this.readV2Run(runtime, row, 10_000);
+        const ageMs = now - new Date(row.created_at).getTime();
         if (run.state === "missing") {
           await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [row.run_id]);
           settled++;
         } else if (run.state === "terminal") {
           await this.settleV2Run(row.run_id, row.end_user, row.bucket, run.costUsd, row.agent_id, run.startedAt);
           settled++;
-        } else if (run.state === "running" && Date.now() - new Date(row.created_at).getTime() > 24 * 3600_000) {
+        } else if (run.state === "running") {
+          if (ageMs > V2_RUN_STALE_RUNNING_MS) {
+            // Bill any positive accrued spend before deleting a stale >24h running run.
+            await this.settleV2Run(row.run_id, row.end_user, row.bucket, run.costUsd, row.agent_id, run.startedAt);
+            settled++;
+          } else {
+            await this.options.db.query("update end_user_v2_runs set last_checked_at = $2 where run_id = $1", [row.run_id, checkedAt]);
+          }
+        } else if (run.state === "unknown" && ageMs > V2_RUN_MAX_UNKNOWN_MS) {
+          // Quarantine/drop persistently unreadable runs past 7 days so they cannot linger forever.
           await this.options.db.query("delete from end_user_v2_runs where run_id = $1", [row.run_id]);
+          await opsEvent(this.options.db, "v2_run_abandoned", row.end_user, {
+            runId: row.run_id, agentId: row.agent_id, bucket: row.bucket, ageMs, ...run.detail,
+          });
+          console.error(JSON.stringify({ type: "local_credit_v2_run_abandoned", owner: row.end_user, run: row.run_id, agent: row.agent_id, ageMs, ...run.detail }));
+        } else {
+          await this.options.db.query("update end_user_v2_runs set last_checked_at = $2 where run_id = $1", [row.run_id, checkedAt]);
         }
       } catch {
-        // Retry on next sweep tick.
+        // Rotate past failing rows so one broken settle cannot starve newer runs; retry on a later sweep tick.
+        await this.options.db.query("update end_user_v2_runs set last_checked_at = $2 where run_id = $1", [row.run_id, checkedAt]).catch(() => {});
       }
     }
     return settled;
@@ -500,7 +544,7 @@ export class EndUserCredits {
   async previewV2Runs(db: Db, v2BaseUrl: string, v2ApiKey: string, fetcher: typeof fetch, limit = 30, now = Date.now()) {
     const { rows: [{ tracked }] } = await db.query<{ tracked: number }>("select count(*)::int as tracked from end_user_v2_runs");
     const { rows } = await db.query<TrackedV2Run & { created_at: Date }>(
-      "select run_id, agent_id, end_user, bucket, created_at from end_user_v2_runs order by created_at asc limit $1",
+      "select run_id, agent_id, end_user, bucket, created_at from end_user_v2_runs order by last_checked_at asc nulls first, created_at asc limit $1",
       [limit],
     );
     const counts = { tracked, read: rows.length, wouldSettle: 0, settleUsd: 0, rawUsd: 0, cutoffFree: 0, missing: 0, stale: 0, running: 0, unknown: 0 };
@@ -509,8 +553,13 @@ export class EndUserCredits {
       const run = await this.readV2Run(runtime, row, 5_000);
       if (run.state === "missing") counts.missing++;
       else if (run.state === "unknown") counts.unknown++;
-      else if (run.state === "running") { if (now - new Date(row.created_at).getTime() > 24 * 3600_000) counts.stale++; else counts.running++; }
-      else {
+      else if (run.state === "running") {
+        if (now - new Date(row.created_at).getTime() > V2_RUN_STALE_RUNNING_MS) {
+          counts.stale++;
+          const predatesCutoff = run.startedAt !== undefined && Number.isFinite(run.startedAt) && run.startedAt > 0 && run.startedAt < V2_RUN_BILLING_CUTOFF_MS;
+          if (!predatesCutoff && run.costUsd > 0) { counts.rawUsd += run.costUsd; counts.settleUsd += this.scaleGptCost(run.costUsd); }
+        } else counts.running++;
+      } else {
         counts.wouldSettle++;
         const predatesCutoff = run.startedAt !== undefined && Number.isFinite(run.startedAt) && run.startedAt > 0 && run.startedAt < V2_RUN_BILLING_CUTOFF_MS;
         if (predatesCutoff) counts.cutoffFree++;
