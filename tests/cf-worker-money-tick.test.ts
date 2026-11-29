@@ -90,7 +90,7 @@ describe("Workers money jobs: the tick from the cron and the queue", () => {
     assert.equal(state?.params?.[0], MONEY_STATE_KEY_DRY);
     const stored = JSON.parse(String(state?.params?.[1]));
     assert.equal(stored.mode, "dry");
-    assert.deepEqual(Object.keys(stored.jobs), ["credits_expire", "v2_runs", "free_tier", "creators", "rewards", "referrals"]);
+    assert.deepEqual(Object.keys(stored.jobs), ["credits_expire", "v2_runs", "free_tier", "creators", "referrals", "rewards"]);
     assert.deepEqual(Object.values(stored.jobs).map((job: any) => job.status), ["ran", "ran", "ran", "ran", "ran", "ran"]);
     // The previews read the money tables.
     for (const table of ["end_user_lots", "end_user_v2_runs", "credit_allowances", "creators", "credit_rewards", "referrals"]) {
