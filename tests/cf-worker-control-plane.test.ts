@@ -206,12 +206,14 @@ describe("Cloudflare Workers pure control plane", () => {
         ["SHARED_GATEWAY", "SharedGatewayDO"],
         ["APP_GATEWAY_POOL", "AppGatewayPoolDO"],
         ["BOT_LIMITS", "BotLimitsDO"],
+        ["PUBLIC_LIMITS", "PublicRateLimitDO"],
       ],
     );
     assert.deepEqual((config.triggers as { crons: string[] }).crons, ["* * * * *"]);
+    assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("PublicRateLimitDO")));
   });
 
-  it("GET /healthz reports pure Cloudflare Workers runtime with containers=0 and verifies DB via SELECT 1", async () => {
+  it("public health routes expose only status and latency while still checking the database", async () => {
     let queriedSelect1 = false;
     let insertedOpsEvent = false;
     const db = makeMockDb((sql) => {
@@ -228,15 +230,66 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(res.status, 200);
     const body = (await res.json()) as Record<string, unknown>;
     assert.equal(body.ok, true);
+    assert.deepEqual(Object.keys(body).sort(), ["latencyMs", "ok"]);
+    assert.equal(typeof body.latencyMs, "number");
+    assert.equal(queriedSelect1, true);
+    assert.equal(insertedOpsEvent, false);
+    for (const path of ["/api/health", "/healthz/ready", "/healthz?db=0"]) {
+      const response = await handleWorkerRequest(new Request(`https://bots.camelai.com${path}`), env, ctx, { db });
+      const publicBody = await response.json() as Record<string, unknown>;
+      assert.equal(publicBody.ok, true);
+      assert.ok(Object.keys(publicBody).every(key => key === "ok" || key === "latencyMs"));
+    }
+    await Promise.all(promises);
+  });
+
+  it("component details remain on the authenticated ops health path", async () => {
+    const db = makeMockDb(() => ({ rows: [] }));
+    const env = { ...makeMockWorkerEnv(), OPS_TOKEN: "test-ops-token" };
+    const { ctx, promises } = makeMockCtx();
+    for (const token of [undefined, "wrong"]) {
+      const response = await handleWorkerRequest(new Request("https://bots.camelai.com/ops/health", {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      }), env, ctx, { db });
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), { error: "unauthorized" });
+    }
+    const response = await handleWorkerRequest(new Request("https://bots.camelai.com/ops/health", {
+      headers: { authorization: "Bearer test-ops-token" },
+    }), env, ctx, { db });
+    assert.equal(response.status, 200);
+    const body = await response.json() as Record<string, unknown>;
     assert.equal(body.runtime, "cloudflare-workers");
-    assert.equal(body.containers, 0);
     assert.equal(body.hyperdrive, true);
     assert.equal(body.r2, true);
     assert.equal(body.workerd, true);
-    assert.equal((body.db as { checked: boolean; ok: boolean }).checked, true);
-    assert.equal((body.db as { checked: boolean; ok: boolean }).ok, true);
-    assert.equal(queriedSelect1, true);
-    assert.equal(insertedOpsEvent, false);
+    assert.equal((body.db as { checked: boolean }).checked, true);
+    await Promise.all(promises);
+  });
+
+  it("separate Worker requests use the shared public limiter binding", async () => {
+    let taken = 0;
+    const limits = makeMockDoNamespace(async () => ++taken === 1
+      ? Response.json({ allowed: true })
+      : Response.json({ allowed: false, retryAfter: 30 }, { status: 429 }));
+    const env: WorkerEnv = {
+      PUBLIC_URL: "https://bots.camelai.com", DISCORD_APPLICATION_ID: "123456789012345678",
+      DISCORD_CLIENT_SECRET: "test-discord-client-secret", SESSION_SECRET: "test-session-secret-0123456789abcdef",
+      DISCORD_TOKEN: "test-discord-token", INTERNAL_SECRET: "test-internal-secret", PUBLIC_LIMITS: limits.ns,
+    };
+    const db = makeMockDb(() => ({ rows: [] }));
+    const { ctx, promises } = makeMockCtx();
+    const send = () => handleWorkerRequest(new Request("https://bots.camelai.com/api/front-door", {
+      method: "POST", headers: { origin: env.PUBLIC_URL!, "x-requested-with": "fetch", "cf-connecting-ip": "192.0.2.27" },
+      body: JSON.stringify({ event: "view", source: "direct" }),
+    }), env, ctx, { db });
+    assert.equal((await send()).status, 204);
+    assert.equal((await send()).status, 429);
+    assert.equal(limits.calls.length, 2);
+    assert.equal(limits.calls[0].name, limits.calls[1].name);
+    assert.equal(limits.calls[0].name.includes("192.0.2.27"), false);
+    assert.deepEqual(limits.calls[0].body, { kind: "front_door" });
+    await Promise.all(promises);
   });
 
   it("records one http_5xx ops event when GET /healthz returns 503", async () => {
@@ -251,6 +304,9 @@ describe("Cloudflare Workers pure control plane", () => {
 
     const res = await handleWorkerRequest(new Request("https://bots.camelai.com/healthz?db=1"), env, ctx, { db });
     assert.equal(res.status, 503);
+    const body = await res.json() as Record<string, unknown>;
+    assert.equal(body.ok, false);
+    assert.ok(Object.keys(body).every(key => key === "ok" || key === "latencyMs"));
     await Promise.all(promises);
 
     assert.equal(opsEvents.length, 1);

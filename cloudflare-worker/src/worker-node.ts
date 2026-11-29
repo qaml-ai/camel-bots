@@ -3443,7 +3443,7 @@ export async function loadReadyByoApps(
   return { apps: specs, unresolved };
 }
 
-async function handleHealthz(request: Request, node: WorkerNode): Promise<Response> {
+async function handleHealthz(request: Request, node: WorkerNode, details = false): Promise<Response> {
   const url = new URL(request.url);
   const dbParam = url.searchParams.get("db");
   const shouldCheckDb = dbParam === "1" || (dbParam !== "0" && Boolean(node.db));
@@ -3471,6 +3471,8 @@ async function handleHealthz(request: Request, node: WorkerNode): Promise<Respon
       }
     }
   }
+
+  if (!details) return jsonResponse({ ok, ...(dbStatus.latencyMs !== undefined ? { latencyMs: dbStatus.latencyMs } : {}) }, ok ? 200 : 503);
 
   return jsonResponse(
     {
@@ -4095,7 +4097,7 @@ async function handleOpsRoute(request: Request, node: WorkerNode): Promise<Respo
 
   // Workers-native operational endpoints (Durable Objects & Workerd Service Binding):
   if (request.method === "GET" && (path === "/ops/health" || path === "/ops/status")) {
-    return handleHealthz(new Request(`${url.origin}/healthz?db=1`), node);
+    return handleHealthz(new Request(`${url.origin}/healthz?db=1`), node, true);
   }
   if (request.method === "GET" && path === "/ops/gateways") {
     return jsonResponse(await queryGatewayClusterStatus(node.env));

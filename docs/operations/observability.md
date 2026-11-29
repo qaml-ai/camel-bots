@@ -614,11 +614,16 @@ The production entrypoint ignores the retired `OPS_MCP_USERS`, `OPS_MCP_CODE_USE
 leave one operator with fewer rights. Explicit NodeConfig allowlists are still used by isolated
 tests and embedded nodes; they are not production environment overrides.
 
-Membership is checked at consent and on every request. This is an account allowlist, not a Discord
+Membership is checked at consent, code exchange, token refresh and on every request. This is an account allowlist, not a Discord
 server-admin or workspace-admin role check. It signs in with the same OAuth server as `/mcp`, but
 a grant is for one resource (`mcp_grants.resource`): a `/mcp` token is refused at `/ops/mcp` and an
 `/ops/mcp` token at `/mcp`. To cut off a connection now, delete its `mcp_grants` row; changing the
 three authorized accounts requires a reviewed code change and rollout.
+
+The OAuth server accepts only `bots` and `ops`. Consent shows the requested scopes and the one scope the connection
+grants. A client that registers an explicit `scope` is restricted to those scopes; existing registrations and clients
+that omit it may request either documented scope. Without a requested scope, `/mcp` defaults to `bots` and
+`/ops/mcp` to `ops`. A token or refresh request cannot add a scope to its grant.
 
 `reward_code_new` is **MCP only**, a financial write available equally to the three operators.
 The authenticated identity is used, never a caller-supplied author. Dashboard read tokens, web
@@ -1514,3 +1519,22 @@ Follow-up: expose last successful/failed round and per-check failures, then isol
 their existing findings as absent. Simply replacing `Promise.all` with swallowed errors and reconciling the partial
 result would falsely resolve incidents. Add a regression where one check fails while another refreshes, preserving
 the failed check's previous findings and making degraded freshness visible.
+
+## Public endpoint hardening (2026-11-29)
+
+Workers use `PUBLIC_LIMITS` (`PublicRateLimitDO`) for public writes. Each hashed identity and limit has one SQLite
+counter, committed before admission, shared across isolates and colos. The limits per UTC minute are 10 app-error
+reports per client, 10 front-door events per IP, 600 Activity session starts per IP network (IPv6 /64), and 120 starts
+per app and Activity instance. A confirmed exhausted budget returns 429 and Retry-After. Limiter failures allow the
+request and log `public_rate_limit_unavailable` with its limit kind and a fixed reason, without addresses or error
+text. This service is an abuse control: its failure must not stop sign-in. Existing request validation and access
+checks still apply. The three endpoints accept at most 2 KiB of JSON, measured as it is read.
+
+`GET /api/health`, `/healthz` and `/healthz/ready` expose only `ok` and optional latency, keeping their HTTP health
+status and database probe. Component details remain on the authenticated `/ops/health` and `/ops/status` routes.
+The web ops page and watcher use their existing protected data; deploy and uptime checks use the HTTP status.
+
+New sessions use `__Host-camel_session`. Existing `camel_session` values still authenticate and are copied to the
+new name and cleared on the next handled response, without changing the database session or its expiry. When both
+names are present the host-locked name wins. Keep legacy reads for at least one 30-day session lifetime after this
+change deploys; remove them in a later change.
