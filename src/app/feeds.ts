@@ -12,7 +12,7 @@ type Row = { url: string; items: FeedItem[]; etag: string | null; modified: stri
 type Fetched = { status: 200; items: FeedItem[]; etag: string | null; modified: string | null } | { status: 304 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 /** Admission is serialized across bots. At the platform cap, unwatched URLs give way to new ones. */
-const ADMIT_LOCK = 782130138;
+export const lockFeedAdmission = (sql: Sql) => sql.query("select pg_advisory_xact_lock($1)", [782130138]);
 /** Three failed polls in a row back off 16–20 minutes. The next failure backs off 32–40 minutes. */
 const BACKED_OFF_FAILURES = 3;
 /** A claimed URL is not due again for this long: one node fetches it (10 s a hop, 3 redirects at most). */
@@ -57,7 +57,7 @@ export class Feeds {
   /** Mark the URL used, or make its row. Backed-off watches count again on recovery. At or above the cap,
    * the least recently touched unwatched URL gives way. */
   private async admit(sql: Sql, url: string) {
-    await sql.query("select pg_advisory_xact_lock($1)", [ADMIT_LOCK]);
+    await lockFeedAdmission(sql);
     await this.prune(sql);
     const { rowCount } = await sql.query("update feeds set touched_at = now() where url = $1", [url]);
     if (rowCount) return;

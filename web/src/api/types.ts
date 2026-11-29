@@ -627,19 +627,109 @@ export const botSchema = z.object({
     .transform((channels) => channels ?? []),
   /** Its "Made with camelAI" line, in one bot's answers while paid credits are on; absent otherwise (no switch). */
   madeWith: madeWithSchema.optional(),
-  /** A shared bot: the signed-in person's (`owner`) or someone else's they work on (`collaborator`); absent when nobody shared it. */
-  sharing: z.object({ role: z.enum(["owner", "collaborator"]), owner: z.string(), ownerName: z.string().nullable() }).optional(),
+  /**
+   * A shared bot: the signed-in person's (`owner`) or someone else's they work on (`collaborator`); absent when nobody
+   * shared it. `transfer`: a waiting transfer of its ownership (src/api/bot-transfers.ts), `outgoing` for its owner and
+   * `incoming` for the editor it's for, with the other side (`person`); null otherwise, and absent from older servers.
+   */
+  sharing: z.object({
+    role: z.enum(["owner", "collaborator"]), owner: z.string(), ownerName: z.string().nullable(),
+    transfer: z.object({ direction: z.enum(["outgoing", "incoming"]), person: z.object({ id: z.string(), name: z.string().nullable() }), expiresAt: z.string() })
+      .nullable().optional(),
+  }).optional(),
 });
 export type Bot = z.output<typeof botSchema>;
 /** Whether the signed-in person works on someone else's shared bot: what only its owner may do is hidden from them. */
 export const collaborates = (bot: Pick<Bot, "sharing">) => bot.sharing?.role === "collaborator";
 
+/**
+ * What would stop a transfer (src/api/bot-transfers.ts), worked out fresh on each read: the new owner already has a bot
+ * of that name, their bots would pass a per-account limit (`count` with this bot, `limit` the cap), Discord doesn't list
+ * them on its own app's team, it changed owner less than 7 days ago (`too_soon`), it's in a voice call, or a "Made with
+ * camelAI" payment is going through. None stops the sending except `too_soon`; the rest stop the accept.
+ */
+export const TRANSFER_PROBLEMS = ["name_taken", "over_feeds", "over_twitch", "over_webhooks", "over_apps", "not_on_app_team", "too_soon", "voice_live", "made_with_renewing"] as const;
+export type TransferProblemCode = (typeof TRANSFER_PROBLEMS)[number];
+export const isTransferProblem = (code: string): code is TransferProblemCode => (TRANSFER_PROBLEMS as readonly string[]).includes(code);
+/**
+ * `count`: the new owner's total with this bot, `limit` the cap, `adds` this bot's own share, `scope` which cap (feeds
+ * and Twitch channels: all of them, or those for other people's servers and DMs). A limit's, for the editor it's for
+ * only: its owner is told yes or no.
+ */
+export interface TransferProblem { code: TransferProblemCode; count?: number; limit?: number; adds?: number; scope?: "all" | "others" }
+/**
+ * Problems as the server sends them: objects (`{ code, count?, limit?, adds? }`), or plain codes from a server before counts.
+ * One a newer server knows and this page doesn't is left out: sending or accepting then says it in the server's words.
+ */
+const transferProblemsSchema = z.array(z.union([
+  z.string().transform((code) => ({ code })),
+  z.object({
+    code: z.string(), count: z.number().optional(), limit: z.number().optional(), adds: z.number().optional(),
+    // A scope this page doesn't know is left out: the words then fit any.
+    scope: z.string().optional().transform((scope) => (scope === "all" || scope === "others" ? scope : undefined)),
+  }).transform(({ scope, ...problem }) => (scope ? { ...problem, scope } : problem)),
+])).transform((problems) => problems.filter((problem): problem is TransferProblem => isTransferProblem(problem.code)));
+/** What would stop a transfer to one editor, worked out for its owner before sending (`GET …/transfer/check`). */
+export const transferCheckSchema = z.object({ problems: transferProblemsSchema.optional().transform((problems) => problems ?? []) });
+const transferPersonSchema = z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable() });
+/**
+ * A waiting transfer of a bot's ownership, as its owner (`outgoing`) or the editor it's for (`incoming`) sees it.
+ * `facts`: how many secrets go with it, its own app's name, whether a hidden "Made with camelAI" line comes back, and
+ * its live AI's use over the last 7 days in credits (absent from older servers: none of them said). `senderSecrets`: how
+ * many of its secrets the sender set.
+ */
+export const botTransferSchema = z.object({
+  id: z.string(), direction: z.enum(["outgoing", "incoming"]), from: transferPersonSchema, to: transferPersonSchema,
+  createdAt: z.string(), expiresAt: z.string(),
+  problems: transferProblemsSchema,
+  facts: z.object({
+    secrets: z.number().optional(), senderSecrets: z.number().optional(), appName: z.string().nullable().optional(), madeWithReturns: z.boolean().optional(), credits7d: z.number().optional(),
+  }).optional().transform((facts) => ({
+    secrets: facts?.secrets ?? 0,
+    // The ones its sender set (the rest were added by earlier owners or editors); a server that doesn't say: all.
+    senderSecrets: facts?.senderSecrets ?? facts?.secrets ?? 0,
+    appName: facts?.appName ?? null, madeWithReturns: facts?.madeWithReturns ?? false, credits7d: facts?.credits7d ?? null,
+  })),
+});
+export type BotTransfer = z.output<typeof botTransferSchema>;
+/** How a transfer ended: accepted, declined (by the editor it was for), canceled (by its owner) or ran out. */
+export const TRANSFER_OUTCOMES = ["accepted", "declined", "cancelled", "expired"] as const;
+export type TransferOutcome = (typeof TRANSFER_OUTCOMES)[number];
+/**
+ * The latest transfer of a bot that ended in the last 7 days, for the two people in it (`endedAt`: when it ran out,
+ * for an expired one). An outcome a newer server knows and this page doesn't is left out.
+ */
+const lastTransferSchema = z.object({ outcome: z.string(), from: transferPersonSchema, to: transferPersonSchema, endedAt: z.string() })
+  .nullable().optional()
+  .transform((last) => (last && (TRANSFER_OUTCOMES as readonly string[]).includes(last.outcome) ? { ...last, outcome: last.outcome as TransferOutcome } : null));
+export type LastTransfer = NonNullable<z.output<typeof lastTransferSchema>>;
+
 /** A bot's sharing and pending named invites (GET /api/bots/:id/sharing). */
 const pendingBotInviteSchema = z.object({ id: z.string(), username: z.string(), createdAt: z.string(), expiresAt: z.string(), ended: z.boolean() });
 export const botSharingSchema = z.object({
   bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
-  owner: z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable() }),
-  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
+  owner: transferPersonSchema,
+  /** Its waiting transfer, for its owner and the editor it's for; null for anyone else, and absent from older servers. */
+  transfer: botTransferSchema.nullable().optional().transform((transfer) => transfer ?? null),
+  /** How its latest transfer ended, in the last 7 days, for the two people in it; absent from older servers. */
+  lastTransfer: lastTransferSchema,
+  /** Its owner's: when it can be transferred again, while the 7 days after it changed owner run (`too_soon`). */
+  transferAvailableAt: z.string().nullable().optional().transform((at) => at ?? null),
+  /**
+   * Its owner's: its "Made with camelAI" line is hidden now, so it may come back under a new owner (whether it does
+   * depends on their plan, which the owner isn't told). Absent from older servers.
+   */
+  madeWithHidden: z.boolean().optional().transform((hidden) => hidden ?? false),
+  /**
+   * Its editors. For its owner, each one's `transferProblems`: what would stop a transfer to them now, worked out before
+   * sending, yes or no (a limit's counts are the editor's own business).
+   */
+  collaborators: z.array(z.object({
+    id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string(),
+    transferProblems: transferProblemsSchema.optional().transform((problems) => problems ?? []),
+    /** How many of its secrets they set: they leave with them (removed or leaving). Absent from older servers. */
+    secrets: z.number().optional(),
+  })),
   invites: z.array(pendingBotInviteSchema),
 });
 export type BotSharing = z.output<typeof botSharingSchema>;
@@ -937,9 +1027,14 @@ export const configurableBotSchema = z.object({
 export const serverBotsSchema = z.object({ guild: z.object({ id: z.string(), name: z.string() }), bots: z.array(configurableBotSchema) });
 export type ConfigurableBot = z.infer<typeof configurableBotSchema>;
 export type ServerBots = z.infer<typeof serverBotsSchema>;
-export const botSecretSchema = z.object({ hosts: z.array(z.string()).nullable(), inBody: z.boolean(), name: z.string(), updatedAt: z.string() });
+export const botSecretSchema = z.object({
+  hosts: z.array(z.string()).nullable(), inBody: z.boolean(), name: z.string(), updatedAt: z.string(),
+  /** Who set it (in its owner's list): after transfers a bot keeps keys earlier owners added. Absent from older servers. */
+  setBy: z.object({ id: z.string(), name: z.string().nullable() }).nullable().optional(),
+});
 export type BotSecret = z.infer<typeof botSecretSchema>;
-export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });
+/** `mine`: an editor's list (only the secrets they set); an owner's has every one. */
+export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean(), mine: z.boolean().optional() });
 export type BotSecrets = z.infer<typeof botSecretsSchema>;
 export const secretAskSchema = z.object({ asked: z.boolean(), hosts: z.array(z.string()).optional(), inBody: z.boolean().optional() });
 export type SecretAsk = z.infer<typeof secretAskSchema>;
@@ -1481,7 +1576,9 @@ export class ApiError extends Error {
   readonly profile?: z.infer<typeof creatorProfileSchema>;
   /** A page call's `field_invalid` (kit 3): the name of the field its words are about, when the server says. */
   readonly field?: string;
-  constructor(status: number, code: string, message: string, retryAfter?: number, profile?: unknown, field?: unknown) {
+  /** A transfer's refusal: a limit's counts (`count`, `limit`, `adds`, `scope`). */
+  readonly extra?: { count?: number; limit?: number; adds?: number; scope?: "all" | "others" };
+  constructor(status: number, code: string, message: string, retryAfter?: number, profile?: unknown, field?: unknown, extra?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
@@ -1489,6 +1586,15 @@ export class ApiError extends Error {
     const parsed = creatorProfileSchema.safeParse(profile);
     if (parsed.success) this.profile = parsed.data;
     if (typeof field === "string" && field) this.field = field;
+    if (extra && typeof extra === "object") {
+      const said = extra as Record<string, unknown>;
+      const number = (key: string) => (typeof said[key] === "number" && Number.isFinite(said[key]) ? { [key]: said[key] as number } : {});
+      const found = {
+        ...number("count"), ...number("limit"), ...number("adds"),
+        ...(said.scope === "all" || said.scope === "others" ? { scope: said.scope as "all" | "others" } : {}),
+      };
+      if (Object.keys(found).length) this.extra = found;
+    }
   }
 }
 

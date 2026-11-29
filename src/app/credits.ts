@@ -26,6 +26,7 @@
  * docs/operations/staged-rollouts.md), which nodes then leave off as they start (configure). camel-bots has no
  * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
+import { hasTransferSchema } from "./transfer-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
@@ -659,9 +660,11 @@ export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number,
   }
   try {
     const { rowCount } = await db.query(`
-      with payer as (select coalesce($2, (select owner from app_bots where bot = $1), 'bot:' || $1) as subject)
+      with payer as (select coalesce((select owner from app_bots where bot = $1 for share), 'bot:' || $1) as subject)
       insert into bot_credit_out (bot, subject, day) select $1, payer.subject, $3::date from payer
-      where not exists (select 1 from credit_resumed r where r.subject in ('*', payer.subject) and r.at >= $4)
+      where ($2::text is null or payer.subject = $2)
+        ${await hasTransferSchema(db) ? "and not exists (select 1 from bot_transfers t where t.bot = $1 and t.outcome = 'accepted' and t.ended_at >= $4)" : ""}
+        and not exists (select 1 from credit_resumed r where r.subject in ('*', payer.subject) and r.at >= $4)
       on conflict (bot) do update set subject = excluded.subject, day = excluded.day, at = now()`,
     [bot, refused.endUser ?? null, utcDay(since), new Date(since - RESUME_SKEW_MS)]);
     if (rowCount) console.log(JSON.stringify({ type: "bot_credit_out", bot, day: utcDay(since) }));

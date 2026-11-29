@@ -40,10 +40,11 @@ import { SafetyRow } from "./safety";
 import { WebhooksRow } from "./webhooks";
 import { publicLinkKey } from "./public-link";
 import { ConfigRow } from "./config";
-import { SecretsRow } from "./secrets";
+import { SecretsRow, YourSecretsRow } from "./secrets";
 import { UnsavedBar } from "./page/unsaved-bar";
 import { useLinkedRow } from "./linked-place";
 import { SettingsWindow, WindowRow, type WindowOpening } from "./settings-window";
+import { TransferRow } from "./transfer";
 import { UnsavedDock, useUnsavedBlock } from "./unsaved-tabs";
 
 import {T, useI18n} from "@/i18n";
@@ -92,7 +93,7 @@ function Row({ place, title, hint, error, column, children }: { place: "name" | 
  */
 export function SettingsPanel({ bot, onSwitchApp, secret }: { bot: Bot; onSwitchApp: () => void; secret?: string | undefined }) {
   // A shared bot's collaborator (src/api/sharing.ts) changes its settings, but not its Discord app, its secrets or
-  // webhooks, nor deletes it: those are its owner's.
+  // webhooks, nor deletes it: those are its owner's. Secrets they set themselves stay theirs to remove.
   const collaborator = collaborates(bot);
   const app = useApp(collaborator ? null : bot.app?.id ?? null);
   // One Discord settings list: each block saves at once, or is a row that opens a window with its own unsaved changes
@@ -107,6 +108,8 @@ export function SettingsPanel({ bot, onSwitchApp, secret }: { bot: Bot; onSwitch
         <VoiceRow bot={bot} />
         <ConfigRow bot={bot} />
         <SafetyRow bot={bot} />
+        {/* Their own keys (after a transfer, the old owner's): theirs to remove. */}
+        <YourSecretsRow bot={bot} />
       </div>
     </UnsavedDock>
   );
@@ -125,6 +128,8 @@ export function SettingsPanel({ bot, onSwitchApp, secret }: { bot: Bot; onSwitch
         <SecretsRow key={secret} bot={bot} asked={secret} />
         <SafetyRow bot={bot} />
         <WebhooksRow bot={bot} />
+        {/* Just above Delete bot (in Pause, download or delete), as quiet as it: a grey button, never a primary one. */}
+        <TransferRow bot={bot} />
         <MoreRow bot={bot} />
       </div>
     </UnsavedDock>

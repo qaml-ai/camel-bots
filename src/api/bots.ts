@@ -1,3 +1,4 @@
+import { hasTransferSchema } from "../app/transfer-schema.ts";
 import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, copyKeys, liveConfigDeclaration, previewConfigScope, testSettings, testSettingsAreLive, type ConfigEdit } from "../app/bot-config.ts";
@@ -18,6 +19,7 @@ import {
 import { bundleBot, BundleError, BUNDLE_LIMITS, codeOf, loadScript, typecheck, type Builds, type CodeExecutor } from "../runtime/index.ts";
 import type { BuildsLike } from "../runtime/build.ts";
 import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
+import { liveTransfer, type TransferSummary } from "./bot-transfers.ts";
 import { AgentRefusedError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
@@ -52,7 +54,7 @@ import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUs
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { ExportTooLarge, exportBotData } from "../app/export.ts";
-import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, notAddedChannel } from "../discord/manage.ts";
+import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, memberPermissions, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
 import { commandPath, fileTypeFits, findCommand, mergeServerCommands, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
@@ -802,21 +804,22 @@ export class Bots {
    * The bot, when `user` owns it; else not found (whether or not it exists), and for a shared bot's collaborator 403
    * owner_only: what only its owner may do (src/api/sharing.ts OWNER_ONLY) goes through here.
    */
-  async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
-    const { rows } = await this.deps.db.query(`select bot, preview_generation, owner = $2 as mine from app_bots b where bot = $1 and ${workedBy("b", "$2")}`, [bot, user]);
+  async owned(user: string, bot: string, sql?: Sql): Promise<{ bot: string; previewGeneration: number }> {
+    const { rows } = await (sql ?? this.deps.db).query(`select bot, preview_generation, owner = $2 as mine from app_bots b where bot = $1 and ${workedBy("b", "$2")} ${sql ? "for update" : ""}`, [bot, user]);
     if (!rows[0]) throw notFound("No such bot");
     if (!rows[0].mine) throw ownerOnly("do that");
     return { bot, previewGeneration: rows[0].preview_generation };
   }
 
   /** The bot, when `user` may work on it: they own it, or it is shared and they collaborate on it; else not found. */
-  async worked(user: string, bot: string): Promise<{ bot: string; previewGeneration: number; owner: string }> {
-    const { rows } = await this.deps.db.query(`select bot, preview_generation, owner from app_bots b where bot = $1 and ${workedBy("b", "$2")}`, [bot, user]);
+  async worked(user: string, bot: string, sql?: Sql): Promise<{ bot: string; previewGeneration: number; owner: string }> {
+    const { rows } = await (sql ?? this.deps.db).query(`select bot, preview_generation, owner from app_bots b where bot = $1 and ${workedBy("b", "$2")} ${sql ? "for share of b" : ""}`, [bot, user]);
     if (!rows[0]) throw notFound("No such bot");
     return { bot, previewGeneration: rows[0].preview_generation, owner: rows[0].owner };
   }
 
   async list(user: string, only?: string, { ownServers = false, dashboard = false } = {}) {
+    const transfers = await hasTransferSchema(this.deps.db);
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
@@ -836,10 +839,13 @@ export class Bots {
         a.entry_point_command as app_entry_point, a.oauth_redirect as app_redirect, a.activity_seen_at is not null as app_activity_seen,
         v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms,
         sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at,
-        sh.bot is not null as shared, b.owner, ou.name as owner_name
+        sh.bot is not null as shared, b.owner, ou.name as owner_name,
+        ${transfers ? "t.expires_at as transfer_until, t.to_person as transfer_to, tu.name as transfer_to_name" : "null as transfer_until"}
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
         left join bot_shares sh on sh.bot = b.bot left join users ou on ou.id = b.owner
+        ${transfers ? `left join bot_transfers t on t.bot = b.bot and $1 in (t.from_owner, t.to_person) and ${liveTransfer}
+        left join users tu on tu.id = t.to_person` : ""}
       -- Theirs, and the shared bots they collaborate on (src/api/sharing.ts).
       where ${workedBy("b", "$1")} and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
@@ -938,7 +944,12 @@ export class Bots {
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
       // A shared bot: whether the person owns it or collaborates on it, and whose it is. Absent for one nobody shared.
-      ...(row.shared ? { sharing: { role: (row.owner === user ? "owner" : "collaborator") as BotRole, owner: row.owner as string, ownerName: (row.owner_name as string | null) ?? null } } : {}),
+      ...(row.shared ? { sharing: { role: (row.owner === user ? "owner" : "collaborator") as BotRole, owner: row.owner as string, ownerName: (row.owner_name as string | null) ?? null,
+        transfer: row.transfer_until ? {
+          direction: row.owner === user ? "outgoing" : "incoming",
+          person: row.owner === user ? { id: row.transfer_to, name: row.transfer_to_name } : { id: row.owner, name: row.owner_name },
+          expiresAt: iso(row.transfer_until),
+        } satisfies TransferSummary : null } } : {}),
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -1277,18 +1288,22 @@ export class Bots {
   }
 
   /** A bot's secrets for its page: names and when each was set, never a value. */
-  async secrets(user: string, bot: string): Promise<{ secrets: SecretListing[]; max: number; available: boolean }> {
-    await this.owned(user, bot);
-    const { secrets } = this.deps;
-    return { secrets: secrets ? await secrets.list(bot) : [], max: SECRET_LIMITS.count, available: !!secrets };
+  async secrets(user: string, bot: string) {
+    return transaction(this.deps.db, async sql => {
+      const { owner } = await this.worked(user, bot, sql);
+      const { secrets } = this.deps;
+      return { secrets: secrets ? await secrets.list(bot, owner === user ? undefined : user, sql) : [],
+        max: SECRET_LIMITS.count, available: !!secrets, ...(owner !== user && { mine: true as const }) };
+    });
   }
 
   /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
   async setSecret(user: string, bot: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<SecretListing> {
     await this.owned(user, bot);
     let saved: SecretListing;
-    try { saved = await this.secretsOn().set(bot, name, value, hosts, inBody); }
+    try { saved = await this.secretsOn().set(bot, name, value, hosts, inBody, user); }
     catch (error) {
+      if (error instanceof SecretError && error.code === "owner_only") throw ownerOnly("change secrets");
       if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
       throw error;
     }
@@ -1298,13 +1313,13 @@ export class Bots {
   }
 
   async removeSecret(user: string, bot: string, name: string, approvedAt?: Date): Promise<void> {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     const secrets = this.secretsOn();
-    if (!await secrets.remove(bot, name, approvedAt)) {
-      if (approvedAt && (await secrets.names(bot)).includes(name)) {
-        throw new ApiError(409, "secret_changed", "This secret was saved again after you approved removing it. Check Secrets and approve a new removal if you still want to remove it.");
-      }
-      throw notFound(`${bot} has no secret ${name}`);
+    try {
+      if (!await secrets.remove(bot, name, approvedAt, user)) throw notFound(`${bot} has no secret ${name}`);
+    } catch (error) {
+      if (error instanceof SecretError && error.code === "secret_changed") throw new ApiError(409, error.code, error.message);
+      throw error;
     }
     await recordChange(this.deps.db, bot, user, "secret_removed", { name });
   }
@@ -1517,19 +1532,28 @@ export class Bots {
    * deleted_bots, with `via` (its page, or camel-builder's delete_bot), for its owner's camel-builder (`deleted`).
    */
   async remove(user: string, bot: string, via: DeletedBot["via"]) {
-    const { previewGeneration } = await this.owned(user, bot);
-    // A banned bot is kept as it is, for the team (src/app/bans.ts).
-    await assertBotNotBanned(this.deps.db, bot);
-    // Noted first, before the bot leaves camel-builder's /bot and its list: a turn under way that looks for it then hears
-    // who deleted it, not "No bot". A note can't fail the delete. A delete that fails while the bot's profile is still
-    // there (camel-builder still finds it) takes its note back; asked again, it notes it again.
-    await this.deps.db.query(`
-      with pruned as (delete from deleted_bots where deleted_at < now() - interval '${DELETED_KEEP}')
-      insert into deleted_bots (bot, owner, name, via)
-      select $1, $2, coalesce((select name from discord_bots where bot = $1), $1), $3 on conflict (bot) do nothing`, [bot, user, via])
-      .catch(error => console.error(JSON.stringify({ type: "deleted_bot_note_failed", bot, error: (error as Error).message })));
+    // Claim the deletion as the current owner before any destructive work. A transfer locks the same row.
+    const { previewGeneration } = await transaction(this.deps.db, async sql => {
+      const access = await this.owned(user, bot, sql);
+      await assertBotNotBanned(sql, bot);
+      await sql.query("savepoint deletion_note");
+      try {
+        await sql.query(`with pruned as (delete from deleted_bots where deleted_at < now() - interval '${DELETED_KEEP}')
+          insert into deleted_bots (bot, owner, name, via)
+          select $1, $2, coalesce((select name from discord_bots where bot = $1), $1), $3 on conflict (bot) do nothing`, [bot, user, via]);
+      } catch (error) {
+        await sql.query("rollback to savepoint deletion_note");
+        console.error(JSON.stringify({ type: "deleted_bot_note_failed", bot, error: (error as Error).message }));
+      }
+      if (await hasTransferSchema(this.deps.db, sql)) {
+        await sql.query("update app_bots set deleting_at = now() where bot = $1", [bot]);
+        await sql.query("update bot_transfers set ended_at = now(), outcome = 'cancelled' where bot = $1 and ended_at is null", [bot]);
+      }
+      return access;
+    });
     try { await this.erase(bot, previewGeneration); }
     catch (error) {
+      if (await hasTransferSchema(this.deps.db)) await this.deps.db.query("update app_bots set deleting_at = null where bot = $1", [bot]);
       await this.deps.db.query("delete from deleted_bots where bot = $1 and exists (select 1 from discord_bots where bot = $1)", [bot])
         .catch(undo => console.error(JSON.stringify({ type: "deleted_bot_note_failed", bot, error: (undo as Error).message })));
       throw error;
@@ -1625,7 +1649,7 @@ export class Bots {
           : `${current!.name} is ${known.is}, so Camel's app can't use it. Rename your bot in Settings first. That renames your Discord app too.`);
       }
     }
-    try { await moveBot(this.deps.admin, bot, app); }
+    try { await moveBot(this.deps.admin, bot, app, user); }
     catch (error) {
       // Under the app all the same when only a sync after the move failed (moving it there again resyncs): it takes the
       // app's name. Nothing changes when it never got there.
@@ -1793,7 +1817,7 @@ export class Bots {
     let bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null = null;
     if (record.bot) {
       const profile = await this.deps.admin.directory.bot(record.bot);
-      await this.deps.admin.directory.leaveApp(record.bot);
+      await this.deps.admin.directory.leaveApp(record.bot, { app, owner: user }).catch(error => { throw this.conflict(error); });
       await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [record.bot]);
       bot = { id: record.bot, name: profile?.name ?? record.bot };
       // Its name came from its app's. On the camel app it's its command, so a known one (a popular bot's: an app
@@ -3535,7 +3559,7 @@ export class Bots {
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
     // Every channel, too, is checked against the listing: it fails as a channel would where the app isn't.
-    const listing = await this.guildChannels(guild, bot);
+    const listing = await this.guildChannels(guild, bot, options.by);
     const infos = await Promise.all(wanted.map(id => this.channel(guild, id, bot, listing, options)));
     const previous = this.binding.get(bot) ?? Promise.resolve();
     // The channels it wasn't in yet (every channel: whether it wasn't in all of them), for the change log.
@@ -3570,7 +3594,7 @@ export class Bots {
     else if (added.length) await recordChange(this.deps.db, bot, options.by, "channel_added", { guild, ...(added.length === 1 ? { channel: added[0] } : { channels: added }) });
     // Its first go-live (src/api/first-users.ts), with where its hello would go: the channel picked, or in every channel,
     // #general, else the server's system channel, else the first it can view (asked only at its first go-live).
-    const hello = all ? async () => helloChannelOf(listing.channels, await this.systemChannel(guild, bot))?.id ?? null : wanted[0]!;
+    const hello = all ? async () => helloChannelOf(listing.channels, await this.systemChannel(guild, bot, options.by))?.id ?? null : wanted[0]!;
     await (options.public ? undefined : this.deps.firstUsers?.wentLive(bot, owner, guild, hello))
       ?.catch(error => console.error(JSON.stringify({ type: "went_live_failed", bot, error: (error as Error).message })));
     if (this.deps.journey) await this.deps.journey.safely(() => this.deps.journey!.milestoneForBot(bot, "bot_added_to_server"));
@@ -3578,11 +3602,13 @@ export class Bots {
   }
 
   /**
-   * An install its owner authorized on Discord's screen (the install callback), kept in bot_installs: the ChatGPT app's
+   * An install this person authorized on Discord's screen (the install callback), kept in bot_installs: the ChatGPT app's
    * card offers that server again, and picks the channel for a bot added a moment ago. `via`: where its link was made.
    */
-  async recordInstall(owner: string, bot: string, guild: string, app: string | null, via: string | null): Promise<void> {
-    await this.deps.db.query("insert into bot_installs (guild, owner, bot, app, via) values ($1, $2, $3, $4, $5)", [guild, owner, bot, app, via]);
+  async recordInstall(owner: string, bot: string, guild: string, app: string | null, via: string | null, verified: boolean): Promise<void> {
+    const transfers = await hasTransferSchema(this.deps.db);
+    await this.deps.db.query(`insert into bot_installs (guild, owner, bot, app, via${transfers ? ", installer_verified_at" : ""})
+      select $1, id, $3, $4, $5${transfers ? ", case when $6::boolean then now() end" : ""} from users where id = $2`, [guild, owner, bot, app, via, ...(transfers ? [verified] : [])]);
   }
 
   /**
@@ -3715,15 +3741,15 @@ export class Bots {
    * shared one. Private channels it can't view are left out (`guildChannels`): picking one would add the bot where it
    * hears nothing.
    */
-  async channels(guild: string, bot?: string, options: { voice?: boolean } = {}): Promise<Array<{ id: string; name: string; category: string | null; voice?: true }>> {
-    const listing = await this.guildChannels(guild, bot);
+  async channels(guild: string, bot?: string, options: { voice?: boolean; actor?: string } = {}): Promise<Array<{ id: string; name: string; category: string | null; voice?: true }>> {
+    const listing = await this.guildChannels(guild, bot, options.actor);
     // `voice`: its voice and stage channels too, after the text ones, whose text chat the bot can be in.
     return options.voice ? [...listing.channels, ...listing.voice.map(channel => ({ ...channel, voice: true as const }))] : listing.channels;
   }
 
   /** A server's system channel (where Discord says who joined), as the bot's app sees the server; null when none, or unknown. */
-  async systemChannel(guild: string, bot?: string): Promise<string | null> {
-    const { rest } = await this.guildChannels(guild, bot);
+  async systemChannel(guild: string, bot?: string, actor?: string): Promise<string | null> {
+    const { rest } = await this.guildChannels(guild, bot, actor);
     const found = await rest.get<{ system_channel_id?: string | null }>(`/guilds/${guild}`).catch(() => null);
     return found?.system_channel_id ?? null;
   }
@@ -3732,18 +3758,30 @@ export class Bots {
    * `channels`, the ids of the text channels left out because the app can't view them (only while Discord still lists
    * them: from 2026-11-16 GET /guilds/{id}/channels omits them itself), and the REST client and own app used.
    */
-  private async guildChannels(guild: string, bot?: string) {
+  private async guildChannels(guild: string, bot?: string, actor?: string) {
     const app = bot ? (await this.deps.admin.directory.bot(bot))?.app : undefined;
-    const key = `${app ?? ""}:${guild}`;
+    const key = JSON.stringify([app, guild, actor && bot, actor]);
     const pending = this.listings.get(key);
     if (pending) return pending;
-    const listing = this.listGuildChannels(guild, app ?? undefined);
+    const listing = this.listGuildChannels(guild, app ?? undefined, actor && bot ? rest => rest.within({ who: () => bot, actor: () => actor }) : undefined);
     this.listings.set(key, listing);
     try { return await listing; }
     finally { if (this.listings.get(key) === listing) this.listings.delete(key); }
   }
 
   /** The REST client of the bot's app (its own app's when it has one, else the shared one), with nothing asked of Discord. */
+  /** An MCP grant has no Discord user token. Verify Manage Server with the bot's view of the member. */
+  async managesInstallServer(person: string, app: string | null, guild: string, bot: string): Promise<boolean> {
+    const rest = await this.restOf(app);
+    const options = { retries: 0, who: () => bot, actor: () => person, remember: false };
+    const server = await rest.get<{ id: string; owner_id: string; roles: RawRole[] }>(`/guilds/${guild}`, options);
+    if (server.id !== guild) return false;
+    if (server.owner_id === person) return true;
+    const member = await rest.get<{ roles: string[]; communication_disabled_until?: string }>(`/guilds/${guild}/members/${person}`, options);
+    return memberPermissions({ id: guild, owner: server.owner_id }, server.roles,
+      { id: person, roles: member.roles, timedOutUntil: Date.parse(member.communication_disabled_until ?? "") }, null).includes("manageServer");
+  }
+
   private async appRest(bot: string): Promise<{ rest: DiscordRest; app: string | null }> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     return { rest: await this.restOf(app), app };

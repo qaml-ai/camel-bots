@@ -888,7 +888,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return fail("This link is for someone else's bot. Open it signed in to Discord as the bot's owner.");
     }
     const { guildId, guild, legacyWebhook } = installed;
-    await bots.recordInstall(claim.u, bot, guildId, app ?? null, claim.v ?? null).catch(error => failed("record", { guild: guildId, error: (error as Error).message }));
+    // Only Discord's identified installer can use this record to authorize a later MCP add.
+    await bots.recordInstall(installed.installer?.id ?? claim.u, bot, guildId, app ?? null, claim.v ?? null, !!installed.installer)
+      .catch(error => failed("record", { guild: guildId, error: (error as Error).message }));
     if (!app) {
       await directory.guildInstalled(guildId, installed.guildName ?? "").catch(error => failed("guild_installed", { guild: guildId, error: (error as Error).message }));
     }
@@ -1914,6 +1916,32 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // Shared bots (src/api/sharing.ts): its owner shares it and invites people with a link; they and its owner keep their
   // own camel-builder chats, and its manager agent writes its code (src/api/bot-managers.ts).
   const sharing = () => builder().sharing;
+  route("GET", "/api/bots/:id/transfer/check", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    return ok(S.TransferCheck, await sharing().transfers.check(user, params.id, new URL(request.url).searchParams.get("to")));
+  });
+  route("POST", "/api/bots/:id/transfer", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    const { to, confirm } = await body(request, S.SendTransfer,
+      issue => issue.path[0] === "confirm" ? new ApiError(400, "confirm_mismatch", "Type the confirmation to send this transfer.") : undefined);
+    return ok(S.SentTransfer, { transfer: await sharing().transfers.send(user, params.id, to, confirm) });
+  });
+  route("DELETE", "/api/bots/:id/transfer", async (_request, params, context) => {
+    await sharing().transfers.cancel(signedIn(context).user.id, params.id);
+    return new Response(null, { status: 204 });
+  });
+  route("POST", "/api/bots/:id/transfer/accept", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    const { id } = await body(request, S.AnswerTransfer);
+    await sharing().transfers.respond(user, params.id, id, true);
+    return ok(S.AcceptedTransfer, { bot: await oneBot(user, await bots.get(user, params.id)) });
+  });
+  route("POST", "/api/bots/:id/transfer/decline", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    const { id } = await body(request, S.AnswerTransfer);
+    await sharing().transfers.respond(user, params.id, id, false);
+    return new Response(null, { status: 204 });
+  });
   route("GET", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().view(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().share(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().unshare(signedIn(context).user.id, params.id)));
@@ -2223,7 +2251,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
 const PictureUpload = z.object({ id: z.string(), width: z.number(), height: z.number(), url: z.string() }).meta({ id: "PictureUpload" });
 const PictureList = z.object({ pictures: PictureUpload.extend({ bytes: z.number(), at: z.string() }).array(), used: z.number(), max: z.number() }).meta({ id: "PictureList" });
-export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string | string[] }> = [
+export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; requiredQuery?: string[]; produces?: string | string[] }> = [
   { method: "POST", path: "/api/servers/{guildId}/bots/{botId}/pictures", summary: "Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed when image moderation is unavailable", query: { preview: "true for the owner's or editor's selected test server" }, response: PictureUpload },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/pictures", summary: "This server's pictures and quota use, newest first, with fresh 10-minute private links; previews count and list only their own test server. The same rights as uploading", query: { preview: "true for the selected test server" }, response: PictureList },
   { method: "DELETE", path: "/api/servers/{guildId}/bots/{botId}/pictures/{id}", summary: "Remove a picture and delete its stored object immediately; posted Discord copies remain. The same rights as uploading", query: { preview: "true for the selected test server" }, response: S.Ok },
@@ -2357,13 +2385,13 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/bots/{id}/config/test-settings", summary: "Copy the chosen test settings to the live bot. Returns 409 not_published before publishing or 409 config_conflict if a selected key is no longer offered or its test value changed", body: S.CopyTestSettings, response: S.BotConfig },
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: PreviewConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
-  { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
+  { method: "GET", path: "/api/bots/{id}/secrets", summary: "List secret metadata. Owners see every secret and who set it. Editors see only secrets they set.", response: S.BotSecrets },
   { method: "GET", path: "/api/bots/{id}/secrets/{name}/ask", summary: "What camel-builder's waiting request for this secret asks for (its hosts and body setting), for the bot's owner", response: S.SecretAsk },
   {
     method: "PUT", path: "/api/bots/{id}/secrets/{name}", body: S.SetBotSecret, response: S.BotSecret,
     summary: "Add a secret, or give it a new value (kept encrypted; its code reads it as ctx.secrets.NAME, which only ctx.fetch sends). 400 invalid_name or invalid_value; 409 too_many past 10; 503 secrets_unavailable without a vault",
   },
-  { method: "DELETE", path: "/api/bots/{id}/secrets/{name}", summary: "Remove a secret", status: 204 },
+  { method: "DELETE", path: "/api/bots/{id}/secrets/{name}", summary: "Remove a secret as the bot owner or an editor who set it", status: 204 },
   { method: "GET", path: "/api/bots/{id}/files/{path}", summary: "One file of the saved code (path may contain /)", response: S.FileContent },
   { method: "POST", path: "/api/bots/{id}/check", summary: "Bundle and typecheck the saved code: its manifest and handlers, or its problems", response: S.CheckResult },
   { method: "POST", path: "/api/bots/{id}/preview", summary: "Run the saved code for one event against the bot's preview database, in its test channel's transcript; Discord actions are recorded, not sent", body: S.PreviewRequest, response: S.PreviewRun },
@@ -2408,7 +2436,12 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/public-bots/{code}/terms", summary: "Public Terms: owner text or null for the ready-made text, and date. No released facts", response: S.PublicBotText },
   { method: "GET", path: "/api/public-bots/{code}/privacy", summary: "Public Privacy: owner text or null for the ready-made text, date, and released facts only for ready-made text", response: S.PublicBotText },
   { method: "POST", path: "/api/public-bots/{code}/report", summary: "Report a public bot. No account needed; usual mutation CSRF headers required. At most five reports per client per minute", body: S.PublicBotReport, status: 204 },
-  { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else", response: S.BotSharing },
+  { method: "GET", path: "/api/bots/{id}/transfer/check", summary: "Owner only. Preview name_taken, not_on_app_team and too_soon, plus voice_live and made_with_renewing for this bot. Editor account limits are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable.", query: { to: "User id of a current editor" }, requiredQuery: ["to"], response: S.TransferCheck },
+  { method: "POST", path: "/api/bots/{id}/transfer", summary: "Offer ownership to a current editor for seven days. The owner confirms with the editor’s Discord username or the bot name if no username is saved. Success lists current blockers to accepting by code. Send can return 400 confirm_mismatch, 409 not_editor, banned, too_soon, transfer_exists, rate_limited or discord_unavailable, or 503 transfers_unavailable.", body: S.SendTransfer, response: S.SentTransfer },
+  { method: "DELETE", path: "/api/bots/{id}/transfer", summary: "Cancel the current owner's waiting transfer. Returns 404 if none is waiting.", status: 204 },
+  { method: "POST", path: "/api/bots/{id}/transfer/accept", summary: "Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A cap refusal includes count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable.", body: S.AnswerTransfer, response: S.AcceptedTransfer },
+  { method: "POST", path: "/api/bots/{id}/transfer/decline", summary: "Decline a waiting transfer as its recipient.", body: S.AnswerTransfer, status: 204 },
+  { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, its editors and their usernames. The owner sees pending named invites oldest first, transfer problems for each editor and whether the bot’s Made with camelAI line is hidden now. The sender and recipient see their waiting transfer, its current problems and facts.", response: S.BotSharing },
   { method: "PUT", path: "/api/bots/{id}/sharing", summary: "Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator", response: S.BotSharing },
   { method: "DELETE", path: "/api/bots/{id}/sharing", summary: "Unshare the bot (its owner): its editors leave and pending invites are revoked, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator", response: S.BotSharing },
   { method: "GET", path: "/api/bots/{id}/editor-invite-card", summary: "The editor invite made by this approval card, for its owner", query: { card: "The reference from the approved call" }, response: S.EditorInviteCard },

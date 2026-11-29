@@ -332,6 +332,7 @@ export class AppGateways {
       if (this.#stopped) return;
       const connection = this.#connections.get(app.applicationId);
       if (connection) {
+        connection.owner = app.owner;
         connection.name = app.name;
         connection.readsPresence = app.readsPresence;
       }

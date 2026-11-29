@@ -36,6 +36,7 @@ export const BOT_PAGE_PLACES = {
   "public-link": { tab: "share", label: "Share" },
   // Editors: its dialogs.
   "add-editor": { tab: "editors", label: "Add an editor" },
+  transfer: { tab: "editors", label: "Transfer ownership" },
   history: { tab: "editors", label: "Who changed what" },
 } as const satisfies Record<string, { tab: BotPageTab; label: string }>;
 
@@ -60,7 +61,7 @@ export function botPagePlaceOf({ open, tab, setup }: { open?: unknown; tab?: unk
 export function botPagePath(botId: string, place?: BotPagePlace, extra: { server?: string; secret?: string; stop?: SafetyKind } = {}): string {
   const search = new URLSearchParams();
   if (place) {
-    search.set("tab", BOT_PAGE_PLACES[place].tab);
+    if (place !== "transfer") search.set("tab", BOT_PAGE_PLACES[place].tab);
     if (!isTabPlace(place)) search.set("open", place);
   }
   if (extra.server) search.set("server", extra.server);

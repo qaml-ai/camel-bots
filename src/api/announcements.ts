@@ -1,3 +1,4 @@
+import { hasTransferSchema } from "../app/transfer-schema.ts";
 import { CREATOR_OFFER_SQL } from "../app/creator-sql.ts";
 import type { Db } from "../db.ts";
 import { opsEvent } from "../ops/events.ts";
@@ -20,8 +21,8 @@ export const PAGES_BACKFILL_DONE_KEY = "bot_pages_backfill_done";
  * rows aren't pruned today. app_booted_at instead records the first signed-in web app load (/api/me/booted), kept
  * for good. It measures an actual web visit at least 12 hours old, not an MCP connection or a visit count.
  */
-export const ANNOUNCEMENT_SQL = `
-  ${CREATOR_OFFER_SQL} as announcement_creator_offer,
+export const ANNOUNCEMENT_SQL = (transfers: boolean) => `
+  ${CREATOR_OFFER_SQL(transfers)} as announcement_creator_offer,
   exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = users.id) as announcement_live_bot,
   exists (select 1 from app_bots b join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
     where b.owner = users.id and v.manifest @> '{"listen": true}') as announcement_voice_bot,
@@ -40,7 +41,7 @@ export function announcementsOf(row: { announcement_creator_offer?: boolean; ann
 
 /** The announcements `user` gets now, from the database. */
 export async function announcements(db: Db, user: string): Promise<Announcement[]> {
-  const { rows } = await db.query(`select ${ANNOUNCEMENT_SQL} from users where id = $1`, [user]);
+  const { rows } = await db.query(`select ${ANNOUNCEMENT_SQL(await hasTransferSchema(db))} from users where id = $1`, [user]);
   return announcementsOf(rows[0]);
 }
 

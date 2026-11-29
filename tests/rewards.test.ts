@@ -1,3 +1,4 @@
+import { forgetEventMembers } from "../src/ops/events.ts";
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { AppDmsStopped } from "../src/discord/dm-stops.ts";
@@ -652,4 +653,92 @@ test("different codes share one UTC monthly limit, including unpaid and concurre
   assert.ok(takeLimitHits().some(hit => hit.limit === "code_monthly"));
   f.time(new Date("2026-12-01T00:00:00Z"));
   assert.deepEqual(await f.service.redeem(f.user, "THREE"), { credits: 50, waiting: true });
+});
+
+test("delayed use earns for its owner at the time, and transferred bots only earn for new people and servers", async () => {
+  const f = await fixture(), server = await guild(), person = (await f.use({ guild: server }))!;
+  const receiver = await owner();
+  await db.query("insert into bot_transfers(id,bot,from_owner,to_person,ended_at,outcome) values($1,$2,$3,$4,$5,'accepted')",
+    [randomUUID(), f.bot, f.user, receiver, START]);
+  await db.query("update app_bots set owner=$2 where bot=$1", [f.bot, receiver]);
+  await f.service.round();
+  assert.deepEqual((await ledger()).map(r => r.user_id), [f.user, f.user]);
+  assert.equal((await f.service.summary(receiver)).live, false);
+  await referral(receiver, f.user);
+  f.time(new Date(START.getTime() + DAY));
+  await f.use({ guild: server, person });
+  const next = (await f.use({ guild: await guild() }))!;
+  await f.service.round();
+  assert.deepEqual((await ledger()).filter(r => r.user_id === receiver).map(r => r.kind).sort(), ["person", "server"]);
+  assert.deepEqual(await ofKind("friend_bot"), []);
+  await signup(next, new Date(START.getTime() + DAY));
+  await bot(next);
+  await f.service.round();
+  assert.deepEqual(await ofKind("maker"), []);
+  await bot(receiver);
+  await f.service.round();
+  assert.equal((await ofKind("friend_bot")).length, 2);
+});
+
+test("successive owners earn only for first-time people and servers, including unpaid and anonymized use", async () => {
+  const f = await fixture({}, false);
+  const server = await guild(), oldServer = await guild();
+  const { rows: [clock] } = await db.query("select now() - interval '31 days' as past");
+  const firstTransfer = new Date(Math.max(START.getTime(), clock.past.getTime() + 32 * DAY));
+  const person = await f.use({ guild: server, at: firstTransfer });
+  await db.query("update bot_events set at = at + interval '1 microsecond' where user_id=$1", [person]);
+  const forgotten = await f.use({ guild: oldServer, at: clock.past });
+  await f.service.round(); // These events predate the reward cursor and never earned.
+  assert.deepEqual(await ledger(), []);
+  await forgetEventMembers(db);
+  assert.equal((await db.query("select user_id from bot_events where guild=$1", [oldServer])).rows[0].user_id, null);
+
+  const second = await owner(), third = await owner();
+  const transfer = async (from: string, to: string, at: Date) => {
+    await db.query("insert into bot_transfers(id,bot,from_owner,to_person,ended_at,outcome) values($1,$2,$3,$4,$5,'accepted')",
+      [randomUUID(), f.bot, from, to, at]);
+    await db.query("update app_bots set owner=$2 where bot=$1", [f.bot, to]);
+  };
+  await transfer(f.user, second, firstTransfer);
+  // The prior use and the swap can fall in the same JavaScript millisecond.
+  await db.query("update bot_transfers set ended_at = ended_at + interval '2 microseconds' where bot=$1", [f.bot]);
+  f.time(new Date(firstTransfer.getTime() + DAY));
+  await f.use({ person, guild: oldServer });
+  await f.use({ person: forgotten, guild: server });
+  await f.service.round();
+  assert.deepEqual(await ledger(), []);
+  const middleServer = await guild();
+  const middlePerson = await f.use({ guild: middleServer });
+  await db.query("update users set rewards_blocked_at=now() where id=$1", [second]);
+  await f.service.round();
+  await transfer(second, third, new Date(firstTransfer.getTime() + 8 * DAY));
+  f.time(new Date(firstTransfer.getTime() + 9 * DAY));
+  await f.use({ person: middlePerson, guild: middleServer });
+  await f.use({ person: forgotten, guild: server });
+  const newServer = await guild(), newPerson = (await f.use({ guild: newServer }))!;
+  await f.service.round();
+  assert.deepEqual((await ledger()).map(r => [r.user_id, r.subject]).sort(),
+    [[third, rewardPerson(third, newPerson)], [third, newServer]].sort());
+});
+
+test("one bot shares the UTC month's person and server caps across successive owners", async () => {
+  const f = await fixture({ monthlyCredits: 0 });
+  const receiver = await owner();
+  for (const kind of ["person", "server"] as const) {
+    await db.query(`insert into credit_rewards(key,user_id,kind,subject,bot,credits,earned_at)
+      select $1 || i, $2, $1, 'past' || i, $3, $4, $5 from generate_series(1,$6::int) i`,
+      [kind, f.user, f.bot, REWARDS[kind].credits, START, REWARDS[kind].cap - 1]);
+  }
+  await db.query("insert into bot_transfers(id,bot,from_owner,to_person,ended_at,outcome) values($1,$2,$3,$4,$5,'accepted')",
+    [randomUUID(), f.bot, f.user, receiver, START]);
+  await db.query("update app_bots set owner=$2 where bot=$1", [f.bot, receiver]);
+  f.time(new Date(START.getTime() + DAY));
+  await f.use({ guild: await guild() });
+  await f.use({ guild: await guild() });
+  await f.service.round();
+  assert.deepEqual((await ledger()).filter(row => row.user_id === receiver).map(row => row.kind).sort(), ["person", "server"]);
+  f.time(new Date("2026-12-01T12:00:00Z"));
+  await f.use({ guild: await guild() });
+  await f.service.round();
+  assert.deepEqual((await ledger()).filter(row => row.user_id === receiver).map(row => row.kind).sort(), ["person", "person", "server", "server"]);
 });

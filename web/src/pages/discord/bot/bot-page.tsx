@@ -44,6 +44,7 @@ import { SettingsPanel } from "./settings";
 import { SharePanel } from "./share";
 import { EditorsSection, sharingKey } from "./sharing";
 import { SwitchAppDialog } from "./switch-app";
+import { TransferHost, TransferNotice } from "./transfer";
 import { useAppServers } from "./use-app-servers";
 import { VersionsPanel } from "./versions";
 
@@ -61,6 +62,8 @@ const tabOf = (search: { open?: unknown; tab?: unknown; setup?: unknown }): Sect
   const place = botPagePlaceOf(search);
   return place ? BOT_PAGE_PLACES[place].tab : null;
 };
+/** The line under its name that says how it's doing: where the focus goes when what had it is gone. */
+const STATUS_LINE = "bot-status";
 /** Discord's small grey count, as beside a list's name. */
 const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-xs leading-4 font-bold text-dc-strong tabular-nums";
 
@@ -113,7 +116,13 @@ function BotContent({ bot }: { bot: ReturnType<typeof useBot> }) {
         </div>
       </div>
     );
-  return <Page key={bot.data.id} bot={bot.data} loaded={!bot.isPlaceholderData} />;
+  // Its transfer's dialogs, for the notice, Settings' row, the Editors tab and a link's `?open=transfer` (transfer.tsx).
+  // Closed with what opened them gone, the focus goes to the line that says how it's doing.
+  return (
+    <TransferHost key={bot.data.id} bot={bot.data} fallback={() => document.getElementById(STATUS_LINE)?.focus()}>
+      <Page key={bot.data.id} bot={bot.data} loaded={!bot.isPlaceholderData} />
+    </TransferHost>
+  );
 }
 
 function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
@@ -254,7 +263,7 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
           <div className="grid min-w-60 flex-1 gap-1">
             <h2 className="text-2xl font-bold text-dc-strong">{bot.name}</h2>
             {/* Each part wraps as a whole, spaced apart rather than with "·". */}
-            <p ref={statusRef} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground outline-none">
+            <p id={STATUS_LINE} ref={statusRef} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground outline-none">
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                 {status.dot ? <span aria-hidden data-dot={status.dot} className={cn("size-2.5 rounded-full", status.dot === "green" ? "bg-success" : "bg-warning")} /> : null}
                 {status.text}
@@ -291,6 +300,8 @@ function Page({ bot, loaded }: { bot: Bot; loaded: boolean }) {
             </Tip>
           </div>
         </div>
+        {/* A transfer of its ownership, waiting: the editor it's for reviews it from here; its owner can cancel. */}
+        <TransferNotice bot={bot} editorsOpen={shown === "editors"} />
         <BotProblems bot={bot} servers={servers} waiting={waiting} onWait={waitFor} onSwitchApp={() => setSwitching(true)} onFixed={onFixed} openToken={search.fix === "token"} settingsOpen={shown === "settings"} />
         <NotInDiscord bot={bot} onPick={() => setAdding(true)} leave={unsaved.leave} />
         <PickChannels

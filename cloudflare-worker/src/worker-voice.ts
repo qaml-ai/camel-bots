@@ -8,6 +8,7 @@
  * Zero `@discordjs/voice`, zero `werift`, zero `@snazzah/davey`, zero `minimp3-wasm`, zero `opusscript`.
  */
 
+import { staleVoiceJoin } from "../../src/app/voice-v2/join-claim.ts";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Db } from "../../src/db.ts";
 import { transaction } from "../../src/db.ts";
@@ -619,6 +620,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           : callVoice(typeof voiceChoice === "string" ? voiceChoice : voiceChoice.id || DEFAULT_VOICE);
 
       const claimed = await transaction(db, async (sql) => {
+        const { rows: [payer] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+        if (credit.subject && credit.subject !== (payer?.owner ?? `bot:${bot}`)) throw new HostError("The bot changed owner. Try joining again.");
         await lockPublicBot(sql, bot);
         const allowed = await sql.query(
           `select 1 from discord_bindings b where b.bot = $1 and b.guild = $2
@@ -629,7 +632,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         );
         if (!allowed.rowCount) throw new HostError("The bot can no longer join voice in that server");
         await sql.query(
-          `delete from voice_calls where app = $1 and guild = $2 and v2 and state = 'joining' and updated_at < now() - interval '1 minute'`,
+          `delete from voice_calls c where c.app = $1 and c.guild = $2 and c.v2 and ${staleVoiceJoin}`,
           [app, guild],
         );
         return sql.query<VoiceCallRow>(

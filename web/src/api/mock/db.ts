@@ -48,6 +48,8 @@ export interface MockBot {
   /** Its secrets: name → when set (the mock keeps no value). */
   secrets?: Record<string, string>;
   secretHosts?: Record<string, string[]>;
+  /** Who set each secret (its owner's, unless said): an editor sees and removes only their own. */
+  secretSetBy?: Record<string, string>;
   secretInBody?: Record<string, boolean>;
   secretAsks?: Record<string, { hosts?: string[]; inBody?: boolean }>;
   /** Its look in its servers on Camel's app (images as data: URIs). */
@@ -765,6 +767,16 @@ export function load(): MockState {
     const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
     mochi.secrets = { STRIPE_KEY: at, WEATHER_KEY: at };
     mochi.secretHosts = { STRIPE_KEY: ["api.stripe.com"] };
+    // `&mockSecretsFrom=sam`: Sam set WEATHER_KEY back when Sam owned mochi (A→B→A): not the owner's own key.
+    if (params.get("mockSecretsFrom") === "sam") mochi.secretSetBy = { WEATHER_KEY: "200000000000000002" };
+    save(state);
+  }
+  // Receiving mochi when your own bot has its name (./sharing `mockTransfer=incoming…&mockTransferProblems=name_taken`):
+  // quizzy is called mochi too, so the review's Rename yours has a bot to open.
+  const sameName = params.get("mockTransfer")?.startsWith("incoming") && params.get("mockTransferProblems")?.split(",").includes("name_taken")
+    ? state.bots.find((entry) => entry.bot.id === "bot_quizzy") : undefined;
+  if (sameName) {
+    sameName.bot.name = "mochi";
     save(state);
   }
   // `?mockDraft=changed`: mochi's draft has changes nobody published (its preview has a page no server has yet).

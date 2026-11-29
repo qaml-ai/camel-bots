@@ -432,3 +432,49 @@ test("recording: how is the nearest changesVia's, details stay small, and a fail
   const failing = { query: async () => { throw new Error("database down"); } } as unknown as typeof db;
   await recordChange(failing, "b_unit", USERS.cy.id, "paused");
 });
+
+test("the transfer endpoints and history name both people through cancel, decline and accept", async () => {
+  const made = await api("ana", "POST", "/api/bots", { name: "teatime", description: "Makes tea" });
+  const bot = made.body.id as string, path = `/api/bots/${bot}/transfer`;
+  const add = await invite(bot, "bo");
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${add.token}/join`)).status, 200);
+  const listed = await fetch(`${node.url}/builder/mcp/v2`, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(builders.ana, tools)}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+  });
+  const available = (await listed.json()).result.tools.map((tool: { name: string }) => tool.name);
+  assert.ok(available.includes("bot_page"));
+  assert.ok(!available.some((name: string) => name.includes("transfer")));
+  const send = async () => {
+    const result = await api("ana", "POST", path, { to: USERS.bo.id, confirm: " @Bo " });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.transfer.direction, "outgoing");
+    return result.body.transfer.id as string;
+  };
+  await send();
+  const link = `${publicUrl}/bots/${bot}?open=transfer`;
+  for (const [who, direction] of [["ana", "outgoing"], ["bo", "incoming"]] as const) {
+    const page = await call("bot_page", { bot, open: "transfer" }, builders[who]);
+    assert.equal(page.value.page, link);
+    assert.equal(page.value.editors.transfer.direction, direction);
+    const list = await call("list_bots", {}, builders[who]);
+    assert.equal(list.value.bots.find((b: { id: string }) => b.id === bot).transfer.direction, direction);
+  }
+  assert.equal((await api("ana", "DELETE", path)).status, 204);
+  const declined = await send();
+  assert.equal((await api("bo", "POST", path + "/decline", { id: declined })).status, 204);
+  const accepted = await send();
+  assert.equal((await api("cy", "POST", path + "/accept", { id: accepted })).body.error.code, "transfer_ended");
+  const result = await api("bo", "POST", path + "/accept", { id: accepted });
+  assert.equal(result.status, 200);
+  assert.deepEqual([result.body.bot.id, result.body.bot.sharing.role, result.body.bot.sharing.transfer], [bot, "owner", null]);
+  const history = await api("ana", "GET", `/api/bots/${bot}/history`);
+  const rows = history.body.items.filter((item: { kind: string }) => item.kind.startsWith("transfer_") || item.kind === "owner_changed");
+  assert.deepEqual(rows.map((item: { kind: string; detail: { editor: { name: string } } }) => [item.kind, item.detail.editor.name]), [
+    ["owner_changed", "Ana"], ["transfer_sent", "Bo"], ["transfer_declined", "Ana"], ["transfer_sent", "Bo"],
+    ["transfer_cancelled", "Bo"], ["transfer_sent", "Bo"],
+  ]);
+  assert.deepEqual((await changes(bot)).filter(([kind]) => kind === "transfer_sent").map(([, , via]) => via), ["web", "web", "web"]);
+  assert.deepEqual((await changes(bot)).at(-1), ["owner_changed", USERS.bo.id, "web", { editor: USERS.ana.id, from: USERS.ana.id, to: USERS.bo.id }]);
+});

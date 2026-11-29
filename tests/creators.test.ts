@@ -1317,7 +1317,7 @@ test("an on-time waiting video holds allowances, status and role, suppresses not
   assert.deepEqual(members.get(f.user), [ROLE]); assert.equal(f.messages.length, 1);
   assert.equal((await f.service.status(f.user)).status, "approved");
   const sql = (await db.query(`select ${creatorActiveSql("users.id", "$2")} as active,
-    ${CREATOR_STATUS_SQL.replaceAll("now()", "$2::timestamptz")}, ${dailyAllowanceSql("users", "1", "bot", "$2")} as daily from users where id=$1`, [f.user, now])).rows[0];
+    ${CREATOR_STATUS_SQL(true).replaceAll("now()", "$2::timestamptz")}, ${dailyAllowanceSql("users", "1", "bot", "$2")} as daily from users where id=$1`, [f.user, now])).rows[0];
   assert.equal(sql.active, true); assert.equal(sql.creator, "approved"); assert.equal(Number(sql.daily), 5);
   await credits.applyAllowances(f.user, now);
   assert.deepEqual((await endUser(f.user)).allowances, { builder: 5_000_000 });
@@ -1885,4 +1885,19 @@ test("a creator code waits for a message; an already messaged friend qualifies a
   const existing = await person(); await messaged(existing);
   assert.deepEqual(await f.referrals.redeemCreatorCode(existing, "SKY"), { credits: REFERRAL_CREDITS, waiting: false, pending: false });
   assert.equal((await db.query("select qualified_by from referrals where friend=$1", [existing])).rows[0].qualified_by, "message");
+});
+
+test("a received bot does not qualify its owner or count them as a creator's maker", async () => {
+  const f = await fixture();
+  await f.approve();
+  const friend = await f.maker();
+  await db.query(`insert into bot_transfers(id,bot,from_owner,to_person,outcome,ended_at)
+    select 'received',bot,$2,$1,'accepted',now() from app_bots where owner=$1`, [friend, f.user]);
+  assert.equal((await f.service.status(friend)).live, false);
+  await f.service.round();
+  assert.equal((await db.query("select 1 from creator_makers where friend=$1", [friend])).rowCount, 0);
+  await bot(friend);
+  assert.equal((await f.service.status(friend)).live, true);
+  await f.service.round();
+  assert.equal((await db.query("select 1 from creator_makers where friend=$1", [friend])).rowCount, 1);
 });

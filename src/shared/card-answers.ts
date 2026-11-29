@@ -34,7 +34,6 @@ const ownerActions: Record<string, string> = {
   set_made_with: "change its Made with camelAI line",
   remove_app: "remove its Discord app",
   invite_editor: "invite an editor",
-  remove_bot_secret: "remove its secrets",
   turn_off_public_link: "turn off its public link",
 };
 

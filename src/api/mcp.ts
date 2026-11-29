@@ -1,3 +1,6 @@
+import { DiscordApiError, RateLimitedError } from "../discord/rest.ts";
+import { VerdictCache } from "../discord/verdict-cache.ts";
+import { hasTransferSchema } from "../app/transfer-schema.ts";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { AgentInput } from "@camelai/run";
@@ -119,7 +122,7 @@ const INSTRUCTIONS = `camelBots builds, hosts and installs Discord bots. camel-b
 - Show camel-builder's reply as it wrote it; don't invent what the bot does. A reply's files (pictures it drew, files it made) come with links: give the person each one's link.
 - When camel-builder asks a question, ask the person, then send their answer with message_builder. When it asks to publish, call publish_bot only if the person wants it live.
 - Never ask for or pass on Discord bot tokens, client secrets or other credentials: camelBots asks for them on its own pages.
-- To add a bot to Discord: add_to_channel lists the servers camelBot is already in with the person's bots, and puts it in a channel there. For another server, give the install link (get_install_link): Discord's own screen picks the server, then the page it returns to picks the channel. The bot's card does either.
+- To add a bot to Discord: add_to_channel lists servers where they authorized an install or can manage the server, and puts it in a channel there. For another server, give the install link (get_install_link): Discord's own screen picks the server, then the page it returns to picks the channel. The bot's card does either.
 - An answer with \`building\` means camel-builder is already building the person's first bot from what they wrote when they connected camelBots: tell them, and call get_builder_reply with building.requestId. Don't create that bot again.
 - When get_bot shows failingLately, tell the person what is failing and offer to have camel-builder fix it (message_builder, with the bot).`;
 
@@ -166,6 +169,75 @@ function failureReason(record: { outcome?: { error?: unknown; result?: { error?:
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
 const cachedMcpInputSchemas = new WeakMap<z.ZodType, Record<string, unknown>>();
+
+const manageGuildVerdicts = new VerdictCache<boolean | "throttled">(5 * 60_000);
+
+/** Offer private installs the person authorized. For a server known only through a binding, ask Discord if they manage it. */
+export async function installServers(db: Db, bots: Pick<Bots, "managesInstallServer">, owner: string, app: string | null, bot: string, requested?: string) {
+  const transfers = await hasTransferSchema(db);
+  const { rows } = await db.query(`
+    with mine as (
+      select g.guild, d.name as bot, false as authorized, false as recent_install from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot)
+      where b.owner = $1 and d.app is not distinct from $2
+        and not exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild)
+      union all
+      select guild, null, ${transfers ? "coalesce(installer_verified_at > now() - interval '7 days', false)" : "false"},
+        ${transfers ? `installer_verified_at is not null and at > now() - interval '${INSTALL_MINUTES} minutes'` : "false"}
+      from bot_installs i where owner = $1 and app is not distinct from $2 and via is distinct from 'public'
+        and not exists (select 1 from bot_public_servers p where p.bot = i.bot and p.guild = i.guild) and at > now() - make_interval(days => $3))
+    select m.guild, coalesce(s.name, m.guild) as name, s.member_count, (bool_or(m.authorized) ${transfers ? `or exists (select 1 from install_manage_verdicts v where v.owner = $1
+        and v.app = coalesce($2, '') and v.guild = m.guild and v.checked_at > now() - interval '7 days')` : ""}) as authorized,
+      bool_or(m.recent_install) as recent_install, coalesce(array_agg(distinct m.bot) filter (where m.bot is not null), '{}') as bots
+    from mine m left join discord_guilds s on s.guild = m.guild
+    where $2::text is not null or coalesce(s.installed, false)
+    group by m.guild, s.name, s.member_count order by bool_or(m.authorized) desc, count(m.bot) desc, s.name, m.guild`, [owner, app, INSTALLS_DAYS]);
+  const target = requested && (rows.find(row => row.guild === requested) ?? rows.find(row => row.name.toLowerCase() === requested.toLowerCase()));
+  const allowed = [];
+  let checks = 0;
+  for (const row of target ? [target, ...rows.filter(row => row !== target)] : rows) {
+    const binding = row === target;
+    // The picker resolves a supplied name to one guild. Never substitute another guild with the same name.
+    if (requested && !binding && row.name.toLowerCase() === requested.toLowerCase()) continue;
+    const key = JSON.stringify([app, owner, row.guild]);
+    const cached = manageGuildVerdicts.get(key);
+    const authorized = row.recent_install || (!binding && (cached ?? row.authorized) === true);
+    if (!authorized) {
+      if (cached === "throttled" || (!binding && (requested || cached === false || checks >= 3))) continue;
+      checks++;
+      let manages: boolean;
+      try { manages = await bots.managesInstallServer(owner, app, row.guild, bot); }
+      catch (error) {
+        if (error instanceof RateLimitedError) {
+          manageGuildVerdicts.set(key, "throttled", error.retryAfterMs);
+          continue;
+        }
+        if (!(error instanceof DiscordApiError) || error.status >= 500) continue;
+        if (error.status === 429) {
+          const seconds = Number((error.body as { retry_after?: number })?.retry_after);
+          manageGuildVerdicts.set(key, "throttled", seconds > 0 ? seconds * 1000 : 60_000);
+          continue;
+        }
+        manages = false;
+      }
+      manageGuildVerdicts.set(key, manages);
+      if (transfers) {
+        if (manages) await db.query(`insert into install_manage_verdicts (owner,app,guild) values ($1,$2,$3)
+          on conflict (owner,app,guild) do update set checked_at = now()`, [owner, app ?? "", row.guild]);
+        else {
+          await db.query("delete from install_manage_verdicts where owner = $1 and app = $2 and guild = $3", [owner, app ?? "", row.guild]);
+          await db.query(`update bot_installs set installer_verified_at = null where owner = $1 and app is not distinct from $2
+            and guild = $3 and installer_verified_at is not null`, [owner, app, row.guild]);
+        }
+      }
+      if (!manages) continue;
+    }
+    allowed.push(row);
+    if (allowed.length === 20) break;
+  }
+  return allowed.map(row => ({
+    id: row.guild as string, name: row.name as string, members: row.member_count as number | null, bots: (row.bots as string[]).sort(),
+  }));
+}
 
 export function createMcp(config: McpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, bots, builder, camelRun, publicUrl, paidCredits } = config;
@@ -216,35 +288,13 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }
   };
 
-  /**
-   * The servers add_to_channel may put the bot in without Discord's screen, all known without a Discord token: those
-   * where one of the person's bots is, and those they added the app to on Discord's screen in the last INSTALLS_DAYS
-   * (bot_installs: Discord let them, so they manage it), on the same app as this bot, while that app is still in them
-   * (the shared one's `installed`). With each, its member count as Discord last said, and which of their bots are there.
-   * Where `discordServers` slots in: a person's other managed servers, read with a Discord token kept for the grant,
-   * would be listed after these (not built: keeping that token is a data-handling decision).
-   */
-  const servers = async (owner: Owner, bot: Bot) => {
-    const { rows } = await db.query(`
-      with mine as (
-        select g.guild, d.name as bot from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot)
-        where b.owner = $1 and d.app is not distinct from $2
-          and not exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild)
-        union all
-        select guild, null from bot_installs i where owner = $1 and app is not distinct from $2 and via is distinct from 'public'
-          and not exists (select 1 from bot_public_servers p where p.bot = i.bot and p.guild = i.guild) and at > now() - make_interval(days => $3))
-      select m.guild, coalesce(s.name, m.guild) as name, s.member_count, coalesce(array_agg(distinct m.bot) filter (where m.bot is not null), '{}') as bots
-      from mine m left join discord_guilds s on s.guild = m.guild
-      where $2::text is not null or coalesce(s.installed, false)
-      group by m.guild, s.name, s.member_count order by count(m.bot) desc, s.name limit 20`, [owner.id, bot.app?.id ?? null, INSTALLS_DAYS]);
-    return rows.map(row => ({ id: row.guild as string, name: row.name as string, members: row.member_count as number | null, bots: (row.bots as string[]).sort() }));
-  };
+  const servers = (owner: Owner, bot: Bot, requested?: string) => installServers(db, bots, owner.id, bot.app?.id ?? null, bot.id, requested);
   type Server = Awaited<ReturnType<typeof servers>>[number];
 
   /** A server's text channels the bot's app can see there, for the card to pick from: the server's general one suggested. */
-  const pickerFor = async (bot: Bot, server: Server) => {
-    const listing = await bots.channels(server.id, bot.id);
-    const suggested = helloChannelOf(listing, await bots.systemChannel(server.id, bot.id).catch(() => null));
+  const pickerFor = async (owner: Owner, bot: Bot, server: Server) => {
+    const listing = await bots.channels(server.id, bot.id, { actor: owner.id });
+    const suggested = helloChannelOf(listing, await bots.systemChannel(server.id, bot.id, owner.id).catch(() => null));
     return { listing, picker: { server: { id: server.id, name: server.name, members: server.members }, channels: listing.map(channel => ({ id: channel.id, name: `#${channel.name}`, category: channel.category })), suggested: suggested?.id ?? null } };
   };
 
@@ -253,15 +303,15 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
    * lines. Added to a server on Discord's screen in the last INSTALL_MINUTES but in no channel there yet (the person came
    * back without picking one on the page it returned to): that server's channels to pick (`picker`), so the card asks.
    */
-  const card = async (owner: Owner, bot: Bot) => {
+  const card = async (owner: Owner, bot: Bot, knownServers?: Server[]) => {
     const { rows: others } = await db.query("select guild from bot_public_servers where bot = $1", [bot.id]);
     bot = { ...bot, bindings: bot.bindings.filter(binding => !others.some(row => row.guild === binding.guildId)) };
     const [link, known, transcript, { rows: [recent] }] = await Promise.all([
-      install(owner, bot), servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] })),
+      install(owner, bot), knownServers ?? servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] })),
       db.query("select guild from bot_installs i where bot = $1 and owner = $2 and via is distinct from 'public' and not exists (select 1 from bot_public_servers p where p.bot = i.bot and p.guild = i.guild) and at > now() - make_interval(mins => $3) order by at desc limit 1", [bot.id, owner.id, INSTALL_MINUTES]),
     ]);
     const added = recent && !bot.bindings.some(binding => binding.guildId === recent.guild) ? known.find(server => server.id === recent.guild) : undefined;
-    const picker = added ? await pickerFor(bot, added).then(found => found.picker, () => null) : null;
+    const picker = added ? await pickerFor(owner, bot, added).then(found => found.picker, () => null) : null;
     return { bot: view(bot), install: link, servers: known, ...(picker ? { picker } : {}), testChannel: transcript.lines.map(line => clip(line, TRANSCRIPT_CHARS)) };
   };
 
@@ -312,6 +362,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       console.log(JSON.stringify({ type: "mcp_turn_abandoned", owner: row.owner, request: row.request_id, polls: row.polls, finished: record === undefined ? null : !!record && record.state !== "running", status: record?.status ?? null }));
     }
     await db.query("delete from mcp_turns where started_at < now() - make_interval(days => $1)", [TURN_DAYS]);
+    if (await hasTransferSchema(db)) await db.query("delete from install_manage_verdicts where checked_at <= now() - interval '7 days'");
     await db.query("delete from bot_installs where at < now() - make_interval(days => $1)", [INSTALLS_DAYS]);
   };
 
@@ -673,7 +724,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "get_bot", title: "Show a bot", invoking: "Opening the bot", invoked: "Bot status", widget: true,
-    description: `One of the person's bots: whether it is a draft or live and its published version, unpublished changes, where it is installed, its link to add it to Discord, the servers camelBot is already in with the person's bots (add_to_channel puts it there), the last lines of its test channel (what camel-builder and the person tried), and, when its live version failed in the last ${FAILING_HOURS} hours, failingLately: how often, the most common kind and its latest error line. Shows a card where the person picks the server and channel to add it to.`,
+    description: `One of the person's bots: whether it is a draft or live and its published version, unpublished changes, where it is installed, its link to add it to Discord, the servers where they authorized an install or can manage the server (add_to_channel puts it there), the last lines of its test channel (what camel-builder and the person tried), and, when its live version failed in the last ${FAILING_HOURS} hours, failingLately: how often, the most common kind and its latest error line. Shows a card where the person picks the server and channel to add it to.`,
     input: z.object({ bot: botArg }), annotations: READ,
     async run(owner, args) {
       const bot = await botOf(owner, args.bot);
@@ -752,7 +803,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "get_install_link", title: "Get the install link", invoking: "Making the link", invoked: "Install link", fromCard: true,
-    description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage, then a camelBots page where they pick its channel (no sign-in). Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added. For a server camelBot is already in with their bots, add_to_channel needs no link.`,
+    description: `The link that adds a bot to a Discord server: it opens Discord's own screen, where the person picks a server they manage, then a camelBots page where they pick its channel (no sign-in). Valid ${INSTALL_MINUTES} minutes. A draft is published as it is added. For a server add_to_channel lists, no link is needed.`,
     input: z.object({ bot: botArg, serverId: z.string().regex(/^\d{15,21}$/).optional().describe("Only this Discord server's id, when the person named one") }),
     annotations: READ,
     async run(owner, args) {
@@ -763,7 +814,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   define({
     name: "add_to_channel", title: "Add a bot to a channel", invoking: "Adding it to Discord", invoked: "Bot in Discord", widget: true,
-    description: "Put one of the person's bots in a channel of a Discord server camelBot is already in with their bots (or that they added it to on Discord's screen), without Discord's screen again. Without a server, lists those servers (servers: name, member count, their bots there). With a server, lists the text channels camelBot can see there (picker), the suggested one first. With a channel too, adds the bot there: it then answers in that channel, live. A draft is published as it is added. A channel it can't use (a private one, say) is refused with the channels it can (refused, picker). For any other server, use get_install_link. Shows the bot's card.",
+    description: "Put one of the person's bots in a channel of a Discord server where they authorized an install or where Discord confirms they can manage the server, without Discord's screen again. Without a server, lists those servers (servers: name, member count, their bots there). With a server, lists the text channels camelBot can see there (picker), the suggested one first. With a channel too, adds the bot there: it then answers in that channel, live. A draft is published as it is added. A channel it can't use (a private one, say) is refused with the channels it can (refused, picker). For any other server, use get_install_link. Shows the bot's card.",
     input: z.object({
       bot: botArg,
       server: z.string().trim().min(1).max(100).optional().describe("The server's id, or its name as servers lists it"),
@@ -772,11 +823,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async run(owner, args) {
       const bot = await botOf(owner, args.bot);
-      const known = await servers(owner, bot);
+      const known = await servers(owner, bot, args.server);
       if (!args.server) {
         const next = known.length ? "Ask the person which server it is for (a server with 3 or fewer members: only they will see it there), then call add_to_channel with it. For another server, give them install.url."
           : "camelBot is in none of the person's servers with their bots yet: give them install.url, Discord's screen, to add it to one.";
-        return { structured: { ...await card(owner, bot), next } };
+        return { structured: { ...await card(owner, bot, known), next } };
       }
       const wanted = args.server.toLowerCase();
       const server = known.find(entry => entry.id === args.server) ?? known.find(entry => entry.name.toLowerCase() === wanted);
@@ -784,21 +835,21 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         throw new ToolError(`camelBot isn't in a server called ${args.server} with the person's bots${known.length ? ` (it is in ${known.map(entry => entry.name).join(", ")})` : ""}. For another server, give them the install link (get_install_link): Discord's screen adds it there.`, "not_your_server");
       }
       const steps = await bots.nextSteps(bot.id).catch(() => ({ needsChannel: true, voice: null }));
-      const { listing, picker } = await pickerFor(bot, server);
+      const { listing, picker } = await pickerFor(owner, bot, server);
       // A voice bot that reads no channel goes in every channel there, as its install would (its commands work in all).
-      if (!args.channel && steps.needsChannel) return { structured: { ...await card(owner, bot), picker, next: "Ask the person which channel (suggested: the server's general one), then call add_to_channel with it." } };
+      if (!args.channel && steps.needsChannel) return { structured: { ...await card(owner, bot, known), picker, next: "Ask the person which channel (suggested: the server's general one), then call add_to_channel with it." } };
       let channel: string | typeof ALL_CHANNELS = ALL_CHANNELS;
       if (args.channel) {
         const name = args.channel.replace(/^#/, "").toLowerCase();
         channel = listing.find(entry => entry.id === args.channel || entry.name.toLowerCase() === name)?.id ?? (/^\d{15,21}$/.test(args.channel) ? args.channel : "");
-        if (!channel) return { structured: { ...await card(owner, bot), picker, refused: { code: "no_channel", message: `${server.name} has no channel called ${args.channel} that camelBot can see.` } }, log: { outcome: "refused", code: "no_channel" } };
+        if (!channel) return { structured: { ...await card(owner, bot, known), picker, refused: { code: "no_channel", message: `${server.name} has no channel called ${args.channel} that camelBot can see.` } }, log: { outcome: "refused", code: "no_channel" } };
       }
       let added: Bot;
       try { added = await bots.add(owner.id, bot.id, server.id, channel, { auto: channel === ALL_CHANNELS }); }
       catch (error) {
         // A private channel (channel_hidden) or one that isn't text (invalid_request): said, with the channels it can use.
         if (!(error instanceof ApiError) || !["channel_hidden", "invalid_request"].includes(error.code)) throw error;
-        return { structured: { ...await card(owner, bot), picker, refused: { code: error.code, message: error.message } }, log: { outcome: "refused", code: error.code } };
+        return { structured: { ...await card(owner, bot, known), picker, refused: { code: error.code, message: error.message } }, log: { outcome: "refused", code: error.code } };
       }
       console.log(JSON.stringify({ type: "install_completed", bot: bot.id, owner: owner.id, via: "mcp", app: bot.app?.id ?? null, guild: server.id, channel, session: "none", where: "add_to_channel" }));
       const resumed = channel === ALL_CHANNELS ? false : await config.pickedHere?.(owner.id, bot.id, server.id, channel).catch(() => false) ?? false;
@@ -806,7 +857,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const at = channel === ALL_CHANNELS ? "every channel" : `#${listing.find(entry => entry.id === channel)?.name ?? "its channel"}`;
       return {
         structured: {
-          ...await card(owner, added), added: { server: server.name, serverId: server.id, channel: at, ...(channel !== ALL_CHANNELS ? { channelId: channel } : {}) },
+          ...await card(owner, added, known.map(s => s.id === server.id ? { ...s, bots: [...new Set([...s.bots, added.name])].sort() } : s)), added: { server: server.name, serverId: server.id, channel: at, ...(channel !== ALL_CHANNELS ? { channelId: channel } : {}) },
           next: `Tell the person @${bot.name} is live in ${at} on ${server.name}: type / there to use its commands, and ask a friend to try it.`,
         },
       };

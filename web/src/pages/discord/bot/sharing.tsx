@@ -19,6 +19,8 @@ import { HistoryRow } from "./history";
 import { Disclosure, LinkField } from "./invite-link";
 import { Face, ModalX } from "./people";
 import { small } from "./problems";
+import { OfferedTag, TransferActions, useTransferDialog, WaitingProblem, WaitingTag } from "./transfer";
+import { endsOn } from "@/lib/transfer";
 import { T, useI18n } from "@/i18n";
 
 type Person = Pick<BotSharing["collaborators"][number], "id" | "name" | "username">;
@@ -63,6 +65,7 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
   const addButton = useRef<HTMLButtonElement>(null);
   const dialogFocus = useLinkedDialog("add-editor", addButton, owner && !bot.banned, () => setDialog({}));
   const removed = useRef(false);
+  const transferDialog = useTransferDialog();
   const settle = (next?: BotSharing) => {
     if (next) client.setQueryData(sharingKey(bot.id), next);
     else void client.invalidateQueries({ queryKey: sharingKey(bot.id) });
@@ -128,29 +131,66 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
   // By username, so a row stays put when it gets a new link.
   const links = owner ? [...view.invites].sort((a, b) => a.username.localeCompare(b.username)) : [];
   const people = view.collaborators.length + links.length > 0;
+  // A transfer of its ownership, waiting: on the row of the editor it's for, for its owner and for them.
+  const transfer = view.transfer;
+  // In the 7 days after it changed owner it can't be transferred (Settings' row says until when).
+  const soon = !!view.transferAvailableAt && Date.parse(view.transferAvailableAt) > Date.now();
+  // Secrets leave with the editor who set them (src/app/bot-secrets.ts): said before removing or leaving.
+  const goWith = (count: number) => count === 1 ? t("Their secret goes with them, so {name} stops using that key. Add your own first if {name} needs it.", { name: bot.name })
+    : count > 1 ? t("Their {count} secrets go with them, so {name} stops using those keys. Add your own first if {name} needs them.", { count, name: bot.name })
+    : null;
+  const mineGo = (count: number) => count === 1 ? t("Your secret on {name} is removed too.", { name: bot.name })
+    : count > 1 ? t("Your {count} secrets on {name} are removed too.", { count, name: bot.name })
+    : null;
+  // The person looking, so they find themself in the list.
+  const you = <span className="font-normal text-muted-foreground">{t("(you)")}</span>;
   const lists = (
     <div className="grid gap-5">
       <Group title={t("Owner")}>
-        <PersonRow face={<Face id={view.owner.username ?? view.owner.id} name={ownerName} url={view.owner.avatarUrl} />} name={ownerName} role="owner" tag={t("Owner")} note={handle(view.owner)} />
+        <PersonRow
+          face={<Face id={view.owner.username ?? view.owner.id} name={ownerName} url={view.owner.avatarUrl} />} name={ownerName} after={owner ? you : null} role="owner" tag={t("Owner")} note={handle(view.owner)}
+          // Its owner's way to hand it over, on their own row: the same small button as an editor's Remove, never a
+          // primary one (docs/discord-ui.md).
+          actions={owner && view.collaborators.length && !transfer && !soon && !bot.banned && transferDialog ? (
+            <Button variant="grey" className={small} onClick={(event) => transferDialog.open(event.currentTarget)}>
+              {t("Transfer ownership")}
+            </Button>
+          ) : null}
+        />
       </Group>
       {view.collaborators.length ? (
         <Group title={t("Editors — {count}", { count: view.collaborators.length })}>
-          {view.collaborators.map((person) => (
-            <PersonRow
-              key={person.id}
-              face={<Face id={person.username ?? person.id} name={nameOf(person, t)} url={person.avatarUrl} />}
-              name={nameOf(person, t)}
-              role="editor"
-              tag={t("Editor")}
-              note={[handle(person), t("joined {time}", { time: ago(Date.parse(person.joinedAt), Date.now(), locale) })].filter(Boolean).join(" · ")}
-              actions={owner ? (
-                // Red words, unlike New link's: it takes access away.
-                <Button variant="grey" className={cn(small, "text-dc-red-soft hover:bg-destructive hover:text-white")} aria-label={t("Remove {name}", { name: nameOf(person, t) })} onClick={() => setConfirm({ kind: "remove", person })}>
-                  {t("Remove")}
-                </Button>
-              ) : null}
-            />
-          ))}
+          {view.collaborators.map((person) => {
+            const becoming = transfer?.to.id === person.id;
+            const name = nameOf(person, t);
+            const yours = person.id === me?.id;
+            return (
+              <PersonRow
+                key={person.id}
+                face={<Face id={person.username ?? person.id} name={name} url={person.avatarUrl} />}
+                name={name}
+                after={yours ? you : null}
+                role="editor"
+                tag={t("Editor")}
+                // Its owner sees it waits; the editor it's for, that it's theirs to answer.
+                more={becoming ? (yours ? <OfferedTag /> : <WaitingTag />) : null}
+                note={becoming && owner
+                  ? [handle(person), t("transfer ends {date}", { date: endsOn(transfer.expiresAt, locale) })].filter(Boolean).join(" · ")
+                  : [handle(person), t("joined {time}", { time: ago(Date.parse(person.joinedAt), Date.now(), locale) })].filter(Boolean).join(" · ")}
+                // What stops them accepting now, theirs or the bot's to fix, with its way out.
+                alert={becoming && owner ? <WaitingProblem bot={bot} /> : null}
+                actions={owner && becoming ? <TransferActions bot={bot} person={name} onCanceled={() => addButton.current?.focus()} />
+                : becoming && yours && transferDialog ? (
+                  <Button variant="grey" className={small} aria-label={t("Review the transfer of {name}", { name: bot.name })} onClick={(event) => transferDialog.open(event.currentTarget)}>{t("Review")}</Button>
+                ) : owner ? (
+                  // Red words, unlike New link's: it takes access away.
+                  <Button variant="grey" className={cn(small, "text-dc-red-soft hover:bg-destructive hover:text-white")} aria-label={t("Remove {name}", { name })} onClick={() => setConfirm({ kind: "remove", person })}>
+                    {t("Remove")}
+                  </Button>
+                ) : null}
+              />
+            );
+          })}
         </Group>
       ) : null}
       {links.length ? (
@@ -205,7 +245,11 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
             {lists}
           </div>
         ) : people ? lists : (
-          <p className="text-sm text-muted-foreground">{t("Editors help you build {name}. They can change its code and publish it.", { name: bot.name })}</p>
+          <div className="grid gap-1">
+            <p className="text-sm text-muted-foreground">{t("Editors help you build {name}. They can change its code and publish it.", { name: bot.name })}</p>
+            {/* Where someone moving to a new Discord account looks first. */}
+            {bot.banned ? null : <p className="text-sm text-muted-foreground">{t("Moving to a new Discord account? Add that account as an editor, then transfer {name} to it.", { name: bot.name })}</p>}
+          </div>
         )}
         {/* The tab's main action, in the same place whatever the list shows. Not for a banned bot: it gets no editor links. */}
         {owner && !bot.banned ? (
@@ -218,7 +262,7 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
         ) : null}
         {!owner ? (
           <div>
-            <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "leave" })}>{t("Leave {name}", { name: bot.name })}</Button>
+            <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text pointer-coarse:px-0")} onClick={() => setConfirm({ kind: "leave" })}>{t("Leave {name}", { name: bot.name })}</Button>
           </div>
         ) : people ? (
           <>
@@ -264,9 +308,9 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
           title={asked?.kind === "remove" ? t("Remove {person} from {name}?", { person: nameOf(asked.person, t), name: bot.name })
             : asked?.kind === "all" ? t("Remove all editors from {name}?", { name: bot.name })
             : t("Leave {name}?", { name: bot.name })}
-          line={asked?.kind === "remove" ? t("They lose access now. Their changes stay. To undo them, publish an older version from Versions.")
-            : asked?.kind === "all" ? t("They lose access now, and unused links stop working. You stay the owner.")
-            : t("You lose access now. {owner} can add you again later.", { owner: ownerName })}
+          line={asked?.kind === "remove" ? [t("They lose access now. Their changes stay. To undo them, publish an older version from Versions."), goWith(asked.person.secrets ?? 0)].filter(Boolean).join(" ")
+            : asked?.kind === "all" ? [t("They lose access now, and unused links stop working. You stay the owner."), goWith(view.collaborators.reduce((sum, person) => sum + (person.secrets ?? 0), 0)), transfer ? t("The transfer to {person} ends too.", { person: nameOf(transfer.to, t) }) : null].filter(Boolean).join(" ")
+            : [t("You lose access now. {owner} can add you again later.", { owner: ownerName }), mineGo(view.collaborators.find((person) => person.id === me?.id)?.secrets ?? 0)].filter(Boolean).join(" ")}
           action={asked?.kind === "remove" ? t("Remove") : asked?.kind === "all" ? t("Remove all") : t("Leave")}
           onConfirm={() => {
             if (!asked) return;
@@ -300,29 +344,41 @@ const ROLE_DOT = { owner: "bg-gold", editor: "bg-brand", waiting: "bg-[#80848e]"
  * A row of Discord's member list: picture, name and a role tag, a muted line under them, and its buttons (on a phone,
  * under the line). `muted`: a link nobody has used yet, shown as Discord shows an offline member.
  */
-function PersonRow({ face, name, role, tag, note, muted = false, actions }: {
+function PersonRow({ face, name, after, role, tag, more, note, alert, muted = false, actions }: {
   face: ReactNode;
   name: string;
+  /** After the name, in its line ("(you)"). */
+  after?: ReactNode;
   role: keyof typeof ROLE_DOT;
   tag: string;
+  /** A second tag after the role's (Becoming owner). */
+  more?: ReactNode;
   note?: string | null;
+  /** A line under the note: what stops something now (in the warning colour). */
+  alert?: ReactNode;
   muted?: boolean;
   actions?: ReactNode;
 }) {
   return (
-    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-t py-2 first:border-t-0 max-sm:py-3">
+    // On a phone, where its lines wrap, the picture stays beside the name, as Discord's messages have it.
+    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-t py-2 first:border-t-0 max-sm:items-start max-sm:py-3">
       {face}
       <div className="grid min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className={cn("truncate text-base leading-5 font-semibold", muted ? "text-dc-subtle" : "text-dc-strong")}>{name}</span>
+        {/* Tags go under the name when there's no room beside it, rather than cutting a short name to "S…". */}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className={cn("max-w-full truncate text-base leading-5 font-semibold", muted ? "text-dc-subtle" : "text-dc-strong")}>{name}{after ? <> {after}</> : null}</span>
           <span className="inline-flex h-5 flex-none items-center gap-1 rounded-[4px] bg-dc-tile px-1.5 text-xs font-medium text-dc-text">
             <span aria-hidden className={cn("size-2 rounded-full", ROLE_DOT[role])} />
             {tag}
           </span>
+          {more}
         </span>
         {note ? <span className="text-[13px] leading-[18px] text-pretty text-muted-foreground">{note}</span> : null}
+        {alert}
       </div>
-      {actions ? <div className="flex flex-none items-center justify-end gap-2 max-sm:basis-full max-sm:justify-start max-sm:pl-11">{actions}</div> : null}
+      {/* On a phone, under the line from the picture's edge (as a notice's); buttons that don't fit side by side go under
+          each other, never past the card. */}
+      {actions ? <div className="flex flex-none flex-wrap items-center justify-end gap-2 max-sm:basis-full max-sm:justify-start">{actions}</div> : null}
     </li>
   );
 }

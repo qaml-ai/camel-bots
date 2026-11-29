@@ -75,6 +75,7 @@ import { registerVersionBlobStore } from "./version-blobs.ts";
 import { Webhooks, WEBHOOK_LIMITS } from "./webhooks.ts";
 import { TemplateStarts, type TemplateStartsMode } from "../api/template-starts.ts";
 import { GuildAccess } from "../api/guild-access.ts";
+import { pruneTransferLimits } from "./transfer-schema.ts";
 import { sweepActivities } from "../api/activity.ts";
 import { createApi } from "../api/api.ts";
 import { CreditLedger } from "./credit-ledger.ts";
@@ -1051,6 +1052,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     builder = new Builder({
+      afterTransfer: bot => [appGateways?.reconcile(), agents.ownershipChanged(bot), madeWithOff?.apply([bot])],
       sharedActivity: activityLaunch.sharedKnown,
       qualifyReferral: owner => referrals.qualify(owner),
       get templateUpdates() { return templateUpdates; },
@@ -1636,6 +1638,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "prune_sent_failed", error: (error as Error).message })));
     // Done keys (and what given-up events held) last at most a day: 23 hours, plus up to this hourly tick.
     void db.query("delete from webhook_budgets where day < current_date - 1").catch(() => {});
+    void pruneTransferLimits(db).catch(error => console.error(JSON.stringify({ type: "transfer_limits_prune_failed", error: (error as Error).message })));
     void inbox.prune(23 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
     void v2?.sweepRecordings().catch(error => console.error(JSON.stringify({ type: "voice_v2_recording_sweep_failed", error: (error as Error).name })));

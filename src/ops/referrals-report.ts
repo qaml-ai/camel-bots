@@ -3,9 +3,10 @@
  * referrers this month with how many of their friends never messaged camel-builder or published a bot, and the budget
  * used. Team pairs are counted apart; reservations include them in the budget.
  */
+import { hasTransferSchema } from "../app/transfer-schema.ts";
 import type { Db } from "../db.ts";
 import { creditsOf } from "../app/credit-skus.ts";
-import { DUE_SQL, type ReferralMode } from "../app/referrals.ts";
+import { DUE_SQL, hasRewardBot, type ReferralMode } from "../app/referrals.ts";
 import { TEAM_SQL } from "./queries.ts";
 
 export interface ReferralSettings { mode: ReferralMode; monthlyUsd: number }
@@ -21,13 +22,12 @@ const METRICS = ["codes", "claims", "refused", "friend_grants", "referrer_grants
 /** Whether friend `f` (a users row's id column) ever messaged camel-builder (the web, DMs, ChatGPT), as after-signin's `built` reads it. */
 export const MESSAGED_SQL = (f: string) => `(exists (select 1 from builder_daily d where d.owner = ${f}) or exists (select 1 from builder_sends s where s.source <> 'heal' and s.owner = ${f})
   or exists (select 1 from builder_dm_turns t where t.owner = ${f}))`;
-/** Whether friend `f` has a published bot (a version released, as FIRST_LIVE_SQL). */
-const PUBLISHED_SQL = (f: string) => `exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = ${f})`;
 const empty = () => ({ ...Object.fromEntries(METRICS.map(key => [key, 0])) as Record<typeof METRICS[number], number>, refused_by_reason: {} as Record<string, number> });
 export const REFERRAL_TEAM_PAIR_SQL = `(${TEAM_SQL("r.referrer")} or ${TEAM_SQL("r.friend")})`;
 
 /** Today's UTC bucket is partial. Capped counts on its claim's day (a claim is capped or paid as it's made). */
 export async function referralsReport(db: Db, team: string[], days = 30, settings = DEFAULT_REFERRALS, user?: string, now = new Date()) {
+  const transfers = await hasTransferSchema(db);
   const end = new Date(now); end.setUTCHours(0, 0, 0, 0); end.setUTCDate(end.getUTCDate() + 1);
   const start = new Date(end); start.setUTCDate(start.getUTCDate() - days);
   const month = now.toISOString().slice(0, 7) + "-01";
@@ -51,7 +51,7 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
     db.query(`select
       (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4)::int as referred,
       (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4 and not ${MESSAGED_SQL("x.friend")})::int as never_messaged,
-      (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4 and not ${PUBLISHED_SQL("x.friend")})::int as never_published,
+      (select count(*) from referrals x where x.state <> 'void' and x.claimed_at >= $4 and not ${hasRewardBot(transfers, "x.friend")})::int as never_published,
       coalesce(sum(credits) filter (where friend_month = $2),0)::int + coalesce(sum(credits) filter (where referrer_month = $2),0)::int as reserved_credits,
       count(*) filter (where ($3 = 'on' or ($3 = 'team' and ${TEAM_SQL("r.referrer")}))
         and (${DUE_SQL("'friend'")} or (${DUE_SQL("'referrer'")} and
@@ -61,7 +61,7 @@ export async function referralsReport(db: Db, team: string[], days = 30, setting
         (claimed_at >= $2::date::timestamp at time zone 'utc' and claimed_at < $3)
         or (referrer_granted_at >= $2::date::timestamp at time zone 'utc' and referrer_granted_at < $3)
 ),
-      friends as (select f.referrer, f.friend, ${MESSAGED_SQL("f.friend")} as messaged, ${PUBLISHED_SQL("f.friend")} as published
+      friends as (select f.referrer, f.friend, ${MESSAGED_SQL("f.friend")} as messaged, ${hasRewardBot(transfers, "f.friend")} as published
         from referrals f where f.state <> 'void' and f.referrer in (select referrer from current))
       select u.id, u.name, ${TEAM_SQL("u.id")} as team,
         count(*) filter (where r.claimed_at >= $2::date::timestamp at time zone 'utc' and r.claimed_at < $3)::int as friends_claimed,

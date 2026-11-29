@@ -7,7 +7,8 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
 ## How it works
 
 1. **The offer.** Someone with a published bot and at least 3 active days (`user_days`: their first day and two returns)
-   sees it. On 2026-11-02, 444 people qualified and about 25% of a sign-up week got there, so about 200 more a week.
+   sees it. A received bot does not qualify its owner for the creator offer or count as a referred maker’s first published bot.
+   On 2026-11-02, 444 people qualified and about 25% of a sign-up week got there, so about 200 more a week.
    This is a soft limit (founder, 2026-11-03): it decides only who is shown the links. `/creators` takes an application
    from anyone signed in, so the team can send a new person who asks straight there, and review decides as for anyone.
 2. **Applying.** `/creators` asks for 1 to 3 social profiles (platform and handle or link), a link to one video already posted, a code and an

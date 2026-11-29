@@ -8,6 +8,7 @@
  * Claims wait pending until a builder message or publication qualifies them. The sweep recovers missed
  * hooks from builder_daily, recent builder_sends or bot_versions. Old qualified and granted claims keep their promises.
  */
+import { hasTransferSchema, neverTransferred } from "./transfer-schema.ts";
 import { ApiError } from "../api/http.ts";
 import { CREATORS } from "../shared/creators.ts";
 import { lockCreditCodes } from "./creators.ts";
@@ -17,7 +18,6 @@ import { FREE_CREDIT_DAYS } from "../shared/rewards.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { DISCORD_DM_REF } from "../api/builder.ts";
 import { CAMEL_CREATE_REF } from "./builder-dm.ts";
 import { clip, opsEvent } from "../ops/events.ts";
@@ -66,8 +66,10 @@ interface Row {
 }
 const MESSAGED_SQL = (owner: string) => `(exists(select 1 from builder_daily d where d.owner=${owner} and d.messages > 0)
   or exists(select 1 from builder_sends s where s.owner=${owner} and s.source <> 'heal'))`;
-const QUALIFIED_BY_SQL = (owner: string) => `case when ${MESSAGED_SQL(owner)} then 'message'
-  when exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner=${owner}) then 'publish' end`;
+export const hasRewardBot = (enabled: boolean, owner: string) => `exists(select 1 from app_bots b join bot_versions v using(bot)
+  where b.owner = ${owner} and ${neverTransferred(enabled, "b.bot")})`;
+const QUALIFIED_BY_SQL = (enabled: boolean, owner: string) => `case when ${MESSAGED_SQL(owner)} then 'message'
+  when ${hasRewardBot(enabled, owner)} then 'publish' end`;
 /** Whether account `user` (SQL) isn't banned (src/app/bans.ts): a banned friend's claim doesn't qualify. */
 const NOT_BANNED_SQL = (user: string) => `not exists(select 1 from users b where b.id=${user} and b.banned_at is not null)`;
 const DAY = 86_400_000;
@@ -110,8 +112,8 @@ export class Referrals {
     return this.options.mode === "on" || this.options.mode === "team" && (referrer.startsWith("pw_") || this.options.team.includes(referrer));
   }
   async eligible(user: string): Promise<boolean> {
-    const { rows } = await this.options.db.query(`select ${FIRST_LIVE_SQL} from users where id = $1 and banned_at is null`, [user]);
-    return !!rows[0]?.first_live;
+    const { rows } = await this.options.db.query(`select ${hasRewardBot(await hasTransferSchema(this.options.db), "users.id")} as live from users where id = $1 and banned_at is null`, [user]);
+    return !!rows[0]?.live;
   }
   async codeFor(user: string): Promise<string | null> {
     if (!await this.eligible(user)) return null;
@@ -223,8 +225,9 @@ export class Referrals {
   }
   /** Indexed no-op without a pending claim. A person's message or publication counts, never an automatic heal. */
   async qualify(friend: string): Promise<void> {
-    const { rows } = await this.options.db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$2
-      where r.friend=$1 and r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")} returning referrer`, [friend, this.now()]);
+    const enabled = await hasTransferSchema(this.options.db);
+    const { rows } = await this.options.db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL(enabled, "r.friend")}, qualified_at=$2
+      where r.friend=$1 and r.state='pending' and (${QUALIFIED_BY_SQL(enabled, "r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")} returning referrer`, [friend, this.now()]);
     if (rows[0] && this.covered(rows[0].referrer)) await this.payClaim(friend, true);
   }
 
@@ -317,8 +320,9 @@ export class Referrals {
    */
   async round(options: { limit?: number } = {}): Promise<{ qualified: number; reservedSides: number; claims: number }> {
     const { db } = this.options;
-    const qualified = await db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$1
-      where r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")}`, [this.now()]);
+    const enabled = await hasTransferSchema(db);
+    const qualified = await db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL(enabled, "r.friend")}, qualified_at=$1
+      where r.state='pending' and (${QUALIFIED_BY_SQL(enabled, "r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")}`, [this.now()]);
     const attempt = async (friend: string, side: Side) => {
       try { await this.pay(friend, side); }
       catch (error) { console.error(JSON.stringify({ type: "referral_grant_failed", friend, side, error: clip(error) })); }
@@ -345,7 +349,7 @@ export class Referrals {
    */
   async preview(db: Db, options: { limit?: number } = {}): Promise<ReferralsPreview> {
     const now = this.now(), month = monthOf(now);
-    const qualifies = `(${QUALIFIED_BY_SQL("r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")}`;
+    const qualifies = `(${QUALIFIED_BY_SQL(await hasTransferSchema(db), "r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")}`;
     const { rows: [pending] } = await db.query<{ n: number }>(`select count(*)::int as n from referrals r where r.state = 'pending' and ${qualifies}`);
     const { rows: [reserved] } = await db.query<{ sides: number; credits: string }>(`select
       count(*) filter (where friend_month is not null and friend_granted_at is null)::int + count(*) filter (where referrer_month is not null and referrer_granted_at is null)::int as sides,

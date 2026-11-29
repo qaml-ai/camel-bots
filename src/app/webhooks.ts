@@ -68,7 +68,8 @@ export class Webhooks {
     return rows.map(row => this.shown(bot, row));
   }
   private async lock(sql: pg.PoolClient, bot: string): Promise<string> {
-    const { rows } = await sql.query("select u.id from users u join app_bots b on b.owner = u.id where b.bot = $1 for update of u", [bot]);
+    const { rows: [b] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+    const { rows } = await sql.query("select id from users where id = $1 for update", [b?.owner]);
     if (!rows.length) throw refused(410, "Bot is no longer available");
     return rows[0].id;
   }

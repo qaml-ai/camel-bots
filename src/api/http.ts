@@ -12,6 +12,7 @@ export class ApiError extends Error {
   readonly retryAfterMs?: number;
   /** A 400 field_invalid: the page Field's name whose value was refused. */
   readonly field?: string;
+  details?: { count: number; limit: number; adds: number; scope?: "all" | "others" };
   readonly profile?: { platform: CreatorPlatform; handle: string; url: string };
   constructor(status: number, code: string, message: string, problems?: Array<{ file?: string; line?: number; message: string }>, retryAfter?: number, profile?: ApiError["profile"]) {
     super(message);
@@ -36,7 +37,7 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
 export const errorResponse = (error: ApiError) => json(
-  { error: { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}), ...(error.profile ? { profile: error.profile } : {}), ...(error.field ? { field: error.field } : {}) } },
+  { error: { code: error.code, message: error.message, ...error.details, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}), ...(error.profile ? { profile: error.profile } : {}), ...(error.field ? { field: error.field } : {}) } },
   error.status, error.retryAfter !== undefined ? { "retry-after": String(error.retryAfter) } : {},
 );
 

@@ -155,6 +155,7 @@ card), the kind and a small detail. Kept 90 days; a deleted bot's go with it.
 | `app_moved`, `app_profile`, `app_token`, `app_settings`, `app_removed` | its own app: app from and to (`camel`: Camel's app) and its name; fields; the app (never a token); clientSecret set or removed (never the secret), messageContent or serverMembers on |
 | `settings` | a server's live settings: guild, field names (never values), reset; rights `manager` for a server manager's (Server settings), `owner` for its owner's or an editor's. A preview's settings aren't recorded |
 | `safety_limits` | what was raised, in words, or back to the defaults |
+| `transfer_sent`, `transfer_cancelled`, `transfer_declined`, `owner_changed` | The other account in `editor`. On acceptance, `from` and `to` give the old and new owners. |
 | `secret_set`, `secret_removed` | its name and hosts (never a value) |
 | `webhook_added`, `webhook_rotated`, `webhook_removed` | its name (never its URL, which holds its token) |
 | `made_with` | shown |

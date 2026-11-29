@@ -1,3 +1,4 @@
+import { hasTransferSchema } from "../app/transfer-schema.ts";
 import { refreshClient, type DiscordSigninClient } from "./discord-signin.ts";
 import { CREATOR_STATUS_SQL } from "../app/creator-sql.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
@@ -665,7 +666,8 @@ export class Auth {
   async account(user: string, change: { notifyOffline?: boolean; notifyTips?: boolean; notifyReferrals?: boolean; notifyCreditsLow?: boolean; preferredLocale?: string } = {}): Promise<{ email: string | null; emailSource: MeEmail["source"] | null; notifyOffline: boolean; notifyTips: boolean; notifyReferrals: boolean; notifyCreditsLow: boolean; preferredLocale: string | null; termsAgreed: boolean; termsChanged: boolean; communityCard: CommunityCard | null; announcements: Announcement[]; creator?: Exclude<CreatorStatus, "locked"> }> {
     const agreed = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version = $2) as terms_agreed";
     const earlier = "exists (select 1 from terms_agreements t where t.user_id = users.id and t.version <> $2) as terms_earlier";
-    const columns = `email, contact_email, notify_offline, notify_tips, notify_referrals, notify_credits_low, preferred_locale, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL}, ${CREATOR_STATUS_SQL}`;
+    const transfers = await hasTransferSchema(this.config.db);
+    const columns = `email, contact_email, notify_offline, notify_tips, notify_referrals, notify_credits_low, preferred_locale, ${agreed}, ${earlier}, ${FIRST_LIVE_SQL(transfers)}, ${COMMUNITY_CLOSED_SQL}, ${ANNOUNCEMENT_SQL(transfers)}, ${CREATOR_STATUS_SQL(transfers)}`;
     // Each switch changes only when given (null: as it is).
     const { rows } = change.notifyOffline === undefined && change.notifyTips === undefined && change.notifyReferrals === undefined && change.notifyCreditsLow === undefined && change.preferredLocale === undefined
       ? await this.config.db.query(`select ${columns} from users where id = $1`, [user, TERMS_VERSION])

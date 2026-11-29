@@ -31,6 +31,24 @@ interface BotRow {
   app: string | null;
 }
 
+/** Name checks in the UI run before the write. Serialize the write with ownership transfers too. */
+async function checkOwnerName(sql: Sql, bot: string, name: string) {
+  const { rows: [b] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+  if (!b) return;
+  await sql.query("select id from users where id = $1 for update", [b.owner]);
+  const { rowCount } = await sql.query(`select 1 from app_bots a join discord_bots d using (bot)
+    where a.owner = $1 and a.bot <> $2 and d.name = $3`, [b.owner, bot, name]);
+  if (rowCount) throw new BindingConflict(`You already have a bot called ${name}. Pick another name.`);
+}
+
+/** A move authorized before a transfer must still belong to the same person when it writes. */
+async function checkAppOwner(sql: Sql, bot: string, app: Snowflake | null, person: string) {
+  const { rows: [b] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+  if (b?.owner !== person) throw new BindingConflict("The bot changed owner. Only its current owner can move it.");
+  if (app && !(await sql.query("select 1 from discord_apps where application_id = $1 and owner = $2 for share", [app, person])).rowCount)
+    throw new BindingConflict("Only the current owner of this Discord app can move it.");
+}
+
 const LOCK_BOT = 0x6273; // "bs"
 const LOCK_GUILD = 0x6267; // "bg"
 
@@ -126,6 +144,7 @@ export class PgBotDirectory implements BotDirectory {
       await lockPublicBot(sql, p.id);
       await lockBot(sql, p.id);
       const { rows: [before] } = await sql.query("select name from discord_bots where bot = $1", [p.id]);
+      if (before?.name !== p.name) await checkOwnerName(sql, p.id, p.name);
       if (before && before.name !== p.name) await publicRename(sql, p.id, before.name, p.name);
       const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [p.id])).rows[0]?.app;
       if (!app) await checkGuilds(sql, p);
@@ -143,7 +162,10 @@ export class PgBotDirectory implements BotDirectory {
   async createBot(p: BotProfile): Promise<void> {
     validateProfile(p);
     try {
-      await this.#db.query("insert into discord_bots (bot, name, description, prefix, app) values ($1, $2, $3, $4, $5)", [p.id, p.name, p.description ?? null, p.prefix ?? null, p.app ?? null]);
+      await transaction(this.#db, async sql => {
+        await checkOwnerName(sql, p.id, p.name);
+        await sql.query("insert into discord_bots (bot, name, description, prefix, app) values ($1, $2, $3, $4, $5)", [p.id, p.name, p.description ?? null, p.prefix ?? null, p.app ?? null]);
+      });
     } catch (error) {
       const { code, constraint } = error as { code?: string; constraint?: string };
       if (code === "23505") throw new BindingConflict(constraint === "discord_bots_pkey" ? `bot ${p.id} already exists` : "that Discord app already serves another bot");
@@ -152,8 +174,9 @@ export class PgBotDirectory implements BotDirectory {
     }
   }
 
-  async setApp(bot: string, app: Snowflake | null): Promise<void> {
+  async setApp(bot: string, app: Snowflake | null, owner?: string): Promise<void> {
     await transaction(this.#db, async (sql) => {
+      if (owner) await checkAppOwner(sql, bot, app, owner);
       await lockPublicBot(sql, bot);
       await lockBot(sql, bot);
       const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
@@ -180,10 +203,13 @@ export class PgBotDirectory implements BotDirectory {
     invalidatePublicServers(this.#db, bot);
   }
 
-  async leaveApp(bot: string): Promise<Snowflake[]> {
+  async leaveApp(bot: string, removing?: { app: Snowflake; owner: string }): Promise<Snowflake[]> {
     const guilds = await transaction(this.#db, async (sql) => {
+      if (removing) await checkAppOwner(sql, bot, removing.app, removing.owner);
       await lockPublicBot(sql, bot);
       await lockBot(sql, bot);
+      if (removing && !(await sql.query("select 1 from discord_bots where bot = $1 and app = $2", [bot, removing.app])).rowCount)
+        throw new BindingConflict("This bot has moved to another Discord app.");
       await sql.query("select 1 from discord_bindings where bot = $1 order by guild for update", [bot]);
       await queueBotServerCommands(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);

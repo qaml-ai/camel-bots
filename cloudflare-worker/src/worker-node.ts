@@ -30,6 +30,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createPool, transaction, type Db } from "../../src/db.ts";
+import { pruneTransferLimits } from "../../src/app/transfer-schema.ts";
 import { R2ObjectStore, type R2BucketLike } from "../../src/storage/r2-object-store.ts";
 import { Ownership, WorkerdBotStore, type BotStoreLike } from "../../src/storage/index.ts";
 import { CfWorkerdClient, CfWorkerdExec, type ServiceBindingFetcher } from "../../src/runtime/cf-workerd-client.ts";
@@ -933,6 +934,7 @@ function resolvePictureHost(env: WorkerEnv, publicUrl: string): string {
 
 /** Optional overrides for dependency injection in tests. */
 export interface WorkerNodeOptions {
+  onTransferBackground?: (work: Promise<void>) => void;
   /** `"dispatch"` skips heavy HTTP API / Builder / Ops / MCP assembly on hot gateway dispatch & cron paths. */
   mode?: "full" | "dispatch";
   db?: Db;
@@ -2276,6 +2278,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         resolvedPromptMode = "full";
       }
       builder = new Builder({
+        onTransferBackground: options.onTransferBackground,
+        afterTransfer: bot => [agents!.ownershipChanged(bot), madeWithOff?.apply([bot])],
         sharedActivity: activityLaunch.sharedKnown,
         qualifyReferral,
         templateUpdates,
@@ -3872,11 +3876,12 @@ export async function handleWorkerRequest(
   if (needsTemplates && env.BLOBS && !hasBundledTemplates()) {
     await ensureTemplatesLoaded(env.BLOBS);
   }
+  const scope = new RequestScope(pathname);
   const node = createWorkerNode(env, {
     ...options,
+    onTransferBackground: work => scope.fork(work),
     ...(isLightweightGatewayInternal && !options?.mode ? { mode: "dispatch" } : {}),
   });
-  const scope = new RequestScope(pathname);
   scope.defer(() => node.close());
   // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
@@ -4845,6 +4850,7 @@ export async function runWorkerScheduled(
       await node.db
         .query("delete from webhook_budgets where day < current_date - 1")
         .catch(() => {});
+      await pruneTransferLimits(node.db).catch(error => summary.errors.push(`transfer_limits_prune: ${error instanceof Error ? error.message : String(error)}`));
     }
 
     return summary;

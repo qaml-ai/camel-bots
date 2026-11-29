@@ -8,9 +8,10 @@
  * Deleted with the bot (`clear`, and the foreign key).
  */
 
-import type { Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import type { TokenVault } from "../discord/vault.ts";
 import type { BotHost } from "../types.ts";
+import { hasTransferSchema } from "./transfer-schema.ts";
 import { normalizeSecretHosts } from "../shared/secret-hosts.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
@@ -85,10 +86,19 @@ export class BotSecrets {
     return found;
   }
 
-  /** Names, allowed hosts and when each was last set, for the bot's page. */
-  async list(bot: string): Promise<SecretListing[]> {
-    const { rows } = await this.#db.query("select name, hosts, in_body, updated_at from bot_secrets where bot = $1 order by name", [bot]);
-    return rows.map(row => ({ name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() }));
+  /** Owners see who set each secret. An editor sees only their own rows. */
+  async list(bot: string, setter?: string, sql: Db | Sql = this.#db): Promise<(SecretListing & { setBy?: { id: string; name: string | null } | null })[]> {
+    const tracksSetter = await hasTransferSchema(this.#db, sql);
+    const ownerView = setter === undefined;
+    if (!ownerView && !tracksSetter) return [];
+    const withSetter = ownerView && tracksSetter;
+    const { rows } = await sql.query(`select s.name, s.hosts, s.in_body, s.updated_at${withSetter ? ", s.set_by, u.name as setter_name" : ""}
+      from bot_secrets s ${withSetter ? "left join users u on u.id = s.set_by" : ""}
+      where s.bot = $1 ${ownerView ? "" : "and s.set_by = $2"} order by s.name`, ownerView ? [bot] : [bot, setter]);
+    return rows.map(row => ({
+      name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString(),
+      ...(ownerView && { setBy: row.set_by == null ? null : { id: row.set_by, name: row.setter_name } }),
+    }));
   }
 
   /** The values of these names that are set; others are left out. */
@@ -99,15 +109,26 @@ export class BotSecrets {
     return Object.fromEntries(opened);
   }
 
+  private asOwner<T>(bot: string, actor: string | undefined, write: (sql: Sql, owner: string) => Promise<T>): Promise<T> {
+    return transaction(this.#db, async sql => {
+      const { rows: [row] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+      if (!row || (actor !== undefined && actor !== row.owner)) throw new SecretError("owner_only", "Only the current owner can change a bot’s secrets.");
+      return write(sql, row.owner);
+    });
+  }
+
   /** Add a bound secret, replace its value, or update only its hosts. */
-  async set(bot: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<SecretListing> {
+  async set(bot: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean, actor?: string): Promise<SecretListing> {
     const problem = secretNameProblem(name);
     if (problem) throw new SecretError("invalid_name", problem);
     try { if (hosts !== undefined) hosts = normalizeSecretHosts(hosts); } catch (error) { throw new SecretError("invalid_hosts", (error as Error).message); }
     if (value === undefined) {
-      const { rows: [row] } = await this.#db.query("update bot_secrets set hosts = coalesce($3, hosts), in_body = coalesce($4, in_body), updated_at = now() where bot = $1 and name = $2 returning name, hosts, in_body, updated_at", [bot, name, hosts, inBody]);
-      if (!row) throw new SecretError("invalid_value", "Give the new secret a value");
-      return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
+      return this.asOwner(bot, actor, async (sql, owner) => {
+        const { rows: [row] } = await sql.query(`update bot_secrets set hosts = coalesce($3, hosts), in_body = coalesce($4, in_body),
+          updated_at = now() where bot = $1 and name = $2 and (not (to_jsonb(bot_secrets) ? 'set_by') or to_jsonb(bot_secrets)->>'set_by' = $5) returning name, hosts, in_body, updated_at`, [bot, name, hosts, inBody, owner]);
+        if (!row) throw new SecretError("invalid_value", "Enter a new value to set this secret or change where it can be sent.");
+        return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
+      });
     }
     // Pasted keys often carry a newline or spaces at an end; none belongs in a header.
     const clean = value.trim();
@@ -115,27 +136,41 @@ export class BotSecrets {
     if (clean.length > SECRET_LIMITS.valueLength) throw new SecretError("invalid_value", `A secret's value is ${SECRET_LIMITS.valueLength.toLocaleString("en-US")} characters at most`);
     if (/[\r\n]/.test(clean)) throw new SecretError("invalid_value", "A secret's value is one line");
     const sealed = await this.#vault.seal(sealKey(bot, name), clean);
-    // A new name only while there is room; a set one is replaced.
-    const { rows: [row] } = await this.#db.query(`
-      insert into bot_secrets (bot, name, sealed, hosts, in_body)
-      select $1, $2, $3, $5, $6 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
-        or (select count(*) from bot_secrets where bot = $1) < $4
-      on conflict (bot, name) do update set sealed = excluded.sealed,
-        hosts = case when $7 then excluded.hosts else bot_secrets.hosts end,
-        in_body = case when $8 then excluded.in_body else bot_secrets.in_body end, updated_at = now()
-      returning name, hosts, in_body, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts ?? [], inBody ?? false, hosts !== undefined, inBody !== undefined]);
-    if (!row) {
-      limitHit("secrets", bot, null, SECRET_LIMITS.count);
-      throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);
-    }
-    return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
+    return this.asOwner(bot, actor, async sql => {
+      const tracksSetter = await hasTransferSchema(this.#db, sql);
+      // A new name only while there is room; a set one is replaced.
+      const { rows: [row] } = await sql.query(`
+        insert into bot_secrets (bot, name, sealed, hosts, in_body)
+        select $1, $2, $3, $5, $6 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
+          or (select count(*) from bot_secrets where bot = $1) < $4
+        on conflict (bot, name) do update set sealed = excluded.sealed,
+          ${tracksSetter ? "set_by = excluded.set_by," : ""}
+          hosts = case when $7 then excluded.hosts else bot_secrets.hosts end,
+          in_body = case when $8 then excluded.in_body else bot_secrets.in_body end, updated_at = now()
+        returning name, hosts, in_body, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts ?? [], inBody ?? false, hosts !== undefined, inBody !== undefined]);
+      if (!row) {
+        limitHit("secrets", bot, null, SECRET_LIMITS.count);
+        throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);
+      }
+      return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
+    });
   }
 
-  /** A builder approval covers only a value saved by then. Check in the delete so a concurrent replacement survives. */
-  async remove(bot: string, name: string, approvedAt?: Date): Promise<boolean> {
-    return !!(await this.#db.query(`
-      delete from bot_secrets where bot = $1 and name = $2 and ($3::timestamptz is null or updated_at <= $3)`,
-      [bot, name, approvedAt])).rowCount;
+  /** A builder approval covers only a value saved by then. Lock the visible row before checking its approval time. */
+  async remove(bot: string, name: string, approvedAt?: Date, actor?: string): Promise<boolean> {
+    return transaction(this.#db, async sql => {
+      const { rows: [row] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+      if (!row) return false;
+      // Recheck the setter, access and approval against the same version of the secret.
+      const { rows: [secret] } = await sql.query(`select ($3::timestamptz is null or updated_at <= $3) as approved
+        from bot_secrets where bot = $1 and name = $2 and ($4::text = $5 or (to_jsonb(bot_secrets)->>'set_by' = $4
+          and exists (select 1 from bot_collaborators where bot = $1 and person = $4))) for update`,
+        [bot, name, approvedAt, actor ?? row.owner, row.owner]);
+      if (!secret) return false;
+      if (!secret.approved) throw new SecretError("secret_changed", "This secret was saved again after you approved removing it. Check Secrets and approve a new removal if you still want to remove it.");
+      await sql.query("delete from bot_secrets where bot = $1 and name = $2", [bot, name]);
+      return true;
+    });
   }
 
   /** All of a bot's secrets, with the bot. */
@@ -150,7 +185,8 @@ export class BotSecrets {
       load: async names => {
         // Policy and ciphertext come from the same snapshot on every fetch. No value/policy cache.
         const { rows } = await this.#db.query(`select name, sealed, hosts, in_body,
-          exists (select 1 from bot_collaborators where bot = $1) as shared
+          (exists (select 1 from bot_collaborators where bot = $1)
+            or (to_jsonb(bot_secrets) ? 'set_by' and to_jsonb(bot_secrets)->>'set_by' is distinct from (select owner from app_bots where bot = $1))) as shared
           from bot_secrets where bot = $1 and name = any($2)`, [bot, names]);
         return Object.fromEntries(await Promise.all(rows.map(async row => [row.name, {
           value: await this.#vault.open(sealKey(bot, row.name), row.sealed),

@@ -1432,7 +1432,7 @@ test("every approved tool has a Discord DM card", () => {
   for (const tool of APPROVED_TOOLS) assert.ok(Object.hasOwn(APPROVALS, tool), tool);
 });
 
-test("page approvals in DMs show only the owner's cards and decline an editor before posting", async t => {
+test("page approvals in DMs decline owner-only actions and removing another person's secret before posting", async t => {
   const ownerBot = "b00000000000000e1", editedBot = "b00000000000000e2";
   t.after(async () => {
     await db.query("delete from app_bots where bot = any($1)", [[ownerBot, editedBot]]);
@@ -1443,6 +1443,7 @@ test("page approvals in DMs show only the owner's cards and decline an editor be
   await db.query("insert into discord_bots (bot, name) values ($1, 'card-mochi'), ($2, 'card-pebble')", [ownerBot, editedBot]);
   await db.query("insert into bot_shares (bot) values ($1)", [editedBot]);
   await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [editedBot, USERS.page.id]);
+  await db.query("insert into bot_secrets (bot, name, sealed) values ($1, 'SCORE_KEY', 'fixture')", [editedBot]);
 
   const cases = [
     ["invite_editor", { username: " @LE_O " }, "Let @le\\_o edit card-mochi?", "Create link", "Not now", 1],
@@ -1463,7 +1464,9 @@ test("page approvals in DMs show only the owner's cards and decline an editor be
     const card = posts("page").find(post => post.body.components?.[0]?.components?.[0]?.custom_id === `cb:a:${input.id}:y`);
     if (requests[index].detail.arguments.bot === editedBot) {
       assert.equal(input.state, "declined");
-      assert.match((input.answer?.content as { reason: string }).reason, /^Only the bot's owner can/);
+      const { reason } = input.answer?.content as { reason: string };
+      if (name === "remove_bot_secret") assert.equal(reason, "Editors can remove only secrets they set.");
+      else assert.match(reason, /^Only the bot's owner can/);
       assert.equal(card, undefined);
       continue;
     }

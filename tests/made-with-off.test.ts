@@ -192,7 +192,7 @@ test("switching off: 100 credits now takes the line off on both apps; too few ch
   assert.ok(kitKeys.length >= 1 && new Set(kitKeys).size === 1, kitKeys.join(", "));
 });
 
-test("renewal: before the period ends, once per period (a lost answer spends the same key); too few, the line comes back on both apps and says why", { timeout: 60_000 }, async () => {
+test("renewal: before the period ends, once per period (a lost answer is found in the ledger); too few, the line comes back on both apps and says why", { timeout: 60_000 }, async () => {
   const w = await world();
   const pebble = await w.lookBot("b0000000000000001", ANA, "pebble", G1, "Rolls dice.");
   const dicey = await w.ownBot("b0000000000000002", ANA, "dicey", "Purrs.");
@@ -217,10 +217,12 @@ test("renewal: before the period ends, once per period (a lost answer spends the
   // Done: the next round has nothing to renew.
   assert.equal((await w.madeWith.round()).renewed, 0);
 
-  // The spend went through but its answer was lost (the period's start still kept): asked again, the same key, nothing more taken.
-  await w.db.query("update made_with_off set paid_through = $2, renewing_from = $2 where bot = $1", [pebble, end]);
+  // A lost response is settled from the receipt even when the period starts in the future.
+  const callsBeforeRecovery = w.credits.asked.length;
+  await w.db.query("insert into credit_spends(key,owner,credits,reference) values($1,$2,100,'fixture')", [`made-with:${pebble}:${end.toISOString()}`, ANA]);
+  await w.db.query("update made_with_off set paid_through = $2, renewing_from = $2, updated_at = now() - interval '6 minutes' where bot = $1", [pebble, end]);
   assert.equal((await w.madeWith.round()).renewed, 1);
-  assert.equal(w.credits.asked.at(-1)!.key, `made-with:${pebble}:${end.toISOString()}`);
+  assert.equal(w.credits.asked.length, callsBeforeRecovery);
   assert.equal(w.credits.balance.get(ANA), 100);
 
   // Too few for both: one renews (100 left), the other comes back on; its note says why, and Discord gets the line.

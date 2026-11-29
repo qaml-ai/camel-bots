@@ -1,3 +1,4 @@
+import { hasTransferSchema, neverTransferred } from "../app/transfer-schema.ts";
 import { createHash } from "node:crypto";
 import type { Db } from "../db.ts";
 import { opsEvent } from "../ops/events.ts";
@@ -21,9 +22,9 @@ export const communityBucket = (user: string): CommunityBucket =>
   createHash("sha256").update(`community-card-v1:${user}`).digest()[0] < 128 ? "shown" : "holdout";
 
 /** Their first live bot (the first to have a version) and when, as a select's column `first_live` on `users`. */
-export const FIRST_LIVE_SQL = `(
+export const FIRST_LIVE_SQL = (transfers: boolean) => `(
   select json_build_object('bot', b.bot, 'at', min(v.created_at)) from app_bots b join bot_versions v using (bot)
-  where b.owner = users.id group by b.bot order by min(v.created_at), b.bot limit 1) as first_live`;
+  where b.owner = users.id and ${neverTransferred(transfers, "b.bot")} group by b.bot order by min(v.created_at), b.bot limit 1) as first_live`;
 /** How their card was closed (joined, dismissed; null: it wasn't), as a select's column `community_closed` on `users`. */
 export const COMMUNITY_CLOSED_SQL = "(select c.closed from community_cards c where c.user_id = users.id) as community_closed";
 
@@ -39,7 +40,7 @@ export function communityCardOf(user: string, firstLive: { bot: string; at: stri
 
 /** The card for `user` now, from the database. */
 export async function communityCard(db: Db, user: string): Promise<CommunityCard | null> {
-  const { rows } = await db.query(`select ${FIRST_LIVE_SQL}, ${COMMUNITY_CLOSED_SQL} from users where id = $1`, [user]);
+  const { rows } = await db.query(`select ${FIRST_LIVE_SQL(await hasTransferSchema(db))}, ${COMMUNITY_CLOSED_SQL} from users where id = $1`, [user]);
   return rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null;
 }
 

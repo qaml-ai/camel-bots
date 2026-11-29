@@ -18,6 +18,7 @@
  * Unbanning an account unbans the bots banned with it (not those banned on their own) and turns its referral code and
  * earned credits back on when the ban turned them off. Its creator membership and editor places don't come back.
  */
+import { hasTransferSchema } from "./transfer-schema.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ApiError } from "../api/http.ts";
 import { isSnowflake } from "../discord/api.ts";
@@ -126,6 +127,7 @@ export class Bans {
         update app_bots set paused = true, banned_at = coalesce(banned_at, now()),
           ban_reason = case when $2 then $3 else ban_reason end, banned_by = case when $2 then $4 else banned_by end, updated_at = now()
         where bot = $1 returning banned_at`, [bot, record, reason, by.by]);
+      if (await hasTransferSchema(db, sql)) await sql.query("update bot_transfers set ended_at = now(), outcome = 'cancelled' where bot = $1 and ended_at is null", [bot]);
       if (record) await sql.query("insert into bans (kind, target, action, reason, by, via, account) values ('bot', $1, 'ban', $2, $3, $4, $5)",
         [bot, reason, by.by, by.via, account ?? null]);
       return { owner: before.owner as string, banned_at: after.banned_at as Date, already, record };
@@ -198,6 +200,7 @@ export class Bans {
           where id = $1 returning banned_at`, [user, reason, by.by]);
         bannedAt = after.banned_at;
         await sql.query("update referral_codes set disabled_at = $2 where user_id = $1 and disabled_at is null", [user, bannedAt]);
+        if (await hasTransferSchema(db, sql)) await sql.query("update bot_transfers set ended_at = now(), outcome = 'cancelled' where $1 in (from_owner, to_person) and ended_at is null", [user]);
         await sql.query("update bot_invites set revoked_at = now() where created_by = $1 and revoked_at is null and used_at is null", [user]);
       }
       const sessions = (await sql.query("delete from sessions where user_id = $1", [user])).rowCount ?? 0;
@@ -216,7 +219,11 @@ export class Bans {
     await step("builder", user, async () => { await this.deps.stopBuilder?.(user); });
     const bots: BotBanResult[] = [];
     const { rows: owned } = await db.query("select bot from app_bots where owner = $1 order by created_at", [user]);
-    for (const { bot } of owned) {
+    const transferred = await hasTransferSchema(db) ? (await db.query<{ bot: string }>(`
+      select distinct t.bot from bot_transfers t join app_bots b using (bot)
+      where t.from_owner = $1 and t.outcome = 'accepted' and t.ended_at >= now() - interval '30 days'
+        and b.owner <> $1 order by t.bot`, [user])).rows : [];
+    for (const { bot } of [...owned, ...transferred]) {
       await step("bot", bot, async () => {
         const result = await this.banBot(bot, by, user);
         bots.push(result);
@@ -242,7 +249,7 @@ export class Bans {
     }
     if (bots.length || editorOf.length || creator !== "none" || problems.length) {
       await db.query("update bans set detail = coalesce(detail, '{}'::jsonb) || $2::jsonb where id = (select id from bans where kind = 'user' and target = $1 order by id desc limit 1)",
-        [user, JSON.stringify({ bots: bots.map(b => b.bot), editorOf, creator, ...(problems.length ? { problems: problems.map(p => `${p.step}:${p.target}`) } : {}) })]);
+        [user, JSON.stringify({ bots: bots.map(b => b.bot), transferred: transferred.map(b => b.bot), editorOf, creator, ...(problems.length ? { problems: problems.map(p => `${p.step}:${p.target}`) } : {}) })]);
     }
     console.log(JSON.stringify({ type: "account_banned", user, by: by.by, via: by.via, already: done.already, exists: done.exists, bots: bots.length, editorOf: editorOf.length, problems: problems.length }));
     return { user, exists: done.exists, banned_at: iso(done.bannedAt), already: done.already, sessions: done.sessions, grants: done.grants, bots, editorOf, creator, problems };
@@ -271,7 +278,8 @@ export class Bans {
     const bots: string[] = [];
     if (unbanned) {
       // Only the bots whose latest ban came with this account.
-      const { rows } = await db.query(`select b.bot from app_bots b where b.owner = $1 and b.banned_at is not null
+      const { rows } = await db.query(`select b.bot from app_bots b where b.banned_at is not null
+        and not exists (select 1 from users u where u.id = b.owner and u.banned_at is not null)
         and (select account from bans x where x.kind = 'bot' and x.target = b.bot and x.action = 'ban' order by x.id desc limit 1) = $1`, [user]);
       for (const { bot } of rows) if ((await this.unbanBot(bot, by, user)).unbanned) bots.push(bot);
     }

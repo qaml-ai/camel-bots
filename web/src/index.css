@@ -686,6 +686,8 @@
   @media (hover: hover) {
     :is(.dc-radios, .dc-checks).is-boxed > :is(.dc-radio-row, .dc-check-row):hover:not(.is-off) { background: color-mix(in oklab, var(--dc-boxed), var(--foreground) 5%); }
   }
+  /* The chosen boxed radio row, as Discord's: a little lighter, with a 1px blurple edge (inset, so nothing moves). */
+  .dc-radios.is-boxed > .dc-radio-row:has(.dc-radio:checked) { background: color-mix(in oklab, var(--dc-boxed), var(--foreground) 7%); box-shadow: inset 0 0 0 1px var(--brand); }
   .dc-checks.is-boxed > .dc-check-row:has(> .dc-checkbox:focus-visible) { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   .dc-checks.is-boxed > .dc-check-row > .dc-checkbox:focus-visible { outline: none; }
   /* A thumb's room on a touch screen: check rows and small radio rows 40px or more. */

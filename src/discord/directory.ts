@@ -142,12 +142,12 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * Move a bot to a bring-your-own app (one app serves one bot) or back to the shared app (null), where its name and
    * prefix are checked against every guild it is in. Throws `BindingConflict`.
    */
-  setApp(bot: string, app: Snowflake | null): Promise<void>;
+  setApp(bot: string, app: Snowflake | null, owner?: string): Promise<void>;
   /**
    * Take a bot off its bring-your-own app, which is being removed: back on the shared app, in no guild (its bindings
    * were the app's servers, where the shared app may not be). Its profile and manifest stay. Returns the guilds it left.
    */
-  leaveApp(bot: string): Promise<Snowflake[]>;
+  leaveApp(bot: string, removing?: { app: Snowflake; owner: string }): Promise<Snowflake[]>;
   /** The bot a bring-your-own app serves, with the handlers of the version it runs. */
   appBot(app: Snowflake): Promise<AppBot | null>;
   /** Forget a bot and its bindings; returns the guilds it was in. */

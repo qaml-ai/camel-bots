@@ -1,8 +1,11 @@
+import { LINE_OFF_SQL } from "../discord/made-with-off.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ApiError, notFound } from "./http.ts";
+import { BotTransfers, type EditorTransferPreview, type LastTransfer, type Transfer } from "./bot-transfers.ts";
 import { pictureUrl } from "../discord/server-profiles.ts";
-import { recordChange } from "./bot-changes.ts";
+import { hasTransferSchema } from "../app/transfer-schema.ts";
+import { currentVia, recordChange } from "./bot-changes.ts";
 import { accountBanned, accountBannedError, assertBotNotBanned } from "../app/bans.ts";
 
 /**
@@ -15,8 +18,8 @@ import { accountBanned, accountBannedError, assertBotNotBanned } from "../app/ba
  * - the owner and collaborators: edit directly or ask for changes (briefs), preview, release and roll back, change the bot's settings,
  *   add it to servers and channels, read its code, versions, logs and test channel;
  * - the owner only (OWNER_ONLY): unshare it, make or cancel named invites, remove collaborators, delete the bot, and
- *   change its Discord app, its token or its secrets (and their names are never shown to collaborators);
- * - a collaborator may leave (remove themselves).
+ *   transfer ownership, manage its Discord app, token, secrets, webhooks, public link and texts, export the bot or change its made-with line;
+ * - a collaborator may leave, list the secrets they set and remove those secrets.
  */
 
 export type BotRole = "owner" | "collaborator";
@@ -24,7 +27,7 @@ export type BotRole = "owner" | "collaborator";
 export interface BotAccess { bot: string; owner: string; role: BotRole; shared: boolean }
 
 /** What only a bot's owner may do, shared yet or not. */
-export const OWNER_ONLY = ["unshare", "invite", "cancel_invite", "remove_collaborator", "delete", "app", "token", "secrets"] as const;
+export const OWNER_ONLY = ["unshare", "invite", "cancel_invite", "remove_collaborator", "delete", "app", "token", "secrets", "transfer"] as const;
 export type OwnerOnly = typeof OWNER_ONLY[number];
 
 /** An invite link's life: a week by default, 30 days at most. */
@@ -63,13 +66,17 @@ export interface PendingInvite { id: string; username: string; createdAt: string
 
 /** What a bot's page shows of its sharing and pending invites, even before the first editor joins. */
 export interface SharingView {
+  madeWithHidden?: boolean;
+  transferAvailableAt?: string | null;
   bot: string;
   shared: boolean;
   role: BotRole;
   owner: { id: string; name: string | null; username: string | null; avatarUrl: string | null };
-  collaborators: Array<{ id: string; name: string | null; username: string | null; avatarUrl: string | null; joinedAt: string }>;
+  collaborators: Array<{ id: string; name: string | null; username: string | null; avatarUrl: string | null; joinedAt: string; secrets?: number } & Partial<EditorTransferPreview>>;
   /** Pending invites, oldest first: the owner's only; empty for collaborators. */
   invites: PendingInvite[];
+  transfer: Transfer | null;
+  lastTransfer: LastTransfer | null;
 }
 
 /** The bot as the invite shows it to the named person: its picture is public (`/bot-pictures/…`, as Discord loads it). */
@@ -96,13 +103,20 @@ export interface SharingHooks {
   removed?(bot: string, person: string): Promise<void>;
 }
 
+// The collaborator-delete trigger also runs for cascades. Give it the actor and reason for this transaction.
+async function editorRemoval(sql: Sql, person: string | null, why: "editor_left" | "editor_removed" | "editor_banned" | "unshared") {
+  await sql.query("select set_config('camel.editor_removal', $1, true)", [JSON.stringify({ person, why, via: currentVia() })]);
+}
+
 export class Sharing {
   private readonly db: Db;
   private readonly publicUrl: string;
   hooks: SharingHooks;
+  readonly transfers: BotTransfers;
 
-  constructor(options: { db: Db; publicUrl: string; hooks?: SharingHooks }) {
+  constructor(options: ConstructorParameters<typeof BotTransfers>[0] & { publicUrl: string; hooks?: SharingHooks }) {
     this.db = options.db;
+    this.transfers = new BotTransfers(options);
     this.publicUrl = options.publicUrl;
     this.hooks = options.hooks ?? {};
   }
@@ -117,7 +131,10 @@ export class Sharing {
   /** The owner's access, or 403 owner_only for a collaborator (404 for anyone else). */
   private async owner(person: string, bot: string, what: string, sql: Db | Sql = this.db): Promise<BotAccess> {
     // Sharing mutations lock the bot before its invites, so replacing, joining and unsharing cannot race.
-    if (sql !== this.db) await sql.query("select bot from app_bots where bot = $1 for update", [bot]);
+    if (sql !== this.db && !(await sql.query("select bot from app_bots where bot = $1 and owner = $2 for update", [bot, person])).rowCount) {
+      await this.access(person, bot, sql);
+      throw ownerOnly(what);
+    }
     const access = await this.access(person, bot, sql);
     if (access.role !== "owner") throw ownerOnly(what);
     return access;
@@ -126,19 +143,28 @@ export class Sharing {
   /** The people working on the bot and the owner's pending named invites, whether shared yet or not. */
   async view(person: string, bot: string): Promise<SharingView> {
     const access = await this.access(person, bot);
-    const [{ rows: [owner] }, { rows: collaborators }, { rows: invites }] = await Promise.all([
-      this.db.query("select id, name, username, avatar_url from users where id = $1", [access.owner]),
-      this.db.query(`select c.person, u.name, u.username, u.avatar_url, c.joined_at from bot_collaborators c left join users u on u.id = c.person
-        where c.bot = $1 order by c.joined_at, c.person`, [bot]),
+    const tracksSetter = await hasTransferSchema(this.db);
+    const [{ rows: [owner] }, { rows: collaborators }, { rows: invites }, { transfer, lastTransfer, previews, availableAt }] = await Promise.all([
+      this.db.query(`select id, name, username, avatar_url
+        ${access.role === "owner" ? `, ${LINE_OFF_SQL("$2", "users.id")} as made_with_hidden` : ""}
+        from users where id = $1`, access.role === "owner" ? [access.owner, bot] : [access.owner]),
+      this.db.query(`select c.person, u.name, u.username, u.avatar_url, c.joined_at,
+        case when b.owner = $2 or c.person = $2 then ${tracksSetter
+          ? "(select count(*)::int from bot_secrets s where s.bot = c.bot and s.set_by = c.person)" : "0"} end as secrets
+        from bot_collaborators c join app_bots b using (bot) left join users u on u.id = c.person
+        where c.bot = $1 order by c.joined_at, c.person`, [bot, person]),
       access.role === "owner"
         ? this.db.query(`select id, for_username, created_at, expires_at, expires_at <= now() as ended from bot_invites
           where bot = $1 and revoked_at is null and used_at is null and for_username is not null
             and expires_at > now() - make_interval(days => $2) order by created_at, id`, [bot, INVITE_DAYS.default])
         : Promise.resolve({ rows: [] as any[] }),
+      this.transfers.sharingView(person, bot, access.role === "owner"),
     ]);
     return {
-      bot, shared: access.shared, role: access.role, owner: { id: access.owner, name: owner?.name ?? null, username: owner?.username ?? null, avatarUrl: owner?.avatar_url ?? null },
-      collaborators: collaborators.map(row => ({ id: row.person, name: row.name ?? null, username: row.username ?? null, avatarUrl: row.avatar_url ?? null, joinedAt: row.joined_at.toISOString() })),
+      ...(access.role === "owner" ? { madeWithHidden: owner?.made_with_hidden === true } : {}),
+      bot, transfer, lastTransfer, ...(access.role === "owner" && availableAt ? { transferAvailableAt: availableAt } : {}), shared: access.shared, role: access.role, owner: { id: access.owner, name: owner?.name ?? null, username: owner?.username ?? null, avatarUrl: owner?.avatar_url ?? null },
+      collaborators: collaborators.map(row => ({ id: row.person, name: row.name ?? null, username: row.username ?? null, avatarUrl: row.avatar_url ?? null,
+        joinedAt: row.joined_at.toISOString(), ...(row.secrets !== null && { secrets: row.secrets }), ...previews?.get(row.person) })),
       invites: invites.map(row => ({ id: row.id, username: row.for_username, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), ended: row.ended })),
     };
   }
@@ -170,6 +196,7 @@ export class Sharing {
       // Recheck under the same bot lock as join: an editor may have joined since the reconcile's scan.
       if (why === "no_editors" && (!access.shared || rows.length)) return { removed: null, revoked: [] };
       const { rows: revoked } = await sql.query<{ id: string }>("update bot_invites set revoked_at = now() where bot = $1 and revoked_at is null and used_at is null returning id", [bot]);
+      await editorRemoval(sql, person, "unshared");
       const { rowCount } = await sql.query("delete from bot_shares where bot = $1", [bot]);
       return { removed: rowCount ? rows.map(row => row.person) : null, revoked };
     });
@@ -322,9 +349,11 @@ export class Sharing {
     // The last editor leaving unshares the bot, as the first one joining shared it: only its owner may send new briefs
     // to the same manager. Pending invites stay; the next join shares it again.
     const { owner, unshared } = await transaction(this.db, async sql => {
-      await sql.query("select bot from app_bots where bot = $1 for update", [bot]);
+      const locked = await sql.query(`select bot from app_bots b where bot = $1 and (owner = $2 or ($2 = $3 and ${workedBy("b", "$2")})) for update`, [bot, person, who]);
       const access = await this.access(person, bot, sql);
       if (access.role !== "owner" && who !== person) throw ownerOnly("remove people from it");
+      if (!locked.rowCount) throw notFound("No such bot");
+      await editorRemoval(sql, person, who === person ? "editor_left" : "editor_removed");
       const { rowCount } = await sql.query("delete from bot_collaborators where bot = $1 and person = $2", [bot, who]);
       if (!rowCount) throw notFound("They aren't working on this bot");
       const { rowCount: left } = await sql.query("select 1 from bot_collaborators where bot = $1 limit 1", [bot]);
@@ -342,6 +371,7 @@ export class Sharing {
     const done = await transaction(this.db, async sql => {
       const { rows: [row] } = await sql.query<{ owner: string }>("select owner from app_bots where bot = $1 for update", [bot]);
       if (!row) return null;
+      await editorRemoval(sql, null, "editor_banned");
       const { rowCount } = await sql.query("delete from bot_collaborators where bot = $1 and person = $2", [bot, person]);
       if (!rowCount) return null;
       const { rowCount: left } = await sql.query("select 1 from bot_collaborators where bot = $1 limit 1", [bot]);

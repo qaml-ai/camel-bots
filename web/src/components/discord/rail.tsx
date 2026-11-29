@@ -193,9 +193,16 @@ function BotItem({ bot: full, today, active }: { bot: Bot; today: CreditsToday |
   const bot: RailBot = railBot(full, servers);
   const usage = botsUsage(today);
   const out = usage?.state === "out" && full.status !== "draft" && today?.bots.some(row => row.bot === full.id && row.usesAi);
-  const card = today ? <BotUsageCard bot={full} sub={bot.status} today={today} /> : undefined;
-  return <RailItem tip={bot.name} sub={bot.status} active={active} dot={bot.dot} card={card} badge={out}>
-    <Link to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={out ? `${bot.label}. ${t("Out of credits")}` : bot.label} className={cn(icon, active && "rounded-[14px]")}>
+  // A transfer of its ownership, waiting (pages/discord/bot/transfer.tsx): for the editor it's for, Discord's red
+  // badge, as for a mention; for its owner, a line in its tooltip.
+  const transfer = full.sharing?.transfer;
+  const person = transfer?.person.name ?? t("Discord user");
+  const asked = transfer?.direction === "incoming";
+  const note = !transfer || full.banned ? undefined : asked ? t("{person} wants to make you its owner", { person }) : t("Waiting for {person} to become its owner", { person });
+  const card = today ? <BotUsageCard bot={full} sub={bot.status} note={note} today={today} /> : undefined;
+  const label = [bot.label, out ? t("Out of credits") : null, note].filter(Boolean).join(". ");
+  return <RailItem tip={bot.name} sub={bot.status} note={note} active={active} dot={bot.dot} card={card} badge={out} mention={asked && !full.banned}>
+    <Link to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={label} className={cn(icon, active && "rounded-[14px]")}>
       <BotPicture picture={bot.picture} emoji={bot.emoji} color={bot.color} className="size-full rounded-none bg-transparent" />
     </Link>
   </RailItem>;
@@ -206,7 +213,9 @@ function BotItem({ bot: full, today, active }: { bot: Bot; today: CreditsToday |
  * `card`: today's usage in place of the tooltip's name and status (UsageCard, which has them at its top); the pointer
  * can move onto it, for its Buy credits.
  */
-function RailItem({ tip, sub, active, dot, card, badge, children }: { tip: string; sub?: string; active: boolean; dot?: StatusDot | null; card?: ReactNode; badge?: boolean; children: ReactElement }) {
+function RailItem({ tip, sub, note, active, dot, card, badge, mention, children }: {
+  tip: string; sub?: string; note?: string | undefined; active: boolean; dot?: StatusDot | null; card?: ReactNode; badge?: boolean; mention?: boolean; children: ReactElement;
+}) {
   return (
     <div data-slot="rail-item" className="group/item relative flex w-[72px] flex-none justify-center">
       <span
@@ -242,11 +251,15 @@ function RailItem({ tip, sub, active, dot, card, badge, children }: { tip: strin
           >
             {tip}
             {sub ? <span className="text-xs font-normal text-muted-foreground">{sub}</span> : null}
+            {note ? <span className="text-xs font-normal text-dc-text">{note}</span> : null}
           </TooltipContent>
         )}
       </Tooltip>
+      {/* Discord's mention badge: a red pill with the count, at the icon's bottom right, cut out of the rail. In place of
+          the status dot, which the tooltip still says. */}
+      {mention ? <span data-slot="mention-badge" aria-hidden className="pointer-events-none absolute right-[7px] -bottom-1 grid h-[22px] min-w-[22px] place-items-center rounded-full border-[3px] border-background bg-dc-red-text px-1 text-xs leading-none font-bold text-white tabular-nums">1</span> : null}
       {badge ? <span data-slot="ai-off-badge" aria-hidden className="pointer-events-none absolute -top-[3px] right-[9px] grid size-[18px] place-items-center rounded-full border-2 border-background bg-[#2b2d31] text-dc-red-soft"><ZapOff className="size-2.5" strokeWidth={2.6} /></span> : null}
-      {dot ? (
+      {dot && !mention ? (
         <span
           data-slot="status-dot"
           data-dot={dot}

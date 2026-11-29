@@ -39,6 +39,14 @@ export const TWITCH_LIMITS = Object.freeze({
   /** Subscriptions one reconcile makes, and those it deletes (Twitch's budget is 800 calls a minute for the app). */
   createsPerPass: 200,
 });
+export const lockTwitchOwner = (sql: pg.Pool | pg.PoolClient, owner: string) =>
+  sql.query("select pg_advisory_xact_lock(hashtext('twitch-follows:' || $1))", [owner]);
+
+async function lockFollows(sql: pg.Pool | pg.PoolClient, bot: string) {
+  const { rows: [row] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
+  await lockTwitchOwner(sql, row?.owner ?? bot);
+}
+
 export type TwitchLimits = { [K in keyof typeof TWITCH_LIMITS]: number };
 /** Where Twitch posts its EventSub messages, under PUBLIC_URL. */
 export const TWITCH_WEBHOOK_PATH = "/webhooks/twitch";
@@ -297,11 +305,13 @@ export class Twitch {
 
   /** A release: the manifest's channels replace its last ones; a manifest without `twitch` hears none (follows too). */
   async sync(bot: string, manifest: BotManifest, sql: pg.Pool | pg.PoolClient = this.#options.db): Promise<void> {
+    if (sql === this.#options.db) return transaction(this.#options.db, client => this.sync(bot, manifest, client));
     const wanted = manifestTwitch(manifest);
     if (!wanted) {
       await sql.query("delete from twitch_follows where bot = $1", [bot]);
       return;
     }
+    await lockFollows(sql, bot);
     await sql.query("delete from twitch_follows where bot = $1 and source = 'manifest' and login <> all($2::text[])", [bot, wanted.channels]);
     // The manifest takes a channel its code followed over; every follow takes the manifest's events.
     await sql.query(`
@@ -363,7 +373,7 @@ export class Twitch {
     const user = await this.#user(bot, login);
     if (!user) throw new HostError(`there's no Twitch channel "${login}"`);
     const followed = await transaction(this.#options.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtext('twitch-follows:' || coalesce((select owner from app_bots where bot = $1), $1)))", [bot]);
+      await lockFollows(sql, bot);
       const { rowCount: added } = await sql.query(`
         insert into twitch_follows (bot, login, source, events, broadcaster_id, resolved_at, others) values ($1, $2, 'dynamic', $3::text[], $4, now(), $5)
         on conflict (bot, login) do nothing`, [bot, login, twitch.events, user.id, others]);

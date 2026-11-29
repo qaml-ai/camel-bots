@@ -60,6 +60,16 @@ describe("a change in words", () => {
     expect(words("public_text", { kind: "privacy", reset: true }, { by: rowan })).toBe("*Rowan* went back to the ready-made Privacy Policy");
     expect(words("public_text", {}, { by: rowan })).toBe("*Rowan* edited its Terms of Service or Privacy Policy");
   });
+  it("says a transfer of its ownership from the giver's side: sent, canceled, declined and accepted", () => {
+    expect(words("transfer_sent", { editor: sam }, { by: rowan })).toBe("*Rowan* sent a transfer to [Sam]");
+    expect(words("transfer_sent", {}, { by: rowan })).toBe("*Rowan* sent a transfer");
+    expect(words("transfer_cancelled", { editor: sam }, { by: rowan })).toBe("*Rowan* canceled the transfer to [Sam]");
+    expect(words("transfer_cancelled", {}, { by: rowan })).toBe("*Rowan* canceled a transfer");
+    expect(words("transfer_declined", { editor: rowan })).toBe("*Sam* declined the transfer from [Rowan]");
+    expect(words("transfer_declined", {})).toBe("*Sam* declined a transfer");
+    expect(words("owner_changed", { editor: rowan })).toBe("*Sam* became the owner (from [Rowan])");
+    expect(words("owner_changed", {})).toBe("*Sam* became the owner");
+  });
   it("a person without a display name by their @username", () => {
     expect(words("paused", {}, { by: { ...sam, name: null } })).toBe("*@sam_rolls* paused it");
   });

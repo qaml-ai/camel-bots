@@ -40,17 +40,20 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   });
   const logged = (type: string, match: Record<string, unknown> = {}) => lines.filter(line => line.type === type && Object.entries(match).every(([key, value]) => line[key] === value));
 
+  let managesServer = false, permissionError = true;
   discord.handler = req => {
     if (req.method === "POST" && req.path === "/oauth2/token") {
       const code = new URLSearchParams(req.body).get("code")!;
-      if (code.startsWith("install-")) return { body: { access_token: "installer", guild: { id: GUILD, name: "Test server", icon: null, system_channel_id: GENERAL } } };
+      if (code.startsWith("install-")) return { body: { access_token: "installer", ...(code === "install-no-identity" ? { scope: "bot applications.commands" } : {}), guild: { id: GUILD, name: "Test server", icon: null, system_channel_id: GENERAL } } };
       return { body: { access_token: "token-ana", refresh_token: "refresh-ana", expires_in: 3600 } };
     }
     if (req.path === "/users/@me" && (req.headers.authorization === "Bearer token-ana" || req.headers.authorization === "Bearer installer")) return { body: ANA };
+    if (req.path === `/guilds/${GUILD}/members/${ANA.id}`) return permissionError
+      ? { status: 503, body: { message: "Unavailable" } } : { body: { roles: [] } };
     if (req.path === `/guilds/${GUILD}/channels`) {
       return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: VOICE, name: "Voice", type: 2 }] };
     }
-    if (req.path === `/guilds/${GUILD}`) return { body: { id: GUILD, system_channel_id: GENERAL } };
+    if (req.path === `/guilds/${GUILD}`) return { body: { id: GUILD, owner_id: managesServer ? ANA.id : "another-user", roles: [], system_channel_id: GENERAL } };
     if (req.path === "/users/@me/guilds") return { body: [{ id: GUILD, name: "Test server", owner: true }, { id: "100000000000000077", name: "Big server", permissions: "32" }, { id: "100000000000000078", name: "Member only", permissions: "0" }] };
     if (req.path === `/channels/${HIDDEN}`) return { status: 403, body: { code: 50001, message: "Missing Access" } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
@@ -99,7 +102,7 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
 
   // initialize and tools/list: who opened the app, with which client.
   await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "openai-mcp", version: "1.0.0" } });
-  await rpc("tools/list");
+  assert.ok(!(await rpc("tools/list")).tools.some((tool: { name: string }) => /transfer/.test(tool.name)));
   assert.deepEqual(logged("mcp_session").map(line => [line.method, line.owner, line.client, line.clientName ?? null, line.clientVersion ?? null]),
     [["initialize", ANA.id, "ChatGPT", "openai-mcp", "1.0.0"], ["tools/list", ANA.id, "ChatGPT", null, null]]);
   await until(() => logged("mcp_turn_abandoned").length === 1);
@@ -163,13 +166,36 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   assert.deepEqual([live.bot.status, live.bot.installedIn], ["live", [{ server: "Test server", channel: "#general", serverId: GUILD, channelId: GENERAL }]]);
   assert.deepEqual(live.servers, [{ id: GUILD, name: "Test server", members: null, bots: ["greeter"] }]);
 
+  // Discord can return without identify. A signed-in owner still gets an install row for the card.
+  await db.query("delete from bot_installs where guild=$1", [GUILD]);
+  const fresh = (await call("get_install_link", { bot: "greeter" })).structuredContent;
+  const noIdentity = new URL(fresh.install.url).searchParams.get("state")!;
+  await fetch(`${base}/auth/install/callback?code=install-no-identity&state=${encodeURIComponent(noIdentity)}&guild_id=${GUILD}`, { headers: { cookie }, redirect: "manual" });
+  assert.deepEqual((await db.query("select owner,installer_verified_at from bot_installs where guild=$1", [GUILD])).rows,
+    [{ owner: ANA.id, installer_verified_at: null }]);
+  assert.deepEqual((await call("add_to_channel", { bot: "greeter" })).structuredContent.servers, []);
+  // Discord errors leave the row unverified and are retried.
+  // A bot binding stays after a transfer. It cannot authorize the new owner to use the installer's server.
+  await db.query("insert into users (id, name) values ('300000000000000099', 'Installer')");
+  await db.query("update bot_installs set owner = $1 where guild = $2", ["300000000000000099", GUILD]);
+  assert.deepEqual((await call("add_to_channel", { bot: "greeter" })).structuredContent.servers, []);
+  assert.equal((await call("add_to_channel", { bot: "greeter", server: GUILD, channel: PLAYGROUND })).isError, true);
+  permissionError = false;
+  managesServer = true;
+  assert.deepEqual((await call("add_to_channel", { bot: "greeter" })).structuredContent.servers.map((server: { id: string }) => server.id), [GUILD]);
+  managesServer = false;
+  await db.query("update bot_installs set owner = $1 where guild = $2", [ANA.id, GUILD]);
+
+  // A binding-only yes can list the server, but the named binding checks current permission.
+  assert.equal((await call("add_to_channel", { bot: "greeter", server: GUILD, channel: PLAYGROUND })).isError, true);
+  managesServer = true;
   // A second bot goes in that server without Discord's screen: add_to_channel lists the server, then its channels.
   const making = call("create_bot", { description: "Rolls dice", name: "dice" });
   await playTurn(/dice is a new bot/, "Built @dice.");
   await making;
   const listed = (await call("add_to_channel", { bot: "dice" })).structuredContent;
-  assert.deepEqual(listed.servers.map((server: { id: string }) => server.id), [GUILD]);
-  assert.match(listed.next, /Ask the person which server/);
+  assert.deepEqual(listed.servers.map((server: { id: string }) => server.id), []);
+  assert.match(listed.next, /install.url/);
   const picker = (await call("add_to_channel", { bot: "dice", server: "test server" })).structuredContent.picker;
   assert.deepEqual(picker, { server: { id: GUILD, name: "Test server", members: null }, channels: [{ id: GENERAL, name: "#general", category: null }, { id: PLAYGROUND, name: "#playground", category: null }], suggested: GENERAL });
   // A channel it can't use is refused with the ones it can, and the code is logged.

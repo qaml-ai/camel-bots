@@ -239,6 +239,24 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
       const editor = detail.editor as HistoryPerson | null | undefined;
       return editor ? say(translateText("{who} removed {editor} as an editor"), { editor: { text: personName(editor) } }) : say(translateText("{who} removed an editor"));
     }
+    // A transfer of its ownership (src/api/bot-transfers.ts), said from the giver's side: `editor` is the other side, the
+    // editor it was for or (declined, accepted) the owner it was from. One that ran out has no row.
+    case "transfer_sent": {
+      const editor = detail.editor as HistoryPerson | null | undefined;
+      return editor ? say(translateText("{who} sent a transfer to {editor}"), { editor: { text: personName(editor) } }) : say(translateText("{who} sent a transfer"));
+    }
+    case "transfer_cancelled": {
+      const editor = detail.editor as HistoryPerson | null | undefined;
+      return editor ? say(translateText("{who} canceled the transfer to {editor}"), { editor: { text: personName(editor) } }) : say(translateText("{who} canceled a transfer"));
+    }
+    case "transfer_declined": {
+      const editor = detail.editor as HistoryPerson | null | undefined;
+      return editor ? say(translateText("{who} declined the transfer from {editor}"), { editor: { text: personName(editor) } }) : say(translateText("{who} declined a transfer"));
+    }
+    case "owner_changed": {
+      const editor = detail.editor as HistoryPerson | null | undefined;
+      return editor ? say(translateText("{who} became the owner (from {editor})"), { editor: { text: personName(editor) } }) : say(translateText("{who} became the owner"));
+    }
     default:
       return say(translateText("{who} changed it"));
   }

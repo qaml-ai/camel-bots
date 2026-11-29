@@ -189,10 +189,11 @@ export function BotsUsageCard({ today, bots, usage, onBuy, onSeeAll, sheet = fal
 }
 
 /** A bot's card shows only its own use, followed by the shared pool's status. */
-export function BotUsageCard({ bot, sub, today }: { bot: Bot; sub: string; today: CreditsToday }) {
+/** `note`: a line under its status (a transfer of its ownership that waits). */
+export function BotUsageCard({ bot, sub, note, today }: { bot: Bot; sub: string; note?: string | undefined; today: CreditsToday }) {
   const { t, locale } = useI18n();
   const row = today.bots.find(row => row.bot === bot.id);
-  if (!row) return <div>{bot.name}<div className="text-xs text-muted-foreground">{sub}</div></div>;
+  if (!row) return <div>{bot.name}<div className="text-xs text-muted-foreground">{sub}</div>{note ? <div className="text-xs text-dc-text">{note}</div> : null}</div>;
   const total = row.freeCredits + row.paidCredits;
   const usage = botsUsage(today, Date.now(), locale);
   const out = usage?.state === "out" && bot.status !== "draft";
@@ -201,6 +202,7 @@ export function BotUsageCard({ bot, sub, today }: { bot: Bot; sub: string; today
     : total > 0 ? t("Used {n} of your bots’ free AI today.", { n: whole(total, locale) }) : t("Hasn’t used any AI today.");
   return <div className="grid gap-1 text-left font-normal">
     <b className="text-sm text-dc-strong">{bot.name}</b><span className="text-xs text-muted-foreground">{sub}</span>
+    {note ? <span className="text-xs text-dc-text">{note}</span> : null}
     <div className="mt-1 flex h-2 gap-0.5 overflow-hidden rounded bg-input" aria-hidden><span className="bg-brand" style={{ flex: row.freeCredits }} /><span className="bg-gold" style={{ flex: row.paidCredits }} /></div>
     <span className={cn("text-xs", out && row.usesAi ? "text-dc-red-soft" : "text-dc-subtle")}>{line}</span>
     {row.paidCredits > 0 ? <span className="text-xs text-gold">{t("{free} free, then {paid} from your credits.", { free: whole(row.freeCredits, locale), paid: whole(row.paidCredits, locale) })}</span> : null}
