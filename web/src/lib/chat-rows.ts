@@ -16,8 +16,13 @@ import { isManagerCall, isWorkerCall, managerBriefId, managerNotice, workerAgent
 /** Which card a call shows as: keyed by what it asks (`input.kind`) and its tool, so more can join. */
 export type CardKind = "question" | "approval" | "token" | "install" | "secret" | "botSecret" | "activity" | "hello" | "pickServer";
 
-/** The tools that ask before they run (camel-builder's approvals, docs/builder.md). */
-const APPROVALS = new Set<string>(APPROVED_TOOLS);
+/**
+ * The tools that ask before they run (camel-builder's approvals, docs/builder.md): their card stays once it's settled,
+ * saying what came of it. Except its look in Discord (set_bot_profile): settled, it folds into the turn's work line
+ * ("Changed its look in Discord"), as camel-builder's answer then says where the look shows.
+ */
+const FOLDS_WHEN_SETTLED = new Set<string>(["set_bot_profile"]);
+const APPROVALS = new Set<string>(APPROVED_TOOLS.filter((tool) => !FOLDS_WHEN_SETTLED.has(tool)));
 /** A url input for a bot token: `/connect/<request id>`, recognized by its path, not its origin. */
 export const CONNECT_PATH = /^\/connect\/([A-Za-z0-9_-]+)$/;
 

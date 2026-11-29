@@ -49,6 +49,19 @@ describe("cards in the chat", () => {
     expect(cardKind(tool("5", "bot__set_made_with", { bot: "b1", shown: false, credits: 100 }))).toBe("approval");
   });
 
+  it("keep a settled approval's card, but fold a settled look into the work line", () => {
+    // The cards #895 made for what came of them: the invite's link to copy, a skipped template update.
+    for (const name of ["invite_editor", "remove_bot_secret", "turn_off_public_link", "update_templates", "undo_template_update", "set_app_pictures"])
+      expect(cardKind(tool("1", `bot__${name}`, { bot: "b1" })), name).toBe("approval");
+    // Its look in Discord: a card while it waits on the person, then a step ("Changed its look in Discord").
+    const look = { bot: "b1", displayName: "Mochi" };
+    expect(cardKind(tool("2", "bot__set_bot_profile", look, { state: "input_required", input: input("approval", { tool: "bot__set_bot_profile" }) }))).toBe("approval");
+    expect(cardKind(tool("3", "bot__set_bot_profile", look))).toBeNull();
+    expect(cardKind(tool("4", "bot__set_bot_profile", look, { state: "running" }))).toBeNull();
+    const rows = chatRows([user("u", "@mochi give it a look", at), builder("m", [tool("5", "bot__set_bot_profile", look), text("t", "Done.")], at + 1000)], bots);
+    expect(rows.find((row) => row.kind === "work")).toMatchObject({ parts: [{ name: "bot__set_bot_profile" }] });
+  });
+
   it("show request_bot_secret as a card to the bot's page, by its path with a secret's name", () => {
     expect(cardKind(tool("1", "bot__request_bot_secret", { bot: "b1", name: "STRIPE_KEY" }))).toBe("botSecret");
     expect(cardKind(tool("2", "something", {}, { state: "input_required", input: input("url", { url: "https://camel.example/bots/b1?tab=settings&secret=STRIPE_KEY" }) }))).toBe("botSecret");

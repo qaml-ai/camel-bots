@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** A bot that listens in voice: its test channel opens voice channel Lounge, to say things in voice or start a live call. */
+/** A bot that listens in voice: its test channel opens voice channel Lounge, to say things in voice. */
 
 const message = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
 const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${bot}'s test channel` });
 
-test("voice channel Lounge: say something in voice, which its speech handler gets as a transcript, and a live call", async ({ page }) => {
+test("voice channel Lounge: say something in voice, which its speech handler gets as a transcript", async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   await message(page).fill("@penny ");
   const channel = panel(page, "penny");
@@ -20,11 +20,9 @@ test("voice channel Lounge: say something in voice, which its speech handler get
   await expect(channel.getByText(/🔊 Said aloud/)).toHaveCount(0);
   await expect(lounge.getByText("Play a call")).toHaveCount(0);
   if (process.env.VOICE_SHOT) await page.screenshot({ path: process.env.VOICE_SHOT, fullPage: false });
-
-  // A live call needs camelRun's browser calls, which mock mode doesn't have: it says so, and nothing else changes.
-  await lounge.getByRole("button", { name: "Start a live call" }).click();
-  await expect(lounge.getByText("Live voice tests aren't available yet: type what someone says")).toBeVisible();
-  await expect(lounge.getByRole("button", { name: "Start a live call" })).toBeVisible();
+  // No live call to start (it never worked in production, so it was taken out), and no words point to one.
+  await expect(lounge.getByRole("button", { name: "Start a live call" })).toHaveCount(0);
+  await expect(lounge).not.toContainText("live call");
 
   // Closed, the channel is as before.
   await lounge.getByRole("button", { name: "Close the voice channel" }).click();

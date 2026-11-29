@@ -92,7 +92,7 @@ export function VoicePanel({ me, place, onSay, onClose }: {
       </div>
       {heard !== null ? <p aria-live="polite" className="text-xs text-muted-foreground"><T source={"Heard so far:"} /> {heard || "…"}</p> : null}
       <p className="text-xs text-muted-foreground">
-        {canListen() ? translateMessage("Your browser transcribes what you say (not camelRun), and") : translateMessage("Type what someone says:")}  <T source={"it reaches the bot's speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box."} /></p>
+        {canListen() ? translateMessage("Your browser transcribes what you say (not camelRun), and") : translateMessage("Type what someone says:")}  <T source={"it reaches the bot's speech handler as a transcript, as live. Nothing is said back. Pick who is talking with the circle in the message box."} /></p>
     </section>
   );
 }
