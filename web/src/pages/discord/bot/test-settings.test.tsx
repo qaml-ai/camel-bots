@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -10,6 +11,7 @@ vi.mock("@/i18n", async () => {
   return { ...real, useI18n: () => ({ locale: "en", t: (message: string, values?: Record<string, string | number>) => real.formatMessage(message, values), number: (value: number) => new Intl.NumberFormat("en").format(value) }) };
 });
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+import { renderWithClient } from "@/test/render";
 import { keys } from "@/api/queries";
 import { durationText, valueText } from "./config-pickers";
 import { stillOffered, TestSettingChoices } from "./test-settings";
@@ -287,4 +289,34 @@ test("the ticks stay while the copy runs, and go once it's done, copied or refus
   await releaseAndCopy({ id: "bot_penny" }, [{ key: "welcome", value: "Hi" }]);
   expect(during).toEqual(["welcome"]);
   expect(read()).toEqual([]);
+});
+
+test("install prefetches the first publish checks and runs go synchronously when there is nothing to offer", async () => {
+  const bot = await api.bot("bot_penny");
+  const { api: stub } = await import("@/api");
+  const { useInstallOffer } = await import("./test-settings");
+  const nextSteps = vi.fn(async () => ({ needsChannel: false }));
+  const changes = vi.fn(async () => ({ testSettings: [] }));
+  Object.assign(stub, { nextSteps, changes });
+  // loadApi gave the mock API its own storage. Mount the hook in the browser window.
+  vi.unstubAllGlobals();
+  const go = vi.fn(async () => {});
+  function Probe() {
+    const offer = useInstallOffer(bot);
+    return <button disabled={!offer.readyWithoutDialog} onClick={() => offer.open({ title: "Install?", action: "Install", go })}>Install</button>;
+  }
+  const client = new QueryClient();
+  const fetchQuery = vi.spyOn(client, "fetchQuery");
+  const button = renderWithClient(<Probe />, client).querySelector("button")!;
+  expect(button.disabled).toBe(true);
+  expect(changes).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(button.disabled).toBe(false));
+  expect(nextSteps).toHaveBeenCalledExactlyOnceWith(bot.id);
+  expect(changes).toHaveBeenCalledExactlyOnceWith(bot.id);
+
+  button.click();
+  expect(go).toHaveBeenCalledExactlyOnceWith([]);
+  expect(fetchQuery).not.toHaveBeenCalled();
+  expect(nextSteps).toHaveBeenCalledTimes(1);
+  expect(changes).toHaveBeenCalledTimes(1);
 });

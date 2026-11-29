@@ -210,7 +210,7 @@ export const realApi: Api = {
     await request("DELETE", `/api/bots/${enc(id)}`);
   },
   templateStart: (id) => json(templateStartSchema, "GET", `/api/template-starts/${enc(id)}`),
-  startTemplate: (id, input) => json(templateStartedSchema, "POST", `/api/template-starts/${enc(id)}/start`, input),
+  startTemplate: async (id, input) => { await waitForLanguageSave(); return json(templateStartedSchema, "POST", `/api/template-starts/${enc(id)}/start`, input); },
   idea: (id) => json(ideaSchema, "GET", `/api/ideas/${enc(id)}`),
   startIdea: async (id, input) => { await waitForLanguageSave(); return json(ideaStartedSchema, "POST", `/api/ideas/${enc(id)}/start`, input); },
 

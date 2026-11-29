@@ -3460,14 +3460,32 @@ export interface components {
             arm: "template" | "control";
             botId: string | null;
         };
+        /** @description Exactly one of name and appId */
         StartTemplate: {
             /** @description Its name: numbered (name-2, …) when the user has a bot by that name */
-            name: string;
+            name?: string;
             description: string;
             avatarEmoji?: string;
             avatarColor?: string;
+            /** @description On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most) */
+            picture?: string;
+            /** @description Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app */
+            appId?: string;
+            /** @description Save its look in Discord on the camel app (default true) */
+            look?: boolean;
+            /** @description Discord profile avatar when no picture was uploaded */
+            lookAvatar?: string;
+            /** @description Its About me in Discord */
+            lookBio?: string;
             /** @description The known picked add-ons' sentences, one per line, resolved by the web's start screen */
             pickedMessage?: string;
+            /** @description Optional customization asked for on the Quick-Start screen */
+            customization?: string;
+            /**
+             * @description The web app's active locale when starting the template
+             * @enum {string}
+             */
+            locale?: "en" | "es" | "pt-BR" | "fr" | "de" | "ja" | "hi";
         };
         TemplateStarted: {
             bot: components["schemas"]["Bot"];

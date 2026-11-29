@@ -1651,7 +1651,7 @@ export async function templateStarts(db: Db, team: string[], days = 30, includeT
       from template_starts s join users u on u.id = s.owner
       where s.created_at >= now() - make_interval(days => $2) and ($3 or not ${TEAM_SQL("s.owner")})),
     measured as (
-      select s.*,
+      select s.*, person.*,
         exists (select 1 from bot_versions v where v.bot = s.made_bot) as published,
         exists (select 1 from discord_bindings g where g.bot = s.made_bot) as in_server,
         exists (select 1 from bot_events e where e.bot = s.made_bot and e.id between r.lo and r.hi
@@ -1662,7 +1662,24 @@ export async function templateStarts(db: Db, team: string[], days = 30, includeT
         (select count(*) from user_days d where d.owner = s.owner and d.day >= s.day and d.day < s.day + 7) >= 2 as active
       from starts s cross join lateral (select
         (select id from bot_events where at >= s.created_at - interval '1 minute' order by at limit 1) as lo,
-        (select id from bot_events where at < s.created_at + interval '7 days 1 minute' order by at desc limit 1) as hi) r)
+        (select id from bot_events where at < s.created_at + interval '7 days 1 minute' order by at desc limit 1) as hi) r
+      cross join lateral (
+        with owned as (select b.bot from app_bots b where b.owner = s.owner and (b.bot = s.made_bot or b.created_at >= s.created_at)),
+        event_days as (
+          select (e.at at time zone 'utc')::date as day, bool_or(e.user_id <> s.owner) as others, bool_or(e.kind <> 'schedule') as human
+          from owned b join bot_events e on e.bot = b.bot
+          where e.id between r.lo and r.hi and e.at >= s.created_at and e.at < s.created_at + interval '7 days'
+            and ${USAGE_SQL("e")} = 'used' group by 1),
+        discord_days as (
+          select day from event_days where human
+          union
+          select (v.ended_at at time zone 'utc')::date from owned b join voice_sessions_ended v on v.bot = b.bot
+          where v.ended_at >= s.created_at and v.ended_at < s.created_at + interval '7 days'
+            and (v.utterances > 0 or v.speech_seconds > 0 or v.reason not in ('error', 'credentials')))
+        select exists (select 1 from owned b join bot_versions v on v.bot = b.bot) as any_published,
+          exists (select 1 from owned b join discord_bindings g on g.bot = b.bot) as any_in_server,
+          exists (select 1 from event_days where others) as any_others,
+          (select count(*) from discord_days) as discord_days) person)
     select a.arm, count(m.id)::int as starts, count(distinct m.owner)::int as people,
       count(distinct m.owner) filter (where m.new_account)::int as new_accounts,
       count(distinct m.made_bot)::int as bots_made,
@@ -1672,7 +1689,12 @@ export async function templateStarts(db: Db, team: string[], days = 30, includeT
       percentile_cont(0.5) within group (order by m.messages) as builder_messages_7d,
       count(distinct m.owner) filter (where m.active)::int as active_2_days,
       case when a.arm = 'template' then coalesce((select jsonb_object_agg(c.answer, c.n) from (
-        select answer, count(*)::int as n from starts where arm = 'template' and answer is not null group by answer) c), '{}'::jsonb) end as answers
+        select answer, count(*)::int as n from starts where arm = 'template' and answer is not null group by answer) c), '{}'::jsonb) end as answers,
+      count(distinct m.owner) filter (where m.any_published)::int as any_published,
+      count(distinct m.owner) filter (where m.any_in_server)::int as any_in_server,
+      count(distinct m.owner) filter (where m.any_others)::int as any_other_user_7d,
+      count(distinct m.owner) filter (where m.discord_days >= 1)::int as discord_active_7d,
+      count(distinct m.owner) filter (where m.discord_days >= 2)::int as discord_active_2_days
     from (values ('template'), ('control')) a(arm) left join measured m on m.arm = a.arm
     group by a.arm order by a.arm desc`, [team, days, includeTeam]);
   return rows;

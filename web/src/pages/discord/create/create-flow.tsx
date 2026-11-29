@@ -105,7 +105,7 @@ export function CreateFlow({ me }: { me: Me }) {
     (to: FlowStep, replace = false) => {
       // Not when the address is put right (below): the step shown stays, and so do Back and Continue.
       if (to !== step) changed.current = performance.now();
-      void navigate({ search: (prev) => ({ for: prev.for, ...(to === "describe" ? { add: prev.add } : {}), step: to === "describe" ? undefined : to }), replace });
+      void navigate({ search: (prev) => ({ for: prev.for, ...(to === "describe" ? { add: prev.add } : {}), ...(prev.lang ? { lang: prev.lang } : {}), step: to === "describe" ? undefined : to }), replace });
     },
     [navigate, step],
   );

@@ -15,6 +15,7 @@ import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
 import { wasIgnored } from "@/lib/activity";
 import { ALL_CHANNELS } from "@/lib/binding";
+import { PICTURE_COLORS } from "@/lib/create-flow";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { TERMS_VERSION } from "@/lib/legal";
 import { signInReturn, signInUrl } from "@/lib/sign-in";
@@ -165,12 +166,45 @@ export function mockIdea(prompt: string): string {
 // page load.
 const linkIdea = new URLSearchParams(window.location.search).get("mockIdea");
 if (linkIdea) ideas.set("idea_link", { prompt: linkIdea, botId: null });
-// `/new?start=template_link&mockTemplate=dnd&mock=empty&fast`: the template opening card without a server.
+// `/new?start=template_link&mockTemplate=dnd&mock=empty&fast`: the Quick-Start screen without a server.
+// `/?mockTemplateCard=voice&mock=empty&fast`: pre-seeds the created bot + pending TemplateStartCard directly in chat.
 const templateParams = new URLSearchParams(window.location.search), templateSlug = templateParams.get("mockTemplate");
 if (templateSlug && Object.hasOwn(TEMPLATE_STARTS, templateSlug)) {
   state.templateStarts ??= [];
-  if (!state.templateStarts.some(start => start.id === "template_link")) {
-    state.templateStarts.push({ id: "template_link", slug: templateSlug, picks: startAddOnIds(templateParams.get("add")), bot: null, picked: false });
+  const picks = startAddOnIds(templateParams.get("add"));
+  const existing = state.templateStarts.find(start => start.id === "template_link");
+  if (!existing) {
+    state.templateStarts.push({ id: "template_link", slug: templateSlug, picks, bot: null, picked: false });
+    save(state);
+  } else if (!existing.bot) {
+    existing.slug = templateSlug;
+    existing.picks = picks;
+    save(state);
+  }
+}
+const templateCardSlug = templateParams.get("mockTemplateCard");
+if (templateCardSlug && Object.hasOwn(TEMPLATE_STARTS, templateCardSlug)) {
+  state.templateStarts ??= [];
+  if (!state.templateStarts.some(start => start.id === "template_card" && start.slug === templateCardSlug && start.bot)) {
+    const entry = TEMPLATE_STARTS[templateCardSlug];
+    const id = `bot_tpl_${templateCardSlug}`;
+    const name = entry.name ?? templateCardSlug;
+    const emoji = entry.emoji ?? "🤖";
+    const now = Date.now();
+    if (!state.bots.some(item => item.bot.id === id)) {
+      state.bots.unshift({
+        bot: {
+          id, name, description: entry.seed.slice(0, 100), avatarEmoji: emoji, avatarColor: PICTURE_COLORS[emoji] ?? "#5865f2", picture: null,
+          status: "draft", releasedVersion: null, bindings: [], updatedAt: now, draftChanged: true, lastActivityAt: null, app: null,
+        },
+        kind: kindOf(entry.seed), commands: entry.demo?.kind === "command" ? [entry.demo.command] : [],
+        files: sourceFor(name, entry.demo?.kind === "command" ? [entry.demo.command] : []),
+        nextSteps: { needsChannel: templateCardSlug !== "voice", voice: null },
+        versions: [], testData: {}, events: [], logs: [], turns: [],
+      });
+    }
+    state.templateStarts.push({ id: "template_card", slug: templateCardSlug, picks: startAddOnIds(templateParams.get("add")), bot: id, picked: false });
+    state.openBot = id;
     save(state);
   }
 }
@@ -806,11 +840,20 @@ export const mockApi: Api = {
     if (!start) throw new ApiError(404, "not_found", "This start expired. Open its link again.");
     return { slug: start.slug, picks: start.picks, arm: "template", botId: start.bot };
   },
-  async startTemplate(id, { pickedMessage, ...input }) {
+  async startTemplate(id, { pickedMessage, look, lookAvatar, lookBio, customization: _customization, locale, ...input }) {
     const start = state.templateStarts?.find(start => start.id === id);
     if (!start) throw new ApiError(404, "not_found", "This start expired. Open its link again.");
     if (start.bot) return { bot: botView(state, find(start.bot).bot), created: false, templated: true };
-    const made = await mockApi.createBot({ ...input, name: uniqueName(input.name, state.bots.map(entry => entry.bot.name)) });
+    if (locale) ME.preferredLocale = locale;
+    const made = await mockApi.createBot(
+      input.appId !== undefined
+        ? input
+        : { ...input, name: uniqueName(input.name, state.bots.map(entry => entry.bot.name)) },
+    );
+    if (!made.app && look !== false) {
+      const avatar = ("picture" in input ? input.picture : undefined) ?? lookAvatar;
+      await mockApi.saveServerProfile(made.id, { ...(avatar ? { avatar } : {}), ...(lookBio ? { bio: lookBio } : {}) }).catch(() => {});
+    }
     const entry = find(made.id), demo = TEMPLATE_STARTS[start.slug].demo;
     entry.commands = demo?.kind === "command" ? [demo.command] : [];
     entry.files = sourceFor(made.name, entry.commands);
@@ -1505,7 +1548,7 @@ export const mockApi: Api = {
         if (mention ? mention[1].toLowerCase() !== bot.name.toLowerCase() : (viewing ?? state.openBot) !== bot.id) return null;
         start.delivered = true;
         save(state);
-        return templateStartBlock({ ...start, bot: bot.id }, bot.name, start.picked);
+        return templateStartBlock({ ...start, bot: bot.id }, bot.name, start.picked, { locale: ME.preferredLocale });
       },
       team: () => {
         const pending = (state.teamMessages ?? []).filter((message) => !message.delivered);

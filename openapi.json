@@ -10520,17 +10520,59 @@
             "type": "string",
             "pattern": "^#[0-9a-fA-F]{6}$"
           },
+          "picture": {
+            "description": "On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most)",
+            "type": "string",
+            "maxLength": 1000000
+          },
+          "appId": {
+            "description": "Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app",
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "look": {
+            "description": "Save its look in Discord on the camel app (default true)",
+            "type": "boolean"
+          },
+          "lookAvatar": {
+            "description": "Discord profile avatar when no picture was uploaded",
+            "type": "string",
+            "maxLength": 1000000
+          },
+          "lookBio": {
+            "description": "Its About me in Discord",
+            "type": "string",
+            "maxLength": 150
+          },
           "pickedMessage": {
             "description": "The known picked add-ons' sentences, one per line, resolved by the web's start screen",
             "type": "string",
             "minLength": 1,
             "maxLength": 4000
+          },
+          "customization": {
+            "description": "Optional customization asked for on the Quick-Start screen",
+            "type": "string",
+            "maxLength": 4000
+          },
+          "locale": {
+            "description": "The web app's active locale when starting the template",
+            "type": "string",
+            "enum": [
+              "en",
+              "es",
+              "pt-BR",
+              "fr",
+              "de",
+              "ja",
+              "hi"
+            ]
           }
         },
         "required": [
-          "name",
           "description"
-        ]
+        ],
+        "description": "Exactly one of name and appId"
       },
       "TemplateStarted": {
         "type": "object",

@@ -290,6 +290,22 @@ export const TEMPLATE_STARTS: Record<string, TemplateStart> = {
 
 /** A made bot whose opening card has not yet gone to camel-builder. */
 export interface PendingTemplateStart { id: string; bot: string; slug: string; picks: string[]; /** When its bot was made (ISO 8601). */ madeAt?: string }
+
+export const MULTILINGUAL_TEMPLATE_SLUGS = new Set<string>(["voice"]);
+
+export function isEnglishLocale(locale: string | null | undefined): boolean {
+  const tag = locale?.trim();
+  return !tag || /^en(?:-[a-z0-9]+)?$/i.test(tag);
+}
+
+function translationLocale(slug: string, locale?: string | null): string | null {
+  return locale && !isEnglishLocale(locale) && !MULTILINGUAL_TEMPLATE_SLUGS.has(slug) ? locale.trim() : null;
+}
+
+export function templateStartNeedsBuilder(slug: string, options?: { customization?: string | null; locale?: string | null }): boolean {
+  return !!options?.customization?.trim() || translationLocale(slug, options?.locale) !== null;
+}
+
 export interface TemplateStartCard {
   id: string; bot: string; slug: string; name: string;
   title: string; body: string; after?: string; question: string;
@@ -303,15 +319,19 @@ export function templateStartCard(start: Pick<PendingTemplateStart, "id" | "bot"
 }
 
 /** Plain lines, including the exact card, so history keeps it even if a page's copy changes later. */
-export function templateStartBlock(start: PendingTemplateStart, name: string, picked: boolean): string {
+export function templateStartBlock(start: PendingTemplateStart, name: string, picked: boolean, options?: { locale?: string | null }): string {
   const entry = TEMPLATE_STARTS[start.slug], card = templateStartCard(start, name);
   const page = start.slug === "dnd" ? "dnd-dice-bot" : `${start.slug}-bot`;
+  const translateLocale = translationLocale(start.slug, options?.locale);
   return ["<template-start>", `Id: ${start.id}`, `Bot id: ${start.bot}`, `Slug: ${start.slug}`,
     `Page: camelai.com/discord/${page}`, `Templates: ${entry.templates.join(", ")}`, `Bot: ${name}`,
+    ...(translateLocale ? [`Locale: ${translateLocale}`] : []),
     `Title: ${card.title}`, `Body: ${card.body}`, ...(card.after ? [`After: ${card.after}`] : []),
     `Question: ${card.question}`, ...(picked ? [`Answer: ${PICKED_ANSWER.label}`] : []),
     ...entry.answers.map(answer => `Answer: ${answer.label}`),
-    "This bot was just made from these templates and saved, not published. It works as it is. Build on it: change it to what they ask, never remake it.",
+    translateLocale
+      ? `This bot was just made from these templates and saved, not published. It already works as it is. Build on the copied template files—never remake the bot from scratch. Translate all user-facing Discord strings (slash command descriptions, embeds, replies, button labels, modal labels, and setup prompts) into ${translateLocale} while keeping internal ids, customIds, command option keys, and database schemas intact, and apply any customizations the user asked for.`
+      : "This bot was just made from these templates and saved, not published. It works as it is. Build on it: change it to what they ask, never remake it.",
     "</template-start>"].join("\n");
 }
 

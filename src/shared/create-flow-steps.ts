@@ -34,12 +34,18 @@ export function startAddOnIds(value: string | null | undefined): string[] {
   return [...new Set(ids)].slice(0, MAX_START_ADD_ONS);
 }
 
-/**
- * The create flow's address for a link's `for` and `add` (the last of each, as the web app's router reads them), with
- * only what startScreenSlug and startAddOnIds keep: `/new`, `/new?for=voice`, `/new?for=moderation&add=embeds,purge`.
- */
+/** A two-letter language with an optional two-letter or three-digit region. */
+export function startLang(value: string | null | undefined): string | null {
+  const tag = value?.trim();
+  if (!tag || !/^[a-z]{2}(?:-[a-z]{2}|-\d{3})?$/i.test(tag)) return null;
+  const [language, region] = tag.split("-");
+  return region ? `${language.toLowerCase()}-${region.toUpperCase()}` : language.toLowerCase();
+}
+
+/** Keep the last screen, add-ons and language, as the web app's router reads them. */
 export function startPath(params: URLSearchParams): string {
   const screen = startScreenSlug(params.getAll("for").at(-1)), ids = startAddOnIds(params.getAll("add").at(-1));
-  const query = [...(screen ? [`for=${screen}`] : []), ...(ids.length ? [`add=${ids.join(",")}`] : [])];
+  const lang = startLang(params.getAll("lang").at(-1));
+  const query = [...(screen ? [`for=${screen}`] : []), ...(ids.length ? [`add=${ids.join(",")}`] : []), ...(lang ? [`lang=${lang}`] : [])];
   return query.length ? `/new?${query.join("&")}` : "/new";
 }

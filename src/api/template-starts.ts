@@ -46,13 +46,25 @@ export class TemplateStarts {
     return id;
   }
 
-  /** The create page after a control redirect: use that assignment, otherwise this visit starts a new one. */
+  async reusable(owner: string, slug: string): Promise<string | null> {
+    const { rows: [row] } = await this.db.query(`select s.id from template_starts s join app_bots b on b.bot = s.bot
+      where s.owner = $1 and s.slug = $2 and s.arm = 'template' and s.bot is not null and s.made_at is not null
+        and s.created_at > now() - interval '24 hours' and not exists (select 1 from bot_versions v where v.bot = s.bot)
+      order by s.made_at desc, s.id desc limit 1`, [owner, slug]);
+    return row?.id ?? null;
+  }
+
+  /** Consume a control redirect, or record the first direct visit to this page in 24 hours. */
   async land(owner: string, slug: string, picks: string[]): Promise<void> {
     const { rowCount } = await this.db.query(`update template_starts set landed_at = now() where id = (
-      select id from template_starts where owner = $1 and slug = $2 and picks = $3 and arm = 'control'
-        and landed_at is null and created_at > now() - interval '24 hours' order by created_at desc limit 1)
+      select id from template_starts where owner = $1 and slug = $2 and arm = 'control'
+        and landed_at is null and created_at > now() - interval '24 hours'
+      order by (picks = $3) desc, created_at desc limit 1)
       and landed_at is null`, [owner, slug, picks]);
-    if (!rowCount) await this.add(owner, slug, picks, "control", true);
+    if (rowCount) return;
+    const recent = await this.db.query(`select 1 from template_starts where owner = $1 and slug = $2 and arm = 'control'
+      and created_at > now() - interval '24 hours' limit 1`, [owner, slug]);
+    if (!recent.rowCount) await this.add(owner, slug, picks, "control", true);
   }
 
   async get(owner: string, id: string): Promise<Start> {
@@ -98,8 +110,8 @@ export class TemplateStarts {
   async lead(owner: string, text: string, viewing?: string): Promise<string | null> {
     const pending = await this.pending(owner);
     if (!pending) return null;
-    const { rows: [bot] } = await this.db.query(`select b.name, a.open_bot from discord_bots b
-      left join builder_agents a on a.owner = $2 where b.bot = $1`, [pending.bot, owner]);
+    const { rows: [bot] } = await this.db.query(`select b.name, a.open_bot, u.preferred_locale from discord_bots b
+      left join builder_agents a on a.owner = $2 left join users u on u.id = $2 where b.bot = $1`, [pending.bot, owner]);
     if (!bot) return null;
     const mention = /^@([^\s]+)(?:\s+|$)/.exec(text);
     if (mention ? mention[1].toLowerCase() !== bot.name.toLowerCase() : (viewing ?? bot.open_bot) !== pending.bot) return null;
@@ -110,6 +122,6 @@ export class TemplateStarts {
     const { rows: [claimed] } = await this.db.query(`update template_starts
       set delivered_at = now(), answer = case when $4 = 'typed' and picked_message is not null and picked_message = $3 then 'picked' else $4 end
       where id = $1 and owner = $2 and delivered_at is null returning picked_message`, [pending.id, owner, words, answer]);
-    return claimed ? templateStartBlock(pending, bot.name, !!claimed.picked_message) : null;
+    return claimed ? templateStartBlock(pending, bot.name, !!claimed.picked_message, { locale: bot.preferred_locale }) : null;
   }
 }
