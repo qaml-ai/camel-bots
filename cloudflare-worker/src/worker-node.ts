@@ -186,6 +186,7 @@ import { CreditLedger } from "../../src/app/credit-ledger.ts";
 import { parseCreditSkus, type PaidCredits } from "../../src/app/credit-skus.ts";
 import { StripePurchases } from "../../src/app/stripe-purchases.ts";
 import { StripeClient, parseStripePrices } from "../../src/app/stripe-client.ts";
+import { TierGates } from "../../src/app/tier-gates.ts";
 import { parseRolloutMode, type TierRolloutMode } from "../../src/shared/tiers.ts";
 import { Purchases } from "../../src/app/purchases.ts";
 import { BuilderDm } from "../../src/app/builder-dm.ts";
@@ -571,6 +572,9 @@ export interface WorkerEnv {
   REFERRALS?: string;
   REFERRALS_MONTHLY_USD?: string;
   CREDIT_SKUS?: string;
+  MONTHLY_FREE_TIER?: string;
+  MONTHLY_FREE_TIER_CUTOFF?: string;
+  TIER_GATES?: string;
   STRIPE_CHECKOUT?: string;
   STRIPE_PRICES?: string;
   STRIPE_PORTAL_CONFIGURATION?: string;
@@ -1682,6 +1686,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   }
   let stripePrices: ReturnType<typeof parseStripePrices> = null;
   let stripeMode: TierRolloutMode = "off";
+  let monthlyFreeTier: TierRolloutMode = "off";
+  let tierGatesMode: TierRolloutMode = "off";
+  try { monthlyFreeTier = parseRolloutMode(env.MONTHLY_FREE_TIER, "off"); } catch { console.error("Invalid MONTHLY_FREE_TIER"); }
+  try { tierGatesMode = parseRolloutMode(env.TIER_GATES, "off"); } catch { console.error("Invalid TIER_GATES"); }
   if (env.STRIPE_SECRET_KEY) {
     try { stripePrices = parseStripePrices(env.STRIPE_PRICES); } catch { console.error("Invalid STRIPE_PRICES"); }
     try { stripeMode = parseRolloutMode(env.STRIPE_CHECKOUT, "off"); } catch { console.error("Invalid STRIPE_CHECKOUT"); }
@@ -1857,10 +1865,19 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       directory,
     });
 
+    let paidCreditsRef: PaidCredits | undefined;
+    const tierGates = new TierGates({
+      db,
+      mode: tierGatesMode,
+      team,
+      get paidCredits() { return paidCreditsRef; },
+    });
+
     apps =
       vault && sharedAppId
         ? new DiscordApps({
             db,
+            tierGates,
             vault,
             publicUrl,
             sharedApplicationId: sharedAppId,
@@ -1926,7 +1943,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           })
         : undefined;
 
-    schedules = new Schedules(db);
+    schedules = new Schedules(db, { tierGates });
     if (env.JOBS_QUEUE && env.SCHEDULE_ALARM_WAKE !== "off") {
       const queue = env.JOBS_QUEUE;
       const woken = new Set<number>();
@@ -1987,6 +2004,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       creatorCovered: (user) => creatorsRef.covered(user),
       team,
       gptCostMultiplier,
+      monthlyFreeTier,
+      ...(env.MONTHLY_FREE_TIER_CUTOFF ? { monthlyFreeTierCutoff: env.MONTHLY_FREE_TIER_CUTOFF } : {}),
     });
     credits.useV2Runtime(v2RuntimeUrl(v2Tenant), v2Tenant.apiKey, boundFetch);
 
@@ -2063,6 +2082,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           })
         : undefined;
     const paidCredits: PaidCredits | undefined = purchases;
+    paidCreditsRef = paidCredits;
     madeWithOff = paidCredits
       ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
       : undefined;
@@ -2072,8 +2092,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         webhookSecret: env.STRIPE_WEBHOOK_SECRET,
         portalConfiguration: env.STRIPE_PORTAL_CONFIGURATION?.trim() || undefined });
       const madeWith = madeWithOff;
-      if (madeWith) stripePurchases.onPlan = owner => {
-        const refresh = madeWith.refreshOwner(owner);
+      const creditsRef = credits;
+      stripePurchases.onPlan = owner => {
+        const refresh = Promise.allSettled([
+          madeWith ? madeWith.refreshOwner(owner) : Promise.resolve(),
+          creditsRef.applyAllowances(owner),
+        ]);
         if (options.background) options.background(refresh, "stripe-plan-refresh");
         else void refresh.catch(() => {});
       };
@@ -2276,6 +2300,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }, { state: isolateBotLimitsState, ...(internalSecret ? { secret: internalSecret } : {}) })
         : undefined;
       dispatcher = new Dispatcher({
+        tierGates: tierGatesMode,
+        team,
         copies,
         testServers,
         publicUrl,
@@ -2580,6 +2606,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     let builderRef: Builder | undefined;
     bots = new Bots({
+      tierGates,
       copies,
       voiceLibrary: new CamelRun(camelRunConfig),
       db,
@@ -2634,6 +2661,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const publicLinksMode = env.PUBLIC_LINKS === "off" ? "off" : "on";
     const publicLinks = new PublicLinks({
       db,
+      tierGates,
       bots,
       publicUrl,
       ...(voice ? { voice: voice as unknown as ConstructorParameters<typeof PublicLinks>[0]["voice"] } : {}),
@@ -2707,6 +2735,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         reports,
         firstUsers,
         ...(paidCredits ? { paidCredits } : {}),
+        tierGates,
       });
       builderRef = builder;
     }
@@ -2951,6 +2980,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     api = createApi({
       stripePurchases,
+      tierGates,
       ...(activity ? { activity } : {}),
       sharedActivity: activityLaunch.sharedKnown,
       publicLinks,
@@ -3022,6 +3052,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         db, ownership: lease, rest: noticeRest, publicUrl,
         send: noticeSettings.send, tips, sendTips: noticeSettings.tips,
         referrals: referralsMode === "on",
+        monthlyFreeTier,
+        team,
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
       });

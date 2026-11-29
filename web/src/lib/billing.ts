@@ -4,14 +4,16 @@
  * Discord Developer Policy: Stripe checkout is strictly for the standalone web app and NEVER runs inside
  * Discord Embedded Activities, Discord DMs, or slash commands (those keep Discord native Premium Buttons).
  */
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { apiAuth, apiPath, apiUnauthorized } from "@/api/runtime";
 import { ApiError } from "@/api/types";
+import { PAYWALL_TRIGGERS } from "@shared/paywall";
 
 export const BILLING_PRODUCTS = ["pack500", "pack1000", "pack2500", "plan", "pro"] as const;
 export type BillingProduct = (typeof BILLING_PRODUCTS)[number];
 
-export const BILLING_TRIGGERS = ["out", "low", "menu", "gift", "made_with", "referrals", "upgrade", "credits"] as const;
+export const BILLING_TRIGGERS = [...PAYWALL_TRIGGERS, "upgrade", "credits"] as const;
 export type BillingTrigger = (typeof BILLING_TRIGGERS)[number];
 
 const SESSION_ID_RE = /^cs_(?:test_|live_)?[A-Za-z0-9_]{8,120}$/;
@@ -146,6 +148,42 @@ export async function getBillingConfig(
     }
     throw error;
   }
+}
+
+/** Preview override in mock mode (`?mockStripe=1`) so Stripe UI and Customer Portal states can be inspected cleanly. */
+function mockBillingPreview(): BillingConfig | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has("mock") && import.meta.env.VITE_API !== "mock") return null;
+  if (params.get("mockStripe") === "1") {
+    const mockCredits = params.get("mockCredits");
+    const hasSub = mockCredits === "plan" || mockCredits === "pro";
+    return {
+      enabled: true,
+      products: [...BILLING_PRODUCTS],
+      hasPortal: hasSub,
+      subscriptionProvider: hasSub ? "stripe" : null,
+    };
+  }
+  return { ...DISABLED_CONFIG };
+}
+
+/**
+ * Cached React Query hook returning whether native Stripe checkout is active for the current user.
+ * Always fails closed inside Discord Embedded Activities and returns disabled in default mock mode
+ * (unless `?mockStripe=1` is passed for visual preview).
+ */
+export function useBillingConfig(enabled = true): BillingConfig {
+  const mockPreview = mockBillingPreview();
+  const live = enabled && mockPreview === null && !isDiscordActivityContext();
+  const query = useQuery({
+    queryKey: ["billing-config"],
+    queryFn: ({ signal }) => getBillingConfig({ signal }),
+    enabled: live,
+    staleTime: 60_000,
+    retry: false,
+  });
+  return mockPreview ?? query.data ?? DISABLED_CONFIG;
 }
 
 /**

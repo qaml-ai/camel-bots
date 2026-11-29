@@ -1,13 +1,14 @@
-import { Crown, Gauge, Sparkles, Zap } from "lucide-react";
+import { Crown, ExternalLink, Gauge, Sparkles, X, Zap } from "lucide-react";
 import { FREE_TIER } from "@shared/free-tier";
 import { TIER_LIMITS, type PlanTier } from "@shared/tiers";
 import type { CreditProduct } from "@shared/paywall";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Bot as BotIcon, ChevronDown, ChevronRight, Clock, Coins } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Bot, CreditLedger, CreditsToday, MeCredits } from "@/api";
-import { useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe } from "@/api/queries";
+import { keys, refreshCreditsToday, useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { CompareDisclosure, PackCard, PlanCard } from "@/components/discord/paywall-dialog";
@@ -15,7 +16,15 @@ import { UsageRing } from "@/components/discord/usage-ring";
 import { useBotsCopy } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
 import { translate, useI18n } from "@/i18n";
-import { openPaywall, paywallOffers, startCheckout } from "@/lib/paywall";
+import {
+  billingErrorMessage,
+  checkoutStatusMessage,
+  handleCheckoutReturn,
+  openBillingPortal,
+  startStripeCheckout,
+  useBillingConfig,
+} from "@/lib/billing";
+import { openPaywall, paywallOffers, startCheckout, tellPaywall } from "@/lib/paywall";
 import { faceOf } from "@/lib/rail";
 import { historyName, poolName, resetsIn, resourceName, shortDate, signedCredits, credits as decimal } from "@/lib/credit-ledger";
 import { botsUsage, mostUsedBots, showTimeWarning, lastSevenDays, lotParts, todaysKinds, usageOf, whole, type Usage } from "@/lib/usage";
@@ -28,13 +37,40 @@ import { Label, SwitchRow } from "@/pages/settings/sections";
  */
 export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
   const { t } = useI18n();
+  const client = useQueryClient();
   const [pages, setPages] = useState<number[]>([]);
+  const [checkoutBanner, setCheckoutBanner] = useState<{ tone: "ok" | "info" | "error"; text: string } | null>(null);
   const ledger = useCredits("day");
   const me = useMe().data;
   const today = useCreditsToday(!!me?.credits).data ?? null;
   const bots = useBots().data ?? [];
   const referrals = useReferrals(me?.referrals === true).data;
   const offerFree = !!(referrals?.enabled || me?.rewards);
+
+  useEffect(() => {
+    let active = true;
+    void handleCheckoutReturn()
+      .then((outcome) => {
+        if (!active || !outcome) return;
+        if (outcome.state === "canceled") {
+          setCheckoutBanner({ tone: "info", text: "Checkout canceled. Nothing was charged." });
+          return;
+        }
+        setCheckoutBanner({
+          tone: outcome.result.status === "paid" ? "ok" : "info",
+          text: checkoutStatusMessage(outcome.result),
+        });
+        void client.invalidateQueries({ queryKey: keys.me });
+        void client.invalidateQueries({ queryKey: ["credits"] });
+        void refreshCreditsToday(client);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setCheckoutBanner({ tone: "error", text: billingErrorMessage(error) });
+      });
+    return () => { active = false; };
+  }, [client]);
+
   if (ledger.isError) return <p role="alert" className={embedded ? undefined : "p-6"}>{t("Your credits couldn't be read just now. Try again in a minute.")}</p>;
   if (!ledger.data) return embedded ? <div className="min-h-60" aria-busy="true" /> : <main className="min-h-dvh" aria-busy="true" />;
   return (
@@ -47,6 +83,8 @@ export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
       offerFree={offerFree}
       older={pages}
       onOlder={next => setPages(list => [...list, next])}
+      checkoutBanner={checkoutBanner}
+      onDismissBanner={() => setCheckoutBanner(null)}
       embedded={embedded}
     />
   );
@@ -63,6 +101,8 @@ export function CreditsView({
   older,
   onOlder,
   now = Date.now(),
+  checkoutBanner = null,
+  onDismissBanner,
   embedded = false,
 }: {
   ledger: CreditLedger;
@@ -74,12 +114,34 @@ export function CreditsView({
   older: number[];
   onOlder(next: number): void;
   now?: number;
+  checkoutBanner?: { tone: "ok" | "info" | "error"; text: string } | null;
+  onDismissBanner?: () => void;
   embedded?: boolean;
 }) {
   const { t, number } = useI18n();
   const faces = { bots, ledger };
   const sections = (
     <>
+      {checkoutBanner ? (
+        <div
+          role={checkoutBanner.tone === "error" ? "alert" : "status"}
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-[13px]",
+            checkoutBanner.tone === "ok"
+              ? "border-dc-green/40 bg-dc-green/10 text-dc-strong"
+              : checkoutBanner.tone === "error"
+                ? "border-destructive/30 bg-destructive/10 text-destructive"
+                : "border-brand/30 bg-brand/10 text-dc-text",
+          )}
+        >
+          <span>{checkoutBanner.text}</span>
+          {onDismissBanner ? (
+            <button type="button" onClick={onDismissBanner} aria-label="Dismiss" className="rounded p-0.5 opacity-75 hover:opacity-100">
+              <X aria-hidden className="size-4" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">
         {t("The standard free AI is {builder} credits a day for camel-builder and {bot} shared by all your bots. After that, they use your credits.", {
           builder: number(FREE_TIER.builderCredits),
@@ -181,9 +243,12 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
   const [tab, setTab] = useState<"plans" | "packs">(() => (tier === "pro" ? "packs" : "plans"));
   const [showLimits, setShowLimits] = useState(false);
   const [busyProduct, setBusyProduct] = useState<CreditProduct | null>(null);
+  const [portalBusy, setPortalBusy] = useState(false);
+  const billing = useBillingConfig(!!credits);
   const limits = TIER_LIMITS[tier];
   const { plans, packs, recommendedTier } = paywallOffers("menu", tier);
   const plan = credits?.plan ?? null;
+  const canManageStripe = plan?.provider === "stripe" || (billing.hasPortal && billing.subscriptionProvider === "stripe");
   const planStatus = plan?.renewsAt
     ? `Renews ${shortDate(plan.renewsAt, locale)}`
     : plan?.endsAt
@@ -199,9 +264,27 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
     }
     setBusyProduct(product);
     try {
-      await startCheckout(product, "menu", credits);
+      if (billing.enabled && billing.products.includes(product)) {
+        tellPaywall("buy", "menu", product);
+        await startStripeCheckout({ product, trigger: "credits", returnPath: "/settings/credits" });
+      } else {
+        await startCheckout(product, "menu", credits);
+      }
+    } catch (error) {
+      toast.error(billingErrorMessage(error));
     } finally {
       setBusyProduct(null);
+    }
+  };
+
+  const handlePortal = async () => {
+    setPortalBusy(true);
+    try {
+      await openBillingPortal({ returnPath: "/settings/credits" });
+    } catch (error) {
+      toast.error(billingErrorMessage(error));
+    } finally {
+      setPortalBusy(false);
     }
   };
 
@@ -240,6 +323,18 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               {limits.name}
             </span>
             {planStatus ? <span className="text-xs text-muted-foreground">{planStatus}</span> : null}
+            {canManageStripe ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={portalBusy}
+                onClick={() => void handlePortal()}
+                className="h-6 rounded-md px-2 text-xs"
+              >
+                {portalBusy ? "Opening…" : "Manage subscription"}
+              </Button>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-dc-subtle">
             <span>{summaryLine}</span>
@@ -326,6 +421,27 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
           </div>
         </div>
       )}
+
+      {billing.enabled ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground">
+          <p>
+            {tab === "plans"
+              ? "Card, Apple Pay, Google Pay, or Link · Cancel anytime. Tax shown before you pay."
+              : "Card, Apple Pay, Google Pay, Link, or Crypto (USDC) · Tax shown before you pay."}
+          </p>
+          {credits?.store ? (
+            <a
+              href={credits.store}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 whitespace-nowrap text-dc-link hover:underline"
+            >
+              Pay via Discord
+              <ExternalLink aria-hidden className="size-3" />
+            </a>
+          ) : null}
+        </div>
+      ) : null}
     </Card>
   );
 }

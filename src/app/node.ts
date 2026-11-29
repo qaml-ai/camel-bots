@@ -499,7 +499,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       readsEnabled: config.cfAnalyticsReads === true,
     }));
   }
-  setCapObservedSink((bot, o) => { void opsEvent(db, "sqlite_cap_observed", bot, { cap: o.cap, limit: o.limit, value: o.value, day: o.day }); });
+  setCapObservedSink((bot, o) => {
+    void opsEvent(db, "sqlite_cap_observed", bot, {
+      cap: o.cap, limit: o.limit, value: o.value, day: o.day, level: o.level ?? "limit",
+      ...(o.enforced !== undefined ? { enforced: o.enforced } : {}),
+    });
+  });
   started.push(() => setCapObservedSink(null));
   const ownsAnalytics = !config.analytics && Boolean(chClient || cfClient?.canWrite);
   if (!analytics && (chClient || cfClient?.canWrite)) {

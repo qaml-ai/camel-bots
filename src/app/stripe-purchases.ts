@@ -569,12 +569,13 @@ export class StripePurchases {
               !!inactive,
             ],
           );
+          const tier = product === "pro" ? "pro" : "plus";
           await sql.query(
-            `insert into credit_subscriptions(subscription,owner,provider,product,customer_id,status,period_end,stripe_event_time)
-             values ($1,$2,'stripe',$3,$4,$5,$6,$7) on conflict(subscription) do update set product=excluded.product,
+            `insert into credit_subscriptions(subscription,owner,provider,product,tier,customer_id,status,period_end,stripe_event_time)
+             values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8) on conflict(subscription) do update set product=excluded.product,tier=excluded.tier,
                customer_id=coalesce(excluded.customer_id,credit_subscriptions.customer_id),status=excluded.status,period_end=excluded.period_end,
                stripe_event_time=greatest(excluded.stripe_event_time,credit_subscriptions.stripe_event_time),updated_at=now()`,
-            [subId, who, product, customer, status, end, when || null],
+            [subId, who, product, tier, customer, status, end, when || null],
           );
         }
         const duplicatePeriod = latest?.period_end?.getTime() === end.getTime() && latest.credits === offer.credits;
@@ -589,10 +590,11 @@ export class StripePurchases {
             start.setTime(Math.max(start.getTime() + 1, Math.min((invoice.created ?? 0) * 1000, end.getTime() - 1)));
           }
           lotKey = `stripe-plan:${subId}:${start.toISOString()}`;
+          const tier = product === "pro" ? "pro" : "plus";
           await sql.query(
-            `insert into credit_plan_months(subscription,period_start,owner,entitlement,test,provider,period_end,credits,lot_key)
-             values ($1,$2,$3,$4,$5,'stripe',$6,$7,$8) on conflict(subscription,period_start) do update set period_end=excluded.period_end`,
-            [subId, start, who, entitlement, test, end, offer.credits, lotKey],
+            `insert into credit_plan_months(subscription,period_start,owner,entitlement,test,provider,tier,period_end,credits,lot_key)
+             values ($1,$2,$3,$4,$5,'stripe',$6,$7,$8,$9) on conflict(subscription,period_start) do update set period_end=excluded.period_end,tier=excluded.tier`,
+            [subId, start, who, entitlement, test, tier, end, offer.credits, lotKey],
           );
           grantPlan = { lotKey, start: new Date(start.getTime()), end };
         }
@@ -662,14 +664,15 @@ export class StripePurchases {
     const end = date((sub && extractSubscriptionPeriod(sub).periodEnd) || (line && line.periodEnd) || object.period_end) ?? known?.period_end;
     await this.withOwnerLock(owner, async () => {
       if (failed && (await this.db.query("select 1 from stripe_invoices where invoice=$1", [object.id])).rowCount) return;
+      const tier = product === "pro" ? "pro" : "plus";
       const applied = await this.db.query(
-        `insert into credit_subscriptions(subscription,owner,provider,product,customer_id,status,period_end,stripe_event_time,stripe_deleted)
-         values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8) on conflict(subscription) do update set status=excluded.status, product=excluded.product,
+        `insert into credit_subscriptions(subscription,owner,provider,product,tier,customer_id,status,period_end,stripe_event_time,stripe_deleted)
+         values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8,$9) on conflict(subscription) do update set status=excluded.status, product=excluded.product, tier=excluded.tier,
            customer_id=coalesce(excluded.customer_id,credit_subscriptions.customer_id),period_end=coalesce(excluded.period_end,credit_subscriptions.period_end),
            updated_at=now(),stripe_event_time=coalesce(excluded.stripe_event_time,credit_subscriptions.stripe_event_time),stripe_deleted=excluded.stripe_deleted
          where not credit_subscriptions.stripe_deleted and (excluded.stripe_event_time is null or credit_subscriptions.stripe_event_time is null
            or excluded.stripe_event_time>=credit_subscriptions.stripe_event_time or excluded.stripe_deleted)`,
-        [subId, owner, product, customer, status, end, event.created, event.type === "customer.subscription.deleted"],
+        [subId, owner, product, tier, customer, status, end, event.created, event.type === "customer.subscription.deleted"],
       );
       if (!applied.rowCount) return;
       await this.db.query(

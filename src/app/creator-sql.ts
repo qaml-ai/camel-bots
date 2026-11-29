@@ -44,15 +44,16 @@ export function hasPurchasesSchema(db: Db | Sql, sql: Db | Sql = db): Promise<bo
   return check;
 }
 
-/** The latest Discord subscription status can end a cancelled entitlement before its end event arrives. */
+/** The latest subscription status (Discord or Stripe) can end a cancelled entitlement before its end event arrives. */
 const livePurchasesSql = (owner: string, now: string) => `from credit_purchases p
   left join lateral (
     select status, period_end from credit_subscriptions s
-    where s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)
+    where s.provider = p.provider and (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner))
     order by s.updated_at desc limit 1
   ) s on true
   where p.owner = ${owner} and p.product in ('plan', 'pro') and not p.deleted
     and p.ended_at is null and (p.ends_at is null or p.ends_at > ${now})
+    and s.status is distinct from 1
     and not (s.status = 2 and s.period_end is not null and s.period_end <= ${now})`;
 
 export const activePaidPlanSql = (ownerExpr: string, nowExpr = "now()", purchasesAvailable = true): string =>

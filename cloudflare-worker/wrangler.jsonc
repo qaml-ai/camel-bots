@@ -239,6 +239,8 @@
     "TEMPLATE_AUTO_UPDATES": "on",
     "REFERRALS": "on",
     "SMOKE_BOT": "b38b998981b759286",
+    "MONTHLY_FREE_TIER": "off",
+    "TIER_GATES": "off",
     "STRIPE_CHECKOUT": "off",
     "STRIPE_PRICES": "pack500:price_1UhGByGvliMKf4vHdEmsfBUU,pack1000:price_1UhGC1GvliMKf4vH6o17bQV1,pack2500:price_1UhGC3GvliMKf4vHPfEthEcO,plan:price_1UhGC6GvliMKf4vHMwy11jRb,pro:price_1UhGC8GvliMKf4vHTrl6etF8",
     "STRIPE_PORTAL_CONFIGURATION": "bpc_1UhGCqGvliMKf4vHxK2ukbTU",

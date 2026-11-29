@@ -8,6 +8,7 @@ import { keys, refreshCreditsToday, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { creditsLine, planLine } from "@/lib/credits";
+import { billingErrorMessage, startStripeCheckout, useBillingConfig } from "@/lib/billing";
 import { useCreatorCopy } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY } from "@/lib/free-credits-copy";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
@@ -21,6 +22,7 @@ import {
   PLAN_COMPARISON_ROWS,
   type PlanOffer,
   startCheckout,
+  tellPaywall,
   usePaywall,
 } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
@@ -86,11 +88,13 @@ export function PaywallBody({
   const currentTier: PlanTier = credits?.plan?.tier ?? me.tier ?? "free";
   const referrals = useReferrals(me.referrals === true).data;
   const invites = referrals?.enabled ? referrals : null;
+  const billing = useBillingConfig(!!credits);
 
   // Waiting on checkout: what they held when they started, and what arrives after payment.
   const [left, setLeft] = useState<{ balance: number | null; tier: PlanTier } | null>(null);
   const [arrived, setArrived] = useState<{ balance: number; upgraded: boolean } | null>(null);
   const [busyProduct, setBusyProduct] = useState<CreditProduct | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!left) return;
@@ -125,9 +129,19 @@ export function PaywallBody({
   const handleCheckout = async (product: CreditProduct) => {
     if (!credits) return;
     setBusyProduct(product);
-    if (credits.balance !== null) setLeft({ balance: credits.balance, tier: currentTier });
+    setCheckoutError(null);
+    const useStripe = billing.enabled && billing.products.includes(product);
+    if (!useStripe && credits.balance !== null) setLeft({ balance: credits.balance, tier: currentTier });
     try {
-      await startCheckout(product, trigger, credits);
+      if (useStripe) {
+        tellPaywall("buy", trigger, product);
+        const returnPath = typeof window !== "undefined" ? window.location.pathname || "/" : "/";
+        await startStripeCheckout({ product, trigger, returnPath });
+      } else {
+        await startCheckout(product, trigger, credits);
+      }
+    } catch (error) {
+      setCheckoutError(billingErrorMessage(error));
     } finally {
       setBusyProduct(null);
     }
@@ -149,6 +163,8 @@ export function PaywallBody({
       tierLimit={tierLimit}
       waiting={!!left}
       busyProduct={busyProduct}
+      stripeEnabled={billing.enabled}
+      checkoutError={checkoutError}
       onCheckout={handleCheckout}
     />
   ) : null;
@@ -234,11 +250,14 @@ function Divider({ children }: { children: string }) {
 }
 
 function Buying({
+  credits,
   currentTier,
   trigger,
   tierLimit,
   waiting,
   busyProduct,
+  stripeEnabled = false,
+  checkoutError = null,
   onCheckout,
 }: {
   credits: NonNullable<Me["credits"]>;
@@ -247,6 +266,8 @@ function Buying({
   tierLimit?: ReturnType<typeof usePaywall>["tierLimit"];
   waiting: boolean;
   busyProduct: CreditProduct | null;
+  stripeEnabled?: boolean;
+  checkoutError?: string | null;
   onCheckout: (product: CreditProduct) => void;
 }) {
   const { t } = useI18n();
@@ -326,11 +347,34 @@ function Buying({
         </div>
       )}
 
-      <p className="text-[11px] leading-4 text-muted-foreground">
-        {tab === "plans"
-          ? "Cancel anytime. Final price and tax are shown before you pay."
-          : "Final price and any applicable tax are shown before you pay."}
-      </p>
+      {checkoutError ? (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">
+          {checkoutError}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground">
+        <p>
+          {stripeEnabled
+            ? tab === "plans"
+              ? "Card, Apple Pay, Google Pay, or Link · Cancel anytime. Tax shown before you pay."
+              : "Card, Apple Pay, Google Pay, Link, or Crypto (USDC) · Tax shown before you pay."
+            : tab === "plans"
+              ? "Cancel anytime. Final price and tax are shown before you pay."
+              : "Final price and any applicable tax are shown before you pay."}
+        </p>
+        {stripeEnabled && credits.store ? (
+          <a
+            href={credits.store}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-dc-link hover:underline"
+          >
+            Pay via Discord
+            <ExternalLink aria-hidden className="size-3" />
+          </a>
+        ) : null}
+      </div>
     </section>
   );
 }
