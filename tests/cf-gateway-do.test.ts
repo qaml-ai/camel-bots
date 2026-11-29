@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import {
   BoundedDispatchQueue,
   DEFAULT_WATCHDOG_INTERVAL_MS,
+  DISPATCH_RETRY_DELAYS_MS,
+  GatewayForwardError,
   EDGE_INTENTS,
   GatewayOp,
   INTENT_RETRY_MS,
@@ -210,17 +212,17 @@ describe("BoundedDispatchQueue", () => {
 
     assert.deepEqual(dispatched, [0, 1, 2, 3]);
     assert.equal(ctx.pending.length, 4);
-    assert.deepEqual(queue.stats(), { inFlight: 4, queued: 256, dropped: 2 });
+    assert.deepEqual(queue.stats(), { inFlight: 4, queued: 256, dropped: 2, retrying: 0, failed: 0 });
     assert.deepEqual(overflow, [
-      { inFlight: 4, queued: 256, dropped: 1 },
-      { inFlight: 4, queued: 256, dropped: 2 },
+      { inFlight: 4, queued: 256, dropped: 1, retrying: 0, failed: 0 },
+      { inFlight: 4, queued: 256, dropped: 2, retrying: 0, failed: 0 },
     ]);
 
     release();
     await ctx.flush();
     assert.equal(peak, 4);
     assert.deepEqual(dispatched, [0, 1, 2, 3, ...Array.from({ length: 256 }, (_, i) => i + 6)]);
-    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 2 });
+    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 2, retrying: 0, failed: 0 });
   });
 
   it("trims guild arrays and unused channel fields at enqueue time", async () => {
@@ -248,7 +250,7 @@ describe("BoundedDispatchQueue", () => {
       raw.id = "mutated after enqueue";
       raw.channels[0]!.id = "also mutated";
     }
-    assert.deepEqual(queue.stats(), { inFlight: 1, queued: 2, dropped: 0 });
+    assert.deepEqual(queue.stats(), { inFlight: 1, queued: 2, dropped: 0, retrying: 0, failed: 0 });
     release();
     await ctx.flush();
 
@@ -291,6 +293,7 @@ describe("BoundedDispatchQueue", () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const queue = new BoundedDispatchQueue({
       maxConcurrency: 1,
+      retryDelaysMs: [],
       waitUntil: (p) => ctx.waitUntil(p),
       onError: (error) => errors.push(error),
       dispatch: (envelope) => {
@@ -306,7 +309,48 @@ describe("BoundedDispatchQueue", () => {
     await ctx.flush();
     assert.deepEqual(deliveries, [0, 1, 2, 3]);
     assert.deepEqual(errors, [syncError, asyncError]);
-    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 0 });
+    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 0, retrying: 0, failed: 2 });
+  });
+
+  it("sends a failed forward again after its delays without holding its slot, and never one the Worker refused", async () => {
+    const ctx = new MockDurableObjectState("test-queue");
+    const timers: Array<{ ms: number; run: () => void }> = [];
+    const errors: unknown[] = [];
+    const tries = new Map<number | null, number>();
+    const queue = new BoundedDispatchQueue({
+      maxConcurrency: 1,
+      waitUntil: (p) => ctx.waitUntil(p),
+      onError: (error) => errors.push(error),
+      setTimer: (run, ms) => { timers.push({ ms, run }); },
+      dispatch: async (envelope) => {
+        const seq = envelope.meta.seq;
+        const n = (tries.get(seq) ?? 0) + 1;
+        tries.set(seq, n);
+        // 0: the Worker threw twice (500), then took it. 1: unreachable, every time. 2: refused for good (400).
+        if (seq === 0 && n <= 2) throw new GatewayForwardError("DISPATCH_SERVICE rejected MESSAGE_CREATE (500)", 500);
+        if (seq === 1) throw new TypeError("Network connection lost.");
+        if (seq === 2) throw new GatewayForwardError("DISPATCH_SERVICE rejected MESSAGE_CREATE (400)", 400);
+      },
+    });
+    for (let seq = 0; seq < 4; seq++) queue.enqueue(dispatchEnvelope(seq));
+    await ctx.flush();
+    // The slot went on to the next events while 0 and 1 wait: before, a failed forward was logged and lost.
+    assert.deepEqual([...tries.entries()], [[0, 1], [1, 1], [2, 1], [3, 1]]);
+    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 0, retrying: 2, failed: 1 });
+    assert.deepEqual(timers.map((t) => t.ms), [DISPATCH_RETRY_DELAYS_MS[0], DISPATCH_RETRY_DELAYS_MS[0]]);
+    assert.equal((errors[0] as GatewayForwardError).status, 400);
+
+    for (let round = 0; round < DISPATCH_RETRY_DELAYS_MS.length; round++) {
+      const due = timers.splice(0, timers.length);
+      for (const timer of due) timer.run();
+      await ctx.flush();
+    }
+    assert.equal(tries.get(0), 3);
+    assert.equal(tries.get(1), 1 + DISPATCH_RETRY_DELAYS_MS.length);
+    assert.equal(tries.get(2), 1);
+    assert.deepEqual(queue.stats(), { inFlight: 0, queued: 0, dropped: 0, retrying: 0, failed: 2 });
+    assert.equal(errors.length, 2);
+    assert.ok(errors[1] instanceof TypeError);
   });
 });
 
@@ -473,7 +517,7 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     assert.equal(controller.status().seq, 7);
     assert.deepEqual(dispatches.map((event) => event.meta.seq), [2]);
     assert.deepEqual(warnings, [{
-      type: "cf_gateway_dispatch_queue_overflow", shardId: 1, inFlight: 1, queued: 1, dropped: 1,
+      type: "cf_gateway_dispatch_queue_overflow", shardId: 1, inFlight: 1, queued: 1, dropped: 1, retrying: 0, failed: 0,
     }]);
     release();
     await ctx.flush();

@@ -320,6 +320,12 @@ export interface SharedGatewayStatus {
   fatal: PersistedFatal | null;
   /** IDENTIFYs sent in the last day (persisted). */
   identifiesToday: number;
+  /** The forward queue (BoundedDispatchQueue.stats), as each app pool shows it: drops and failures since the DO started. */
+  dispatchInFlight: number;
+  dispatchQueued: number;
+  dispatchDropped: number;
+  dispatchRetrying: number;
+  dispatchFailed: number;
 }
 
 /**
@@ -845,6 +851,7 @@ export class SharedGatewayController {
   }
 
   status(): SharedGatewayStatus {
+    const dispatch = this.#dispatchQueue?.stats();
     return {
       shardId: this.#shardId,
       totalShards: this.#totalShards,
@@ -871,6 +878,11 @@ export class SharedGatewayController {
       sessionShard: this.#sessionId !== null ? this.#sessionShard : null,
       fatal: this.#fatal,
       identifiesToday: this.#pruneIdentifyHistory(this.#now()),
+      dispatchInFlight: dispatch?.inFlight ?? 0,
+      dispatchQueued: dispatch?.queued ?? 0,
+      dispatchDropped: dispatch?.dropped ?? 0,
+      dispatchRetrying: dispatch?.retrying ?? 0,
+      dispatchFailed: dispatch?.failed ?? 0,
     };
   }
 
@@ -1389,7 +1401,31 @@ export function trimThreadEnvelope(envelope: GatewayDispatchEnvelope): GatewayDi
 export interface GatewayDispatchQueueStats {
   inFlight: number;
   queued: number;
+  /** Waiting events pushed out by newer ones when the queue was full. */
   dropped: number;
+  /** Failed forwards waiting to be sent again. */
+  retrying: number;
+  /** Forwards that failed for good: refused (4xx but 429), or still failing after their retries. */
+  failed: number;
+}
+
+/**
+ * Waits before each new try of a failed forward. Sending one again is safe: the Worker writes each event to its inbox
+ * under the event's key first (WorkerInbox), so a forward that landed after all runs nothing twice.
+ */
+export const DISPATCH_RETRY_DELAYS_MS: readonly number[] = [1_000, 5_000, 15_000];
+
+/** A forward the Worker answered with an error status: a 4xx other than 429 is for good, anything else worth another try. */
+export class GatewayForwardError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "GatewayForwardError";
+    this.status = status;
+  }
+  get retryable(): boolean {
+    return this.status >= 500 || this.status === 429;
+  }
 }
 
 interface DispatchQueueOptions {
@@ -1397,11 +1433,31 @@ interface DispatchQueueOptions {
   maxConcurrency?: number;
   maxQueued?: number;
   waitUntil?: (promise: Promise<unknown>) => void;
+  /** A forward that failed for good (after its retries). */
   onError?: (error: unknown) => void;
   onOverflow?: (stats: GatewayDispatchQueueStats) => void;
+  /** DISPATCH_RETRY_DELAYS_MS by default; [] never retries. */
+  retryDelaysMs?: readonly number[];
+  /** Runs a retry later (setTimeout). */
+  setTimer?: (callback: () => void, ms: number) => void;
 }
 
-/** Holds only trimmed envelopes and replaces the oldest waiting dispatch on overflow. */
+interface QueuedDispatch {
+  envelope: GatewayDispatchEnvelope;
+  /** Tries made before this one. */
+  tries: number;
+}
+
+function defaultSetTimer(callback: () => void, ms: number): void {
+  const timer = setTimeout(callback, ms) as unknown as { unref?: () => void };
+  timer.unref?.();
+}
+
+/**
+ * Holds only trimmed envelopes and replaces the oldest waiting dispatch on overflow. A forward that fails (the Worker
+ * threw or was unreachable) is sent again after DISPATCH_RETRY_DELAYS_MS, without holding its slot meanwhile; before
+ * 2026-11-28 it was logged and lost. At most `maxQueued` wait for a retry at once: past that, a failure is final.
+ */
 export class BoundedDispatchQueue {
   readonly #dispatch: DispatchQueueOptions["dispatch"];
   readonly #maxConcurrency: number;
@@ -1409,9 +1465,13 @@ export class BoundedDispatchQueue {
   readonly #waitUntil: NonNullable<DispatchQueueOptions["waitUntil"]>;
   readonly #onError: NonNullable<DispatchQueueOptions["onError"]>;
   readonly #onOverflow: NonNullable<DispatchQueueOptions["onOverflow"]>;
-  readonly #queued: GatewayDispatchEnvelope[] = [];
+  readonly #retryDelaysMs: readonly number[];
+  readonly #setTimer: NonNullable<DispatchQueueOptions["setTimer"]>;
+  readonly #queued: QueuedDispatch[] = [];
   #inFlight = 0;
   #dropped = 0;
+  #retrying = 0;
+  #failed = 0;
 
   constructor(options: DispatchQueueOptions) {
     this.#dispatch = options.dispatch;
@@ -1429,12 +1489,21 @@ export class BoundedDispatchQueue {
       type: "cf_gateway_dispatch_queue_overflow",
       ...stats,
     })));
+    this.#retryDelaysMs = options.retryDelaysMs ?? DISPATCH_RETRY_DELAYS_MS;
+    this.#setTimer = options.setTimer ?? defaultSetTimer;
   }
 
   enqueue(envelope: GatewayDispatchEnvelope): void {
-    const trimmed = trimGatewayEnvelope(envelope);
+    this.#push({ envelope: trimGatewayEnvelope(envelope), tries: 0 });
+  }
+
+  stats(): GatewayDispatchQueueStats {
+    return { inFlight: this.#inFlight, queued: this.#queued.length, dropped: this.#dropped, retrying: this.#retrying, failed: this.#failed };
+  }
+
+  #push(item: QueuedDispatch): void {
     if (this.#inFlight < this.#maxConcurrency) {
-      this.#waitUntil(this.#drain(trimmed));
+      this.#waitUntil(this.#drain(item));
       return;
     }
 
@@ -1443,28 +1512,39 @@ export class BoundedDispatchQueue {
       this.#queued.shift();
       this.#dropped++;
     }
-    if (this.#maxQueued > 0) this.#queued.push(trimmed);
+    if (this.#maxQueued > 0) this.#queued.push(item);
     if (overflow) this.#onOverflow(this.stats());
   }
 
-  stats(): GatewayDispatchQueueStats {
-    return { inFlight: this.#inFlight, queued: this.#queued.length, dropped: this.#dropped };
-  }
-
-  async #drain(envelope: GatewayDispatchEnvelope | undefined): Promise<void> {
+  async #drain(item: QueuedDispatch | undefined): Promise<void> {
     this.#inFlight++;
     try {
-      while (envelope) {
+      while (item) {
         try {
-          await this.#dispatch(envelope);
+          await this.#dispatch(item.envelope);
         } catch (error) {
-          this.#onError(error);
+          this.#failedOnce(item, error);
         }
-        envelope = this.#queued.shift();
+        item = this.#queued.shift();
       }
     } finally {
       this.#inFlight--;
     }
+  }
+
+  #failedOnce(item: QueuedDispatch, error: unknown): void {
+    const delayMs = this.#retryDelaysMs[item.tries];
+    const retryable = !(error instanceof GatewayForwardError) || error.retryable;
+    if (delayMs === undefined || !retryable || this.#retrying >= this.#maxQueued) {
+      this.#failed++;
+      this.#onError(error);
+      return;
+    }
+    this.#retrying++;
+    this.#setTimer(() => {
+      this.#retrying--;
+      this.#push({ envelope: item.envelope, tries: item.tries + 1 });
+    }, delayMs);
   }
 }
 
@@ -1515,7 +1595,7 @@ export function createDispatchForwarder(
       });
       await res.arrayBuffer().catch(() => {});
       if (!res.ok) {
-        throw new Error(`DISPATCH_SERVICE rejected ${envelope.type} (${res.status})`);
+        throw new GatewayForwardError(`DISPATCH_SERVICE rejected ${envelope.type} (${res.status})`, res.status);
       }
       return;
     }
@@ -1528,7 +1608,7 @@ export function createDispatchForwarder(
     const res = await fetchImpl(endpoint, { method: "POST", headers, body });
     await res.arrayBuffer().catch(() => {});
     if (!res.ok) {
-      throw new Error(`Dispatch endpoint ${endpoint} rejected ${envelope.type} (${res.status})`);
+      throw new GatewayForwardError(`Dispatch endpoint ${endpoint} rejected ${envelope.type} (${res.status})`, res.status);
     }
   };
 }

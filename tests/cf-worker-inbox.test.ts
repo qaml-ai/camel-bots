@@ -1,0 +1,300 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Dispatched } from "../src/app/dispatcher.ts";
+import type { BotEvent } from "../src/types.ts";
+import { WorkerInbox, abandonInboxRows, claimInboxSweep, createWorkerNode, handleWorkerQueue, scheduleDispatchItem } from "../cloudflare-worker/src/worker-node.ts";
+import { testDatabase } from "./storage-helpers.ts";
+
+const { pool } = await testDatabase();
+const db = pool();
+
+const RAN: Dispatched = { ran: true, node: "cf-worker", outcome: { ok: true, wallMs: 1, logs: [] } };
+const OWNER_LOST: Dispatched = { ran: false, reason: "Workerd sandbox connection closed", retry: true };
+const DB_HICCUP: Dispatched = { ran: false, reason: "Connection terminated due to connection timeout", retry: true };
+
+function command(bot: string, id: string): BotEvent {
+  return { kind: "command", bot, guild: "g1", channel: "c1", user: { id: "u1", name: "someone" }, at: Date.now(), name: "ping", options: {}, interaction: { id, token: "token" } } as unknown as BotEvent;
+}
+function message(bot: string, delivery?: string): BotEvent {
+  return { kind: "message", bot, guild: "g1", channel: "c1", user: { id: "u1", name: "someone" }, at: Date.now(), message: { id: "m1", content: "private words" }, ...(delivery ? { delivery } : {}) } as unknown as BotEvent;
+}
+
+async function row(key: string) {
+  const { rows: [found] } = await db.query<{ session: string | null; attempts: number; done_at: Date | null; dropped: string | null; events: unknown; due_in_ms: number }>(
+    "select session, attempts, done_at, dropped, events, extract(epoch from due_at - now()) * 1000 as due_in_ms from event_inbox where key = $1",
+    [key],
+  );
+  return found!;
+}
+
+test("a run its owner could not take is let go with a backoff, woken, and run again under the same delivery key until it runs", async () => {
+  const seen: string[] = [];
+  const wakes: Array<{ key: string; attempts: number; delayMs: number }> = [];
+  const results: Dispatched[] = [OWNER_LOST, DB_HICCUP];
+  const dispatch = async (_event: BotEvent, delivery: string) => {
+    seen.push(delivery);
+    return results.shift() ?? RAN;
+  };
+  const wake = async ({ key, attempts }: { key: string; attempts: number }, delayMs: number) => { wakes.push({ key, attempts, delayMs }); };
+  const inbox = new WorkerInbox({ db, node: "cf-worker-first-inbox", session: "first", dispatch, wake });
+
+  assert.equal(await inbox.submit("int:1", [command("b1", "1")]), true);
+  let held = await row("int:1");
+  // Let go to be tried again: not done (before, a `retry` came back and the row was marked done).
+  assert.equal(held.done_at, null);
+  assert.equal(held.session, null);
+  assert.ok(held.due_in_ms > 0 && held.due_in_ms <= 1_000, String(held.due_in_ms));
+  assert.deepEqual(wakes, [{ key: "int:1", attempts: 1, delayMs: 1_000 }]);
+
+  // Its wake-up comes to another invocation, which joins the cluster before it takes the row: this time the run hits a
+  // database hiccup, so again, 2 s later.
+  let joins = 0;
+  const woken = new WorkerInbox({ db, node: "cf-worker-second-inbox", session: "second", dispatch, wake, join: async () => { joins++; } });
+  assert.equal(await woken.retry("int:1", 1), "retry");
+  assert.equal(joins, 1);
+  held = await row("int:1");
+  assert.equal(held.attempts, 2);
+  assert.equal(held.done_at, null);
+  assert.deepEqual(wakes.at(-1), { key: "int:1", attempts: 2, delayMs: 2_000 });
+  // A late or second wake-up for the first try finds it tried since: it would skip the backoff, so it does nothing.
+  assert.equal(await woken.retry("int:1", 1), "none");
+  assert.equal((await row("int:1")).attempts, 2);
+
+  assert.equal(await woken.retry("int:1", 2), "ran");
+  held = await row("int:1");
+  assert.equal(held.attempts, 3);
+  assert.ok(held.done_at);
+  assert.equal(held.dropped, null);
+  assert.equal(held.session, null);
+  // Each try carried the same delivery key, which the bot's database records: once into the bot.
+  assert.deepEqual(seen, ["int:1", "int:1", "int:1"]);
+  // Done: a late or second wake-up runs nothing, nor does the same key written again.
+  assert.equal(await woken.retry("int:1", 3), "none");
+  assert.equal(await inbox.submit("int:1", [command("b1", "1")]), false);
+  assert.equal(seen.length, 3);
+});
+
+test("a wake-up takes only a row that was let go, and holds it past the cron's due rows while it runs", async () => {
+  let runs = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const running = new WorkerInbox({ db, node: "cf-worker-slow-inbox", session: "slow", dispatch: async () => { runs++; await gate; return RAN; } });
+  const other = new WorkerInbox({ db, node: "cf-worker-other-inbox", session: "other", dispatch: async () => { runs++; return RAN; } });
+  const first = running.submit("gw:held", [message("b1")]);
+  while ((await row("gw:held").catch(() => undefined))?.session !== "slow") await new Promise((resolve) => setTimeout(resolve, 5));
+  // Held by a live run: not taken.
+  assert.equal(await other.retry("gw:held"), "none");
+  release();
+  assert.equal(await first, true);
+  assert.equal(runs, 1);
+
+  // Let go after a retry, its wake-up takes it: while that run goes on, the row is not due, so the cron's sweep and its
+  // give-up (step 4b, which takes rows past 3 tries) leave it alone.
+  await db.query(`insert into event_inbox (key, events, node, session, attempts, due_at) values
+    ('gw:let-go', $1, null, null, 3, now() - interval '1 second')`, [JSON.stringify([message("b1", "gw:let-go:0")])]);
+  let letGo!: () => void;
+  const slow = new Promise<void>((resolve) => { letGo = resolve; });
+  const retrying = new WorkerInbox({ db, node: "cf-worker-retry-inbox", session: "retrying", dispatch: async () => { await slow; return RAN; } });
+  const retried = retrying.retry("gw:let-go");
+  while ((await row("gw:let-go")).session !== "retrying") await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok((await row("gw:let-go")).due_in_ms > 60_000);
+  letGo();
+  assert.equal(await retried, "ran");
+  assert.ok((await row("gw:let-go")).done_at);
+});
+
+test("only the first tries are woken through the queue; later ones are the cron's", async () => {
+  const wakes: Array<{ key: string; attempts: number }> = [];
+  const inbox = new WorkerInbox({
+    db, node: "cf-worker-capped-inbox", session: "capped",
+    dispatch: async () => OWNER_LOST,
+    wake: async (wake) => { wakes.push(wake); },
+  });
+  assert.equal(await inbox.submit("int:2", [command("b2", "2")]), true);
+  for (let attempts = 1; attempts <= 4; attempts++) assert.equal(await inbox.retry("int:2", attempts), "retry");
+  // Tries 1-4 woken after 1, 2, 4 and 8 s; the fifth is left to the cron (before, a job per try, ~15k a minute in a
+  // hiccup everywhere, on the queue schedules and feeds share).
+  assert.deepEqual(wakes.map((wake) => wake.attempts), [1, 2, 3, 4]);
+  const left = await row("int:2");
+  assert.equal(left.done_at, null);
+  assert.equal(left.session, null);
+  assert.equal(left.attempts, 5);
+});
+
+test("a run that outlived its hold does not finish a row the cron took again", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const inbox = new WorkerInbox({ db, node: "cf-worker-late-inbox", session: "late", dispatch: async () => { await gate; return RAN; } });
+  const run = inbox.submit("gw:late", [message("b1")]);
+  while ((await row("gw:late").catch(() => undefined))?.session !== "late") await new Promise((resolve) => setTimeout(resolve, 5));
+  // The cron's sweep took it as a dead invocation's (claimInboxSweep).
+  await db.query("update event_inbox set node = 'cf-worker', session = 'cron', attempts = attempts + 1 where key = 'gw:late'");
+  release();
+  assert.equal(await run, true);
+  const taken = await row("gw:late");
+  assert.equal(taken.done_at, null);
+  assert.equal(taken.session, "cron");
+});
+
+test("a throw comes back once the row's events settle, the row let go for the caller's retry or the cron's sweep", async () => {
+  const ran: string[] = [];
+  const wakes: string[] = [];
+  const inbox = new WorkerInbox({
+    db, node: "cf-worker-throwing-inbox", session: "throwing",
+    dispatch: async (event) => {
+      if (event.bot === "broken") throw new Error("released version lookup failed");
+      ran.push(event.bot);
+      return RAN;
+    },
+    wake: async ({ key }) => { wakes.push(key); },
+  });
+  await assert.rejects(inbox.submit("gw:throws", [message("broken"), message("fine")]), /released version lookup failed/);
+  // The other event still ran (its delivery key keeps the sweep's re-run from running it twice).
+  assert.deepEqual(ran, ["fine"]);
+  // Let go, not held by this live invocation: a re-sent item (runClaimed) or the next sweep takes it at once.
+  const left = await row("gw:throws");
+  assert.equal(left.done_at, null);
+  assert.equal(left.session, null);
+  assert.deepEqual(wakes, []);
+});
+
+test("runClaimed settles a row the sweep claimed by the dispatcher's answer, and never takes a live run's or a done row", async () => {
+  const answers: Dispatched[] = [OWNER_LOST];
+  const seen: string[] = [];
+  const wakes: Array<{ key: string; attempts: number }> = [];
+  const consumer = new WorkerInbox({
+    db, node: "cf-worker-consumer-inbox", session: "consumer",
+    dispatch: async (_event, delivery) => { seen.push(delivery); return answers.shift() ?? RAN; },
+    wake: async (wake) => { wakes.push(wake); },
+  });
+  const events = [message("b1", "gw:claimed:0"), message("b2")];
+  await db.query("insert into event_inbox (key, events, node, session, created_at) values ('gw:claimed', $1, null, null, now() - interval '1 minute')", [JSON.stringify(events)]);
+  const [claimed] = (await claimInboxSweep(db, "cron")).filter((r) => r.key === "gw:claimed");
+  assert.ok(claimed);
+  // The claim is due again 3 minutes on: the next tick's sweep and step 4b leave it to its run.
+  assert.ok((await row("gw:claimed")).due_in_ms > 120_000);
+  assert.deepEqual((await claimInboxSweep(db, "cron-2")).filter((r) => r.key === "gw:claimed"), []);
+
+  // A `retry` lets it go (before, this path marked it done whatever the dispatcher said), woken after its backoff.
+  assert.equal(await consumer.runClaimed(claimed.key, claimed.events), "retry");
+  let settled = await row("gw:claimed");
+  assert.equal(settled.done_at, null);
+  assert.equal(settled.session, null);
+  assert.equal(settled.attempts, 2);
+  assert.deepEqual(wakes, [{ key: "gw:claimed", attempts: 2 }]);
+  assert.equal(await consumer.retry("gw:claimed", 2), "ran");
+  settled = await row("gw:claimed");
+  assert.ok(settled.done_at);
+  assert.deepEqual(seen, ["gw:claimed:0", "gw:claimed:1", "gw:claimed:0", "gw:claimed:1"]);
+  // Done: a late copy of the claim runs nothing.
+  assert.equal(await consumer.runClaimed(claimed.key, claimed.events), "none");
+  assert.equal(seen.length, 4);
+
+  // Given up by step 4b: not run, and not marked done over it.
+  await db.query("insert into event_inbox (key, events, attempts, done_at, dropped) values ('gw:given-up', $1, 3, now(), 'attempts')", [JSON.stringify([message("b1")])]);
+  assert.equal(await consumer.runClaimed("gw:given-up", [message("b1")]), "none");
+  assert.equal((await row("gw:given-up")).dropped, "attempts");
+  assert.equal(seen.length, 4);
+
+  // Held by a live run (its invocation's heartbeat): left to it, so no two runs have it at once.
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-live-inbox', 'live', now() + interval '5 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  await db.query("insert into event_inbox (key, events, node, session) values ('gw:live', $1, 'cf-worker-live-inbox', 'live')", [JSON.stringify([message("b1")])]);
+  assert.equal(await consumer.runClaimed("gw:live", [message("b1")]), "none");
+  assert.equal((await row("gw:live")).session, "live");
+  assert.equal(seen.length, 4);
+
+  // Never written (its write failed, and the batch sent it back as already in the inbox): run from the item, as before.
+  assert.equal(await consumer.runClaimed("gw:never-written", [message("b3")]), "ran");
+  assert.deepEqual(seen.slice(4), ["gw:never-written"]);
+});
+
+test("an alarm whose owner could not run it is released, and its inbox row is done", async (t) => {
+  const node = createWorkerNode({}, {
+    db, mode: "dispatch",
+    onDispatchEvent: async () => ({ ran: false, retry: true, reason: "workerd unavailable" }),
+  });
+  t.after(() => node.close());
+  assert.ok(node.schedules && node.inbox);
+  await node.schedules.at("alarm-bot", "chain", 1_000);
+  await db.query("update bot_schedules set next_at = now() where bot = 'alarm-bot' and name = 'chain'");
+  const [alarm] = await node.schedules.claimDue(1);
+  assert.ok(alarm?.once && alarm.claim);
+  assert.equal(await node.schedules.take(alarm), true);
+
+  const item = scheduleDispatchItem(alarm);
+  await node.inbox.accept(item.key, item.events);
+  const { rows } = await db.query("select claim, taken_at from bot_schedules where bot = 'alarm-bot' and name = 'chain'");
+  assert.deepEqual(rows, [{ claim: null, taken_at: null }]);
+  assert.ok((await row(item.key)).done_at);
+});
+
+test("a row's events run side by side, each under its own delivery key", async () => {
+  const started: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const inbox = new WorkerInbox({
+    db, node: "cf-worker-parallel-inbox", session: "parallel",
+    dispatch: async (event, delivery) => {
+      started.push(`${event.bot}@${delivery}`);
+      await gate;
+      return RAN;
+    },
+  });
+  const run = inbox.submit("app:1:MESSAGE_CREATE:9", [message("slow-mod", "app:1:MESSAGE_CREATE:9:0"), message("chat", "app:1:MESSAGE_CREATE:9:1"), message("third")]);
+  while (started.length < 3) await new Promise((resolve) => setTimeout(resolve, 5));
+  // All three started before the first finished (before, the chat bot waited for the moderation bot's whole run).
+  assert.deepEqual(started, ["slow-mod@app:1:MESSAGE_CREATE:9:0", "chat@app:1:MESSAGE_CREATE:9:1", "third@app:1:MESSAGE_CREATE:9:2"]);
+  release();
+  assert.equal(await run, true);
+  const done = await row("app:1:MESSAGE_CREATE:9");
+  assert.ok(done.done_at);
+  // What they said is not kept once they ran.
+  assert.deepEqual(done.events, [{ bot: "slow-mod", kind: "message" }, { bot: "chat", kind: "message" }, { bot: "third", kind: "message" }]);
+});
+
+test("step 4b never gives up a row a live invocation holds (its run queued in the bot's line), and tells no one", async () => {
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-busy-inbox', 'busy', now() + interval '10 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  const events = JSON.stringify([command("b5", "5")]);
+  await db.query(`insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values
+    ('int:held-past-due', $1, 'cf-worker-busy-inbox', 'busy', 3, now() - interval '4 minutes', now() - interval '1 minute'),
+    ('int:dead-past-due', $1, 'cf-worker-dead-inbox', 'gone', 3, now() - interval '4 minutes', now() - interval '1 minute')`, [events]);
+  const given = (await abandonInboxRows(db)).filter((r) => r.key.endsWith("-past-due"));
+  // Only the dead holder's row: the live one's run settles it itself (before, it was given up mid-run, its person told
+  // it failed, and the run then went ahead).
+  assert.deepEqual(given.map((r) => r.key), ["int:dead-past-due"]);
+  assert.equal(given[0]!.waiting?.length, 1);
+  const held = await row("int:held-past-due");
+  assert.equal(held.done_at, null);
+  assert.equal(held.dropped, null);
+  assert.equal((await row("int:dead-past-due")).dropped, "attempts");
+});
+
+test("a redelivery takes the row from a holder that looks live (its consumer was killed) and runs it at once", async () => {
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-killed-inbox', 'killed', now() + interval '15 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  const item = scheduleDispatchItem({ kind: "schedule", bot: "b6", name: "tick", guild: null, channel: null, user: null, at: 1, firedAt: 1, scheduledAt: 1 });
+  await db.query("insert into event_inbox (key, events, node, session) values ($1, $2, 'cf-worker-killed-inbox', 'killed')", [item.key, JSON.stringify(item.events)]);
+  const ran: string[] = [];
+  const deliver = (attempts: number) => handleWorkerQueue(
+    {
+      queue: "camel-bots-jobs",
+      messages: [{ id: `r${attempts}`, timestamp: new Date(), body: { kind: "schedule", key: item.key, events: item.events }, attempts, ack: () => {}, retry: () => {} }],
+      ackAll() {},
+      retryAll() {},
+    },
+    { INTERNAL_SECRET: "s" },
+    undefined,
+    { db, onDispatchEvent: async (event) => { ran.push(event.bot); return RAN; } },
+  );
+  // A first delivery of a re-sent item leaves a live-looking holder alone (no two runs at once)...
+  const consumer = new WorkerInbox({ db, node: "cf-worker-other-consumer-inbox", session: "other", dispatch: async (event) => { ran.push(event.bot); return RAN; } });
+  assert.equal(await consumer.runClaimed(item.key, item.events), "none");
+  assert.deepEqual(ran, []);
+  // ...but Cloudflare's redelivery (attempts 2) runs it now, as on main, not 16 minutes on when the heartbeat lapses.
+  const redelivered = await deliver(2);
+  assert.equal(redelivered.acked, 1);
+  assert.deepEqual(ran, ["b6"]);
+  assert.ok((await row(item.key)).done_at);
+  // Done: another redelivery runs nothing.
+  await deliver(3);
+  assert.deepEqual(ran, ["b6"]);
+});

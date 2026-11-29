@@ -211,6 +211,8 @@ export interface AppPoolStatus {
   dispatchInFlight: number;
   dispatchQueued: number;
   dispatchDropped: number;
+  dispatchRetrying: number;
+  dispatchFailed: number;
   apps: Record<string, AppConnectionStatus>;
 }
 
@@ -886,6 +888,8 @@ export class AppGatewayPoolController {
       dispatchInFlight: dispatch?.inFlight ?? 0,
       dispatchQueued: dispatch?.queued ?? 0,
       dispatchDropped: dispatch?.dropped ?? 0,
+      dispatchRetrying: dispatch?.retrying ?? 0,
+      dispatchFailed: dispatch?.failed ?? 0,
       apps,
     };
   }

@@ -143,6 +143,12 @@ export interface ScheduleDispatchItem {
 /** node.ts's background rounds that no other Worker job runs (cloudflare-worker/src/worker-rounds.ts). */
 export type RoundName = "server_profiles" | "server_profiles_backfill" | "server_commands" | "guild_commands" | "twitch";
 
+/** An `event_inbox` row to try again, and its tries so far: a wake-up for a row tried since is late, and does nothing. */
+export interface InboxWake {
+  key: string;
+  attempts: number;
+}
+
 export type WorkerQueueJob =
   | { kind: "round"; round: RoundName; guild?: string; audit?: boolean }
   | { kind: "schedule"; key: string; events: BotEvent[]; alreadyInInbox?: boolean }
@@ -168,7 +174,12 @@ export type WorkerQueueJob =
   /** Previews' alarms due (camel-builder's test channel: src/app/preview-schedules.ts due → Bots.firePreviewAlarm). */
   | { kind: "preview_alarms" }
   | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
-  | { kind: "builder_dm_tick" };
+  | { kind: "builder_dm_tick" }
+  /**
+   * Try an `event_inbox` row again after a retry's backoff (WorkerInbox.retry), at the tries it was sent after: a row
+   * tried since is left alone.
+   */
+  | ({ kind: "inbox_retry" } & InboxWake);
 
 /**
  * Pack schedule dispatch items into compact queue messages (up to `packSize` items per ~4 KB message,
