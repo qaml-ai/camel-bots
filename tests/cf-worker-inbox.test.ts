@@ -256,8 +256,8 @@ test("step 4b never gives up a row a live invocation holds (its run queued in th
   await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-busy-inbox', 'busy', now() + interval '10 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
   const events = JSON.stringify([command("b5", "5")]);
   await db.query(`insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values
-    ('int:held-past-due', $1, 'cf-worker-busy-inbox', 'busy', 3, now() - interval '4 minutes', now() - interval '1 minute'),
-    ('int:dead-past-due', $1, 'cf-worker-dead-inbox', 'gone', 3, now() - interval '4 minutes', now() - interval '1 minute')`, [events]);
+    ('int:held-past-due', $1, 'cf-worker-busy-inbox', 'busy', 20, now() - interval '4 minutes', now() - interval '1 minute'),
+    ('int:dead-past-due', $1, 'cf-worker-dead-inbox', 'gone', 20, now() - interval '4 minutes', now() - interval '1 minute')`, [events]);
   const given = (await abandonInboxRows(db)).filter((r) => r.key.endsWith("-past-due"));
   // Only the dead holder's row: the live one's run settles it itself (before, it was given up mid-run, its person told
   // it failed, and the run then went ahead).
@@ -297,4 +297,28 @@ test("a redelivery takes the row from a holder that looks live (its consumer was
   // Done: another redelivery runs nothing.
   await deliver(3);
   assert.deepEqual(ran, ["b6"]);
+});
+
+test("Workers retry budget matches Node's 14-minute / 20-attempt window and gives up slash commands before Discord's 15m token expires", async () => {
+  const cmdEvents = JSON.stringify([command("b7", "7")]);
+  const hookEvents = JSON.stringify([{ kind: "webhook", bot: "b7", webhook: "hook-1", path: "/h", method: "POST", headers: {}, body: { secret: "payload" }, at: 1 }]);
+  await db.query(`insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values
+    ('int:mid-window', $1, null, null, 5, now() - interval '10 minutes', now() - interval '1 second'),
+    ('int:expired-14m', $1, null, null, 6, now() - interval '14 minutes 10 seconds', now() - interval '1 second'),
+    ('webhook:expired-14m', $2, null, null, 20, now() - interval '5 minutes', now() - interval '1 second')`, [cmdEvents, hookEvents]);
+
+  // At attempt 5 / 10 minutes old (well past the 4 fast queue wakes / 15s), the cron sweep still claims it!
+  const swept = await claimInboxSweep(db, "cron-14m");
+  assert.deepEqual(swept.map((r) => r.key).filter((k) => k.endsWith("-window") || k.endsWith("-14m")), ["int:mid-window"]);
+
+  // At 14m10s old, step 4b gives up the slash command while Discord's 15m token is still valid, and strips webhook payloads immediately.
+  const given = (await abandonInboxRows(db)).filter((r) => r.key.endsWith("-14m"));
+  const expiredCmd = given.find((r) => r.key === "int:expired-14m");
+  assert.ok(expiredCmd);
+  assert.equal(expiredCmd.waiting?.length, 1);
+  assert.equal((await row("int:expired-14m")).dropped, "expired");
+
+  const strippedHook = await row("webhook:expired-14m");
+  assert.equal(strippedHook.dropped, "attempts");
+  assert.deepEqual(strippedHook.events, [{ bot: "b7", kind: "webhook" }]);
 });

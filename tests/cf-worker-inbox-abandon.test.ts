@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Db } from "../src/db.ts";
 import type { BotEvent, CommandEvent, ScheduleEvent } from "../src/types.ts";
-import { INBOX_ABANDON_BATCH, handleWorkerQueue, runWorkerScheduled, scheduleDispatchItem, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
+import { INBOX_ABANDON_BATCH, WORKER_INBOX_LIMITS, handleWorkerQueue, runWorkerScheduled, scheduleDispatchItem, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
 import type { WorkerQueueJob } from "../cloudflare-worker/src/request-scope.ts";
 
 const NOW = Date.UTC(2026, 10, 29, 3, 0, 0);
@@ -44,16 +44,16 @@ describe("event_inbox rows on Workers", () => {
     assert.deepEqual(sent, [{ kind: "schedule", key: items[1]!.key, events: items[1]!.events, alreadyInInbox: true }]);
   });
 
-  it("the cron gives up loudly on rows pending past 30 minutes or 3 attempts: closed as dropped, counted, an ops event", async () => {
+  it("the cron gives up loudly on rows pending past 14 minutes or 20 attempts: closed as dropped, counted, an ops event", async () => {
     const { queue } = makeQueue();
     const opsEvents: unknown[][] = [];
     let abandonParams: unknown[] | undefined;
     const db = makeMockDb((sql, params) => {
       if (sql.includes("insert into ops_events")) { opsEvents.push(params ?? []); return { rows: [{ id: 1, at: new Date(NOW) }], rowCount: 1 }; }
-      if (sql.includes("dropped = case when attempts >= 3")) {
+      if (sql.includes("dropped = case when attempts >= $2")) {
         abandonParams = params;
         assert.match(sql, /done_at is null/);
-        assert.match(sql, /attempts >= 3 or created_at <= now\(\) - interval '30 minutes'/);
+        assert.match(sql, /i\.attempts >= \$2 or i\.created_at <= now\(\) - \$3 \* interval '1 millisecond'/);
         assert.match(sql, /set done_at = now\(\)/, "closed, as Node's Inbox closed a row it gave up on");
         // The events stay for the day, so a row can still be redriven by hand; a webhook's body goes at once
         // (docs/operations/data-handling.md), as Node's Inbox did.
@@ -61,7 +61,7 @@ describe("event_inbox rows on Workers", () => {
         assert.match(sql, /else events end/);
         return {
           rows: [
-            { key: "schedule:bot-a:tick::1", attempts: 3, created_at: new Date(NOW - 10 * 60_000), bots: ["bot-a"], kinds: ["schedule"] },
+            { key: "schedule:bot-a:tick::1", attempts: 20, created_at: new Date(NOW - 10 * 60_000), bots: ["bot-a"], kinds: ["schedule"] },
             { key: "shared:MESSAGE_CREATE:9", attempts: 1, created_at: new Date(NOW - 3 * 3600_000), bots: ["bot-b", "bot-c"], kinds: ["message"] },
           ],
         };
@@ -79,13 +79,13 @@ describe("event_inbox rows on Workers", () => {
     }
     assert.deepEqual(summary.errors, []);
     assert.equal(summary.inboxAbandoned, 2);
-    assert.deepEqual(abandonParams, [INBOX_ABANDON_BATCH]);
+    assert.deepEqual(abandonParams, [INBOX_ABANDON_BATCH, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs]);
     const event = opsEvents.find((params) => params[0] === "inbox_abandoned");
     assert.ok(event, "an inbox_abandoned ops event");
     const detail = typeof event![2] === "string" ? JSON.parse(event![2]) : event![2] as { count: number; byKind: Record<string, number>; sample: Array<{ key: string; attempts: number; ageMin: number; bots: string[] }> };
     assert.equal(detail.count, 2);
     assert.deepEqual(detail.byKind, { schedule: 1, message: 1 });
-    assert.deepEqual(detail.sample.map((row: { key: string; attempts: number; ageMin: number }) => [row.key, row.attempts, row.ageMin]), [["schedule:bot-a:tick::1", 3, 10], ["shared:MESSAGE_CREATE:9", 1, 180]]);
+    assert.deepEqual(detail.sample.map((row: { key: string; attempts: number; ageMin: number }) => [row.key, row.attempts, row.ageMin]), [["schedule:bot-a:tick::1", 20, 10], ["shared:MESSAGE_CREATE:9", 1, 180]]);
     assert.equal(event![3], "cf-worker");
     const line = warned.map((text) => { try { return JSON.parse(text) as Record<string, unknown>; } catch { return null; } }).find((parsed) => parsed?.type === "cf_worker_inbox_abandoned");
     assert.ok(line, "a warning line");
@@ -107,10 +107,10 @@ describe("event_inbox rows on Workers", () => {
     };
     const calls: Array<string | BotEvent> = [];
     const db = makeMockDb((sql, params) => {
-      if (sql.includes("dropped = case when attempts >= 3")) {
+      if (sql.includes("dropped = case when attempts >= $2")) {
         assert.match(sql, /case when created_at > now\(\) - interval '15 minutes'/);
         assert.match(sql, /where e->>'kind' in \('command', 'interaction'\)/);
-        return { rows: [{ key: "int:3", attempts: 3, created_at: new Date(command.at), bots: [command.bot], kinds: [command.kind], waiting: [command] }] };
+        return { rows: [{ key: "int:3", attempts: 20, created_at: new Date(command.at), bots: [command.bot], kinds: [command.kind], waiting: [command] }] };
       }
       if (sql.includes("insert into ops_events") && params?.[0] === "inbox_abandoned") calls.push("inbox_abandoned");
       return { rows: [] };

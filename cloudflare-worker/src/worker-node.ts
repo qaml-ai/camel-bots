@@ -977,16 +977,23 @@ export interface WorkerNodeOptions {
 }
 
 /**
- * The inbox's retries on Workers: src/app/inbox.ts's backoff (1 s doubling to 15 s), how many tries are woken, how
- * long a retry holds its row, and how many of a row's events run at once.
+ * The inbox's retries on Workers, aligned with Node's `Inbox` (`src/app/inbox.ts`, `INBOX_LIMITS`):
+ * - Fast recovery: first `queueWakes` (4) retries wake via `JOBS_QUEUE` (`inbox_retry`) with 1, 2, 4, 8 s backoff (~15 s).
+ * - Durability window: rows still failing after that are carried by the 1-minute cron sweep (`claimInboxSweep`) across
+ *   Node's full 14-minute (`maxAgeMs`) / 20-attempt (`attempts`) budget without flooding `JOBS_QUEUE`.
+ * - Give-up (step 4b): once past `attempts` or `maxAgeMs`, closed as dropped, webhook payloads stripped immediately
+ *   (`docs/operations/data-handling.md`), and waiting interactions answered via `Dispatcher.giveUp` before Discord's
+ *   15-minute token expires.
  */
 export const WORKER_INBOX_LIMITS = Object.freeze({
+  attempts: INBOX_LIMITS.attempts,
+  maxAgeMs: INBOX_LIMITS.maxAgeMs,
   backoffMs: INBOX_LIMITS.backoffMs,
   maxBackoffMs: INBOX_LIMITS.maxBackoffMs,
   /**
    * Tries woken by their own JOBS_QUEUE job after the backoff (1, 2, 4 and 8 s), so a hiccup everywhere doesn't flood
-   * the queue schedules and feeds share (a job per try was ~15k a minute). A row still failing after them is left to
-   * the cron: its sweep (claimInboxSweep) takes rows under 3 tries, and its step 4b gives up the rest.
+   * the queue schedules and feeds share (a job per try was ~15k a minute). Rows still failing after them are picked up
+   * every minute by the cron's sweep (`claimInboxSweep`) up to `attempts` (20) or `maxAgeMs` (14 minutes).
    */
   queueWakes: 4,
   /**
@@ -1118,9 +1125,12 @@ export class WorkerInbox {
     await this.join();
     const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
       `update event_inbox set node = $2, session = $3, attempts = attempts + 1, due_at = now() + $4 * interval '1 millisecond'
-       where key = $1 and done_at is null and session is null and ($5::int is null or attempts = $5::int)
+       where key = $1 and done_at is null and session is null
+         and ($5::int is null or attempts = $5::int)
+         and attempts < $6::int
+         and created_at > now() - $7 * interval '1 millisecond'
        returning events, attempts`,
-      [key, this.#node, this.#session, this.#limits.leaseMs, attempts ?? null],
+      [key, this.#node, this.#session, this.#limits.leaseMs, attempts ?? null, this.#limits.attempts, this.#limits.maxAgeMs],
     );
     if (!row) return "none";
     return await this.#run(key, Array.isArray(row.events) ? row.events : [], row.attempts);
@@ -1204,7 +1214,8 @@ export class WorkerInbox {
         return "ran";
       }
       const { backoffMs, maxBackoffMs } = this.#limits;
-      const delayMs = Math.min(maxBackoffMs, backoffMs * 2 ** (attempts - 1));
+      const exhausted = attempts >= this.#limits.attempts;
+      const delayMs = exhausted ? 0 : Math.min(maxBackoffMs, backoffMs * 2 ** (attempts - 1));
       // Expected now and then (a hiccup), so a warning, not an error for Workers Issues.
       console.warn(JSON.stringify({ type: "event_retry", key, attempts, delayMs, reason: retry.reason }));
       // Only while this run still holds it.
@@ -1213,7 +1224,7 @@ export class WorkerInbox {
         [key, delayMs, this.#session],
       );
       // The first tries are woken after their backoff; later ones, and any whose wake-up failed, are the cron's.
-      if (rowCount && this.#wake && attempts <= this.#limits.queueWakes) {
+      if (!exhausted && rowCount && this.#wake && attempts <= this.#limits.queueWakes) {
         await this.#wake({ key, attempts }, delayMs).catch((error) => {
           console.error(JSON.stringify({ type: "inbox_wake_failed", key, error: error instanceof Error ? error.message : String(error) }));
         });
@@ -4831,56 +4842,61 @@ export async function claimScheduleWave(
  * failed read never makes a shard identify again.
  */
 /**
- * The cron's inbox sweep: claims pending rows (named for this deploy's `cf-worker`, this invocation's session). A row
- * some invocation still holds (its (node, session) has a live heartbeat in `nodes`: WorkerInbox's `-inbox` lease) is
- * not taken, however old: a long run is not a lost one. Unheld rows are taken after 3 minutes, as before. A claimed
- * row is due again 3 minutes on (`due_at`): its run is on its way through the queue, so neither the next tick's sweep
- * nor step 4b (which gives up rows at 3 attempts) takes it meanwhile. Before 2026-11-29 the claim that made a row's
- * third attempt was given up by step 4b in the same tick, before it ran.
+ * The cron's inbox sweep: claims pending rows (named for this deploy's `cf-worker`, this invocation's session) across
+ * Node's full durability window (`WORKER_INBOX_LIMITS.attempts` = 20, `WORKER_INBOX_LIMITS.maxAgeMs` = 14 minutes). A
+ * row some invocation still holds (its (node, session) has a live heartbeat in `nodes`: WorkerInbox's `-inbox` lease)
+ * is not taken, however old: a long run is not a lost one. Unheld rows are taken as soon as `due_at <= now()`; orphaned
+ * rows (dead session) after 3 minutes. A claimed row is due again `leaseMs` (3 minutes) on: its run is on its way
+ * through the queue, so neither the next tick's sweep nor step 4b takes it meanwhile.
  */
 export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, session: string): Promise<Array<{ key: string; events: BotEvent[] }>> {
   const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
     `update event_inbox
-     set node = $1, session = $2, attempts = attempts + 1, due_at = now() + interval '3 minutes'
+     set node = $1, session = $2, attempts = attempts + 1, due_at = now() + $3 * interval '1 millisecond'
      where key in (
        select e.key from event_inbox e
        where e.done_at is null
          and e.due_at <= now()
-         and e.attempts < 3
+         and e.attempts < $4
          and (e.node is null or (e.created_at < now() - interval '3 minutes'
            and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
-         and e.created_at > now() - interval '30 minutes'
+         and e.created_at > now() - $5 * interval '1 millisecond'
        order by e.due_at asc
        limit 100
        for update skip locked
      )
      returning key, events`,
-    [WORKER_NODE_NAME, session],
+    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs],
   );
   return rows;
 }
 
 /**
- * The cron's step 4b: give up (close as `dropped`) up to `limit` rows pending past 30 minutes or 3 attempts, oldest
- * first, and return them with their bots, kinds and the interactions still waiting on them (under 15 minutes old). A
- * row some invocation still holds (its (node, session) has a live heartbeat in `nodes`, as claimInboxSweep checks) is
- * left alone: its run is queued in its bot's line or going on, and it settles the row itself. Before, a held row past
- * its due time was given up mid-run, its person told it failed, and the run then went ahead.
+ * The cron's step 4b: give up (close as `dropped`) up to `limit` rows pending past 14 minutes or 20 attempts, oldest
+ * first, stripping `webhook:%` payloads immediately (`docs/operations/data-handling.md`) and returning the interactions
+ * still waiting on them (under 15 minutes old, so age-expired slash commands are answered before Discord's token
+ * expires). A row some invocation still holds (live heartbeat in `nodes`) is left alone until the 4x (56-minute)
+ * backstop.
  */
 export async function abandonInboxRows(db: Pick<import("pg").Pool, "query">, limit = INBOX_ABANDON_BATCH): Promise<Array<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>> {
   const { rows } = await db.query<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>(
     `update event_inbox
      set done_at = now(), node = null, session = null,
-       dropped = case when attempts >= 3 then 'attempts' else 'expired' end,
+       dropped = case when attempts >= $2 then 'attempts' else 'expired' end,
        events = case when key like 'webhook:%' then ${STRIPPED_INBOX_EVENTS} else events end
      where key in (
-       select key from event_inbox i
-       where done_at is null
-         and due_at <= now()
-         and (attempts >= 3 or created_at <= now() - interval '30 minutes')
-         and (i.session is null
-           or not exists (select 1 from nodes n where n.node = i.node and n.session = i.session and n.expires_at > now()))
-       order by created_at asc
+       select i.key from event_inbox i
+       where i.done_at is null
+         and (
+           (
+             i.due_at <= now()
+             and (i.attempts >= $2 or i.created_at <= now() - $3 * interval '1 millisecond')
+             and (i.session is null
+               or not exists (select 1 from nodes n where n.node = i.node and n.session = i.session and n.expires_at > now()))
+           )
+           or i.created_at <= now() - 4 * $3 * interval '1 millisecond'
+         )
+       order by i.created_at asc
        limit $1
        for update skip locked
      )
@@ -4890,7 +4906,7 @@ export async function abandonInboxRows(db: Pick<import("pg").Pool, "query">, lim
        case when created_at > now() - interval '15 minutes'
          then (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(events) e where e->>'kind' in ('command', 'interaction'))
        end as waiting`,
-    [limit],
+    [limit, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs],
   );
   return rows;
 }

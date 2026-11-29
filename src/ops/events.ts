@@ -96,9 +96,9 @@ export type OpsEventKind =
   // (src/app/schedules.ts nextTick): the count, how many schedules, a sample with how late each claim was. None while the
   // claimers keep up; a count is lag of more than a period. Per claim loop (the Workers cron or a claim job), or per claim on Node.
   | "schedule_ticks_skipped"
-  // event_inbox rows the Workers cron gave up on (cloudflare-worker/src/worker-node.ts, step 4b): pending past 30 minutes
-  // or 3 retries, closed with `dropped` set (as Node's Inbox did) so the watcher's inbox_dropped sees them: the count, by
-  // kind and reason, and a sample of keys. Lost work; none while dispatch never throws.
+  // event_inbox rows the Workers cron gave up on (cloudflare-worker/src/worker-node.ts, step 4b): pending past 14 minutes
+  // or 20 attempts (matching Node's Inbox), closed with `dropped` set so the watcher's inbox_dropped sees them: the count,
+  // by kind and reason, and a sample of keys. Lost work; none while dispatch never throws.
   | "inbox_abandoned"
   // The team's repair of dropped alarms (POST /ops/repair/alarms, not a dry run; src/app/alarm-repair.ts): who, why, how
   // many put back, skipped and refused. Each alarm put back is its own `alarm_repaired` row.
