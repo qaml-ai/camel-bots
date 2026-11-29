@@ -20,6 +20,7 @@
  */
 
 import { PresenceFeed, Presences, presencesOff } from "../../src/discord/presences.ts";
+import { VoiceStates, type VoiceChange } from "../../src/discord/server-events.ts";
 import { HostError } from "../../src/discord/manage.ts";
 import { limitHit } from "../../src/ops/limit-hits.ts";
 import type { MemberPresence } from "../../src/types.ts";
@@ -301,6 +302,8 @@ interface ManagedAppConnection {
   presenceKey: string;
   presenceUnsent: boolean;
   presences: Presences | null;
+  /** Per-app voice channel occupancy, seeded by raw GUILD_CREATE before envelope trimming. */
+  voiceStates: VoiceStates;
   /** The bot's released version asks for presences (its manifest's `presence`): what a presence read refusal says. */
   readsPresence: boolean;
   /** When this connection last asked Discord for a presence (op 8), within the last minute. */
@@ -1018,6 +1021,7 @@ export class AppGatewayPoolController {
       presenceKey: presenceSignature(presence),
       presenceUnsent: false,
       presences: (intents & Intents.GUILD_PRESENCES) !== 0 ? new Presences({ max: this.#maxPresencesPerApp }) : null,
+      voiceStates: new VoiceStates(),
       readsPresence: spec.readsPresence === true,
       presenceAsks: [],
       botUserId: spec.botUserId ?? null,
@@ -1195,6 +1199,7 @@ export class AppGatewayPoolController {
         conn.dispatchCount++;
 
         if (payload.t === "READY") {
+          conn.voiceStates.clear();
           const d = (payload.d ?? {}) as {
             session_id?: string;
             resume_gateway_url?: string;
@@ -1240,6 +1245,13 @@ export class AppGatewayPoolController {
           }
         }
 
+        let voiceObserved = false;
+        let voiceChange: VoiceChange | null = null;
+        if (payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE" || payload.t === "VOICE_STATE_UPDATE") {
+          voiceChange = conn.voiceStates.observe(payload.t, payload.d);
+          voiceObserved = payload.t === "VOICE_STATE_UPDATE";
+        }
+
         if (payload.t && this.#dispatchQueue && FORWARDED_GATEWAY_EVENTS.has(payload.t)) {
           const envelope: GatewayDispatchEnvelope = {
             source: "app",
@@ -1250,6 +1262,7 @@ export class AppGatewayPoolController {
             data: payload.d,
             meta: { session: conn.sessionId, seq: typeof payload.s === "number" ? payload.s : conn.seq },
             receivedAt: conn.lastDispatchAt,
+            ...(voiceObserved ? { voiceObserved: true, voiceChange } : {}),
           };
           this.#dispatchQueue.enqueue(envelope);
         }

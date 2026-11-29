@@ -40,12 +40,25 @@ export interface VoiceChange { guild: Snowflake; user: Snowflake; from: Snowflak
 export class VoiceStates {
   readonly #guilds = new Map<Snowflake, Map<Snowflake, Snowflake>>();
 
+  /** Forget every guild's voice state (e.g. on a fresh READY after IDENTIFY). */
+  clear(): void {
+    this.#guilds.clear();
+  }
+
   /** Take in a dispatch (in the order they come); a change of someone's channel, or null. */
   observe(type: string, data: unknown): VoiceChange | null {
+    if (type === "READY") {
+      for (const guild of (data as { guilds?: Array<{ id?: Snowflake }> })?.guilds ?? []) {
+        if (guild?.id) this.#guilds.delete(guild.id);
+      }
+      return null;
+    }
     if (type === "GUILD_CREATE") {
       const guild = data as { id?: Snowflake; unavailable?: boolean; voice_states?: RawVoiceState[] };
       if (!guild?.id || guild.unavailable) return null;
-      this.#guilds.set(guild.id, new Map((guild.voice_states ?? []).filter((v) => v.channel_id).map((v) => [v.user_id, v.channel_id!])));
+      const occupants = new Map((guild.voice_states ?? []).filter((v) => v.channel_id).map((v) => [v.user_id, v.channel_id!]));
+      if (occupants.size) this.#guilds.set(guild.id, occupants);
+      else this.#guilds.delete(guild.id);
       return null;
     }
     if (type === "GUILD_DELETE") {
@@ -57,12 +70,16 @@ export class VoiceStates {
     const state = data as RawVoiceState;
     if (!state?.guild_id || !state.user_id) return null;
     let users = this.#guilds.get(state.guild_id);
-    if (!users) this.#guilds.set(state.guild_id, (users = new Map()));
-    const known = users.has(state.user_id);
-    const from = users.get(state.user_id);
+    const known = users?.has(state.user_id) ?? false;
+    const from = users?.get(state.user_id);
     const to = state.channel_id ?? null;
-    if (to) users.set(state.user_id, to);
-    else users.delete(state.user_id);
+    if (to) {
+      if (!users) this.#guilds.set(state.guild_id, (users = new Map()));
+      users.set(state.user_id, to);
+    } else if (users) {
+      users.delete(state.user_id);
+      if (users.size === 0) this.#guilds.delete(state.guild_id);
+    }
     if (known && from === to) return null;
     return { guild: state.guild_id, user: state.user_id, from: known ? from! : undefined, to, raw: state };
   }

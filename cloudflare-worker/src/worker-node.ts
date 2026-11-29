@@ -141,6 +141,8 @@ import {
   routeBoost,
   routeVoice,
   type RawAuditLogEntry,
+  type RawVoiceState,
+  type VoiceChange,
 } from "../../src/discord/server-events.ts";
 import {
   appGuildEvent,
@@ -221,7 +223,7 @@ import { Bans } from "../../src/app/bans.ts";
 import { MigrationRepair } from "../../src/app/migration-repair.ts";
 import { AlarmRepair } from "../../src/app/alarm-repair.ts";
 import { SourceRepair } from "../../src/app/source-repair.ts";
-import { createApi } from "../../src/api/api.ts";
+import { createApi, createApiState, type ApiState } from "../../src/api/api.ts";
 import { Auth, migrateSessionCookie, sealWith } from "../../src/api/auth.ts";
 import { OAuth } from "../../src/api/oauth.ts";
 import { OAuthCounts } from "../../src/api/oauth-counts.ts";
@@ -983,6 +985,8 @@ export interface WorkerNodeOptions {
   onGiveUp?: (event: BotEvent) => Promise<void>;
   /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
   activityState?: ActivityState;
+  /** Isolate-persistent pure-data state for createApi() ClientLimits, PageGuards, and Activities (default: this isolate's). */
+  apiState?: ApiState;
 }
 
 /**
@@ -1369,6 +1373,8 @@ registerDefaultBuilds(sharedBuilds);
 const presenceBudget = new PresenceBudget();
 /** Whether camel's shared app has its Activity on, as Discord last said in this isolate (createActivityLaunch). */
 const sharedActivityState: ActivityState = {};
+/** Isolate-persistent pure-data state for createApi() rate limits, page guards, and Activities caches/holds (no Promises/I/O). */
+const isolateApiState: ApiState = createApiState();
 const SHARED_ACTIVITY_MAX_AGE_MS = 10 * 60_000;
 /** How long GET /api/me and camel-builder's tools wait for that read in a new isolate. */
 const SHARED_ACTIVITY_WARM_MS = 1_500;
@@ -2952,6 +2958,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     api = createApi({
+      ...(options.now ? { now: options.now } : {}),
+      state: options.apiState ?? isolateApiState,
       ...(activity ? { activity: { ...activity, startLimiter: createPublicRequestLimiter(env.PUBLIC_LIMITS, { secret: env.INTERNAL_SECRET }) } } : {}),
       publicRequestLimiter: createPublicRequestLimiter(env.PUBLIC_LIMITS, { secret: env.INTERNAL_SECRET }),
       sharedActivity: activityLaunch.sharedKnown,
@@ -3661,6 +3669,22 @@ async function handleAppInteractions(
   return handler(request, appId);
 }
 
+/**
+ * Extracts the voice channel transition for a VOICE_STATE_UPDATE envelope.
+ * When the gateway DO observed GUILD_CREATE/GUILD_DELETE/VOICE_STATE_UPDATE in its stateful VoiceStates
+ * (`voiceObserved === true`), trusts `voiceChange` directly (so `null` suppresses mute/deafen/camera toggles and
+ * `move`/`leave` keep their `from` channel). Falls back to stateless observation only for legacy envelopes without it.
+ */
+function voiceChangeFromEnvelope(envelope: GatewayDispatchEnvelope): VoiceChange | null {
+  if (envelope.voiceObserved) {
+    if (!envelope.voiceChange) return null;
+    return envelope.voiceChange.raw
+      ? envelope.voiceChange
+      : { ...envelope.voiceChange, raw: envelope.data as RawVoiceState };
+  }
+  return new VoiceStates().observe(envelope.type, envelope.data);
+}
+
 async function handleGatewayDispatch(
   request: Request,
   node: WorkerNode,
@@ -3846,7 +3870,7 @@ async function handleGatewayDispatch(
       } else if ((type === "GUILD_MEMBER_ADD" || type === "GUILD_MEMBER_REMOVE") && appUserId) {
         routedEvents = await routeMember(node.directory, appUserId, MEMBER_TYPES[type], data as RawMemberEvent);
       } else if (type === "VOICE_STATE_UPDATE" && appUserId) {
-        const moved = new VoiceStates().observe(type, data);
+        const moved = voiceChangeFromEnvelope(envelope);
         routedEvents = await routeVoice(node.directory, appUserId, moved);
       } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
         routedEvents = await routeAudit(node.directory, data as RawAuditLogEntry);
@@ -3959,7 +3983,7 @@ async function handleGatewayDispatch(
               data as RawMemberEvent,
             );
           } else if (type === "VOICE_STATE_UPDATE") {
-            const moved = new VoiceStates().observe(type, data);
+            const moved = voiceChangeFromEnvelope(envelope);
             routedEvents = await routeAppVoice(node.directory, appBot, appRow.bot_user_id, moved);
           } else if (type === "GUILD_AUDIT_LOG_ENTRY_CREATE") {
             routedEvents = await routeAppAudit(node.directory, appBot, data as RawAuditLogEntry);

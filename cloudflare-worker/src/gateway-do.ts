@@ -21,6 +21,7 @@
  */
 
 import { HIDDEN_CHANNEL_NAME } from "../../src/discord/api.ts";
+import { VoiceStates, type VoiceChange } from "../../src/discord/server-events.ts";
 
 export const API_VERSION = 10;
 export const DEFAULT_GATEWAY_URL = "wss://gateway.discord.gg";
@@ -277,6 +278,10 @@ export interface GatewayDispatchEnvelope {
   data: unknown;
   meta: GatewayDispatchMeta;
   receivedAt: number;
+  /** True when the gateway DO tracked GUILD_CREATE/GUILD_DELETE/VOICE_STATE_UPDATE in its stateful VoiceStates. */
+  voiceObserved?: boolean;
+  /** The VoiceChange derived by VoiceStates.observe() (null for non-channel updates like mute/deafen/stream). */
+  voiceChange?: VoiceChange | null;
 }
 
 export interface PersistedShardConfig {
@@ -493,6 +498,8 @@ export class SharedGatewayController {
   readonly #pendingStatusReports: Array<{ event: SharedGatewayStatusEvent; tries: number; nextRetryAt: number }> = [];
   #statusReportInFlight = false;
   #statusReportTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Per-shard voice channel occupancy, seeded by raw GUILD_CREATE before envelope trimming. */
+  readonly #voiceStates = new VoiceStates();
 
   constructor(options: SharedGatewayControllerOptions) {
     this.#storage = options.storage;
@@ -1036,6 +1043,7 @@ export class SharedGatewayController {
         this.#dispatchCount++;
 
         if (payload.t === "READY") {
+          this.#voiceStates.clear();
           const d = (payload.d ?? {}) as {
             session_id?: string;
             resume_gateway_url?: string;
@@ -1065,6 +1073,13 @@ export class SharedGatewayController {
           }
         }
 
+        let voiceObserved = false;
+        let voiceChange: VoiceChange | null = null;
+        if (payload.t === "GUILD_CREATE" || payload.t === "GUILD_DELETE" || payload.t === "VOICE_STATE_UPDATE") {
+          voiceChange = this.#voiceStates.observe(payload.t, payload.d);
+          voiceObserved = payload.t === "VOICE_STATE_UPDATE";
+        }
+
         if (payload.t && this.#dispatchQueue && FORWARDED_GATEWAY_EVENTS.has(payload.t)) {
           this.#dispatchQueue.enqueue({
             source: "shared",
@@ -1074,6 +1089,7 @@ export class SharedGatewayController {
             data: payload.d,
             meta: { session: this.#sessionId, seq: typeof payload.s === "number" ? payload.s : this.#seq },
             receivedAt: this.#lastDispatchAt,
+            ...(voiceObserved ? { voiceObserved: true, voiceChange } : {}),
           });
         }
         return;
