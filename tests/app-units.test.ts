@@ -183,7 +183,8 @@ test("#198: a bot whose own app is down gets no schedule events: its schedules s
   await schedules.sync("b1cf9575e872e02c4", { schedules: [{ name: "takt", every: 300_000 }] });
   await schedules.sync("bshared", { schedules: [{ name: "tick", every: 300_000 }] });
   await schedules.at("b1cf9575e872e02c4", "remind", 1_000);
-  await db.query("update bot_schedules set next_at = now() - interval '1 second'");
+  const dueAt = new Date(Date.now() - 1_000);
+  await db.query("update bot_schedules set next_at = $1", [dueAt]);
 
   // Only the shared bot's runs. The other's repeating schedule moves to its next time; its alarm waits a minute, unclaimed
   // and with no attempt used; nothing is due again at once, so the scheduler does not spin.
@@ -196,7 +197,9 @@ test("#198: a bot whose own app is down gets no schedule events: its schedules s
   // now(): the two can be a few ms apart (Postgres in Docker on a Mac keeps the VM's time), and once next_at - now() was
   // 300.004 s for a 300 s schedule.
   const dueIn = (at: Date, ms: number) => assert.ok(before + ms <= at.getTime() && at.getTime() <= after + ms, `${at.getTime() - before} ms after the claim began, ${at.getTime() - after} after it ended; want ${ms}`);
-  dueIn(takt.next_at, 300_000);
+  // A repeating schedule keeps its cadence (nextTick): its next time is the time claimed plus one period, exactly, however
+  // late the claim ran (here 1 s), not the claim's clock plus a period.
+  assert.equal(takt.next_at.getTime(), dueAt.getTime() + 300_000);
   dueIn(remind.next_at, 60_000);
   assert.deepEqual([remind.attempts, remind.claim], [0, null]);
   assert.ok((await schedules.nextDueMs())! > 50_000);

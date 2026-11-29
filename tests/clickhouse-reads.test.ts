@@ -178,8 +178,8 @@ test("ClickHouse rollup readers query all 4 SummingMergeTree tables and rollUpEv
   await db.query("insert into app_bots (bot, owner) values ('b_team', 'u_team'), ('b_ext', 'u_ext') on conflict do nothing");
   await db.query(`
     insert into bot_events (bot, version, kind, ok, wall_ms, node, at, acted, worked, user_id)
-    values ('b_ext', 1, 'command', true, 5, 'n1', now() - interval '10 minutes', true, false, 'u_ext')
-  `);
+    values ('b_ext', 1, 'command', true, 5, 'n1', greatest(now() - interval '10 minutes', date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'), true, false, 'u_ext')
+  `); // today (UTC) even in the first 10 minutes after midnight, when 10 minutes ago is yesterday and the by-day read finds nothing
 
   const today = new Date().toISOString().slice(0, 10);
   const hourIso = `${today} 10:00:00`;
