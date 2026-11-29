@@ -69,24 +69,33 @@ async function limited<T>(work: () => Promise<T>): Promise<T | null> {
 
 let prunedAt = 0;
 
+function limiterUnavailable(reason: "read" | "record_failure" | "clear_success" | "prune"): void {
+  // Abuse-control storage must not stop a valid sign-in. Never log the address, email or database error.
+  try { console.warn(JSON.stringify({ type: "password_rate_limit_unavailable", reason })); } catch { /* logging must not stop sign-in */ }
+}
+
 /**
  * Whose password this is: the user's id, or why not. An unknown email and a wrong password get the same answer, after
  * the same work. `ip` is the client's address; past PASSWORD_LIMITS for it, it and the email, or the email alone,
- * every try is refused (`limited`) without checking the password.
+ * every try is refused (`limited`) without checking the password. If that limiter's storage fails, credentials are
+ * still checked under the concurrency cap; failures to read credentials still fail the sign-in.
  */
 export async function checkPassword(db: Db, ip: string, email: unknown, password: unknown): Promise<{ user: string } | { error: string; limited?: boolean }> {
   const wrong = { error: "That email and password don't match an account." };
   const address = normalizeEmail(email);
   if (!address || typeof password !== "string" || !password || password.length > 1024) return wrong;
   const keys = { ip, ip_email: `${ip} ${address}`, email: address };
-  const { rows: [counts] } = await db.query(`
-    select
-      count(*) filter (where scope = 'ip' and key = $1 and at > now() - make_interval(mins => $4)) >= $5 as ip,
-      count(*) filter (where scope = 'ip_email' and key = $2 and at > now() - make_interval(mins => $6)) >= $7 as ip_email,
-      count(*) filter (where scope = 'email' and key = $3 and at > now() - make_interval(mins => $8)) >= $9 as email
-    from password_failures where (scope, key) in (('ip', $1), ('ip_email', $2), ('email', $3))`,
-  [keys.ip, keys.ip_email, keys.email, PASSWORD_LIMITS.ip.minutes, PASSWORD_LIMITS.ip.failures, PASSWORD_LIMITS.ip_email.minutes, PASSWORD_LIMITS.ip_email.failures, PASSWORD_LIMITS.email.minutes, PASSWORD_LIMITS.email.failures]);
-  if (counts.ip || counts.ip_email || counts.email) {
+  let counts: { ip: boolean; ip_email: boolean; email: boolean } | undefined;
+  try {
+    ({ rows: [counts] } = await db.query(`
+      select
+        count(*) filter (where scope = 'ip' and key = $1 and at > now() - make_interval(mins => $4)) >= $5 as ip,
+        count(*) filter (where scope = 'ip_email' and key = $2 and at > now() - make_interval(mins => $6)) >= $7 as ip_email,
+        count(*) filter (where scope = 'email' and key = $3 and at > now() - make_interval(mins => $8)) >= $9 as email
+      from password_failures where (scope, key) in (('ip', $1), ('ip_email', $2), ('email', $3))`,
+    [keys.ip, keys.ip_email, keys.email, PASSWORD_LIMITS.ip.minutes, PASSWORD_LIMITS.ip.failures, PASSWORD_LIMITS.ip_email.minutes, PASSWORD_LIMITS.ip_email.failures, PASSWORD_LIMITS.email.minutes, PASSWORD_LIMITS.email.failures]));
+  } catch { limiterUnavailable("read"); }
+  if (counts && (counts.ip || counts.ip_email || counts.email)) {
     console.log(JSON.stringify({ type: "password_signin_limited", scope: counts.ip_email ? "ip_email" : counts.ip ? "ip" : "email" }));
     return { error: LIMITED, limited: true };
   }
@@ -94,13 +103,16 @@ export async function checkPassword(db: Db, ip: string, email: unknown, password
   const ok = await limited(async () => verifyPassword(password, row?.hash ?? await (decoy ??= hashPassword(randomBytes(24).toString("base64url")))));
   if (ok === null) return { error: BUSY, limited: true };
   if (!row || !ok) {
-    await db.query("insert into password_failures (scope, key) values ('ip', $1), ('ip_email', $2), ('email', $3)", [keys.ip, keys.ip_email, keys.email]);
+    try { await db.query("insert into password_failures (scope, key) values ('ip', $1), ('ip_email', $2), ('email', $3)", [keys.ip, keys.ip_email, keys.email]); }
+    catch { limiterUnavailable("record_failure"); }
     if (Date.now() - prunedAt > 600_000) {
       prunedAt = Date.now();
-      void db.query("delete from password_failures where at < now() - interval '1 hour'").catch(() => {});
+      void Promise.resolve().then(() => db.query("delete from password_failures where at < now() - interval '1 hour'"))
+        .catch(() => limiterUnavailable("prune"));
     }
     return wrong;
   }
-  await db.query("delete from password_failures where scope = 'ip_email' and key = $1", [keys.ip_email]);
+  try { await db.query("delete from password_failures where scope = 'ip_email' and key = $1", [keys.ip_email]); }
+  catch { limiterUnavailable("clear_success"); }
   return { user: row.user_id };
 }
