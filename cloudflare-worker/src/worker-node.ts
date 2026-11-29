@@ -267,8 +267,6 @@ import { Healer } from "../../src/ops/healer.ts";
 import { BuilderHealer } from "../../src/ops/heal-builder.ts";
 import { HEAL_BUCKET, type HealMode } from "../../src/ops/heal-verdict.ts";
 import {
-  OPS_SERVERS_LEASE_MS,
-  OPS_TICK_LEASE_MS,
   opsServersRefreshDue,
   opsTickDue,
   runOpsServersRefresh,
@@ -276,7 +274,7 @@ import {
   type OpsServersRefreshResult,
   type OpsTickResult,
 } from "../../src/ops/tick.ts";
-import { MONEY_TICK_LEASE_MS, buildMoneyJobs, moneyJobsMode, moneyTickDue, runMoneyTick, type MoneyTickResult } from "../../src/app/money-tick.ts";
+import { buildMoneyJobs, moneyJobsMode, moneyTickDue, runMoneyTick, type MoneyTickResult } from "../../src/app/money-tick.ts";
 import type {
   AgentEvent,
   AuthorizedEvent,
@@ -329,14 +327,22 @@ const WORKER_NODE_NAME = "cf-worker";
 /** How long which bot sent each Discord message is kept (`discord_sent`; src/app/node.ts keeps the same 30 days). */
 const SENT_RETENTION_MS = 30 * 24 * 3600_000;
 /**
- * How long one invocation's heartbeat row in `nodes` lives (src/storage/ownership.ts). Each invocation joins under its
- * own name (`sessionId`): rows it holds (event_inbox, dm_held, bot_owners) read as held while it lives, and as a dead
- * node's once it is gone. One name for the whole deploy, as before, made every invocation's registration replace the
- * others' sessions: every held row read as abandoned at once, and the deploy's own 12-minute heartbeat (runOpsTick)
- * collapsed to the lease's TTL. Longer than a request or a queue job normally runs; a dead invocation's rows wait this
- * long for another. `close` leaves at once.
+ * How long one invocation's heartbeat row in `nodes` lives without renewal (src/storage/ownership.ts). Each invocation
+ * joins lazily under its own name (`${sessionId}-inbox`, `-ops`, `-money`, `-servers`, etc.): rows it holds
+ * (`event_inbox`, `dm_held`, `bot_owners`) read as held while it lives, and as a dead node's once it is gone. One name
+ * for the whole deploy, as before, made every invocation's registration replace the others' sessions.
+ *
+ * Once joined, `Ownership` (`autoRenew: true`) actively renews its heartbeat every `INVOCATION_HEARTBEAT_MS` (20 s):
+ * - Fast requests (<20 s, 99%+ of traffic) issue zero extra renewal queries and drop their `nodes` row in `close()`.
+ * - Long-running live invocations (slow handlers, queued bot runs, ops/money/servers ticks) renew continuously so
+ *   `claimInboxSweep`, `abandonInboxRows`, and peers never steal their work.
+ * - Crashed/evicted invocations (deploy cutover, OOM, CPU limit kill where `close()` never runs) expire within
+ *   `INVOCATION_LEASE_MS` (60 s), so the next 1-minute cron tick recovers orphaned events in ~1–2 minutes — well within
+ *   the 14-minute retry budget and Discord's 15-minute slash-command token window.
  */
-const INVOCATION_LEASE_MS = 16 * 60_000;
+export const INVOCATION_LEASE_MS = 60_000;
+/** Active heartbeat renewal cadence while a joined Worker invocation stays alive (`ttlMs / 3`). */
+export const INVOCATION_HEARTBEAT_MS = 20_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
 const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
@@ -1020,7 +1026,8 @@ function deliveryKeyOf(key: string, events: readonly BotEvent[], index: number):
 export interface WorkerInboxOptions {
   db: Db;
   node: string;
-  session: string;
+  /** This invocation's heartbeat session (a getter tracks session rotation if Ownership ever fences). */
+  session: string | (() => string);
   /** Run one event (Dispatcher.dispatch): its `retry` lets the row go to be tried again. */
   dispatch: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
   /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
@@ -1041,49 +1048,49 @@ export interface WorkerInboxOptions {
  * same delivery key per event, which the bot's database records with the handler's writes (or alone when it failed),
  * so a retry of an event that ran does nothing. A throw lets the row go and is thrown on: the caller retries it (a
  * packed schedule item goes back to the queue, 395332187) or the cron's sweep does (claimInboxSweep). Rows the sweep
- * claimed run through `runClaimed`, settled the same way. The cron gives up rows past 3 tries or 30 minutes (step 4b).
+ * claimed run through `runClaimed`, settled the same way. The cron gives up rows past 20 tries or 14 minutes (step 4b).
  *
  * Before: a run that came back `retry` was marked done, here and on the sweep's paths, so a hiccup lost the event.
  */
 export class WorkerInbox {
   readonly #db: Db;
   readonly #node: string;
-  readonly #session: string;
+  readonly #session: () => string;
   readonly #dispatch: WorkerInboxOptions["dispatch"];
   readonly #joinCluster?: () => Promise<void>;
-  #joined?: Promise<void>;
+  #joining?: Promise<void>;
   readonly #wake?: WorkerInboxOptions["wake"];
   readonly #limits: WorkerInboxLimits;
 
   constructor(options: WorkerInboxOptions) {
     this.#db = options.db;
     this.#node = options.node;
-    this.#session = options.session;
+    this.#session = typeof options.session === "function" ? options.session : () => options.session as string;
     this.#dispatch = options.dispatch;
     this.#joinCluster = options.join;
     this.#wake = options.wake;
     this.#limits = { ...WORKER_INBOX_LIMITS, ...options.limits };
   }
 
-  /** This invocation's heartbeat row, once: the inbox sweep reads a row whose (node, session) has none as a dead node's. */
+  /** This invocation's heartbeat row: coalesces concurrent calls and re-joins if Ownership ever fenced. */
   join(): Promise<void> {
     if (!this.#joinCluster) return Promise.resolve();
-    return this.#joined ??= this.#joinCluster().catch((error) => { this.#joined = undefined; throw error; });
+    return this.#joining ??= this.#joinCluster().finally(() => { this.#joining = undefined; });
   }
 
   /** Write `events` under dedup `key` and run them; returns `false` if already claimed. */
   async submit(key: string, events: BotEvent[]): Promise<boolean> {
-    const written = await this.#write(key, events);
-    if (!written) return false;
-    await this.#run(key, events, 1);
+    const session = await this.#write(key, events);
+    if (session === null) return false;
+    await this.#run(key, events, 1, session);
     return true;
   }
 
   /** Write `events` under dedup `key` and dispatch them; returns `false` if already claimed. */
   async accept(key: string, events: BotEvent[]): Promise<boolean> {
-    const written = await this.#write(key, events);
-    if (!written) return false;
-    await this.#run(key, events, 1);
+    const session = await this.#write(key, events);
+    if (session === null) return false;
+    await this.#run(key, events, 1, session);
     return true;
   }
 
@@ -1095,13 +1102,14 @@ export class WorkerInbox {
     track?: (promise: Promise<unknown>) => void,
   ): Promise<() => void> {
     await this.join();
+    const session = this.#session();
     const { rowCount } = await client.query(
       "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
-      [key, JSON.stringify(events), this.#node, this.#session],
+      [key, JSON.stringify(events), this.#node, session],
     );
     if (!rowCount) return () => {};
     return () => {
-      const work = this.#run(key, events, 1).catch((error) => {
+      const work = this.#run(key, events, 1, session).catch((error) => {
         console.error(
           JSON.stringify({
             type: "cf_worker_inbox_run_failed",
@@ -1123,6 +1131,7 @@ export class WorkerInbox {
   async retry(key: string, attempts?: number): Promise<"ran" | "retry" | "none"> {
     // Joined first: the row then reads as held while this run has it.
     await this.join();
+    const session = this.#session();
     const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
       `update event_inbox set node = $2, session = $3, attempts = attempts + 1, due_at = now() + $4 * interval '1 millisecond'
        where key = $1 and done_at is null and session is null
@@ -1130,10 +1139,10 @@ export class WorkerInbox {
          and attempts < $6::int
          and created_at > now() - $7 * interval '1 millisecond'
        returning events, attempts`,
-      [key, this.#node, this.#session, this.#limits.leaseMs, attempts ?? null, this.#limits.attempts, this.#limits.maxAgeMs],
+      [key, this.#node, session, this.#limits.leaseMs, attempts ?? null, this.#limits.attempts, this.#limits.maxAgeMs],
     );
     if (!row) return "none";
-    return await this.#run(key, Array.isArray(row.events) ? row.events : [], row.attempts);
+    return await this.#run(key, Array.isArray(row.events) ? row.events : [], row.attempts, session);
   }
 
   /**
@@ -1148,28 +1157,30 @@ export class WorkerInbox {
    */
   async runClaimed(key: string, events: BotEvent[], options: { takeOver?: boolean } = {}): Promise<"ran" | "retry" | "none"> {
     await this.join();
+    const session = this.#session();
     const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
       `update event_inbox e set node = $2, session = $3, due_at = now() + $4 * interval '1 millisecond'
        where e.key = $1 and e.done_at is null
          and ($5::boolean or e.session is null or not exists (
            select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
        returning e.events, e.attempts`,
-      [key, this.#node, this.#session, this.#limits.leaseMs, options.takeOver === true],
+      [key, this.#node, session, this.#limits.leaseMs, options.takeOver === true],
     );
-    if (row) return await this.#run(key, Array.isArray(row.events) ? row.events : events, row.attempts);
+    if (row) return await this.#run(key, Array.isArray(row.events) ? row.events : events, row.attempts, session);
     const { rowCount } = await this.#db.query("select 1 from event_inbox where key = $1", [key]);
     if (rowCount) return "none";
     for (let index = 0; index < events.length; index++) await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index));
     return "ran";
   }
 
-  async #write(key: string, events: BotEvent[]): Promise<boolean> {
+  async #write(key: string, events: BotEvent[]): Promise<string | null> {
     await this.join();
+    const session = this.#session();
     const { rowCount } = await this.#db.query(
       "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
-      [key, JSON.stringify(events), this.#node, this.#session],
+      [key, JSON.stringify(events), this.#node, session],
     );
-    return Boolean(rowCount);
+    return rowCount ? session : null;
   }
 
   /**
@@ -1178,7 +1189,7 @@ export class WorkerInbox {
    * for the caller's retry (a queue redelivery, a re-sent batch item) or the cron's sweep to take. A row it could not
    * update stays held: the cron sweep's once this invocation's heartbeat is gone.
    */
-  async #run(key: string, events: BotEvent[], attempts: number): Promise<"ran" | "retry"> {
+  async #run(key: string, events: BotEvent[], attempts: number, session: string): Promise<"ran" | "retry"> {
     const results: Array<Dispatched | void> = new Array(events.length);
     const thrown: unknown[] = [];
     const order = events.map((_, index) => index);
@@ -1197,7 +1208,7 @@ export class WorkerInbox {
     if (thrown.length > 0) {
       // This run is done with it: held, a retry's runClaimed would leave it to this live invocation and wait for the sweep.
       await this.#db
-        .query("update event_inbox set node = null, session = null where key = $1 and done_at is null and session = $2", [key, this.#session])
+        .query("update event_inbox set node = null, session = null where key = $1 and done_at is null and session = $2", [key, session])
         .catch((error) => console.error(JSON.stringify({ type: "inbox_update_failed", key, error: error instanceof Error ? error.message : String(error) })));
       throw thrown[0];
     }
@@ -1209,7 +1220,7 @@ export class WorkerInbox {
         await this.#db.query(
           `update event_inbox set done_at = now(), node = null, session = null, events = ${STRIPPED_INBOX_EVENTS}
            where key = $1 and done_at is null and session = $2`,
-          [key, this.#session],
+          [key, session],
         );
         return "ran";
       }
@@ -1221,7 +1232,7 @@ export class WorkerInbox {
       // Only while this run still holds it.
       const { rowCount } = await this.#db.query(
         "update event_inbox set node = null, session = null, due_at = now() + $2 * interval '1 millisecond' where key = $1 and done_at is null and session = $3",
-        [key, delayMs, this.#session],
+        [key, delayMs, session],
       );
       // The first tries are woken after their backoff; later ones, and any whose wake-up failed, are the cron's.
       if (!exhausted && rowCount && this.#wake && attempts <= this.#limits.queueWakes) {
@@ -1810,14 +1821,23 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   };
 
   // This invocation's place in the cluster (INVOCATION_LEASE_MS): what the inbox, DM asks and the purchases' lease name.
-  const lease = db ? new Ownership(db, { node: `${sessionId}-inbox`, ttlMs: INVOCATION_LEASE_MS }) : undefined;
+  // Joins lazily on first use, renews every INVOCATION_HEARTBEAT_MS while alive (zero extra queries on fast requests),
+  // and leaves immediately in `close()`.
+  const lease = db
+    ? new Ownership(db, {
+        node: `${sessionId}-inbox`,
+        ttlMs: INVOCATION_LEASE_MS,
+        heartbeatMs: INVOCATION_HEARTBEAT_MS,
+        autoRenew: true,
+      })
+    : undefined;
   if (db && lease) {
     const invocation = lease;
     const jobs = env.JOBS_QUEUE;
     inbox = new WorkerInbox({
       db,
       node: invocation.node,
-      session: invocation.sessionId,
+      session: () => invocation.sessionId,
       dispatch: dispatchEvent,
       join: () => invocation.join(),
       // A retry is woken by the queue after its backoff; without one (tests, local), by the cron sweep.
@@ -2072,7 +2092,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(madeWithOff ? { madeWithOff } : {}),
     });
     runMoneyTickImpl = (now = new Date()) => {
-      const lease = new Ownership(db, { node: `${sessionId}-money`, ttlMs: MONEY_TICK_LEASE_MS });
+      const lease = new Ownership(db, {
+        node: `${sessionId}-money`,
+        ttlMs: INVOCATION_LEASE_MS,
+        heartbeatMs: INVOCATION_HEARTBEAT_MS,
+        autoRenew: true,
+      });
       return runMoneyTick({ db, ownership: lease, mode: moneyJobsMode(env.MONEY_JOBS), jobs: moneyJobs, now, background: options.background });
     };
 
@@ -2590,7 +2615,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (templateUpdates) {
       const updates = templateUpdates;
       runTemplateUpdatesSweep = async () => {
-        const lease = new Ownership(db, { node: `${sessionId}-templates`, ttlMs: OPS_TICK_LEASE_MS });
+        const lease = new Ownership(db, {
+          node: `${sessionId}-templates`,
+          ttlMs: INVOCATION_LEASE_MS,
+          heartbeatMs: INVOCATION_HEARTBEAT_MS,
+        });
         try {
           await lease.start();
           await new TemplateUpdatesSweep({ updates, ownership: lease,
@@ -2994,9 +3023,17 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
       });
-      ownerNotices = notices(new Ownership(db, { node: `${sessionId}-notices`, ttlMs: OPS_TICK_LEASE_MS }));
+      ownerNotices = notices(new Ownership(db, {
+        node: `${sessionId}-notices`,
+        ttlMs: INVOCATION_LEASE_MS,
+        heartbeatMs: INVOCATION_HEARTBEAT_MS,
+      }));
       runOwnerNotices = async () => {
-        const lease = new Ownership(db, { node: `${sessionId}-notices`, ttlMs: OPS_TICK_LEASE_MS });
+        const lease = new Ownership(db, {
+          node: `${sessionId}-notices`,
+          ttlMs: INVOCATION_LEASE_MS,
+          heartbeatMs: INVOCATION_HEARTBEAT_MS,
+        });
         try {
           await lease.start();
           await notices(lease).run();
@@ -3112,7 +3149,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     runOpsTickImpl = (now = new Date()) => {
       // This tick's own registration, named after the invocation: the watcher takes `ops:watcher` through it and the
       // tick closes it when done (src/ops/tick.ts says why one name per tick).
-      const lease = new Ownership(db, { node: `${sessionId}-ops`, ttlMs: OPS_TICK_LEASE_MS });
+      const lease = new Ownership(db, {
+        node: `${sessionId}-ops`,
+        ttlMs: INVOCATION_LEASE_MS,
+        heartbeatMs: INVOCATION_HEARTBEAT_MS,
+        autoRenew: true,
+      });
       const healer = buildHealer();
       // No `credits`/`usage` reads here: the `ops_spend_refresh` job keeps camelrun_spend, the meter and builder spend.
       const watcher = new OpsWatcher({
@@ -3140,7 +3182,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       });
     };
     refreshOpsServers = (now = new Date()) => {
-      const lease = new Ownership(db, { node: `${sessionId}-servers`, ttlMs: OPS_SERVERS_LEASE_MS });
+      const lease = new Ownership(db, {
+        node: `${sessionId}-servers`,
+        ttlMs: INVOCATION_LEASE_MS,
+        heartbeatMs: INVOCATION_HEARTBEAT_MS,
+        autoRenew: true,
+      });
       return runOpsServersRefresh({
         db,
         ownership: lease,
@@ -3494,12 +3541,15 @@ async function handleSharedInteractions(
       // Each button's work after its answer (a pick's delivery, a switch box, a hello posted) stays in this request's
       // scope (`track`), so the database isn't closed under it.
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(ASK_PREFIX)) {
-        return node.asks
-          ? node.asks.component(interaction, track)
-          : jsonResponse({
-              type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-              data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
-            });
+        if (!node.asks) {
+          return jsonResponse({
+            type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+            data: { content: "This button isn't available here.", flags: MessageFlags.EPHEMERAL },
+          });
+        }
+        // Joined first: a pick (dm_held.picked_node/picked_session) reads as held only under a live heartbeat.
+        await node.inbox?.join().catch(() => {});
+        return node.asks.component(interaction, track);
       }
       if (interaction.type === InteractionType.MESSAGE_COMPONENT && interaction.data?.custom_id?.startsWith(DM_PREFIX)) {
         return node.dmChat
@@ -4737,7 +4787,7 @@ export interface ScheduledTickSummary {
   /** Shared shards whose intents differed from the camel app's flags, configured and identifying again this tick. */
   sharedIntentsChanged?: number;
   inboxSwept?: number;
-  /** event_inbox rows given up on this tick (`inbox_abandoned` ops event): pending past 30 minutes or 3 retries. */
+  /** event_inbox rows given up on this tick (`inbox_abandoned` ops event): pending past 14 minutes or 20 retries. */
   inboxAbandoned?: number;
   feedsTicked?: boolean;
   managersSwept?: boolean;
@@ -4844,10 +4894,12 @@ export async function claimScheduleWave(
 /**
  * The cron's inbox sweep: claims pending rows (named for this deploy's `cf-worker`, this invocation's session) across
  * Node's full durability window (`WORKER_INBOX_LIMITS.attempts` = 20, `WORKER_INBOX_LIMITS.maxAgeMs` = 14 minutes). A
- * row some invocation still holds (its (node, session) has a live heartbeat in `nodes`: WorkerInbox's `-inbox` lease)
- * is not taken, however old: a long run is not a lost one. Unheld rows are taken as soon as `due_at <= now()`; orphaned
- * rows (dead session) after 3 minutes. A claimed row is due again `leaseMs` (3 minutes) on: its run is on its way
- * through the queue, so neither the next tick's sweep nor step 4b takes it meanwhile.
+ * row some invocation still holds (its (node, session) has a live heartbeat in `nodes`: WorkerInbox's `-inbox` lease,
+ * actively renewed every `INVOCATION_HEARTBEAT_MS`) is not taken, however old: a long run is not a lost one. Unheld
+ * rows (`session is null`) are taken as soon as `due_at <= now()`; orphaned rows whose holder's heartbeat has expired
+ * (or left via `close()`) are recovered on the very next cron tick (~1–2 minutes after a crash) without waiting for
+ * any static age delay. A row this sweep just claimed (`node = 'cf-worker'`, no `nodes` row) is due again `leaseMs`
+ * (3 minutes) on so neither the next tick's sweep nor step 4b takes it while its job travels through `JOBS_QUEUE`.
  */
 export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, session: string): Promise<Array<{ key: string; events: BotEvent[] }>> {
   const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
@@ -4856,11 +4908,14 @@ export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, sess
      where key in (
        select e.key from event_inbox e
        where e.done_at is null
-         and e.due_at <= now()
          and e.attempts < $4
-         and (e.node is null or (e.created_at < now() - interval '3 minutes'
-           and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
          and e.created_at > now() - $5 * interval '1 millisecond'
+         and (
+           (e.session is null and e.due_at <= now())
+           or (e.session is not null
+             and (e.node is distinct from $1 or e.due_at <= now())
+             and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
+         )
        order by e.due_at asc
        limit 100
        for update skip locked
@@ -4876,7 +4931,7 @@ export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, sess
  * first, stripping `webhook:%` payloads immediately (`docs/operations/data-handling.md`) and returning the interactions
  * still waiting on them (under 15 minutes old, so age-expired slash commands are answered before Discord's token
  * expires). A row some invocation still holds (live heartbeat in `nodes`) is left alone until the 4x (56-minute)
- * backstop.
+ * backstop, and a sweep-claimed row (`node = 'cf-worker'`) is left alone until its `due_at` passes while in transit.
  */
 export async function abandonInboxRows(db: Pick<import("pg").Pool, "query">, limit = INBOX_ABANDON_BATCH): Promise<Array<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>> {
   const { rows } = await db.query<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>(
@@ -4889,10 +4944,13 @@ export async function abandonInboxRows(db: Pick<import("pg").Pool, "query">, lim
        where i.done_at is null
          and (
            (
-             i.due_at <= now()
-             and (i.attempts >= $2 or i.created_at <= now() - $3 * interval '1 millisecond')
-             and (i.session is null
-               or not exists (select 1 from nodes n where n.node = i.node and n.session = i.session and n.expires_at > now()))
+             (i.attempts >= $2 or i.created_at <= now() - $3 * interval '1 millisecond')
+             and (
+               (i.session is null and (i.due_at <= now() or i.created_at <= now() - $3 * interval '1 millisecond'))
+               or (i.session is not null
+                 and (i.node is distinct from $4 or i.due_at <= now())
+                 and not exists (select 1 from nodes n where n.node = i.node and n.session = i.session and n.expires_at > now()))
+             )
            )
            or i.created_at <= now() - 4 * $3 * interval '1 millisecond'
          )
@@ -4906,7 +4964,7 @@ export async function abandonInboxRows(db: Pick<import("pg").Pool, "query">, lim
        case when created_at > now() - interval '15 minutes'
          then (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(events) e where e->>'kind' in ('command', 'interaction'))
        end as waiting`,
-    [limit, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs],
+    [limit, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, WORKER_NODE_NAME],
   );
   return rows;
 }
@@ -5348,7 +5406,7 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 4b. Give up, loudly, on what the sweep will never retry again: rows pending past 30 minutes or 3 attempts. Until
+    // 4b. Give up, loudly, on what the sweep will never retry again: rows pending past 14 minutes or 20 attempts. Until
     //     now they stayed pending for good (never swept, never pruned, never counted: 6,184 of them from the 11-26
     //     cutover on by 11-29). Closed as Node's Inbox closed a row it gave up on: `done_at` set, `dropped` the reason,
     //     the events kept for the day (data-handling.md; a webhook's body goes at once) so a row can still be redriven by

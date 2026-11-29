@@ -322,3 +322,24 @@ test("Workers retry budget matches Node's 14-minute / 20-attempt window and give
   assert.equal(strippedHook.dropped, "attempts");
   assert.deepEqual(strippedHook.events, [{ bot: "b7", kind: "webhook" }]);
 });
+
+test("claimInboxSweep recovers crashed fresh rows and crashed retry rows immediately after heartbeat expiry, while protecting in-transit sweep claims", async () => {
+  const ev = JSON.stringify([command("b8", "8")]);
+  await db.query(`insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values
+    ('int:crash-fresh', $1, 'cf-worker-dead-1-inbox', 'dead-1', 1, now() - interval '70 seconds', now() - interval '70 seconds'),
+    ('int:crash-retry', $1, 'cf-worker-dead-2-inbox', 'dead-2', 3, now() - interval '80 seconds', now() + interval '2 minutes'),
+    ('int:sweep-transit', $1, 'cf-worker', 'cron-prev', 19, now() - interval '5 minutes', now() + interval '2 minutes'),
+    ('int:sweep-20th', $1, 'cf-worker', 'cron-prev', 20, now() - interval '5 minutes', now() + interval '2 minutes'),
+    ('int:dead-14m-future-due', $1, 'cf-worker-dead-3-inbox', 'dead-3', 5, now() - interval '14 minutes 10 seconds', now() + interval '2 minutes')`, [ev]);
+
+  const swept = (await claimInboxSweep(db, "cron-recover")).map((r) => r.key).sort();
+  // Both crashed invocation rows (<3m old and even with +2m retry due_at) are recovered right away; sweep-in-transit is not double-claimed.
+  assert.deepEqual(swept.filter((k) => k.startsWith("int:crash-") || k.startsWith("int:sweep-")), ["int:crash-fresh", "int:crash-retry"]);
+
+  // Step 4b must NOT abandon the 20th attempt currently in transit on JOBS_QUEUE, but MUST abandon the dead 14m10s row before Discord's 15m token expires.
+  const given = (await abandonInboxRows(db)).map((r) => r.key);
+  assert.ok(!given.includes("int:sweep-20th"), "20th attempt in queue transit must not be abandoned");
+  assert.ok(given.includes("int:dead-14m-future-due"), "dead invocation row past 14m must be abandoned before Discord's 15m token expires");
+  assert.equal((await row("int:sweep-20th")).done_at, null);
+  assert.equal((await row("int:dead-14m-future-due")).dropped, "expired");
+});

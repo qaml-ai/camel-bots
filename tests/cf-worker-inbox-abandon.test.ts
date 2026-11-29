@@ -79,7 +79,7 @@ describe("event_inbox rows on Workers", () => {
     }
     assert.deepEqual(summary.errors, []);
     assert.equal(summary.inboxAbandoned, 2);
-    assert.deepEqual(abandonParams, [INBOX_ABANDON_BATCH, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs]);
+    assert.deepEqual(abandonParams, [INBOX_ABANDON_BATCH, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, "cf-worker"]);
     const event = opsEvents.find((params) => params[0] === "inbox_abandoned");
     assert.ok(event, "an inbox_abandoned ops event");
     const detail = typeof event![2] === "string" ? JSON.parse(event![2]) : event![2] as { count: number; byKind: Record<string, number>; sample: Array<{ key: string; attempts: number; ageMin: number; bots: string[] }> };

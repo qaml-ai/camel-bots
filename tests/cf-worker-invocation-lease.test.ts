@@ -8,7 +8,14 @@ import assert from "node:assert/strict";
 import { Ownership } from "../src/storage/ownership.ts";
 import { INBOX_LIMITS } from "../src/app/inbox.ts";
 import type { BotEvent } from "../src/types.ts";
-import { WorkerInbox, claimInboxSweep } from "../cloudflare-worker/src/worker-node.ts";
+import {
+  INVOCATION_HEARTBEAT_MS,
+  INVOCATION_LEASE_MS,
+  WORKER_INBOX_LIMITS,
+  WorkerInbox,
+  claimInboxSweep,
+  createWorkerNode,
+} from "../cloudflare-worker/src/worker-node.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 /** Whether the inbox sweep (src/app/inbox.ts) would take `key` now: unheld and due, or held by a session with no live heartbeat. */
@@ -97,9 +104,9 @@ test("the inbox, money and ops leases of one invocation each hold their own `nod
   const db = pool();
   const session = "cf-worker-same-invocation";
   // The names worker-node.ts gives them: one `nodes` row per name, so sharing one would replace the inbox's session.
-  const inboxLease = new Ownership(db, { node: `${session}-inbox`, ttlMs: 16 * 60_000 });
-  const moneyLease = new Ownership(db, { node: `${session}-money`, ttlMs: 60_000 });
-  const opsLease = new Ownership(db, { node: `${session}-ops`, ttlMs: 60_000 });
+  const inboxLease = new Ownership(db, { node: `${session}-inbox`, ttlMs: INVOCATION_LEASE_MS, heartbeatMs: INVOCATION_HEARTBEAT_MS, autoRenew: true });
+  const moneyLease = new Ownership(db, { node: `${session}-money`, ttlMs: INVOCATION_LEASE_MS, heartbeatMs: INVOCATION_HEARTBEAT_MS, autoRenew: true });
+  const opsLease = new Ownership(db, { node: `${session}-ops`, ttlMs: INVOCATION_LEASE_MS, heartbeatMs: INVOCATION_HEARTBEAT_MS, autoRenew: true });
   await inboxLease.join();
   await db.query("insert into event_inbox (key, events, node, session) values ('k-same', '[]', $1, $2)", [inboxLease.node, inboxLease.sessionId]);
   await moneyLease.start();
@@ -116,7 +123,7 @@ test("the inbox, money and ops leases of one invocation each hold their own `nod
 test("the cron's inbox sweep leaves a row a live invocation holds, however old, and takes an unheld one", async () => {
   const { pool } = await testDatabase();
   const db = pool();
-  const lease = new Ownership(db, { node: "cf-worker-live-inbox", ttlMs: 16 * 60_000 });
+  const lease = new Ownership(db, { node: "cf-worker-live-inbox", ttlMs: INVOCATION_LEASE_MS, heartbeatMs: INVOCATION_HEARTBEAT_MS, autoRenew: true });
   await lease.join();
   await db.query(`insert into event_inbox (key, events, node, session, created_at) values
     ('held', '[{"bot":"b"}]', $1, $2, now() - interval '10 minutes'),
@@ -128,4 +135,165 @@ test("the cron's inbox sweep leaves a row a live invocation holds, however old, 
   assert.deepEqual((await claimInboxSweep(db, "cron-session-2")).map(r => r.key).sort(), ["held"]);
   const { rows: [orphan] } = await db.query("select attempts, due_at > now() + interval '2 minutes' as later from event_inbox where key = 'orphan'");
   assert.deepEqual(orphan, { attempts: 2, later: true });
+});
+
+test("a live long-running invocation auto-renews its short heartbeat past ttlMs, and a crashed one recovers as soon as its heartbeat expires", async () => {
+  assert.equal(INVOCATION_LEASE_MS, 60_000);
+  assert.equal(INVOCATION_HEARTBEAT_MS, 20_000);
+  assert.ok(INVOCATION_LEASE_MS < WORKER_INBOX_LIMITS.maxAgeMs, "crashed invocation lease must expire well within the 14m retry budget");
+
+  const { pool } = await testDatabase();
+  const db = pool();
+  const liveLease = new Ownership(db, { node: "cf-worker-renewing-inbox", ttlMs: 180, heartbeatMs: 45, autoRenew: true });
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const inbox = new WorkerInbox({
+    db,
+    node: liveLease.node,
+    session: () => liveLease.sessionId,
+    join: () => liveLease.join(),
+    dispatch: async () => { await hold; },
+  });
+  const event = { kind: "command", bot: "b1" } as unknown as BotEvent;
+  const run = inbox.accept("k-long-live", [event]);
+  while ((await db.query("select 1 from event_inbox where key = 'k-long-live'")).rowCount === 0) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const { rows: [initial] } = await db.query("select expires_at from nodes where node = $1", [liveLease.node]);
+  // Stay alive well past ttlMs (180 ms): active heartbeat renews the row so claimInboxSweep never steals it.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const { rows: [renewed] } = await db.query("select expires_at, expires_at > now() as live from nodes where node = $1", [liveLease.node]);
+  assert.equal(renewed.live, true, "heartbeat stayed live past ttlMs");
+  assert.ok(renewed.expires_at > initial.expires_at, "expires_at was actively extended");
+  assert.deepEqual((await claimInboxSweep(db, "cron-live-check")).map(r => r.key), []);
+  release();
+  assert.equal(await run, true);
+  await liveLease.close();
+
+  // Simulated crash (deploy cutover / OOM / eviction): stop() halts renewals without calling close().
+  const crashedLease = new Ownership(db, { node: "cf-worker-crashed-inbox", ttlMs: 120, heartbeatMs: 40, autoRenew: true });
+  await crashedLease.join();
+  await db.query(
+    "insert into event_inbox (key, events, node, session, created_at) values ('k-crashed-fresh', $1, $2, $3, now())",
+    [JSON.stringify([event]), crashedLease.node, crashedLease.sessionId],
+  );
+  // While still within ttlMs, the sweep leaves the freshly-written row alone.
+  assert.deepEqual((await claimInboxSweep(db, "cron-before-expiry")).map(r => r.key), []);
+  // Process dies without close(): once ttlMs elapses, claimInboxSweep recovers it immediately (no 3m or 16m wait).
+  crashedLease.stop();
+  await new Promise(resolve => setTimeout(resolve, 180));
+  const recovered = await claimInboxSweep(db, "cron-after-expiry");
+  assert.deepEqual(recovered.map(r => r.key), ["k-crashed-fresh"]);
+});
+
+test("a fast Worker invocation issues zero extra heartbeat renewals and clears its timer on close", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const queries: string[] = [];
+  const query = async (sql: string) => {
+    queries.push(sql.trim().replace(/\s+/g, " "));
+    return { rows: [], rowCount: 1 };
+  };
+  const db = {
+    query,
+    async connect() { return { query, release() {} }; },
+    async end() {},
+  } as unknown as Parameters<typeof createWorkerNode>[1] extends { db?: infer D } ? NonNullable<D> : never;
+
+  const node = createWorkerNode({}, {
+    db,
+    mode: "dispatch",
+    onDispatchEvent: async () => ({ ran: true, node: "cf-worker", outcome: { ok: true, wallMs: 1, logs: [] } }),
+  });
+  assert.ok(node.inbox);
+  assert.equal(await node.inbox.submit("k-fast", [{ kind: "message", bot: "b1" } as unknown as BotEvent]), true);
+  await node.close();
+
+  // Advance well past multiple heartbeat intervals after close(): zero renewals must ever fire.
+  t.mock.timers.tick(INVOCATION_LEASE_MS * 2);
+  await new Promise(resolve => setImmediate(resolve));
+
+  const nodeInserts = queries.filter(sql => sql.startsWith("insert into nodes"));
+  const nodeRenewals = queries.filter(sql => sql.startsWith("update nodes set expires_at"));
+  const nodeDeletes = queries.filter(sql => sql.startsWith("delete from nodes"));
+  assert.equal(nodeInserts.length, 1, "joined once");
+  assert.equal(nodeRenewals.length, 0, "fast request (<20s) must issue zero heartbeat renewals");
+  assert.equal(nodeDeletes.length, 1, "left cleanly on close()");
+});
+
+test("Ownership.close waits for an in-flight renewal so no query runs after close resolves", async () => {
+  let resolveRenew!: () => void;
+  let renewStarted!: () => void;
+  const renewGate = new Promise<void>(resolve => { resolveRenew = resolve; });
+  const started = new Promise<void>(resolve => { renewStarted = resolve; });
+  let closed = false;
+  const events: string[] = [];
+  const db = {
+    async query(sql: string) {
+      assert.equal(closed, false, "no query may run after close() resolved");
+      if (sql.includes("insert into nodes")) { events.push("insert"); return { rows: [], rowCount: 1 }; }
+      if (sql.includes("update nodes")) {
+        events.push("renew_start");
+        renewStarted();
+        await renewGate;
+        events.push("renew_end");
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("delete from nodes")) { events.push("delete"); return { rows: [], rowCount: 1 }; }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as ConstructorParameters<typeof Ownership>[0];
+
+  const lease = new Ownership(db, { node: "cf-worker-race-inbox", ttlMs: INVOCATION_LEASE_MS, heartbeatMs: INVOCATION_HEARTBEAT_MS, autoRenew: true });
+  await lease.join();
+  const renewing = lease.renew();
+  await started;
+  const closing = lease.close().then(() => { closed = true; });
+  await Promise.resolve();
+  assert.equal(closed, false, "close waits for in-flight renew before deleting");
+  resolveRenew();
+  await Promise.all([renewing, closing]);
+  assert.deepEqual(events, ["insert", "renew_start", "renew_end", "delete"]);
+});
+
+test("after Ownership fences, WorkerInbox re-joins under the new session while an older fenced run cannot overwrite a swept row", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const lease = new Ownership(db, { node: "cf-worker-fence-inbox", ttlMs: INVOCATION_LEASE_MS, heartbeatMs: INVOCATION_HEARTBEAT_MS, autoRenew: true });
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const inbox = new WorkerInbox({
+    db,
+    node: lease.node,
+    session: () => lease.sessionId,
+    join: () => lease.join(),
+    dispatch: async (_event, deliveryKey) => {
+      if (deliveryKey === "k-fenced-1") await firstGate;
+    },
+  });
+  const ev = { kind: "message", bot: "b1" } as unknown as BotEvent;
+  const firstRun = inbox.submit("k-fenced-1", [ev]);
+  while ((await db.query("select 1 from event_inbox where key = 'k-fenced-1'")).rowCount === 0) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const firstSession = lease.sessionId;
+  // Simulate a fence (e.g., transient DB outage > 54 s) and the cron taking k-fenced-1.
+  const errors = console.error;
+  console.error = () => {};
+  try { lease.fence("heartbeat_expired"); } finally { console.error = errors; }
+  assert.notEqual(lease.sessionId, firstSession);
+  await db.query("update event_inbox set node = 'cf-worker', session = 'cron-took-it', attempts = attempts + 1 where key = 'k-fenced-1'");
+
+  // A subsequent submit on the same invocation re-joins under the new session and writes a live row.
+  assert.equal(await inbox.submit("k-fenced-2", [ev]), true);
+  const { rows: [nodeRow] } = await db.query("select session, expires_at > now() as live from nodes where node = $1", [lease.node]);
+  assert.deepEqual(nodeRow, { session: lease.sessionId, live: true });
+  const { rows: [row2] } = await db.query("select done_at is not null as done from event_inbox where key = 'k-fenced-2'");
+  assert.equal(row2.done, true);
+
+  // When the older fenced run finishes, it uses its captured firstSession and must NOT mark the cron-claimed row done.
+  releaseFirst();
+  assert.equal(await firstRun, true);
+  const { rows: [row1] } = await db.query("select done_at, session from event_inbox where key = 'k-fenced-1'");
+  assert.deepEqual(row1, { done_at: null, session: "cron-took-it" });
+  await lease.close();
 });
