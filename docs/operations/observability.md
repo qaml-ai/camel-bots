@@ -1530,6 +1530,10 @@ request and log `public_rate_limit_unavailable` with its limit kind and a fixed 
 text. This service is an abuse control: its failure must not stop sign-in. Existing request validation and access
 checks still apply. The three endpoints accept at most 2 KiB of JSON, measured as it is read.
 
+Password sign-in also continues checking credentials if its `password_failures` table cannot be read or updated,
+logging `password_rate_limit_unavailable`. Confirmed quotas and the password verification concurrency cap still apply;
+an invalid password or a failure to read the credentials still refuses sign-in.
+
 `GET /api/health`, `/healthz` and `/healthz/ready` expose only `ok` and optional latency, keeping their HTTP health
 status and database probe. Component details remain on the authenticated `/ops/health` and `/ops/status` routes.
 The web ops page and watcher use their existing protected data; deploy and uptime checks use the HTTP status.
