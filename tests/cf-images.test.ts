@@ -623,3 +623,18 @@ test("cf-image-render.ts and cf-pictures.ts have zero native Node addon or files
     assert.ok(!/from\s+["'](?:node:)?fs["']|import\s*\(\s*["'](?:node:)?fs["']\s*\)/.test(src), `${name} must not import node:fs`);
   }
 });
+
+test("the SVG binding gets one file per picture however often it is placed, and entity-encoded data URIs too", async () => {
+  const png = await encodeRgbaToPng({ width: 1, height: 1, rgba: [255, 0, 0, 255] });
+  const b64 = Buffer.from(png.data).toString("base64");
+  const requests: Array<{ svg: string; files: Record<string, { data: string }> }> = [];
+  const renderer = createCfSvgRenderer({ serviceBinding: { async fetch(req) {
+    requests.push(await req.json() as typeof requests[number]);
+    return new Response(new Uint8Array(png.data));
+  } } });
+  const placed = Array.from({ length: 17 }, (_, i) => `<image x="${i}" href="data:image/png;base64,${b64}"/>`).join("");
+  await renderer.renderSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="1">${placed}<image href=" data&#58;image/png;base64,${b64} "/></svg>`);
+  assert.deepEqual(requests[0].files, { img_0: { data: b64 } });
+  assert.equal(requests[0].svg.match(/href="img_0"/g)?.length, 18);
+  assert.doesNotMatch(requests[0].svg, /data:|data&#58;/);
+});

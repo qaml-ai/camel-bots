@@ -4558,7 +4558,8 @@ export class Builder {
             limitHit("image_asset_bytes", found.id, caller.owner, IMAGE_ASSET_LIMITS.bytes);
             throw new Error("That picture is over 5 MB. Use a smaller one, or draw_picture a new one.");
           }
-          const { name, width, height, sizeBytes, replaced } = await assets.save(found.id, caller.owner, args.name, data);
+          const { name, width, height, sizeBytes, replaced } = await assets.save(found.id, caller.owner, args.name, data,
+            async () => { await this.accessTo(caller.owner, found); });
           return { bot: found, name, width, height, sizeBytes, reference: "asset:" + name, ...(replaced ? { replaced: true } : {}) };
         },
       }),

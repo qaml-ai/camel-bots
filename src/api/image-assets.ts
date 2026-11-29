@@ -58,7 +58,8 @@ export class BotImageAssets {
     }
   }
 
-  async save(bot: string, user: string, name: string, bytes: Uint8Array): Promise<ImageAsset & { replaced: boolean }> {
+  /** `authorize` runs again after the scan, which takes seconds: an editor removed meanwhile saves nothing. */
+  async save(bot: string, user: string, name: string, bytes: Uint8Array, authorize: () => Promise<void> = async () => {}): Promise<ImageAsset & { replaced: boolean }> {
     const { db, objects } = this.options;
     if (!validName(name)) {
       throw new ApiError(400, "image_asset_name", "A saved image's name is lowercase letters, digits, - and _ (up to 40 characters, starting with a letter or digit), like card or badge-gold.");
@@ -83,6 +84,7 @@ export class BotImageAssets {
     try { redrawn = await this.options.redraw(bytes); }
     catch (error) { return pictureFailure(error, bot, user); }
     const moderation = await scanPicture(redrawn.bytes, this.scanner, { bot, user });
+    await authorize();
 
     // Keep the original so cards retain their detail and transparency.
     const id = newImageAssetId(), key = imageAssetKey(bot, id, contentType);
@@ -141,18 +143,19 @@ export class BotImageAssets {
     return rows.map(row => row.name);
   }
 
-  async read(bot: string, name: unknown): Promise<{ bytes: Uint8Array; contentType: "image/png" | "image/jpeg"; width: number; height: number } | null> {
+  async read(bot: string, name: unknown, again = true): Promise<{ bytes: Uint8Array; contentType: "image/png" | "image/jpeg"; width: number; height: number } | null> {
     if (!validName(name)) return null;
     const { rows: [row] } = await this.options.db.query<{ object_key: string; content_type: ImageAsset["contentType"]; width: number; height: number }>(
       "select object_key, content_type, width, height from bot_image_assets where bot_id = $1 and name = $2", [bot, name]);
     if (!row) return null;
-    try {
-      const bytes = await this.options.objects.get(row.object_key);
-      return bytes ? { bytes, contentType: row.content_type, width: row.width, height: row.height } : null;
-    } catch (error) {
-      if ((error as { name?: string })?.name === "AccessDenied") return null;
-      throw error;
+    let bytes: Uint8Array | undefined;
+    try { bytes = await this.options.objects.get(row.object_key); }
+    catch (error) {
+      if ((error as { name?: string })?.name !== "AccessDenied") throw error;
     }
+    if (bytes) return { bytes, contentType: row.content_type, width: row.width, height: row.height };
+    // A replacement that committed after the row was read deletes the old object: read the new row once.
+    return again ? this.read(bot, name, false) : null;
   }
 
   async remove(bot: string, name: string, user: string): Promise<void> {

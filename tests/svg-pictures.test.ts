@@ -251,3 +251,17 @@ test("stored images are isolated by bot and page pictures by bot, server and liv
   await assert.rejects(resolveSvgPictures(card(live.id), previewHost), wrongScope);
   await assert.rejects(resolveSvgPictures(card(preview.id), liveHost), wrongScope);
 });
+
+test("the pictures' pixels, each placement counted, stay within the renderer's 4,194,304", async () => {
+  const big: SvgPicture = { contentType: "image/png", bytes: await sharp({
+    create: { width: 1500, height: 1500, channels: 3, background: "blue" },
+  }).png().toBuffer() };
+  const source = { asset: async () => big };
+  const one = await resolveSvgPictures(card("asset:card"), source, { bot: "b" });
+  assert.match(one.svg as string, /data:image\/png;base64,/);
+  await assert.rejects(resolveSvgPictures(card("asset:card", "asset:card"), source, { bot: "b" }), {
+    name: "RangeError",
+    message: "renderSvg's pictures add up to more than 4,194,304 pixels in one SVG (each placement counts). Use smaller saved images or fewer pictures.",
+  });
+  assert.ok(takeLimitHits().some(hit => hit.limit === "svg_picture_pixels" && hit.bot === "b" && hit.value === IMAGE_RENDER_LIMITS.maxPixels));
+});

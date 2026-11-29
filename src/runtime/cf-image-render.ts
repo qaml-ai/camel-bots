@@ -12,6 +12,7 @@
 import { imageInfo } from "./image-info.ts";
 import { svgHrefs } from "./svg-pictures.ts";
 import {
+  decodeXmlEntities,
   IMAGE_RENDER_LIMITS,
   normalizePngName,
   sanitizeSvg,
@@ -400,20 +401,27 @@ function adaptSvgForServiceBinding(prepared: PreparedSvg): {
 
   // 3. Extract inline raster `data:image/(png|jpeg|jpg);base64,...` inside `<image>` elements into `files`
   //    so `camelrun-v2-svg-renderer`'s strict `<image href="name">` file map works seamlessly.
+  //    The same picture placed twice is one file (the renderer takes 16 files).
   const files: Record<string, { data: string }> = {};
-  let imageIdx = 0;
+  const keys = new Map<string, string>();
   const parts: string[] = [];
   let pos = 0;
   for (const { tag, value, start, end } of svgHrefs(svg)) {
     if (tag.split(":").pop() !== "image") continue;
-    const data = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i.exec(value)?.[1];
-    if (!data) continue;
-    const key = `img_${imageIdx++}`;
-    files[key] = { data: data.replace(/\s+/g, "") };
+    // As sanitizeSvg read it: entities decoded, trimmed.
+    const raw = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i.exec(decodeXmlEntities(value).trim())?.[1];
+    if (!raw) continue;
+    const data = /\s/.test(raw) ? raw.replace(/\s+/g, "") : raw;
+    let key = keys.get(data);
+    if (!key) {
+      key = `img_${keys.size}`;
+      keys.set(data, key);
+      files[key] = { data };
+    }
     parts.push(svg.slice(pos, start), key);
     pos = end;
   }
-  if (!imageIdx) return { svg };
+  if (!keys.size) return { svg };
   parts.push(svg.slice(pos));
   return { svg: parts.join(""), files };
 }

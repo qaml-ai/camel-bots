@@ -2,7 +2,8 @@ import type { BotImageAssets } from "../api/image-assets.ts";
 import type { PagePictures } from "../api/page-pictures.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import type { BotHost, SvgPicture } from "../types.ts";
-import { checkSvgBytes, decodeXmlEntities } from "./image-render.ts";
+import { IMAGE_RENDER_LIMITS, checkSvgBytes, decodeXmlEntities } from "./image-render.ts";
+import { imageInfo } from "./image-info.ts";
 import { pictureType } from "./picture.ts";
 
 export const SVG_PICTURE_LIMITS = Object.freeze({ refs: 16, bytes: 8 * 1024 * 1024, avatarBytes: 1024 * 1024, avatarMs: 3_000 });
@@ -166,7 +167,7 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
     throw new RangeError(`renderSvg takes at most 16 pictures (asset:, pic_ and Discord links) in one SVG; this one has ${refs.size}.`);
   }
 
-  let bytes = 0;
+  let bytes = 0, pixels = 0;
   const inline = (key: string, picture: SvgPicture) => {
     const ref = refs.get(key)!;
     // Read a picture once, but each placement copies its bytes into the SVG.
@@ -174,6 +175,13 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
     if (bytes > SVG_PICTURE_LIMITS.bytes) {
       limitHit("svg_picture_bytes", bot, null, SVG_PICTURE_LIMITS.bytes);
       throw new RangeError("renderSvg's pictures add up to more than 8 MB in one SVG. Use smaller saved images.");
+    }
+    // The renderer decodes each placement, within 4,194,304 pixels in all: say so here, in words, and alike on Node.
+    const info = imageInfo(picture.bytes);
+    pixels += (info ? info.width * info.height : 0) * ref.uses;
+    if (pixels > IMAGE_RENDER_LIMITS.maxPixels) {
+      limitHit("svg_picture_pixels", bot, null, IMAGE_RENDER_LIMITS.maxPixels);
+      throw new RangeError("renderSvg's pictures add up to more than 4,194,304 pixels in one SVG (each placement counts). Use smaller saved images or fewer pictures.");
     }
     const { buffer, byteOffset, byteLength } = picture.bytes;
     ref.uri = `data:${picture.contentType};base64,${Buffer.from(buffer, byteOffset, byteLength).toString("base64")}`;

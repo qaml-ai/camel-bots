@@ -35,6 +35,7 @@ export interface RenderedPng {
  * When registered (e.g. via `cf-image-render.ts` in Cloudflare Workers), native `sharp` is never loaded.
  */
 export interface ImageRenderOverride {
+  /** Gets the SVG unsanitized: it must run sanitizeSvg itself (with `internal.maxSvgBytes`), as createCfSvgRenderer does. */
   renderSvgToPng?: (svg: string, options?: RenderSvgOptions, internal?: { maxSvgBytes?: number }) => Promise<RenderedPng>;
   encodeRgbaToPng?: (rgba: Uint8Array, width: number, height: number) => Promise<RenderedPng>;
 }
@@ -369,7 +370,7 @@ export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}
     background = options.background.trim();
   }
 
-  const sanitized = sanitizeSvg(svg, { maxBytes: internal.maxSvgBytes });
+  // The override sanitizes the SVG itself (createCfSvgRenderer does): once is enough for an SVG of inlined pictures.
   if (imageRenderOverride?.renderSvgToPng) {
     return imageRenderOverride.renderSvgToPng(svg, {
       ...(width !== undefined ? { width } : {}),
@@ -378,6 +379,7 @@ export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}
       ...(options.name !== undefined ? { name: options.name } : {}),
     }, internal);
   }
+  const sanitized = sanitizeSvg(svg, { maxBytes: internal.maxSvgBytes });
   const s = await getSharp();
 
   let meta: sharp.Metadata;

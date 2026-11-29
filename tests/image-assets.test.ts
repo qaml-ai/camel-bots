@@ -306,3 +306,27 @@ test("owners and editors manage images from their own workspaces, and managers c
     () => off.remove_image_asset.execute({ bot, name: "card" }, owner),
   ]) await assert.rejects(async () => call(), { message: "Saved images aren't available here." });
 });
+
+test("access is checked again after the scan, and a read follows a replacement that swapped the object", async t => {
+  const bot = "rechecked", { assets, objects } = await fixture(bot);
+  const removed = Object.assign(new Error("The person no longer works on it"), {});
+  await assert.rejects(assets.save(bot, EDITOR, "card", png, async () => { throw removed; }), removed);
+  assert.deepEqual(await assets.names(bot), []);
+  assert.equal(objects.objects.size, 0);
+
+  await assets.save(bot, OWNER, "card", png);
+  const first = [...objects.objects.keys()][0]!;
+  // The render read the row before the replacement committed; the old object is gone when it reads storage.
+  const get = objects.get.bind(objects);
+  let swapped = false;
+  t.mock.method(objects, "get", async (key: string) => {
+    if (key === first && !swapped) {
+      swapped = true;
+      await assets.save(bot, OWNER, "card", jpeg);
+    }
+    return get(key);
+  });
+  const read = await assets.read(bot, "card");
+  assert.equal(read?.contentType, "image/jpeg");
+  assert.deepEqual(Buffer.from(read!.bytes), jpeg);
+});

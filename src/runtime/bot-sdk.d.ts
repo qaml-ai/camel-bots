@@ -1067,7 +1067,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        * the textbox (not on tspans), never set `direction` or `unicode-bidi`, and XML-escape every value
        * (`&`, `<`, `>`, `"`, `'`). Devanagari draws as `?` for now.
        *
-       * `<image href>` takes `#fragment` refs, inline `data:image/(png|jpeg|webp|gif);base64,...` URIs, and:
+       * `<image href>` takes `#fragment` refs, inline `data:image/png` or `image/jpeg` base64 URIs, and:
        * - `asset:NAME`: a picture saved for this bot (camel-builder's `save_image_asset`), like a card's template;
        * - a `pic_` id: a picture this server's admins picked in a `type: "picture"` setting, in that server's events
        *   (a test run's own pictures in a test run);
