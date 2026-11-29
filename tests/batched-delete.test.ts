@@ -11,7 +11,7 @@ test("deleteBatched removes a backlog in bounded statements and leaves the fresh
   await db.query("insert into webhook_budgets (scope, day) values ('fresh', current_date)");
   const sizes: number[] = [];
   const spy = { query: async (sql: string, params?: unknown[]) => { const r = await db.query(sql, params); sizes.push(r.rowCount ?? 0); return r; } };
-  const gone = await deleteBatched(spy, "webhook_budgets", "s.day < current_date - 1", [], { batch: 10 });
+  const gone = await deleteBatched(spy as unknown as Parameters<typeof deleteBatched>[0], "webhook_budgets", "s.day < current_date - 1", [], { batch: 10 });
   assert.equal(gone, 25);
   assert.deepEqual(sizes, [10, 10, 5]);
   assert.equal((await db.query("select count(*)::int as n from webhook_budgets")).rows[0].n, 1);
