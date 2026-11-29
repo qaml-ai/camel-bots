@@ -37,6 +37,7 @@ import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH } from "../app/bui
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
+import { registerBillingRoutes } from "./billing.ts";
 import { ClientLimit, clientNetwork } from "./client-limit.ts";
 import { APP_ERROR_PER_CLIENT, routeOf } from "../ops/events.ts";
 import type { Help } from "./help.ts";
@@ -72,6 +73,7 @@ const ActivityPageDataInput = PublicPageDataInput.partial({ guild: true }).meta(
 const ActivityPageCallInput = PublicPageCallInput.partial({ guild: true }).meta({ id: "ActivityPageCallInput" });
 
 export interface ApiConfig {
+  stripePurchases?: import("../app/stripe-purchases.ts").StripePurchases;
   /** The clock the per-minute client limits read (default Date.now): a test pins it, so a minute never rolls mid-test. */
   now?: () => number;
   publicLinks?: PublicLinks;
@@ -322,6 +324,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
+  registerBillingRoutes(route, { signedIn, stripePurchases: config.stripePurchases });
 
   /**
    * A sign-in with Discord starting: to Discord's page, with the cookie that marks this browser as the one it started

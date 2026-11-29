@@ -105,7 +105,7 @@ export type OpsEventKind =
   | "alarms_repaired"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
-  | "credit_skus_wrong" | "purchase_event_abandoned"
+  | "credit_skus_wrong" | "purchase_event_abandoned" | "stripe_event_abandoned" | "stripe_dispute_clawback"
   | "referral_refused" | "reward_blocked" | "reward_unblocked"
   | "creator_approved" | "creator_declined" | "creator_removed" | "creator_extended"
   // The plan-lots migration applied (2026-11-03, since removed): who, and how many months marked or failed.
