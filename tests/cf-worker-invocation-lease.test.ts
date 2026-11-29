@@ -91,3 +91,24 @@ test("join past the local deadline renews a live heartbeat, and fences on an exp
   assert.equal(ownership.sessionId, taken.claim.session);
   await ownership.close();
 });
+
+test("the inbox, money and ops leases of one invocation each hold their own `nodes` row, so the sweep keeps its inbox rows", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const session = "cf-worker-same-invocation";
+  // The names worker-node.ts gives them: one `nodes` row per name, so sharing one would replace the inbox's session.
+  const inboxLease = new Ownership(db, { node: `${session}-inbox`, ttlMs: 16 * 60_000 });
+  const moneyLease = new Ownership(db, { node: `${session}-money`, ttlMs: 60_000 });
+  const opsLease = new Ownership(db, { node: `${session}-ops`, ttlMs: 60_000 });
+  await inboxLease.join();
+  await db.query("insert into event_inbox (key, events, node, session) values ('k-same', '[]', $1, $2)", [inboxLease.node, inboxLease.sessionId]);
+  await moneyLease.start();
+  await opsLease.start();
+  assert.equal((await db.query("select count(*)::int as n from nodes where node like $1", [`${session}-%`])).rows[0]!.n, 3);
+  assert.equal(await abandoned(db, "k-same"), false, "ops and money leases in the same invocation do not make the inbox row a dead node's");
+  await moneyLease.close();
+  await opsLease.close();
+  assert.equal(await abandoned(db, "k-same"), false, "closing them leaves the inbox lease alone");
+  await inboxLease.close();
+  assert.equal(await abandoned(db, "k-same"), true);
+});

@@ -328,7 +328,7 @@ const SENT_RETENTION_MS = 30 * 24 * 3600_000;
  * collapsed to the lease's TTL. Longer than a request or a queue job normally runs; a dead invocation's rows wait this
  * long for another. `close` leaves at once.
  */
-const INVOCATION_LEASE_MS = 3 * 60_000;
+const INVOCATION_LEASE_MS = 16 * 60_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
 const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
@@ -1537,7 +1537,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   };
 
   // This invocation's place in the cluster (INVOCATION_LEASE_MS): what the inbox, DM asks and the purchases' lease name.
-  const lease = db ? new Ownership(db, { node: sessionId, ttlMs: INVOCATION_LEASE_MS }) : undefined;
+  const lease = db ? new Ownership(db, { node: `${sessionId}-inbox`, ttlMs: INVOCATION_LEASE_MS }) : undefined;
   if (db && lease) {
     const invocation = lease;
     inbox = new WorkerInbox({
@@ -1791,7 +1791,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(madeWithOff ? { madeWithOff } : {}),
     });
     runMoneyTickImpl = (now = new Date()) => {
-      const lease = new Ownership(db, { node: sessionId, ttlMs: MONEY_TICK_LEASE_MS });
+      const lease = new Ownership(db, { node: `${sessionId}-money`, ttlMs: MONEY_TICK_LEASE_MS });
       return runMoneyTick({ db, ownership: lease, mode: moneyJobsMode(env.MONEY_JOBS), jobs: moneyJobs, now });
     };
 
@@ -2307,7 +2307,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (templateUpdates) {
       const updates = templateUpdates;
       runTemplateUpdatesSweep = async () => {
-        const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+        const lease = new Ownership(db, { node: `${sessionId}-templates`, ttlMs: OPS_TICK_LEASE_MS });
         try {
           await lease.start();
           await new TemplateUpdatesSweep({ updates, ownership: lease,
@@ -2709,9 +2709,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
       });
-      ownerNotices = notices(new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS }));
+      ownerNotices = notices(new Ownership(db, { node: `${sessionId}-notices`, ttlMs: OPS_TICK_LEASE_MS }));
       runOwnerNotices = async () => {
-        const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+        const lease = new Ownership(db, { node: `${sessionId}-notices`, ttlMs: OPS_TICK_LEASE_MS });
         try {
           await lease.start();
           await notices(lease).run();
@@ -2827,7 +2827,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     runOpsTickImpl = (now = new Date()) => {
       // This tick's own registration, named after the invocation: the watcher takes `ops:watcher` through it and the
       // tick closes it when done (src/ops/tick.ts says why one name per tick).
-      const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_TICK_LEASE_MS });
+      const lease = new Ownership(db, { node: `${sessionId}-ops`, ttlMs: OPS_TICK_LEASE_MS });
       const healer = buildHealer();
       // No `credits`/`usage` reads here: the `ops_spend_refresh` job keeps camelrun_spend, the meter and builder spend.
       const watcher = new OpsWatcher({
@@ -2854,7 +2854,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       });
     };
     refreshOpsServers = (now = new Date()) => {
-      const lease = new Ownership(db, { node: sessionId, ttlMs: OPS_SERVERS_LEASE_MS });
+      const lease = new Ownership(db, { node: `${sessionId}-servers`, ttlMs: OPS_SERVERS_LEASE_MS });
       return runOpsServersRefresh({
         db,
         ownership: lease,
