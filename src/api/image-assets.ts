@@ -1,0 +1,184 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { CamelRun } from "../app/camelrun.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { imageInfo } from "../runtime/image-info.ts";
+import { PICTURE_WORDS, pictureType, type RedrawnPicture } from "../runtime/picture.ts";
+import { PictureScanner } from "../runtime/picture-scan.ts";
+import type { ObjectStore } from "../storage/object-store.ts";
+import { recordChange } from "./bot-changes.ts";
+import { ApiError, notFound } from "./http.ts";
+import { pictureFailure, scanPicture } from "./page-pictures.ts";
+
+export const IMAGE_ASSET_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+export const IMAGE_ASSET_LIMITS = Object.freeze({ bytes: 5 * 1024 * 1024, side: 2048, pixels: 3_000_000, count: 50, totalBytes: 100 * 1024 * 1024 });
+
+const validName = (name: unknown): name is string => typeof name === "string" && IMAGE_ASSET_NAME.test(name);
+
+export type ImageAsset = {
+  name: string; contentType: "image/png" | "image/jpeg"; width: number; height: number; sizeBytes: number; createdAt: string;
+};
+
+export function newImageAssetId(): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+  return "ast_" + [...randomBytes(26)].map(byte => alphabet[byte & 31]).join("");
+}
+
+export const imageAssetKey = (bot: string, id: string, contentType: ImageAsset["contentType"]) =>
+  `image-assets/${bot}/${id}.${contentType === "image/png" ? "png" : "jpg"}`;
+
+type ImageAssetOptions = {
+  db: Db; objects: ObjectStore; redraw: (bytes: Uint8Array) => Promise<RedrawnPicture>;
+  camelRun?: Pick<CamelRun, "moderateImage">; scanTimeoutMs?: number;
+};
+
+const botName = "coalesce((select name from discord_bots where bot = $1), $1)";
+const lockAssets = (sql: Sql, bot: string) => sql.query("select pg_advisory_xact_lock(hashtext('image-assets:' || $1))", [bot]);
+
+export class BotImageAssets {
+  private readonly options: ImageAssetOptions;
+  private readonly scanner: PictureScanner;
+
+  constructor(options: ImageAssetOptions) {
+    this.options = options;
+    this.scanner = new PictureScanner(options.camelRun, options.scanTimeoutMs);
+  }
+
+  private async quota(sql: Pick<Sql, "query">, bot: string, user: string, name: string, sizeBytes: number) {
+    const { rows: [usage] } = await sql.query<{ count: number; bytes: number; name: string }>(`
+      select count(*)::int as count, coalesce(sum(size_bytes), 0)::int as bytes, ${botName} as name
+      from bot_image_assets where bot_id = $1 and name <> $2`, [bot, name]);
+    if (usage.count >= IMAGE_ASSET_LIMITS.count) {
+      limitHit("image_assets_count", bot, user, IMAGE_ASSET_LIMITS.count);
+      throw new ApiError(429, "image_assets_limit", `${usage.name} has 50 saved images. Remove one first (remove_image_asset).`);
+    }
+    if (usage.bytes + sizeBytes > IMAGE_ASSET_LIMITS.totalBytes) {
+      limitHit("image_assets_bytes", bot, user, IMAGE_ASSET_LIMITS.totalBytes);
+      throw new ApiError(429, "image_assets_limit", `${usage.name}'s saved images use 100 MB. Remove one first (remove_image_asset).`);
+    }
+  }
+
+  async save(bot: string, user: string, name: string, bytes: Uint8Array): Promise<ImageAsset & { replaced: boolean }> {
+    const { db, objects } = this.options;
+    if (!validName(name)) {
+      throw new ApiError(400, "image_asset_name", "A saved image's name is lowercase letters, digits, - and _ (up to 40 characters, starting with a letter or digit), like card or badge-gold.");
+    }
+    const contentType = pictureType(bytes);
+    if (contentType !== "image/png" && contentType !== "image/jpeg") throw new ApiError(400, "image_asset_type", "Save a PNG or JPEG picture. Convert this one first.");
+    const sizeBytes = bytes.byteLength;
+    if (sizeBytes > IMAGE_ASSET_LIMITS.bytes) {
+      limitHit("image_asset_bytes", bot, user, IMAGE_ASSET_LIMITS.bytes);
+      throw new ApiError(413, "image_asset_bytes", "That picture is over 5 MB. Use a smaller one.");
+    }
+    const info = imageInfo(bytes);
+    if (!info) throw new ApiError(400, "image_asset_corrupt", PICTURE_WORDS.corrupt);
+    const { width, height } = info;
+    const overSide = Math.max(width, height) > IMAGE_ASSET_LIMITS.side;
+    if (overSide || width * height > IMAGE_ASSET_LIMITS.pixels) {
+      limitHit(overSide ? "image_asset_side" : "image_asset_pixels", bot, user, overSide ? IMAGE_ASSET_LIMITS.side : IMAGE_ASSET_LIMITS.pixels);
+      throw new ApiError(400, "image_asset_pixels", `That picture is ${width} by ${height} pixels. A saved image is at most 2048 pixels a side and 3,000,000 pixels in all (2000 by 1500 fits): use a smaller one.`);
+    }
+    await this.quota(db, bot, user, name, sizeBytes);
+    let redrawn: RedrawnPicture;
+    try { redrawn = await this.options.redraw(bytes); }
+    catch (error) { return pictureFailure(error, bot, user); }
+    const moderation = await scanPicture(redrawn.bytes, this.scanner, { bot, user });
+
+    // Keep the original so cards retain their detail and transparency.
+    const id = newImageAssetId(), key = imageAssetKey(bot, id, contentType);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    let oldKey: string | undefined;
+    let createdAt: Date;
+    try {
+      await objects.put(key, bytes);
+      createdAt = await transaction(db, async sql => {
+        await lockAssets(sql, bot);
+        // A delete may already have emptied this bot's objects while the scan was running.
+        if (!(await sql.query("select 1 from app_bots where bot = $1 and deleting_at is null for key share", [bot])).rowCount) throw notFound("No such bot");
+        await this.quota(sql, bot, user, name, sizeBytes);
+        const { rows: [old] } = await sql.query<{ object_key: string }>(
+          "select object_key from bot_image_assets where bot_id = $1 and name = $2 for update", [bot, name]);
+        oldKey = old?.object_key;
+        if (old) await sql.query("delete from bot_image_assets where bot_id = $1 and name = $2", [bot, name]);
+        const { rows: [row] } = await sql.query<{ created_at: Date }>(`insert into bot_image_assets
+          (id, bot_id, name, content_type, width, height, size_bytes, sha256, object_key, moderation_id, moderation_sexual, created_by)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning created_at`,
+          [id, bot, name, contentType, width, height, sizeBytes, sha256, key, moderation.id, moderation.category_scores.sexual, user]);
+        return row.created_at;
+      });
+    } catch (error) {
+      // A lost COMMIT acknowledgement can leave the new row live.
+      const { rows: [row] } = await db.query<{ created_at: Date }>("select created_at from bot_image_assets where id = $1", [id]);
+      if (!row) {
+        await objects.delete(key);
+        throw error;
+      }
+      createdAt = row.created_at;
+    }
+    if (oldKey !== undefined) {
+      try { await objects.delete(oldKey); }
+      catch (error) {
+        console.error(JSON.stringify({ type: "image_asset_old_object_delete_failed", bot, key: oldKey,
+          error: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+    const replaced = oldKey !== undefined;
+    await recordChange(db, bot, user, "image_asset_saved", { name, replaced });
+    return { name, contentType, width, height, sizeBytes, createdAt: createdAt.toISOString(), replaced };
+  }
+
+  async list(bot: string): Promise<{ assets: ImageAsset[]; used: number; max: number; bytes: number; maxBytes: number }> {
+    const { rows } = await this.options.db.query<Omit<ImageAsset, "createdAt"> & { created_at: Date }>(`
+      select name, content_type as "contentType", width, height, size_bytes as "sizeBytes", created_at
+      from bot_image_assets where bot_id = $1 order by name`, [bot]);
+    const assets = rows.map(({ created_at, ...asset }) => ({ ...asset, createdAt: created_at.toISOString() }));
+    return { assets, used: assets.length, max: IMAGE_ASSET_LIMITS.count,
+      bytes: assets.reduce((sum, asset) => sum + asset.sizeBytes, 0), maxBytes: IMAGE_ASSET_LIMITS.totalBytes };
+  }
+
+  async names(bot: string): Promise<string[]> {
+    const { rows } = await this.options.db.query<{ name: string }>("select name from bot_image_assets where bot_id = $1 order by name", [bot]);
+    return rows.map(row => row.name);
+  }
+
+  async read(bot: string, name: unknown): Promise<{ bytes: Uint8Array; contentType: "image/png" | "image/jpeg"; width: number; height: number } | null> {
+    if (!validName(name)) return null;
+    const { rows: [row] } = await this.options.db.query<{ object_key: string; content_type: ImageAsset["contentType"]; width: number; height: number }>(
+      "select object_key, content_type, width, height from bot_image_assets where bot_id = $1 and name = $2", [bot, name]);
+    if (!row) return null;
+    try {
+      const bytes = await this.options.objects.get(row.object_key);
+      return bytes ? { bytes, contentType: row.content_type, width: row.width, height: row.height } : null;
+    } catch (error) {
+      if ((error as { name?: string })?.name === "AccessDenied") return null;
+      throw error;
+    }
+  }
+
+  async remove(bot: string, name: string, user: string): Promise<void> {
+    const { db, objects } = this.options;
+    await transaction(db, async sql => {
+      await lockAssets(sql, bot);
+      const { rows: [row] } = await sql.query<{ object_key: string }>(
+        "select object_key from bot_image_assets where bot_id = $1 and name = $2 for update", [bot, validName(name) ? name : null]);
+      if (!row) {
+        const { rows: [found] } = await sql.query<{ name: string }>(`select ${botName} as name`, [bot]);
+        throw notFound(`${found.name} has no saved image named ${name}.`);
+      }
+      await objects.delete(row.object_key);
+      await sql.query("delete from bot_image_assets where bot_id = $1 and name = $2", [bot, name]);
+    });
+    await recordChange(db, bot, user, "image_asset_removed", { name });
+  }
+
+  async removeAll(bot: string): Promise<number> {
+    const { db, objects } = this.options;
+    return transaction(db, async sql => {
+      await lockAssets(sql, bot);
+      const { rows } = await sql.query<{ object_key: string }>("select object_key from bot_image_assets where bot_id = $1 for update", [bot]);
+      for (const row of rows) await objects.delete(row.object_key);
+      await sql.query("delete from bot_image_assets where bot_id = $1", [bot]);
+      return rows.length;
+    });
+  }
+}

@@ -2,6 +2,7 @@ import { AppDmStops } from "../discord/dm-stops.ts";
 import { choseForDm } from "../discord/camel-app-rules.ts";
 import { publicServers, type PublicConsent } from "../discord/public-consent.ts";
 import { strangerSql } from "../api/guild-access.ts";
+import type { BotImageAssets } from "../api/image-assets.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
@@ -152,6 +153,8 @@ export interface DispatcherOptions {
   resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   publicUrl?: string;
   copies?: ServerCopies;
+  /** The bot's saved pictures for ctx.images.renderSvg. */
+  imageAssets?: Pick<BotImageAssets, "read" | "names">;
   /**
    * A bot's Discord and fetch caps across the processes serving it: `sync` joins what they took to this process's
    * windows before the bot's event runs, and publishes this process's after it (cloudflare-worker/src/bot-limits-do.ts).

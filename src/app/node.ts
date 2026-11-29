@@ -40,6 +40,7 @@ import { BUNDLE_LIMITS, LocalWorkerdExec, workerdExec, type CodeExecutor, type W
 import { Ownership, S3ObjectStore, WorkerdBotStore, type BotStoreLike, type ObjectStore } from "../storage/index.ts";
 import { S3Client } from "@aws-sdk/client-s3";
 import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
+import { BotImageAssets } from "../api/image-assets.ts";
 import { PictureWorker } from "../runtime/pictures.ts";
 import { pictureBodyLimit } from "../runtime/picture.ts";
 import { refuseLargePicture } from "../api/picture-upload.ts";
@@ -743,6 +744,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let pictureCleanup: PictureCleanup | undefined;
   const pictureBucket = process.env.PAGES_PICTURE_BUCKET;
   let pagePictures: PagePictures | undefined;
+  let imageAssets: BotImageAssets | undefined;
   if (pictureBucket) {
     const pictureEndpoint = process.env.PAGES_PICTURE_ENDPOINT?.trim();
     const picturePrefix = process.env.PAGES_PICTURE_PREFIX ?? "";
@@ -768,6 +770,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     started.push(() => { void worker.close(); });
     pagePictures = new PagePictures({ db, objects, host: await objects.host(), camelRun: new CamelRun(camelRunConfig),
       sign: (key, type, seconds) => objects.signedGet(key, type, seconds), redraw: bytes => worker.redraw(bytes) });
+    imageAssets = new BotImageAssets({ db, objects, redraw: bytes => worker.redraw(bytes), camelRun: new CamelRun(camelRunConfig) });
     pictureCleanup = new PictureCleanup(pagePictures, ownership);
     pictureCleanup.start();
     const cleanup = pictureCleanup;
@@ -861,7 +864,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }) : undefined;
   const copies = new PgServerCopies({ db, directory, rest, ...(apps ? { apps } : {}), sharedAppId: config.discord.applicationId, server: new PreviewServer(db) });
   const dispatcher = new Dispatcher({
-    copies, testServers, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    copies, imageAssets, testServers, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(analytics ? { analytics } : {}),
     ...(twitch ? { twitch } : {}),
@@ -1056,7 +1059,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     firstUsers = hellos;
     const bots: Bots = new Bots({
       tierGates,
-      copies,
+      copies, imageAssets,
       voiceLibrary: new CamelRun(camelRun),
       db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
@@ -1078,6 +1081,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     publicLinks = new PublicLinks({ db, bots, tierGates, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     builder = new Builder({
       tierGates,
+      imageAssets,
       afterTransfer: bot => [appGateways?.reconcile(), agents.ownershipChanged(bot), madeWithOff?.apply([bot])],
       sharedActivity: activityLaunch.sharedKnown,
       qualifyReferral: owner => referrals.qualify(owner),

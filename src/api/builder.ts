@@ -11,6 +11,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, DiscordApiError, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference, searchSdkReference } from "./sdk-reference.ts";
+import { IMAGE_ASSET_LIMITS, type BotImageAssets } from "./image-assets.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
 import type { BotManifest } from "../types.ts";
 import { APPROVED_TOOLS, editorApprovalReason, otherServerReason, unknownBotReason } from "../shared/card-answers.ts";
@@ -133,6 +134,8 @@ export interface BuilderConfig {
   creditLedger?: Pick<import("../app/credit-ledger.ts").CreditLedger, "today">;
   db: Db;
   bots: Bots;
+  /** The saved pictures a bot's cards can draw. */
+  imageAssets?: BotImageAssets;
   auth: Auth;
   camelRun: { url: string; apiKey: string; fetch?: typeof globalThis.fetch };
   v2Tenant?: BuilderV2Tenant;
@@ -3775,6 +3778,10 @@ export class Builder {
 
   toolset() {
     const { bots, db } = this.config;
+    const imageAssets = () => {
+      if (!this.config.imageAssets) throw new Error("Saved images aren't available here.");
+      return this.config.imageAssets;
+    };
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     const pageApproval = "The card is the person's approval. Never ask in words. Don't call again after a decline.";
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
@@ -4483,6 +4490,53 @@ export class Builder {
             bot: { id: found.id, name: after.name }, changed, ...(after.name !== found.name ? { renamedFrom: found.name } : {}),
             emoji: after.avatarEmoji, description: after.description, voice: after.voice, status: after.status, app: after.app && { id: after.app.id, name: after.app.name },
           };
+        },
+      }),
+      save_image_asset: tool({
+        description: "Save a PNG or JPEG a bot's cards draw on (a card template, a badge, a logo) from a file in your workspace: the person's attachment or a draw_picture result. The bot's code shows it with <image href=\"asset:NAME\"> in ctx.images.renderSvg. Saving under a name it already has replaces that picture at once, live too. At most 5 MB, 2048 pixels a side and 3,000,000 pixels in all; 50 per bot. Look at the file with view_image to place text and avatars on it.",
+        input: schema.Object({ bot,
+          name: schema.String({ description: "Lowercase letters, digits, - and _, up to 40 characters, like card or badge-gold" }),
+          path: schema.String({ description: "The file's path under /workspace" }),
+        }),
+        timeoutMs: 90_000,
+        execute: async (args, context) => {
+          const caller = await this.caller(context.identity);
+          const found = await this.botFor(caller.owner, args.bot);
+          await this.accessTo(caller.owner, found);
+          const assets = imageAssets();
+          if (!args.path.startsWith(`${WORKSPACE}/`) || !agentFilePath(args.path) || args.path.includes("\\")) {
+            throw new Error("Pass a file under /workspace: the person's attachment or a drawing.");
+          }
+          let data: Uint8Array;
+          try { data = (await this.agentFile(caller.agent, args.path, IMAGE_ASSET_LIMITS.bytes)).data; }
+          catch (error) {
+            if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
+            limitHit("image_asset_bytes", found.id, caller.owner, IMAGE_ASSET_LIMITS.bytes);
+            throw new Error("That picture is over 5 MB. Use a smaller one, or draw_picture a new one.");
+          }
+          const { name, width, height, sizeBytes, replaced } = await assets.save(found.id, caller.owner, args.name, data);
+          return { bot: found, name, width, height, sizeBytes, reference: "asset:" + name, ...(replaced ? { replaced: true } : {}) };
+        },
+      }),
+      list_image_assets: tool({
+        description: "The pictures a bot has saved for its cards (save_image_asset): each one's name, size in pixels and reference (asset:NAME). Reads only.",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const actor = await this.actor(context.identity);
+          const found = await this.actorBot(actor, args.bot);
+          const { assets, used, max } = await imageAssets().list(found.id);
+          return { bot: found, assets: assets.map(({ name, width, height, sizeBytes }) => ({ name, width, height, sizeBytes, reference: "asset:" + name })), used, max };
+        },
+      }),
+      remove_image_asset: tool({
+        description: "Remove one of a bot's saved pictures by name when the person asks. Cards whose code still uses asset:NAME fail until you save a picture under that name again or change the code.",
+        input: schema.Object({ bot, name: schema.String() }),
+        execute: async (args, context) => {
+          const caller = await this.caller(context.identity);
+          const found = await this.botFor(caller.owner, args.bot);
+          await this.accessTo(caller.owner, found);
+          await imageAssets().remove(found.id, args.name, caller.owner);
+          return { bot: found, removed: args.name };
         },
       }),
       save_file: tool({

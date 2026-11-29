@@ -263,6 +263,7 @@ import { ContactEmails } from "../../src/api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../../src/api/help.ts";
 import { creatorApplicationEmail, creatorVideoEmail } from "../../src/api/help-emails.ts";
 import { PagePictures } from "../../src/api/page-pictures.ts";
+import { BotImageAssets } from "../../src/api/image-assets.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../../src/api/agent-tools.ts";
 import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../../src/api/roblox-link.ts";
 import { signinClientFromEnv, webSigninClient } from "../../src/api/discord-signin.ts";
@@ -1898,6 +1899,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let feeds: Feeds | undefined;
   let webhooks: Webhooks | undefined;
   let pagePictures: PagePictures | undefined;
+  let imageAssets: BotImageAssets | undefined;
   let apps: DiscordApps | undefined;
   let personas: Personas | undefined;
   let authorizations: BotAuthorizations | undefined;
@@ -2372,6 +2374,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         sign: (key, type, seconds) => picturesStore.signedGet(key, type, seconds),
         redraw: redrawPicture,
       });
+      imageAssets = new BotImageAssets({
+        db,
+        objects: picturesStore,
+        redraw: redrawPicture,
+        camelRun: new CamelRun(camelRunConfig),
+      });
     }
 
     previewFiles =
@@ -2565,6 +2573,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         tierGates: tierGatesMode,
         team,
         copies,
+        imageAssets,
         testServers,
         publicUrl,
         ...(botLimits ? { limits: botLimits } : {}),
@@ -2840,6 +2849,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       dispatcher ??
       new Dispatcher({
         copies,
+        imageAssets,
         testServers,
         publicUrl,
         node: nodeName,
@@ -2878,6 +2888,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     bots = new Bots({
       tierGates,
       copies,
+      imageAssets,
       voiceLibrary: new CamelRun(camelRunConfig),
       db,
       webhooks,
@@ -2959,6 +2970,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       }
       builder = new Builder({
         background: options.background,
+        imageAssets,
         afterTransfer: bot => [agents!.ownershipChanged(bot), madeWithOff?.apply([bot])],
         sharedActivity: activityLaunch.sharedKnown,
         qualifyReferral,
