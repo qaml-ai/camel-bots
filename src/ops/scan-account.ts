@@ -50,7 +50,9 @@ export async function manageScanAccount(db: Db, request: ScanAccountAction, node
       }
       // Pending OAuth codes carry the owner in JSON and have no grant foreign key.
       await sql.query("delete from mcp_tokens where kind = 'code' and data->>'owner' = $1", [account.id]);
-      // Sessions, scan tokens, and OAuth grants cascade from the account. Access and refresh tokens cascade from grants.
+      await sql.query("delete from scan_login_tokens where user_id = $1", [account.id]);
+      await sql.query("delete from scan_accounts where user_id = $1", [account.id]);
+      // Sessions and OAuth grants cascade from the user. Access and refresh tokens cascade from grants.
       await sql.query("delete from users where id = $1", [account.id]);
       changed = true;
     }

@@ -20,14 +20,14 @@ const BOT = "b0123456789abcdef";
 const PUBLIC_URL = "https://bots.example";
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
-test("scan migrations can run while the live auth tables are being read", async () => {
+test("scan migrations can run while the live auth tables are being written", async () => {
   const { pool } = await testDatabase({ upTo: "202611292229" });
   const db = pool();
   const names = ["202611292230_scan_login_tokens.sql", "202611292237_scan_accounts.sql"];
   const directory = tempDir();
   for (const name of names) copyFileSync(join(MIGRATIONS, name), join(directory, name));
-  await transaction(db, async reader => {
-    await reader.query("lock table users, sessions in access share mode");
+  await transaction(db, async writer => {
+    await writer.query("lock table users, sessions in row exclusive mode");
     assert.deepEqual(await migrate(db, directory), names);
   });
 });
@@ -143,6 +143,8 @@ test("scan accounts are managed by name through the operator API", async t => {
     assert.equal((await post({ action: "remove", name: NAME })).status, 500);
     assert.equal((await auth.session(browser))?.user.id, account.id);
     assert.equal((await oauth.authenticate(`Bearer ${access}`))?.owner, account.id);
+    assert.equal((await db.query("select 1 from scan_accounts where user_id = $1", [account.id])).rowCount, 1);
+    assert.equal((await db.query("select 1 from scan_login_tokens where user_id = $1", [account.id])).rowCount, 2);
     assert.equal((await db.query("select 1 from mcp_tokens where sha256 = $1", [sha(code)])).rowCount, 1);
     await db.query("alter table ops_events drop constraint scan_account_test_audit");
 
@@ -150,6 +152,7 @@ test("scan accounts are managed by name through the operator API", async t => {
     assert.equal(await auth.session(browser), null);
     assert.equal(await oauth.authenticate(`Bearer ${access}`), undefined);
     assert.equal((await db.query("select 1 from sessions where user_id = $1", [account.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from scan_accounts where user_id = $1", [account.id])).rowCount, 0);
     assert.equal((await db.query("select 1 from scan_login_tokens where user_id = $1", [account.id])).rowCount, 0);
     assert.equal((await db.query("select 1 from mcp_grants where owner = $1", [account.id])).rowCount, 0);
     assert.equal((await db.query("select 1 from mcp_tokens where grant_id = $1 or sha256 = $2", [grant, sha(code)])).rowCount, 0);
