@@ -1267,7 +1267,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     })
     : undefined;
   const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(alarmRepair ? { alarmRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, ...(builder ? { builder } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
-    adminToken: config.ops?.adminToken, scanLogin: config.web?.scanLogin,
+    adminToken: config.ops?.adminToken, readTokens: config.ops?.readTokens, scanLogin: config.web?.scanLogin,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;

@@ -281,20 +281,38 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok((await response.json()).result.tools.some((tool: { name: string }) => tool.name === "scan_login_mint"));
     const both = { ...env, OPS_TOKEN: "test-ops-token" };
     assert.equal((await admin(both.OPS_TOKEN, both)).status, 401);
+    assert.equal((await admin(env.OPS_ADMIN_TOKEN, {
+      ...both, OPS_READ_TOKEN: `another-read-only-key, ${env.OPS_ADMIN_TOKEN}`,
+    })).status, 404);
+    assert.equal((await admin(` ${env.OPS_ADMIN_TOKEN}`, {
+      ...both, OPS_ADMIN_TOKEN: ` ${env.OPS_ADMIN_TOKEN}`, OPS_READ_TOKEN: env.OPS_ADMIN_TOKEN,
+    })).status, 404);
     assert.equal((await handleWorkerRequest(new Request("https://bots.camelai.com/ops/health", {
       headers: { authorization: `Bearer ${env.OPS_ADMIN_TOKEN}` },
     }), both, undefined, { db })).status, 401);
   });
 
-  it("keeps scan login off by default and rejects direct query redemption on the origin Worker", async () => {
+  it("keeps scan login off by default, reports missing bindings, and rejects direct query redemption", async (t) => {
     const db = makeMockDb(() => ({ rows: [] }));
     const env = makeMockWorkerEnv();
     const request = new Request("https://bots.camelai.com/__scan/login?t=unused-synthetic-token", {
       headers: { "cf-connecting-ip": "203.0.113.90" },
     });
     assert.equal((await handleWorkerRequest(request, env, undefined, { db })).status, 404);
+    const partial = { ...env, SESSION_SECRET: "test-session-secret-0123456789abcdef", SCAN_LOGIN_SECRET: "test-scan-secret" };
+    const log = t.mock.method(console, "log", () => {});
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await handleWorkerRequest(request, partial, undefined, { db })).status, 404);
+    }
+    const reports = log.mock.calls
+      .map(call => call.arguments[0])
+      .filter(line => typeof line === "string" && line.includes('"scan_login_off"'))
+      .map(line => JSON.parse(line));
+    assert.deepEqual(reports, [
+      { type: "scan_login_off", reason: "missing_bindings", missing: ["SCAN_LOGIN_USER", "SCAN_LOGIN_IPS"] },
+    ]);
     const response = await handleWorkerRequest(request, {
-      ...env, SESSION_SECRET: "test-session-secret-0123456789abcdef", SCAN_LOGIN_SECRET: "test-scan-secret",
+      ...partial,
       SCAN_LOGIN_USER: "scan_test", SCAN_LOGIN_IPS: "203.0.113.90/32",
     }, undefined, { db });
     assert.equal(response.status, 403);

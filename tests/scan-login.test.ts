@@ -92,6 +92,20 @@ test("scan login at the edge and on the app node", async t => {
     await noToken(response, token);
     assert.equal(response.status, 404);
   });
+  await t.test("the ingress Worker refuses subrequests before forwarding an IP assertion", async () => {
+    const token = await mint();
+    for (const [header, value] of [["cf-worker", "worker.example"], ["x-real-ip", CIDR_IP]]) {
+      const headers = { "cf-connecting-ip": CIDR_IP, [header]: value };
+      let reached = false;
+      const response = await handleScanLogin(new Request(url(PUBLIC_URL, token), { headers }),
+        { SCAN_LOGIN_SECRET: SECRET }, async () => {
+          reached = true;
+          return new Response(null);
+        });
+      await refused(response, token);
+      assert.equal(reached, false);
+    }
+  });
   await t.test("404 with scan login unset even when the web app is served", async () => {
     const node = await start("scan-login-off", auth);
     assert.equal((await fetch(node.url)).status, 200);

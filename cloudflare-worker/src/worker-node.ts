@@ -1380,6 +1380,7 @@ const presenceBudget = new PresenceBudget();
 const sharedActivityState: ActivityState = {};
 // Worker nodes are constructed per request. Keep the scan rate-limit window across requests in this isolate.
 let scanLoginLimit: ClientLimit | undefined;
+let lastScanLoginOff: string | undefined;
 const SHARED_ACTIVITY_MAX_AGE_MS = 10 * 60_000;
 /** How long GET /api/me and camel-builder's tools wait for that read in a new isolate. */
 const SHARED_ACTIVITY_WARM_MS = 1_500;
@@ -2941,13 +2942,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         : {}),
     });
 
-    const readTokens = env.OPS_READ_TOKEN
-      ? OpsReadTokens.from(
-          env.OPS_READ_TOKEN.split(",")
-            .map((t) => t.trim())
-            .filter(Boolean),
-        )
-      : null;
+    const opsReadTokens = (env.OPS_READ_TOKEN ?? "").split(",").map(token => token.trim()).filter(Boolean);
+    const readTokens = OpsReadTokens.from(opsReadTokens);
 
     const activity =
       vault && sharedAppId
@@ -3232,6 +3228,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(ownerNotices ? { ownerNotices } : {}),
         ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
         adminToken: env.OPS_ADMIN_TOKEN,
+        readTokens: opsReadTokens,
         scanLogin: scanLoginConfig,
         camelRun: opsCamelRun,
         node: nodeName,
@@ -3247,6 +3244,21 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       });
       return opsImpl(request);
     };
+    }
+  }
+
+  if (!scanLogin && options.mode !== "dispatch") {
+    const missing = Object.entries({
+      SCAN_LOGIN_SECRET: env.SCAN_LOGIN_SECRET,
+      SCAN_LOGIN_USER: env.SCAN_LOGIN_USER,
+      SCAN_LOGIN_IPS: env.SCAN_LOGIN_IPS,
+      SESSION_SECRET: sessionSecret,
+    }).filter(([, value]) => !value?.trim()).map(([binding]) => binding);
+    const reason = missing.length ? "missing_bindings" : !auth ? "auth_unavailable" : "invalid_scan_account_or_ips";
+    const line = JSON.stringify({ type: "scan_login_off", reason, ...(missing.length ? { missing } : {}) });
+    if (line !== lastScanLoginOff) {
+      lastScanLoginOff = line;
+      console.log(line);
     }
   }
 

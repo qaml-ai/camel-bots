@@ -65,6 +65,7 @@ export interface OpsApiConfig {
   db: Db;
   token?: string;
   adminToken?: string;
+  readTokens?: readonly string[];
   scanLogin?: ScanLoginConfig;
   /** For `budget`: everyone's shared daily bots pool (src/shared/free-tier.ts), what a person has without their own. */
   aiDailyUsd?: number;
@@ -119,7 +120,7 @@ export function opsAuthorized(header: string | null, token: string): boolean {
 
 export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<Response | null> {
   const { db, adminToken } = config;
-  const admin = adminToken?.trim() && adminToken !== config.token
+  const admin = adminToken && adminToken === adminToken.trim() && adminToken !== config.token && !config.readTokens?.includes(adminToken)
     ? createOpsAdminMcp(db, config.scanLogin, config.team ?? [], config.node) : null;
   return async request => {
     const url = new URL(request.url);

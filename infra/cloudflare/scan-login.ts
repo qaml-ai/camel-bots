@@ -11,6 +11,11 @@ export async function handleScanLogin(request: Request, env: Env, fetchOrigin: t
   if (url.pathname !== SCAN_LOGIN_PATH || !secret?.trim() || request.method !== "GET" || url.protocol !== "https:") {
     return new Response("not found", { status: 404, headers: SCAN_LOGIN_HEADERS });
   }
+  // Same-zone Workers can override CF-Connecting-IP via x-real-ip. Cloudflare adds CF-Worker
+  // to fetch subrequests and may strip x-real-ip after using it, so refuse either marker.
+  if (request.headers.has("cf-worker") || request.headers.has("x-real-ip")) {
+    return new Response("forbidden", { status: 403, headers: SCAN_LOGIN_HEADERS });
+  }
 
   const tokens = url.searchParams.getAll("t");
   url.search = "";
