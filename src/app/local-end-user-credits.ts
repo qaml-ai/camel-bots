@@ -869,6 +869,23 @@ export class LocalEndUserCredits {
     return rows.length;
   }
 
+  /**
+   * What expireDue would do now, reading through `db` and writing nothing: the people with due lots (`wouldExpirePeople`
+   * of them this call, its `limit`), those lots, and what their balances lose (`lostMicroUsd`: expireLots takes at most
+   * each person's balance, so a person's loss is the lesser of their due lots and their balance).
+   */
+  async previewExpireDue(db: Db | Sql, limit = 100, now = Date.now()): Promise<{ people: number; wouldExpirePeople: number; lots: number; lostMicroUsd: number; lostUsd: number }> {
+    const { rows: [row] } = await db.query(`
+      with due as (
+        select l.end_user, count(*)::int as lots, sum(l.remaining) as remaining
+        from end_user_lots l where l.tenant = $1 and l.remaining > 0 and l.expires_at <= $2 group by l.end_user)
+      select count(*)::int as people, coalesce(sum(d.lots), 0)::int as lots,
+        coalesce(sum(least(d.remaining, greatest(coalesce(u.balance, 0), 0))), 0)::bigint as lost
+      from due d left join end_users u on u.tenant = $1 and u.id = d.end_user`, [this.tenant, now]);
+    const lost = Number(row.lost);
+    return { people: row.people, wouldExpirePeople: Math.min(row.people, limit), lots: row.lots, lostMicroUsd: lost, lostUsd: Math.round(lost / 1e4) / 100 };
+  }
+
   async enabled(sql: Sql | Db = this.db): Promise<boolean> {
     return (await sql.query("select enabled from end_user_settings where tenant = $1", [this.tenant])).rows[0]?.enabled === true;
   }

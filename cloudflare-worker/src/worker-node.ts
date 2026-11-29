@@ -268,6 +268,7 @@ import {
   type OpsServersRefreshResult,
   type OpsTickResult,
 } from "../../src/ops/tick.ts";
+import { MONEY_TICK_LEASE_MS, buildMoneyJobs, moneyJobsMode, moneyTickDue, runMoneyTick, type MoneyTickResult } from "../../src/app/money-tick.ts";
 import type {
   AgentEvent,
   AuthorizedEvent,
@@ -497,6 +498,8 @@ export interface WorkerEnv {
   OPS_READ_TOKEN?: string;
   /** `off` leaves the watcher's rounds, self-healing and the servers' refresh out of the cron (src/ops/tick.ts). */
   OPS_WATCH?: string;
+  /** The money jobs (src/app/money-tick.ts): `off`, `dry` (unset: what each round would do, writing nothing) or `on`. */
+  MONEY_JOBS?: string;
   /** The commit this version runs (deploy.yml's `--var`): node_started's sha, the health tool's last_deploy. */
   RELEASE_SHA?: string;
   HEAL_MODE?: string;
@@ -1110,6 +1113,10 @@ export interface WorkerNode {
   readonly refreshOpsServers?: (now?: Date) => Promise<OpsServersRefreshResult>;
   readonly runTemplateUpdatesSweep?: () => Promise<void>;
   readonly runOwnerNotices?: () => Promise<void>;
+  /** One money tick (src/app/money-tick.ts): the credit, reward, referral, creator and made-with rounds due, dry or on, under this invocation's lease. */
+  readonly runMoneyTick?: (now?: Date) => Promise<MoneyTickResult>;
+  /** Once the referral qualifications a request started (builder turns) are done: drained before `close` ends the pool. */
+  readonly referralsSettled?: () => Promise<void>;
   dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -1417,6 +1424,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let triage: (() => Triage | undefined) | undefined;
   let runOpsTickImpl: ((now?: Date) => Promise<OpsTickResult>) | undefined;
   let refreshOpsServers: ((now?: Date) => Promise<OpsServersRefreshResult>) | undefined;
+  let runMoneyTickImpl: ((now?: Date) => Promise<MoneyTickResult>) | undefined;
+  let referralsSettled: (() => Promise<void>) | undefined;
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let dmChat: DmChat | undefined;
   let dms: DmCounts | undefined;
@@ -1692,6 +1701,32 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const madeWithOff = paidCredits
       ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
       : undefined;
+
+    // A builder turn's referral qualification (src/api/builder.ts `counted`) runs in the background: kept here so the
+    // request's scope drains it before the pool closes, instead of a `void` that `db.end()` could cut.
+    const referralQualifications = new Set<Promise<unknown>>();
+    const qualifyReferral = (owner: string): Promise<void> => {
+      const work = referrals.qualify(owner);
+      referralQualifications.add(work);
+      void work.catch(() => undefined).finally(() => referralQualifications.delete(work));
+      return work;
+    };
+    referralsSettled = async () => { while (referralQualifications.size) await Promise.allSettled([...referralQualifications]); };
+
+    // The money jobs (src/app/money-tick.ts): what src/app/node.ts runs on timers, once per `money_tick` queue job, each
+    // under this invocation's own lease (one name per tick, as the ops tick), dry by default (MONEY_JOBS).
+    const moneyJobs = buildMoneyJobs({
+      credits,
+      v2: { baseUrl: v2RuntimeUrl(v2Tenant), apiKey: v2Tenant.apiKey, fetch: boundFetch ?? fetch },
+      rewards,
+      referrals,
+      creators,
+      ...(madeWithOff ? { madeWithOff } : {}),
+    });
+    runMoneyTickImpl = (now = new Date()) => {
+      const lease = new Ownership(db, { node: sessionId, ttlMs: MONEY_TICK_LEASE_MS });
+      return runMoneyTick({ db, ownership: lease, mode: moneyJobsMode(env.MONEY_JOBS), jobs: moneyJobs, now });
+    };
 
     const aiStats = new AiCallStats();
     ai = new CamelRunAi({
@@ -2163,7 +2198,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(previewFiles ? { previewFiles } : {}),
       profiles: serverProfiles,
       sharedAppId: sharedAppId || "0",
-      qualifyReferral: (owner) => referrals.qualify(owner),
+      qualifyReferral,
       onPreviewReset: (bot, generation) => agents!.removePreview(bot, generation),
       onDelete: async (bot) => {
         const results = await Promise.allSettled([builderRef?.remove(bot), agents!.removeBot(bot)]);
@@ -2225,7 +2260,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       }
       builder = new Builder({
         sharedActivity: activityLaunch.sharedKnown,
-        qualifyReferral: (owner) => referrals.qualify(owner),
+        qualifyReferral,
         templateUpdates,
         db,
         bots,
@@ -2838,6 +2873,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     refreshOpsServers,
     runTemplateUpdatesSweep,
     runOwnerNotices,
+    runMoneyTick: runMoneyTickImpl,
+    referralsSettled,
     dispatchEvent,
     async close() {
       if (db) {
@@ -3828,6 +3865,7 @@ export async function handleWorkerRequest(
   scope.defer(() => node.help?.settled());
   scope.defer(() => node.credits?.settled());
   scope.defer(() => node.purchases?.settled());
+  scope.defer(() => node.referralsSettled?.());
   const track = (promise: Promise<unknown>) => scope.fork(promise);
   const record5xx = (status: number, error?: unknown) => {
     if (!node.db) return;
@@ -4384,6 +4422,8 @@ export async function runWorkerScheduled(
               ? [{ body: { kind: "template_updates_sweep" as const } }] : []),
             ...(env.OPS_WATCH !== "off" && now.getUTCMinutes() % 5 === 2
               ? [{ body: { kind: "owner_notices_tick" as const } }] : []),
+            // The money jobs (src/app/money-tick.ts): every 5 minutes, two past; MONEY_JOBS=off enqueues none.
+            ...(moneyJobsMode(env.MONEY_JOBS) !== "off" && moneyTickDue(now) ? [{ body: { kind: "money_tick" as const, at: now.getTime() } }] : []),
           ]),
           sendQueueBatches(env.JOBS_QUEUE, [
             { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
@@ -4775,7 +4815,8 @@ export async function handleWorkerQueue(
         m.body?.kind === "ops_tick" ||
         m.body?.kind === "ops_servers_refresh" ||
         m.body?.kind === "template_updates_sweep" ||
-        m.body?.kind === "owner_notices_tick",
+        m.body?.kind === "owner_notices_tick" ||
+        m.body?.kind === "money_tick",
     );
     if (needsFullNode && env.BLOBS && !hasBundledTemplates()) {
       await ensureTemplatesLoaded(env.BLOBS);
@@ -4786,8 +4827,9 @@ export async function handleWorkerQueue(
     });
     const scope = new RequestScope(`queue:${batch.queue}`);
     scope.defer(() => node.close());
-    // LIFO: finish credit settlements before node.close() ends the pool.
+    // LIFO: finish credit settlements and referral qualifications before node.close() ends the pool.
     scope.defer(() => node.credits?.settled());
+    scope.defer(() => node.referralsSettled?.());
 
     const summary: QueueBatchSummary = {
       queue: batch.queue,
@@ -4886,6 +4928,10 @@ export async function handleWorkerQueue(
             if (node.runTemplateUpdatesSweep) await node.runTemplateUpdatesSweep();
           } else if (job.kind === "owner_notices_tick") {
             if (node.runOwnerNotices) await node.runOwnerNotices();
+          } else if (job.kind === "money_tick") {
+            // Never retried: the tick never throws, and the next one is five minutes away. Its minute is the cron's (`at`): which
+            // jobs are due is decided by it, not by when the queue got to the message.
+            if (node.runMoneyTick) await node.runMoneyTick(job.at ? new Date(job.at) : undefined);
           } else if (job.kind === "purchases_reconcile") {
             if (node.purchases) {
               await node.purchases.run();

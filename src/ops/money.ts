@@ -362,8 +362,13 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
   const paidBillCost = billDays.reduce((usd, row) => usd + (row.paid_cost_usd ?? 0), 0);
   const latest = held.rows.at(-1);
   const plan = plans.rows[0], made = line.rows[0], ran = funnel.rows[0], open = state.rows[0];
+  // The money jobs' latest ticks (src/app/money-tick.ts): what the dry tick found each round would do, and the live tick's rounds.
+  const { rows: ticks } = await db.query<{ key: string; value: string; updated_at: Date }>("select key, value, updated_at from ops_state where key in ('money_tick_dry', 'money_tick')");
+  const tick = (key: string) => { const row = ticks.find(r => r.key === key); return row ? { ...JSON.parse(row.value), updated_at: new Date(row.updated_at).toISOString() } : null; };
+  const jobs = { dry: tick("money_tick_dry"), on: tick("money_tick") };
   return {
     rows: list,
+    jobs,
     summary: {
       days, keep_share: KEEP_SHARE, markup_bps: CREDIT_MARKUP_BPS, first_sale_at: total.first_sale_at ? new Date(total.first_sale_at).toISOString() : null,
       gross_usd: cents(sum(row => row.gross_usd)), kept_usd: keptUsd,

@@ -154,6 +154,8 @@ export type WorkerQueueJob =
   | { kind: "ops_servers_refresh" }
   | { kind: "template_updates_sweep" }
   | { kind: "owner_notices_tick" }
+  /** The money jobs' tick (src/app/money-tick.ts): dry or on, as MONEY_JOBS says. */
+  | { kind: "money_tick"; at?: number }
   | { kind: "purchases_reconcile" }
   | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
   | { kind: "builder_dm_tick" };

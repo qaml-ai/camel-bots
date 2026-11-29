@@ -36,7 +36,8 @@
 import { transaction, type Db, type Sql } from "../db.ts";
 import { queueBotGuilds, type DiscordApps } from "../discord/index.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
-import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS, storeUrl, type PaidCredits, type Wallet } from "./credit-skus.ts";
+import { CREDIT_MICRO_USD, MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS, storeUrl, type PaidCredits, type Wallet } from "./credit-skus.ts";
+import { LOCAL_CREDIT_TENANT } from "./local-end-user-credits.ts";
 
 /** The lease one node holds to run the rounds. */
 export const MADE_WITH_ACTOR = "credits:made-with";
@@ -130,6 +131,15 @@ export interface MadeWithOffOptions {
 }
 
 export interface MadeWithRound { owners: number; renewed: number; short: number; apps: number }
+/** What a round would do now (preview, src/app/money-tick.ts): credits are US cents. */
+export interface MadeWithPreview {
+  /** Owners whose wallet it reads again (its batch). */
+  ownersToCheck: number;
+  /** Renewals due (its batch): the plan covers, charged MADE_WITH_OFF_CREDITS each, or too short (the line comes back). */
+  renewalsDue: number; plan: number; wouldCharge: number; wouldChargeCredits: number; wouldRevert: number;
+  /** Own apps whose About me is still to send. */
+  appsDue: number;
+}
 
 /** A bot's row, with `spending`: a payment for it under way (its kept start under SPEND_UNDER_WAY_MS old), as #takePlace decides. */
 interface OffRow { off: boolean; paid_through: Date | null; short_at: Date | null; plan_at: Date | null; spending: boolean }
@@ -194,6 +204,53 @@ export class MadeWithOff {
     }).finally(() => { this.#running = undefined; });
   }
 
+  /** Owners whose wallet a round reads again (plans due a look), and the switched-off bots whose paid period ends within RENEW_LEAD. */
+  readonly #ownersDueSql = `
+        select o.owner from (
+          select b.owner from app_bots b join discord_bots d using (bot)
+          where d.app is not null or exists (select 1 from bot_profiles p where p.bot = b.bot)
+          union select owner from made_with_owners where plan) o
+        left join made_with_owners m on m.owner = o.owner
+        where m.owner is null or m.checked_at < now() - make_interval(hours => $2)
+          or (m.plan and (m.plan_through is null or m.plan_through < now() + make_interval(secs => $3)) and m.checked_at < now() - make_interval(mins => $4))
+        order by m.checked_at nulls first, o.owner limit $1`;
+  readonly #renewalsDueSql = `
+        select m.bot, b.owner from made_with_off m join app_bots b using (bot)
+        where m.off and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
+          and not (m.plan_at is not null and exists (select 1 from made_with_owners o where o.owner = b.owner and o.plan))
+        order by m.paid_through nulls first limit $1`;
+
+  /**
+   * What a round would do now, reading through `db` (plain reads only) and writing nothing: the owners whose wallets it
+   * reads again, and of the renewals due (its batch), those the plan would cover (as last kept in made_with_owners: the
+   * round reads the wallet again), those it would charge MADE_WITH_OFF_CREDITS from the owner's balance (end_users, due
+   * lots left out, as credits.remaining reads it) and those too short, switched back on with the line. And own apps
+   * with an About me still to send.
+   */
+  async preview(db: Db): Promise<MadeWithPreview> {
+    const batch = this.#options.batch ?? 20;
+    const { rows: owners } = await db.query<{ owner: string }>(this.#ownersDueSql, [batch, OWNER_RECHECK_HOURS, RENEW_LEAD_MS / 1000, PLAN_RECHECK_MINUTES]);
+    const { rows: due } = await db.query<{ bot: string; owner: string; plan: boolean; plan_at: Date | null; places: number; credits: number }>(`
+      select d.bot, d.owner, coalesce(o.plan, false) as plan, m.plan_at,
+        (select count(*)::int from made_with_off p join app_bots pb using (bot) where pb.owner = d.owner and p.off and p.plan_at is not null) as places,
+        floor(coalesce((select u.balance - least(greatest(0, u.balance), coalesce((select sum(l.remaining) from end_user_lots l where l.tenant = u.tenant and l.end_user = u.id and l.remaining > 0 and l.expires_at <= $3), 0))
+          from end_users u where u.tenant = $4 and u.id = d.owner), 0) / ${CREDIT_MICRO_USD})::int as credits
+      from (${this.#renewalsDueSql}) d
+      join made_with_off m on m.bot = d.bot
+      left join made_with_owners o on o.owner = d.owner`, [batch, RENEW_LEAD_MS / 1000, Date.now(), LOCAL_CREDIT_TENANT]);
+    const preview: MadeWithPreview = { ownersToCheck: owners.length, renewalsDue: due.length, plan: 0, wouldCharge: 0, wouldChargeCredits: 0, wouldRevert: 0, appsDue: 0 };
+    for (const row of due) {
+      if (row.plan && (row.plan_at !== null || row.places < MADE_WITH_PLAN_BOTS)) preview.plan++;
+      else if (row.credits >= MADE_WITH_OFF_CREDITS) { preview.wouldCharge++; preview.wouldChargeCredits += MADE_WITH_OFF_CREDITS; }
+      else preview.wouldRevert++;
+    }
+    const { rows: [{ n }] } = await db.query<{ n: number }>(`
+      select count(*)::int as n from made_with_off m join discord_bots d using (bot) join discord_apps a on a.application_id = d.app
+      where m.app_due and a.status = 'ready'`);
+    preview.appsDue = n;
+    return preview;
+  }
+
   /**
    * Plans read again where due, then renewals due, then own apps still to send. Each bot whose line changed is sent
    * once, at the end (even when a step failed).
@@ -205,15 +262,7 @@ export class MadeWithOff {
     let owners: Array<{ owner: string }> = [];
     let due: Array<{ bot: string; owner: string }> = [];
     try {
-      ({ rows: owners } = await this.#db.query<{ owner: string }>(`
-        select o.owner from (
-          select b.owner from app_bots b join discord_bots d using (bot)
-          where d.app is not null or exists (select 1 from bot_profiles p where p.bot = b.bot)
-          union select owner from made_with_owners where plan) o
-        left join made_with_owners m on m.owner = o.owner
-        where m.owner is null or m.checked_at < now() - make_interval(hours => $2)
-          or (m.plan and (m.plan_through is null or m.plan_through < now() + make_interval(secs => $3)) and m.checked_at < now() - make_interval(mins => $4))
-        order by m.checked_at nulls first, o.owner limit $1`, [batch, OWNER_RECHECK_HOURS, RENEW_LEAD_MS / 1000, PLAN_RECHECK_MINUTES]));
+      ({ rows: owners } = await this.#db.query<{ owner: string }>(this.#ownersDueSql, [batch, OWNER_RECHECK_HOURS, RENEW_LEAD_MS / 1000, PLAN_RECHECK_MINUTES]));
       for (const { owner } of owners) {
         try {
           await this.#checkOwner(owner, changed);
@@ -223,11 +272,7 @@ export class MadeWithOff {
         }
       }
       // A bot the plan covers isn't due while the plan lasts; one switched off past what it covers is, like any other.
-      ({ rows: due } = await this.#db.query<{ bot: string; owner: string }>(`
-        select m.bot, b.owner from made_with_off m join app_bots b using (bot)
-        where m.off and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
-          and not (m.plan_at is not null and exists (select 1 from made_with_owners o where o.owner = b.owner and o.plan))
-        order by m.paid_through nulls first limit $1`, [batch, RENEW_LEAD_MS / 1000]));
+      ({ rows: due } = await this.#db.query<{ bot: string; owner: string }>(this.#renewalsDueSql, [batch, RENEW_LEAD_MS / 1000]));
       for (const row of due) {
         try {
           const outcome = await this.#renew(row.owner, row.bot, changed);

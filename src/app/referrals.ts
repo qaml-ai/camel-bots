@@ -43,6 +43,18 @@ export interface ReferralsOptions {
   ownership?: Ownership;
 }
 type Side = "friend" | "referrer";
+/** What a round would do now (preview, src/app/money-tick.ts), in credits (1 credit = 1 US cent) and USD. */
+export interface ReferralsPreview {
+  /** Pending claims the round would qualify first. */
+  wouldQualify: number;
+  /** Reserved (promised) sides unpaid: all paid. */
+  reservedSides: number; reservedCredits: number;
+  monthUsedCredits: number; monthlyCredits: number;
+  /** Due claims (up to `limit`), the sides it would pay, those the month's budget leaves waiting, and referrer sides at their ten-a-month cap. */
+  dueClaims: number; wouldPaySides: number; wouldPayCredits: number; wouldPayUsd: number; waitingSides: number; waitingCredits: number; capped: number;
+  /** Referrer DMs pending now. */
+  notices: number;
+}
 interface Row {
   credits: number; friend: string; referrer: string; state: string; claimed_at: Date; friend_deferred: boolean;
   friend_month: string | null; referrer_month: string | null;
@@ -298,24 +310,87 @@ export class Referrals {
     if (side === "referrer") this.notify(row, count + 1, false);
   }
 
-  async round(): Promise<void> {
+  /**
+   * One round: pending claims that qualify now, the reserved (promised) sides unpaid, then the due claims in order, then
+   * the notices. Unbounded on Node; the Workers tick (src/app/money-tick.ts) passes `limit`: at most that many due
+   * claims a round (the reserved sides are promises, always paid).
+   */
+  async round(options: { limit?: number } = {}): Promise<{ qualified: number; reservedSides: number; claims: number }> {
     const { db } = this.options;
-    await db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$1
+    const qualified = await db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$1
       where r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")}`, [this.now()]);
     const attempt = async (friend: string, side: Side) => {
       try { await this.pay(friend, side); }
       catch (error) { console.error(JSON.stringify({ type: "referral_grant_failed", friend, side, error: clip(error) })); }
     };
+    const result = { qualified: qualified.rowCount ?? 0, reservedSides: 0, claims: 0 };
     const reserved = await db.query(`select friend, friend_month, friend_granted_at, referrer_month, referrer_granted_at
       from referrals where state <> 'void' and ((friend_month is not null and friend_granted_at is null)
       or (referrer_month is not null and referrer_granted_at is null)) order by claimed_at, friend`);
     for (const row of reserved.rows) for (const side of ["friend", "referrer"] as const) {
-      if (row[`${side}_month`] && !row[`${side}_granted_at`]) await attempt(row.friend, side);
+      if (row[`${side}_month`] && !row[`${side}_granted_at`]) { result.reservedSides++; await attempt(row.friend, side); }
     }
     const due = await db.query(`select friend from referrals r where ${DUE_SQL("'friend'")} or ${DUE_SQL("'referrer'")}
-      order by claimed_at, friend`);
-    for (const { friend } of due.rows) { await attempt(friend, "friend"); await attempt(friend, "referrer"); }
+      order by claimed_at, friend limit $1`, [options.limit ?? null]);
+    for (const { friend } of due.rows) { result.claims++; await attempt(friend, "friend"); await attempt(friend, "referrer"); }
     await this.sendNotices();
+    return result;
+  }
+
+  /**
+   * What `round(options)` would do now, reading through `db` (plain reads only) and writing nothing: the pending claims
+   * that qualify, the reserved sides unpaid (all paid), the due sides it would pay in the round's order while the
+   * month's budget holds (reserve's rule: the month's grants, plus the due sides ahead, plus this one) and the
+   * referrer's ten-a-month cap, and the notices pending. Credits are US cents.
+   */
+  async preview(db: Db, options: { limit?: number } = {}): Promise<ReferralsPreview> {
+    const now = this.now(), month = monthOf(now);
+    const qualifies = `(${QUALIFIED_BY_SQL("r.friend")}) is not null and ${NOT_BANNED_SQL("r.friend")}`;
+    const { rows: [pending] } = await db.query<{ n: number }>(`select count(*)::int as n from referrals r where r.state = 'pending' and ${qualifies}`);
+    const { rows: [reserved] } = await db.query<{ sides: number; credits: string }>(`select
+      count(*) filter (where friend_month is not null and friend_granted_at is null)::int + count(*) filter (where referrer_month is not null and referrer_granted_at is null)::int as sides,
+      coalesce(sum(credits) filter (where friend_month is not null and friend_granted_at is null), 0) + coalesce(sum(credits) filter (where referrer_month is not null and referrer_granted_at is null), 0) as credits
+      from referrals where state <> 'void'`);
+    const { rows: [used] } = await db.query<{ n: string }>(`select
+      (select coalesce(sum(credits),0) from referrals where friend_month = $1) +
+      (select coalesce(sum(credits),0) from referrals where referrer_month = $1) as n`, [month]);
+    // The due sides once the pending claims that qualify now are qualified (the round's first statement), in its order.
+    const state = `case when r.state = 'pending' and ${qualifies} then 'qualified' else r.state end`;
+    const due = await db.query<{ friend: string; referrer: string; credits: number; friend_due: boolean; referrer_due: boolean; referrer_count: string }>(`
+      select r.friend, r.referrer, r.credits,
+        (${state} not in ('void','pending') and r.friend_month is null and ${NOT_BANNED_SQL("r.friend")}) as friend_due,
+        (${state} = 'qualified' and r.referrer_month is null and ${NOT_BANNED_SQL("r.referrer")}) as referrer_due,
+        (select count(*) from referrals c where c.referrer = r.referrer and c.referrer_month = $1) as referrer_count
+      from referrals r where (${state} not in ('void','pending') and r.friend_month is null and ${NOT_BANNED_SQL("r.friend")})
+        or (${state} = 'qualified' and r.referrer_month is null and ${NOT_BANNED_SQL("r.referrer")})
+      order by r.claimed_at, r.friend limit $2`, [month, options.limit ?? null]);
+    const budget = this.options.monthlyUsd * 100;
+    const preview: ReferralsPreview = {
+      wouldQualify: pending.n, reservedSides: reserved.sides, reservedCredits: Number(reserved.credits),
+      monthUsedCredits: Number(used.n), monthlyCredits: budget,
+      dueClaims: due.rows.length, wouldPaySides: 0, wouldPayCredits: 0, wouldPayUsd: 0, waitingSides: 0, waitingCredits: 0, capped: 0, notices: 0,
+    };
+    let ahead = 0;
+    const paidThisMonth = new Map<string, number>();
+    for (const row of due.rows) {
+      if (!this.covered(row.referrer)) continue;
+      for (const side of ["friend", "referrer"] as const) {
+        if (!row[`${side}_due`]) continue;
+        if (side === "referrer") {
+          const count = Number(row.referrer_count) + (paidThisMonth.get(row.referrer) ?? 0);
+          if (count >= 10) { preview.capped++; continue; }
+        }
+        if (preview.monthUsedCredits + ahead + row.credits > budget) { preview.waitingSides++; preview.waitingCredits += row.credits; continue; }
+        ahead += row.credits;
+        preview.wouldPaySides++; preview.wouldPayCredits += row.credits;
+        if (side === "referrer") paidThisMonth.set(row.referrer, (paidThisMonth.get(row.referrer) ?? 0) + 1);
+      }
+    }
+    preview.wouldPayUsd = preview.wouldPayCredits / 100;
+    const { rows: notices } = await db.query<{ referrer: string }>(`select r.referrer from referrals r
+      where r.referrer_granted_at is not null and r.referrer_notified_at is null and r.state <> 'void'`);
+    preview.notices = notices.filter(row => this.covered(row.referrer)).length;
+    return preview;
   }
 
   private async sendNotices(): Promise<void> {

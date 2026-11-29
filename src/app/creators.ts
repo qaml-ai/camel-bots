@@ -454,20 +454,52 @@ export class Creators {
    * Between rounds, every minute: creators whose limits ended lose their allowances and role, unless an on-time video
    * waits for the team. Approving a new video turns both back on at once.
    */
+  /** The last round's or minute check's counts, for the Workers tick's summary (src/app/money-tick.ts). */
+  lastRound?: { expiring?: number; makers?: number; reconciled?: number };
+
+  /** Creators whose limits ended (limits or role still on): the minute check's rows. */
+  private readonly expiringSql = `select user_id from creators c
+      where (limits_on or discord_role is not null) and not ${creatorLimitsOnSql("c", "$1")} order by user_id`;
+  /** Approved creators' referred friends who published and aren't counted as their makers yet: the round's candidates. */
+  private readonly makersSql = `select r.friend, r.referrer from referrals r join creators c on c.user_id=r.referrer
+      where c.status='approved' and r.state <> 'void' and r.claimed_at >= c.applied_at
+      and exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner=r.friend)
+      and not exists(select 1 from creator_makers m where m.friend=r.friend) order by r.claimed_at,r.friend`;
+  /** Everyone a round looks at (reconcile). */
+  private readonly reconcileSql = "select user_id from creators where status='approved' or limits_on or limits_dirty or discord_role is not null order by user_id";
+
+  /**
+   * What a round would do now, reading through `db` (plain reads only) and writing nothing: the creators whose limits
+   * the minute check ends, the makers the round counts, the creators it looks at and those whose allowances it sets
+   * again (limits changed or marked dirty). The role (Discord) and the notices aren't previewed: counted as looked at.
+   */
+  async preview(db: Db): Promise<{ mode: string; expiring: number; makers: number; looked: number; wouldSetAllowances: number }> {
+    if (this.options.mode === "off") return { mode: "off", expiring: 0, makers: 0, looked: 0, wouldSetAllowances: 0 };
+    const now = this.now();
+    const { rows: expiring } = await db.query<{ user_id: string }>(this.expiringSql, [now]);
+    const { rows: makers } = await db.query<{ friend: string; referrer: string }>(this.makersSql);
+    const { rows: looked } = await db.query<{ user_id: string }>(this.reconcileSql);
+    const { rows: [{ n }] } = await db.query<{ n: number }>(`select count(*)::int as n from creators c
+      where (status='approved' or limits_on or limits_dirty or discord_role is not null) and (limits_on <> ${creatorLimitsOnSql("c", "$1")} or limits_dirty)`, [now]);
+    const covered = (user: string) => this.covered(user);
+    return {
+      mode: this.options.mode, expiring: expiring.filter(row => covered(row.user_id)).length, makers: makers.filter(row => covered(row.referrer)).length,
+      looked: looked.filter(row => covered(row.user_id)).length, wouldSetAllowances: n,
+    };
+  }
+
   async expire(): Promise<void> {
     if (this.options.mode === "off") return;
-    const { rows } = await this.options.db.query(`select user_id from creators c
-      where (limits_on or discord_role is not null) and not ${creatorLimitsOnSql("c", "$1")} order by user_id`, [this.now()]);
+    const { rows } = await this.options.db.query(this.expiringSql, [this.now()]);
+    this.lastRound = { expiring: rows.length };
     for (const row of rows) await this.reconcile(row.user_id);
     if (rows.length) await this.sendNotices(rows.map(row => row.user_id as string));
   }
   async round(): Promise<void> {
     if (this.options.mode === "off") return;
     const { db } = this.options;
-    const candidates = await db.query(`select r.friend, r.referrer from referrals r join creators c on c.user_id=r.referrer
-      where c.status='approved' and r.state <> 'void' and r.claimed_at >= c.applied_at
-      and exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner=r.friend)
-      and not exists(select 1 from creator_makers m where m.friend=r.friend) order by r.claimed_at,r.friend`);
+    const candidates = await db.query(this.makersSql);
+    this.lastRound = { makers: candidates.rows.length };
     for (const candidate of candidates.rows) {
       if (!this.covered(candidate.referrer)) continue;
       await transaction(db, async sql => {
@@ -481,7 +513,8 @@ export class Creators {
           [referral.friend, creator.user_id, counted, now]);
       });
     }
-    const { rows } = await db.query("select user_id from creators where status='approved' or limits_on or limits_dirty or discord_role is not null order by user_id");
+    const { rows } = await db.query(this.reconcileSql);
+    this.lastRound.reconciled = rows.length;
     for (const row of rows) await this.reconcile(row.user_id);
     await this.sendNotices();
   }

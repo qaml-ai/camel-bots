@@ -776,7 +776,9 @@ export class BuilderV2 {
           const usageCost = Number((event.data.usage as { costUsd?: unknown } | undefined)?.costUsd ?? Number.NaN);
           if (Number.isFinite(usageCost)) {
             const startedAt = typeof event.data.startedAt === "number" ? event.data.startedAt : event.createdAt;
-            void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId, startedAt).catch(() => {});
+            // A failed settle is logged, never lost: the tracked run stays in end_user_v2_runs for the sweep (credits.sweepV2Runs).
+            void this.credits.settleV2Run(event.runId, this.config.owner, BUILDER_BUCKET, usageCost, this.config.agentId, startedAt)
+              .catch(error => console.error(JSON.stringify({ type: "local_credit_v2_settle_failed", run: event.runId, owner: this.config.owner, error: (error as Error).message })));
           } else {
             void this.call<V2Run>(this.agentPath + "/runs/" + encodeURIComponent(event.runId), undefined, AbortSignal.timeout(10_000))
               .then(run => this.settleRun(run), () => {});

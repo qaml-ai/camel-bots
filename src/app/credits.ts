@@ -26,7 +26,7 @@
  * docs/operations/staged-rollouts.md), which nodes then leave off as they start (configure). camel-bots has no
  * budgets of its own to fall back on: while it is off only each turn's own limit and the tenant's monthly cap hold.
  */
-import { transaction, type Sql } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
@@ -490,9 +490,45 @@ export class EndUserCredits {
     return settled;
   }
 
+  /**
+   * What sweepV2Runs would do now, with the same reads (the tracked rows through `db`, each run from camelRun) and no
+   * write: the runs it would settle and what they would debit (`settleUsd`: their cost as `debit` bills it, the GPT
+   * multiplier applied; `cutoffFree`: terminal runs from before V2_RUN_BILLING_CUTOFF_MS, cleared at no charge), the
+   * missing and stale ones it would clear, those still running, and the reads that failed.
+   */
+  async previewV2Runs(db: Db, v2BaseUrl: string, v2ApiKey: string, fetcher: typeof fetch, limit = 30, now = Date.now()) {
+    const { rows: [{ tracked }] } = await db.query<{ tracked: number }>("select count(*)::int as tracked from end_user_v2_runs");
+    const { rows } = await db.query<TrackedV2Run & { created_at: Date }>(
+      "select run_id, agent_id, end_user, bucket, created_at from end_user_v2_runs order by created_at asc limit $1",
+      [limit],
+    );
+    const counts = { tracked, read: rows.length, wouldSettle: 0, settleUsd: 0, rawUsd: 0, cutoffFree: 0, missing: 0, stale: 0, running: 0, unknown: 0 };
+    const runtime = { baseUrl: v2BaseUrl, apiKey: v2ApiKey, fetcher };
+    for (const row of rows) {
+      const run = await this.readV2Run(runtime, row, 5_000);
+      if (run.state === "missing") counts.missing++;
+      else if (run.state === "unknown") counts.unknown++;
+      else if (run.state === "running") { if (now - new Date(row.created_at).getTime() > 24 * 3600_000) counts.stale++; else counts.running++; }
+      else {
+        counts.wouldSettle++;
+        const predatesCutoff = run.startedAt !== undefined && Number.isFinite(run.startedAt) && run.startedAt > 0 && run.startedAt < V2_RUN_BILLING_CUTOFF_MS;
+        if (predatesCutoff) counts.cutoffFree++;
+        else if (run.costUsd > 0) { counts.rawUsd += run.costUsd; counts.settleUsd += this.scaleGptCost(run.costUsd); }
+      }
+    }
+    counts.settleUsd = Math.round(counts.settleUsd * 1e6) / 1e6;
+    counts.rawUsd = Math.round(counts.rawUsd * 1e6) / 1e6;
+    return counts;
+  }
+
   /** Expire due lots in local credits. */
   async expireDue(limit = 100, now = Date.now()): Promise<number> {
     return this.local.expireDue(limit, now);
+  }
+
+  /** What expireDue would do now, reading through `db` and writing nothing (LocalEndUserCredits.previewExpireDue). */
+  previewExpireDue(db: Db, limit = 100, now = Date.now()) {
+    return this.local.previewExpireDue(db, limit, now);
   }
 
   /**

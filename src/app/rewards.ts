@@ -21,12 +21,40 @@ interface Reward {
   key: string; user_id: string; kind: string; credits: number; bot: string | null; earned_at: Date;
   month: string | null; granted_at: Date | null;
 }
+/** A round's bounds (the Workers tick's, src/app/money-tick.ts; the Node timer passes none). */
+export interface RewardsRoundOptions {
+  /** At most this many scan batches (BATCH events each). */
+  scans?: number;
+  /** At most this many rewards tried (paid or found not payable), reserved first. */
+  pay?: number;
+  /** A reward paid this round but earned before this gets no DM: marked notified. */
+  staleNoticesBefore?: Date;
+}
+export interface RewardsRoundResult { scans: number; paid: number; waiting: number; staleNotices: number }
+/** What a round would do now (preview), in credits (1 credit = 1 US cent) and USD. */
+export interface RewardsPreview {
+  /** No cursor yet: the round would start at the latest event and pay for nothing before. */
+  launch: boolean;
+  /** Events past the cursor, counted up to the scan cap. */
+  eventsBehind: number; eventsBehindCapped: boolean;
+  monthUsedCredits: number; monthlyCredits: number;
+  /** Reserved (promised) rewards unpaid: all paid, cap aside. */
+  reservedPays: number; reservedCredits: number;
+  /** What this round would pay, reserved first, then waiting ones within the month's budget and the pay cap. */
+  wouldPay: number; wouldPayCredits: number; wouldPayUsd?: number;
+  /** Due but left for a later round (the cap) or the next month (the budget). */
+  waitingPays: number; waitingCredits: number; waitingUsd?: number;
+  /** DMs pending now: maker/friend_bot (one each), person/server (one per person, weekly), and those `staleNoticesBefore` would skip. */
+  notices: { immediate: number; digestPeople: number; staleSkipped: number };
+}
 interface Event {
   id: string; bot: string; owner: string | null; user_id: string | null; guild: string | null;
   at: Date; used: boolean; user_chose: boolean | null;
 }
 const DAY = 86_400_000;
 const BATCH = 500;
+/** How many due rewards of each kind (reserved, waiting) a preview reads at most (src/app/money-tick.ts's dry tick). */
+const REWARDS_PREVIEW_ROWS = 5_000;
 const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
 const nextMonth = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
 export const rewardPerson = (owner: string, person: string) => createHash("sha256").update(`reward-person-v1:${owner}:${person}`).digest("hex").slice(0, 32);
@@ -227,21 +255,34 @@ export class Rewards {
     await sql.query("update credit_rewards set month = $2 where key = $1", [key, month]);
     return { ...row, month };
   }
-  private async pay(key: string): Promise<boolean> {
+  /** `paid`; `nothing` (granted already, blocked, not covered); `full` (the month's budget has no room: the queue stops here). */
+  private async pay(key: string): Promise<"paid" | "nothing" | "full"> {
     const row = await transaction(this.options.db, sql => this.reserve(sql, key));
-    if (!row) return row !== false;
+    if (row === false) return "full";
+    if (!row) return "nothing";
     await this.options.credits.grant(row.user_id, { amount: microOfCredits(row.credits), key: `reward:${row.key}`,
       expiresAt: this.now().getTime() + FREE_CREDIT_DAYS * DAY,
       reference: `Earned credits: ${row.kind}`, metadata: { reward: row.key, kind: row.kind } });
     const marked = await this.options.db.query("update credit_rewards set granted_at = $2, notified_at = case when kind = 'code' then $2 else notified_at end where key = $1 and granted_at is null", [key, this.now()]);
     if (marked.rowCount) console.log(JSON.stringify({ type: "reward_granted", key, owner: row.user_id, credits: row.credits, month: row.month }));
-    return true;
+    return "paid";
   }
-  async round(): Promise<void> {
-    while (await this.scan()) { /* Drain bounded batches. */ }
+  /**
+   * One round. Unbounded on Node (its timer drains the scan and pays everything due); the Workers tick (money-tick.ts)
+   * bounds it: `scans` batches of BATCH events, `pay` rewards tried (reserved first), and `staleNoticesBefore`: a reward
+   * paid this round that was earned before then is marked notified without a DM (the credits still land).
+   */
+  async round(options: RewardsRoundOptions = {}): Promise<RewardsRoundResult> {
+    const result: RewardsRoundResult = { scans: 0, paid: 0, waiting: 0, staleNotices: 0 };
+    for (;;) {
+      const more = await this.scan();
+      result.scans++;
+      if (!more || (options.scans !== undefined && result.scans >= options.scans)) break;
+    }
     await this.publications();
     // Retry promises first, even with no budget left. Stop the unreserved queue at the first reward that won't fit:
     // walking the whole waiting ledger every 15 minutes would do quadratic work once the monthly budget is full.
+    let tried = 0;
     for (const reserved of [true, false]) {
       let after: { at: Date; key: string } | undefined;
       let full = false;
@@ -251,14 +292,82 @@ export class Rewards {
           and ($3::timestamptz is null or (r.earned_at,r.key) > ($3,$4)) order by r.earned_at,r.key limit $5`,
         [this.options.team, this.options.mode, after?.at ?? null, after?.key ?? null, BATCH, reserved]);
         for (const row of due.rows) {
-          try { if (!await this.pay(row.key)) { full = true; break; } }
+          if (options.pay !== undefined && tried >= options.pay) { result.waiting++; full = true; break; }
+          tried++;
+          try {
+            const outcome = await this.pay(row.key);
+            if (outcome === "full") { result.waiting++; full = true; break; }
+            if (outcome === "paid") result.paid++;
+          }
           catch (error) { console.error(JSON.stringify({ type: "reward_grant_failed", key: row.key, error: clip(error) })); }
         }
         if (full || due.rows.length < BATCH) break;
         const last = due.rows.at(-1)!; after = { at: last.earned_at, key: last.key };
       }
     }
+    if (options.staleNoticesBefore) {
+      const stale = await this.options.db.query(
+        "update credit_rewards set notified_at = $1 where granted_at is not null and notified_at is null and earned_at < $2",
+        [this.now(), options.staleNoticesBefore]);
+      result.staleNotices = stale.rowCount ?? 0;
+    }
     await this.sendNotices();
+    return result;
+  }
+
+  /**
+   * What `round(options)` would do now, reading through `db` (plain reads only) and writing nothing: the events behind
+   * the scan's cursor (counted up to the scan cap), the rewards it would pay, reserved (promises) first then the waiting
+   * ones in order while the month's budget holds and the pay cap lasts, and the notices pending.
+   */
+  async preview(db: Db, options: RewardsRoundOptions = {}): Promise<RewardsPreview> {
+    const now = this.now(), month = monthOf(now);
+    const { rows: [cursor] } = await db.query<{ event_id: string }>("select event_id from credit_rewards_cursor where singleton");
+    const scanCap = (options.scans ?? 1_000) * BATCH;
+    const { rows: [behind] } = cursor
+      ? await db.query<{ n: number }>("select count(*)::int as n from (select 1 from bot_events where id > $1 limit $2) x", [cursor.event_id, scanCap])
+      : { rows: [{ n: 0 }] };
+    const { rows: [used] } = await db.query<{ credits: string }>("select coalesce(sum(credits),0) as credits from credit_rewards where month = $1", [month]);
+    const dueSql = (reserved: boolean) => `select r.key, r.credits, r.earned_at, r.kind from credit_rewards r join users u on u.id = r.user_id
+      where r.granted_at is null and (r.month is not null) = ${reserved} and u.rewards_blocked_at is null and ${coveredSql("r.user_id")}
+      order by r.earned_at, r.key limit $3`;
+    // Up to REWARDS_PREVIEW_ROWS of each list: the cap applies in order below, so what it leaves waiting is counted too.
+    const params = [this.options.team, this.options.mode, REWARDS_PREVIEW_ROWS];
+    const reserved = (await db.query<{ key: string; credits: number; earned_at: Date; kind: string }>(dueSql(true), params)).rows;
+    const waiting = (await db.query<{ key: string; credits: number; earned_at: Date; kind: string }>(dueSql(false), params)).rows;
+    const preview: RewardsPreview = {
+      launch: !cursor, eventsBehind: behind.n, eventsBehindCapped: behind.n >= scanCap,
+      monthUsedCredits: Number(used.credits), monthlyCredits: this.options.monthlyCredits,
+      reservedPays: reserved.length, reservedCredits: reserved.reduce((sum, row) => sum + row.credits, 0),
+      wouldPay: 0, wouldPayCredits: 0, waitingPays: 0, waitingCredits: 0, notices: { immediate: 0, digestPeople: 0, staleSkipped: 0 },
+    };
+    let tried = 0, ahead = 0, full = false;
+    const stale = (row: { earned_at: Date; kind: string }) => options.staleNoticesBefore !== undefined && row.earned_at < options.staleNoticesBefore;
+    for (const row of reserved) {
+      if (options.pay !== undefined && tried >= options.pay) { preview.waitingPays++; preview.waitingCredits += row.credits; continue; }
+      tried++; preview.wouldPay++; preview.wouldPayCredits += row.credits;
+      if (stale(row)) preview.notices.staleSkipped++;
+    }
+    for (const row of waiting) {
+      // reserve(): the month's grants, plus the waiting rewards ahead of this one in order, plus this one, within the budget.
+      if (full || (options.pay !== undefined && tried >= options.pay) || preview.monthUsedCredits + ahead + row.credits > this.options.monthlyCredits) {
+        full = true; preview.waitingPays++; preview.waitingCredits += row.credits; continue;
+      }
+      tried++; ahead += row.credits; preview.wouldPay++; preview.wouldPayCredits += row.credits;
+      if (stale(row)) preview.notices.staleSkipped++;
+    }
+    const { rows: [pending] } = await db.query<{ immediate: number; digest_people: number; stale: number }>(`select
+      count(*) filter (where kind in ('maker','friend_bot'))::int as immediate,
+      count(distinct user_id) filter (where kind in ('person','server'))::int as digest_people,
+      count(*) filter (where $3::timestamptz is not null and earned_at < $3)::int as stale
+      from credit_rewards r where granted_at is not null and notified_at is null and ${coveredSql("r.user_id")}`,
+    [this.options.team, this.options.mode, options.staleNoticesBefore ?? null]);
+    preview.notices.immediate = pending.immediate;
+    preview.notices.digestPeople = pending.digest_people;
+    preview.notices.staleSkipped += pending.stale;
+    preview.wouldPayUsd = preview.wouldPayCredits / 100;
+    preview.waitingUsd = preview.waitingCredits / 100;
+    return preview;
   }
   private async sendNotices(): Promise<void> {
     const { db, notices } = this.options;
