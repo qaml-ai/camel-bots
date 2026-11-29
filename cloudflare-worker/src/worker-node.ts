@@ -52,6 +52,7 @@ import {
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync } from "./bot-limits-do.ts";
+import { sweepActivities } from "../../src/api/activity.ts";
 import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
@@ -317,6 +318,8 @@ registerImageRenderer({
 });
 
 const WORKER_NODE_NAME = "cf-worker";
+/** How long which bot sent each Discord message is kept (`discord_sent`; src/app/node.ts keeps the same 30 days). */
+const SENT_RETENTION_MS = 30 * 24 * 3600_000;
 /**
  * How long one invocation's heartbeat row in `nodes` lives (src/storage/ownership.ts). Each invocation joins under its
  * own name (`sessionId`): rows it holds (event_inbox, dm_held, bot_owners) read as held while it lives, and as a dead
@@ -4998,14 +5001,30 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 5. Hourly lightweight table retention prune (matches src/app/node.ts hourly prune).
+    // 5. Hourly retention prunes, the Node process's list (src/app/node.ts `prune`): each logged when it fails, none
+    // fatal to the tick. Which bot sent each message is kept 30 days (replies to older messages no longer route by it);
+    // done inbox keys and webhook budgets a day; claimed gateway events a day; authorizations unused 30 days or given to
+    // an app the bot left; Activity sessions, launches and instances past their time; previews' files past their week.
     if (node.db && now.getUTCMinutes() === 0) {
-      await node.db
-        .query("delete from event_inbox where done_at < now() - interval '23 hours'")
-        .catch(() => {});
-      await node.db
-        .query("delete from webhook_budgets where day < current_date - 1")
-        .catch(() => {});
+      const db = node.db;
+      const prune = async (name: string, run: () => Promise<unknown>) => {
+        try {
+          const gone = await run();
+          if (typeof gone === "number" ? gone > 0 : gone && typeof gone === "object" && Object.values(gone).some((n) => typeof n === "number" && n > 0)) {
+            console.log(JSON.stringify({ type: "cf_worker_pruned", name, gone }));
+          }
+        } catch (error) {
+          summary.errors.push(`prune_${name}: ${error instanceof Error ? error.message : String(error)}`);
+          console.error(JSON.stringify({ type: "cf_worker_prune_failed", name, error: error instanceof Error ? error.message : String(error) }));
+        }
+      };
+      await prune("event_inbox", () => db.query("delete from event_inbox where done_at < now() - interval '23 hours'").then((r) => r.rowCount ?? 0));
+      await prune("webhook_budgets", () => db.query("delete from webhook_budgets where day < current_date - 1").then((r) => r.rowCount ?? 0));
+      await prune("discord_sent", () => node.directory?.pruneSent(SENT_RETENTION_MS) ?? Promise.resolve(0));
+      await prune("gateway_events", () => new PgGatewayState(db).prune(24 * 3600_000));
+      await prune("authorizations", () => node.authorizations?.sweep() ?? Promise.resolve(0));
+      await prune("activities", () => sweepActivities(db));
+      await prune("preview_files", () => node.previewFiles?.sweep() ?? Promise.resolve(0));
     }
 
     return summary;
