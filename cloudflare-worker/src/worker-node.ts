@@ -964,17 +964,24 @@ export interface WorkerNodeOptions {
   fetch?: typeof globalThis.fetch;
   /** Own background work until it settles, before this invocation closes its database pool. */
   background?: (work: Promise<unknown>, label?: string) => void;
-  onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  onDispatchEvent?: WorkerNode["dispatchEvent"];
+  onGiveUp?: (event: BotEvent) => Promise<void>;
   /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
   activityState?: ActivityState;
 }
 
-/** Pure-Workers durable event inbox backed by Postgres `event_inbox` (dedup + dispatch into real `Dispatcher`). */
+/**
+ * Pure-Workers durable event inbox backed by Postgres `event_inbox`: dedup, then dispatch into the real `Dispatcher`.
+ * When an event's owner could not run it (the Dispatcher's `retry`: a store, workerd or database hiccup inside the run),
+ * the row is let go (node and session cleared, due now) for the cron's sweep (claimInboxSweep) to run again; its
+ * `attempts < 3` and step 4b bound the tries. Before 2026-11-29 a `retry` was marked done, so the event was lost and an
+ * interaction stayed on "thinking…". A throw leaves the row held, as before.
+ */
 export class WorkerInbox {
   readonly #db: Db;
   readonly #node: string;
   readonly #session: string;
-  readonly #dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  readonly #dispatch: WorkerNode["dispatchEvent"];
   readonly #joinCluster?: () => Promise<void>;
   #joined?: Promise<void>;
 
@@ -982,7 +989,7 @@ export class WorkerInbox {
     db: Db;
     node: string;
     session: string;
-    dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+    dispatch: WorkerNode["dispatchEvent"];
     /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
     join?: () => Promise<void>;
   }) {
@@ -1003,7 +1010,7 @@ export class WorkerInbox {
   async submit(key: string, events: BotEvent[]): Promise<boolean> {
     const written = await this.#write(key, events);
     if (!written) return false;
-    await this.#run(key, events);
+    await this.runClaimed(key, events);
     return true;
   }
 
@@ -1011,7 +1018,7 @@ export class WorkerInbox {
   async accept(key: string, events: BotEvent[]): Promise<boolean> {
     const written = await this.#write(key, events);
     if (!written) return false;
-    await this.#run(key, events);
+    await this.runClaimed(key, events);
     return true;
   }
 
@@ -1029,7 +1036,7 @@ export class WorkerInbox {
     );
     if (!rowCount) return () => {};
     return () => {
-      const work = this.#run(key, events).catch((error) => {
+      const work = this.runClaimed(key, events).catch((error) => {
         console.error(
           JSON.stringify({
             type: "cf_worker_inbox_run_failed",
@@ -1052,13 +1059,36 @@ export class WorkerInbox {
     return Boolean(rowCount);
   }
 
-  async #run(key: string, events: BotEvent[]): Promise<void> {
-    for (let i = 0; i < events.length; i++) {
-      const event = events[i]!;
-      const deliveryKey =
-        ("delivery" in event && typeof event.delivery === "string" ? event.delivery : undefined) ??
-        (events.length === 1 ? key : `${key}:${i}`);
-      await this.#dispatch(event, deliveryKey);
+  /** Run and settle a row already claimed by this invocation or the cron's sweep. */
+  async runClaimed(key: string, events: BotEvent[]): Promise<void> {
+    let cursor = 0;
+    let retryReason: string | undefined;
+    let thrown: { error: unknown } | undefined;
+    // Side by side, as on Node: a Worker keeps six connections open at once. The first ones start in the order they came.
+    await runPool<number>({
+      concurrency: Math.min(6, events.length),
+      next: () => cursor < events.length ? cursor++ : null,
+      worker: async (i) => {
+        const event = events[i]!;
+        const deliveryKey =
+          ("delivery" in event && typeof event.delivery === "string" ? event.delivery : undefined) ??
+          (events.length === 1 ? key : `${key}:${i}`);
+        const result = await this.#dispatch(event, deliveryKey);
+        if (result && !result.ran && result.retry) retryReason ??= result.reason;
+      },
+      onError: (error) => { thrown ??= { error }; },
+    });
+    // A throw is handled where it always was: the row stays held, and the caller's retry (the queue's, a re-sent batch
+    // item's) or the sweep once this invocation has left the cluster runs it again.
+    if (thrown) throw thrown.error;
+    if (retryReason !== undefined) {
+      console.warn(JSON.stringify({ type: "event_retry", key, reason: retryReason.slice(0, 300) }));
+      try {
+        await this.#db.query("update event_inbox set node = null, session = null, due_at = now() where key = $1 and done_at is null", [key]);
+      } catch (error) {
+        console.error(JSON.stringify({ type: "inbox_update_failed", key, error: error instanceof Error ? error.message : String(error) }));
+      }
+      return;
     }
     await this.#db
       .query(
@@ -1164,7 +1194,7 @@ export interface WorkerNode {
    * has no timer between requests, so each invocation writes its own before `close` ends the pool. Never throws.
    */
   readonly flushCounters?: () => Promise<void>;
-  dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
+  dispatchEvent(event: BotEvent, deliveryKey: string): Promise<Dispatched | void>;
   close(): Promise<void>;
 }
 
@@ -1570,23 +1600,24 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const flushes: Array<{ name: string; flush: () => Promise<void> }> = [];
 
   // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
-  const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<void> => {
-    if (options.onDispatchEvent) {
-      await options.onDispatchEvent(event, deliveryKey);
-      return;
-    }
-    if (dispatcher) {
+  const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<Dispatched | void> => {
+    if (options.onDispatchEvent || dispatcher) {
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
-      let result;
+      let result: Dispatched | void;
       try {
-        result = await dispatcher.dispatch(eventWithDelivery);
+        result = options.onDispatchEvent
+          ? await options.onDispatchEvent(event, deliveryKey)
+          : await dispatcher?.dispatch(eventWithDelivery);
       } catch (error) {
         // A throw is the platform's (the bot's own failures come back as outcomes): an alarm is released to fire again
         // rather than left claimed or taken, to be dropped an hour on; the inbox row is done with (no retry of this claim).
         if (await settleThrownAlarm(schedules, event, error)) return;
         throw error;
       }
-      if (!result.ran && !result.skipped && !result.recorded) {
+      if (!result || result.ran) return result;
+      if (result.retry) {
+        if (await settleThrownAlarm(schedules, event, new Error(result.reason))) return;
+      } else if (!result.skipped && !result.recorded) {
         const expectedDrop =
           result.reason === "the bot is paused" ||
           result.reason === "the bot has no released version" ||
@@ -1601,7 +1632,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }),
         );
       }
-      return;
+      return result;
     }
     if (!workerd) return;
     // Minimal fallback when only `WORKERD` is bound without Postgres/store.
@@ -2111,11 +2142,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       dispatch: async (event) =>
         dispatcher
           ? dispatcher.dispatch(event)
-          : dispatchEvent(event, event.delivery ?? event.turn).then(() => ({
+          : dispatchEvent(event, event.delivery ?? event.turn).then((result) => result ?? {
               ran: true as const,
               node: nodeName,
               outcome: { ok: true as const, worked: true, wallMs: 0, logs: [] },
-            })),
+            }),
       discord: async (bot) => {
         const profile = await directory.bot(bot);
         return profile?.app && apps ? (await apps.client(profile.app)).rest : effectiveRest;
@@ -3291,7 +3322,7 @@ async function handleSharedInteractions(
       const key = `int:${event.interaction.id}`;
       const work = node.inbox
         ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
-        : node.dispatchEvent({ ...event, delivery: key }, key);
+        : node.dispatchEvent({ ...event, delivery: key }, key).then(() => undefined);
       if (track) track(work);
       return work;
     },
@@ -3404,7 +3435,7 @@ async function handleAppInteractions(
       const key = `int:${appId}:${event.interaction.id}`;
       const work = node.inbox
         ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
-        : node.dispatchEvent({ ...event, delivery: key }, key);
+        : node.dispatchEvent({ ...event, delivery: key }, key).then(() => undefined);
       if (track) track(work);
       return work;
     },
@@ -4278,20 +4309,13 @@ export async function handleWorkerRequest(
         }
         const runItem = async (item: DispatchItem) => {
           if (item.alreadyInInbox) {
+            if (node.inbox) return node.inbox.runClaimed(item.key, item.events);
             for (let i = 0; i < item.events.length; i++) {
               const ev = item.events[i]!;
               const deliveryKey =
                 ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
                 (item.events.length === 1 ? item.key : `${item.key}:${i}`);
               await node.dispatchEvent(ev, deliveryKey);
-            }
-            if (node.db) {
-              await node.db
-                .query(
-                  "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
-                  [item.key],
-                )
-                .catch(() => {});
             }
             return;
           }
@@ -4562,7 +4586,8 @@ export const INBOX_ABANDON_BATCH = 200;
  * outcomes) for an alarm: release the alarm (Schedules.release) so it fires again after `alarmReleaseMs` with its claim
  * cleared, and say so. True when it was released: the throw is then handled, and the event's inbox row is done with.
  * False for anything else (the caller rethrows): a repeating schedule's tick is one tick, and the inbox's retries cover
- * a message; an alarm whose claim no longer matches was replaced or claimed again, and needs nothing.
+ * a message; an alarm whose claim no longer matches was replaced or claimed again, and needs nothing. A dispatch that
+ * came back `retry` for an alarm is settled the same way (dispatchEvent).
  */
 export async function settleThrownAlarm(schedules: Pick<Schedules, "release"> | undefined, event: BotEvent, error: unknown): Promise<boolean> {
   if (!schedules || event.kind !== "schedule" || !event.once || !event.claim) return false;
@@ -4634,12 +4659,15 @@ export async function claimScheduleWave(
 /**
  * The cron's inbox sweep: claims pending rows (named for this deploy's `cf-worker`, this invocation's session). A row
  * some invocation still holds (its (node, session) has a live heartbeat in `nodes`: WorkerInbox's `-inbox` lease) is
- * not taken, however old: a long run is not a lost one. Unheld rows are taken after 3 minutes, as before.
+ * not taken, however old: a long run is not a lost one. Unheld rows are taken after 3 minutes, as before. A claimed
+ * row is due again 3 minutes on (`due_at`): its run is on its way through the queue, so neither the next tick's sweep
+ * nor step 4b (which gives up rows at 3 attempts) takes it meanwhile. Before 2026-11-29 the claim that made a row's
+ * third attempt was given up by step 4b in the same tick, before it ran; a run that lets the row go makes it due at once.
  */
 export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, session: string): Promise<Array<{ key: string; events: BotEvent[] }>> {
   const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
     `update event_inbox
-     set node = $1, session = $2, attempts = attempts + 1
+     set node = $1, session = $2, attempts = attempts + 1, due_at = now() + interval '3 minutes'
      where key in (
        select e.key from event_inbox e
        where e.done_at is null
@@ -4972,26 +5000,16 @@ export async function runWorkerScheduled(
 
       for (const item of items) {
         try {
-          if (item.alreadyInInbox) {
-            for (let idx = 0; idx < item.events.length; idx++) {
-              const ev = item.events[idx]!;
-              await node.dispatchEvent(ev, item.events.length === 1 ? item.key : `${item.key}:${idx}`);
-            }
-            if (node.db) {
-              await node.db
-                .query("update event_inbox set done_at = now() where key = $1", [item.key])
-                .catch(() => {});
-            }
-            dispatched += item.events.length;
-          } else if (node.inbox) {
-            await node.inbox.accept(item.key, item.events);
-            dispatched += item.events.length;
+          if (node.inbox) {
+            if (item.alreadyInInbox) await node.inbox.runClaimed(item.key, item.events);
+            else await node.inbox.accept(item.key, item.events);
           } else {
             for (let idx = 0; idx < item.events.length; idx++) {
-              await node.dispatchEvent(item.events[idx]!, item.key);
+              const key = item.alreadyInInbox && item.events.length > 1 ? `${item.key}:${idx}` : item.key;
+              await node.dispatchEvent(item.events[idx]!, key);
             }
-            dispatched += item.events.length;
           }
+          dispatched += item.events.length;
         } catch (error) {
           summary.errors.push(`sched_dispatch(${item.key}): ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -5101,7 +5119,7 @@ export async function runWorkerScheduled(
     //     INBOX_ABANDON_BATCH a tick.
     if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
-        const { rows } = await node.db.query<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[] }>(
+        const { rows } = await node.db.query<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>(
           `update event_inbox
            set done_at = now(), node = null, session = null,
              dropped = case when attempts >= 3 then 'attempts' else 'expired' end
@@ -5116,7 +5134,10 @@ export async function runWorkerScheduled(
            )
            returning key, attempts, created_at,
              (select coalesce(array_agg(distinct e->>'bot'), '{}') from jsonb_array_elements(events) e) as bots,
-             (select coalesce(array_agg(distinct e->>'kind'), '{}') from jsonb_array_elements(events) e) as kinds`,
+             (select coalesce(array_agg(distinct e->>'kind'), '{}') from jsonb_array_elements(events) e) as kinds,
+             case when created_at > now() - interval '15 minutes'
+               then (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(events) e where e->>'kind' in ('command', 'interaction'))
+             end as waiting`,
           [INBOX_ABANDON_BATCH],
         );
         if (rows.length > 0) {
@@ -5124,8 +5145,18 @@ export async function runWorkerScheduled(
           const byKind: Record<string, number> = {};
           for (const row of rows) for (const kind of row.kinds) byKind[kind] = (byKind[kind] ?? 0) + 1;
           const sample = rows.slice(0, 20).map((row) => ({ key: row.key, bots: row.bots, attempts: row.attempts, ageMin: Math.round((now.getTime() - new Date(row.created_at).getTime()) / 60_000) }));
-          console.warn(JSON.stringify({ type: "cf_worker_inbox_abandoned", count: rows.length, byKind, sample: sample.slice(0, 5) }));
           await opsEvent(node.db, "inbox_abandoned", null, { count: rows.length, byKind, sample }, "cf-worker");
+          const giveUp = options?.onGiveUp ?? node.dispatcher?.giveUp.bind(node.dispatcher);
+          let told = 0;
+          if (giveUp) {
+            for (const row of rows) {
+              for (const event of row.waiting ?? []) {
+                await giveUp(event).catch(() => {});
+                told++;
+              }
+            }
+          }
+          console.warn(JSON.stringify({ type: "cf_worker_inbox_abandoned", count: rows.length, byKind, sample: sample.slice(0, 5), told }));
         }
       } catch (error) {
         summary.errors.push(`inbox_abandon: ${error instanceof Error ? error.message : String(error)}`);
@@ -5241,31 +5272,17 @@ export async function handleWorkerQueue(
           alreadyDone = Boolean(check.rows[0]?.done_at);
         }
         if (alreadyDone) return;
-        for (let idx = 0; idx < item.events.length; idx++) {
-          const ev = item.events[idx]!;
-          const deliveryKey =
-            ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
-            (item.events.length === 1 ? item.key : `${item.key}:${idx}`);
-          await node.dispatchEvent(ev, deliveryKey);
-        }
-        if (node.db) {
-          await node.db
-            .query(
-              "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
-              [item.key],
-            )
-            .catch(() => {});
-        }
+        if (node.inbox) return node.inbox.runClaimed(item.key, item.events);
       } else if (node.inbox) {
         await node.inbox.accept(item.key, item.events);
-      } else {
-        for (let idx = 0; idx < item.events.length; idx++) {
-          const ev = item.events[idx]!;
-          const deliveryKey =
-            ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
-            (item.events.length === 1 ? item.key : `${item.key}:${idx}`);
-          await node.dispatchEvent(ev, deliveryKey);
-        }
+        return;
+      }
+      for (let idx = 0; idx < item.events.length; idx++) {
+        const ev = item.events[idx]!;
+        const deliveryKey =
+          ("delivery" in ev && typeof ev.delivery === "string" ? ev.delivery : undefined) ??
+          (item.events.length === 1 ? item.key : `${item.key}:${idx}`);
+        await node.dispatchEvent(ev, deliveryKey);
       }
     };
 

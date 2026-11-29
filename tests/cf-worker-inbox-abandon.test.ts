@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Db } from "../src/db.ts";
-import type { ScheduleEvent } from "../src/types.ts";
+import type { BotEvent, CommandEvent, ScheduleEvent } from "../src/types.ts";
 import { INBOX_ABANDON_BATCH, handleWorkerQueue, runWorkerScheduled, scheduleDispatchItem, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
 import type { WorkerQueueJob } from "../cloudflare-worker/src/request-scope.ts";
 
@@ -87,6 +87,7 @@ describe("event_inbox rows on Workers", () => {
     const line = warned.map((text) => { try { return JSON.parse(text) as Record<string, unknown>; } catch { return null; } }).find((parsed) => parsed?.type === "cf_worker_inbox_abandoned");
     assert.ok(line, "a warning line");
     assert.equal(line!.count, 2);
+    assert.equal(line!.told, 0);
 
     // Nothing to give up on: no event, no count.
     opsEvents.length = 0;
@@ -94,5 +95,31 @@ describe("event_inbox rows on Workers", () => {
     const quiet = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: NOW }, { INTERNAL_SECRET: "s", JOBS_QUEUE: queue }, undefined, { db: quietDb, now: () => NOW });
     assert.equal(quiet.inboxAbandoned, undefined);
     assert.equal(opsEvents.some((params) => params[0] === "inbox_abandoned"), false);
+  });
+
+  it("a command still waiting on its row's give-up is told it failed (Dispatcher.giveUp), once", async (t) => {
+    const command: CommandEvent = {
+      kind: "command", bot: "bot-a", name: "ping", options: {}, guild: null, channel: "1", user: { id: "2", name: "user" },
+      at: NOW - 60_000, interaction: { id: "3", token: "test" },
+    };
+    const calls: Array<string | BotEvent> = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("dropped = case when attempts >= 3")) {
+        assert.match(sql, /case when created_at > now\(\) - interval '15 minutes'/);
+        assert.match(sql, /where e->>'kind' in \('command', 'interaction'\)/);
+        return { rows: [{ key: "int:3", attempts: 3, created_at: new Date(command.at), bots: [command.bot], kinds: [command.kind], waiting: [command] }] };
+      }
+      if (sql.includes("insert into ops_events") && params?.[0] === "inbox_abandoned") calls.push("inbox_abandoned");
+      return { rows: [] };
+    });
+    const warn = t.mock.method(console, "warn", () => {});
+    const summary = await runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: NOW }, { INTERNAL_SECRET: "s", JOBS_QUEUE: makeQueue().queue }, undefined,
+      { db, now: () => NOW, onGiveUp: async (event) => { calls.push(event); } },
+    );
+    assert.deepEqual(summary.errors, []);
+    assert.deepEqual(calls, ["inbox_abandoned", command]);
+    const warning = warn.mock.calls.map(call => JSON.parse(String(call.arguments[0]))).find(line => line.type === "cf_worker_inbox_abandoned");
+    assert.equal(warning?.told, 1);
   });
 });
