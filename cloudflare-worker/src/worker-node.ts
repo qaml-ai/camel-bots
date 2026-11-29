@@ -528,6 +528,8 @@ export interface WorkerEnv {
   ELEVENLABS_VOICE?: string;
   BIO_TEST?: string;
   SHARED_PRESENCE?: string;
+  /** "off": alarms wait for the 5 s claim jobs instead of a `schedule_claim` job at their second (ALARM_WAKE_WITHIN_MS). */
+  SCHEDULE_ALARM_WAKE?: string;
   CREATORS?: string;
   CREDIT_REWARDS?: string;
   REWARDS_MONTHLY_CREDITS?: string;
@@ -1577,6 +1579,21 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         : undefined;
 
     schedules = new Schedules(db);
+    if (env.JOBS_QUEUE && env.SCHEDULE_ALARM_WAKE !== "off") {
+      const queue = env.JOBS_QUEUE;
+      const woken = new Set<number>();
+      schedules.onSet = (at, source) => {
+        if (source !== "alarm") return;
+        const delayMs = at.getTime() - Date.now();
+        if (delayMs > ALARM_WAKE_WITHIN_MS) return;
+        const second = Math.floor(at.getTime() / 1000);
+        if (woken.has(second)) return;
+        woken.add(second);
+        void queue
+          .send({ kind: "schedule_claim", round: 0, wake: true }, { delaySeconds: Math.max(0, Math.ceil(delayMs / 1000)) })
+          .catch((error) => console.error(JSON.stringify({ type: "cf_worker_alarm_wake_failed", at: at.toISOString(), error: error instanceof Error ? error.message : String(error) })));
+      };
+    }
     webhooks = new Webhooks(db, publicUrl);
     const feedOutbound = new Outbound({
       maxResponseBytes: FEED_LIMITS.bytes,
@@ -4285,6 +4302,14 @@ export const SCHEDULE_CLAIMERS = 2;
 export const SCHEDULE_CLAIM_ROWS = 100;
 export const SCHEDULE_PACK_SIZE = 8;
 export const SCHEDULE_BATCH_CONCURRENCY = 8;
+/**
+ * An alarm due within this gets a `schedule_claim` job at its second (createWorkerNode wires `Schedules.onSet`), so it
+ * fires at its time as on Node, where the Scheduler woke within milliseconds of an alarm being set. Without it a chain
+ * of `ctx.schedule.at` alarms every few seconds gained up to 5 s plus the queue's latency per link: the camel templates'
+ * `core:timer` and bots' 5-15 s chains ran at a third to half of their rate (2026-11-26..29). Alarms further off are
+ * caught by the jobs the cron leaves every 5 s. One job per second an alarm is due in, per node.
+ */
+export const ALARM_WAKE_WITHIN_MS = 60_000;
 
 /** A claimed event as one queue item, keyed once per schedule time (or alarm claim) so a retry never runs it twice. */
 export function scheduleDispatchItem(event: ScheduleEvent): ScheduleDispatchItem {
@@ -4989,7 +5014,7 @@ export async function handleWorkerQueue(
             }
           } else if (job.kind === "schedule_claim") {
             if (node.schedules && env.JOBS_QUEUE) {
-              await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 20_000, claimer: `cf-worker-claim-${job.round ?? 0}` });
+              await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 20_000, claimer: job.wake ? "cf-worker-wake" : `cf-worker-claim-${job.round ?? 0}` });
             }
           } else if (job.kind === "schedule") {
             await runScheduleItem(job, message.attempts);

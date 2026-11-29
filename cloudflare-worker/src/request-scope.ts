@@ -139,7 +139,7 @@ export interface ScheduleDispatchItem {
 export type WorkerQueueJob =
   | { kind: "schedule"; key: string; events: BotEvent[]; alreadyInInbox?: boolean }
   | { kind: "schedule_batch"; items: ScheduleDispatchItem[] }
-  | { kind: "schedule_claim"; round?: number }
+  | { kind: "schedule_claim"; round?: number; /** Asked by an alarm set for the job's second (Schedules.onSet), not the cron. */ wake?: true }
   | { kind: "feeds_tick" }
   | { kind: "managers_sweep"; limit?: number }
   | { kind: "manager_step"; briefId: string }

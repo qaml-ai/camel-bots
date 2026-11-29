@@ -44,6 +44,7 @@ export {
   runWorkerScheduled,
   scheduleDispatchItem,
   wrapFetchForWorkers,
+  ALARM_WAKE_WITHIN_MS,
   SCHEDULE_BATCH_CONCURRENCY,
   SCHEDULE_CLAIMERS,
   SCHEDULE_CLAIM_ROWS,

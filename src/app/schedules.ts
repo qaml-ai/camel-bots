@@ -211,8 +211,11 @@ const SKIPPED_SAMPLE = 20;
  */
 export class Schedules {
   private readonly db: pg.Pool;
-  /** Told the time of each schedule or alarm set here, so this node's scheduler wakes for it (Scheduler). */
-  onSet?: (at: Date) => void;
+  /**
+   * Told the time of each schedule or alarm set here, and which it is, so a claimer wakes for it: Node's Scheduler for
+   * both; the Workers node for an alarm due soon (a `schedule_claim` job at its second), as its claim jobs run every 5 s.
+   */
+  onSet?: (at: Date, source: "every" | "alarm") => void;
   constructor(db: pg.Pool) { this.db = db; }
 
   /** Make the bot's manifest schedules the release's: new ones start, changed ones restart, gone ones stop. */
@@ -246,7 +249,7 @@ export class Schedules {
     checkName(name);
     const schedule = spec(every), json = scheduleData(data), at = next(schedule);
     await this.set(bot, name, "dynamic", [schedule.cron, schedule.intervalMs, at, json, null], SCHEDULE_LIMITS.dynamicPerBot, guild, server);
-    this.onSet?.(at);
+    this.onSet?.(at, "every");
   }
 
   /** `ctx.schedule.at`: set (or move) a one-time alarm. */
@@ -254,7 +257,7 @@ export class Schedules {
     checkName(name);
     const at = alarmTime(when), json = scheduleData(data);
     await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot, guild, server);
-    this.onSet?.(at);
+    this.onSet?.(at, "alarm");
   }
 
   /** Insert or replace a dynamic schedule or an alarm, within `limit` of its kind (not counting the one it replaces). */
@@ -466,7 +469,7 @@ export class Schedules {
       [event.bot, event.name, event.claim ?? null, event.guild, SCHEDULE_LIMITS.alarmRetryMs, SCHEDULE_LIMITS.alarmRetries]));
     if (kept) {
       console.log(JSON.stringify({ type: "alarm_retry", bot: event.bot, name: event.name, nextAt: kept.next_at.toISOString() }));
-      this.onSet?.(kept.next_at);
+      this.onSet?.(kept.next_at, "alarm");
       return true;
     }
     // Deleted and recorded in one statement: asked twice, the second finds no row and records nothing.

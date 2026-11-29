@@ -192,6 +192,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   OPS_READ_TOKEN: off("Authenticates read-only operator requests."),
   OPS_TOKEN: off("Authenticates production operators."),
   OPS_WATCH: off("Controls Worker ticks for ops, template updates and owner notices. The eval node omits these ticks."),
+  SCHEDULE_ALARM_WAKE: off("Set to off to stop the Worker's alarms waking a schedule_claim job at their second. The eval node has no queue."),
   OWNER_NOTICES: off("Controls delivery of owner notices."),
   OWNER_TIPS: off("Controls delivery of first-user tips."),
   PROFILER: off("Enables the operations profiler."),
