@@ -10,11 +10,11 @@ export function mockRewards(state: MockState, search: string): Rewards {
   const mode = state.rewardsMode ?? "off", enabled = mode !== "off";
   const live = state.bots.some(entry => entry.bot.releasedVersion !== null);
   const now = new Date(), empty = !enabled || !live || mode === "empty";
-  const people = empty ? 0 : mode === "cap" ? REWARDS.person.cap : 37;
-  const servers = empty ? 0 : mode === "cap" ? REWARDS.server.cap : 2;
-  const waiting = !empty && mode === "waiting" ? 7 : 0;
-  const paidPeople = people * REWARDS.person.credits - (waiting ? 2 : 0);
-  const paidServers = servers * REWARDS.server.credits - (waiting ? 5 : 0);
+  const people = empty ? 0 : mode === "cap" ? REWARDS.person.cap : Math.min(8, REWARDS.person.cap);
+  const servers = empty ? 0 : mode === "cap" ? REWARDS.server.cap : Math.min(2, REWARDS.server.cap);
+  const waiting = !empty && mode === "waiting" ? 3 : 0;
+  const paidPeople = Math.max(0, people * REWARDS.person.credits - (waiting ? 1 : 0));
+  const paidServers = Math.max(0, servers * REWARDS.server.credits - (waiting ? 2 : 0));
   const codeCredits = (state.redeemedCodes?.length ?? 0) * REWARDS.code.credits;
   return { enabled, live, totalCredits: paidPeople + paidServers + codeCredits, waitingCredits: waiting,
     resetsOn: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10),

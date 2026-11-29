@@ -4364,5 +4364,7 @@
   "This start expired. Open its link again.": "この開始リンクは期限切れです。元のリンクをもう一度開いてください。",
   "Translate this bot's Discord commands, messages, and buttons into {language}.": "このボットのDiscordコマンド、メッセージ、ボタンを{language}に翻訳してください。",
   "Want to change anything? Just type in the chat below.": "変更したいことはありますか？ 下のチャットに入力してください。",
-  "We'll translate your bot's Discord commands and messages into {language} automatically.": "ボットのDiscordコマンドとメッセージは自動で{language}に翻訳されます。"
+  "We'll translate your bot's Discord commands and messages into {language} automatically.": "ボットのDiscordコマンドとメッセージは自動で{language}に翻訳されます。",
+  "Change picture": "画像を変更",
+  "Its own Discord account, profile, and /commands.": "専用のDiscordアカウント、プロフィール、/コマンド。"
 }

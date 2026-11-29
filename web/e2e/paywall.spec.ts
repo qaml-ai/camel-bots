@@ -24,7 +24,7 @@ test("Buy credits opens Plus and Pro plans, with Top-up credits on the second ta
   await expect(dialog(page).getByRole("button", { name: "Get Pro", exact: true })).toBeVisible();
   await dialog(page).getByRole("tab", { name: "Top-up credits", exact: true }).click();
   await expect(dialog(page).getByRole("article")).toHaveCount(3);
-  for (const label of ["$4.99", "$9.99", "$24.99"]) {
+  for (const label of ["Buy $4.99", "Buy $9.99", "Buy $24.99"]) {
     await expect(dialog(page).getByRole("button", { name: label, exact: true })).toBeVisible();
   }
   await page.keyboard.press("Escape");
@@ -144,7 +144,7 @@ test("a purchase landing says so in the dialog and sends the refused message; En
   await expect(dialog(page).getByRole("button", { name: "Copied" })).toHaveCount(0);
   await dialog(page).getByRole("tab", { name: "Top-up credits", exact: true }).click();
   const tab = context.waitForEvent("page");
-  await dialog(page).getByRole("button", { name: "$4.99", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "Buy $4.99", exact: true }).click();
   await (await tab).close();
   await expect(dialog(page).getByRole("status")).toContainText("Finish in Discord's tab.");
   await expect(dialog(page).getByRole("heading", { name: "Your credits are here" })).toBeVisible({ timeout: 8_000 });

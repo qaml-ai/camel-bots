@@ -135,17 +135,19 @@ describe("PaywallBody", () => {
     expect(html).toContain("Existing bots stay online");
     expect(html).toContain("Up to 3 live bots");
     expect(html).toContain("Up to 10 live bots");
+    expect(html).not.toContain("Top-up credits");
     expect(html).not.toContain("Invite a friend who's new here");
 
     const pubHtml = renderBody(makeMe("plus"), "public_link_limit");
     expect(pubHtml).toContain("Share with a public install link");
     expect(pubHtml).toContain("Current plan");
     expect(pubHtml).toContain("Upgrade to Pro");
+    expect(pubHtml).not.toContain("Top-up credits");
   });
 
   it("defaults Pro subscribers to Top-up credits on usage/menu triggers and shows all 3 packs", () => {
     const html = renderBody(makeMe("pro"), "menu");
-    for (const text of ["500 credits", "$4.99", "1,050 credits", "$9.99", "2,650 credits", "$24.99"]) {
+    for (const text of ["500 credits", "Buy $4.99", "1,050 credits", "50 bonus", "Buy $9.99", "2,650 credits", "150 bonus", "Buy $24.99"]) {
       expect(html).toContain(text);
     }
   });

@@ -78,15 +78,17 @@ describe("paywallOffers and tier pricing", () => {
     });
   }
 
-  it("recommends Pro to Plus users and defaults to Top-up credits for Pro users on usage triggers", () => {
+  it("recommends Pro to Plus users, hides Top-up credits on tier-limit paywalls, and defaults Pro users to Top-up on usage triggers", () => {
     const plusOffers = paywallOffers("bot_limit", "plus");
     expect(plusOffers.recommendedTier).toBe("pro");
     expect(plusOffers.plans.find(p => p.tier === "pro")?.button).toBe("Upgrade to Pro");
     expect(plusOffers.defaultTab).toBe("plans");
+    expect(plusOffers.showPacksTab).toBe(false);
 
     const proOut = paywallOffers("out", "pro");
     expect(proOut.recommendedTier).toBeNull();
     expect(proOut.defaultTab).toBe("packs");
+    expect(proOut.showPacksTab).toBe(true);
   });
 
   it("keeps each plan card crisp (3 highlights) with friendly Discord-native copy and zero technical jargon", () => {

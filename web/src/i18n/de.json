@@ -4364,5 +4364,7 @@
   "This start expired. Open its link again.": "Dieser Start ist abgelaufen. Öffne den Link erneut.",
   "Translate this bot's Discord commands, messages, and buttons into {language}.": "Übersetze die Discord-Befehle, Nachrichten und Buttons dieses Bots in folgende Sprache: {language}.",
   "Want to change anything? Just type in the chat below.": "Möchtest du etwas ändern? Schreib einfach unten in den Chat.",
-  "We'll translate your bot's Discord commands and messages into {language} automatically.": "Die Discord-Befehle und Nachrichten deines Bots werden automatisch in folgende Sprache übersetzt: {language}."
+  "We'll translate your bot's Discord commands and messages into {language} automatically.": "Die Discord-Befehle und Nachrichten deines Bots werden automatisch in folgende Sprache übersetzt: {language}.",
+  "Change picture": "Bild ändern",
+  "Its own Discord account, profile, and /commands.": "Eigener Discord-Account, eigenes Profil und eigene /Befehle."
 }

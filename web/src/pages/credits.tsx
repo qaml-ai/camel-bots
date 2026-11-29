@@ -1,7 +1,6 @@
-import { Crown, ExternalLink, Gauge, Sparkles, X, Zap } from "lucide-react";
+import { Gauge, Sparkles, X, Zap } from "lucide-react";
 import { FREE_TIER } from "@shared/free-tier";
 import { TIER_LIMITS, type PlanTier } from "@shared/tiers";
-import type { CreditProduct } from "@shared/paywall";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -11,7 +10,6 @@ import type { Bot, CreditLedger, CreditsToday, MeCredits } from "@/api";
 import { keys, refreshCreditsToday, useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
-import { CompareDisclosure, PackCard, PlanCard } from "@/components/discord/paywall-dialog";
 import { UsageRing } from "@/components/discord/usage-ring";
 import { useBotsCopy } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
@@ -21,10 +19,9 @@ import {
   checkoutStatusMessage,
   handleCheckoutReturn,
   openBillingPortal,
-  startStripeCheckout,
   useBillingConfig,
 } from "@/lib/billing";
-import { openPaywall, paywallOffers, startCheckout, tellPaywall } from "@/lib/paywall";
+import { openPaywall } from "@/lib/paywall";
 import { faceOf } from "@/lib/rail";
 import { historyName, poolName, resetsIn, resourceName, shortDate, signedCredits, credits as decimal } from "@/lib/credit-ledger";
 import { botsUsage, mostUsedBots, showTimeWarning, lastSevenDays, lotParts, todaysKinds, usageOf, whole, type Usage } from "@/lib/usage";
@@ -205,7 +202,7 @@ function Balance({ ledger, tier, offerFree }: { ledger: CreditLedger; tier: Plan
           </span>
           <span aria-hidden className="flex-1" />
           <span className="flex flex-wrap gap-2">
-            <Button ref={buy} variant="blurple" size="sm" className="px-4" onClick={() => openPaywall("menu", buy.current)}>{t("Buy credits")}</Button>
+            <Button ref={buy} variant={tier === "pro" ? "blurple" : "grey"} size="sm" className="px-4" onClick={() => openPaywall("menu", buy.current)}>{t("Buy credits")}</Button>
             {offerFree ? <Button asChild variant="grey" size="sm" className="px-4"><Link to="/free-credits">{t("Get free credits")}</Link></Button> : null}
           </span>
         </div>
@@ -235,18 +232,16 @@ function Balance({ ledger, tier, offerFree }: { ledger: CreditLedger; tier: Plan
   );
 }
 
-/** Current plan summary with progressive disclosure for full limits, plus clean Plans vs Top-up credits switcher. */
+/** Compact current-plan summary with progressive disclosure for limits; keeps AI usage front and center above the fold. */
 function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits }) {
   const { locale } = useI18n();
   const id = useId();
   const limitsId = useId();
-  const [tab, setTab] = useState<"plans" | "packs">(() => (tier === "pro" ? "packs" : "plans"));
+  const upgradeRef = useRef<HTMLButtonElement>(null);
   const [showLimits, setShowLimits] = useState(false);
-  const [busyProduct, setBusyProduct] = useState<CreditProduct | null>(null);
   const [portalBusy, setPortalBusy] = useState(false);
   const billing = useBillingConfig(!!credits);
   const limits = TIER_LIMITS[tier];
-  const { plans, packs, recommendedTier } = paywallOffers("menu", tier);
   const plan = credits?.plan ?? null;
   const canManageStripe = plan?.provider === "stripe" || (billing.hasPortal && billing.subscriptionProvider === "stripe");
   const planStatus = plan?.renewsAt
@@ -256,26 +251,6 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
       : tier === "free"
         ? "Free forever"
         : null;
-
-  const handleSelect = async (product: CreditProduct) => {
-    if (!credits) {
-      openPaywall("menu");
-      return;
-    }
-    setBusyProduct(product);
-    try {
-      if (billing.enabled && billing.products.includes(product)) {
-        tellPaywall("buy", "menu", product);
-        await startStripeCheckout({ product, trigger: "credits", returnPath: "/settings/credits" });
-      } else {
-        await startCheckout(product, "menu", credits);
-      }
-    } catch (error) {
-      toast.error(billingErrorMessage(error));
-    } finally {
-      setBusyProduct(null);
-    }
-  };
 
   const handlePortal = async () => {
     setPortalBusy(true);
@@ -290,23 +265,25 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
 
   const botsText = limits.maxLiveBots === 1 ? "1 live bot" : `Up to ${limits.maxLiveBots} live bots`;
   const serversText = limits.maxServersPerBot === null ? "Unlimited servers" : `Up to ${limits.maxServersPerBot} servers per bot`;
+  const capacityText = tier === "pro" ? "Scale (25×)" : tier === "plus" ? "High (5×)" : "Standard";
   const summaryLine = `${botsText} · ${serversText} · ${limits.capacityLabel} bot capacity`;
 
   const specs = [
     { label: "Live bots", value: limits.maxLiveBots === 1 ? "1" : `Up to ${limits.maxLiveBots}` },
-    { label: "Your own Discord bot", value: limits.maxByobApps === 0 ? "Upgrade to unlock" : limits.maxByobApps === 1 ? "1 bot" : `Up to ${limits.maxByobApps} bots` },
+    { label: "Custom Discord bot", value: limits.maxByobApps === 0 ? "Shared camelBot" : limits.maxByobApps === 1 ? "1 bot" : `Up to ${limits.maxByobApps} bots` },
     { label: "Servers per bot", value: limits.maxServersPerBot === null ? "Unlimited" : `Up to ${limits.maxServersPerBot}` },
     { label: "Remove branding", value: limits.madeWithFreeBots === null ? "All bots" : limits.madeWithFreeBots === 0 ? "100 cr / mo" : `Up to ${limits.madeWithFreeBots} bots` },
-    { label: "Collaborators", value: limits.maxCollaboratorsPerBot === 0 ? "—" : String(limits.maxCollaboratorsPerBot) },
-    { label: "Bot capacity", value: limits.capacityLabel },
+    { label: "Collaborators", value: limits.maxCollaboratorsPerBot === 0 ? "—" : `${limits.maxCollaboratorsPerBot} / bot` },
+    { label: "Bot data & traffic", value: capacityText },
   ];
 
-  const TierIcon = tier === "pro" ? Crown : tier === "plus" ? Sparkles : Gauge;
+  // Consistent icons across the entire app: Zap for Plus, Sparkles for Pro, Gauge for Free.
+  const TierIcon = tier === "pro" ? Sparkles : tier === "plus" ? Zap : Gauge;
 
   return (
-    <Card labelId={id} className="gap-3.5 px-5 py-[18px] max-md:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="grid gap-1">
+    <Card labelId={id} className="gap-3 px-5 py-4 max-md:px-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid min-w-0 flex-1 gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <Label id={id}>Your plan</Label>
             <span
@@ -323,27 +300,15 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               {limits.name}
             </span>
             {planStatus ? <span className="text-xs text-muted-foreground">{planStatus}</span> : null}
-            {canManageStripe ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={portalBusy}
-                onClick={() => void handlePortal()}
-                className="h-6 rounded-md px-2 text-xs"
-              >
-                {portalBusy ? "Opening…" : "Manage subscription"}
-              </Button>
-            ) : null}
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-dc-subtle">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug text-dc-subtle">
             <span>{summaryLine}</span>
             <button
               type="button"
               aria-expanded={showLimits}
               aria-controls={limitsId}
               onClick={() => setShowLimits((was) => !was)}
-              className="inline-flex items-center gap-0.5 text-xs font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="inline-flex items-center gap-0.5 rounded-sm text-xs font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               {showLimits ? "Hide limits" : "See all limits"}
               <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", showLimits && "rotate-180")} />
@@ -351,36 +316,47 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
           </div>
         </div>
 
-        <div role="tablist" aria-label="Plans or top-up credits" className="grid w-full grid-cols-2 rounded-lg border border-input bg-dc-embed p-0.5 text-xs sm:inline-flex sm:w-auto">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "plans"}
-            onClick={() => setTab("plans")}
-            className={cn(
-              "rounded-md px-3 py-1 font-medium transition-colors",
-              tab === "plans" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
-            )}
-          >
-            Plans
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "packs"}
-            onClick={() => setTab("packs")}
-            className={cn(
-              "rounded-md px-3 py-1 font-medium transition-colors",
-              tab === "packs" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
-            )}
-          >
-            Top-up credits
-          </button>
+        <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+          {canManageStripe ? (
+            <Button
+              type="button"
+              variant="grey"
+              size="sm"
+              disabled={portalBusy}
+              onClick={() => void handlePortal()}
+              className="max-sm:flex-1"
+            >
+              {portalBusy ? "Opening…" : "Manage subscription"}
+            </Button>
+          ) : null}
+          {tier === "free" ? (
+            <Button
+              ref={upgradeRef}
+              type="button"
+              variant="blurple"
+              size="sm"
+              className="px-4 font-semibold max-sm:flex-1"
+              onClick={() => openPaywall("menu", upgradeRef.current)}
+            >
+              Upgrade plan
+            </Button>
+          ) : tier === "plus" ? (
+            <Button
+              ref={upgradeRef}
+              type="button"
+              variant="grey"
+              size="sm"
+              className="max-sm:flex-1"
+              onClick={() => openPaywall("menu", upgradeRef.current)}
+            >
+              Upgrade to Pro
+            </Button>
+          ) : null}
         </div>
       </div>
 
       {showLimits ? (
-        <dl id={limitsId} className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-dc-embed p-3 sm:grid-cols-3">
+        <dl id={limitsId} className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border border-border bg-dc-embed p-3 sm:grid-cols-3">
           {specs.map((spec) => (
             <div key={spec.label} className="grid gap-0.5">
               <dt className="text-[11px] text-muted-foreground">{spec.label}</dt>
@@ -388,59 +364,6 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
             </div>
           ))}
         </dl>
-      ) : null}
-
-      {tab === "plans" ? (
-        <div className="grid gap-2.5">
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {plans.map((offer) => (
-              <PlanCard
-                key={offer.product}
-                plan={offer}
-                currentTier={tier}
-                highlighted={recommendedTier === offer.tier}
-                busy={busyProduct === offer.product}
-                onSelect={() => void handleSelect(offer.product)}
-              />
-            ))}
-          </div>
-          <CompareDisclosure />
-        </div>
-      ) : (
-        <div className="grid gap-2">
-          <p className="text-xs text-muted-foreground">One-time packs never expire and work for camel-builder and all your bots.</p>
-          <div className="grid gap-2 sm:grid-cols-3">
-            {packs.map((pack) => (
-              <PackCard
-                key={pack.product}
-                pack={pack}
-                busy={busyProduct === pack.product}
-                onSelect={() => void handleSelect(pack.product)}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {billing.enabled ? (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground">
-          <p>
-            {tab === "plans"
-              ? "Card, Apple Pay, Google Pay, or Link · Cancel anytime. Tax shown before you pay."
-              : "Card, Apple Pay, Google Pay, Link, or Crypto (USDC) · Tax shown before you pay."}
-          </p>
-          {credits?.store ? (
-            <a
-              href={credits.store}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 whitespace-nowrap text-dc-link hover:underline"
-            >
-              Pay via Discord
-              <ExternalLink aria-hidden className="size-3" />
-            </a>
-          ) : null}
-        </div>
       ) : null}
     </Card>
   );

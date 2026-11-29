@@ -63,7 +63,7 @@ export function PaywallDialog() {
             event.preventDefault();
             paywallReturnFocus()?.focus();
           }}
-          className={cn(modalContent(true), "max-h-[90dvh] overflow-y-auto outline-none sm:max-w-[560px]")}
+          className={cn(modalContent(true), "max-h-[88dvh] overflow-y-auto outline-none sm:max-w-[600px]")}
         >
           <PaywallBody me={me} trigger={trigger} tierLimit={tierLimit} />
           <ModalClose />
@@ -180,7 +180,7 @@ export function PaywallBody({
   ) : null;
 
   return (
-    <div className={cn(modalBody, "gap-3.5")}>
+    <div className={cn(modalBody, "gap-3.5 pb-5")}>
       <header className="grid gap-1 pr-7">
         <div className="flex flex-wrap items-center gap-2">
           <DialogTitle className="text-lg leading-tight font-semibold text-dc-strong">
@@ -271,12 +271,14 @@ function Buying({
   onCheckout: (product: CreditProduct) => void;
 }) {
   const { t } = useI18n();
-  const { plans, packs, recommendedTier, defaultTab } = paywallOffers(trigger, currentTier, tierLimit);
+  const { plans, packs, recommendedTier, defaultTab, showPacksTab } = paywallOffers(trigger, currentTier, tierLimit);
   const [tab, setTab] = useState<"plans" | "packs">(defaultTab);
 
   useEffect(() => {
     setTab(defaultTab);
   }, [defaultTab, trigger]);
+
+  const activeTab = showPacksTab ? tab : "plans";
 
   return (
     <section aria-label={t("Buy credits")} className="grid gap-3">
@@ -287,36 +289,42 @@ function Buying({
         </p>
       ) : null}
 
-      <div role="tablist" aria-label="Plans or top-up credits" className="grid grid-cols-2 rounded-lg border border-input bg-dc-embed p-0.5 text-[13px]">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "plans"}
-          onClick={() => setTab("plans")}
-          className={cn(
-            "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-            tab === "plans" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
-          )}
-        >
-          Plans
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "packs"}
-          onClick={() => setTab("packs")}
-          className={cn(
-            "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-            tab === "packs" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
-          )}
-        >
-          Top-up credits
-        </button>
-      </div>
+      {showPacksTab ? (
+        <div role="tablist" aria-label="Plans or top-up credits" className="grid grid-cols-2 rounded-lg border border-border/80 bg-dc-embed p-1 text-[13px]">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "plans"}
+            onClick={() => setTab("plans")}
+            className={cn(
+              "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              activeTab === "plans"
+                ? "bg-card text-dc-strong shadow-xs ring-1 ring-white/10"
+                : "text-muted-foreground hover:text-dc-text",
+            )}
+          >
+            Plans
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "packs"}
+            onClick={() => setTab("packs")}
+            className={cn(
+              "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              activeTab === "packs"
+                ? "bg-card text-dc-strong shadow-xs ring-1 ring-white/10"
+                : "text-muted-foreground hover:text-dc-text",
+            )}
+          >
+            Top-up credits
+          </button>
+        </div>
+      ) : null}
 
-      {tab === "plans" ? (
+      {activeTab === "plans" ? (
         <div className="grid gap-2.5">
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             {plans.map((plan) => (
               <PlanCard
                 key={plan.product}
@@ -324,6 +332,7 @@ function Buying({
                 currentTier={currentTier}
                 highlighted={recommendedTier === plan.tier}
                 limitReason={trigger.endsWith("_limit")}
+                external={!stripeEnabled}
                 busy={busyProduct === plan.product}
                 onSelect={() => onCheckout(plan.product)}
               />
@@ -332,13 +341,14 @@ function Buying({
           <CompareDisclosure />
         </div>
       ) : (
-        <div className="grid gap-2">
+        <div className="grid gap-2.5">
           <p className="text-xs text-muted-foreground">One-time packs never expire and work for camel-builder and all your bots.</p>
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2.5 sm:grid-cols-3">
             {packs.map((pack) => (
               <PackCard
                 key={pack.product}
                 pack={pack}
+                highlighted={pack.product === "pack1000"}
                 busy={busyProduct === pack.product}
                 onSelect={() => onCheckout(pack.product)}
               />
@@ -356,30 +366,33 @@ function Buying({
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] leading-4 text-muted-foreground">
         <p>
           {stripeEnabled
-            ? tab === "plans"
-              ? "Card, Apple Pay, Google Pay, or Link · Cancel anytime. Tax shown before you pay."
-              : "Card, Apple Pay, Google Pay, Link, or Crypto (USDC) · Tax shown before you pay."
-            : tab === "plans"
-              ? "Cancel anytime. Final price and tax are shown before you pay."
+            ? activeTab === "plans"
+              ? "Checkout via Stripe (Card, Apple Pay, Google Pay) · Monthly credits refresh each cycle · Cancel anytime."
+              : "Checkout via Stripe (Card, Apple Pay, Google Pay, or USDC) · Tax shown before you pay."
+            : activeTab === "plans"
+              ? "Monthly credits refresh each cycle · Cancel anytime. Final price and tax shown before you pay."
               : "Final price and any applicable tax are shown before you pay."}
         </p>
         {stripeEnabled && credits.store ? (
-          <a
-            href={credits.store}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 whitespace-nowrap text-dc-link hover:underline"
-          >
-            Pay via Discord
-            <ExternalLink aria-hidden className="size-3" />
-          </a>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+            <span>Prefer Discord billing?</span>
+            <a
+              href={credits.store}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-dc-link hover:underline"
+            >
+              Pay via Discord
+              <ExternalLink aria-hidden className="size-3" />
+            </a>
+          </span>
         ) : null}
       </div>
     </section>
   );
 }
 
-/** Expandable Plus vs Pro feature table kept tucked away until the user asks for details. */
+/** Expandable Free vs Plus vs Pro feature table kept tucked away until the user asks for details. */
 export function CompareDisclosure() {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -397,15 +410,17 @@ export function CompareDisclosure() {
       </button>
       {open ? (
         <div id={id} className="overflow-hidden rounded-lg border border-border bg-dc-embed text-xs">
-          <div className="grid grid-cols-[minmax(0,1fr)_64px_72px] gap-x-2.5 border-b border-border px-3 py-2 text-[11px] font-semibold text-muted-foreground sm:grid-cols-[minmax(0,1fr)_80px_84px] sm:gap-x-4">
+          <div className="grid grid-cols-[minmax(0,1fr)_54px_60px_68px] gap-x-2 border-b border-border px-3 py-2 text-[11px] font-semibold text-muted-foreground sm:grid-cols-[minmax(0,1fr)_70px_76px_84px] sm:gap-x-3">
             <span>Included</span>
+            <span className="text-right text-muted-foreground">Free</span>
             <span className="text-right text-dc-strong">Plus</span>
             <span className="text-right text-dc-strong">Pro</span>
           </div>
           <ul>
             {PLAN_COMPARISON_ROWS.map((row) => (
-              <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_64px_72px] items-center gap-x-2.5 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_80px_84px] sm:gap-x-4">
-                <span className="text-dc-subtle">{row.label}</span>
+              <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_54px_60px_68px] items-center gap-x-2 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_70px_76px_84px] sm:gap-x-3">
+                <span className="truncate text-dc-subtle">{row.label}</span>
+                <span className="text-right text-muted-foreground tabular-nums">{row.free}</span>
                 <span className="text-right text-dc-text tabular-nums">{row.plus}</span>
                 <span className="text-right font-medium text-dc-strong tabular-nums">{row.pro}</span>
               </li>
@@ -422,6 +437,7 @@ export function PlanCard({
   currentTier,
   highlighted,
   limitReason = false,
+  external = true,
   busy,
   onSelect,
 }: {
@@ -429,6 +445,7 @@ export function PlanCard({
   currentTier: PlanTier;
   highlighted: boolean;
   limitReason?: boolean;
+  external?: boolean;
   busy?: boolean;
   onSelect: () => void;
 }) {
@@ -449,7 +466,7 @@ export function PlanCard({
     <article
       data-plan={plan.tier}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border p-3.5 transition-colors",
+        "flex flex-col gap-3 rounded-xl border p-4 transition-colors",
         highlighted
           ? "border-brand bg-brand/[0.08]"
           : isCurrent
@@ -458,8 +475,8 @@ export function PlanCard({
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <h4 className="flex items-center gap-1.5 text-sm font-semibold text-dc-strong">
-          <Icon aria-hidden className={cn("size-4", plan.tier === "pro" ? "text-gold" : "text-dc-blurple-text")} />
+        <h4 className="flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap text-dc-strong">
+          <Icon aria-hidden className={cn("size-4 shrink-0", plan.tier === "pro" ? "text-gold" : "text-dc-blurple-text")} />
           {plan.name}
         </h4>
         {badgeText ? (
@@ -498,11 +515,11 @@ export function PlanCard({
         size="sm"
         disabled={isCurrent || isDowngrade || busy}
         onClick={onSelect}
-        className="mt-0.5 w-full"
+        className="mt-0.5 w-full font-semibold"
       >
         {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
         {isCurrent ? "Current plan" : isDowngrade ? "Included in Pro" : plan.button}
-        {!isCurrent && !isDowngrade && !busy ? <ExternalLink aria-hidden className="size-3.5" /> : null}
+        {external && !isCurrent && !isDowngrade && !busy ? <ExternalLink aria-hidden className="size-3.5" /> : null}
       </Button>
     </article>
   );
@@ -510,32 +527,44 @@ export function PlanCard({
 
 export function PackCard({
   pack,
+  highlighted = false,
   busy,
   onSelect,
 }: {
   pack: PackOffer;
+  highlighted?: boolean;
   busy?: boolean;
   onSelect: () => void;
 }) {
   return (
     <article
       data-pack={pack.product}
-      className="flex items-center justify-between gap-3 rounded-lg border border-input bg-card p-3 sm:flex-col sm:items-stretch"
+      className={cn(
+        "flex items-center justify-between gap-3 rounded-xl border p-3.5 sm:flex-col sm:items-stretch",
+        highlighted ? "border-brand/60 bg-brand/[0.06]" : "border-input bg-card",
+      )}
     >
-      <div className="grid min-w-0 gap-0.5">
-        <div className="flex items-center gap-1.5">
-          <h4 className="text-[13px] font-semibold text-dc-strong tabular-nums">{pack.name}</h4>
+      <div className="grid min-w-0 gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <h4 className="text-[13.5px] font-semibold whitespace-nowrap text-dc-strong tabular-nums">{pack.name}</h4>
           {pack.bonus ? (
             <span className="rounded-full bg-gold-soft px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-gold">
-              +{pack.bonus}
+              {pack.bonus} bonus
             </span>
           ) : null}
         </div>
-        <p className="text-[11px] leading-4 text-muted-foreground">~{pack.messages} builder messages</p>
+        <p className="text-[11.5px] leading-4 text-muted-foreground">~{pack.messages} builds or bot AI</p>
       </div>
-      <Button type="button" variant="grey" size="sm" disabled={busy} onClick={onSelect} className="flex-none sm:w-full">
+      <Button
+        type="button"
+        variant={highlighted ? "blurple" : "grey"}
+        size="sm"
+        disabled={busy}
+        onClick={onSelect}
+        className="flex-none font-semibold sm:w-full"
+      >
         {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
-        {pack.price}
+        Buy {pack.price}
       </Button>
     </article>
   );

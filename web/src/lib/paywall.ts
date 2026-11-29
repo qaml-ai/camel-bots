@@ -206,6 +206,11 @@ export function isHardPaywallTrigger(trigger: PaywallTrigger): boolean {
   return trigger !== "gift" && trigger !== "referrals";
 }
 
+/** Plan-gated limit triggers where buying a one-time credit pack will not unblock the user, so only Plans are shown. */
+export function isTierLimitTrigger(trigger: PaywallTrigger): boolean {
+  return trigger.endsWith("_limit");
+}
+
 /** Contextual headline and subtitle for every non-invite paywall entry point. */
 export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">, { title: string; line: (now?: number) => string }> = {
   out: {
@@ -218,7 +223,7 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
   menu: {
     title: "Plans & credits",
-    line: () => "Upgrade for more bots, your own Discord bot, and monthly AI credits — or grab a top-up pack anytime.",
+    line: () => "Upgrade for more bots, your own custom Discord bot, and monthly AI credits — or grab a top-up pack anytime.",
   },
   made_with: {
     title: "Remove “Made with camelAI”",
@@ -230,7 +235,7 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
   byob_limit: {
     title: "Run your own Discord bot",
-    line: () => "Give your bot its own name, avatar, and slash commands. Upgrade to Plus for 1 own Discord bot, or Pro for up to 5.",
+    line: () => "Give your bot its own Discord account, profile, and /commands instead of running through camelBot. Upgrade to Plus for 1 custom Discord bot, or Pro for up to 5.",
   },
   server_limit: {
     title: "You've reached your server limit",
@@ -254,7 +259,7 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
   capacity_limit: {
     title: "Your bot needs more capacity",
-    line: () => "Your bot is handling heavy traffic. Upgrade to Plus for High bot capacity, or Pro for Scale bot capacity.",
+    line: () => "Your bot is handling heavy data and server traffic. Upgrade to Plus for High bot capacity (5× data & traffic), or Pro for Scale (25×).",
   },
 };
 
@@ -314,6 +319,7 @@ export interface PackOffer extends Offer {
 
 export interface PlanComparisonRow {
   label: string;
+  free: string;
   plus: string;
   pro: string;
 }
@@ -321,30 +327,30 @@ export interface PlanComparisonRow {
 const price = (usd: number) => `$${usd.toFixed(2)}`;
 const number = (n: number) => n.toLocaleString("en-US");
 
-/** Full side-by-side breakdown revealed on demand via progressive disclosure ("Compare everything included"). */
+/** Full side-by-side Free vs Plus vs Pro breakdown revealed on demand via progressive disclosure. */
 export const PLAN_COMPARISON_ROWS: readonly PlanComparisonRow[] = [
-  { label: "Live bots", plus: `Up to ${TIER_LIMITS.plus.maxLiveBots}`, pro: `Up to ${TIER_LIMITS.pro.maxLiveBots}` },
-  { label: "Your own Discord bot", plus: `${TIER_LIMITS.plus.maxByobApps}`, pro: `Up to ${TIER_LIMITS.pro.maxByobApps}` },
-  { label: "Servers per bot", plus: `Up to ${TIER_LIMITS.plus.maxServersPerBot}`, pro: "Unlimited" },
-  { label: "Monthly AI credits", plus: number(CREDIT_OFFERS.plan.credits), pro: number(CREDIT_OFFERS.pro.credits) },
-  { label: "Remove branding", plus: `${TIER_LIMITS.plus.madeWithFreeBots} bots`, pro: "All bots" },
-  { label: "Collaborators", plus: `${TIER_LIMITS.plus.maxCollaboratorsPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxCollaboratorsPerBot} / bot` },
-  { label: "Schedules", plus: `${TIER_LIMITS.plus.maxSchedulesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxSchedulesPerBot} / bot` },
-  { label: "Custom pages", plus: `${TIER_LIMITS.plus.maxPagesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxPagesPerBot} / bot` },
-  { label: "Public install links", plus: "—", pro: "Included" },
-  { label: "Bot capacity", plus: TIER_LIMITS.plus.capacityLabel, pro: TIER_LIMITS.pro.capacityLabel },
+  { label: "Live bots", free: `${TIER_LIMITS.free.maxLiveBots}`, plus: `Up to ${TIER_LIMITS.plus.maxLiveBots}`, pro: `Up to ${TIER_LIMITS.pro.maxLiveBots}` },
+  { label: "Custom Discord bot", free: "Shared", plus: `${TIER_LIMITS.plus.maxByobApps}`, pro: `Up to ${TIER_LIMITS.pro.maxByobApps}` },
+  { label: "Servers per bot", free: `Up to ${TIER_LIMITS.free.maxServersPerBot}`, plus: `Up to ${TIER_LIMITS.plus.maxServersPerBot}`, pro: "Unlimited" },
+  { label: "Monthly AI credits", free: number(TIER_LIMITS.free.monthlyCredits), plus: number(CREDIT_OFFERS.plan.credits), pro: number(CREDIT_OFFERS.pro.credits) },
+  { label: "Remove branding", free: "100 cr/mo", plus: `${TIER_LIMITS.plus.madeWithFreeBots} bots`, pro: "All bots" },
+  { label: "Collaborators", free: "—", plus: `${TIER_LIMITS.plus.maxCollaboratorsPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxCollaboratorsPerBot} / bot` },
+  { label: "Schedules", free: `${TIER_LIMITS.free.maxSchedulesPerBot} / bot`, plus: `${TIER_LIMITS.plus.maxSchedulesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxSchedulesPerBot} / bot` },
+  { label: "Custom pages", free: `${TIER_LIMITS.free.maxPagesPerBot} / bot`, plus: `${TIER_LIMITS.plus.maxPagesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxPagesPerBot} / bot` },
+  { label: "Public install links", free: "—", plus: "—", pro: "Included" },
+  { label: "Bot data & traffic", free: TIER_LIMITS.free.capacityLabel, plus: `${TIER_LIMITS.plus.capacityLabel} (5×)`, pro: `${TIER_LIMITS.pro.capacityLabel} (25×)` },
 ];
 
 /** Top 3 plain-English highlights for each plan, tailored to whichever trigger opened the paywall. */
 export function planHighlights(tier: PaidTier, trigger: PaywallTrigger): string[] {
-  const plusCredits = `${number(CREDIT_OFFERS.plan.credits)} AI credits / month`;
-  const proCredits = `${number(CREDIT_OFFERS.pro.credits)} AI credits / month`;
+  const plusCredits = `${number(CREDIT_OFFERS.plan.credits)} AI credits / month (~${aboutMessages(CREDIT_OFFERS.plan.credits)} builds)`;
+  const proCredits = `${number(CREDIT_OFFERS.pro.credits)} AI credits / month (~${aboutMessages(CREDIT_OFFERS.pro.credits)} builds)`;
   if (tier === "plus") {
     switch (trigger) {
       case "bot_limit":
-        return ["Up to 3 live bots", "1 own Discord bot", plusCredits];
+        return ["Up to 3 live bots", "1 custom Discord bot", plusCredits];
       case "byob_limit":
-        return ["Your own Discord bot (1)", "Up to 3 live bots", plusCredits];
+        return ["1 custom Discord bot", "Up to 3 live bots", plusCredits];
       case "server_limit":
         return ["Up to 10 servers per bot", "Up to 3 live bots", plusCredits];
       case "public_link_limit":
@@ -352,22 +358,22 @@ export function planHighlights(tier: PaidTier, trigger: PaywallTrigger): string[
       case "made_with":
         return ["No “Made with camelAI” on 3 bots", plusCredits, "Up to 3 live bots"];
       case "schedule_limit":
-        return ["Up to 25 schedules per bot", "High bot capacity", plusCredits];
+        return ["Up to 25 schedules per bot", "High bot capacity (5× data)", plusCredits];
       case "page_limit":
         return ["Up to 10 custom pages per bot", "Up to 3 live bots", plusCredits];
       case "collaborator_limit":
         return ["1 collaborator per bot", "Up to 3 live bots", plusCredits];
       case "capacity_limit":
-        return ["High bot capacity", "Up to 3 live bots", plusCredits];
+        return ["High bot capacity (5× data & traffic)", "Up to 3 live bots", plusCredits];
       default:
-        return [plusCredits, "Up to 3 bots · Your own Discord bot", "High bot capacity · No branding (3 bots)"];
+        return [plusCredits, "Up to 3 bots · 1 custom Discord bot", "High bot capacity (5×) · No branding (3)"];
     }
   }
   switch (trigger) {
     case "bot_limit":
-      return ["Up to 10 live bots", "Up to 5 own Discord bots", proCredits];
+      return ["Up to 10 live bots", "Up to 5 custom Discord bots", proCredits];
     case "byob_limit":
-      return ["Up to 5 own Discord bots", "Up to 10 live bots", proCredits];
+      return ["Up to 5 custom Discord bots", "Up to 10 live bots", proCredits];
     case "server_limit":
       return ["Unlimited servers per bot", "Public install links included", proCredits];
     case "public_link_limit":
@@ -375,15 +381,15 @@ export function planHighlights(tier: PaidTier, trigger: PaywallTrigger): string[
     case "made_with":
       return ["No “Made with camelAI” on all bots", proCredits, "Up to 10 live bots"];
     case "schedule_limit":
-      return ["Up to 100 schedules per bot", "Scale bot capacity", proCredits];
+      return ["Up to 100 schedules per bot", "Scale bot capacity (25× data)", proCredits];
     case "page_limit":
       return ["Up to 10 custom pages per bot", "Up to 10 live bots", proCredits];
     case "collaborator_limit":
       return ["Up to 5 collaborators per bot", "Up to 10 live bots", proCredits];
     case "capacity_limit":
-      return ["Scale bot capacity", "Up to 10 live bots", proCredits];
+      return ["Scale bot capacity (25× data & traffic)", "Up to 10 live bots", proCredits];
     default:
-      return [proCredits, "Up to 10 bots · Unlimited servers", "Scale bot capacity · No branding (all)"];
+      return [proCredits, "Up to 10 bots · Unlimited servers", "Scale bot capacity (25×) · No branding (all)"];
   }
 }
 
@@ -429,7 +435,7 @@ export function paywallOffers(
   trigger: PaywallTrigger,
   currentTierOrHasPlan: PlanTier | boolean,
   tierLimit?: TierLimitInfo | null,
-): { plans: PlanOffer[]; packs: PackOffer[]; recommendedTier: PaidTier | null; defaultTab: "plans" | "packs" } {
+): { plans: PlanOffer[]; packs: PackOffer[]; recommendedTier: PaidTier | null; defaultTab: "plans" | "packs"; showPacksTab: boolean } {
   const currentTier: PlanTier = typeof currentTierOrHasPlan === "boolean" ? (currentTierOrHasPlan ? "plus" : "free") : currentTierOrHasPlan;
   const recommendedTier = recommendedTierFor(trigger, currentTier, tierLimit);
   const plans: PlanOffer[] = [
@@ -458,11 +464,13 @@ export function paywallOffers(
       points: planHighlights("pro", trigger),
     },
   ];
-  const defaultTab: "plans" | "packs" = currentTier === "pro" && (trigger === "out" || trigger === "low" || trigger === "menu") ? "packs" : "plans";
+  const showPacksTab = !isTierLimitTrigger(trigger);
+  const defaultTab: "plans" | "packs" = showPacksTab && currentTier === "pro" && (trigger === "out" || trigger === "low" || trigger === "menu") ? "packs" : "plans";
   return {
     plans,
     packs: [...PACK_OFFERS],
     recommendedTier,
     defaultTab,
+    showPacksTab,
   };
 }

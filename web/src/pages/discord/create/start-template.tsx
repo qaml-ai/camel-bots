@@ -335,15 +335,15 @@ function QuickStartForm({
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [&_:focus-visible]:scroll-mb-24 max-md:[&_:focus-visible]:scroll-mb-20">
-        <div className="mx-auto grid w-full max-w-[560px] flex-none animate-in content-start gap-4 px-6 pt-[clamp(16px,5vh,56px)] pb-6 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-3.5 max-md:px-4 max-md:pt-2 max-md:pb-6">
+      <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto [&_:focus-visible]:scroll-mb-24 max-md:[&_:focus-visible]:scroll-mb-20">
+        <div className="mx-auto grid w-full min-w-0 max-w-[560px] flex-none grid-cols-1 animate-in content-start gap-4 px-6 pt-[clamp(16px,5vh,56px)] pb-3 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-3.5 max-md:px-4 max-md:pt-2 max-md:pb-6">
           {/* Calm hero: exact template title + concise description */}
           <StepHead title={t(entry.title, { name: previewHandle })} focus>
             {t(entry.body, { name: previewHandle })}
           </StepHead>
 
           {/* 1. Compact Discord-native Identity Card (progressive disclosure for picture picker & Look details) */}
-          <section className="grid rounded-xl border border-dc-window-border bg-dc-window p-4 max-md:p-3.5">
+          <section className="grid min-w-0 grid-cols-1 rounded-xl border border-dc-window-border bg-dc-window p-4 max-md:p-3.5">
             {appChoice === "camel" ? (
               <>
                 <div className="flex items-start gap-3.5">
@@ -409,9 +409,9 @@ function QuickStartForm({
                   </div>
                 </div>
 
-                {/* Quiet Discord Look summary strip + Edit toggle */}
+                {/* Quiet Discord Look summary strip + clear Picture toggle */}
                 <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-2.5 text-[13px]">
-                  <span className="min-w-0 truncate text-muted-foreground">
+                  <span className="min-w-0 leading-snug text-muted-foreground">
                     {look
                       ? t("In its servers, camelBot replies as {name}, with its picture.", { name: slugName(name) || t("your bot") })
                       : <><T source={"Your picture shows in Camel. In Discord,"} /> {slugName(name) || t("your bot")}<T source={"'s replies come from camelBot."} /></>}
@@ -423,7 +423,7 @@ function QuickStartForm({
                     translate="no"
                     className="shrink-0 rounded-sm font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                   >
-                    {editingLook ? t("Done") : t("Edit")}
+                    {editingLook ? t("Done") : t("Change picture")}
                   </button>
                 </div>
 
@@ -520,13 +520,13 @@ function QuickStartForm({
             )}
           </section>
 
-          {/* 2. Compact 2-column Discord App selector (BYOB ConnectStep progressively disclosed only on selection) */}
-          <section className="grid gap-2">
+          {/* 2. Responsive Discord App selector (stacks cleanly on phones; BYOB ConnectStep disclosed only on selection) */}
+          <section className="grid min-w-0 grid-cols-1 gap-2">
             <FieldLabel><T source={"Discord app"} /></FieldLabel>
-            <div role="radiogroup" aria-label={t("Your bot's Discord app")} className="grid grid-cols-2 gap-2.5">
+            <div role="radiogroup" aria-label={t("Your bot's Discord app")} className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label
                 className={cn(
-                  "flex cursor-pointer items-start gap-2.5 rounded-xl border border-input bg-card px-3 py-2.5 transition-[border-color,box-shadow,background-color] duration-150 hover:border-[#4a4b53] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+                  "flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border border-input bg-card px-3 py-2.5 transition-[border-color,box-shadow,background-color] duration-150 hover:border-[#4a4b53] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
                   appChoice === "camel" && "border-brand bg-[color-mix(in_srgb,var(--brand)_8%,var(--card))] shadow-[0_0_0_1px_var(--brand)] hover:border-brand",
                 )}
               >
@@ -551,7 +551,7 @@ function QuickStartForm({
 
               <label
                 className={cn(
-                  "flex cursor-pointer items-start gap-2.5 rounded-xl border border-input bg-card px-3 py-2.5 transition-[border-color,box-shadow,background-color] duration-150 hover:border-[#4a4b53] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
+                  "flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border border-input bg-card px-3 py-2.5 transition-[border-color,box-shadow,background-color] duration-150 hover:border-[#4a4b53] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring",
                   appChoice === "own" && "border-brand bg-[color-mix(in_srgb,var(--brand)_8%,var(--card))] shadow-[0_0_0_1px_var(--brand)] hover:border-brand",
                 )}
               >
@@ -571,14 +571,14 @@ function QuickStartForm({
                       <span className="truncate">{t("Connected: {name}", { name: appConnected.name })}</span>
                     </span>
                   ) : (
-                    <span className="text-[12.5px] leading-snug text-muted-foreground"><T source={"Fully yours, with no extra limits."} /></span>
+                    <span className="text-[12.5px] leading-snug text-muted-foreground"><T source={"Its own Discord account, profile, and /commands."} /></span>
                   )}
                 </span>
               </label>
             </div>
 
             {appChoice === "own" ? (
-              <div className="grid gap-3 rounded-xl border border-dc-window-border bg-dc-window p-4 max-md:p-3.5">
+              <div className="grid min-w-0 grid-cols-1 gap-3 rounded-xl border border-dc-window-border bg-dc-window p-4 max-md:p-3.5">
                 <ConnectStep
                   appName={appName(command)}
                   found={found}
@@ -601,7 +601,7 @@ function QuickStartForm({
           </section>
 
           {/* 3. Lightweight optional customization box (blank by default) */}
-          <section className="grid gap-1.5">
+          <section className="grid min-w-0 grid-cols-1 gap-1.5">
             <label htmlFor={customId} className="flex items-baseline gap-2">
               <FieldLabel><T source={"Anything to customize?"} /></FieldLabel>
               <span className="text-xs text-muted-foreground"><T source={"Optional"} /></span>
@@ -613,23 +613,23 @@ function QuickStartForm({
               value={customization}
               placeholder={t("Leave blank to use it right away, or tell us what to change.")}
               onChange={(event) => setCustomization(event.target.value)}
-              className="min-h-[60px] resize-y rounded-lg border border-input bg-[#0b0b0d] px-3 py-2 text-[15px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-brand"
+              className="min-h-[60px] w-full min-w-0 resize-y rounded-lg border border-input bg-[#0b0b0d] px-3 py-2 text-[15px] text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-brand"
             />
             {autoTranslate ? (
-              <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
-                <Sparkles aria-hidden className="size-3.5 shrink-0 text-dc-blurple-text" />
-                <span>{t("We'll translate your bot's Discord commands and messages into {language} automatically.", { language: localeNames[locale] })}</span>
+              <p className="flex items-start gap-1.5 text-[13px] leading-snug text-muted-foreground">
+                <Sparkles aria-hidden className="mt-0.5 size-3.5 shrink-0 text-dc-blurple-text" />
+                <span className="min-w-0">{t("We'll translate your bot's Discord commands and messages into {language} automatically.", { language: localeNames[locale] })}</span>
               </p>
             ) : null}
           </section>
         </div>
 
-        {/* Sticky Discord-native primary CTA bar */}
-        <footer className="sticky bottom-0 z-10 mt-auto flex-none border-t border-border/60 bg-background/95 backdrop-blur-xs">
-          <div className="mx-auto flex w-full max-w-[560px] items-center justify-end gap-3 px-6 py-3.5 max-md:px-4 max-md:py-2.5">
+        {/* Inline primary CTA directly under form on desktop; sticky bottom bar on phones */}
+        <footer className="flex-none md:pb-8 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:mt-auto max-md:border-t max-md:border-border/60 max-md:bg-background/95 max-md:backdrop-blur-xs">
+          <div className="mx-auto flex w-full max-w-[560px] items-center justify-end gap-3 px-6 py-2 max-md:px-4 max-md:py-2.5">
             <Button
               variant="blurple"
-              className="h-10 min-w-[200px] px-5 text-[15px] font-semibold max-sm:w-full"
+              className="h-10 w-full px-5 text-[15px] font-semibold"
               disabled={!canSubmit}
               translate="no"
               onClick={() => create.mutate()}

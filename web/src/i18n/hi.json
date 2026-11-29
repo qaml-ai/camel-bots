@@ -4364,5 +4364,7 @@
   "This start expired. Open its link again.": "यहाँ बॉट बनाने की समय सीमा खत्म हो गई है। मूल लिंक फिर से खोलें।",
   "Translate this bot's Discord commands, messages, and buttons into {language}.": "इस बॉट के Discord कमांड, संदेश और बटन {language} में अनुवाद करें।",
   "Want to change anything? Just type in the chat below.": "कुछ बदलना चाहते हैं? बस नीचे चैट में लिखें।",
-  "We'll translate your bot's Discord commands and messages into {language} automatically.": "आपके बॉट के Discord कमांड और संदेश अपने आप {language} में अनुवाद हो जाएँगे।"
+  "We'll translate your bot's Discord commands and messages into {language} automatically.": "आपके बॉट के Discord कमांड और संदेश अपने आप {language} में अनुवाद हो जाएँगे।",
+  "Change picture": "तस्वीर बदलें",
+  "Its own Discord account, profile, and /commands.": "अपना खुद का Discord अकाउंट, प्रोफ़ाइल और /कमांड।"
 }

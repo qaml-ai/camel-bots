@@ -27,12 +27,14 @@ export function mockPurchaseArrives(gives: number) {
 
 export function mockCredits(earned = 0): MeResponse["credits"] {
   if (mode === null && !earned) return undefined;
+  const now = new Date();
+  const renewsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
   return {
     balance: credits + earned,
     plan: mode === "pro"
-      ? { tier: "pro", provider: "discord", left: 2200, renewsAt: "2026-11-30T00:00:00Z", endsAt: null }
+      ? { tier: "pro", provider: "discord", left: 2200, renewsAt, endsAt: null }
       : mode === "plan"
-        ? { tier: "plus", provider: "discord", left: 1000, renewsAt: "2026-11-30T00:00:00Z", endsAt: null }
+        ? { tier: "plus", provider: "discord", left: 1000, renewsAt, endsAt: null }
         : null,
     store: STORE,
     products: Object.fromEntries(CREDIT_PRODUCTS.map((product, index) => [product, `${STORE}/100000000000000050${index + 1}`])) as Record<(typeof CREDIT_PRODUCTS)[number], string>,

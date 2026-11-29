@@ -274,7 +274,7 @@
   "camel-builder sees what you try here, and what it tries shows here too.": "camel-builder vê o que você testa aqui, e o que ele testa também aparece aqui.",
   "camel-builder, make and change your bots": "camel-builder, crie e altere seus bots",
   "camel-builder's note:": "nota do camel-builder:",
-  "Camel's app": "app da Camel",
+  "Camel's app": "App da Camel",
   "Camel's app instead. A new token for one of yours that needs it works too. To free one up, open a bot's Settings and click Change next to its Discord app.": "o app da Camel. Um token novo para um dos seus bots que precisa dele também funciona. Para liberar um, abra Settings do bot e clique em Change ao lado do app do Discord.",
   "Camel's app or your own?": "O app da Camel ou o seu?",
   "camelAI": "camelAI",
@@ -710,7 +710,7 @@
   "Token saved privately. camel-builder never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off.": "Token salvo em particular. camel-builder nunca o viu. Mantenha em segredo: não redefina novamente nem cole em outro lugar, ou o Discord o desativará.",
   "Token works": "O token funciona",
   "Too long:": "Longo demais:",
-  "Try": "Tentar",
+  "Try": "Testar",
   "Try again": "Tentar novamente",
   "Try it in a voice call": "Testar em uma chamada de voz",
   "Turn both on": "Ativar os dois",
@@ -4364,5 +4364,7 @@
   "This start expired. Open its link again.": "Este link de início expirou. Abra-o novamente.",
   "Translate this bot's Discord commands, messages, and buttons into {language}.": "Traduza os comandos, as mensagens e os botões deste bot no Discord para {language}.",
   "Want to change anything? Just type in the chat below.": "Quer mudar alguma coisa? É só escrever no chat abaixo.",
-  "We'll translate your bot's Discord commands and messages into {language} automatically.": "Vamos traduzir automaticamente os comandos e as mensagens do seu bot no Discord para {language}."
+  "We'll translate your bot's Discord commands and messages into {language} automatically.": "Vamos traduzir automaticamente os comandos e as mensagens do seu bot no Discord para {language}.",
+  "Change picture": "Mudar imagem",
+  "Its own Discord account, profile, and /commands.": "Sua própria conta no Discord, perfil e /comandos."
 }
