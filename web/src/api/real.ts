@@ -42,7 +42,7 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
   if (!response.ok) {
     if (response.status === 401) apiUnauthorized();
     const value = (await response.json().catch(() => ({}))) as {
-      error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown };
+      error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown; resource?: string; tier?: string; requiredTier?: string | null; limit?: number; current?: number };
       message?: string;
       resource?: string;
       tier?: string;
@@ -50,11 +50,12 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
       limit?: number;
       current?: number;
     };
-    const error = typeof value.error === "object" && value.error !== null
-      ? value.error
-      : value.error === "tier_limit"
-        ? { code: "tier_limit", message: value.message, resource: value.resource, tier: value.tier, requiredTier: value.requiredTier, limit: value.limit, current: value.current }
-        : { message: value.error };
+    const error: { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown; resource?: string; tier?: string; requiredTier?: string | null; limit?: number; current?: number } =
+      typeof value.error === "object" && value.error !== null
+        ? value.error
+        : value.error === "tier_limit"
+          ? { code: "tier_limit", message: value.message, resource: value.resource, tier: value.tier, requiredTier: value.requiredTier, limit: value.limit, current: value.current }
+          : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
     // A page call's field_invalid may name the field it is about (kit 3).

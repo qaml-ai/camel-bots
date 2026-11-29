@@ -15,7 +15,6 @@ const STORE = "https://discord.com/application-directory/1000000000000000001/sto
 const COST = 100;
 const DAYS = 30;
 const PLAN_BOTS = 3;
-const isPlanMode = mode === "plan" || mode === "pro";
 let credits = mode === "pro" ? 2200 : mode === "plan" ? 1000 : mode ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
 const bots = new Map<string, { off: boolean; until: number; plan?: boolean }>();
 const planned = () => [...bots.values()].filter((entry) => entry.off && entry.plan).length;
