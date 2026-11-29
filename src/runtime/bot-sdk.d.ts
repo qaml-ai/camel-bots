@@ -1059,19 +1059,35 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        */
       generate(request: ImageRequest): Promise<Image>;
       /**
-       * Render an SVG string to a crisp PNG file locally: fast (~15 ms), deterministic, and free (no AI cost).
-       * Prefer this over hand-writing pixel rasterizers or PNG encoders in JS for rank cards, TCG/profile cards,
-       * leaderboards, welcome banners, charts, and badges. At most 256 KiB of SVG, 2048x2048 pixels (4,194,304 total),
-       * 8 MiB PNG output, and 16 renders per event (shared with `encodePng`). External URLs (`http:`, `https:`, `file:`)
-       * and XML `<!DOCTYPE`/`<!ENTITY` are refused; `#fragment` refs and inline `data:image/(png|jpeg|webp|gif);base64,...`
-       * data URIs are allowed.
+       * Render an SVG string to a crisp PNG file: fast, deterministic, and free (no AI cost). Use it for welcome, rank
+       * and ID cards, leaderboards, banners, charts and badges, never hand-written pixel loops or PNG encoders.
+       *
+       * Text from people (names, nicknames): `<textbox x y width height font-size="…">text</textbox>` fits it into the
+       * box, shrinking long text, and draws mixed scripts. Give a one-line field a box one line tall, put `font-size` on
+       * the textbox (not on tspans), never set `direction` or `unicode-bidi`, and XML-escape every value
+       * (`&`, `<`, `>`, `"`, `'`). Devanagari draws as `?` for now.
+       *
+       * `<image href>` takes `#fragment` refs, inline `data:image/(png|jpeg|webp|gif);base64,...` URIs, and:
+       * - `asset:NAME`: a picture saved for this bot (camel-builder's `save_image_asset`), like a card's template;
+       * - a `pic_` id: a picture this server's admins picked in a `type: "picture"` setting, in that server's events
+       *   (a test run's own pictures in a test run);
+       * - a Discord avatar or server icon link as the platform gives it (`event.user.avatar`): drawn at 256 px, or as
+       *   Discord's default avatar when it can't be fetched.
+       * At most 16 of these in one SVG, 8 MB in all. Any other link (`http:`, `https:`, `file:`) and XML
+       * `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in), 2048x2048 pixels
+       * (4,194,304 total), 8 MiB PNG output, and 16 renders per event (shared with `encodePng`).
        * ```ts
+       * const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+       *   .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+       * const avatar = event.user.avatar ?? "https://cdn.discordapp.com/embed/avatars/0.png";
        * const card = await ctx.images.renderSvg(
-       *   `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200">
-       *      <rect width="600" height="200" rx="16" fill="#1e1f22"/>
-       *      <text x="32" y="110" font-family="sans-serif" font-size="36" fill="#ffffff">Level 12</text>
+       *   `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="300">
+       *      <image href="asset:welcome" width="800" height="300"/>
+       *      <defs><clipPath id="av"><circle cx="150" cy="150" r="100"/></clipPath></defs>
+       *      <image href="${esc(avatar)}" x="50" y="50" width="200" height="200" clip-path="url(#av)"/>
+       *      <textbox x="290" y="120" width="460" height="60" font-size="48" fill="#ffffff">${esc(event.user.name)}</textbox>
        *    </svg>`,
-       *   { name: "rank.png" },
+       *   { name: "welcome.png" },
        * );
        * await ctx.reply({ files: [card] });
        * ```

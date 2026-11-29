@@ -458,10 +458,25 @@ function buildImagesAndSvgGuide(): string {
   return [
     "## Images, SVG Cards, and Binary Files",
     [
-      "- **SVG & PNG rendering (free, deterministic)**: use `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` for rank/profile/TCG cards, leaderboards, welcome banners, charts, and badges; use `ctx.images.encodePng({ width, height, rgba, name? })` for procedural pixel art or heatmaps. Never hand-write JS PNG/CRC32/zlib encoders or pixel loops.",
-      "- **AI artwork (`ctx.images.generate`)**: bills the AI budget — use only for AI-generated artwork or image editing (`{ prompt, size?, quality?, images? }`).",
-      "- **Limits (`renderSvg` / `encodePng`)**: max 256 KiB SVG, 2048×2048 px (4,194,304 px total), 8 MiB PNG output, 16 renders/event shared. External URLs (`http:`, `https:`, `file:`) and `<!DOCTYPE`/`<!ENTITY` are refused; `#fragment` refs and inline `data:image/(png|jpeg|webp|gif);base64,...` URIs are allowed.",
-      "- **Reading attachments & files**: `ctx.files.read(file)` reads up to 8 MiB as `Uint8Array`; `ctx.files.info(file)` returns size, content type, and image format/dimensions without decoding.",
+      "- **Cards, banners, charts, badges**: `ctx.images.renderSvg(svg, { width?, height?, background?, name? })`, free and fast; `ctx.images.encodePng({ width, height, rgba })` for pixel art. Never hand-write PNG encoders or pixel loops. `ctx.images.generate` is AI art, billed.",
+      "- **Limits**: 256 KiB of SVG (before pictures go in), 2048×2048 px, 8 MiB PNG, 16 renders an event; no `<!DOCTYPE`/`<!ENTITY`.",
+      "- **Files**: `ctx.files.read(file)` (8 MiB) and `ctx.files.info(file)` (type, size, width, height).",
+    ].join("\n"),
+    "## Picture cards (welcome, rank, ID cards)",
+    [
+      "- Every name or other text from people goes in `<textbox x y width height font-size=\"40\" fill=\"#fff\">…</textbox>`: it fits the text into the box, shrinking long names, and draws mixed scripts. A one-line field gets a box one line tall. Put `font-size` on the textbox; don't style `<tspan>`s; never set `direction` or `unicode-bidi`.",
+      "- XML-escape every value from people:",
+      "  ```ts",
+      "  const esc = (s: string) => s",
+      "    .replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\")",
+      "    .replace(/>/g, \"&gt;\")",
+      "    .replace(/\"/g, \"&quot;\")",
+      "    .replace(/'/g, \"&apos;\");",
+      "  ```",
+      "- `<image href>` takes `asset:NAME` (a saved image: `save_image_asset`, `list_image_assets`), a `pic_` id (a picture setting's value, in its own server), or `event.user.avatar` as it is: at most 16 in one card. Round avatar: `<clipPath id=\"a\"><circle cx=\"100\" cy=\"100\" r=\"80\"/></clipPath>` and `clip-path=\"url(#a)\"` on its `<image>`.",
+      "- When the person sends a template picture, save it with `save_image_asset`, look at it with `view_image`, and place the boxes and avatar from what you see. Draw it first, at its own size.",
+      "- Run `preview` and look at the card (`view_image` its `pictures` path, or read `shows`) before saying it's done.",
+      "- Devanagari (Hindi) draws as `?` for now: for a name mostly in U+0900–U+097F, leave it off the card and put it in the message text.",
     ].join("\n"),
   ].join("\n\n");
 }
