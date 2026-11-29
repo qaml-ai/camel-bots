@@ -315,6 +315,15 @@ registerImageRenderer({
 });
 
 const WORKER_NODE_NAME = "cf-worker";
+/**
+ * How long one invocation's heartbeat row in `nodes` lives (src/storage/ownership.ts). Each invocation joins under its
+ * own name (`sessionId`): rows it holds (event_inbox, dm_held, bot_owners) read as held while it lives, and as a dead
+ * node's once it is gone. One name for the whole deploy, as before, made every invocation's registration replace the
+ * others' sessions: every held row read as abandoned at once, and the deploy's own 12-minute heartbeat (runOpsTick)
+ * collapsed to the lease's TTL. Longer than a request or a queue job normally runs; a dead invocation's rows wait this
+ * long for another. `close` leaves at once.
+ */
+const INVOCATION_LEASE_MS = 3 * 60_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
 const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
@@ -953,17 +962,28 @@ export class WorkerInbox {
   readonly #node: string;
   readonly #session: string;
   readonly #dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  readonly #joinCluster?: () => Promise<void>;
+  #joined?: Promise<void>;
 
   constructor(options: {
     db: Db;
     node: string;
     session: string;
     dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+    /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
+    join?: () => Promise<void>;
   }) {
     this.#db = options.db;
     this.#node = options.node;
     this.#session = options.session;
     this.#dispatch = options.dispatch;
+    this.#joinCluster = options.join;
+  }
+
+  /** This invocation's heartbeat row, once: the inbox sweep reads a row whose (node, session) has none as a dead node's. */
+  join(): Promise<void> {
+    if (!this.#joinCluster) return Promise.resolve();
+    return this.#joined ??= this.#joinCluster().catch((error) => { this.#joined = undefined; throw error; });
   }
 
   /** Write `events` under dedup `key` and run them; returns `false` if already claimed. */
@@ -989,6 +1009,7 @@ export class WorkerInbox {
     client: Pick<Db, "query">,
     track?: (promise: Promise<unknown>) => void,
   ): Promise<() => void> {
+    await this.join();
     const { rowCount } = await client.query(
       "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
       [key, JSON.stringify(events), this.#node, this.#session],
@@ -1010,6 +1031,7 @@ export class WorkerInbox {
   }
 
   async #write(key: string, events: BotEvent[]): Promise<boolean> {
+    await this.join();
     const { rowCount } = await this.#db.query(
       "insert into event_inbox (key, events, node, session) values ($1, $2, $3, $4) on conflict do nothing",
       [key, JSON.stringify(events), this.#node, this.#session],
@@ -1499,18 +1521,22 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
   };
 
-  if (db) {
+  // This invocation's place in the cluster (INVOCATION_LEASE_MS): what the inbox, DM asks and the purchases' lease name.
+  const lease = db ? new Ownership(db, { node: sessionId, ttlMs: INVOCATION_LEASE_MS }) : undefined;
+  if (db && lease) {
+    const invocation = lease;
     inbox = new WorkerInbox({
       db,
-      node: nodeName,
-      session: sessionId,
+      node: invocation.node,
+      session: invocation.sessionId,
       dispatch: dispatchEvent,
+      join: () => invocation.join(),
     });
   }
 
   // Wire full production control-plane services whenever Postgres (`db`) is available.
-  if (db && directory && versions && inbox) {
-    const ownership = new Ownership(db, { node: nodeName });
+  if (db && directory && versions && inbox && lease) {
+    const ownership = lease;
     const registrar = new CommandRegistrar({
       rest: effectiveRest,
       applicationId: sharedAppId || "0",
@@ -2369,7 +2395,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       const builderDms = builderDm;
       asks = new DmAsks({
         db,
-        node: nodeName,
+        node: ownership.node,
         session: () => ownership.sessionId,
         rest: effectiveRest,
         directory,
@@ -2916,6 +2942,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       if (analyticsSink) {
         await analyticsSink.drain().catch(() => {});
       }
+      // Leave the cluster: rows this invocation still names (an inbox row whose run failed before done_at) are a dead
+      // node's at once, not after INVOCATION_LEASE_MS. Never registered: nothing to delete, one no-op statement.
+      if (lease) {
+        await lease.close().catch((error) => console.error(JSON.stringify({ type: "cf_worker_lease_close_failed", error: error instanceof Error ? error.message : String(error) })));
+      }
       if (ownsDb && db) {
         await db.end().catch(() => {});
       }
@@ -3337,6 +3368,8 @@ async function handleGatewayDispatch(
         messageDedupKey = `MESSAGE_CREATE:${rawMsg.id}`;
         if (!rawMsg.guild_id && !rawMsg.author?.bot && !rawMsg.webhook_id) {
           const { route: dm, talk } = await routeDm(node.directory, rawMsg);
+          // Joined first: a pick (dm_held.picked_node/picked_session) reads as held only under a live heartbeat.
+          if (node.asks) await node.inbox?.join().catch(() => {});
           const heldByAsks = node.asks
             ? await node.asks.typed(rawMsg, dm, talk).catch((error) => {
                 console.error(JSON.stringify({ type: "dm_asks_typed_failed", error: error instanceof Error ? error.message : String(error) }));
@@ -5063,6 +5096,7 @@ export async function handleWorkerQueue(
           } else if (job.kind === "builder_dm_tick") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             if (node.asks) {
+              await node.inbox?.join().catch(() => {});
               await node.asks.sweep().catch((error) => {
                 console.error(JSON.stringify({ type: "dm_asks_sweep_failed", error: error instanceof Error ? error.message : String(error) }));
               });

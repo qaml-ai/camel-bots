@@ -107,9 +107,21 @@ export class Ownership {
     }
   }
 
+  /**
+   * Join the cluster under this node's name without taking a bot: its heartbeat row alone, so rows that name its session
+   * (the inbox's, dm_held's picks) read as held while it lives. What `acquire` does first; a Worker invocation that only
+   * holds rows calls it before writing them.
+   */
+  async join(): Promise<void> {
+    // No timers run between a Worker's requests: a node past its local deadline that the watchdog never fenced renews
+    // first. A live row is extended; an expired one fences, and the node rejoins below under a new session.
+    if (this.registered && performance.now() >= this.deadline) await this.renew();
+    await this.register();
+  }
+
   /** Take a bot: this node's claim on it, or the live node that serves it now. */
   async acquire(bot: string): Promise<{ claim: Claim } | { owner: string }> {
-    await this.register();
+    await this.join();
     const session = this.session;
     // Two statements see two clocks: a heartbeat can expire between them, leaving neither a claim nor an owner. Then retry.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -166,9 +178,12 @@ export class Ownership {
     clearInterval(this.timer);
     clearTimeout(this.watchdog);
     const session = this.session;
+    // Never joined (a Worker invocation that held no row): nothing in `nodes` to delete.
+    const registered = this.registered;
     this.registered = false;
     this.session = randomUUID();
     this.claims.clear();
+    if (!registered) return;
     await this.db.query("delete from nodes where node = $1 and session = $2", [this.node, session]);
   }
 }
