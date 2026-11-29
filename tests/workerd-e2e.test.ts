@@ -1,7 +1,7 @@
 // End-to-end integration test: real camel-bots runtime (bundleBot, loadScript, runEvent, PRELUDE,
 // WorkerdExec, WorkerdClient) talking to a real upstream cloudflare/workerd process running workerd/.
-// Skips cleanly when neither WORKERD_BIN nor the local PoC workerd binary is present (CI does not
-// require the 160 MB native workerd binary for unit tests).
+// CI installs the workerd binary and builds the worker and QuickJS WASM, so this suite is required.
+// Local runs skip if the binary or either build artifact is missing.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -28,10 +28,15 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WORKERD_DIST = join(ROOT, "workerd", "dist");
 const AUTH_TOKEN = "phase1-e2e-test-token-7f9a3e";
 
-const workerdBin = workerdBinary() ?? null;
-const skip = (!workerdBin || !existsSync(join(WORKERD_DIST, "worker.js"))) && !process.env.CI
-  ? "workerd binary or workerd/dist/worker.js not present"
-  : false;
+const workerdBin = workerdBinary();
+const missing = [
+  ...(!workerdBin || !existsSync(workerdBin) ? ["workerd binary"] : []),
+  ...["worker.js", "quickjs.wasm"]
+    .filter(file => !existsSync(join(WORKERD_DIST, file)))
+    .map(file => `workerd/dist/${file}`),
+];
+const missingReason = `Missing workerd E2E prerequisites: ${missing.join(", ")}`;
+const skip = missing.length > 0 && !process.env.CI ? missingReason : false;
 
 async function freePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -100,6 +105,7 @@ function makeFakeHost() {
 }
 
 test("Phase 1 E2E: real camel-bots runtime over self-hosted workerd + QuickJS-NG WASM", { skip }, async t => {
+  assert.ok(workerdBin && missing.length === 0, missingReason);
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const tmpDir = mkdtempSync(join(tmpdir(), "camel-workerd-e2e-"));
@@ -148,7 +154,7 @@ const mainWorker :Workerd.Worker = (
     try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   });
 
-  proc = spawn(workerdBin!, ["serve", capnpPath], {
+  proc = spawn(workerdBin, ["serve", capnpPath], {
     cwd: WORKERD_DIST,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -837,19 +843,22 @@ const mainWorker :Workerd.Worker = (
     assert.equal(httpSqlCalls, 0, "commitEvent without fallback delivery makes 0 HTTP shardSql calls");
     await dbHandle.close();
 
-    // Failed handler rolls back writes and does NOT record delivery natively
-    const failOut = await runEvent({
+    // A failed handler rolls back its writes and records the delivery before releasing the write turn.
+    const failedEvent: BotEvent = {
+      kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
+      user: { id: "u1", name: "ada" }, at: Date.now(), name: "fail", options: {},
+      interaction: { id: "i-fail", token: "secret" },
+    };
+    const runFailedEvent = () => runEvent({
       version,
-      event: {
-        kind: "command", bot: "e2e-turn-delivery", guild: "g1", channel: "c1",
-        user: { id: "u1", name: "ada" }, at: Date.now(), name: "fail", options: {},
-        interaction: { id: "i-fail", token: "secret" },
-      },
+      event: failedEvent,
       host: makeFakeHost().host,
       pool: pool.scoped({ shard: shardId, nativeSql: true, delivery: "del-fail-1" }),
     });
+    const failOut = await runFailedEvent();
     assert.equal(failOut.ok, false);
-    assert.equal(failOut.deliveryRecorded, undefined);
+    assert.match(failOut.error ?? "", /\bboom\b/);
+    assert.equal(failOut.deliveryRecorded, true);
     const afterFail = await client.shardSql(
       shardId,
       [
@@ -859,7 +868,11 @@ const mainWorker :Workerd.Worker = (
       true,
     );
     assert.deepEqual(afterFail.results?.[0]?.rows, []);
-    assert.deepEqual(afterFail.results?.[1]?.rows, []);
+    assert.deepEqual(afterFail.results?.[1]?.rows, [{ id: "del-fail-1" }]);
+
+    const replayOut = await runFailedEvent();
+    assert.equal(replayOut.ok, true, replayOut.error);
+    assert.equal(replayOut.alreadyDelivered, true);
 
     await client.wipeShard(shardId);
   });
