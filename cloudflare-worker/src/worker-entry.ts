@@ -8,6 +8,7 @@
 
 export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
+export { BotLimitsDO } from "./bot-limits-do.ts";
 
 import type {
   WorkerEnv,
