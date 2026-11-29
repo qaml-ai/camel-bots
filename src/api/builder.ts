@@ -629,7 +629,7 @@ export function compactCheckResult<T extends { pages?: unknown; manifest?: unkno
  */
 type Actor = { owner: string; agent: string; v2?: true; bot?: string; heal?: { volume: string }; brief?: string };
 
-type BuilderRoute = { runtime: "v1" | "v2"; agent: string; v2_agent: string | null; setup?: string | null };
+type BuilderRoute = { runtime: "v1" | "v2"; agent: string; v2_agent: string | null; setup?: string | null; locale?: string | null };
 type BuilderV2Entry = { client: BuilderV2; chat: AgentHandler };
 
 /**
@@ -754,7 +754,10 @@ export class Builder {
   }
 
   private async ownerRoute(owner: string, sql: Sql | Db = this.config.db) {
-    const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent, setup from builder_agents where owner = $1", [owner]);
+    const { rows: [row] } = await sql.query<BuilderRoute>(
+      "select runtime, agent, v2_agent, setup, coalesce(u.preferred_locale, u.locale) as locale from builder_agents left join users u on u.id = builder_agents.owner where owner = $1",
+      [owner],
+    );
     return row;
   }
 
@@ -834,15 +837,29 @@ export class Builder {
     });
   }
 
+  private async userLanguage(owner: string): Promise<string | null> {
+    const { rows: [user] } = await this.config.db.query<{ locale: string | null }>(
+      "select coalesce(preferred_locale, locale) as locale from users where id = $1",
+      [owner],
+    );
+    return localeLanguage(user?.locale);
+  }
+
+  private v2AgentSetup(definitionSetup: string, language: string | null): string {
+    return `${definitionSetup}|lang=${language ?? ""}`;
+  }
+
   private async activeV2(owner: string, create = false): Promise<BuilderV2Entry | undefined> {
     let row = await this.ownerRoute(owner);
     if (create) {
       if (!row || row.runtime === "v1" || !row.v2_agent) {
-        row = await this.prepareNewV2(owner, this.v2Tenant);
+        const language = row ? localeLanguage(row.locale) : await this.userLanguage(owner);
+        row = await this.prepareNewV2(owner, this.v2Tenant, language);
       } else if (row.runtime === "v2" && row.v2_agent) {
-        const expectedSetup = this.v2BuilderDefinitionSpec().setup;
+        const language = localeLanguage(row.locale);
+        const expectedSetup = this.v2AgentSetup(this.v2BuilderDefinitionSpec().setup, language);
         if (row.setup !== expectedSetup) {
-          row = await this.syncV2AgentDefinition(owner, this.v2Tenant, row);
+          row = await this.syncV2AgentDefinition(owner, this.v2Tenant, row, language);
         }
       }
     }
@@ -850,12 +867,14 @@ export class Builder {
     return this.v2Entry(this.v2Config(owner, row));
   }
 
-  private async syncV2AgentDefinition(owner: string, tenant: BuilderV2Tenant, row: BuilderRoute): Promise<BuilderRoute> {
+  private async syncV2AgentDefinition(owner: string, tenant: BuilderV2Tenant, row: BuilderRoute, language: string | null): Promise<BuilderRoute> {
     try {
-      const { slug, setup } = await this.ensureV2Definition(tenant);
+      const { slug, setup: defSetup } = await this.ensureV2Definition(tenant);
+      const setup = this.v2AgentSetup(defSetup, language);
       const payload = {
         definition: slug,
         toolIdentity: { subject: owner, context: { builder: "user" } },
+        language: language ?? null,
       };
       const synced = await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), payload, this.config.camelRun.fetch);
       if (row.v2_agent && synced.id !== row.v2_agent) {
@@ -869,13 +888,15 @@ export class Builder {
     }
   }
 
-  private async prepareNewV2(owner: string, tenant: BuilderV2Tenant): Promise<BuilderRoute> {
+  private async prepareNewV2(owner: string, tenant: BuilderV2Tenant, language: string | null): Promise<BuilderRoute> {
     await assertAccountNotBanned(this.config.db, owner);
     const { config } = this;
-    const { slug, setup } = await this.ensureV2Definition(tenant);
+    const { slug, setup: defSetup } = await this.ensureV2Definition(tenant);
+    const setup = this.v2AgentSetup(defSetup, language);
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
       definition: slug,
       toolIdentity: { subject: owner, context: { builder: "user" } },
+      language: language ?? null,
     }, config.camelRun.fetch);
     return this.forOwner(owner, async sql => {
       const existing = await this.ownerRoute(owner, sql);
@@ -994,13 +1015,16 @@ export class Builder {
       };
     }
 
-    const { slug, setup } = await this.ensureV2Definition(tenant);
+    const { slug, setup: defSetup } = await this.ensureV2Definition(tenant);
+    const language = localeLanguage(row.locale);
+    const setup = this.v2AgentSetup(defSetup, language);
     const baseKey = userAgentKey(this.config.publicUrl, owner);
     const suffix = opts?.suffix?.trim() || "v1r1";
     const targetAgentKey = row.v2_agent ? `${baseKey}-${suffix}` : baseKey;
     const upsertPayload = {
       definition: slug,
       toolIdentity: { subject: owner, context: { builder: "user" } },
+      language: language ?? null,
       ...(repoId ? { repoId } : {}),
     };
     let targetAgentId: string;
