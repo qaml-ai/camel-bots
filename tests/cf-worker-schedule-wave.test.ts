@@ -77,9 +77,24 @@ describe("schedule waves on Workers", () => {
       async recordSkipped(skipped: SkippedTicks, node: string | null) { recorded.push({ skipped, node }); },
     } as unknown as Schedules;
 
-    const wave = await claimScheduleWave(schedules, queue, { maxItems: 1500, budgetMs: 10_000, claimer: "cf-worker-cron" });
+    const logged: string[] = [];
+    const log = console.log;
+    console.log = (line: unknown) => { logged.push(String(line)); };
+    let wave;
+    try {
+      wave = await claimScheduleWave(schedules, queue, { maxItems: 1500, budgetMs: 10_000, claimer: "cf-worker-cron" });
+    } finally {
+      console.log = log;
+    }
     assert.equal(wave.claimed, 3 * SCHEDULE_CLAIM_ROWS);
     assert.equal(wave.skipped.ticks, 2);
+    assert.equal(wave.stopped, "empty");
+    assert.ok(wave.claims >= 5 && wave.claims <= 3 + 2 * SCHEDULE_CLAIMERS, `claims ${wave.claims}: three full, then the claimers find nothing`);
+    // One line per wave says what a minute's claiming did, where the cron's summary covers only its own wave.
+    const waveLines = logged.map((line) => { try { return JSON.parse(line) as Record<string, unknown>; } catch { return null; } }).filter((line) => line?.type === "cf_worker_schedule_claim_wave");
+    assert.equal(waveLines.length, 1);
+    assert.deepEqual({ claimer: waveLines[0]!.claimer, claimed: waveLines[0]!.claimed, claims: waveLines[0]!.claims, stopped: waveLines[0]!.stopped, skipped: waveLines[0]!.skipped }, { claimer: "cf-worker-cron", claimed: 300, claims: wave.claims, stopped: "empty", skipped: 2 });
+    assert.equal(typeof waveLines[0]!.ms, "number");
     assert.equal(maxInFlight, SCHEDULE_CLAIMERS, "claims run at once, bounded");
     const { sizes, events } = packed(sent);
     assert.equal(events.length, 3 * SCHEDULE_CLAIM_ROWS);
@@ -102,6 +117,7 @@ describe("schedule waves on Workers", () => {
     const capped = await claimScheduleWave(schedules, queue, { maxItems: 250, budgetMs: 10_000, claimer: "t" });
     // Two claimers each take a batch before the cap is seen: at most the cap plus one batch per claimer.
     assert.ok(capped.claimed >= 250 && capped.claimed <= 250 + SCHEDULE_CLAIMERS * SCHEDULE_CLAIM_ROWS, `claimed ${capped.claimed}`);
+    assert.equal(capped.stopped, "cap");
     claims = 0;
     const slow = {
       async claimDue(limit: number) { claims++; await new Promise((resolve) => setTimeout(resolve, 30)); return Array.from({ length: limit }, (_, i) => scheduleEvent(i)); },
@@ -109,6 +125,8 @@ describe("schedule waves on Workers", () => {
     } as unknown as Schedules;
     const budgeted = await claimScheduleWave(slow, queue, { maxItems: 100_000, budgetMs: 50, claimer: "t" });
     assert.ok(claims <= 2 * SCHEDULE_CLAIMERS, `claims ${claims}`);
+    assert.equal(budgeted.stopped, "budget");
+    assert.equal(budgeted.claims, claims);
     assert.ok(budgeted.claimed <= 2 * SCHEDULE_CLAIMERS * SCHEDULE_CLAIM_ROWS);
   });
 

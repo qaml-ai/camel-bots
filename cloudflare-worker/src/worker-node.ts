@@ -4322,21 +4322,25 @@ export function scheduleDispatchItem(event: ScheduleEvent): ScheduleDispatchItem
 /**
  * One claim loop: claim what is due, `SCHEDULE_CLAIMERS` claims at a time, and enqueue it packed, until two claims in a
  * row find nothing, `maxItems` were claimed or `budgetMs` passed. The ticks the claims passed over are recorded once
- * (`Schedules.recordSkipped`). How many events were claimed, and the skips.
+ * (`Schedules.recordSkipped`). Each wave logs one `cf_worker_schedule_claim_wave` line (claimer, events claimed, claims
+ * made, how it stopped, ms, skips): with it a minute's claiming is readable from the logs, where before only the cron's
+ * own wave was. How many events were claimed, and the skips.
  */
 export async function claimScheduleWave(
   schedules: Schedules,
   queue: QueueProducerLike<WorkerQueueJob>,
   options: { maxItems: number; budgetMs: number; claimer: string },
-): Promise<{ claimed: number; skipped: SkippedTicks }> {
+): Promise<{ claimed: number; claims: number; skipped: SkippedTicks; stopped: "empty" | "cap" | "budget" }> {
   const started = Date.now();
   const skipped = skippedTicks();
   let total = 0;
+  let claims = 0;
   let emptyClaims = 0;
   await runPool<true>({
     concurrency: SCHEDULE_CLAIMERS,
     next: () => (total < options.maxItems && emptyClaims < 2 && Date.now() - started < options.budgetMs ? true : null),
     worker: async () => {
+      claims++;
       const claimed = await schedules.claimDue(SCHEDULE_CLAIM_ROWS, skipped);
       if (claimed.length === 0) {
         // `claimDue` filters paused bots and non-ready apps, so one empty claim can be a filtered batch.
@@ -4348,8 +4352,10 @@ export async function claimScheduleWave(
       await sendQueueBatches(queue, packScheduleQueueJobs(claimed.map(scheduleDispatchItem), SCHEDULE_PACK_SIZE));
     },
   });
+  const stopped = emptyClaims >= 2 ? "empty" : total >= options.maxItems ? "cap" : "budget";
   await schedules.recordSkipped(skipped, options.claimer);
-  return { claimed: total, skipped };
+  console.log(JSON.stringify({ type: "cf_worker_schedule_claim_wave", claimer: options.claimer, claimed: total, claims, stopped, ms: Date.now() - started, skipped: skipped.ticks }));
+  return { claimed: total, claims, skipped, stopped };
 }
 
 /**
