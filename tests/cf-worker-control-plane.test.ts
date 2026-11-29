@@ -166,6 +166,7 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(config.name, "camel-bots-worker");
     assert.equal(config.main, "src/worker-entry.ts");
     assert.equal(config.containers, undefined, "wrangler.jsonc must have ZERO containers block");
+    assert.ok((config.assets as { run_worker_first: string[] }).run_worker_first.includes("/__scan/login"));
     assert.ok(Array.isArray(config.hyperdrive) && config.hyperdrive.length === 1);
     assert.equal((config.hyperdrive[0] as { binding: string }).binding, "HYPERDRIVE");
     assert.equal((config.hyperdrive[0] as { id: string }).id, "c3fe82b3660e4215a1dac1275b8484ab");
@@ -265,6 +266,40 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(body.workerd, true);
     assert.equal((body.db as { checked: boolean }).checked, true);
     await Promise.all(promises);
+  });
+
+  it("routes admin MCP independently of the legacy Worker ops bearer", async () => {
+    const db = makeMockDb(() => ({ rows: [] }));
+    const env = { ...makeMockWorkerEnv(), OPS_ADMIN_TOKEN: "test-admin-token" };
+    const admin = (token: string, bindings: WorkerEnv) => handleWorkerRequest(new Request("https://bots.camelai.com/ops/admin/mcp", {
+      method: "POST", headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }), bindings, undefined, { db });
+
+    const response = await admin(env.OPS_ADMIN_TOKEN, env);
+    assert.equal(response.status, 200);
+    assert.ok((await response.json()).result.tools.some((tool: { name: string }) => tool.name === "scan_login_mint"));
+    const both = { ...env, OPS_TOKEN: "test-ops-token" };
+    assert.equal((await admin(both.OPS_TOKEN, both)).status, 401);
+    assert.equal((await handleWorkerRequest(new Request("https://bots.camelai.com/ops/health", {
+      headers: { authorization: `Bearer ${env.OPS_ADMIN_TOKEN}` },
+    }), both, undefined, { db })).status, 401);
+  });
+
+  it("keeps scan login off by default and rejects direct query redemption on the origin Worker", async () => {
+    const db = makeMockDb(() => ({ rows: [] }));
+    const env = makeMockWorkerEnv();
+    const request = new Request("https://bots.camelai.com/__scan/login?t=unused-synthetic-token", {
+      headers: { "cf-connecting-ip": "203.0.113.90" },
+    });
+    assert.equal((await handleWorkerRequest(request, env, undefined, { db })).status, 404);
+    const response = await handleWorkerRequest(request, {
+      ...env, SESSION_SECRET: "test-session-secret-0123456789abcdef", SCAN_LOGIN_SECRET: "test-scan-secret",
+      SCAN_LOGIN_USER: "scan_test", SCAN_LOGIN_IPS: "203.0.113.90/32",
+    }, undefined, { db });
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("set-cookie"), null);
   });
 
   it("separate Worker requests use the shared public limiter binding", async () => {

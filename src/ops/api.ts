@@ -24,6 +24,9 @@ import { pageCounts } from "./template-updates-report.ts";
 import { rewardsReport } from "./rewards-report.ts";
 import { type RewardsSettings } from "../shared/rewards.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
+import { manageScanAccount, scanAccountAction } from "./scan-account.ts";
+import { createOpsAdminMcp, OPS_ADMIN_MCP_PATH } from "./admin-mcp.ts";
+import type { ScanLoginConfig } from "../api/scan-login.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
@@ -37,8 +40,8 @@ import type { WorkerdBotStore } from "../storage/workerd-store.ts";
 
 /**
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
- * `Authorization: Bearer <OPS_TOKEN>`; without OPS_TOKEN configured, /ops/ is not served at all (404). What it
- * answers is metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
+ * `Authorization: Bearer <OPS_TOKEN>` guards the legacy routes. The admin MCP path has a separate `OPS_ADMIN_TOKEN`.
+ * Legacy responses contain metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
  * `content=1`, and every such read is recorded (ops_events `ops_content_read`), and a bot's files with `code`, recorded
  * too (`ops_code_read`, src/ops/bot-code.ts). It reads only, except `POST
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
@@ -54,12 +57,15 @@ import type { WorkerdBotStore } from "../storage/workerd-store.ts";
  * and with no bot lists the bots failing on their database steps in the last 24 hours.
  * POST /ops/dms/pause and /ops/dms/resume change DM stops and record the operator in ops_events.
  * GET /ops/pictures reads rows only; POST /ops/picture/remove deletes the object and records its removal on the row.
+ * POST /ops/scan-account manages dedicated scan accounts.
  */
 export interface OpsApiConfig {
   pictures?: PagePictures;
   publicLinks?: PublicLinks;
   db: Db;
   token?: string;
+  adminToken?: string;
+  scanLogin?: ScanLoginConfig;
   /** For `budget`: everyone's shared daily bots pool (src/shared/free-tier.ts), what a person has without their own. */
   aiDailyUsd?: number;
   /** For `builder`: camel-builder's history in camelRun. */
@@ -112,13 +118,39 @@ export function opsAuthorized(header: string | null, token: string): boolean {
 }
 
 export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<Response | null> {
-  const { db } = config;
+  const { db, adminToken } = config;
+  const admin = adminToken?.trim() && adminToken !== config.token
+    ? createOpsAdminMcp(db, config.scanLogin, config.team ?? [], config.node) : null;
   return async request => {
     const url = new URL(request.url);
+    if (url.pathname === OPS_ADMIN_MCP_PATH) {
+      if (!admin || !adminToken) return json({ error: "not found" }, 404);
+      if (!opsAuthorized(request.headers.get("authorization"), adminToken)) {
+        const response = json({ error: "unauthorized" }, 401);
+        response.headers.set("www-authenticate", "Bearer");
+        return response;
+      }
+      return admin(request);
+    }
     // Not /ops itself: that's the team's dashboard page, the web app's (signed in with Discord, GET /api/ops/:tool).
     if (!url.pathname.startsWith("/ops/")) return null;
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
+    if (url.pathname === "/ops/scan-account") {
+      if (request.method !== "POST") {
+        const response = json({ error: "POST /ops/scan-account" }, 405);
+        response.headers.set("allow", "POST");
+        return response;
+      }
+      const action = scanAccountAction(await request.json().catch(() => null));
+      if (!action) return json({ error: "use action list, or action create or remove with a name" }, 400);
+      try {
+        const result = await manageScanAccount(db, action, config.node);
+        return json(result, "error" in result ? 409 : 200);
+      } catch {
+        return json({ error: "scan account management failed" }, 500);
+      }
+    }
     const [, , command, ...rest] = url.pathname.split("/");
     // Operator token only. These are not exposed through the dashboard or the read-only MCP tools.
     if (command === "pictures") {
@@ -343,7 +375,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       }
       return json({ error: "Use GET /ops/builder-v1/audit or POST /ops/builder-v1/restore" }, 405);
     }
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/repair/alarms, /ops/dms/pause and /ops/dms/resume" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/repair/migrations, /ops/repair/sources, /ops/repair/alarms, /ops/dms/pause, /ops/dms/resume and /ops/scan-account" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {

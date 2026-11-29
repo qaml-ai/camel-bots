@@ -1,6 +1,7 @@
 /** Serve a fetch-style handler (`Request → Response`) from node:http, streaming the response body. */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { SCAN_LOGIN_PATH } from "../shared/scan-login.ts";
 
 /**
  * `closing`: while it says so (a draining node), every response says `Connection: close`, so the load balancer opens no
@@ -56,7 +57,9 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
       }
       res.end();
     } catch (error) {
-      console.error("http handler:", error);
+      // A malformed request can fail before routing, and URL parsing errors can include the input URL.
+      if (req.url?.split("?", 1)[0] === SCAN_LOGIN_PATH) console.error("http handler: scan login request failed");
+      else console.error("http handler:", error);
       // A stream that broke part-way: cut the connection, so what arrived isn't taken for the whole of it.
       if (res.headersSent) return void res.destroy();
       res.writeHead(500);

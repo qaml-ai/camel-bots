@@ -85,6 +85,8 @@ import { FrontDoorCounts } from "../api/front-door.ts";
 import { OAuth } from "../api/oauth.ts";
 import { OAuthCounts } from "../api/oauth-counts.ts";
 import { Auth, migrateSessionCookie, sealWith } from "../api/auth.ts";
+import { createScanLogin, type ScanLoginConfig } from "../api/scan-login.ts";
+import { SCAN_LOGIN_HEADERS, SCAN_LOGIN_PATH } from "../shared/scan-login.ts";
 import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, withMadeWithSwitch, type BuilderLimits } from "../api/builder.ts";
@@ -213,6 +215,7 @@ export interface NodeConfig {
     /** Website OAuth only; shared bot installs keep their original credentials. */
     signin?: { clientId: string; clientSecret: string };
     sessionSecret: string;
+    scanLogin?: ScanLoginConfig;
     /** Discord's site, for the authorize page (tests use a fake). */
     oauthBase?: string;
     /** The built web app (`npm run build:web`), served at /: dist/web by default. */
@@ -251,10 +254,11 @@ export interface NodeConfig {
    * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel, Illiana and lettucee by default).
    * `mcpCodeUsers` (OPS_MCP_CODE_USERS) separately allows credit-code creation: Miguel only by default, [] disables it.
    * `mcpSupportUsers` (OPS_MCP_SUPPORT_USERS) allows support replies and verified purchase repair: off by default.
+   * `adminToken` (OPS_ADMIN_TOKEN) serves the separate write-capable MCP endpoint at /ops/admin/mcp.
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
    * each (src/ops/read-tokens.ts).
    */
-  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
+  ops?: { token?: string; adminToken?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
   /**
    * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
    * tag without one), `delayMs` (10 s) after the first node
@@ -987,6 +991,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let agentTools: ((request: Request, bot: string) => Promise<Response>) | undefined;
   let journey: BotJourney | undefined;
   let web: ((request: Request) => Promise<Response | null>) | undefined;
+  let scanLogin: ReturnType<typeof createScanLogin>;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   // With the web API: what the team reads a bot's code with (src/ops/bot-code.ts).
   let publicLinks: PublicLinks | undefined;
@@ -1172,6 +1177,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "camel_command_sync_failed", error: (error as Error).message })));
     // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
+    if (config.web.scanLogin) scanLogin = createScanLogin(db, auth, config.web.scanLogin, team, config.node);
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
     opsMcp = createOpsMcp({ db, oauth, team, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
@@ -1261,9 +1267,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     })
     : undefined;
   const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(alarmRepair ? { alarmRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, ...(builder ? { builder } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+    adminToken: config.ops?.adminToken, scanLogin: config.web?.scanLogin,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}) });
   const route = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname;
+    if (path === SCAN_LOGIN_PATH) return scanLogin && request.method === "GET" ? scanLogin(request) :
+      new Response("not found", { status: 404, headers: SCAN_LOGIN_HEADERS });
     if (path.startsWith("/hooks/")) return accepting ? webhooks.receive(request, (key, events, sql) => inbox.prepare(key, events, sql)) : new Response("draining", { status: 503 });
     if (opsMcp && path === "/ops/mcp") return opsMcp(request);
     // Before the operator API, which answers everything else under /ops/: absent, it does not exist.

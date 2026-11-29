@@ -99,6 +99,8 @@ The web API also serves an MCP endpoint, `/mcp`, with an OAuth 2.1 server of its
 builds, publishes and installs a person's bots through it, signed in with Discord, or with an email and password for
 accounts an operator makes (`infra/reviewer.sh`, for the app directory's reviewers).
 
+Authorized scanners can sign in through an off-by-default [scan login](docs/operations/scan-login.md).
+
 Release a bot from a folder: it is bundled, stored as a new version and released through the node at `NODE_URL`
 (default `http://127.0.0.1:8080`), which registers its commands and schedules.
 

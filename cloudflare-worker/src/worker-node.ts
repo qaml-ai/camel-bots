@@ -195,6 +195,7 @@ import { DEFAULT_REWARDS } from "../../src/shared/rewards.ts";
 import { Creators } from "../../src/app/creators.ts";
 import { CREATOR_ROLE, DEFAULT_CREATORS_MODE, type CreatorsMode } from "../../src/shared/creators.ts";
 import { FREE_TIER } from "../../src/shared/free-tier.ts";
+import { SCAN_LOGIN_HEADERS, SCAN_LOGIN_PATH } from "../../src/shared/scan-login.ts";
 import { AiCallStats, CamelRunAi } from "../../src/app/ai.ts";
 import { BotAgents, type PreviewTurn } from "../../src/app/agents.ts";
 import { Turns } from "../../src/app/turns.ts";
@@ -223,6 +224,8 @@ import { AlarmRepair } from "../../src/app/alarm-repair.ts";
 import { SourceRepair } from "../../src/app/source-repair.ts";
 import { createApi } from "../../src/api/api.ts";
 import { Auth, migrateSessionCookie, sealWith } from "../../src/api/auth.ts";
+import { ClientLimit } from "../../src/api/client-limit.ts";
+import { createScanLogin } from "../../src/api/scan-login.ts";
 import { OAuth } from "../../src/api/oauth.ts";
 import { OAuthCounts } from "../../src/api/oauth-counts.ts";
 import { Bots, type BotsDeps } from "../../src/api/bots.ts";
@@ -252,6 +255,7 @@ import { PagePictures } from "../../src/api/page-pictures.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../../src/api/agent-tools.ts";
 import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../../src/api/roblox-link.ts";
 import { signinClientFromEnv, webSigninClient } from "../../src/api/discord-signin.ts";
+import { OPS_ADMIN_MCP_PATH } from "../../src/ops/admin-mcp.ts";
 import { opsHandler } from "../../src/ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp, productionOpsAccess } from "../../src/ops/mcp.ts";
 import { captureCreditDays } from "../../src/ops/money.ts";
@@ -530,6 +534,8 @@ export interface WorkerEnv {
   HELP_TO?: string;
   OPS_ALERT_TO?: string;
   OPS_READ_TOKEN?: string;
+  SCAN_LOGIN_USER?: string;
+  SCAN_LOGIN_IPS?: string;
   /** `off` leaves the watcher's rounds, self-healing and the servers' refresh out of the cron (src/ops/tick.ts). */
   OPS_WATCH?: string;
   /** The money jobs (src/app/money-tick.ts): `off`, `dry` (unset: what each round would do, writing nothing) or `on`. */
@@ -591,6 +597,8 @@ export interface WorkerEnv {
   INTERNAL_SECRET?: string;
   SESSION_SECRET?: string;
   OPS_TOKEN?: string;
+  OPS_ADMIN_TOKEN?: string;
+  SCAN_LOGIN_SECRET?: string;
   DISCORD_TOKEN?: string;
   DISCORD_APPLICATION_ID?: string;
   DISCORD_PUBLIC_KEY?: string;
@@ -1301,6 +1309,7 @@ export interface WorkerNode {
   readonly turns?: Turns;
   readonly erlcFeed?: ErlcFeed;
   readonly auth?: Auth;
+  readonly scanLogin?: ReturnType<typeof createScanLogin>;
   readonly oauth?: OAuth;
   readonly bots?: Bots;
   readonly builder?: Builder;
@@ -1369,6 +1378,8 @@ registerDefaultBuilds(sharedBuilds);
 const presenceBudget = new PresenceBudget();
 /** Whether camel's shared app has its Activity on, as Discord last said in this isolate (createActivityLaunch). */
 const sharedActivityState: ActivityState = {};
+// Worker nodes are constructed per request. Keep the scan rate-limit window across requests in this isolate.
+let scanLoginLimit: ClientLimit | undefined;
 const SHARED_ACTIVITY_MAX_AGE_MS = 10 * 60_000;
 /** How long GET /api/me and camel-builder's tools wait for that read in a new isolate. */
 const SHARED_ACTIVITY_WARM_MS = 1_500;
@@ -1615,6 +1626,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const sharedAppId = env.DISCORD_APPLICATION_ID?.trim() || "";
   const internalSecret = env.INTERNAL_SECRET?.trim() || "";
   const sessionSecret = env.SESSION_SECRET?.trim() || "";
+  const scanLoginConfig = sessionSecret && env.SCAN_LOGIN_SECRET && env.SCAN_LOGIN_USER && env.SCAN_LOGIN_IPS
+    ? { secret: env.SCAN_LOGIN_SECRET, user: env.SCAN_LOGIN_USER, ips: env.SCAN_LOGIN_IPS }
+    : undefined;
   const camelRunUrl = env.CAMELRUN_URL?.trim() || "https://run.camelai.com";
   const camelRunApiKey = env.CAMELRUN_API_KEY?.trim() || "";
 
@@ -1730,6 +1744,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let turns: Turns | undefined;
   let erlcFeed: ErlcFeed | undefined;
   let auth: Auth | undefined;
+  let scanLogin: WorkerNode["scanLogin"];
   let oauth: OAuth | undefined;
   let bots: Bots | undefined;
   let builder: Builder | undefined;
@@ -2535,6 +2550,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ...(env.DISCORD_OAUTH_BASE ? { oauthBase: env.DISCORD_OAUTH_BASE } : {}),
       ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
     });
+    if (scanLoginConfig) scanLogin = createScanLogin(db, auth, scanLoginConfig, team, nodeName, scanLoginLimit ??= new ClientLimit(10));
     signedInUser = async (request) => (await auth!.session(request))?.user.id ?? null;
 
     // `Bots` needs a `Dispatcher` instance; if no store was bound, create a minimal Dispatcher over an empty in-memory store stub.
@@ -3215,6 +3231,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(templateUpdates ? { templateUpdates } : {}),
         ...(ownerNotices ? { ownerNotices } : {}),
         ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
+        adminToken: env.OPS_ADMIN_TOKEN,
+        scanLogin: scanLoginConfig,
         camelRun: opsCamelRun,
         node: nodeName,
         code: bots,
@@ -3272,6 +3290,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     turns,
     erlcFeed,
     auth,
+    scanLogin,
     oauth,
     bots,
     builder,
@@ -4079,6 +4098,10 @@ async function handleOpsRoute(request: Request, node: WorkerNode): Promise<Respo
   const url = new URL(request.url);
   const path = url.pathname;
 
+  if (path === OPS_ADMIN_MCP_PATH) {
+    return await node.ops?.(request) ?? jsonResponse({ error: "not found" }, 404);
+  }
+
   // Team Operations MCP endpoint (`/ops/mcp`, OAuth-authenticated by `createOpsMcp`).
   if (path === "/ops/mcp" && node.opsMcp) {
     return node.opsMcp(request);
@@ -4336,6 +4359,8 @@ export async function handleWorkerRequest(
     pathname === "/webhooks/camelrun";
   const needsTemplates =
     !isLightweightGatewayInternal &&
+    pathname !== SCAN_LOGIN_PATH &&
+    pathname !== OPS_ADMIN_MCP_PATH &&
     !pathname.endsWith("/events") &&
     !pathname.endsWith("/live") &&
     !pathname.startsWith("/p/") &&
@@ -4372,6 +4397,12 @@ export async function handleWorkerRequest(
   };
 
   const route = async (): Promise<Response> => {
+    // The edge Worker strips the query before calling this origin. Keep that route in front of this Worker so
+    // invocation telemetry never sees a token-bearing URL.
+    if (pathname === SCAN_LOGIN_PATH) {
+      return node.scanLogin && request.method === "GET" ? node.scanLogin(request) :
+        new Response("not found", { status: 404, headers: SCAN_LOGIN_HEADERS });
+    }
     // 1. Health check (`GET /healthz`, `GET /healthz/ready`)
     if (request.method === "GET" && (pathname === "/healthz" || pathname === "/healthz/ready")) {
       return await handleHealthz(request, node);
@@ -4776,6 +4807,7 @@ export async function handleWorkerRequest(
       throw error;
     }
     if (response.status >= 500) record5xx(response.status);
+    if (pathname === SCAN_LOGIN_PATH || pathname === OPS_ADMIN_MCP_PATH) return response;
     return node.auth ? migrateSessionCookie(request, response, node.auth) : response;
   } finally {
     await scope.close(ctx);
