@@ -2944,6 +2944,13 @@ export class Bots {
     return rowCount ? file : null;
   }
 
+  /** A file from the bot whose preview the caller may run. */
+  async previewFileOfBot(bot: string, ref: string) {
+    const id = /(pf_[0-9a-f]{32})(?:[?#].*)?$/.exec(ref)?.[1];
+    const file = id ? await this.deps.previewFiles?.read(id) : null;
+    return file?.bot === bot ? file : null;
+  }
+
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
 /** The component with this custom id on a message the preview showed (its latest version), as written: its type, a button's `dm`, and the form it opens (`modal`). */
   private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {

@@ -1,12 +1,11 @@
-import { managerFixture } from "./manager-fixture.ts";
+import { managerFixture, managerTool } from "./manager-fixture.ts";
 // camel-builder, one agent per user (src/api/builder.ts), on a real node: Postgres, with Discord faked at its HTTP
-// boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts). Only the last test runs bot
-// code (a preview's AI, on v8-exec); elsewhere check, save and preview are refused before they would (tests/api.test.ts
-// runs them).
+// boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
+import { BuilderV2 } from "../src/app/builder-v2.ts";
 import { Builder, CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
 import { BOT_SDK, BUNDLE_LIMITS, LocalWorkerdExec } from "../src/runtime/index.ts";
 import { SDK_PARTS, sdkReference } from "../src/api/sdk-reference.ts";
@@ -549,6 +548,87 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   assert.deepEqual([blocked.status, blocked.body.error.code], [429, "builder_limit"]);
   await setAnaBuilder(0);
   await db.query("delete from builder_preview_spend where owner = $1", [USERS.ana.id]);
+});
+
+test("pictures sent by the preview tool", async t => {
+  const bot = await create(ana, "cards");
+  assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAAAAACcgYFdAAAADUlEQVR4nGP4/58BjAAa7gX7ulLyWwAAAABJRU5ErkJggg==", "base64");
+  camelRun.writeRepoFile((await repoIdOf(bot.id))!, "/bot.ts", `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { storage: "server", commands: [
+      { name: "cards", description: "Send five cards" }, { name: "notes", description: "Send notes" },
+    ] } satisfies Manifest;
+    export default { async command(event, ctx) {
+      const data = new Uint8Array([${[...png].join(",")}]);
+      const files = event.name === "cards"
+        ? [1, 2, 3, 4, 5].map(n => ({ name: "card-" + n + ".png", contentType: "image/png", data }))
+        : [{ name: "notes.txt", contentType: "text/plain", data: new Uint8Array([65]) }];
+      await ctx.reply({ files });
+    } } satisfies Bot;`);
+  const args = { bot: bot.id, kind: "command", command: "cards" };
+  const describe = t.mock.method(Builder.prototype, "describePicture", async (_owner: string, file: { name: string }) =>
+    file.name === "card-2.png" ? null : "A white rectangle");
+
+  await t.test("saves the first four cards in the builder's workspace", async t => {
+    t.mock.method(Builder.prototype, "seesImages", async () => true);
+    const { value: run } = await tool("preview", args);
+    assert.equal(run.outcome.ok, true, run.outcome.error);
+    assert.equal(run.actions[0].message.files.length, 5);
+    assert.equal(run.pictures.length, 4);
+    for (const [i, picture] of run.pictures.entries()) {
+      assert.match(picture.path, /^\/workspace\/previews\/[^/]+$/);
+      assert.deepEqual(picture, { name: `card-${i + 1}.png`, width: 2, height: 3, path: picture.path });
+      assert.deepEqual(camelRun.workspace(agentId).volume.files.get(picture.path.slice("/workspace".length))!.content, png);
+    }
+    assert.match(run.look, /Open each picture with view_image/);
+    assert.equal(describe.mock.callCount(), 0);
+  });
+
+  await t.test("a later preview with only a text file has no pictures", async () => {
+    const { value: run } = await tool("preview", { ...args, command: "notes" });
+    assert.equal(run.actions[0].message.files[0].name, "notes.txt");
+    assert.equal(run.pictures, undefined);
+    assert.equal(run.look, undefined);
+  });
+
+  await t.test("an editor with a text-only builder gets paths and the first picture described", async t => {
+    await db.query("insert into bot_shares (bot) values ($1)", [bot.id]);
+    await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot.id, USERS.bo.id]);
+    const editor = { subject: USERS.bo.id, context: { builder: "user" }, agent: (await builderRow(USERS.bo.id)).agent };
+    assert.equal((await tool("open_bot", { bot: bot.id }, editor)).error, false);
+    t.mock.method(Builder.prototype, "seesImages", async () => false);
+    const { value: run } = await tool("preview", args, editor);
+    assert.deepEqual(run.pictures.map((p: { shows?: string }) => p.shows), [
+      "A white rectangle", undefined, undefined, undefined,
+    ]);
+    assert.deepEqual(describe.mock.calls.map(call => call.arguments[0]), [USERS.bo.id]);
+    assert.deepEqual(camelRun.workspace(editor.agent).volume.files.get(run.pictures[0].path.slice("/workspace".length))!.content, png);
+    assert.match(run.look, /Read shows/);
+  });
+
+  await t.test("the manager gets one description without writing to a workspace", async () => {
+    const before = camelRun.calls.length;
+    const result = await managerTool(db, camelRun, mcp, tools, asAna(), bot.id, "preview", args);
+    assert.ok(!result.isError, result.content[0].text);
+    const run = JSON.parse(result.content[0].text);
+    assert.deepEqual(run.pictures, [{ name: "card-1.png", width: 2, height: 3, shows: "A white rectangle" }]);
+    assert.match(run.look, /Read shows/);
+    assert.equal(camelRun.calls.slice(before).some(call => /^\/v2\/repos\/[^/]+\/write$/.test(call.path)), false);
+  });
+
+  await t.test("a failed workspace write leaves the original preview and file links", async t => {
+    const errors = t.mock.method(console, "error", () => {});
+    t.mock.method(BuilderV2.prototype, "upload", async () => { throw new Error("workspace unavailable"); });
+    const { value: run } = await tool("preview", args);
+    assert.equal(run.outcome.ok, true, run.outcome.error);
+    assert.match(run.actions[0].message.files[0].url, /\/preview-files\//);
+    assert.equal(run.pictures, "Couldn't save this run's pictures. Save one with save_file and its link to look at it.");
+    assert.equal(run.look, undefined);
+    assert.ok(errors.mock.calls.some(call => call.arguments[0] === JSON.stringify({
+      type: "preview_pictures_failed", bot: bot.id, error: "workspace unavailable",
+    })));
+  });
 });
 
 test("a node started with another BUILDER_V2_MODEL revises the builder's v2 definition", async () => {

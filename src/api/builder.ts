@@ -61,6 +61,7 @@ import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
 import type { Outbound } from "../app/outbound.ts";
 import type { PreviewAction } from "../app/preview.ts";
+import { imageInfo } from "../runtime/image-info.ts";
 import { attachedBlock, type AttachedFile } from "../shared/attached.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
@@ -1612,6 +1613,46 @@ export class Builder {
     }));
   }
 
+  private async previewPictures(actor: Actor, bot: string, actions: readonly PreviewAction[]) {
+    if (actor.heal) return {};
+    // The manager's workspace is the bot's code.
+    const manager = actor.bot !== undefined;
+    try {
+      const urls = new Set<string>();
+      for (const action of actions) {
+        if (!("message" in action)) continue;
+        for (const { url, size, contentType } of action.message.files ?? []) {
+          if (url && size <= PICTURE_LIMITS.bytes && (contentType === "image/png" || contentType === "image/jpeg")) urls.add(url);
+        }
+      }
+      if (!urls.size) return {};
+      const describe = manager || !await this.seesImages();
+      const pictures: Array<{ name: string; width: number; height: number; path?: string; shows?: string }> = [];
+      for (const url of urls) {
+        const file = await this.config.bots.previewFileOfBot(bot, url);
+        if (!file) throw new Error("The preview file is gone");
+        const { name, contentType, data } = file;
+        if (data.byteLength > PICTURE_LIMITS.bytes) continue;
+        const info = imageInfo(data);
+        if (!info) throw new Error(`Couldn't read the dimensions of ${name}`);
+        const path = manager ? undefined : await this.intoWorkspace(actor.agent, "previews", name, data, contentType);
+        // One description at most: each takes seconds and some of the person's budget.
+        const shows = describe && !pictures.length
+          ? await this.describePicture(actor.owner, { name, contentType, data }) ?? "(couldn't be described: ask the person what it shows)"
+          : undefined;
+        pictures.push({ name, width: info.width, height: info.height, ...(path ? { path } : {}), ...(shows !== undefined ? { shows } : {}) });
+        if (pictures.length === (manager ? 1 : 4)) break;
+      }
+      if (!pictures.length) return {};
+      return { pictures, look: describe
+        ? "Read shows (what the first picture looks like) and check that names, avatars and text sit where they should before you say it's done."
+        : "Open each picture with view_image and check that names, avatars and text sit where they should before you say it's done." };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "preview_pictures_failed", bot, error: clipError(error, 200) }));
+      return manager ? {} : { pictures: "Couldn't save this run's pictures. Save one with save_file and its link to look at it." };
+    }
+  }
+
   /**
    * One of the agent's files, at the path it sees it (`/workspace/cat.png`, `/bot/…`), with its type: at most `maxBytes`.
    */
@@ -3046,9 +3087,8 @@ export class Builder {
    */
   private async openBot(identity: RuntimeIdentity | undefined, ref: string) {
     const actor = await this.actor(identity);
-    const { owner, agent } = actor;
     // A heal worker's /bot is its attempt's scratch copy, never a draft.
-    if (actor.heal) return { owner, agent, bot: await this.actorBot(actor, ref), heal: actor.heal };
+    if (actor.heal) return { actor, bot: await this.actorBot(actor, ref) };
     const [named, open] = await Promise.all([
       this.actorBot(actor, ref).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))),
       this.mounted(actor),
@@ -3060,7 +3100,7 @@ export class Builder {
       ? (named.message.startsWith("No bot ") && typeof open === "object" ? { id: open.id, name: open.name } : (() => { throw named; })())
       : named;
     if (typeof open === "object" && open.id === bot.id) {
-      return { owner, agent, bot, ...(actor.brief ? { brief: actor.brief } : {}) };
+      return { actor, bot };
     }
     if (open === "none") throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
     throw new Error(`/bot holds ${open === "other" ? "no draft of this person's bots" : `${open.name}'s draft`}, not ${bot.name}'s: open_bot "${bot.name}" first`);
@@ -3908,7 +3948,7 @@ export class Builder {
         timeoutMs: 120_000,
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
-          if ("heal" in opened && opened.heal) throw new Error("A self-healing attempt changes no bot's draft");
+          if (opened.actor.heal) throw new Error("A self-healing attempt changes no bot's draft");
           return this.useTemplate(opened.bot, args.templates);
         },
       }),
@@ -4035,8 +4075,8 @@ export class Builder {
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
           const found = opened.bot;
-          const draft = "heal" in opened && opened.heal
-            ? draftOfRepo((await this.drafts.repoClient.readAll(opened.heal.volume)).files)
+          const draft = opened.actor.heal
+            ? draftOfRepo((await this.drafts.repoClient.readAll(opened.actor.heal.volume)).files)
             : await this.drafts.read(found.id);
           return { bot: found, ...compactCheckResult(capped(this.linted(await bots.check(found.id, draft), draft))) };
         },
@@ -4057,7 +4097,7 @@ export class Builder {
         },
       }),
       preview: tool({
-        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
+        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app). PNG and JPEG files it sends come back as `pictures` (saved in /workspace/previews/ for view_image).",
         input: schema.Object({
           bot,
           kind: schema.Optional(schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
@@ -4095,8 +4135,8 @@ export class Builder {
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
         execute: async ({ bot: ref, attachments, waitForAgent, ...event }, context) => {
-          const opened = await this.openBot(context.identity, ref);
-          const { owner, agent, bot: found } = opened;
+          const { actor, bot: found } = await this.openBot(context.identity, ref);
+          const { owner, agent } = actor;
           await this.requireOwnTestServer(owner, found.id);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const ids: string[] = [];
@@ -4109,10 +4149,14 @@ export class Builder {
           const { input, defaulted } = await bots.previewFill(owner, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, draft);
           const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, input, { draft, actor: "builder" });
           // A shared bot's manager agent's preview, run as the person whose brief it is: kept with that brief.
-          if ("brief" in opened && opened.brief) await this.managers.recordPreview(opened.brief, run.seq).catch(error => console.error(JSON.stringify({ type: "manager_preview_record_failed", brief: opened.brief, error: (error as Error).message })));
-          const answers = waitForAgent === false ? [] : await this.agentAnswers(found.id, run.actions ?? []);
+          if (actor.brief) await this.managers.recordPreview(actor.brief, run.seq).catch(error => console.error(JSON.stringify({ type: "manager_preview_record_failed", brief: actor.brief, error: (error as Error).message })));
+          const [answers, pictures] = await Promise.all([
+            waitForAgent === false ? [] : this.agentAnswers(found.id, run.actions ?? []),
+            this.previewPictures(actor, found.id, run.actions ?? []),
+          ]);
           return {
             bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(answers.length ? { agentAnswers: answers } : {}), ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
+            ...pictures,
             ...(defaulted.length ? { defaulted: `${defaulted.join("; ")}. Say so if you tell the person what ran` } : {}),
             // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
             // #276: a kind its fields contradicted (an interaction named by command alone…) ran as they meant.
@@ -4132,7 +4176,7 @@ export class Builder {
           as: nullable(schema.Union([schema.Literal("owner"), schema.Literal("manager"), schema.Literal("member")])),
         }),
         execute: async ({ bot: ref, page, as }, context) => {
-          const { owner, bot: found } = await this.openBot(context.identity, ref);
+          const { actor: { owner }, bot: found } = await this.openBot(context.identity, ref);
           await this.requireOwnTestServer(owner, found.id);
           const { rows: [person] } = await db.query<{ id: string; name: string }>("select id, name from users where id = $1", [owner]);
           const draft = await this.drafts.read(found.id);
