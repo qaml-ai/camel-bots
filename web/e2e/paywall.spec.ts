@@ -11,17 +11,21 @@ const mochi = async (page: Page) => {
   await page.getByRole("menuitem", { name: /mochi/ }).click();
 };
 
-test("Buy credits opens two cards with a link for each product", async ({ page }) => {
+test("Buy credits opens Plus and Pro plans, with Top-up credits on the second tab", async ({ page }) => {
   await open(page, "");
   await page.getByRole("button", { name: "Rowan: your account" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Buy credits", "Credits and usage", "Settings", "Sign out"]);
   await page.getByRole("menuitem", { name: "Buy credits", exact: true }).click();
-  await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
+  await expect(dialog(page).getByRole("heading", { name: "Plans & credits" })).toBeVisible();
   await expect(dialog(page).getByRole("article")).toHaveCount(2);
-  const store = "https://discord.com/application-directory/1000000000000000001/store";
-  await expect(dialog(page).getByRole("article").first()).toContainText("$4.99");
-  for (const [name, sku] of [["Buy 500 credits", "501"], ["Get Plus", "504"], ["1,050 credits for $9.99", "502"], ["2,650 credits for $24.99", "503"]]) {
-    await expect(dialog(page).getByRole("link", { name, exact: true })).toHaveAttribute("href", `${store}/1000000000000000${sku}`);
+  await expect(dialog(page).getByRole("article").first()).toContainText("$9.99");
+  await expect(dialog(page).getByRole("article").nth(1)).toContainText("$19.99");
+  await expect(dialog(page).getByRole("button", { name: "Get Plus", exact: true })).toBeVisible();
+  await expect(dialog(page).getByRole("button", { name: "Get Pro", exact: true })).toBeVisible();
+  await dialog(page).getByRole("tab", { name: "Top-up credits", exact: true }).click();
+  await expect(dialog(page).getByRole("article")).toHaveCount(3);
+  for (const label of ["$4.99", "$9.99", "$24.99"]) {
+    await expect(dialog(page).getByRole("button", { name: label, exact: true })).toBeVisible();
   }
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeHidden();
@@ -94,7 +98,7 @@ test("credits running low: a bar with Buy credits, a DM for next time, and × fo
   await low.getByRole("button", { name: "DM me next time" }).click();
   await expect(low).toContainText("We'll DM you.");
   await low.getByRole("button", { name: "Buy credits" }).click();
-  await expect(dialog(page).getByRole("heading", { name: "Get more AI" })).toBeVisible();
+  await expect(dialog(page).getByRole("heading", { name: "Plans & credits" })).toBeVisible();
   await page.keyboard.press("Escape");
   await low.getByRole("button", { name: "Dismiss" }).click();
   await expect(low).toHaveCount(0);
@@ -138,8 +142,9 @@ test("a purchase landing says so in the dialog and sends the refused message; En
   await expect(dialog(page).getByRole("heading", { name: "You're out of free AI for today" })).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(dialog(page).getByRole("button", { name: "Copied" })).toHaveCount(0);
+  await dialog(page).getByRole("tab", { name: "Top-up credits", exact: true }).click();
   const tab = context.waitForEvent("page");
-  await dialog(page).getByRole("link", { name: "Buy 500 credits", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "$4.99", exact: true }).click();
   await (await tab).close();
   await expect(dialog(page).getByRole("status")).toContainText("Finish in Discord's tab.");
   await expect(dialog(page).getByRole("heading", { name: "Your credits are here" })).toBeVisible({ timeout: 8_000 });
@@ -152,14 +157,16 @@ test("a purchase landing says so in the dialog and sends the refused message; En
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("buying comes first, as on a computer, with nothing saying it can't be done there", async ({ page }) => {
+  test("buying stays focused on a phone with free credits tucked into the footer", async ({ page }) => {
     await open(page, "&mockOutOfAi&mockReferrals=on");
     await box(page).fill("@mochi add a command");
     await box(page).press("Enter");
-    const invite = dialog(page).getByRole("region", { name: "Get 25 free credits", exact: true });
     const buying = dialog(page).getByRole("region", { name: "Buy credits", exact: true });
+    const footerLink = dialog(page).getByRole("link", { name: "See ways to earn", exact: true });
     await expect(buying).toBeVisible();
-    expect((await buying.boundingBox())!.y).toBeLessThan((await invite.boundingBox())!.y);
+    await expect(footerLink).toBeVisible();
+    expect((await buying.boundingBox())!.y).toBeLessThan((await footerLink.boundingBox())!.y);
+    await expect(dialog(page).getByRole("region", { name: "Get 25 free credits", exact: true })).toHaveCount(0);
     await expect(dialog(page)).not.toContainText("phone");
     await expect(dialog(page)).not.toContainText("computer");
   });

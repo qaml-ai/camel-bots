@@ -1,3 +1,4 @@
+import { TierLimitError, type TierGates } from "./tier-gates.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { BotManifest, ScheduleEvent } from "../types.ts";
@@ -228,10 +229,19 @@ export class Schedules {
    * both; the Workers node for an alarm due soon (a `schedule_claim` job at its second), as its claim jobs run every 5 s.
    */
   onSet?: (at: Date, source: "every" | "alarm") => void;
-  constructor(db: pg.Pool) { this.db = db; }
+  private readonly tierGates?: TierGates;
+  constructor(db: pg.Pool, options?: { tierGates?: TierGates }) {
+    this.db = db;
+    this.tierGates = options?.tierGates;
+  }
 
   /** Make the bot's manifest schedules the release's: new ones start, changed ones restart, gone ones stop. */
-  async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db) {
+  async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db): Promise<void> {
+    if (this.tierGates?.enabled) {
+      if (!("release" in client)) return transaction(client, sql => this.sync(bot, manifest, sql));
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
+      await this.tierGates.assertManifestSchedules(bot, (manifest.schedules ?? []).map(s => s.name), client);
+    }
     await resumeSchedules(client, bot, null, "release");
     const wanted = new Map((manifest.schedules ?? []).map(entry => {
       const schedule = staggeredSpec(bot, entry.name, spec(entry.every));
@@ -277,6 +287,19 @@ export class Schedules {
     let limit = minimum;
     const rows = await transaction(this.db, async client => {
       await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
+      if (source === "dynamic" && name !== "core:sweep" && this.tierGates?.enabled) {
+        const existing = await client.query("select 1 from bot_schedules where bot = $1 and guild_key = coalesce($2, '') and name = $3 and source = 'dynamic'", [bot, guild, name]);
+        if (!existing.rowCount) {
+          const { rows: [row] } = await client.query(`select b.owner, count(s.bot)::int as n from app_bots b
+            left join bot_schedules s on s.bot = b.bot and s.source in ('manifest', 'dynamic') and s.name <> 'core:sweep'
+            where b.bot = $1 group by b.owner`, [bot]);
+          try { if (row) await this.tierGates.assertCanAddSchedule(row.owner, bot, row.n, 1, client); }
+          catch (err) {
+            if (err instanceof TierLimitError) throw Object.assign(new HostError(err.message), { status: err.status, code: err.code, tierLimit: err.tierLimit });
+            throw err;
+          }
+        }
+      }
       limit = await scheduleLimit(client, bot, minimum, server, guild);
       const { rows } = await client.query(`
       insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at, guild)

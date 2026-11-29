@@ -1,14 +1,35 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CREDIT_OFFERS, PAYWALL_TRIGGERS } from "@shared/paywall";
-import type { MeCredits } from "@/api/types";
+import { notifyTierLimitError, type MeCredits } from "@/api/types";
 
 vi.mock("@/api", () => ({ api: { paywallEvent: vi.fn().mockResolvedValue(undefined) } }));
 import { api } from "@/api";
-import { backIn, messagesLeft, paywallOffers, usageBarText, usageLevel } from "./paywall";
+import {
+  backIn,
+  checkoutUrl,
+  isHardPaywallTrigger,
+  messagesLeft,
+  paywallOffers,
+  paywallWords,
+  setCheckoutHandler,
+  startCheckout,
+  usageBarText,
+  usageLevel,
+} from "./paywall";
 
 const NOW = Date.parse("2026-10-30T19:00:00Z");
 const today = "2026-10-30";
-const credits: NonNullable<MeCredits> = { balance: 0, plan: null, store: "store", products: null };
+const credits: NonNullable<MeCredits> = {
+  balance: 0,
+  plan: null,
+  store: "https://discord.com/application-directory/1/store",
+  products: {
+    pack500: "https://discord.com/application-directory/1/store/500",
+    pack1000: "https://discord.com/application-directory/1/store/1000",
+    pack2500: "https://discord.com/application-directory/1/store/2500",
+    plan: "https://discord.com/application-directory/1/store/plan",
+  },
+};
 const input = { credits, budget: { dailyUsd: 1, spentUsd: 0, previewsUsd: 0 }, outOn: null, lowClosedOn: null };
 
 describe("usageLevel", () => {
@@ -44,30 +65,62 @@ describe("backIn", () => {
   });
 });
 
-describe("paywallOffers", () => {
+describe("paywallOffers and tier pricing", () => {
   for (const trigger of PAYWALL_TRIGGERS) {
-    it(`offers the small pack and Plus for ${trigger}, Plus and the small pack for made_with`, () => {
-      const offers = paywallOffers(trigger, false);
-      expect(offers.cards.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["plan", "pack500"] : ["pack500", "plan"]);
-      expect(offers.more.map(offer => offer.product)).toEqual(trigger === "made_with" ? ["pack1000", "pack2500"] : ["pack1000", "pack2500"]);
-      for (const offer of [...offers.cards, ...offers.more]) expect(offer.price).toBe(`$${CREDIT_OFFERS[offer.product].priceUsd.toFixed(2)}`);
-    });
-    it(`offers only packs to a person with Plus, from ${trigger}`, () => {
-      const offers = paywallOffers(trigger, true);
-      expect(offers.cards.map(offer => offer.product)).toEqual(["pack500", "pack1000"]);
-      expect(offers.more.map(offer => offer.product)).toEqual(["pack2500"]);
+    it(`offers Plus ($9.99) and Pro ($19.99) side-by-side plus all three top-up packs for ${trigger}`, () => {
+      const offers = paywallOffers(trigger, "free");
+      expect(offers.plans.map(plan => plan.product)).toEqual(["plan", "pro"]);
+      expect(offers.packs.map(pack => pack.product)).toEqual(["pack500", "pack1000", "pack2500"]);
+      for (const offer of [...offers.plans, ...offers.packs]) {
+        expect(offer.price).toBe(`$${CREDIT_OFFERS[offer.product].priceUsd.toFixed(2)}`);
+      }
+      expect(offers.recommendedTier).toBe(trigger === "public_link_limit" ? "pro" : "plus");
     });
   }
 
-  it("says what a bigger pack gives past the same money in small packs, and keeps Plus the best value", () => {
-    const { cards, more } = paywallOffers("menu", false);
-    const badges = Object.fromEntries([...cards, ...more].map(offer => [offer.product, offer.badge]));
-    expect(badges).toEqual({ pack500: undefined, pack1000: "50 bonus credits", pack2500: "150 bonus credits", plan: "Best value" });
-    const rate = (product: keyof typeof CREDIT_OFFERS) => CREDIT_OFFERS[product].credits / CREDIT_OFFERS[product].priceUsd;
-    for (const product of ["pack500", "pack1000", "pack2500"] as const) expect(rate("plan")).toBeGreaterThan(rate(product));
+  it("recommends Pro to Plus users and defaults to Top-up credits for Pro users on usage triggers", () => {
+    const plusOffers = paywallOffers("bot_limit", "plus");
+    expect(plusOffers.recommendedTier).toBe("pro");
+    expect(plusOffers.plans.find(p => p.tier === "pro")?.button).toBe("Upgrade to Pro");
+    expect(plusOffers.defaultTab).toBe("plans");
+
+    const proOut = paywallOffers("out", "pro");
+    expect(proOut.recommendedTier).toBeNull();
+    expect(proOut.defaultTab).toBe("packs");
   });
 
-  // A person worked this out when the $24.99 pack gave no more than five $4.99 packs.
+  it("keeps each plan card crisp (3 highlights) with friendly Discord-native copy and zero technical jargon", () => {
+    for (const trigger of PAYWALL_TRIGGERS) {
+      const { plans, packs } = paywallOffers(trigger, "free");
+      for (const plan of plans) expect(plan.points.length).toBeLessThanOrEqual(3);
+      const allCopy = [...plans, ...packs].flatMap(offer => [offer.name, offer.button, ...offer.points]).join(" ");
+      expect(allCopy).not.toMatch(/durable object|sqlite|shard|entitlement|\bbyob\b/i);
+    }
+    const { plans } = paywallOffers("menu", "free");
+    expect(plans[0]!.points.join(" ")).toContain("High bot capacity");
+    expect(plans[1]!.points.join(" ")).toContain("Scale bot capacity");
+  });
+
+  it("marks hard paywalls separately from gift and referrals", () => {
+    expect(isHardPaywallTrigger("gift")).toBe(false);
+    expect(isHardPaywallTrigger("referrals")).toBe(false);
+    for (const trigger of PAYWALL_TRIGGERS.filter(t => t !== "gift" && t !== "referrals")) {
+      expect(isHardPaywallTrigger(trigger)).toBe(true);
+      const words = paywallWords(trigger, null, NOW);
+      expect(words.title.length).toBeGreaterThan(0);
+      expect(words.line.length).toBeGreaterThan(0);
+    }
+    const exact = paywallWords("bot_limit", {
+      resource: "bot",
+      tier: "plus",
+      requiredTier: "pro",
+      limit: 3,
+      current: 3,
+      message: "You've reached your camelBot Plus limit of 3 live bots.",
+    });
+    expect(exact.line).toBe("You've reached your camelBot Plus limit of 3 live bots.");
+  });
+
   it("never lets smaller packs beat a bigger one for the same money", () => {
     const { pack500: small, pack1000: middle, pack2500: big } = CREDIT_OFFERS;
     expect(Math.floor(middle.priceUsd / small.priceUsd) * small.credits).toBeLessThan(middle.credits);
@@ -75,6 +128,26 @@ describe("paywallOffers", () => {
       const smalls = Math.floor((big.priceUsd - middles * middle.priceUsd) / small.priceUsd);
       expect(middles * middle.credits + smalls * small.credits).toBeLessThan(big.credits);
     }
+  });
+});
+
+describe("checkout abstraction", () => {
+  afterEach(() => {
+    setCheckoutHandler(null);
+    vi.clearAllMocks();
+  });
+
+  it("delegates startCheckout to a registered custom handler (e.g. Stripe) and records the buy event", async () => {
+    const custom = vi.fn();
+    setCheckoutHandler(custom);
+    await startCheckout("pro", "public_link_limit", credits);
+    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "buy", trigger: "public_link_limit", product: "pro" });
+    expect(custom).toHaveBeenCalledWith({ product: "pro", trigger: "public_link_limit", credits });
+  });
+
+  it("falls back to the main Discord store when an optional pro SKU link is unset", () => {
+    expect(checkoutUrl(credits, "plan")).toBe("https://discord.com/application-directory/1/store/plan");
+    expect(checkoutUrl(credits, "pro")).toBe("https://discord.com/application-directory/1/store");
   });
 });
 
@@ -99,6 +172,11 @@ describe("automatic opening", () => {
     expect(reloaded.outOfFreeAi(NOW + 2000)).toBe(false);
     expect(reloaded.outOfFreeAi(NOW + 86_400_000)).toBe(true);
   });
+  it("opens on the matching trigger when a 402 tier_limit arrives", async () => {
+    await import("./paywall");
+    notifyTierLimitError({ resource: "server", tier: "free", requiredTier: "plus", limit: 2, current: 2, message: "Server limit hit." });
+    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "shown", trigger: "server_limit" });
+  });
   it("does not replace an open dialog; a click can always open it", async () => {
     const wall = await import("./paywall");
     wall.openPaywall("gift");
@@ -122,9 +200,10 @@ describe("automatic opening", () => {
 });
 
 describe("the bar's words", () => {
-  it("counts the messages left, at least one", () => {
-    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.8 })).toBe(4);
-    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.85 })).toBe(3);
+  it("counts the messages left at 15 credits per message, at least one", () => {
+    // 0.2 USD remaining * 175 cr/USD = 35 cr -> 35 / 15 = 2.33 -> 2 messages
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.8 })).toBe(2);
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.85 })).toBe(2);
     expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.99 })).toBe(1);
   });
   it("says them, one message or many, and when it comes back", () => {

@@ -8,6 +8,7 @@ import type { Api } from "../contract";
 import { ApiError, HELP_BLOCKING, HELP_TOPICS, meSchema, type HelpRequest, type HelpSent, type Me, type MeEmail, type MeResponse } from "../types";
 import { ME, save, type MockState } from "./db";
 import { CREATOR_ANNOUNCEMENT, announcementRunning, isWindowAnnouncement } from "@shared/announcements";
+import { TIER_LIMITS } from "@shared/tiers";
 
 /**
  * Get help and adding an email, imitated. `?mockEmail=discord` (the default), `added` or `none` is the person's email
@@ -40,8 +41,9 @@ export function mockMeResponse(state: MockState, extra: Partial<MeResponse> = {}
   const email = state.email === undefined ? DISCORD_EMAIL : state.email;
   const earned = (state.redeemedCodes?.length ?? 0) * REWARDS.code.credits + (state.creatorReferred ? REFERRAL_CREDITS : 0);
   const credits = mockCredits(earned);
+  const tier = credits?.plan?.tier ?? "free";
   const creator = mockCreatorMe(state);
-  return { ...structuredClone(ME), ...(creator.status === "locked" ? {} : { creator: creator.status }), rewards: (state.rewardsMode ?? "off") !== "off", credits, ...(state.referralsMode && state.referralsMode !== "off" ? { referrals: true } : {}), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, termsChanged: !(state.termsAgreed ?? true) && !!state.termsChanged, communityCard: mockCommunityCard(state), announcements: mockAnnouncements(state), ...extra };
+  return { ...structuredClone(ME), tier, tierLimits: TIER_LIMITS[tier], ...(creator.status === "locked" ? {} : { creator: creator.status }), rewards: (state.rewardsMode ?? "off") !== "off", credits, ...(state.referralsMode && state.referralsMode !== "off" ? { referrals: true } : {}), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, termsChanged: !(state.termsAgreed ?? true) && !!state.termsChanged, communityCard: mockCommunityCard(state), announcements: mockAnnouncements(state), ...extra };
 }
 /** The announcements as the server says them: the one the address asked for, until it's closed or ends. */
 function mockAnnouncements(state: MockState): string[] {

@@ -1,19 +1,31 @@
 import { translate as translateText } from "@/i18n";
 import { useSyncExternalStore } from "react";
 import { api } from "@/api";
-import type { BuilderBudget, MeCredits } from "@/api/types";
-import { aboutMessages, CREDIT_OFFERS, CREDITS_PER_MESSAGE, creditsOfCostUsd, type CreditProduct, type PaywallAction, type PaywallTrigger } from "@shared/paywall";
+import { onTierLimitError, type BuilderBudget, type MeCredits, type TierLimitInfo } from "@/api/types";
+import {
+  aboutMessages,
+  CREDIT_OFFERS,
+  CREDITS_PER_MESSAGE,
+  creditsOfCostUsd,
+  PAYWALL_TRIGGERS,
+  TIER_RESOURCE_TRIGGERS,
+  type CreditProduct,
+  type PaywallAction,
+  type PaywallTrigger,
+} from "@shared/paywall";
+import { TIER_LIMITS, type PaidTier, type PlanTier } from "@shared/tiers";
 
 /**
  * The paywall (components/discord/paywall-dialog.tsx): one dialog for the whole app, opened from anywhere with
- * openPaywall. It opens by itself at most once a UTC day, on this browser, and only when camel-builder's free AI has
- * just stopped something the person asked for. Every other way in is a click, and what's used up stays said in the bar
- * above the message box (usageLevel), which never blocks anything.
+ * openPaywall (or automatically when a 402 `tier_limit` arrives from the API). It opens by itself at most once a UTC
+ * day when camel-builder's free AI stops a message. Every other way in is a click or a tier-limit refusal.
  */
 
 interface PaywallState {
   /** Why it's open now; null while closed. */
   trigger: PaywallTrigger | null;
+  /** Structured tier-limit details when opened from a 402 `tier_limit` refusal. */
+  tierLimit: TierLimitInfo | null;
   /** The UTC day camel-builder last turned this person away, here. */
   outOn: string | null;
   /** The UTC day they closed the "most of it used" bar. */
@@ -41,7 +53,25 @@ function write(key: string, value: string) {
   }
 }
 
-let state: PaywallState = { trigger: null, outOn: null, lowClosedOn: typeof window === "undefined" ? null : read(LOW_KEY), retry: null };
+/** In mock mode, `?mockPaywall=<trigger>` opens the paywall directly to that state for preview and screenshots. */
+function mockInitialTrigger(): PaywallTrigger | null {
+  if (api.mode !== "mock" || typeof window === "undefined") return null;
+  try {
+    const asked = new URLSearchParams(window.location.search).get("mockPaywall");
+    if (asked && (PAYWALL_TRIGGERS as readonly string[]).includes(asked)) return asked as PaywallTrigger;
+  } catch {
+    // Ignore malformed search params.
+  }
+  return null;
+}
+
+let state: PaywallState = {
+  trigger: mockInitialTrigger(),
+  tierLimit: null,
+  outOn: null,
+  lowClosedOn: typeof window === "undefined" ? null : read(LOW_KEY),
+  retry: null,
+};
 let autoOn: string | null = typeof window === "undefined" ? null : read(AUTO_KEY);
 const listeners = new Set<() => void>();
 const set = (next: Partial<PaywallState>) => {
@@ -65,14 +95,19 @@ export function tellPaywall(action: PaywallAction, trigger: PaywallTrigger, prod
 
 let returnTo: HTMLElement | null = null;
 
-/** Opens the paywall, from a click. `returnFocus`: where the focus goes once it closes, when what's focused now won't last (an item in a menu). */
-export function openPaywall(trigger: PaywallTrigger, returnFocus?: HTMLElement | null) {
+/** Opens the paywall, from a click or a tier-limit refusal. `returnFocus`: where focus returns once closed. */
+export function openPaywall(trigger: PaywallTrigger, returnFocus?: HTMLElement | null, tierLimit?: TierLimitInfo | null) {
   returnTo = returnFocus ?? (globalThis.document?.activeElement as HTMLElement | null | undefined) ?? null;
-  set({ trigger });
+  set({ trigger, tierLimit: tierLimit ?? null });
   tellPaywall("shown", trigger);
 }
 
-export const closePaywall = () => set({ trigger: null });
+export const closePaywall = () => set({ trigger: null, tierLimit: null });
+
+// Any 402 tier_limit returned by the real API opens the paywall on the matching resource trigger automatically.
+onTierLimitError((detail) => {
+  openPaywall(TIER_RESOURCE_TRIGGERS[detail.resource], undefined, detail);
+});
 
 /** Where the focus goes as the dialog closes: nothing opens it as its trigger, so it's kept here. Null once that's gone. */
 export const paywallReturnFocus = () => (returnTo?.isConnected ? returnTo : null);
@@ -105,7 +140,10 @@ export function closeLowBar(now = Date.now()) {
  * What the bar above the box says about camel-builder's free AI: `out`, `low` (80% used) or nothing. Nothing for anyone
  * with credits, who go on past the free AI without noticing, nor while the balance can't be read.
  */
-export function usageLevel(input: { budget: BuilderBudget | undefined; budgetDay?: string | null; credits: MeCredits; outOn: string | null; lowClosedOn: string | null }, now = Date.now()): "low" | "out" | null {
+export function usageLevel(
+  input: { budget: BuilderBudget | undefined; budgetDay?: string | null; credits: MeCredits; outOn: string | null; lowClosedOn: string | null },
+  now = Date.now(),
+): "low" | "out" | null {
   const { credits, outOn, lowClosedOn } = input;
   if (!credits || credits.balance === null || credits.balance > 0) return null;
   const today = utcDay(now);
@@ -126,13 +164,112 @@ export function backIn(now = Date.now()): string {
   return hours <= 1 ? "in about an hour" : translateText("in {value1} hours", { value1: String(hours) });
 }
 
-/** The dialog's headline and the line under it, for each way in that has its own. */
+/** Checkout context passed to `startCheckout` so Discord Store or Stripe checkout plugs in behind one callback. */
+export interface CheckoutRequest {
+  product: CreditProduct;
+  trigger: PaywallTrigger;
+  credits: NonNullable<MeCredits>;
+}
+
+export type CheckoutHandler = (request: CheckoutRequest) => void | Promise<void>;
+
+let checkoutHandler: CheckoutHandler | null = null;
+
+/** Register a custom checkout handler (e.g. Stripe Checkout). Pass `null` to restore Discord's App Directory store. */
+export function setCheckoutHandler(handler: CheckoutHandler | null) {
+  checkoutHandler = handler;
+}
+
+/** Resolve the Discord store URL for a product, falling back to the main store if a SKU isn't published yet. */
+export function checkoutUrl(credits: NonNullable<MeCredits>, product: CreditProduct): string {
+  return credits.products?.[product] ?? credits.store;
+}
+
+/**
+ * Start checkout for a plan or credit pack. Records the paywall buy event, then delegates to the registered checkout
+ * handler (Track D Stripe) or opens Discord's store in a new tab by default.
+ */
+export async function startCheckout(product: CreditProduct, trigger: PaywallTrigger, credits: NonNullable<MeCredits>): Promise<void> {
+  tellPaywall("buy", trigger, product);
+  if (checkoutHandler) {
+    await checkoutHandler({ product, trigger, credits });
+    return;
+  }
+  const url = checkoutUrl(credits, product);
+  if (typeof window !== "undefined" && typeof window.open === "function") {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+/** Hard paywall triggers focus on upgrading or topping up, replacing the large invite card with a subtle footer link. */
+export function isHardPaywallTrigger(trigger: PaywallTrigger): boolean {
+  return trigger !== "gift" && trigger !== "referrals";
+}
+
+/** Contextual headline and subtitle for every non-invite paywall entry point. */
 export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">, { title: string; line: (now?: number) => string }> = {
-  out: { title: "You're out of free AI for today", line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }) },
-  low: { title: "You've used most of today's free AI", line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }) },
-  menu: { title: "Get more AI", line: () => translateText("You get free AI every day, and it is always used first. Credits keep camel-builder and your bots going after it runs out.") },
-  made_with: { title: "Take “Made with camelAI” off your bots", line: () => translateText("camelBot Plus takes it off up to 3 bots. Or use 100 credits a month for each bot.") },
+  out: {
+    title: "You're out of free AI for today",
+    line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }),
+  },
+  low: {
+    title: "You've used most of today's free AI",
+    line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }),
+  },
+  menu: {
+    title: "Plans & credits",
+    line: () => "Upgrade for more bots, your own Discord bot, and monthly AI credits — or grab a top-up pack anytime.",
+  },
+  made_with: {
+    title: "Remove “Made with camelAI”",
+    line: () => "camelBot Plus removes it on up to 3 bots, and Pro removes it on all your bots. Or spend 100 credits for 30 days on one bot.",
+  },
+  bot_limit: {
+    title: "You've reached your bot limit",
+    line: () => "Your existing bots stay online. Upgrade to camelBot Plus for up to 3 bots, or Pro for up to 10.",
+  },
+  byob_limit: {
+    title: "Run your own Discord bot",
+    line: () => "Give your bot its own name, avatar, and slash commands. Upgrade to Plus for 1 own Discord bot, or Pro for up to 5.",
+  },
+  server_limit: {
+    title: "You've reached your server limit",
+    line: () => "Your existing servers stay connected. Upgrade to Plus for up to 10 servers per bot, or Pro for unlimited servers.",
+  },
+  schedule_limit: {
+    title: "You've reached your schedule limit",
+    line: () => "Existing schedules keep running. Upgrade to Plus for up to 25 schedules per bot, or Pro for up to 100.",
+  },
+  page_limit: {
+    title: "You've reached your custom page limit",
+    line: () => "Existing pages stay editable. Upgrade to camelBot Plus or Pro for up to 10 custom pages per bot.",
+  },
+  collaborator_limit: {
+    title: "Build bots with your team",
+    line: () => "Upgrade to camelBot Plus to invite 1 collaborator per bot, or Pro for up to 5 collaborators.",
+  },
+  public_link_limit: {
+    title: "Share with a public install link",
+    line: () => "Public install links come with camelBot Pro, so anyone can add your bot to their server from one link.",
+  },
+  capacity_limit: {
+    title: "Your bot needs more capacity",
+    line: () => "Your bot is handling heavy traffic. Upgrade to Plus for High bot capacity, or Pro for Scale bot capacity.",
+  },
 };
+
+/** Resolve the headline and copy for a trigger, preferring the server's exact tier-limit message when available. */
+export function paywallWords(
+  trigger: Exclude<PaywallTrigger, "gift" | "referrals">,
+  tierLimit?: TierLimitInfo | null,
+  now?: number,
+): { title: string; line: string } {
+  const base = PAYWALL_WORDS[trigger];
+  return {
+    title: base.title,
+    line: tierLimit?.message?.trim() ? tierLimit.message : base.line(now),
+  };
+}
 
 /** About how many camel-builder messages are left of the day's free AI: at least 1, as the bar only asks before it's used up. */
 export function messagesLeft(budget: Pick<BuilderBudget, "dailyUsd" | "spentUsd">): number {
@@ -142,62 +279,190 @@ export function messagesLeft(budget: Pick<BuilderBudget, "dailyUsd" | "spentUsd"
 /** The bar above the box. `left`: messagesLeft, for the low bar. */
 export function usageBarText(level: "low" | "out", left: number, now?: number): string {
   if (level === "out") return translateText("You're out of free AI for today. It comes back {value1}.", { value1: String(backIn(now)) });
-  return translateText("About {value1} {value2} of today's free AI left. It comes back {value3}.", { value1: String(left), value2: String((left === 1 ? translateText("message") : translateText("messages"))), value3: String(backIn(now)) });
+  return translateText("About {value1} {value2} of today's free AI left. It comes back {value3}.", {
+    value1: String(left),
+    value2: String(left === 1 ? translateText("message") : translateText("messages")),
+    value3: String(backIn(now)),
+  });
 }
 
-/** One thing to buy, as a card or a line in the dialog. */
+/** One product card in the pricing dialog or Credits page. */
 export interface Offer {
   product: CreditProduct;
   name: string;
   price: string;
-  /** Beside the price: "one time", "a month". */
+  /** Beside the price: "one time", "/ mo". */
   per: string;
   button: string;
   points: string[];
   badge?: string;
 }
 
+export interface PlanOffer extends Offer {
+  product: "plan" | "pro";
+  tier: PaidTier;
+  capacityLabel: "High" | "Scale";
+  monthlyCredits: number;
+}
+
+export interface PackOffer extends Offer {
+  product: "pack500" | "pack1000" | "pack2500";
+  credits: number;
+  messages: number;
+  bonus?: number;
+}
+
+export interface PlanComparisonRow {
+  label: string;
+  plus: string;
+  pro: string;
+}
+
 const price = (usd: number) => `$${usd.toFixed(2)}`;
 const number = (n: number) => n.toLocaleString("en-US");
 
-function pack(product: Exclude<CreditProduct, "plan">): Offer {
+/** Full side-by-side breakdown revealed on demand via progressive disclosure ("Compare everything included"). */
+export const PLAN_COMPARISON_ROWS: readonly PlanComparisonRow[] = [
+  { label: "Live bots", plus: `Up to ${TIER_LIMITS.plus.maxLiveBots}`, pro: `Up to ${TIER_LIMITS.pro.maxLiveBots}` },
+  { label: "Your own Discord bot", plus: `${TIER_LIMITS.plus.maxByobApps}`, pro: `Up to ${TIER_LIMITS.pro.maxByobApps}` },
+  { label: "Servers per bot", plus: `Up to ${TIER_LIMITS.plus.maxServersPerBot}`, pro: "Unlimited" },
+  { label: "Monthly AI credits", plus: number(CREDIT_OFFERS.plan.credits), pro: number(CREDIT_OFFERS.pro.credits) },
+  { label: "Remove branding", plus: `${TIER_LIMITS.plus.madeWithFreeBots} bots`, pro: "All bots" },
+  { label: "Collaborators", plus: `${TIER_LIMITS.plus.maxCollaboratorsPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxCollaboratorsPerBot} / bot` },
+  { label: "Schedules", plus: `${TIER_LIMITS.plus.maxSchedulesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxSchedulesPerBot} / bot` },
+  { label: "Custom pages", plus: `${TIER_LIMITS.plus.maxPagesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxPagesPerBot} / bot` },
+  { label: "Public install links", plus: "—", pro: "Included" },
+  { label: "Bot capacity", plus: TIER_LIMITS.plus.capacityLabel, pro: TIER_LIMITS.pro.capacityLabel },
+];
+
+/** Top 3 plain-English highlights for each plan, tailored to whichever trigger opened the paywall. */
+export function planHighlights(tier: PaidTier, trigger: PaywallTrigger): string[] {
+  const plusCredits = `${number(CREDIT_OFFERS.plan.credits)} AI credits / month`;
+  const proCredits = `${number(CREDIT_OFFERS.pro.credits)} AI credits / month`;
+  if (tier === "plus") {
+    switch (trigger) {
+      case "bot_limit":
+        return ["Up to 3 live bots", "1 own Discord bot", plusCredits];
+      case "byob_limit":
+        return ["Your own Discord bot (1)", "Up to 3 live bots", plusCredits];
+      case "server_limit":
+        return ["Up to 10 servers per bot", "Up to 3 live bots", plusCredits];
+      case "public_link_limit":
+        return ["Up to 10 servers per bot", "Up to 3 live bots", plusCredits];
+      case "made_with":
+        return ["No “Made with camelAI” on 3 bots", plusCredits, "Up to 3 live bots"];
+      case "schedule_limit":
+        return ["Up to 25 schedules per bot", "High bot capacity", plusCredits];
+      case "page_limit":
+        return ["Up to 10 custom pages per bot", "Up to 3 live bots", plusCredits];
+      case "collaborator_limit":
+        return ["1 collaborator per bot", "Up to 3 live bots", plusCredits];
+      case "capacity_limit":
+        return ["High bot capacity", "Up to 3 live bots", plusCredits];
+      default:
+        return [plusCredits, "Up to 3 bots · Your own Discord bot", "High bot capacity · No branding (3 bots)"];
+    }
+  }
+  switch (trigger) {
+    case "bot_limit":
+      return ["Up to 10 live bots", "Up to 5 own Discord bots", proCredits];
+    case "byob_limit":
+      return ["Up to 5 own Discord bots", "Up to 10 live bots", proCredits];
+    case "server_limit":
+      return ["Unlimited servers per bot", "Public install links included", proCredits];
+    case "public_link_limit":
+      return ["Public install links included", "Unlimited servers per bot", proCredits];
+    case "made_with":
+      return ["No “Made with camelAI” on all bots", proCredits, "Up to 10 live bots"];
+    case "schedule_limit":
+      return ["Up to 100 schedules per bot", "Scale bot capacity", proCredits];
+    case "page_limit":
+      return ["Up to 10 custom pages per bot", "Up to 10 live bots", proCredits];
+    case "collaborator_limit":
+      return ["Up to 5 collaborators per bot", "Up to 10 live bots", proCredits];
+    case "capacity_limit":
+      return ["Scale bot capacity", "Up to 10 live bots", proCredits];
+    default:
+      return [proCredits, "Up to 10 bots · Unlimited servers", "Scale bot capacity · No branding (all)"];
+  }
+}
+
+function pack(product: "pack500" | "pack1000" | "pack2500"): PackOffer {
   const { credits, priceUsd } = CREDIT_OFFERS[product];
   const small = CREDIT_OFFERS.pack500;
   // Past what the same money buys in small packs.
   const bonus = credits - Math.round(priceUsd / small.priceUsd) * small.credits;
+  const messages = aboutMessages(credits);
   return {
     product,
+    credits,
+    messages,
+    ...(bonus > 0 ? { bonus } : {}),
     name: translateText("{value1} credits", { value1: String(number(credits)) }),
     price: price(priceUsd),
     per: "one time",
     button: translateText("Buy {value1} credits", { value1: String(number(credits)) }),
-    points: [translateText("About {value1} camel-builder messages", { value1: String(aboutMessages(credits)) }), "Your bots can use them too", "They never expire"],
+    points: [
+      translateText("About {value1} camel-builder messages", { value1: String(messages) }),
+      "Your bots can use them too",
+      "They never expire",
+    ],
     ...(bonus > 0 ? { badge: translateText("{value1} bonus credits", { value1: String(number(bonus)) }) } : {}),
   };
 }
 
-const PLUS: Offer = {
-  product: "plan",
-  name: "camelBot Plus",
-  price: price(CREDIT_OFFERS.plan.priceUsd),
-  per: "a month",
-  button: "Get Plus",
-  badge: "Best value",
-  points: [
-    `${number(CREDIT_OFFERS.plan.credits)} credits every month. About ${aboutMessages(CREDIT_OFFERS.plan.credits)} messages.`,
-    "Takes “Made with camelAI” off up to 3 of your bots",
-    "Renews each month. Your free AI is used first. Unused credits end with the month.",
-  ],
-};
+export const PACK_OFFERS: readonly PackOffer[] = [pack("pack500"), pack("pack1000"), pack("pack2500")];
+
+/** Which paid tier should be visually highlighted for this trigger and the user's current plan. */
+export function recommendedTierFor(trigger: PaywallTrigger, currentTier: PlanTier, tierLimit?: TierLimitInfo | null): PaidTier | null {
+  if (currentTier === "pro") return null;
+  if (tierLimit?.requiredTier) return tierLimit.requiredTier;
+  if (trigger === "public_link_limit" || currentTier === "plus") return "pro";
+  return "plus";
+}
 
 /**
- * What the dialog offers. The smallest pack leads, with Plus beside it, the two most people can say yes to: many are young
- * with little money, and half of all sales were the small pack. The bigger packs are a line under them, still the most
- * credits for the money (docs/paid-credits.md). Where Plus is the answer (`made_with`) it goes first, with the small pack
- * beside it, as the line only takes 100 credits a month. Someone with Plus is offered packs alone.
+ * Focused plan cards (3 trigger-relevant highlights each) and one-time credit packs.
+ * Accepts either the user's `PlanTier` or a legacy `hasPlan` boolean (`true` => `"plus"`).
  */
-export function paywallOffers(trigger: PaywallTrigger, hasPlan: boolean): { cards: Offer[]; more: Offer[] } {
-  if (hasPlan) return { cards: [pack("pack500"), pack("pack1000")], more: [pack("pack2500")] };
-  if (trigger === "made_with") return { cards: [PLUS, pack("pack500")], more: [pack("pack1000"), pack("pack2500")] };
-  return { cards: [pack("pack500"), PLUS], more: [pack("pack1000"), pack("pack2500")] };
+export function paywallOffers(
+  trigger: PaywallTrigger,
+  currentTierOrHasPlan: PlanTier | boolean,
+  tierLimit?: TierLimitInfo | null,
+): { plans: PlanOffer[]; packs: PackOffer[]; recommendedTier: PaidTier | null; defaultTab: "plans" | "packs" } {
+  const currentTier: PlanTier = typeof currentTierOrHasPlan === "boolean" ? (currentTierOrHasPlan ? "plus" : "free") : currentTierOrHasPlan;
+  const recommendedTier = recommendedTierFor(trigger, currentTier, tierLimit);
+  const plans: PlanOffer[] = [
+    {
+      product: "plan",
+      tier: "plus",
+      name: TIER_LIMITS.plus.name,
+      price: price(CREDIT_OFFERS.plan.priceUsd),
+      per: "/ mo",
+      button: "Get Plus",
+      badge: "Popular",
+      capacityLabel: "High",
+      monthlyCredits: CREDIT_OFFERS.plan.credits,
+      points: planHighlights("plus", trigger),
+    },
+    {
+      product: "pro",
+      tier: "pro",
+      name: TIER_LIMITS.pro.name,
+      price: price(CREDIT_OFFERS.pro.priceUsd),
+      per: "/ mo",
+      button: currentTier === "plus" ? "Upgrade to Pro" : "Get Pro",
+      badge: "Scale",
+      capacityLabel: "Scale",
+      monthlyCredits: CREDIT_OFFERS.pro.credits,
+      points: planHighlights("pro", trigger),
+    },
+  ];
+  const defaultTab: "plans" | "packs" = currentTier === "pro" && (trigger === "out" || trigger === "low" || trigger === "menu") ? "packs" : "plans";
+  return {
+    plans,
+    packs: [...PACK_OFFERS],
+    recommendedTier,
+    defaultTab,
+  };
 }

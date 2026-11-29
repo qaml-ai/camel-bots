@@ -1,5 +1,7 @@
 import { CONFIG_CHANNEL_KINDS } from "@shared/bot-config";
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, DECLINE_REASONS, VIDEO_REASONS, VIDEO_STATES } from "@shared/creators";
+import { TIER_RESOURCES, type TierResource } from "@shared/paywall";
+import { PLAN_TIERS, tierLimits as resolveTierLimits, type PaidTier, type PlanTier } from "@shared/tiers";
 import { z } from "zod";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { ANNOUNCEMENTS, type Announcement } from "@shared/announcements";
@@ -31,8 +33,32 @@ export type CommunityCardAction = (typeof COMMUNITY_CARD_ACTIONS)[number];
 /** The app couldn't start, or a page showed its error (POST /api/app-error, @shared/app-start), for operations. */
 export type AppErrorReport = { stage: (typeof APP_ERROR_STAGES)[number]; reason: (typeof APP_ERROR_REASONS)[number]; page: AppPage; error?: string | null };
 
+export const tierLimitsSchema = z.object({
+  tier: z.enum(PLAN_TIERS),
+  name: z.string(),
+  priceUsd: z.number(),
+  monthlyCredits: z.number(),
+  welcomeCredits: z.number(),
+  welcomeDays: z.number(),
+  maxLiveBots: z.number(),
+  maxByobApps: z.number(),
+  maxServersPerBot: z.number().nullable(),
+  publicLinksAllowed: z.boolean(),
+  madeWithFreeBots: z.number().nullable(),
+  maxSchedulesPerBot: z.number(),
+  maxPagesPerBot: z.number(),
+  maxCollaboratorsPerBot: z.number(),
+  capacityLabel: z.enum(["Standard", "High", "Scale"]),
+  sqliteMaxDailyRowsWritten: z.number(),
+  sqliteMaxDailyRowsRead: z.number(),
+  sqliteMaxEventRowsRead: z.number(),
+  sqliteMaxStorageBytes: z.number(),
+});
+
 export const meSchema = z
   .object({
+    tier: z.enum(PLAN_TIERS).optional(),
+    tierLimits: tierLimitsSchema.optional(),
     id: z.string(),
     name: z.string(),
     avatarUrl: z.string().nullable().optional(),
@@ -83,22 +109,39 @@ export const meSchema = z
     credits: z
       .object({
         balance: z.number().nullable(),
-        plan: z.object({ left: z.number(), renewsAt: z.string().nullable(), endsAt: z.string().nullable() }).nullable(),
+        plan: z
+          .object({
+            tier: z.enum(["plus", "pro"]).optional().default("plus"),
+            provider: z.enum(["discord", "stripe"]).optional().default("discord"),
+            left: z.number(),
+            renewsAt: z.string().nullable(),
+            endsAt: z.string().nullable(),
+          })
+          .nullable(),
         store: z.string(),
-        products: z.object({ pack500: z.string(), pack1000: z.string(), pack2500: z.string(), plan: z.string() }).nullable().optional().transform(value => value ?? null),
+        products: z
+          .object({ pack500: z.string(), pack1000: z.string(), pack2500: z.string(), plan: z.string(), pro: z.string().optional() })
+          .nullable()
+          .optional()
+          .transform(value => value ?? null),
       })
       .nullable()
       .optional()
       .catch(null),
   })
-  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, credits, ...me }) => ({
-    ...me,
-    email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
-    termsAgreed: termsAgreed ?? true,
-    termsChanged: termsChanged ?? false,
-    announcements: (announcements ?? []).filter((id): id is Announcement => (ANNOUNCEMENTS as readonly string[]).includes(id)),
-    credits: credits ?? null,
-  }));
+  .transform(({ email, emailSource, termsAgreed, termsChanged, announcements, credits, tier, tierLimits, ...me }) => {
+    const resolvedTier: PlanTier = tier ?? credits?.plan?.tier ?? "free";
+    return {
+      ...me,
+      tier: resolvedTier,
+      tierLimits: tierLimits ?? resolveTierLimits(resolvedTier),
+      email: (email ? { address: email, source: emailSource ?? "discord" } : null) satisfies MeEmail | null,
+      termsAgreed: termsAgreed ?? true,
+      termsChanged: termsChanged ?? false,
+      announcements: (announcements ?? []).filter((id): id is Announcement => (ANNOUNCEMENTS as readonly string[]).includes(id)),
+      credits: credits ?? null,
+    };
+  });
 /** A person's credits as /api/me says them (null while paid credits are off). */
 export type MeCredits = Me["credits"];
 export type Me = z.infer<typeof meSchema>;
@@ -572,7 +615,7 @@ export const madeWithSchema = z.object({
   shown: z.boolean(),
   why: z.enum(["plan", "paid", "shown", "short", "paying"]),
   until: z.string().nullable(),
-  plan: z.object({ used: z.number(), of: z.number() }).nullable().optional(),
+  plan: z.object({ used: z.number(), of: z.number().nullable() }).nullable().optional(),
   price: z.union([z.literal(0), z.literal(100)]),
   storeUrl: z.string(),
 });
@@ -1567,6 +1610,25 @@ export type NewBot = { description: string; avatarEmoji?: string; avatarColor?: 
 
 export const creatorProfileSchema = z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() });
 
+/** Structured details carried on a 402 `tier_limit` refusal from the server. */
+export interface TierLimitInfo {
+  resource: TierResource;
+  tier: PlanTier;
+  requiredTier: PaidTier | null;
+  limit: number;
+  current: number;
+  message?: string;
+}
+
+type TierLimitListener = (detail: TierLimitInfo) => void;
+let tierLimitListener: TierLimitListener | null = null;
+export function onTierLimitError(listener: TierLimitListener | null) {
+  tierLimitListener = listener;
+}
+export function notifyTierLimitError(detail: TierLimitInfo) {
+  tierLimitListener?.(detail);
+}
+
 /** A failed call, with words a person can read. */
 export class ApiError extends Error {
   readonly status: number;
@@ -1578,6 +1640,8 @@ export class ApiError extends Error {
   readonly field?: string;
   /** A transfer's refusal: a limit's counts (`count`, `limit`, `adds`, `scope`). */
   readonly extra?: { count?: number; limit?: number; adds?: number; scope?: "all" | "others" };
+  /** A 402 `tier_limit` refusal: which resource hit its tier cap, and which tier unlocks more. */
+  readonly tierLimit?: TierLimitInfo;
   constructor(status: number, code: string, message: string, retryAfter?: number, profile?: unknown, field?: unknown, extra?: unknown) {
     super(message);
     this.status = status;
@@ -1594,6 +1658,25 @@ export class ApiError extends Error {
         ...(said.scope === "all" || said.scope === "others" ? { scope: said.scope as "all" | "others" } : {}),
       };
       if (Object.keys(found).length) this.extra = found;
+      if (
+        code === "tier_limit" &&
+        typeof said.resource === "string" &&
+        (TIER_RESOURCES as readonly string[]).includes(said.resource) &&
+        typeof said.tier === "string" &&
+        (PLAN_TIERS as readonly string[]).includes(said.tier) &&
+        typeof said.limit === "number" &&
+        typeof said.current === "number"
+      ) {
+        const requiredTier = said.requiredTier === "plus" || said.requiredTier === "pro" ? said.requiredTier : null;
+        this.tierLimit = {
+          resource: said.resource as TierResource,
+          tier: said.tier as PlanTier,
+          requiredTier,
+          limit: said.limit,
+          current: said.current,
+          message,
+        };
+      }
     }
   }
 }

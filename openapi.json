@@ -2590,7 +2590,7 @@
     },
     "/api/bots/{id}/made-with": {
       "put": {
-        "summary": "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off",
+        "summary": "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free on all bots with camelBot Pro and up to 3 bots with camelBot Plus. Other bots cost 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off",
         "operationId": "putApiBotsBy_idMadewith",
         "parameters": [
           {
@@ -7639,6 +7639,40 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               },
+              "resource": {
+                "type": "string",
+                "enum": [
+                  "bot",
+                  "byob",
+                  "server",
+                  "schedule",
+                  "page",
+                  "collaborator",
+                  "public_link",
+                  "capacity"
+                ]
+              },
+              "tier": {
+                "type": "string",
+                "enum": [
+                  "free",
+                  "plus",
+                  "pro"
+                ]
+              },
+              "requiredTier": {
+                "nullable": true,
+                "type": "string",
+                "enum": [
+                  "plus",
+                  "pro"
+                ]
+              },
+              "current": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "count": {
                 "description": "Transfer accept only. The recipient’s total including this bot.",
                 "type": "integer",
@@ -7646,7 +7680,7 @@
                 "maximum": 9007199254740991
               },
               "limit": {
-                "description": "Transfer accept only. The applicable cap.",
+                "description": "The applicable cap.",
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
@@ -7716,9 +7750,147 @@
           "error"
         ]
       },
+      "TierLimits": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "type": "string",
+            "enum": [
+              "free",
+              "plus",
+              "pro"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "priceUsd": {
+            "type": "number"
+          },
+          "monthlyCredits": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "welcomeCredits": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "welcomeDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxLiveBots": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxByobApps": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxServersPerBot": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "publicLinksAllowed": {
+            "type": "boolean"
+          },
+          "madeWithFreeBots": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxSchedulesPerBot": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxPagesPerBot": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxCollaboratorsPerBot": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "capacityLabel": {
+            "type": "string",
+            "enum": [
+              "Standard",
+              "High",
+              "Scale"
+            ]
+          },
+          "sqliteMaxDailyRowsWritten": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sqliteMaxDailyRowsRead": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sqliteMaxEventRowsRead": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sqliteMaxStorageBytes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "tier",
+          "name",
+          "priceUsd",
+          "monthlyCredits",
+          "welcomeCredits",
+          "welcomeDays",
+          "maxLiveBots",
+          "maxByobApps",
+          "maxServersPerBot",
+          "publicLinksAllowed",
+          "madeWithFreeBots",
+          "maxSchedulesPerBot",
+          "maxPagesPerBot",
+          "maxCollaboratorsPerBot",
+          "capacityLabel",
+          "sqliteMaxDailyRowsWritten",
+          "sqliteMaxDailyRowsRead",
+          "sqliteMaxEventRowsRead",
+          "sqliteMaxStorageBytes"
+        ]
+      },
       "Me": {
         "type": "object",
         "properties": {
+          "tier": {
+            "type": "string",
+            "enum": [
+              "free",
+              "plus",
+              "pro"
+            ]
+          },
+          "tierLimits": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TierLimits"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -7861,6 +8033,20 @@
                 "description": "Their monthly plan while it lasts; null: none, or not read just now",
                 "type": "object",
                 "properties": {
+                  "tier": {
+                    "type": "string",
+                    "enum": [
+                      "plus",
+                      "pro"
+                    ]
+                  },
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "discord",
+                      "stripe"
+                    ]
+                  },
                   "left": {
                     "type": "integer",
                     "minimum": -9007199254740991,
@@ -7879,6 +8065,8 @@
                   }
                 },
                 "required": [
+                  "tier",
+                  "provider",
                   "left",
                   "renewsAt",
                   "endsAt"
@@ -7902,6 +8090,9 @@
                     "type": "string"
                   },
                   "plan": {
+                    "type": "string"
+                  },
+                  "pro": {
                     "type": "string"
                   }
                 },
@@ -8086,7 +8277,15 @@
               "menu",
               "gift",
               "made_with",
-              "referrals"
+              "referrals",
+              "bot_limit",
+              "byob_limit",
+              "server_limit",
+              "schedule_limit",
+              "page_limit",
+              "collaborator_limit",
+              "public_link_limit",
+              "capacity_limit"
             ]
           },
           "product": {
@@ -8095,7 +8294,8 @@
               "pack500",
               "pack1000",
               "pack2500",
-              "plan"
+              "plan",
+              "pro"
             ]
           }
         },
@@ -8760,7 +8960,7 @@
               "short",
               "paying"
             ],
-            "description": "plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"
+            "description": "plan: off, one of the bots the owner's plan covers; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"
           },
           "until": {
             "nullable": true,
@@ -8769,20 +8969,21 @@
           },
           "plan": {
             "nullable": true,
-            "description": "With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan",
+            "description": "Plus covers up to three bots. Pro covers all bots. Null when the owner has no plan.",
             "type": "object",
             "properties": {
               "used": {
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991,
-                "description": "How many of the owner's bots their camelBot Plus covers now (this one too, when it's one)"
+                "description": "How many of the owner's bots their plan covers now (this one too, when it's one)"
               },
               "of": {
+                "nullable": true,
+                "description": "How many bots the plan covers. Null for unlimited.",
                 "type": "integer",
                 "minimum": -9007199254740991,
-                "maximum": 9007199254740991,
-                "description": "How many it covers at most"
+                "maximum": 9007199254740991
               }
             },
             "required": [
@@ -8809,7 +9010,7 @@
           },
           "storeUrl": {
             "type": "string",
-            "description": "Where credits and camelBot Plus are sold (Discord's store page)"
+            "description": "Discord store for credit packs and subscriptions"
           }
         },
         "required": [
@@ -8826,7 +9027,7 @@
         "properties": {
           "shown": {
             "type": "boolean",
-            "description": "false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"
+            "description": "false takes the line off: free on all bots with Pro or up to 3 with Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"
           },
           "expect": {
             "description": "With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now",

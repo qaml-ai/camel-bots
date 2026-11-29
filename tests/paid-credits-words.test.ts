@@ -96,7 +96,7 @@ function me(paidCredits?: PaidCredits) {
 
 test("/api/me: no credits while paid credits are off; on, the balance, the plan and the store; camelRun slow or down, the store alone", async () => {
   assert.equal("credits" in await me()(), false);
-  const plan = { left: 300, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null };
+  const plan: NonNullable<Wallet["plan"]> = { tier: "plus", provider: "discord", left: 300, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null };
   assert.deepEqual((await me(paid(async () => ({ credits: 1240, plan })))()).credits, { balance: 1240, plan, store: STORE, products });
   assert.deepEqual((await me(paid(async () => { throw new Error("camelRun 503"); }))()).credits, { balance: null, plan: null, store: STORE, products });
   const errors = console.error;

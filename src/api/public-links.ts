@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 import { invalidateServerCommands, queueBotServerCommands, queueExistingServerCommands } from "../discord/server-commands.ts";
 import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -101,7 +102,7 @@ export function publicTextTooLong(bot: string, user: string, chars: number): Api
 }
 
 export class PublicLinks {
-  readonly options: { db: Db; bots: Bots; publicUrl: string; mode?: "on" | "off"; reportSecret?: string; voice?: Pick<VoiceCalls, "leave">; sharedPresence?: boolean };
+  readonly options: { db: Db; tierGates?: TierGates; bots: Bots; publicUrl: string; mode?: "on" | "off"; reportSecret?: string; voice?: Pick<VoiceCalls, "leave">; sharedPresence?: boolean };
   constructor(options: PublicLinks["options"]) { this.options = options; }
   get db() { return this.options.db; }
   check() {
@@ -206,7 +207,8 @@ export class PublicLinks {
     return this.view(bot);
   }
   /** Serialize code changes, removals and public binds, including the callback's second page. */
-  private async locked<T>(bot: string, run: (sql: Sql) => Promise<T>): Promise<T> {
+  private async locked<T>(bot: string, run: (sql: Sql) => Promise<T>, alreadyLocked?: Sql): Promise<T> {
+    if (alreadyLocked) return run(alreadyLocked);
     return transaction(this.db, async sql => {
       await lockPublicBot(sql, bot);
       return run(sql);
@@ -222,6 +224,7 @@ export class PublicLinks {
       if (reset && row.app) throw new ApiError(409, "link_fixed", `${row.name}'s own app gives this link to Discord, so it can't change.`);
       if (why && !reset) throw refusal(why, row.name);
       if (!reset && row.on !== true && camelLinkRefused(row)) throw new ApiError(409, "name_reserved", OWN_APP_PUBLIC_NAME_RESERVED);
+      if (!reset && row.on !== true) await this.options.tierGates?.assertCanEnablePublicLink(row.owner, bot, sql);
       for (;;) {
         await sql.query("savepoint public_code");
         try {
@@ -379,7 +382,7 @@ export class PublicLinks {
   }
   async bind(code: string, guild: string, channel: string, auto = false, grant?: { expires: number; permissions: bigint }) {
     const row = await this.live(code);
-    const added = await this.options.bots.bind(row.bot, guild, channel, { auto, public: true, save: () => this.locked(row.bot, async sql => {
+    const added = await this.options.bots.bind(row.bot, guild, channel, { auto, public: true, save: locked => this.locked(row.bot, async sql => {
       await this.allowed(code, guild, sql);
       const { rows: [pending] } = await sql.query(`delete from bot_public_adds where code = $1 and guild = $2 and expires = $3
         and expires > $4 returning added_by, added_by_name, permissions, capabilities`, [code, guild, grant?.expires ?? 0, Date.now()]);
@@ -397,7 +400,7 @@ export class PublicLinks {
         where exists (select 1 from bot_public_servers where bot = $1 and guild = $3)
           and (select count(*) from permission_notices where bot = $1 and kind = 'public_add_queue') < 5
         on conflict do nothing`, [row.bot, row.owner, guild]);
-    }) });
+    }, locked) });
     invalidatePublicServers(this.db, row.bot);
     console.log(JSON.stringify({ type: "public_link", stage: "done", bot: row.bot, guild }));
     await opsEvent(this.db, "public_add", row.bot, { owner: row.owner, guild });
@@ -431,7 +434,7 @@ export class PublicLinks {
   }
   async bindHere(bot: string, guild: string, channel: string, user: string) {
     this.check();
-    await this.options.bots.bind(bot, guild, channel, { public: true, by: user, save: () => this.locked(bot, async sql => {
+    await this.options.bots.bind(bot, guild, channel, { public: true, by: user, save: locked => this.locked(bot, async sql => {
       this.check();
       const row = await this.bot(bot, sql), why = whyNot(row);
       await assertBotNotBanned(sql, bot);
@@ -439,7 +442,7 @@ export class PublicLinks {
       if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
       if (!(await sql.query("select 1 from bot_public_servers p join discord_bindings b using (bot, guild) where p.bot = $1 and p.guild = $2", [bot, guild])).rowCount) throw notFound();
       await bindChannels(sql, bot, guild, channel === ALL_CHANNELS ? ALL_CHANNELS : [channel], {}, true);
-    }) });
+    }, locked) });
   }
   async alreadyHere(guild: string, user: string) {
     if (this.options.mode === "off") return [];

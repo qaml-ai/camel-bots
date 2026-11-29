@@ -1,9 +1,11 @@
 /**
- * The credit packs and the plan sold through Discord's Premium Apps (docs/paid-credits.md), and the numbers they sell
- * at. CREDIT_SKUS names the four SKUs: `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>` (the plan's
- * type-5 SKU, not the subscription group Discord makes beside it). Unset, paid credits are off: nothing offers them,
+ * The credit packs and subscriptions sold through Discord's Premium Apps (docs/paid-credits.md).
+ * CREDIT_SKUS requires the three packs and Plus (plan) and optionally accepts Pro (pro).
+ * Each subscription uses its own type-5 SKU. Unset, paid credits are off: nothing offers them,
  * grants them or charges them, and the free amounts are set in src/shared/free-tier.ts.
  */
+import type { Db, Sql } from "../db.ts";
+import { TIER_LIMITS, type PlanTier } from "../shared/tiers.ts";
 import { ComponentType } from "../discord/api.ts";
 import { DiscordApiError } from "../discord/rest.ts";
 
@@ -18,8 +20,7 @@ export const CREDIT_MICRO_USD = 10_000;
 export { CREDIT_MARKUP_BPS };
 
 /**
- * What 30 days of one bot without the "Made with camelAI" line cost (src/shared/made-with.ts). With the plan, up to
- * MADE_WITH_PLAN_BOTS of a person's bots go without it at no charge while the plan lasts; more cost this each.
+ * What 30 days of one bot without the "Made with camelAI" line cost outside a plan's included places.
  */
 export const MADE_WITH_OFF_CREDITS = 100;
 export const MADE_WITH_OFF_DAYS = 30;
@@ -36,9 +37,14 @@ export const creditsOf = (microUsd: number) => Math.max(0, Math.floor(microUsd /
 /** Credits in camelRun's units. */
 export const microOfCredits = (credits: number) => Math.round(credits * CREDIT_MICRO_USD);
 
+export const madeWithLimitForTier = (tier: PlanTier): number | null => TIER_LIMITS[tier].madeWithFreeBots;
+
+export const REQUIRED_CREDIT_PRODUCTS = ["pack500", "pack1000", "pack2500", "plan"] as const;
+export type RequiredCreditProduct = (typeof REQUIRED_CREDIT_PRODUCTS)[number];
+
 export interface CreditSkus {
   /** Each product's SKU id. */
-  sku: Readonly<Record<CreditProduct, string>>;
+  sku: Readonly<Record<RequiredCreditProduct, string> & Partial<Record<Exclude<CreditProduct, RequiredCreditProduct>, string>>>;
   /** Each SKU id's product. */
   product: ReadonlyMap<string, CreditProduct>;
 }
@@ -46,20 +52,29 @@ export interface CreditSkus {
 /** CREDIT_SKUS read; null when unset or empty (paid credits off). A malformed value throws: the node must not start half right. */
 export function parseCreditSkus(value: string | undefined): CreditSkus | null {
   if (!value?.trim()) return null;
-  const sku = {} as Record<CreditProduct, string>;
+  const sku: Partial<Record<CreditProduct, string>> = {};
+  const product = new Map<string, CreditProduct>();
   for (const part of value.split(",").map(entry => entry.trim()).filter(Boolean)) {
     const [name, id, ...rest] = part.split(":").map(piece => piece.trim());
     if (rest.length || !(CREDIT_PRODUCTS as readonly string[]).includes(name) || !/^\d{17,20}$/.test(id ?? "")) {
       throw new Error(`CREDIT_SKUS: "${part}" is not <product>:<sku id> (products: ${CREDIT_PRODUCTS.join(", ")})`);
     }
     if (sku[name as CreditProduct]) throw new Error(`CREDIT_SKUS names ${name} twice`);
+    if (product.has(id)) throw new Error("CREDIT_SKUS names one SKU for two products");
     sku[name as CreditProduct] = id;
+    product.set(id, name as CreditProduct);
   }
-  const missing = CREDIT_PRODUCTS.filter(name => !sku[name]);
+  const missing = REQUIRED_CREDIT_PRODUCTS.filter(name => !sku[name]);
   if (missing.length) throw new Error(`CREDIT_SKUS is missing ${missing.join(", ")}`);
-  const product = new Map(CREDIT_PRODUCTS.map(name => [sku[name], name] as const));
-  if (product.size !== CREDIT_PRODUCTS.length) throw new Error("CREDIT_SKUS names one SKU for two products");
-  return { sku: Object.freeze(sku), product };
+  return { sku: Object.freeze(sku) as CreditSkus["sku"], product };
+}
+
+export interface WalletPlan {
+  tier: "plus" | "pro";
+  provider: "discord" | "stripe";
+  left: number;
+  renewsAt: string | null;
+  endsAt: string | null;
 }
 
 /** What a person holds, for the account menu and the words people see when a free day runs out. */
@@ -70,7 +85,7 @@ export interface Wallet {
    */
   credits: number;
   /** Their plan while it lasts: this month's plan credits left, and when the next month's come (null: it ends, at endsAt). */
-  plan: { left: number; renewsAt: string | null; endsAt: string | null } | null;
+  plan: WalletPlan | null;
 }
 
 /** Paid credits as the rest of the app sees them: there only when CREDIT_SKUS is set. */
@@ -80,6 +95,8 @@ export interface PaidCredits {
   applicationId: string;
   /** A person's wallet now: camelRun's balance, and the plan from our records. */
   wallet(owner: string): Promise<Wallet>;
+  /** Resolve access using an already-checked-out connection while a resource mutation holds its lock. */
+  tierInTransaction?(owner: string, sql: Db | Sql): Promise<PlanTier>;
   /**
    * Takes `credits` from a person's balance, once per `key` (the same key again takes nothing and answers as the first
    * time did). False, taking nothing, when their balance (less what calls in flight hold) is short: never below zero.
@@ -98,8 +115,8 @@ export const storeUrl = (applicationId: string, sku?: string) =>
  */
 export const premiumButton = (sku: string) => ({ type: ComponentType.BUTTON, style: 6, sku_id: sku });
 
-/** An action row with a premium button for each pack and the plan. */
-export const buyRow = (skus: CreditSkus) => ({ type: ComponentType.ACTION_ROW, components: CREDIT_PRODUCTS.map(name => premiumButton(skus.sku[name])) });
+/** One premium button per configured SKU in store order. */
+export const buyRow = (skus: CreditSkus) => ({ type: ComponentType.ACTION_ROW, components: CREDIT_PRODUCTS.flatMap(name => skus.sku[name] ? [premiumButton(skus.sku[name])] : []) });
 
 /**
  * Whether Discord refused a message for what is in it (a 4xx that isn't about access, the channel or the rate: 400 and

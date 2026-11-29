@@ -1,9 +1,8 @@
-import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Check, CircleCheck, ExternalLink, Gift, LoaderCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, ChevronDown, CircleCheck, Crown, ExternalLink, Gift, LoaderCircle, Sparkles, Zap } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import type { Me, Referrals } from "@/api";
 import { keys, refreshCreditsToday, useMe, useReferrals } from "@/api/queries";
 import { Button } from "@/components/ui/button";
@@ -12,29 +11,41 @@ import { creditsLine, planLine } from "@/lib/credits";
 import { useCreatorCopy } from "@/lib/creators-copy";
 import { FREE_CREDITS_COPY } from "@/lib/free-credits-copy";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
-import { closePaywall, type Offer, PAYWALL_WORDS, paywallOffers, paywallReturnFocus, tellPaywall, usePaywall } from "@/lib/paywall";
+import {
+  closePaywall,
+  isHardPaywallTrigger,
+  type PackOffer,
+  paywallOffers,
+  paywallReturnFocus,
+  paywallWords,
+  PLAN_COMPARISON_ROWS,
+  type PlanOffer,
+  startCheckout,
+  usePaywall,
+} from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import type { CreditProduct, PaywallTrigger } from "@shared/paywall";
 import { REFERRAL_COPY, REFERRAL_CREDITS } from "@shared/referral-copy";
+import { type PaidTier, type PlanTier, tierRank } from "@shared/tiers";
 import { ModalClose, modalBody, modalContent } from "./get-help-dialog";
 import { InviteShare } from "./invite-share";
 
-import {T, useI18n} from "@/i18n";
+import { T, useI18n } from "@/i18n";
 
 const copy = REFERRAL_COPY.invite;
 
-/** How often the page asks for the balance while a purchase is under way in Discord's tab, and for how long. */
+/** How often the page asks for the balance while a purchase is under way in another tab, and for how long. */
 const ASK_MS = 5_000;
 const ASK_FOR_MS = 15 * 60_000;
 
 /**
- * The paywall: what to buy and how to get credits free, on one screen, mounted once for the whole app (lib/paywall.ts
- * says when it opens). Buying happens in Discord's store, in a new tab (docs/paid-credits.md, "Where people buy"). The
- * dialog stays open behind it, and says so as soon as the credits arrive. No timers, no fake scarcity, no second offer on
- * the way out: many of these people are young, and all of it is true whenever they read it.
+ * Discord-native upgrade & credits dialog, mounted once for the whole app (lib/paywall.ts says when it opens).
+ * Keeps the screen crisp with progressive disclosure: a focused Plans vs Top-up credits switch, 3 trigger-relevant
+ * highlights per plan card, and an expandable "Compare everything included" breakdown. Hard paywalls keep buyers
+ * focused on upgrading and tuck free-credit options into a subtle footer link.
  */
 export function PaywallDialog() {
-  const { trigger } = usePaywall();
+  const { trigger, tierLimit } = usePaywall();
   const me = useMe().data;
   return (
     <Dialog open={trigger !== null} onOpenChange={(open) => !open && closePaywall()}>
@@ -50,9 +61,9 @@ export function PaywallDialog() {
             event.preventDefault();
             paywallReturnFocus()?.focus();
           }}
-          className={cn(modalContent(true), "outline-none sm:max-w-[580px]")}
+          className={cn(modalContent(true), "max-h-[90dvh] overflow-y-auto outline-none sm:max-w-[560px]")}
         >
-          <PaywallBody me={me} trigger={trigger} />
+          <PaywallBody me={me} trigger={trigger} tierLimit={tierLimit} />
           <ModalClose />
         </DialogContent>
       ) : null}
@@ -60,16 +71,27 @@ export function PaywallDialog() {
   );
 }
 
-function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
+export function PaywallBody({
+  me,
+  trigger,
+  tierLimit,
+}: {
+  me: Me;
+  trigger: PaywallTrigger;
+  tierLimit?: ReturnType<typeof usePaywall>["tierLimit"];
+}) {
   const { locale } = useI18n();
   const client = useQueryClient();
   const credits = me.credits;
+  const currentTier: PlanTier = credits?.plan?.tier ?? me.tier ?? "free";
   const referrals = useReferrals(me.referrals === true).data;
   const invites = referrals?.enabled ? referrals : null;
 
-  // Waiting on Discord's tab: what they held when they left for it, and what they hold once more arrives.
-  const [left, setLeft] = useState<{ balance: number | null; plan: boolean } | null>(null);
-  const [arrived, setArrived] = useState<number | null>(null);
+  // Waiting on checkout: what they held when they started, and what arrives after payment.
+  const [left, setLeft] = useState<{ balance: number | null; tier: PlanTier } | null>(null);
+  const [arrived, setArrived] = useState<{ balance: number; upgraded: boolean } | null>(null);
+  const [busyProduct, setBusyProduct] = useState<CreditProduct | null>(null);
+
   useEffect(() => {
     if (!left) return;
     const ask = () => {
@@ -87,35 +109,80 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
       window.removeEventListener("focus", ask);
     };
   }, [left, client]);
+
   useEffect(() => {
     if (!left || !credits || credits.balance === null) return;
-    if ((left.balance !== null && credits.balance > left.balance) || (credits.plan && !left.plan)) {
-      setArrived(credits.balance);
+    const nextTier: PlanTier = credits.plan?.tier ?? "free";
+    const upgraded = tierRank(nextTier) > tierRank(left.tier);
+    if ((left.balance !== null && credits.balance > left.balance) || upgraded) {
+      setArrived({ balance: credits.balance, upgraded });
       setLeft(null);
     }
   }, [left, credits]);
 
-  if (arrived !== null) return <Arrived balance={arrived} />;
+  if (arrived !== null) return <Arrived balance={arrived.balance} upgraded={arrived.upgraded} />;
 
-  const buy = (product: CreditProduct) => {
-    tellPaywall("buy", trigger, product);
-    // Only from a balance we could read: nothing to compare with otherwise.
-    if (credits && credits.balance !== null) setLeft({ balance: credits.balance, plan: !!credits.plan });
+  const handleCheckout = async (product: CreditProduct) => {
+    if (!credits) return;
+    setBusyProduct(product);
+    if (credits.balance !== null) setLeft({ balance: credits.balance, tier: currentTier });
+    try {
+      await startCheckout(product, trigger, credits);
+    } finally {
+      setBusyProduct(null);
+    }
   };
+
+  const hardPaywall = isHardPaywallTrigger(trigger);
   const giftFirst = trigger === "gift";
   const canInvite = !!invites?.eligible && !!invites.link;
-  const buying = credits ? <Buying credits={credits} trigger={trigger} waiting={!!left} onBuy={buy} /> : null;
-  const inviting = invites ? <Inviting invites={invites} trigger={trigger} withHeading={!giftFirst} earning={me.rewards === true} canApply={me.creator === "offer" || me.creator === "declined"} /> : null;
-  const words = giftFirst || trigger === "referrals" ? null : PAYWALL_WORDS[trigger];
-  const held = credits ? [creditsLineWhenAny(credits, locale), planLine(credits, locale)].filter(Boolean).join(" ") : "";
+  const offerFree = !!(invites || me.rewards);
+  const canApplyCreator = me.creator === "offer" || me.creator === "declined";
+  const words = hardPaywall ? paywallWords(trigger as Exclude<PaywallTrigger, "gift" | "referrals">, tierLimit) : null;
+  const held = credits ? [creditsLineWhenAny(credits, locale), planLine(credits, locale)].filter(Boolean).join(" · ") : "";
+
+  const buying = credits ? (
+    <Buying
+      credits={credits}
+      currentTier={currentTier}
+      trigger={trigger}
+      tierLimit={tierLimit}
+      waiting={!!left}
+      busyProduct={busyProduct}
+      onCheckout={handleCheckout}
+    />
+  ) : null;
+
+  const inviting = !hardPaywall && invites ? (
+    <Inviting
+      invites={invites}
+      trigger={trigger}
+      withHeading={!giftFirst}
+      earning={me.rewards === true}
+      canApply={canApplyCreator}
+    />
+  ) : null;
 
   return (
-    <div className={modalBody}>
-      <header className="grid gap-1 pr-6">
-        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">{words ? words.title : canInvite ? copy.title : copy.lockedTitle}</DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground">{words ? words.line() : canInvite ? copy.line : copy.locked}</DialogDescription>
-        {held ? <p className="text-[13px] text-dc-text">{held}</p> : null}
+    <div className={cn(modalBody, "gap-3.5")}>
+      <header className="grid gap-1 pr-7">
+        <div className="flex flex-wrap items-center gap-2">
+          <DialogTitle className="text-lg leading-tight font-semibold text-dc-strong">
+            {words ? words.title : canInvite ? copy.title : copy.lockedTitle}
+          </DialogTitle>
+          {currentTier !== "free" ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-semibold text-dc-blurple-text">
+              {currentTier === "pro" ? <Crown aria-hidden className="size-3" /> : <Zap aria-hidden className="size-3" />}
+              {currentTier === "pro" ? "camelBot Pro" : "camelBot Plus"}
+            </span>
+          ) : null}
+        </div>
+        <DialogDescription className="text-[13px] leading-[19px] text-muted-foreground">
+          {words ? words.line : canInvite ? copy.line : copy.locked}
+        </DialogDescription>
+        {held ? <p className="text-xs text-dc-subtle">{held}</p> : null}
       </header>
+
       {giftFirst ? (
         <>
           {inviting}
@@ -129,13 +196,31 @@ function PaywallBody({ me, trigger }: { me: Me; trigger: PaywallTrigger }) {
           {inviting}
         </>
       )}
+
+      {hardPaywall && (offerFree || canApplyCreator) ? (
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
+          {offerFree ? (
+            <span>
+              Want free credits?{" "}
+              <Link to="/free-credits" onClick={closePaywall} className="text-dc-link hover:underline">
+                See ways to earn
+              </Link>
+            </span>
+          ) : <span />}
+          {canApplyCreator ? (
+            <Link to="/creators" onClick={closePaywall} className="text-dc-link hover:underline">
+              Creator program
+            </Link>
+          ) : null}
+        </footer>
+      ) : null}
     </div>
   );
 }
 
 /** What they hold, once there's anything to say: a zero says nothing the headline didn't. */
 function creditsLineWhenAny(credits: NonNullable<Me["credits"]>, locale: string) {
-  return credits.balance ? `${creditsLine(credits, locale)}.` : null;
+  return credits.balance ? `${creditsLine(credits, locale)}` : null;
 }
 
 function Divider({ children }: { children: string }) {
@@ -148,69 +233,284 @@ function Divider({ children }: { children: string }) {
   );
 }
 
-function Buying({ credits, trigger, waiting, onBuy }: { credits: NonNullable<Me["credits"]>; trigger: PaywallTrigger; waiting: boolean; onBuy: (product: CreditProduct) => void }) {
+function Buying({
+  currentTier,
+  trigger,
+  tierLimit,
+  waiting,
+  busyProduct,
+  onCheckout,
+}: {
+  credits: NonNullable<Me["credits"]>;
+  currentTier: PlanTier;
+  trigger: PaywallTrigger;
+  tierLimit?: ReturnType<typeof usePaywall>["tierLimit"];
+  waiting: boolean;
+  busyProduct: CreditProduct | null;
+  onCheckout: (product: CreditProduct) => void;
+}) {
   const { t } = useI18n();
-  const { cards, more } = paywallOffers(trigger, !!credits.plan);
-  const link = (product: CreditProduct) => credits.products?.[product] ?? credits.store;
+  const { plans, packs, recommendedTier, defaultTab } = paywallOffers(trigger, currentTier, tierLimit);
+  const [tab, setTab] = useState<"plans" | "packs">(defaultTab);
+
+  useEffect(() => {
+    setTab(defaultTab);
+  }, [defaultTab, trigger]);
+
   return (
-    <section aria-label={t("Buy credits")} className="grid gap-2.5">
+    <section aria-label={t("Buy credits")} className="grid gap-3">
       {waiting ? (
-        <p role="status" className="flex items-center gap-2 rounded-md bg-dc-embed px-3 py-2 text-[13px] text-dc-text">
-          <LoaderCircle aria-hidden className="size-4 flex-none animate-spin text-muted-foreground" />
-           <T source={"Finish in Discord's tab. Your credits show up here a few seconds after you pay."} /></p>
+        <p role="status" className="flex items-center gap-2 rounded-lg border border-brand/30 bg-brand/10 px-3 py-2 text-[13px] text-dc-text">
+          <LoaderCircle aria-hidden className="size-4 flex-none animate-spin text-dc-blurple-text" />
+          <T source={"Finish in Discord's tab. Your credits show up here a few seconds after you pay."} />
+        </p>
       ) : null}
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        {cards.map((offer, index) => (
-          <OfferCard key={offer.product} offer={offer} lead={index === 0} href={link(offer.product)} onBuy={onBuy} />
-        ))}
+
+      <div role="tablist" aria-label="Plans or top-up credits" className="grid grid-cols-2 rounded-lg border border-input bg-dc-embed p-0.5 text-[13px]">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "plans"}
+          onClick={() => setTab("plans")}
+          className={cn(
+            "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            tab === "plans" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
+          )}
+        >
+          Plans
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "packs"}
+          onClick={() => setTab("packs")}
+          className={cn(
+            "rounded-md py-1.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+            tab === "packs" ? "bg-brand text-white" : "text-muted-foreground hover:text-dc-strong",
+          )}
+        >
+          Top-up credits
+        </button>
       </div>
-      <p className="text-[13px] text-muted-foreground">
-         <T source={"More packs."} />{" "}
-        {more.map((offer, index) => (
-          <span key={offer.product}>
-            {index ? " · " : null}
-            <a href={link(offer.product)} target="_blank" rel="noreferrer" onClick={() => onBuy(offer.product)} className="text-dc-link hover:underline">
-              {offer.name}  <T source={"for"} /> {offer.price}
-            </a>
-          </span>
-        ))}
+
+      {tab === "plans" ? (
+        <div className="grid gap-2.5">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {plans.map((plan) => (
+              <PlanCard
+                key={plan.product}
+                plan={plan}
+                currentTier={currentTier}
+                highlighted={recommendedTier === plan.tier}
+                limitReason={trigger.endsWith("_limit")}
+                busy={busyProduct === plan.product}
+                onSelect={() => onCheckout(plan.product)}
+              />
+            ))}
+          </div>
+          <CompareDisclosure />
+        </div>
+      ) : (
+        <div className="grid gap-2">
+          <p className="text-xs text-muted-foreground">One-time packs never expire and work for camel-builder and all your bots.</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {packs.map((pack) => (
+              <PackCard
+                key={pack.product}
+                pack={pack}
+                busy={busyProduct === pack.product}
+                onSelect={() => onCheckout(pack.product)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      <p className="text-[11px] leading-4 text-muted-foreground">
+        {tab === "plans"
+          ? "Cancel anytime. Final price and tax are shown before you pay."
+          : "Final price and any applicable tax are shown before you pay."}
       </p>
-      <p className="text-xs text-muted-foreground">
-         <T source={"You'll pay in Discord's store, in a new tab. Discord shows your final price and any tax first."} /></p>
     </section>
   );
 }
 
-function OfferCard({ offer, lead, href, onBuy }: { offer: Offer; lead: boolean; href: string; onBuy: (product: CreditProduct) => void }) {
+/** Expandable Plus vs Pro feature table kept tucked away until the user asks for details. */
+export function CompareDisclosure() {
+  const [open, setOpen] = useState(false);
+  const id = useId();
   return (
-    <article className={cn("flex flex-col gap-2 rounded-lg border bg-card p-3.5", lead ? "border-brand" : "border-input")}>
+    <div className="grid gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((was) => !was)}
+        className="inline-flex items-center justify-center gap-1 justify-self-center rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        Compare everything included
+        <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+      </button>
+      {open ? (
+        <div id={id} className="overflow-hidden rounded-lg border border-border bg-dc-embed text-xs">
+          <div className="grid grid-cols-[minmax(0,1fr)_64px_72px] gap-x-2.5 border-b border-border px-3 py-2 text-[11px] font-semibold text-muted-foreground sm:grid-cols-[minmax(0,1fr)_80px_84px] sm:gap-x-4">
+            <span>Included</span>
+            <span className="text-right text-dc-strong">Plus</span>
+            <span className="text-right text-dc-strong">Pro</span>
+          </div>
+          <ul>
+            {PLAN_COMPARISON_ROWS.map((row) => (
+              <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_64px_72px] items-center gap-x-2.5 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_80px_84px] sm:gap-x-4">
+                <span className="text-dc-subtle">{row.label}</span>
+                <span className="text-right text-dc-text tabular-nums">{row.plus}</span>
+                <span className="text-right font-medium text-dc-strong tabular-nums">{row.pro}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function PlanCard({
+  plan,
+  currentTier,
+  highlighted,
+  limitReason = false,
+  busy,
+  onSelect,
+}: {
+  plan: PlanOffer;
+  currentTier: PlanTier;
+  highlighted: boolean;
+  limitReason?: boolean;
+  busy?: boolean;
+  onSelect: () => void;
+}) {
+  const isCurrent = currentTier === plan.tier;
+  const isDowngrade = currentTier === "pro" && plan.tier === "plus";
+  const badgeText = isCurrent
+    ? "Current"
+    : isDowngrade
+      ? undefined
+      : highlighted
+        ? limitReason
+          ? "Recommended"
+          : (plan.badge ?? "Popular")
+        : plan.badge;
+  const Icon = plan.tier === "pro" ? Sparkles : Zap;
+
+  return (
+    <article
+      data-plan={plan.tier}
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border p-3.5 transition-colors",
+        highlighted
+          ? "border-brand bg-brand/[0.08]"
+          : isCurrent
+            ? "border-dc-green/40 bg-card"
+            : "border-input bg-card",
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-dc-strong">{offer.name}</h3>
-        {offer.badge ? <span className="rounded-full bg-brand/15 px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-dc-blurple-text">{offer.badge}</span> : null}
+        <h4 className="flex items-center gap-1.5 text-sm font-semibold text-dc-strong">
+          <Icon aria-hidden className={cn("size-4", plan.tier === "pro" ? "text-gold" : "text-dc-blurple-text")} />
+          {plan.name}
+        </h4>
+        {badgeText ? (
+          <span
+            className={cn(
+              "rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap",
+              isCurrent
+                ? "bg-dc-green/15 text-dc-green-text"
+                : highlighted
+                  ? "bg-brand/20 text-dc-blurple-text"
+                  : "bg-secondary text-dc-subtle",
+            )}
+          >
+            {badgeText}
+          </span>
+        ) : null}
       </div>
-      <p className="text-[22px] leading-none font-semibold text-dc-strong">
-        {offer.price} <span className="text-[13px] font-normal text-muted-foreground">{offer.per}</span>
+
+      <p className="flex items-baseline gap-1 text-[22px] leading-none font-bold text-dc-strong tabular-nums">
+        {plan.price}
+        <span className="text-xs font-normal text-muted-foreground">{plan.per}</span>
       </p>
-      <ul className="grid flex-1 content-start gap-1 text-[13px] leading-[18px] text-dc-text">
-        {offer.points.map((point) => (
-          <li key={point} className="flex gap-1.5">
+
+      <ul className="grid flex-1 content-start gap-1.5 text-[13px] leading-[18px] text-dc-text">
+        {plan.points.map((point) => (
+          <li key={point} className="flex items-start gap-2">
             <Check aria-hidden className="mt-0.5 size-3.5 flex-none text-dc-green-text" />
-            {point}
+            <span>{point}</span>
           </li>
         ))}
       </ul>
-      <Button asChild variant={lead ? "blurple" : "grey"} className="mt-1 w-full">
-        <a href={href} target="_blank" rel="noreferrer" onClick={() => onBuy(offer.product)}>
-          {offer.button}
-          <ExternalLink aria-hidden />
-        </a>
+
+      <Button
+        type="button"
+        variant={isCurrent || isDowngrade ? "grey" : highlighted ? "blurple" : "grey"}
+        size="sm"
+        disabled={isCurrent || isDowngrade || busy}
+        onClick={onSelect}
+        className="mt-0.5 w-full"
+      >
+        {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
+        {isCurrent ? "Current plan" : isDowngrade ? "Included in Pro" : plan.button}
+        {!isCurrent && !isDowngrade && !busy ? <ExternalLink aria-hidden className="size-3.5" /> : null}
       </Button>
     </article>
   );
 }
 
-/** The free way: a friend's new account pays you both. Short. Before a first bot, what unlocks it; after the month's 10, what's left of it. */
-function Inviting({ invites, trigger, withHeading, earning, canApply }: { invites: Referrals; trigger: PaywallTrigger; withHeading: boolean; earning: boolean; canApply: boolean }) {
+export function PackCard({
+  pack,
+  busy,
+  onSelect,
+}: {
+  pack: PackOffer;
+  busy?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <article
+      data-pack={pack.product}
+      className="flex items-center justify-between gap-3 rounded-lg border border-input bg-card p-3 sm:flex-col sm:items-stretch"
+    >
+      <div className="grid min-w-0 gap-0.5">
+        <div className="flex items-center gap-1.5">
+          <h4 className="text-[13px] font-semibold text-dc-strong tabular-nums">{pack.name}</h4>
+          {pack.bonus ? (
+            <span className="rounded-full bg-gold-soft px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap text-gold">
+              +{pack.bonus}
+            </span>
+          ) : null}
+        </div>
+        <p className="text-[11px] leading-4 text-muted-foreground">~{pack.messages} builder messages</p>
+      </div>
+      <Button type="button" variant="grey" size="sm" disabled={busy} onClick={onSelect} className="flex-none sm:w-full">
+        {busy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}
+        {pack.price}
+      </Button>
+    </article>
+  );
+}
+
+/** The free way (shown in full only on explicit invite/referral triggers, never competing inside hard paywalls). */
+function Inviting({
+  invites,
+  trigger,
+  withHeading,
+  earning,
+  canApply,
+}: {
+  invites: Referrals;
+  trigger: PaywallTrigger;
+  withHeading: boolean;
+  earning: boolean;
+  canApply: boolean;
+}) {
   const { t, number, date } = useI18n();
   const creatorWords = useCreatorCopy();
   const canInvite = invites.eligible && !!invites.link;
@@ -224,8 +524,14 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
               <Gift className="size-5" />
             </span>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-dc-strong">{canInvite ? t("Get {credits} free credits", { credits: number(REFERRAL_CREDITS) }) : t("Invite friends, get {credits} free credits", { credits: number(REFERRAL_CREDITS) })}</h3>
-              <p className="text-[13px] leading-[18px] text-dc-text">{canInvite ? t("Invite a friend who's new here. You each get {credits} when they start building.", { credits: number(REFERRAL_CREDITS) }) : t("Publish your first bot to get your link. Then you and each friend you invite get {credits}.", { credits: number(REFERRAL_CREDITS) })}</p>
+              <h3 className="text-sm font-semibold text-dc-strong">
+                {canInvite ? t("Get {credits} free credits", { credits: number(REFERRAL_CREDITS) }) : t("Invite friends, get {credits} free credits", { credits: number(REFERRAL_CREDITS) })}
+              </h3>
+              <p className="text-[13px] leading-[18px] text-dc-text">
+                {canInvite
+                  ? t("Invite a friend who's new here. You each get {credits} when they start building.", { credits: number(REFERRAL_CREDITS) })
+                  : t("Publish your first bot to get your link. Then you and each friend you invite get {credits}.", { credits: number(REFERRAL_CREDITS) })}
+              </p>
             </div>
           </div>
         ) : null}
@@ -235,8 +541,14 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
           </div>
         ) : null}
       </div>
-      {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{t("You've earned credits for 10 friends this month. Friends who start building now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
-      {/* The other ways to earn, one line: the page has the rest. Someone who can apply to be a creator gets that line instead: they just ran out, which is when higher limits matter. */}
+      {canInvite && invites.thisMonth >= invites.cap ? (
+        <p className="text-[13px] text-dc-text">
+          {t("You've earned credits for 10 friends this month. Friends who start building now still get their {credits} credits. Your count starts again on {date}.", {
+            credits: number(REFERRAL_CREDITS),
+            date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }),
+          })}
+        </p>
+      ) : null}
       {canApply ? (
         <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
           {creatorWords.paywall.line}{" "}
@@ -246,9 +558,9 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
         </p>
       ) : earning ? (
         <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">
-          {translateText(FREE_CREDITS_COPY.paywall.line)}{" "}
+          {FREE_CREDITS_COPY.paywall.line}{" "}
           <Link to="/free-credits" onClick={closePaywall} className="whitespace-nowrap text-dc-link hover:underline">
-            {translateText(FREE_CREDITS_COPY.paywall.all)}
+            {FREE_CREDITS_COPY.paywall.all}
           </Link>
         </p>
       ) : null}
@@ -266,7 +578,7 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
 }
 
 /** The purchase landed: said at once, with the balance, and the way back to what they were doing. */
-function Arrived({ balance }: { balance: number }) {
+function Arrived({ balance, upgraded }: { balance: number; upgraded: boolean }) {
   const { t: translateMessage } = useMessageTranslation();
   const { number } = useI18n();
   const { retry } = usePaywall();
@@ -274,8 +586,12 @@ function Arrived({ balance }: { balance: number }) {
     <div className={cn(modalBody, "justify-items-center py-10 text-center")}>
       <CircleCheck aria-hidden className="size-12 text-dc-green-text" />
       <div className="grid gap-1">
-        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong"><T source={"Your credits are here"} /></DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground"><T source={"You have"} /> {number(balance)}  <T source={"credits now. Thanks for your support."} /></DialogDescription>
+        <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">
+          {upgraded ? "Your plan is active" : <T source={"Your credits are here"} />}
+        </DialogTitle>
+        <DialogDescription className="text-sm text-muted-foreground">
+          <T source={"You have"} /> {number(balance)} <T source={"credits now. Thanks for your support."} />
+        </DialogDescription>
       </div>
       <Button
         type="button"
@@ -290,3 +606,5 @@ function Arrived({ balance }: { balance: number }) {
     </div>
   );
 }
+
+export type { PaidTier };

@@ -230,7 +230,7 @@ for (const width of [1440, 390]) {
       await shot(page, `settings-${section}`, width);
       if (section === "credits") {
         await settings.getByRole("button", { name: "Buy credits" }).click();
-        await expect(page.getByRole("dialog", { name: "Get more AI" })).toBeVisible();
+        await expect(page.getByRole("dialog", { name: "Plans & credits" })).toBeVisible();
         await shot(page, "settings-buy-credits", width);
         await dialog.getByRole("button", { name: "Close", exact: true }).click();
         await expect(dialog).toBeHidden();

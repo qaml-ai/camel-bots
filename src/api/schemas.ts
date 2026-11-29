@@ -1,9 +1,10 @@
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, VIDEO_STATES, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
+import { PLAN_TIERS } from "../shared/tiers.ts";
 import { z } from "zod";
 import { PUBLIC_TEXT_KINDS, PUBLIC_TEXT_MAX } from "../shared/bot-legal.ts";
 import { BotConfigViewSchema, ConfigOptionSchema, ConfigPatchSchema, ConfigSchemaSchema, ConfigValueSchema, CopyTestSettingsSchema } from "../runtime/config-schema.ts";
 import { CONFIG_CHANNEL_KINDS } from "../shared/bot-config.ts";
-import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
+import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS, TIER_RESOURCES } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
 import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-start.ts";
@@ -25,7 +26,9 @@ export const Problem = z.object({ file: z.string().optional(), line: z.number().
 export const ApiErrorBody = z.object({
   error: z.object({
     code: z.string().describe("Transfer send and accept return 409 discord_unavailable when Discord cannot verify the app team."), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
-    count: z.number().int().optional().describe("Transfer accept only. The recipient’s total including this bot."), limit: z.number().int().optional().describe("Transfer accept only. The applicable cap."),
+    resource: z.enum(TIER_RESOURCES).optional(), tier: z.enum(PLAN_TIERS).optional(),
+    requiredTier: z.enum(["plus", "pro"]).nullable().optional(), current: z.number().int().optional(),
+    count: z.number().int().optional().describe("Transfer accept only. The recipient’s total including this bot."), limit: z.number().int().optional().describe("The applicable cap."),
     adds: z.number().int().optional().describe("Transfer accept only. This bot’s contribution to the applicable cap."),
     scope: z.enum(["all", "others"]).optional().describe("Transfer accept only, for over_feeds and over_twitch. The account-wide cap or the cap for other people's servers and DMs."),
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
@@ -40,7 +43,17 @@ const PREFERRED_LOCALES = ["en", "es", "pt-BR", "fr", "de", "ja", "hi"] as const
 const PreferredLocale = z.enum(PREFERRED_LOCALES);
 /** The effective email and where it came from (src/api/contact-email.ts): Me sends them as `email` and `emailSource`. */
 export const MeEmail = z.object({ address: z.string(), source: EmailSource });
+export const TierLimits = z.object({
+  tier: z.enum(PLAN_TIERS), name: z.string(), priceUsd: z.number(), monthlyCredits: z.number().int(),
+  welcomeCredits: z.number().int(), welcomeDays: z.number().int(), maxLiveBots: z.number().int(),
+  maxByobApps: z.number().int(), maxServersPerBot: z.number().int().nullable(), publicLinksAllowed: z.boolean(),
+  madeWithFreeBots: z.number().int().nullable(), maxSchedulesPerBot: z.number().int(), maxPagesPerBot: z.number().int(),
+  maxCollaboratorsPerBot: z.number().int(), capacityLabel: z.enum(["Standard", "High", "Scale"]),
+  sqliteMaxDailyRowsWritten: z.number().int(), sqliteMaxDailyRowsRead: z.number().int(),
+  sqliteMaxEventRowsRead: z.number().int(), sqliteMaxStorageBytes: z.number().int(),
+}).meta({ id: "TierLimits" });
 export const Me = z.object({
+  tier: z.enum(PLAN_TIERS).optional(), tierLimits: TierLimits.optional(),
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
   sharedActivity: z.boolean().describe("Camel's shared app has Discord Activities on, so its bots' dashboards open inside Discord"),
   // A string, as it always was: a page loaded before emailSource parses /api/me as one, and anything else fails it whole.
@@ -65,12 +78,13 @@ export const Me = z.object({
   credits: z.object({
     balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)"),
     plan: z.object({
+      tier: z.enum(["plus", "pro"]), provider: z.enum(["discord", "stripe"]),
       left: z.number().int().describe("This month's plan credits left"),
       renewsAt: z.string().nullable().describe("When the next month's credits come (ISO time); null when the plan ends instead"),
       endsAt: z.string().nullable().describe("When the plan ends (ISO time), once cancelled"),
     }).nullable().describe("Their monthly plan while it lasts; null: none, or not read just now"),
     store: z.string().describe("camelBot's store in Discord's App Directory, where credits are bought"),
-    products: z.object({ pack500: z.string(), pack1000: z.string(), pack2500: z.string(), plan: z.string() }).optional().describe("Each product in Discord's store; absent from older servers"),
+    products: z.object({ pack500: z.string(), pack1000: z.string(), pack2500: z.string(), plan: z.string(), pro: z.string().optional() }).optional().describe("Each product in Discord's store; absent from older servers"),
   }).optional().describe("Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)"),
 }).meta({ id: "Me" });
 export const OpsRows = z.object({
@@ -209,17 +223,17 @@ export const BotApp = z.object({
 /** A bot's "Made with camelAI" line (src/app/made-with-off.ts), while paid credits are on. */
 export const MadeWith = z.object({
   shown: z.boolean().describe(`Its About me ends with "${MADE_WITH_LINE}" in Discord`),
-  why: z.enum(["plan", "paid", "shown", "short", "paying"]).describe("plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"),
+  why: z.enum(["plan", "paid", "shown", "short", "paying"]).describe("plan: off, one of the bots the owner's plan covers; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on"),
   until: z.string().nullable().describe("ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null"),
   plan: z.object({
-    used: z.number().int().describe("How many of the owner's bots their camelBot Plus covers now (this one too, when it's one)"),
-    of: z.number().int().describe("How many it covers at most"),
-  }).nullable().describe("With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan"),
+    used: z.number().int().describe("How many of the owner's bots their plan covers now (this one too, when it's one)"),
+    of: z.number().int().nullable().describe("How many bots the plan covers. Null for unlimited."),
+  }).nullable().describe("Plus covers up to three bots. Pro covers all bots. Null when the owner has no plan."),
   price: z.union([z.literal(0), z.literal(100)]).describe("What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect`"),
-  storeUrl: z.string().describe("Where credits and camelBot Plus are sold (Discord's store page)"),
+  storeUrl: z.string().describe("Discord store for credit packs and subscriptions"),
 }).meta({ id: "MadeWith" });
 export const SetMadeWith = z.object({
-  shown: z.boolean().describe("false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"),
+  shown: z.boolean().describe("false takes the line off: free on all bots with Pro or up to 3 with Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"),
   expect: z.union([z.literal(0), z.literal(100)]).optional().describe("With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now"),
 }).meta({ id: "SetMadeWith" });
 
