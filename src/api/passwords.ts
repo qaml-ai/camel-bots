@@ -87,7 +87,7 @@ export async function checkPassword(db: Db, ip: string, email: unknown, password
   const keys = { ip, ip_email: `${ip} ${address}`, email: address };
   let counts: { ip: boolean; ip_email: boolean; email: boolean } | undefined;
   try {
-    ({ rows: [counts] } = await db.query(`
+    ({ rows: [counts] } = await db.query<{ ip: boolean; ip_email: boolean; email: boolean }>(`
       select
         count(*) filter (where scope = 'ip' and key = $1 and at > now() - make_interval(mins => $4)) >= $5 as ip,
         count(*) filter (where scope = 'ip_email' and key = $2 and at > now() - make_interval(mins => $6)) >= $7 as ip_email,
