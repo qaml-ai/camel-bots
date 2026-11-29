@@ -86,7 +86,7 @@ import { OAuth } from "../api/oauth.ts";
 import { OAuthCounts } from "../api/oauth-counts.ts";
 import { Auth, migrateSessionCookie, sealWith } from "../api/auth.ts";
 import { createScanLogin, type ScanLoginConfig } from "../api/scan-login.ts";
-import { SCAN_LOGIN_HEADERS, SCAN_LOGIN_PATH } from "../shared/scan-login.ts";
+import { SCAN_LOGIN_HEADERS, SCAN_LOGIN_PATH } from "../api/scan-login-shared.ts";
 import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, withMadeWithSwitch, type BuilderLimits } from "../api/builder.ts";

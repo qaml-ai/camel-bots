@@ -8,7 +8,7 @@ import { handleScanLogin } from "../infra/cloudflare/scan-login.ts";
 import { mintScanLoginToken } from "../src/api/scan-login-tokens.ts";
 import { createNode, type BotsNode, type NodeConfig } from "../src/app/index.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
-import { SCAN_LOGIN_HASH_HEADER, SCAN_LOGIN_IP_HEADER, SCAN_LOGIN_PROOF_HEADER, scanLoginTokenHash } from "../src/shared/scan-login.ts";
+import { SCAN_LOGIN_HASH_HEADER, SCAN_LOGIN_IP_HEADER, SCAN_LOGIN_PROOF_HEADER, scanLoginTokenHash } from "../src/api/scan-login-shared.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";

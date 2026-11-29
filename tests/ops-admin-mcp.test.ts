@@ -7,7 +7,7 @@ import { createNode, type BotsNode } from "../src/app/index.ts";
 import { transaction } from "../src/db.ts";
 import { manageScanAccount } from "../src/ops/scan-account.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
-import { scanLoginTokenHash } from "../src/shared/scan-login.ts";
+import { scanLoginTokenHash } from "../src/api/scan-login-shared.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createPool, databaseUrl, transaction } from "../src/db.ts";
 import { mintScanLoginToken } from "../src/api/scan-login-tokens.ts";
-import { SCAN_LOGIN_TOKEN } from "../src/shared/scan-login.ts";
+import { SCAN_LOGIN_TOKEN } from "../src/api/scan-login-shared.ts";
 import { adminEndpoint, callOpsAdmin, parseAdminArgs } from "./ops-admin-client.ts";
 
 function reportMinted(hashPrefix: unknown) {

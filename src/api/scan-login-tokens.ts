@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Db, Sql } from "../db.ts";
-import { scanLoginTokenHash } from "../shared/scan-login.ts";
+import { scanLoginTokenHash } from "./scan-login-shared.ts";
 
 const EXPIRES_IN_SECONDS = 15 * 60;
 

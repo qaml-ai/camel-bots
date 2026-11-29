@@ -195,7 +195,7 @@ import { DEFAULT_REWARDS } from "../../src/shared/rewards.ts";
 import { Creators } from "../../src/app/creators.ts";
 import { CREATOR_ROLE, DEFAULT_CREATORS_MODE, type CreatorsMode } from "../../src/shared/creators.ts";
 import { FREE_TIER } from "../../src/shared/free-tier.ts";
-import { SCAN_LOGIN_HEADERS, SCAN_LOGIN_PATH } from "../../src/shared/scan-login.ts";
+import { SCAN_LOGIN_HEADERS, SCAN_LOGIN_PATH } from "../../src/api/scan-login-shared.ts";
 import { AiCallStats, CamelRunAi } from "../../src/app/ai.ts";
 import { BotAgents, type PreviewTurn } from "../../src/app/agents.ts";
 import { Turns } from "../../src/app/turns.ts";

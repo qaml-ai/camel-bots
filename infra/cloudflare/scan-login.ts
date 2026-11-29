@@ -1,7 +1,7 @@
 import {
   SCAN_LOGIN_HASH_HEADER, SCAN_LOGIN_HEADERS, SCAN_LOGIN_IP_HEADER, SCAN_LOGIN_PATH, SCAN_LOGIN_PROOF_HEADER,
   SCAN_LOGIN_TOKEN, scanLoginProof, scanLoginTokenHash,
-} from "../../src/shared/scan-login.ts";
+} from "../../src/api/scan-login-shared.ts";
 
 type Env = { SCAN_LOGIN_SECRET?: string };
 

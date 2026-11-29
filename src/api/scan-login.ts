@@ -5,7 +5,7 @@ import { transaction, type Db } from "../db.ts";
 import { writeOpsEvent } from "../ops/events.ts";
 import {
   SCAN_LOGIN_HASH, SCAN_LOGIN_HASH_HEADER, SCAN_LOGIN_HEADERS, SCAN_LOGIN_IP_HEADER, SCAN_LOGIN_PROOF_HEADER, scanLoginProof,
-} from "../shared/scan-login.ts";
+} from "./scan-login-shared.ts";
 import type { Auth } from "./auth.ts";
 import { ClientLimit } from "./client-limit.ts";
 import { redeemScanLoginToken } from "./scan-login-tokens.ts";

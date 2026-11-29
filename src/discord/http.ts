@@ -1,7 +1,7 @@
 /** Serve a fetch-style handler (`Request → Response`) from node:http, streaming the response body. */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { SCAN_LOGIN_PATH } from "../shared/scan-login.ts";
+import { SCAN_LOGIN_PATH } from "../api/scan-login-shared.ts";
 
 /**
  * `closing`: while it says so (a draining node), every response says `Connection: close`, so the load balancer opens no
