@@ -41,6 +41,7 @@ import {
   WS_OPEN,
   appIntents,
   buildGatewayUrl,
+  clearPresencePayload,
   createDispatchForwarder,
   decodeWsData,
   defaultCreateWebSocket,
@@ -340,6 +341,12 @@ interface ManagedAppConnection {
   reportDueAt: number | null;
   /** Timer that flushes a deferred `reconnecting` report once its grace period expires. */
   stateReportTimer: ReturnType<typeof setTimeout> | null;
+  /** Pending 4004 `needs_token` report waiting to be acknowledged by `onNeedsToken` (retried in `onAlarm()`). */
+  pendingNeedsToken: AppNeedsTokenEvent | null;
+  needsTokenInFlight: boolean;
+  /** Pending 4014 `intent_refused` reports waiting to be acknowledged by `onIntentRefused` (retried in `onAlarm()`). */
+  pendingIntentRefused: AppIntentRefusedEvent[];
+  intentRefusedInFlight: boolean;
   dispatchCount: number;
   lastDispatchAt: number | null;
 
@@ -425,7 +432,11 @@ export class AppGatewayPoolController {
   #poolIndex: number;
   #poolCount: number;
   #loaded = false;
+  #loadPromise: Promise<void> | null = null;
+  #configPersisted = false;
   #stopped = false;
+  #stopGeneration = 0;
+  #reconcileLock: Promise<unknown> | null = null;
   #lastReconcileAt: number | null = null;
   #alarmScheduledAt: number | null = null;
 
@@ -526,19 +537,30 @@ export class AppGatewayPoolController {
 
   async load(): Promise<void> {
     if (this.#loaded) return;
-    this.#loaded = true;
-    const saved = await this.#storage.get<{ poolIndex: number; poolCount: number }>(POOL_CONFIG_KEY);
-    if (saved) {
-      if (this.#poolIndex === 0 && saved.poolIndex !== 0) this.#poolIndex = saved.poolIndex;
-      if (this.#poolCount === DEFAULT_POOL_COUNT && saved.poolCount !== DEFAULT_POOL_COUNT) {
-        this.#poolCount = saved.poolCount;
-      }
+    if (!this.#loadPromise) {
+      this.#loadPromise = (async () => {
+        const saved = await this.#storage.get<{ poolIndex: number; poolCount: number }>(POOL_CONFIG_KEY);
+        if (saved) {
+          this.#configPersisted = true;
+          if (this.#poolIndex === 0 && saved.poolIndex !== 0) this.#poolIndex = saved.poolIndex;
+          if (this.#poolCount === DEFAULT_POOL_COUNT && saved.poolCount !== DEFAULT_POOL_COUNT) {
+            this.#poolCount = saved.poolCount;
+          }
+        }
+        this.#loaded = true;
+      })().finally(() => {
+        this.#loadPromise = null;
+      });
     }
+    await this.#loadPromise;
   }
 
   /**
    * Reconciles active connections against the desired ready BYO apps list.
    * Automatically filters to apps owned by `this.#poolIndex` (`appPoolIndex(id, poolCount) === poolIndex`).
+   *
+   * Serialized via `#reconcileLock` so overlapping `POST /reconcile` and `onAlarm()` calls never race and leak
+   * duplicate WebSockets.
    *
    * Two guards keep a failed load from reading as "no apps": an app in `options.unresolved` keeps whatever connection it
    * has, and an empty list against live connections changes nothing unless `options.complete` is true.
@@ -547,16 +569,50 @@ export class AppGatewayPoolController {
     apps: readonly PoolAppSpec[],
     options?: AppPoolReconcileOptions,
   ): Promise<AppPoolReconcileResult> {
+    const stopGen = this.#stopGeneration;
+    const run = () => this.#runReconcile(apps, options, stopGen);
+    const prev = this.#reconcileLock;
+    const current = prev ? prev.then(run, run) : run();
+    const tracked = current.finally(() => {
+      if (this.#reconcileLock === tracked) this.#reconcileLock = null;
+    });
+    this.#reconcileLock = tracked;
+    return current;
+  }
+
+  async #runReconcile(
+    apps: readonly PoolAppSpec[],
+    options: AppPoolReconcileOptions | undefined,
+    stopGen: number,
+  ): Promise<AppPoolReconcileResult> {
+    const emptyResult = (skipped: boolean): AppPoolReconcileResult => ({
+      poolIndex: this.#poolIndex,
+      poolCount: this.#poolCount,
+      added: [],
+      removed: [],
+      reconnected: [],
+      presenceUpdated: [],
+      unchanged: [],
+      kept: [],
+      ignoredOtherPool: 0,
+      total: this.#connections.size,
+      skipped,
+    });
+    if (this.#stopGeneration !== stopGen) return emptyResult(true);
+
     this.#stopped = false;
     await this.load();
+    if (this.#stopGeneration !== stopGen) return emptyResult(true);
 
-    if (options?.poolIndex !== undefined || options?.poolCount !== undefined) {
-      const nextIndex = options.poolIndex ?? this.#poolIndex;
-      const nextCount = options.poolCount ?? this.#poolCount;
-      if (nextIndex !== this.#poolIndex || nextCount !== this.#poolCount) {
+    const hasPoolConfig = options?.poolIndex !== undefined || options?.poolCount !== undefined;
+    if (hasPoolConfig || (!this.#configPersisted && (this.#poolIndex !== 0 || this.#poolCount !== DEFAULT_POOL_COUNT))) {
+      const nextIndex = options?.poolIndex ?? this.#poolIndex;
+      const nextCount = options?.poolCount ?? this.#poolCount;
+      if (!this.#configPersisted || nextIndex !== this.#poolIndex || nextCount !== this.#poolCount) {
         this.#poolIndex = nextIndex;
         this.#poolCount = nextCount;
         await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
+        this.#configPersisted = true;
       }
     }
 
@@ -621,7 +677,7 @@ export class AppGatewayPoolController {
       }
       this.#teardownConnection(conn, 1000, "removed");
       this.#connections.delete(appId);
-      await this.#storage.delete(sessionStorageKey(appId));
+      await this.#storage.delete([sessionStorageKey(appId), budgetStorageKey(appId)]);
       removed.push(appId);
     }
     if (unresolved.size > 0) {
@@ -648,7 +704,7 @@ export class AppGatewayPoolController {
       if (!existing) {
         const conn = await this.#createConnection(spec, desiredIntents);
         if (this.#stopped) break;
-        this.#connections.set(appId, conn);
+        this.#setConnection(appId, conn);
         toConnect.push(conn);
         added.push(appId);
         continue;
@@ -669,13 +725,14 @@ export class AppGatewayPoolController {
         await this.#storage.delete(sessionStorageKey(appId));
         const fresh = await this.#createConnection(spec, desiredIntents);
         if (this.#stopped) break;
-        this.#connections.set(appId, fresh);
+        this.#setConnection(appId, fresh);
         toConnect.push(fresh);
         reconnected.push(appId);
         continue;
       }
 
       if (existing.presenceKey !== desiredPresenceKey) {
+        const hadPresence = existing.presence !== null;
         existing.presence = desiredPresence;
         existing.presenceKey = desiredPresenceKey;
         if (desiredPresence) {
@@ -686,6 +743,9 @@ export class AppGatewayPoolController {
             existing.presenceUnsent = true;
           }
         } else {
+          if (hadPresence && existing.live && existing.ws?.readyState === WS_OPEN) {
+            this.#send(existing, { op: GatewayOp.PRESENCE_UPDATE, d: clearPresencePayload() });
+          }
           existing.presenceUnsent = false;
         }
         presenceUpdated.push(appId);
@@ -745,8 +805,10 @@ export class AppGatewayPoolController {
 
     const dueReconnects: ManagedAppConnection[] = [];
     for (const conn of this.#connections.values()) {
-      // Retry any state report that previously failed transiently, or flush a deferred reconnecting report once due.
+      // Retry any state / 4004 / 4014 report that previously failed transiently, or flush a deferred reconnecting report once due.
       this.#flushState(conn);
+      this.#flushNeedsToken(conn);
+      this.#flushIntentRefused(conn);
       if (conn.stopped || conn.state === "needs_token" || conn.state === "fatal") {
         continue;
       }
@@ -795,10 +857,14 @@ export class AppGatewayPoolController {
   setPresence(applicationId: string, presence: Presence | null): { found: boolean; sent: boolean } {
     const conn = this.#connections.get(applicationId);
     if (!conn) return { found: false, sent: false };
+    const hadPresence = conn.presence !== null;
     conn.presence = presence;
     conn.presenceKey = presenceSignature(presence);
     if (!presence) {
       conn.presenceUnsent = false;
+      if (hadPresence && conn.live && conn.ws?.readyState === WS_OPEN) {
+        this.#send(conn, { op: GatewayOp.PRESENCE_UPDATE, d: clearPresencePayload() });
+      }
       return { found: true, sent: true };
     }
     if (conn.live && conn.ws?.readyState === WS_OPEN) {
@@ -858,6 +924,7 @@ export class AppGatewayPoolController {
   /** Stops every managed app connection and cancels the pool alarm. */
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#stopGeneration++;
     this.#presenceFeed.stop();
     for (const conn of this.#connections.values()) {
       this.#teardownConnection(conn, 1000, "pool_stopped");
@@ -979,6 +1046,10 @@ export class AppGatewayPoolController {
       reportPromise: null,
       reportDueAt: null,
       stateReportTimer: null,
+      pendingNeedsToken: null,
+      needsTokenInFlight: false,
+      pendingIntentRefused: [],
+      intentRefusedInFlight: false,
       dispatchCount: 0,
       lastDispatchAt: null,
       identifies,
@@ -1036,6 +1107,14 @@ export class AppGatewayPoolController {
     }
   }
 
+  #setConnection(appId: string, conn: ManagedAppConnection): void {
+    const previous = this.#connections.get(appId);
+    if (previous && previous !== conn) {
+      this.#teardownConnection(previous, 1000, "replaced");
+    }
+    this.#connections.set(appId, conn);
+  }
+
   #openSocket(conn: ManagedAppConnection): void {
     if (conn.stopped || this.#stopped || this.#connections.get(conn.applicationId) !== conn) return;
     this.#clearTimers(conn);
@@ -1051,7 +1130,7 @@ export class AppGatewayPoolController {
     conn.handshakeStartedAt = this.#now();
 
     ws.addEventListener("message", (event) => {
-      if (conn.ws !== ws) return;
+      if (this.#connections.get(conn.applicationId) !== conn || conn.ws !== ws) return;
       let payload: GatewayPayload;
       try {
         payload = JSON.parse(decodeWsData(event.data)) as GatewayPayload;
@@ -1062,10 +1141,12 @@ export class AppGatewayPoolController {
     });
 
     ws.addEventListener("close", (event) => {
-      if (conn.ws === ws) this.#onClose(conn, event.code);
+      if (this.#connections.get(conn.applicationId) !== conn || conn.ws !== ws) return;
+      this.#onClose(conn, event.code);
     });
 
     ws.addEventListener("error", (event) => {
+      if (this.#connections.get(conn.applicationId) !== conn || conn.ws !== ws) return;
       this.#onError(event);
     });
   }
@@ -1251,23 +1332,19 @@ export class AppGatewayPoolController {
       this.#clearStateReportTimer(conn);
       conn.desiredState = null;
       conn.reportDueAt = null;
+      conn.pendingIntentRefused = [];
       this.#releasePresences(conn);
       conn.state = "needs_token";
       conn.statusDetail = "Discord refused the bot token (4004)";
       this.#clearSession(conn);
       if (this.#onNeedsToken) {
-        const pendingReport = conn.reportPromise;
-        const event: AppNeedsTokenEvent = {
+        conn.pendingNeedsToken = {
           applicationId: conn.applicationId,
           generation: conn.generation,
           code: 4004,
           detail: conn.statusDetail,
         };
-        const run = async () => {
-          if (pendingReport) await pendingReport.catch(() => {});
-          await this.#onNeedsToken!(event);
-        };
-        this.#track(run());
+        this.#flushNeedsToken(conn);
       }
       return;
     }
@@ -1283,19 +1360,20 @@ export class AppGatewayPoolController {
         conn.statusDetail = `Discord refused ${refusedIntent} (4014); retrying without it`;
         this.#clearSession(conn);
         if (this.#onIntentRefused) {
-          this.#track(
-            Promise.resolve(
-              this.#onIntentRefused({
-                applicationId: conn.applicationId,
-                generation: conn.generation,
-                previousIntents,
-                nextIntents,
-                refusedIntent,
-                code: 4014,
-              }),
-            ),
-          );
+          const event: AppIntentRefusedEvent = {
+            applicationId: conn.applicationId,
+            generation: conn.generation,
+            previousIntents,
+            nextIntents,
+            refusedIntent,
+            code: 4014,
+          };
+          const existingIdx = conn.pendingIntentRefused.findIndex((e) => e.refusedIntent === refusedIntent);
+          if (existingIdx >= 0) conn.pendingIntentRefused[existingIdx] = event;
+          else conn.pendingIntentRefused.push(event);
+          this.#flushIntentRefused(conn);
         }
+        conn.reconnectAttempts = 0;
         this.#scheduleReconnect(conn, 0);
         return;
       }
@@ -1330,9 +1408,11 @@ export class AppGatewayPoolController {
     this.#clearHeartbeatTimer(conn);
     conn.acked = true;
     if (!this.#useInternalTimers) return;
+    const ws = conn.ws;
+    if (!ws) return;
 
     const beat = () => {
-      if (!conn.ws || conn.ws.readyState !== WS_OPEN) return;
+      if (this.#connections.get(conn.applicationId) !== conn || conn.ws !== ws || ws.readyState !== WS_OPEN) return;
       if (!conn.acked) {
         conn.statusDetail = "Discord stopped answering heartbeats";
         this.#reconnectConnection(conn, true);
@@ -1343,8 +1423,9 @@ export class AppGatewayPoolController {
 
     const firstDelay = this.#jitter ? Math.max(10, Math.floor(intervalMs * Math.random())) : intervalMs;
     conn.heartbeatTimer = setTimeout(() => {
+      if (this.#connections.get(conn.applicationId) !== conn || conn.ws !== ws) return;
       beat();
-      if (conn.ws && !conn.stopped) {
+      if (this.#connections.get(conn.applicationId) === conn && conn.ws === ws && !conn.stopped) {
         conn.heartbeatTimer = setInterval(beat, intervalMs);
       }
     }, firstDelay);
@@ -1376,11 +1457,13 @@ export class AppGatewayPoolController {
   #scheduleReconnect(conn: ManagedAppConnection, delayOverrideMs?: number): void {
     if (conn.stopped || this.#stopped) return;
     const attempts = conn.reconnectAttempts;
-    const delayMs =
-      delayOverrideMs ??
-      (attempts === 0
+    // The override (OP 7, INVALID_SESSION's 1-5 s) is a floor, not a replacement: `reconnectAttempts` only resets on
+    // a DISPATCH, so repeated OP 7 / OP 9 loops escalate exponentially instead of spinning at 0 ms / 1 s.
+    const backoffMs =
+      attempts === 0
         ? 0
-        : Math.min(this.#reconnectMaxMs, this.#reconnectBaseMs * 2 ** (attempts - 1)));
+        : Math.min(this.#reconnectMaxMs, this.#reconnectBaseMs * 2 ** (attempts - 1));
+    const delayMs = Math.max(delayOverrideMs ?? 0, backoffMs);
     conn.reconnectAttempts++;
     conn.state = "reconnecting";
     conn.nextReconnectAt = this.#now() + delayMs;
@@ -1391,7 +1474,7 @@ export class AppGatewayPoolController {
     this.#clearReconnectTimer(conn);
     conn.reconnectTimer = setTimeout(() => {
       conn.reconnectTimer = null;
-      if (!conn.stopped && !this.#stopped && !conn.ws) {
+      if (this.#connections.get(conn.applicationId) === conn && !conn.stopped && !this.#stopped && !conn.ws) {
         void this.#connectBatch([conn]);
       }
     }, delayMs);
@@ -1404,6 +1487,8 @@ export class AppGatewayPoolController {
     this.#clearStateReportTimer(conn);
     conn.desiredState = null;
     conn.reportDueAt = null;
+    conn.pendingNeedsToken = null;
+    conn.pendingIntentRefused = [];
     this.#releasePresences(conn);
     this.#pendingSocketOpens.get(conn)?.complete();
     this.#pendingSocketOpens.delete(conn);
@@ -1613,6 +1698,67 @@ export class AppGatewayPoolController {
       conn.reportInFlight = false;
       conn.reportPromise = null;
     }
+  }
+
+  #flushNeedsToken(conn: ManagedAppConnection): void {
+    if (!this.#onNeedsToken || conn.needsTokenInFlight || !conn.pendingNeedsToken) return;
+    if (this.#stopped || this.#connections.get(conn.applicationId) !== conn || conn.state !== "needs_token") return;
+    conn.needsTokenInFlight = true;
+    const event = conn.pendingNeedsToken;
+    const pendingReport = conn.reportPromise;
+    const task = (async () => {
+      try {
+        if (pendingReport) await pendingReport.catch(() => {});
+        if (
+          this.#stopped ||
+          this.#connections.get(conn.applicationId) !== conn ||
+          conn.state !== "needs_token" ||
+          conn.pendingNeedsToken !== event
+        ) {
+          return;
+        }
+        await this.#onNeedsToken!(event);
+        if (conn.pendingNeedsToken === event) {
+          conn.pendingNeedsToken = null;
+        }
+      } catch (error) {
+        this.#onError(error);
+      } finally {
+        conn.needsTokenInFlight = false;
+      }
+    })();
+    this.#track(task);
+  }
+
+  #flushIntentRefused(conn: ManagedAppConnection): void {
+    if (!this.#onIntentRefused || conn.intentRefusedInFlight || conn.pendingIntentRefused.length === 0) return;
+    if (this.#stopped || this.#connections.get(conn.applicationId) !== conn || conn.state === "stopped") return;
+    conn.intentRefusedInFlight = true;
+    const task = (async () => {
+      try {
+        while (
+          !this.#stopped &&
+          this.#connections.get(conn.applicationId) === conn &&
+          conn.state !== "stopped" &&
+          conn.pendingIntentRefused.length > 0 &&
+          this.#onIntentRefused
+        ) {
+          const event = conn.pendingIntentRefused[0]!;
+          try {
+            await this.#onIntentRefused(event);
+          } catch (error) {
+            this.#onError(error);
+            break;
+          }
+          if (conn.pendingIntentRefused[0] === event) {
+            conn.pendingIntentRefused.shift();
+          }
+        }
+      } finally {
+        conn.intentRefusedInFlight = false;
+      }
+    })();
+    this.#track(task);
   }
 }
 
