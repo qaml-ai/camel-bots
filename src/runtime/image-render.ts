@@ -35,7 +35,7 @@ export interface RenderedPng {
  * When registered (e.g. via `cf-image-render.ts` in Cloudflare Workers), native `sharp` is never loaded.
  */
 export interface ImageRenderOverride {
-  renderSvgToPng?: (svg: string, options?: RenderSvgOptions) => Promise<RenderedPng>;
+  renderSvgToPng?: (svg: string, options?: RenderSvgOptions, internal?: { maxSvgBytes?: number }) => Promise<RenderedPng>;
   encodeRgbaToPng?: (rgba: Uint8Array, width: number, height: number) => Promise<RenderedPng>;
 }
 
@@ -84,7 +84,7 @@ const NAMED_ENTITIES: Record<string, string> = {
 };
 
 /** Decode XML numeric and common named character references (used to prevent entity-obfuscated URLs). */
-function decodeXmlEntities(value: string): string {
+export function decodeXmlEntities(value: string): string {
   return value.replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));/g, (whole, hex?: string, dec?: string, named?: string) => {
     if (hex !== undefined) {
       const cp = Number.parseInt(hex, 16);
@@ -161,7 +161,8 @@ function checkAttribute(rawName: string, rawValue: string): void {
 
   if (local === "href" || local === "src") {
     if (!isSafeSvgRef(rawValue)) {
-      throw new TypeError(`svg ${rawName} must only reference #fragment or inline data:image/(png|jpeg|webp|gif);base64,... data URIs`);
+      const hint = local === "href" ? " (asset:NAME, pic_ ids and Discord avatar links work in <image href>)" : "";
+      throw new TypeError(`svg ${rawName} must only reference #fragment or inline data:image/(png|jpeg|webp|gif);base64,... data URIs${hint}`);
     }
     return;
   }
@@ -185,19 +186,25 @@ function checkAttribute(rawName: string, rawValue: string): void {
   }
 }
 
+export function checkSvgBytes(svg: string, maxBytes: number = IMAGE_RENDER_LIMITS.svgBytes): number {
+  const bytes = Buffer.byteLength(svg, "utf8");
+  if (bytes > maxBytes) {
+    const size = maxBytes === IMAGE_RENDER_LIMITS.svgBytes ? " (256 KiB)" : "";
+    throw new RangeError(`svg is ${bytes} bytes; at most ${maxBytes} bytes${size}`);
+  }
+  return bytes;
+}
+
 /**
  * Validate and sanitize an SVG string before handing it to sharp/librsvg.
  * Uses a quote-aware scanner (no naive regex tag matching) to prevent SSRF, LFI, XXE, and DoS.
  * Returns UTF-8 bytes with XML comments stripped.
  */
-export function sanitizeSvg(svg: string): Buffer {
+export function sanitizeSvg(svg: string, options: { maxBytes?: number } = {}): Buffer {
   if (typeof svg !== "string") throw new TypeError("svg must be a string");
   if (svg.includes("\0")) throw new TypeError("svg must not contain null bytes");
   if (!svg.trim()) throw new TypeError("svg must not be empty");
-  const rawBytes = Buffer.byteLength(svg, "utf8");
-  if (rawBytes > IMAGE_RENDER_LIMITS.svgBytes) {
-    throw new RangeError(`svg is ${rawBytes} bytes; at most ${IMAGE_RENDER_LIMITS.svgBytes} bytes (256 KiB)`);
-  }
+  checkSvgBytes(svg, options.maxBytes ?? IMAGE_RENDER_LIMITS.svgBytes);
 
   const out: string[] = [];
   const len = svg.length;
@@ -351,7 +358,7 @@ function checkDimension(value: unknown, name: string): number {
 }
 
 /** Render a sanitized SVG string to a PNG buffer with strict size, pixel, and security bounds. */
-export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}): Promise<RenderedPng> {
+export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}, internal: { maxSvgBytes?: number } = {}): Promise<RenderedPng> {
   const width = options.width === undefined ? undefined : checkDimension(options.width, "width");
   const height = options.height === undefined ? undefined : checkDimension(options.height, "height");
   let background: string | undefined;
@@ -362,14 +369,14 @@ export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}
     background = options.background.trim();
   }
 
-  const sanitized = sanitizeSvg(svg);
+  const sanitized = sanitizeSvg(svg, { maxBytes: internal.maxSvgBytes });
   if (imageRenderOverride?.renderSvgToPng) {
     return imageRenderOverride.renderSvgToPng(svg, {
       ...(width !== undefined ? { width } : {}),
       ...(height !== undefined ? { height } : {}),
       ...(background !== undefined ? { background } : {}),
       ...(options.name !== undefined ? { name: options.name } : {}),
-    });
+    }, internal);
   }
   const s = await getSharp();
 

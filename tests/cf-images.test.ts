@@ -16,6 +16,7 @@ import {
   type CloudflareImagesBinding,
 } from "../src/runtime/cf-pictures.ts";
 import { imageInfo } from "../src/runtime/image-info.ts";
+import { resolveSvgPictures } from "../src/runtime/svg-pictures.ts";
 import { PICTURE_LIMITS, PictureError } from "../src/runtime/picture.ts";
 
 const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -521,6 +522,37 @@ test("createCfSvgRenderer adapts XML declaration, dimensions, background, and in
   assert.ok(sentSvg.includes('<rect width="100%" height="100%" fill="#0f172a"/>'), "background rect injected");
   assert.ok(sentSvg.includes('href="img_0"'), "inline base64 image rewritten to files key");
   assert.deepEqual(lastBody?.files, { img_0: { data: pngB64 } });
+});
+
+test("the SVG binding receives resolved pictures as files and reports fallback scripts", async t => {
+  const png = await encodeRgbaToPng({ width: 1, height: 1, rgba: [255, 0, 0, 255] });
+  const jpeg = makeMinimalJpeg(2, 3);
+  const id = "pic_" + "a".repeat(26);
+  const original = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1" height="1"><image title="a > b" href="asset:card"/><image xlink:href='${id}'/></svg>`;
+  const resolved = await resolveSvgPictures(original.padEnd(IMAGE_RENDER_LIMITS.svgBytes), {
+    asset: async () => ({ bytes: png.data, contentType: "image/png" }),
+    picture: async () => ({ bytes: jpeg, contentType: "image/jpeg" }),
+  });
+  assert.equal(typeof resolved.svg, "string");
+  const svg = resolved.svg as string;
+  const requests: Array<{ svg: string; files: Record<string, { data: string }> }> = [];
+  const scripts = "Arab,Hani,".repeat(24);
+  const renderer = createCfSvgRenderer({ serviceBinding: { async fetch(req) {
+    requests.push(await req.json() as typeof requests[number]);
+    return new Response(new Uint8Array(png.data), { headers: { "x-fallback-scripts": scripts } });
+  } } });
+  const log = t.mock.method(console, "log", () => {});
+  await assert.rejects(renderer.renderSvg(svg), /256 KiB/);
+  assert.equal(requests.length, 0);
+  await renderer.renderSvg(svg, {}, { maxSvgBytes: IMAGE_RENDER_LIMITS.svgBytes + resolved.addedBytes });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].svg.trimEnd(), original.replace("asset:card", "img_0").replace(id, "img_1"));
+  assert.deepEqual(requests[0].files, {
+    img_0: { data: Buffer.from(png.data).toString("base64") }, img_1: { data: Buffer.from(jpeg).toString("base64") },
+  });
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    [JSON.stringify({ type: "svg_fallback_scripts", scripts: scripts.slice(0, 200) })],
+  ]);
 });
 
 test("createCfSvgRenderer supports pure WASM resvgInit and throws clearly when unconfigured", async () => {

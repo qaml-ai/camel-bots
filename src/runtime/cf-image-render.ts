@@ -10,6 +10,7 @@
  */
 
 import { imageInfo } from "./image-info.ts";
+import { svgHrefs } from "./svg-pictures.ts";
 import {
   IMAGE_RENDER_LIMITS,
   normalizePngName,
@@ -258,8 +259,8 @@ export interface CfSvgRendererOptions {
 export interface PureRenderSvgOptions extends RenderSvgOptions, CfSvgRendererOptions {}
 
 export interface CfSvgRenderer {
-  (svg: string, options?: RenderSvgOptions): Promise<RenderedPng>;
-  renderSvg(svg: string, options?: RenderSvgOptions): Promise<RenderedPng>;
+  (svg: string, options?: RenderSvgOptions, internal?: { maxSvgBytes?: number }): Promise<RenderedPng>;
+  renderSvg(svg: string, options?: RenderSvgOptions, internal?: { maxSvgBytes?: number }): Promise<RenderedPng>;
 }
 
 interface PreparedSvg {
@@ -269,7 +270,7 @@ interface PreparedSvg {
   background?: string;
 }
 
-function prepareSvgRender(svg: string, options: RenderSvgOptions): PreparedSvg {
+function prepareSvgRender(svg: string, options: RenderSvgOptions, maxBytes?: number): PreparedSvg {
   const width = options.width === undefined ? undefined : checkDimension(options.width, "width");
   const height = options.height === undefined ? undefined : checkDimension(options.height, "height");
   if (width !== undefined && height !== undefined && width * height > IMAGE_RENDER_LIMITS.maxPixels) {
@@ -294,7 +295,7 @@ function prepareSvgRender(svg: string, options: RenderSvgOptions): PreparedSvg {
     normalizePngName(options.name, "render.png");
   }
 
-  const sanitizedBytes = sanitizeSvg(svg);
+  const sanitizedBytes = sanitizeSvg(svg, { maxBytes });
   const sanitizedSvg = new TextDecoder().decode(sanitizedBytes);
   return { sanitizedSvg, width, height, background };
 }
@@ -401,20 +402,20 @@ function adaptSvgForServiceBinding(prepared: PreparedSvg): {
   //    so `camelrun-v2-svg-renderer`'s strict `<image href="name">` file map works seamlessly.
   const files: Record<string, { data: string }> = {};
   let imageIdx = 0;
-  svg = svg.replace(/<image\b([^>]*?)(\/?)>/gi, (whole, attrs: string, selfClose: string) => {
-    const rewritten = attrs.replace(
-      /(\b(?:xlink:)?href\s*=\s*)(["'])data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)\2/i,
-      (_m, prefix: string, quote: string, b64: string) => {
-        const cleaned = b64.replace(/\s+/g, "");
-        const key = `img_${imageIdx++}`;
-        files[key] = { data: cleaned };
-        return `${prefix}${quote}${key}${quote}`;
-      },
-    );
-    return rewritten === attrs ? whole : `<image${rewritten}${selfClose}>`;
-  });
-
-  return imageIdx > 0 ? { svg, files } : { svg };
+  const parts: string[] = [];
+  let pos = 0;
+  for (const { tag, value, start, end } of svgHrefs(svg)) {
+    if (tag.split(":").pop() !== "image") continue;
+    const data = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i.exec(value)?.[1];
+    if (!data) continue;
+    const key = `img_${imageIdx++}`;
+    files[key] = { data: data.replace(/\s+/g, "") };
+    parts.push(svg.slice(pos, start), key);
+    pos = end;
+  }
+  if (!imageIdx) return { svg };
+  parts.push(svg.slice(pos));
+  return { svg: parts.join(""), files };
 }
 
 async function renderViaServiceBinding(
@@ -435,6 +436,8 @@ async function renderViaServiceBinding(
     body: JSON.stringify(payload),
   });
   const response = await binding.fetch(request);
+  const scripts = response.headers.get("x-fallback-scripts");
+  if (scripts !== null) console.log(JSON.stringify({ type: "svg_fallback_scripts", scripts: scripts.slice(0, 200) }));
   if (!response.ok) {
     const detail = (await response.text().catch(() => "")).slice(0, 512).trim();
     throw new Error(
@@ -524,8 +527,8 @@ export function createCfSvgRenderer(options: CfSvgRendererOptions = {}): CfSvgRe
     return resvgReady;
   };
 
-  const renderSvg = async (svg: string, renderOptions: RenderSvgOptions = {}): Promise<RenderedPng> => {
-    const prepared = prepareSvgRender(svg, renderOptions);
+  const renderSvg = async (svg: string, renderOptions: RenderSvgOptions = {}, internal?: { maxSvgBytes?: number }): Promise<RenderedPng> => {
+    const prepared = prepareSvgRender(svg, renderOptions, internal?.maxSvgBytes);
 
     if (serviceBinding) {
       return renderViaServiceBinding(serviceBinding, serviceUrl, prepared);

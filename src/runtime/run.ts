@@ -13,6 +13,7 @@ import { removedVoiceCalls } from "./voice-removed.ts";
 import { HmacCalls, safeEqual } from "./webhook-crypto.ts";
 import { imageInfo } from "./image-info.ts";
 import { IMAGE_RENDER_LIMITS, encodeRgbaToPng, normalizePngName, renderSvgToPng } from "./image-render.ts";
+import { resolveSvgPictures } from "./svg-pictures.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 import { EventSecrets, usesSecrets } from "./secrets.ts";
 import { EventClock } from "./event-clock.ts";
@@ -1051,11 +1052,12 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
         const height = options.height === undefined || options.height === null ? undefined : options.height as number;
         const background = options.background === undefined || options.background === null ? undefined : options.background as string;
         rendered++;
-        const png = await renderSvgToPng(svg, {
+        const resolved = await resolveSvgPictures(svg, host.images, { bot: event.bot });
+        const png = await renderSvgToPng(resolved.svg as string, {
           ...(width !== undefined ? { width } : {}),
           ...(height !== undefined ? { height } : {}),
           ...(background !== undefined ? { background } : {}),
-        });
+        }, { maxSvgBytes: IMAGE_RENDER_LIMITS.svgBytes + resolved.addedBytes });
         if (options.name === undefined || options.name === null) made++;
         const handle = files.add(png.data, name, "image/png");
         return { handle, name, contentType: "image/png", size: png.data.byteLength, width: png.width, height: png.height };

@@ -33,6 +33,15 @@ test("PRELUDE still has no '<' characters (v8-exec TS-stripper invariant)", () =
   assert.ok(!PRELUDE.includes("<"));
 });
 
+test("sanitizeSvg measures its byte limit in UTF-8 and accepts a host allowance", () => {
+  const svg = `<svg><text>${"é".repeat(IMAGE_RENDER_LIMITS.svgBytes / 2)}</text></svg>`;
+  const bytes = Buffer.byteLength(svg);
+  assert.throws(() => sanitizeSvg(svg), /at most 262144 bytes \(256 KiB\)/);
+  assert.throws(() => sanitizeSvg(svg, { maxBytes: bytes - 1 }), RangeError);
+  assert.equal(sanitizeSvg(svg, { maxBytes: bytes }).toString(), svg);
+  assert.throws(() => sanitizeSvg("<svg/>", { maxBytes: 0 }), RangeError);
+});
+
 test("renderSvgToPng renders crisp PNGs with text, gradients, clipPaths, inline data URIs, resizing, and background flattening", async () => {
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
     <!-- rank card -->
@@ -393,7 +402,7 @@ async function runE2eSandboxScenario(pool: CodeExecutor) {
   assert.deepEqual(summary.bigCard, { name: "big-svg.png", width: 64, height: 32 });
   assert.deepEqual(summary.encoded, { name: "solid.png", width: 200, height: 200 });
   assert.deepEqual(summary.fromAb, { name: "image-1.png", width: 2, height: 2 });
-  assert.match(summary.errors[0], /href must only reference/);
+  assert.match(summary.errors[0], /renderSvg can't load pictures from 169\.254\.169\.254/);
   assert.match(summary.errors[1], /DOCTYPE, ENTITY/);
   assert.match(summary.errors[2], /expected 64/);
   assert.match(summary.errors[3], /1 to 2048/);
@@ -434,7 +443,12 @@ async function runE2eSandboxScenario(pool: CodeExecutor) {
     export default {
       async command(_event, ctx) {
         const tiny = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#fff"/></svg>';
-        for (let i = 0; i < ${IMAGE_RENDER_LIMITS.perEvent}; i++) await ctx.images.renderSvg(tiny);
+        try {
+          await ctx.images.renderSvg('<svg><image href="asset:missing"/></svg>');
+        } catch (err) {
+          if (!(err as Error).message.includes("Saved images (asset:) aren't available here.")) throw err;
+        }
+        for (let i = 1; i < ${IMAGE_RENDER_LIMITS.perEvent}; i++) await ctx.images.renderSvg(tiny);
         try {
           await ctx.images.renderSvg(tiny);
           ctx.log("UNEXPECTED_SUCCESS");

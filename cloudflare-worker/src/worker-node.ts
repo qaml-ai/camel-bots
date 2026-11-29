@@ -342,7 +342,7 @@ import {
 // Register pure-Workers PNG encoder & SVG renderer globally so `src/runtime/run.ts` NEVER loads native `sharp`.
 registerImageRenderer({
   encodeRgbaToPng: (rgba, width, height) => encodeRgbaToPngPure({ width, height, rgba }),
-  renderSvgToPng: (svg, options) => createCfSvgRenderer().renderSvg(svg, options),
+  renderSvgToPng: (svg, options, internal) => createCfSvgRenderer().renderSvg(svg, options, internal),
 });
 
 const WORKER_NODE_NAME = "cf-worker";
@@ -1654,7 +1654,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const svgRenderer = createCfSvgRenderer({ serviceBinding: env.SVG_RENDERER });
     registerImageRenderer({
       encodeRgbaToPng: (rgba, width, height) => encodeRgbaToPngPure({ width, height, rgba }),
-      renderSvgToPng: (svg, opts) => svgRenderer.renderSvg(svg, opts),
+      renderSvgToPng: (svg, opts, internal) => svgRenderer.renderSvg(svg, opts, internal),
     });
   }
 

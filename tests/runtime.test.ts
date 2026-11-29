@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import sharp from "sharp";
 import { BundleError, EventClock, bundleBot, loadScript, runEvent, LocalWorkerdExec, workerdAvailable, type CodeExecutor } from "../src/runtime/index.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
@@ -233,6 +234,30 @@ test("image rendering via ctx.images.renderSvg and ctx.images.encodePng takes a 
   assert.equal(outcome.ok, true, outcome.error);
   assert.deepEqual(JSON.parse(outcome.logs[0]!.message), { card: [400, 560], badge: [64, 64] });
   assert.ok(outcome.cpuMs !== undefined && outcome.cpuMs < 700, `${outcome.cpuMs} ms of CPU`);
+});
+
+test("renderSvg paints a saved image and reports refused picture references to the bot", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><image width="2" height="2" href="' + event.message.content + '"/></svg>';
+    await ctx.reply({ files: [await ctx.images.renderSvg(svg)] });
+  } };`);
+  const { host, calls } = fakeHost();
+  const red = await sharp({ create: { width: 2, height: 2, channels: 3, background: "red" } }).png().toBuffer();
+  host.images.asset = async name => name === "card" ? { bytes: red, contentType: "image/png" } : null;
+  const render = (content: string) => run(bot, { ...events.message, message: { ...events.message.message, content } }, host);
+  const ok = await render("asset:card");
+  assert.ok(ok.ok, ok.error);
+  const reply = calls.find(call => call[0] === "reply")?.[2] as { files: { data: Uint8Array }[] };
+  const pixels = await sharp(reply.files[0].data).ensureAlpha().raw().toBuffer();
+  assert.deepEqual([...pixels], Array(4).fill([255, 0, 0, 255]).flat());
+
+  host.images.assetNames = async () => ["card"];
+  const missing = await render("asset:missing");
+  assert.equal(missing.ok, false);
+  assert.match(missing.error ?? "", /No saved image named missing\. This bot's saved images: card\./);
+  const refused = await render("https://example.test/card.png");
+  assert.equal(refused.ok, false);
+  assert.match(refused.error ?? "", /renderSvg can't load pictures from example\.test\./);
 });
 
 test("the prelude has no less-than sign, so v8-exec never runs it through its TypeScript stripper", () => {

@@ -674,6 +674,7 @@ export type DecisionResult =
 
 /** An image camelRun made. */
 export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
+export type SvgPicture = { bytes: Uint8Array; contentType: "image/png" | "image/jpeg" };
 
 /** An image a model sees (`ctx.ai`'s, or an agent send's), as the bridge checked it: an attachment's URL and what it says of itself, or an event's file's bytes. */
 export type AiImage = { url: string; name?: string; contentType?: string; size?: number } | { data: Uint8Array; name?: string; contentType?: string };
@@ -871,8 +872,16 @@ export interface BotHost {
   ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }, options?: { deadline?: number }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the owner's shared bots pool. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
-  /** An image camelRun makes (or edits), billed to the owner's shared bots pool. `deadline` (epoch ms): as `ai`'s. */
-  images: { generate(request: ImageRequest, options?: { deadline?: number }): Promise<GeneratedImage> };
+  images: {
+    /** An image camelRun makes (or edits), billed to the owner's shared bots pool. `deadline` (epoch ms): as `ai`'s. */
+    generate(request: ImageRequest, options?: { deadline?: number }): Promise<GeneratedImage>;
+    /** renderSvg's `asset:NAME` (src/runtime/svg-pictures.ts): this bot's saved image (src/api/image-assets.ts), or null. */
+    asset?(name: string): Promise<SvgPicture | null>;
+    /** This bot's saved images' names, for an unknown name's error. */
+    assetNames?(): Promise<string[]>;
+    /** renderSvg's `pic_` ids: a page picture of the event's server (a test run's: the test server's), or null. */
+    picture?(id: string): Promise<SvgPicture | null>;
+  };
   /**
    * Typed answers with probabilities from camelRun's decision model, billed to the owner's shared bots pool as `ai` is.
    * `deadline` (epoch ms): when the call gives up, as `ai`'s.
