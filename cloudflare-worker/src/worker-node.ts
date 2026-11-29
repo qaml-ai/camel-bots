@@ -204,6 +204,7 @@ import { PgServerCopies } from "../../src/app/server-copy.ts";
 import { PreviewServer } from "../../src/app/preview-server.ts";
 import { TestServerCounts } from "../../src/app/test-server-counts.ts";
 import { Dispatcher, type Dispatched, type DispatcherOptions } from "../../src/app/dispatcher.ts";
+import { INBOX_LIMITS } from "../../src/app/inbox.ts";
 import { builderV2TenantFromEnv, v2RuntimeUrl, type BuilderV2Tenant } from "../../src/app/builder-v2.ts";
 import {
   TWITCH_OFF_RELEASE,
@@ -966,33 +967,87 @@ export interface WorkerNodeOptions {
   fetch?: typeof globalThis.fetch;
   /** Own background work until it settles, before this invocation closes its database pool. */
   background?: (work: Promise<unknown>, label?: string) => void;
-  onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  /** Tests: run events here instead of the Dispatcher; a returned `Dispatched` is the inbox's to act on. */
+  onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
   /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
   activityState?: ActivityState;
 }
 
-/** Pure-Workers durable event inbox backed by Postgres `event_inbox` (dedup + dispatch into real `Dispatcher`). */
+/**
+ * The inbox's retries on Workers: src/app/inbox.ts's backoff (1 s doubling to 15 s) and tries (20), how long a retry
+ * holds its row, and how many of a row's events run at once.
+ */
+export const WORKER_INBOX_LIMITS = Object.freeze({
+  backoffMs: INBOX_LIMITS.backoffMs,
+  maxBackoffMs: INBOX_LIMITS.maxBackoffMs,
+  /** Tries woken by a JOBS_QUEUE job; a row still failing after them is left to the cron's give-up (step 4b). */
+  attempts: INBOX_LIMITS.attempts,
+  /**
+   * While a retry runs, its row's `due_at` is this far on (past a handler's longest wall time, 120 s): the cron's sweep
+   * and its give-up (step 4b) take only due rows, so they leave it alone.
+   */
+  leaseMs: 3 * 60_000,
+  /** A row's events run side by side, this many at a time (a Worker keeps six connections open at once). */
+  concurrency: 6,
+});
+export type WorkerInboxLimits = { [K in keyof typeof WORKER_INBOX_LIMITS]: number };
+
+/** A done row's events: who each went to and what kind, never what it said (as src/app/inbox.ts). */
+const STRIPPED_INBOX_EVENTS =
+  "(select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e)";
+
+/** The delivery key each event carries into its bot's database, the same on every try. */
+function deliveryKeyOf(key: string, events: readonly BotEvent[], index: number): string {
+  const event = events[index]!;
+  return ("delivery" in event && typeof event.delivery === "string" ? event.delivery : undefined) ??
+    (events.length === 1 ? key : `${key}:${index}`);
+}
+
+export interface WorkerInboxOptions {
+  db: Db;
+  node: string;
+  session: string;
+  /** Run one event (Dispatcher.dispatch): its `retry` lets the row go to be tried again. */
+  dispatch: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
+  /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
+  join?: () => Promise<void>;
+  /** Wake the row `key` again after `delayMs` (a JOBS_QUEUE `inbox_retry` job). Without it, the cron's sweep finds it. */
+  wake?: (key: string, delayMs: number) => Promise<void>;
+  limits?: Partial<WorkerInboxLimits>;
+}
+
+/**
+ * Events from outside on Workers: gateway messages, interactions, webhooks, schedules and feeds are written to
+ * `event_inbox` under their key before their bots run, and a key written before is a duplicate (an overlapping gateway
+ * session, a re-sent forward) and is skipped. The invocation that wrote a row runs its events at once, side by side,
+ * holding the row meanwhile (its node and session, under the invocation's heartbeat: `join`). When an owner could not
+ * run one (the dispatcher's `retry`: a store, workerd or database hiccup in its run), the row is let go and tried
+ * again after src/app/inbox.ts's backoff, woken by a JOBS_QUEUE `inbox_retry` job (`retry`). Each try carries the same
+ * delivery key per event, which the bot's database records with the handler's writes (or alone when it failed), so a
+ * retry of an event that ran does nothing. A throw leaves the row held, as before: the cron's sweep runs it again once
+ * this invocation is gone (claimInboxSweep), and a packed schedule item goes back to the queue. The cron gives up rows
+ * past 3 tries or 30 minutes (its step 4b).
+ *
+ * Before: a run that came back `retry` was marked done, so a hiccup lost the event.
+ */
 export class WorkerInbox {
   readonly #db: Db;
   readonly #node: string;
   readonly #session: string;
-  readonly #dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
+  readonly #dispatch: WorkerInboxOptions["dispatch"];
   readonly #joinCluster?: () => Promise<void>;
   #joined?: Promise<void>;
+  readonly #wake?: WorkerInboxOptions["wake"];
+  readonly #limits: WorkerInboxLimits;
 
-  constructor(options: {
-    db: Db;
-    node: string;
-    session: string;
-    dispatch: (event: BotEvent, deliveryKey: string) => Promise<void>;
-    /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
-    join?: () => Promise<void>;
-  }) {
+  constructor(options: WorkerInboxOptions) {
     this.#db = options.db;
     this.#node = options.node;
     this.#session = options.session;
     this.#dispatch = options.dispatch;
     this.#joinCluster = options.join;
+    this.#wake = options.wake;
+    this.#limits = { ...WORKER_INBOX_LIMITS, ...options.limits };
   }
 
   /** This invocation's heartbeat row, once: the inbox sweep reads a row whose (node, session) has none as a dead node's. */
@@ -1005,7 +1060,7 @@ export class WorkerInbox {
   async submit(key: string, events: BotEvent[]): Promise<boolean> {
     const written = await this.#write(key, events);
     if (!written) return false;
-    await this.#run(key, events);
+    await this.#run(key, events, 1);
     return true;
   }
 
@@ -1013,7 +1068,7 @@ export class WorkerInbox {
   async accept(key: string, events: BotEvent[]): Promise<boolean> {
     const written = await this.#write(key, events);
     if (!written) return false;
-    await this.#run(key, events);
+    await this.#run(key, events, 1);
     return true;
   }
 
@@ -1031,7 +1086,7 @@ export class WorkerInbox {
     );
     if (!rowCount) return () => {};
     return () => {
-      const work = this.#run(key, events).catch((error) => {
+      const work = this.#run(key, events, 1).catch((error) => {
         console.error(
           JSON.stringify({
             type: "cf_worker_inbox_run_failed",
@@ -1045,6 +1100,23 @@ export class WorkerInbox {
     };
   }
 
+  /**
+   * Try a row again after its backoff (its `inbox_retry` wake-up): take it while it is still let go, then run it.
+   * "none": done, taken since (the cron's sweep), or gone.
+   */
+  async retry(key: string): Promise<"ran" | "retry" | "none"> {
+    // Joined first: the row then reads as held while this run has it.
+    await this.join();
+    const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
+      `update event_inbox set node = $2, session = $3, attempts = attempts + 1, due_at = now() + $4 * interval '1 millisecond'
+       where key = $1 and done_at is null and session is null
+       returning events, attempts`,
+      [key, this.#node, this.#session, this.#limits.leaseMs],
+    );
+    if (!row) return "none";
+    return await this.#run(key, Array.isArray(row.events) ? row.events : [], row.attempts);
+  }
+
   async #write(key: string, events: BotEvent[]): Promise<boolean> {
     await this.join();
     const { rowCount } = await this.#db.query(
@@ -1054,20 +1126,56 @@ export class WorkerInbox {
     return Boolean(rowCount);
   }
 
-  async #run(key: string, events: BotEvent[]): Promise<void> {
-    for (let i = 0; i < events.length; i++) {
-      const event = events[i]!;
-      const deliveryKey =
-        ("delivery" in event && typeof event.delivery === "string" ? event.delivery : undefined) ??
-        (events.length === 1 ? key : `${key}:${i}`);
-      await this.#dispatch(event, deliveryKey);
+  /**
+   * Dispatch the events (each with its delivery key) side by side; then done, or let go to be tried again when an
+   * owner could not run one. A throw comes back once every event has settled, the row left held (the cron sweep's
+   * once this invocation's heartbeat is gone), as is a row it could not update.
+   */
+  async #run(key: string, events: BotEvent[], attempts: number): Promise<"ran" | "retry"> {
+    const results: Array<Dispatched | void> = new Array(events.length);
+    const thrown: unknown[] = [];
+    const order = events.map((_, index) => index);
+    // Each runner takes the next event at once, so the first ones start (and take their places in their bots' lines)
+    // in the order they came.
+    const runner = async () => {
+      for (let index = order.shift(); index !== undefined; index = order.shift()) {
+        try {
+          results[index] = await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index));
+        } catch (error) {
+          thrown.push(error);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.#limits.concurrency, events.length)) }, runner));
+    if (thrown.length > 0) throw thrown[0];
+    const retry = results.find((result): result is Extract<Dispatched, { ran: false }> => Boolean(result && !result.ran && result.retry));
+    try {
+      if (!retry) {
+        await this.#db.query(
+          `update event_inbox set done_at = now(), node = null, session = null, events = ${STRIPPED_INBOX_EVENTS} where key = $1`,
+          [key],
+        );
+        return "ran";
+      }
+      const { backoffMs, maxBackoffMs } = this.#limits;
+      const delayMs = Math.min(maxBackoffMs, backoffMs * 2 ** (attempts - 1));
+      console.error(JSON.stringify({ type: "event_retry", key, attempts, delayMs, reason: retry.reason }));
+      // Only while this run still holds it.
+      const { rowCount } = await this.#db.query(
+        "update event_inbox set node = null, session = null, due_at = now() + $2 * interval '1 millisecond' where key = $1 and done_at is null and session = $3",
+        [key, delayMs, this.#session],
+      );
+      if (rowCount && this.#wake && attempts < this.#limits.attempts) {
+        await this.#wake(key, delayMs).catch((error) => {
+          // The cron's sweep finds it.
+          console.error(JSON.stringify({ type: "inbox_wake_failed", key, error: error instanceof Error ? error.message : String(error) }));
+        });
+      }
+      return "retry";
+    } catch (error) {
+      console.error(JSON.stringify({ type: "inbox_update_failed", key, error: error instanceof Error ? error.message : String(error) }));
+      return retry ? "retry" : "ran";
     }
-    await this.#db
-      .query(
-        "update event_inbox set done_at = now(), events = (select coalesce(jsonb_agg(jsonb_build_object('bot', e->'bot', 'kind', e->'kind')), '[]'::jsonb) from jsonb_array_elements(events) e) where key = $1",
-        [key],
-      )
-      .catch(() => {});
   }
 }
 
@@ -1167,7 +1275,8 @@ export interface WorkerNode {
    * has no timer between requests, so each invocation writes its own before `close` ends the pool. Never throws.
    */
   readonly flushCounters?: () => Promise<void>;
-  dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
+  /** Run one event: what the Dispatcher said (nothing without one), its `retry` for the inbox to act on. */
+  dispatchEvent(event: BotEvent, deliveryKey: string): Promise<Dispatched | void>;
   close(): Promise<void>;
 }
 
@@ -1582,11 +1691,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const flushes: Array<{ name: string; flush: () => Promise<void> }> = [];
 
   // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
-  const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<void> => {
-    if (options.onDispatchEvent) {
-      await options.onDispatchEvent(event, deliveryKey);
-      return;
-    }
+  const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<Dispatched | void> => {
+    if (options.onDispatchEvent) return await options.onDispatchEvent(event, deliveryKey);
     if (dispatcher) {
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
       let result;
@@ -1598,7 +1704,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         if (await settleThrownAlarm(schedules, event, error)) return;
         throw error;
       }
-      if (!result.ran && !result.skipped && !result.recorded) {
+      // One to retry is the inbox's (WorkerInbox, which logs `event_retry`), not a drop.
+      if (!result.ran && !result.skipped && !result.recorded && !result.retry) {
         const expectedDrop =
           result.reason === "the bot is paused" ||
           result.reason === "the bot has no released version" ||
@@ -1613,7 +1720,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }),
         );
       }
-      return;
+      return result;
     }
     if (!workerd) return;
     // Minimal fallback when only `WORKERD` is bound without Postgres/store.
@@ -1643,12 +1750,20 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const lease = db ? new Ownership(db, { node: `${sessionId}-inbox`, ttlMs: INVOCATION_LEASE_MS }) : undefined;
   if (db && lease) {
     const invocation = lease;
+    const jobs = env.JOBS_QUEUE;
     inbox = new WorkerInbox({
       db,
       node: invocation.node,
       session: invocation.sessionId,
       dispatch: dispatchEvent,
       join: () => invocation.join(),
+      // A retry is woken by the queue after its backoff; without one (tests, local), by the cron sweep.
+      ...(jobs
+        ? {
+            wake: (key: string, delayMs: number) =>
+              jobs.send({ kind: "inbox_retry", key }, { delaySeconds: Math.max(1, Math.ceil(delayMs / 1000)) }),
+          }
+        : {}),
     });
   }
 
@@ -3306,7 +3421,7 @@ async function handleSharedInteractions(
       const key = `int:${event.interaction.id}`;
       const work = node.inbox
         ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
-        : node.dispatchEvent({ ...event, delivery: key }, key);
+        : node.dispatchEvent({ ...event, delivery: key }, key).then(() => undefined);
       if (track) track(work);
       return work;
     },
@@ -3419,7 +3534,7 @@ async function handleAppInteractions(
       const key = `int:${appId}:${event.interaction.id}`;
       const work = node.inbox
         ? node.inbox.submit(key, [{ ...event, delivery: key }]).then(() => undefined)
-        : node.dispatchEvent({ ...event, delivery: key }, key);
+        : node.dispatchEvent({ ...event, delivery: key }, key).then(() => undefined);
       if (track) track(work);
       return work;
     },
@@ -5414,6 +5529,8 @@ export async function handleWorkerQueue(
             if (node.schedules && env.JOBS_QUEUE) {
               await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 20_000, claimer: job.wake ? "cf-worker-wake" : `cf-worker-claim-${job.round ?? 0}` });
             }
+          } else if (job.kind === "inbox_retry") {
+            if (node.inbox && typeof job.key === "string") await node.inbox.retry(job.key);
           } else if (job.kind === "schedule") {
             await runScheduleItem(job, message.attempts);
           } else if (job.kind === "schedule_batch") {

@@ -2201,6 +2201,84 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(dispatched, ["bot-q-1"]);
   });
 
+  it("a schedule whose run comes back `retry` is the inbox's: acked, woken after its backoff, and run again by its wake-up", async () => {
+    const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
+    const nowMs = Date.UTC(2026, 10, 26, 15, 0, 0);
+    const enqueued: Array<{ body: any; delaySeconds?: number }> = [];
+    // The inbox's rows, as far as these queries go: written, let go for a retry, taken again.
+    const inboxRows = new Map<string, { events: unknown; attempts: number }>();
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("insert into event_inbox")) {
+        inboxRows.set(String(params![0]), { events: JSON.parse(String(params![1])), attempts: 1 });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith("update event_inbox set node = null, session = null, due_at") && sql.includes("where key = $1")) {
+        return { rows: [], rowCount: inboxRows.has(String(params![0])) ? 1 : 0 };
+      }
+      if (sql.startsWith("update event_inbox set node = $2")) {
+        const row = inboxRows.get(String(params![0]));
+        if (!row) return { rows: [] };
+        row.attempts++;
+        return { rows: [{ events: row.events, attempts: row.attempts }] };
+      }
+      return { rows: [] };
+    });
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "q-sec",
+      JOBS_QUEUE: {
+        async send(body, options) { enqueued.push({ body, delaySeconds: options?.delaySeconds }); },
+        async sendBatch(items) { for (const item of items) enqueued.push({ body: item.body, delaySeconds: item.delaySeconds }); },
+      },
+    };
+    const event = { kind: "schedule", bot: "bot-fail", name: "hourly-post", guild: "111222333444555666", at: nowMs, scheduledAt: nowMs, data: {} };
+    const acked: string[] = [];
+    const retried: string[] = [];
+    const dispatched: string[] = [];
+    let hiccup = true;
+    const options = {
+      db,
+      // The Dispatcher's answer when the bot's run hit a store, workerd or database hiccup.
+      onDispatchEvent: async (ev: { bot: string }) => {
+        if (hiccup) return { ran: false as const, reason: "Workerd sandbox connection closed", retry: true };
+        dispatched.push(ev.bot);
+      },
+    };
+
+    const first = await handleWorkerQueue(
+      {
+        queue: "camel-bots-jobs",
+        messages: [{ id: "m1", timestamp: new Date(nowMs), body: { kind: "schedule", key: "fail-key", events: [event] } as any, attempts: 1, ack: () => acked.push("m1"), retry: () => retried.push("m1") }],
+        ackAll() {},
+        retryAll() {},
+      },
+      env,
+      undefined,
+      options,
+    );
+    // Before, a `retry` from the dispatcher was marked done: the schedule's run was lost.
+    assert.equal(first.acked, 1);
+    assert.equal(retried.length, 0);
+    // A copy: assert.deepEqual narrows what it is given to the literal's type.
+    assert.deepEqual([...enqueued], [{ body: { kind: "inbox_retry", key: "fail-key" }, delaySeconds: 1 }]);
+
+    hiccup = false;
+    const woken = await handleWorkerQueue(
+      {
+        queue: "camel-bots-jobs",
+        messages: [{ id: "m2", timestamp: new Date(nowMs), body: enqueued[0]!.body, attempts: 1, ack: () => acked.push("m2"), retry: () => retried.push("m2") }],
+        ackAll() {},
+        retryAll() {},
+      },
+      env,
+      undefined,
+      options,
+    );
+    assert.equal(woken.acked, 1);
+    assert.deepEqual(acked, ["m1", "m2"]);
+    assert.deepEqual(dispatched, ["bot-fail"]);
+    assert.equal(inboxRows.get("fail-key")!.attempts, 2);
+  });
+
   it("runWorkerScheduled enqueues ops_spend_refresh every 5 minutes and handleWorkerQueue refreshes camelrun_usage_daily", async () => {
     const { handleWorkerQueue } = await import("../cloudflare-worker/src/index.ts");
     const queries: Array<{ sql: string; params?: unknown[] }> = [];

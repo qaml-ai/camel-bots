@@ -168,7 +168,9 @@ export type WorkerQueueJob =
   /** Previews' alarms due (camel-builder's test channel: src/app/preview-schedules.ts due → Bots.firePreviewAlarm). */
   | { kind: "preview_alarms" }
   | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
-  | { kind: "builder_dm_tick" };
+  | { kind: "builder_dm_tick" }
+  /** Try an `event_inbox` row again after a retry's backoff (WorkerInbox.retry). */
+  | { kind: "inbox_retry"; key: string };
 
 /**
  * Pack schedule dispatch items into compact queue messages (up to `packSize` items per ~4 KB message,
