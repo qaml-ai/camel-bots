@@ -98,3 +98,32 @@ test("the repair puts back each dropped alarm once, with the drop's data or the 
   assert.deepEqual([later.armed, later.skipped.repaired], [1, 2]);
   assert.deepEqual((await db.query("select data from bot_schedules where bot = 'live' and name = 'chain:1'")).rows, [{ data: { round: 9 } }]);
 });
+
+test("a window of 1,500 drops is repaired in pages, each drop once, however many pages or re-runs", async () => {
+  const { db, repair, dropped } = await setup();
+  await db.query("insert into ops_events (kind, subject, detail, at) select 'alarm_dropped', 'live', jsonb_build_object('name', 'c:' || g, 'attempts', 10), '2026-11-26T00:00:00Z'::timestamptz + g * interval '1 second' from generate_series(1, 1500) g");
+  await db.query("insert into ops_events (kind, subject, detail, at) select 'alarm_dropped', 'paused', jsonb_build_object('name', 'p:' || g), '2026-11-26T03:00:00Z'::timestamptz + g * interval '1 second' from generate_series(1, 30) g");
+  const by = { by: "operator", via: "test" };
+  const sweep = async (dryRun: boolean, extra: { limit?: number; budgetMs?: number } = {}) => {
+    const total = { candidates: 0, armed: 0, notLive: 0, repaired: 0, rearmed: 0, pages: 0 };
+    let after: string | undefined;
+    for (;;) {
+      const view = await repair.repair({ dryRun, since: SINCE, ...(after ? { after } : {}), ...extra, ...by });
+      total.candidates += view.candidates; total.armed += view.armed; total.notLive += view.skipped.notLive; total.repaired += view.skipped.repaired; total.rearmed += view.skipped.rearmed; total.pages++;
+      if (!view.more) return total;
+      assert.ok(view.next && view.next !== after, "a page moves the cursor on");
+      after = view.next;
+    }
+  };
+  const dry = await sweep(true);
+  assert.deepEqual(dry, { candidates: 1530, armed: 1500, notLive: 30, repaired: 0, rearmed: 0, pages: 8 });
+  assert.equal((await db.query("select count(*)::int as n from ops_events where kind = 'alarm_repaired'")).rows[0].n, 0);
+  // The default page is 200; a tiny time budget makes a run hand over a cursor early, and the sweep still ends with each drop put back once.
+  const run = await sweep(false, { budgetMs: 0 });
+  assert.equal(run.armed, 1500);
+  assert.equal(run.candidates, 1530);
+  assert.equal((await db.query("select count(*)::int as n from bot_schedules where bot = 'live'")).rows[0].n, 1500);
+  assert.equal((await db.query("select count(distinct detail->>'name')::int as n from ops_events where kind = 'alarm_repaired'")).rows[0].n, 1500);
+  const again = await sweep(false);
+  assert.deepEqual([again.armed, again.repaired], [0, 1500]);
+});

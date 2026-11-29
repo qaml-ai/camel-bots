@@ -562,19 +562,21 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   async function repairAlarms(request: Request): Promise<Response> {
     if (!config.alarmRepair) return json({ error: "the alarm repair is off on this node" }, 503);
     if (request.method !== "POST") return json({ error: "POST /ops/repair/alarms" }, 405);
-    const body = await request.json().catch(() => null) as { dryRun?: unknown; since?: unknown; bot?: unknown; reason?: unknown } | null;
+    const body = await request.json().catch(() => null) as { dryRun?: unknown; since?: unknown; bot?: unknown; reason?: unknown; after?: unknown; limit?: unknown } | null;
     const since = body && typeof body.since === "string" ? new Date(body.since) : undefined;
     if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.dryRun !== "boolean"
       || (body.since !== undefined && (typeof body.since !== "string" || Number.isNaN(since!.getTime())))
       || (body.bot !== undefined && (typeof body.bot !== "string" || !body.bot.trim()))
+      || (body.after !== undefined && (typeof body.after !== "string" || body.after.length > 2000))
+      || (body.limit !== undefined && (!Number.isInteger(body.limit) || (body.limit as number) < 1))
       || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000))) {
-      return json({ error: "a JSON body: {\"dryRun\": true or false, \"since\": \"<ISO time, optional: 2026-11-24>\", \"bot\": \"<id, optional>\", \"reason\": \"<why, optional>\"}" }, 400);
+      return json({ error: "a JSON body: {\"dryRun\": true or false, \"after\": \"<the previous page's next, optional>\", \"limit\": <candidates per page, optional>, \"since\": \"<ISO time, optional: 2026-11-24>\", \"bot\": \"<id, optional>\", \"reason\": \"<why, optional>\"}" }, 400);
     }
     const dryRun = body.dryRun;
     const reason = (body.reason as string | undefined)?.trim() || undefined;
     try {
-      const view = await config.alarmRepair.repair({ dryRun, ...(since ? { since } : {}), ...(body.bot ? { bot: (body.bot as string).trim() } : {}), by: "operator", via: "ops-api", ...(reason ? { reason } : {}) });
-      if (!dryRun) await opsEvent(db, "alarms_repaired", null, { by: "operator", via: "ops-api", reason: reason ? scrub(reason, 1000) : null, since: view.since, candidates: view.candidates, armed: view.armed, skipped: view.skipped, refused: view.refused.length }, config.node ?? null);
+      const view = await config.alarmRepair.repair({ dryRun, ...(since ? { since } : {}), ...(body.bot ? { bot: (body.bot as string).trim() } : {}), ...(body.after ? { after: body.after as string } : {}), ...(body.limit ? { limit: body.limit as number } : {}), by: "operator", via: "ops-api", ...(reason ? { reason } : {}) });
+      if (!dryRun) await opsEvent(db, "alarms_repaired", null, { by: "operator", via: "ops-api", reason: reason ? scrub(reason, 1000) : null, since: view.since, more: view.more, candidates: view.candidates, armed: view.armed, skipped: view.skipped, refused: view.refused.length }, config.node ?? null);
       return json(view);
     } catch (error) {
       console.error(JSON.stringify({ type: "ops_api_failed", command: "repair/alarms", error: (error as Error).message }));

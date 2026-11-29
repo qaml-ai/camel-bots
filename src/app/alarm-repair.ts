@@ -10,6 +10,10 @@ export const ALARM_REPAIR_SINCE = new Date("2026-11-24T00:00:00Z");
 /** The put-back alarms fire from 2 s on, one a second, so a chain's first run never lands on every chain at once. */
 export const ALARM_REPAIR_STAGGER = { firstMs: 2_000, stepMs: 1_000, spreadSeconds: 300 } as const;
 
+/** Candidates per call, and the time one call spends putting alarms back before it hands over a cursor. */
+export const ALARM_REPAIR_PAGE = 200;
+export const ALARM_REPAIR_BUDGET_MS = 20_000;
+
 export interface AlarmRepairBy {
   by: string;
   via: string;
@@ -41,6 +45,9 @@ export interface AlarmRepairView {
   refused: Array<{ bot: string; name: string; error: string }>;
   perBot: Array<{ bot: string; botName: string | null; alarms: number; drops: number }>;
   sample: DroppedAlarm[];
+  /** More candidates follow this page: call again with `after` = `next` (the counts above are this page's alone). */
+  more: boolean;
+  next: string | null;
 }
 
 interface CandidateRow {
@@ -87,9 +94,15 @@ export class AlarmRepair {
     this.node = options.node ?? null;
   }
 
-  async repair(options: { dryRun: boolean; since?: Date; bot?: string } & AlarmRepairBy): Promise<AlarmRepairView> {
+  async repair(options: { dryRun: boolean; since?: Date; bot?: string; after?: string; limit?: number; budgetMs?: number } & AlarmRepairBy): Promise<AlarmRepairView> {
+    const started = Date.now();
     const since = options.since ?? ALARM_REPAIR_SINCE;
-    const { rows } = await this.db.query<CandidateRow>(`
+    const limit = Math.max(1, Math.min(options.limit ?? ALARM_REPAIR_PAGE, 1000));
+    const budgetMs = options.budgetMs ?? ALARM_REPAIR_BUDGET_MS;
+    const cursor = options.after ? decodeCursor(options.after) : null;
+    // 1 of 3: the distinct (bot, name, guild) dropped since, at their latest drop, one keyset page of them (ordered by
+    // drop time, bot, name, guild). Reads only ops_events_kind_at; no per-candidate lookups.
+    const { rows: page } = await this.db.query<CandidateRow & { at_text: string }>(`
       with dropped as (
         select e.at, e.subject as bot, e.detail->>'name' as name, e.detail->>'guild' as guild, e.detail->'data' as data,
           coalesce(e.detail->>'reason', case when (e.detail->>'taken')::boolean then 'taken' when (e.detail->>'failed')::boolean then 'failed' else 'attempts' end) as reason
@@ -99,61 +112,113 @@ export class AlarmRepair {
         select distinct on (bot, name, guild) bot, name, guild, at, reason, data, count(*) over (partition by bot, name, guild)::int as drops
         from dropped order by bot, name, guild, at desc
       )
-      select l.bot, l.name, l.guild, l.at, l.reason, l.data, l.drops,
-        (select d.name from discord_bots d where d.bot = l.bot) as bot_name,
-        exists (select 1 from bot_releases r where r.bot = l.bot) as released,
-        (select b.paused from app_bots b where b.bot = l.bot) as paused,
-        exists (select 1 from bot_schedules s where s.bot = l.bot and s.name = l.name and s.guild is not distinct from l.guild) as has_row,
-        exists (select 1 from bot_events ev where ev.bot = l.bot and ev.kind = 'schedule' and ev.name = l.name and ev.at > l.at) as ran_since,
-        (select p.payload->'data' from bot_event_payloads p where p.bot = l.bot and p.kind = 'schedule' and p.name = l.name and p.payload->>'once' = 'true' order by p.at desc limit 1) as payload_data,
-        (select p.payload->>'guild' from bot_event_payloads p where p.bot = l.bot and p.kind = 'schedule' and p.name = l.name and p.payload->>'once' = 'true' order by p.at desc limit 1) as payload_guild
-      from latest l order by l.at, l.bot, l.name`, [since, options.bot ?? null]);
-    const { rows: done } = await this.db.query<{ bot: string; name: string; dropped_at: string }>(
-      "select subject as bot, detail->>'name' as name, detail->>'droppedAt' as dropped_at from ops_events where kind = 'alarm_repaired' and detail->>'repair' = $1 and at >= $2",
-      [ALARM_CHAIN_REPAIR, since]);
+      select l.bot, l.name, l.guild, l.at, l.at::text as at_text, l.reason, l.data, l.drops
+      from latest l
+      where $3::timestamptz is null or (l.at, l.bot, l.name, coalesce(l.guild, '')) > ($3::timestamptz, $4::text, $5::text, $6::text)
+      order by l.at, l.bot, l.name, coalesce(l.guild, '') limit $7`,
+      [since, options.bot ?? null, cursor?.at ?? null, cursor?.bot ?? "", cursor?.name ?? "", cursor?.guild ?? "", limit + 1]);
+    let more = page.length > limit;
+    const rows = page.slice(0, limit);
+
+    // 2 of 3: set-based facts about the page's bots and alarms: liveness, a row of that name now, put back already.
+    const facts = new Map<number, { bot_name: string | null; released: boolean; paused: boolean | null; has_row: boolean }>();
+    if (rows.length) {
+      const { rows: found } = await this.db.query<{ i: number; bot_name: string | null; released: boolean; paused: boolean | null; has_row: boolean }>(`
+        select c.i::int as i,
+          (select d.name from discord_bots d where d.bot = c.bot) as bot_name,
+          exists (select 1 from bot_releases r where r.bot = c.bot) as released,
+          (select b.paused from app_bots b where b.bot = c.bot) as paused,
+          exists (select 1 from bot_schedules s where s.bot = c.bot and s.name = c.name and s.guild is not distinct from c.guild) as has_row
+        from unnest($1::text[], $2::text[], $3::text[]) with ordinality as c(bot, name, guild, i)`,
+        [rows.map(row => row.bot), rows.map(row => row.name), rows.map(row => row.guild)]);
+      for (const row of found) facts.set(row.i - 1, row);
+    }
+    const bots = [...new Set(rows.map(row => row.bot))];
+    const { rows: done } = bots.length ? await this.db.query<{ bot: string; name: string; dropped_at: string }>(
+      "select subject as bot, detail->>'name' as name, detail->>'droppedAt' as dropped_at from ops_events where kind = 'alarm_repaired' and subject = any($1::text[]) and at >= $2 and detail->>'repair' = $3",
+      [bots, since, ALARM_CHAIN_REPAIR]) : { rows: [] };
     const repaired = new Set(done.map(row => `${row.bot}\n${row.name}\n${row.dropped_at}`));
 
-    const view: AlarmRepairView = { dryRun: options.dryRun, since: since.toISOString(), candidates: rows.length, armed: 0, skipped: { notLive: 0, rearmed: 0, repaired: 0 }, refused: [], perBot: [], sample: [] };
-    const toArm: Array<CandidateRow & { droppedAt: string; data: unknown; guild: string | null }> = [];
-    for (const row of rows) {
+    // 3 of 3, for the survivors only: ran a schedule event of that name since the drop (one indexed probe each), and the
+    // latest captured event's data for those whose drop carried none.
+    const survivors: number[] = [];
+    rows.forEach((row, i) => {
+      const fact = facts.get(i)!;
+      if (fact.released && fact.paused === false && !fact.has_row && !repaired.has(`${row.bot}\n${row.name}\n${row.at.toISOString()}`)) survivors.push(i);
+    });
+    const extra = new Map<number, { ran_since: boolean; payload_data: unknown; payload_guild: string | null }>();
+    if (survivors.length) {
+      const { rows: found } = await this.db.query<{ i: number; ran_since: boolean; payload_data: unknown; payload_guild: string | null }>(`
+        select c.i::int as i,
+          exists (select 1 from bot_events ev where ev.bot = c.bot and ev.kind = 'schedule' and ev.name = c.name and ev.at > c.at) as ran_since,
+          p.payload->'data' as payload_data, p.payload->>'guild' as payload_guild
+        from unnest($1::text[], $2::text[], $3::timestamptz[], $4::boolean[]) with ordinality as c(bot, name, at, need, i)
+        left join lateral (select pp.payload from bot_event_payloads pp where c.need and pp.bot = c.bot and pp.kind = 'schedule' and pp.name = c.name and pp.payload->>'once' = 'true' order by pp.at desc limit 1) p on true`,
+        [survivors.map(i => rows[i]!.bot), survivors.map(i => rows[i]!.name), survivors.map(i => rows[i]!.at_text), survivors.map(i => rows[i]!.data === null || rows[i]!.data === undefined)]);
+      for (const row of found) extra.set(survivors[row.i - 1]!, row);
+    }
+
+    const view: AlarmRepairView = { dryRun: options.dryRun, since: since.toISOString(), candidates: 0, armed: 0, skipped: { notLive: 0, rearmed: 0, repaired: 0 }, refused: [], perBot: [], sample: [], more: false, next: null };
+    const armed: Array<{ bot: string; botName: string | null; name: string; guild: string | null; droppedAt: string; reason: string; drops: number; hasData: boolean }> = [];
+    let answered = 0;
+    for (const [index, base] of rows.entries()) {
+      // Out of time: stop before this alarm; the next page starts after the one before it, so nothing is counted twice.
+      if (!options.dryRun && index > 0 && Date.now() - started > budgetMs) { more = true; break; }
+      answered = index + 1;
+      view.candidates++;
+      const row = { ...base, ...facts.get(index)!, ...(extra.get(index) ?? { ran_since: false, payload_data: null, payload_guild: null }) } as CandidateRow;
       const droppedAt = row.at.toISOString();
       if (!row.released || row.paused !== false) { view.skipped.notLive++; continue; }
       if (repaired.has(`${row.bot}\n${row.name}\n${droppedAt}`)) { view.skipped.repaired++; continue; }
       if (row.has_row || row.ran_since) { view.skipped.rearmed++; continue; }
       const data = row.data !== null && row.data !== undefined ? row.data : row.payload_data ?? null;
-      toArm.push({ ...row, droppedAt, data, guild: row.guild ?? row.payload_guild ?? null });
+      const guild = row.guild ?? row.payload_guild ?? null;
+      if (!options.dryRun) {
+        const delayMs = ALARM_REPAIR_STAGGER.firstMs + (((cursor?.armed ?? 0) + view.armed) % ALARM_REPAIR_STAGGER.spreadSeconds) * ALARM_REPAIR_STAGGER.stepMs;
+        const fireAt = new Date(Date.now() + delayMs);
+        try {
+          await this.schedules.at(row.bot, row.name, delayMs, data ?? undefined, guild);
+        } catch (error) {
+          // The bot's alarms are full (SCHEDULE_LIMITS.alarmsPerBot), or the name is a manifest schedule's now: its words.
+          if (!(error instanceof HostError)) throw error;
+          view.refused.push({ bot: row.bot, name: row.name, error: error.message });
+          continue;
+        }
+        await this.db.query("insert into ops_events (kind, subject, detail, node) values ('alarm_repaired', $1, $2, $3)", [row.bot, {
+          name: row.name, guild, droppedAt, repair: ALARM_CHAIN_REPAIR, fireAt: fireAt.toISOString(), hadData: data !== null,
+          by: options.by, via: options.via, ...(options.reason ? { reason: scrub(options.reason, 1000) } : {}),
+        }, this.node]);
+        console.log(JSON.stringify({ type: "alarm_repaired", repair: ALARM_CHAIN_REPAIR, bot: row.bot, name: row.name, droppedAt, fireAt: fireAt.toISOString() }));
+      }
+      view.armed++;
+      armed.push({ bot: row.bot, botName: row.bot_name, name: row.name, guild, droppedAt, reason: row.reason, drops: row.drops, hasData: data !== null });
     }
     const perBot = new Map<string, { bot: string; botName: string | null; alarms: number; drops: number }>();
-    for (const row of toArm) {
-      const entry = perBot.get(row.bot) ?? { bot: row.bot, botName: row.bot_name, alarms: 0, drops: 0 };
+    for (const row of armed) {
+      const entry = perBot.get(row.bot) ?? { bot: row.bot, botName: row.botName, alarms: 0, drops: 0 };
       entry.alarms++;
       entry.drops += row.drops;
       perBot.set(row.bot, entry);
     }
     view.perBot = [...perBot.values()].sort((a, b) => b.drops - a.drops || a.bot.localeCompare(b.bot)).slice(0, 100);
-    view.sample = toArm.slice(0, 20).map(row => ({ bot: row.bot, botName: row.bot_name, name: row.name, guild: row.guild, droppedAt: row.droppedAt, reason: row.reason, drops: row.drops, hasData: row.data !== null }));
-    if (options.dryRun) {
-      view.armed = toArm.length;
-      return view;
-    }
-    for (const [index, row] of toArm.entries()) {
-      const delayMs = ALARM_REPAIR_STAGGER.firstMs + (index % ALARM_REPAIR_STAGGER.spreadSeconds) * ALARM_REPAIR_STAGGER.stepMs;
-      const fireAt = new Date(Date.now() + delayMs);
-      try {
-        await this.schedules.at(row.bot, row.name, delayMs, row.data ?? undefined, row.guild);
-      } catch (error) {
-        // The bot's alarms are full (SCHEDULE_LIMITS.alarmsPerBot), or the name is a manifest schedule's now: its words.
-        if (!(error instanceof HostError)) throw error;
-        view.refused.push({ bot: row.bot, name: row.name, error: error.message });
-        continue;
-      }
-      await this.db.query("insert into ops_events (kind, subject, detail, node) values ('alarm_repaired', $1, $2, $3)", [row.bot, {
-        name: row.name, guild: row.guild, droppedAt: row.droppedAt, repair: ALARM_CHAIN_REPAIR, fireAt: fireAt.toISOString(), hadData: row.data !== null,
-        by: options.by, via: options.via, ...(options.reason ? { reason: scrub(options.reason, 1000) } : {}),
-      }, this.node]);
-      console.log(JSON.stringify({ type: "alarm_repaired", repair: ALARM_CHAIN_REPAIR, bot: row.bot, name: row.name, droppedAt: row.droppedAt, fireAt: fireAt.toISOString() }));
-      view.armed++;
+    view.sample = armed.slice(0, 20);
+    view.more = more;
+    if (more && answered > 0) {
+      const last = rows[answered - 1]!;
+      view.next = encodeCursor({ at: last.at_text, bot: last.bot, name: last.name, guild: last.guild ?? "", armed: (cursor?.armed ?? 0) + view.armed });
+    } else if (more) {
+      view.next = options.after ?? null;
     }
     return view;
   }
+}
+
+interface Cursor { at: string; bot: string; name: string; guild: string; armed: number }
+const encodeCursor = (cursor: Cursor): string => Buffer.from(JSON.stringify(cursor)).toString("base64url");
+function decodeCursor(text: string): Cursor {
+  try {
+    const value = JSON.parse(Buffer.from(text, "base64url").toString());
+    if (typeof value?.at === "string" && typeof value.bot === "string" && typeof value.name === "string" && typeof value.guild === "string" && Number.isFinite(value.armed)) return value;
+  } catch { /* falls through */ }
+  throw new Error("after is not a cursor this repair gave");
 }

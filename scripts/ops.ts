@@ -527,7 +527,28 @@ const commands: Record<string, () => Promise<void> | void> = {
       const alarmWords = [bot, ...words].filter((word): word is string => word !== undefined);
       if (alarmWords.some(word => word.startsWith("--"))) die("usage: scripts/ops.ts repair alarms [--dry-run] [--since <ISO>] [--bot <id>] [reason...]");
       const why = alarmWords.join(" ") || reason || "";
-      const result = await get("repair/alarms", { method: "POST", body: { dryRun: dryRunAsked, ...(since ? { since } : {}), ...(botFlag ? { bot: botFlag } : {}), ...(why ? { reason: why } : {}) } }, 300_000);
+      // One page (200 alarms, 20 s) per call: loop until `more` is false, adding each page's counts. Idempotent per drop, so a re-run resumes.
+      const result: any = { dryRun: dryRunAsked, since: "", candidates: 0, armed: 0, skipped: { notLive: 0, rearmed: 0, repaired: 0 }, refused: [], perBot: [], sample: [] };
+      const perBot = new Map<string, any>();
+      let after: string | undefined;
+      for (let pages = 1; ; pages++) {
+        const page = await get("repair/alarms", { method: "POST", body: { dryRun: dryRunAsked, ...(since ? { since } : {}), ...(botFlag ? { bot: botFlag } : {}), ...(why ? { reason: why } : {}), ...(after ? { after } : {}) } }, 300_000);
+        result.since = page.since;
+        result.candidates += page.candidates; result.armed += page.armed;
+        for (const key of ["notLive", "rearmed", "repaired"] as const) result.skipped[key] += page.skipped[key];
+        result.refused.push(...page.refused);
+        for (const row of page.perBot) {
+          const entry = perBot.get(row.bot) ?? { bot: row.bot, botName: row.botName, alarms: 0, drops: 0 };
+          entry.alarms += row.alarms; entry.drops += row.drops;
+          perBot.set(row.bot, entry);
+        }
+        if (result.sample.length < 20) result.sample.push(...page.sample.slice(0, 20 - result.sample.length));
+        if (!asJson) console.error(`page ${pages}: ${page.candidates} alarms, ${page.armed} ${page.dryRun ? "would be put back" : "put back"}${page.more ? "" : " (last)"}`);
+        if (!page.more) break;
+        if (!page.next || page.next === after) die("the repair made no progress; run it again");
+        after = page.next;
+      }
+      result.perBot = [...perBot.values()].sort((a, b) => b.drops - a.drops || a.bot.localeCompare(b.bot)).slice(0, 100);
       if (asJson) return void console.log(JSON.stringify(result, null, 2));
       console.log(`${result.dryRun ? "A dry run: nothing changed." : "Done."} Alarms dropped since ${result.since}: ${result.candidates}; ${result.dryRun ? "would put back" : "put back"} ${result.armed}; skipped ${result.skipped.notLive} (bot not live), ${result.skipped.rearmed} (set again since), ${result.skipped.repaired} (put back already); refused ${result.refused.length}.`);
       table("per bot (most drops first)", result.perBot, 50);

@@ -242,6 +242,7 @@ export const repairAlarmsInput = z.object({
   dry_run: z.boolean().describe("true: read only and say what it would put back (counts, per bot, a sample of 20); false: put the alarms back"),
   since: z.string().datetime().optional().describe("Look at alarms dropped from this time on (ISO); 2026-11-24T00:00:00Z by default, the first drops"),
   bot: z.string().trim().min(1).max(100).optional().describe("One bot's id, to narrow the repair"),
+  after: z.string().max(2000).optional().describe("The `next` of the previous page: a call handles one page (200 alarms, 20 s); while `more` is true, call again with `after` = `next`"),
   reason: z.string().trim().min(1).max(1000).describe("Why, and who asked: recorded with your signed-in identity"),
 }).strict();
 
@@ -263,8 +264,8 @@ function repairAlarmsTool(db: Db, repair: AlarmRepair, team: string[], allowed: 
         [args.bot ?? null, { by: user, via: "mcp", bot: args.bot ?? null, dry_run: args.dry_run, since: args.since ?? null, reason: scrub(args.reason, 1000) }, node ?? null]);
       const outcome = (detail: Record<string, unknown>) => db.query("update ops_events set detail = detail || $2::jsonb where id = $1", [audit.id, JSON.stringify(detail)]);
       try {
-        const view = await repair.repair({ dryRun: args.dry_run, ...(args.since ? { since: new Date(args.since) } : {}), ...(args.bot ? { bot: args.bot } : {}), by: user, via: "ops-mcp", reason: args.reason });
-        await outcome({ outcome: "ok", candidates: view.candidates, armed: view.armed, skipped: view.skipped, refused: view.refused.length }).catch(() => {});
+        const view = await repair.repair({ dryRun: args.dry_run, ...(args.since ? { since: new Date(args.since) } : {}), ...(args.bot ? { bot: args.bot } : {}), ...(args.after ? { after: args.after } : {}), by: user, via: "ops-mcp", reason: args.reason });
+        await outcome({ outcome: "ok", more: view.more, candidates: view.candidates, armed: view.armed, skipped: view.skipped, refused: view.refused.length }).catch(() => {});
         return { ...view };
       } catch (error) {
         await outcome({ outcome: "failed", error: scrub(error, 200) }).catch(() => {});
