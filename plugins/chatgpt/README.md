@@ -106,12 +106,10 @@ The package is ready except for the demo video, the domain token and the reviewe
    - support: `https://camelai.com/support` (exists).
 2. **Identity.** Use the same OpenAI platform org as camelRun (camelQA, "Default project", already verified for app
    submission).
-3. **Reviewer account.** Made with `infra/reviewer.sh`, which keeps the password in a 0600 file and sends only its
-   hash to a nodes task (ECS Exec):
-   ```sh
-   infra/reviewer.sh chatgpt-review@camelai.com   # generates ~/.config/camel-bots/password-chatgpt-review, sets it
-   infra/reviewer.sh list
-   ```
+3. **Reviewer account.** Use an existing password account and verify it can sign in at
+   `https://bots.camelai.com/auth/password`. The legacy [reviewer wrapper](../../infra/reviewer.sh) required a
+   running ECS task. Provisioning and resets need an operator decision, and the team ops MCP currently has no
+   reviewer-account tool.
    Keep the password in the password manager. Then create the demo bot the review cases use (greeter, built and
    published), and walk the reviewers' path end to end:
    ```sh

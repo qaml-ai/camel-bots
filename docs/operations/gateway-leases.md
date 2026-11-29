@@ -1,6 +1,14 @@
-# Leased gateways: Discord connections spread over gateway nodes
+# Discord gateway operations and legacy Node leases
 
-For operators and contributors. With `DISCORD_SHARDS=leased`, every task of the `camel-bots-gateway` service runs a
+Production runs the shared Discord shards in `SharedGatewayDO` and own-app connections in `AppGatewayPoolDO`.
+Use the ops MCP's `errors` tool, `scripts/ops.ts apps` and Workers Logs for `camel-bots-worker`. The authenticated HTTP endpoint
+`GET /ops/gateways` reports Durable Object gateway status. Deploy and roll back through the Worker procedures in the
+[operations runbook](README.md#deploys). After a release that changes a gateway, check that a team bot receives and
+responds to a real Discord message. The Deploy workflow checks HTTP and database health.
+
+## Node lease design
+
+In the former ECS setup, with `DISCORD_SHARDS=leased`, every task of the `camel-bots-gateway` service ran a
 share of the Discord gateway connections: the shared camel app's shards and the own apps' connections. When a task
 drains (a deploy, a scale-in) or dies, the others take its share over. Code: `src/discord/gateway-leases.ts`, its use in
 `src/app/node.ts` (shared shards) and `src/discord/app-gateways.ts` (own apps). Tables: `migrations/092_gateway_leases.sql`.
@@ -42,17 +50,7 @@ Before this, one task held every connection (`DISCORD_SHARDS=all`), and `gateway
 The nodes service stays `DISCORD_SHARDS=none`. Gateway tasks whose bots send little take little of the shared app's
 REST limit: each node's part follows the rates the nodes publish (src/discord/rest.ts `globalAllowance`).
 
-## Turning it on
-
-1. Deploy the code (this is a no-op while `DISCORD_SHARDS` is `all`).
-2. Set the gateway service's `DISCORD_SHARDS` to `leased`, and `gateway_count` to 2 or more (infra/terraform). Apply,
-   then deploy, so the new task definition rolls out. While the old static task overlaps the new leased tasks, every
-   event is received twice and run once.
-
-**Rollback:** set `DISCORD_SHARDS=all` and `gateway_count=1` again. A static task ignores the leases. While the two
-overlap, events are again received twice and run once.
-
-## What to look at
+## Node logs and diagnostics
 
 | Log line | Meaning |
 |---|---|
@@ -69,8 +67,8 @@ select l.unit, l.node, l.taken_at, n.expires_at > now() as live
 from gateway_leases l left join nodes n on n.node = l.node and n.session = l.session order by l.node, l.unit;
 ```
 
-After every deploy, the deploy check (`infra/ecs-deploy.sh`, src/ops/deploy-check.ts) reports how late gateway
-messages were during the rollout and fails the deploy if any was lost or reached the inbox more than 15 s late. A
+The ECS deploy check (src/ops/deploy-check.ts) reported how late gateway messages were during the rollout and
+failed the deploy if any was lost or reached the inbox more than 15 s late. In the Node runtime, a
 drain's `drain_phase` line with `"phase":"gateways_released"` says when its last lease went (`ms` after SIGTERM):
 under a second or two.
 

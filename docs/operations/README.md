@@ -1,13 +1,12 @@
 # Operating camel-bots
 
-Production is https://bots.camelai.com: two ECS Fargate services (`camel-bots`, the nodes; `camel-bots-gateway`, the
-shared app's gateway) in AWS account 904534089871, us-west-2, with one RDS Postgres, an S3 snapshots bucket and an
-ALB behind Cloudflare. Infrastructure: [infra/terraform/README.md](../../infra/terraform/README.md). Every merge to
-main deploys itself once CI passes.
+Production serves `bots.camelai.com` and `bots-next.camelai.com` from `camel-bots-worker`, the Cloudflare control
+plane. `camel-bots-workerd` runs bot code and SQLite in Durable Objects. `camel-bots-voice` runs Discord voice media in
+per-guild containers. The control plane uses PlanetScale Postgres through Hyperdrive and stores blobs in R2.
+[Production Worker settings](../../cloudflare-worker/wrangler.jsonc)
 
-**Operators** are the people with production AWS access. They run the ops CLI, `infra/apply.sh`, `infra/secrets.sh`
-and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
-([AGENTS.md](../../AGENTS.md)). They never fetch credentials. When a step needs credentials, they ask an operator.
+Use the team ops MCP for application diagnostics and Cloudflare for Worker deployments and logs. Operators use the
+[Terraform guard](../../infra/terraform/README.md#plan-and-apply) to manage retained AWS infrastructure.
 
 ## Runbooks
 
@@ -17,9 +16,9 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [triage-agent.md](triage-agent.md) | Working with camel-triage, the agent that files GitHub issues from the findings: its rules, settings, record, kill switch |
 | [../rewards.md](../rewards.md) | Earned credits: `CREDIT_REWARDS` on by default, monthly budget, caps, notices, reports and block/unblock |
 | [../referrals.md](../referrals.md) | Referral credits: `REFERRALS` off/team/on, `REFERRALS_MONTHLY_USD`, reports, review signals and rollout |
-| [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the smoke bot, what catches a broken rollout |
-| [gateway-leases.md](gateway-leases.md) | Running more than one gateway task (`DISCORD_SHARDS=leased`): who holds which Discord connection, what moves on a deploy or crash, turning it on and back off |
-| [deploy-safety.md](deploy-safety.md) | Changing anything about how nodes start, drain or hand bots over; judging whether a deploy can lose or repeat an event |
+| [staged-rollouts.md](staged-rollouts.md) | Turning on a risky flag (team first, then everyone), the Worker health checks and how to verify a feature |
+| [gateway-leases.md](gateway-leases.md) | How the Worker gateway owns Discord connections. Includes the historical Node lease design |
+| [deploy-safety.md](deploy-safety.md) | Historical Node design for how nodes start, drain and hand bots over |
 | [twitch.md](twitch.md) | Twitch for bots: camel's Twitch app, its EventSub subscriptions and webhook, limits, turning it on |
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [roblox.md](roblox.md) | ctx.roblox and the Roblox link page: turning on Roblox's sign-in (its OAuth app and secrets), rate limits, what is kept |
@@ -35,182 +34,89 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |
 | [The About me line test](#the-about-me-line-test) | Reading the "Try /camel create" test, or turning it off (`BIO_TEST=off`) |
 | [../ci.md](../ci.md) | CI or Deploy failed; a flaky test |
-| [infra/terraform/README.md](../../infra/terraform/README.md) | Infrastructure: what exists, scaling, the camelRun tenant and its limits, logs, costs |
+| [infra/terraform/README.md](../../infra/terraform/README.md) | Retained AWS infrastructure, its guards, and the former ECS architecture |
 
 ## Who can see what
 
 | Surface | What | Who, and how |
 |---|---|---|
-| `scripts/ops.ts` | Production as tables (observability.md, "Commands"). Read-only, except `reply` (reaches a user) and `budget <user> <usd>` (changes their bots' spend) | Operators: `scripts/ops.ts login` reads `camel-bots/OPS_TOKEN` from Secrets Manager into `~/.config/camel-bots/ops-token` (0600) |
-| `/ops` page | The team's dashboard in the web app: growth, usage, support, health | The team's Discord accounts (`OPS_MCP_USERS`), signed in |
-| `/ops/mcp` | The same rows as MCP tools, for claude.ai (the **camelBots ops** connector) | The same accounts, through the connector's sign-in with Discord |
-| `GET /api/ops/:tool` | The same rows for a scheduled agent, with a bearer `OPS_READ_TOKEN` (not `spend` or `blockers`) | Whoever was given a read token. Off unless set |
-| CloudWatch, ECS, RDS | Logs, metrics, tasks | Operators' AWS credentials |
+| `/ops/mcp` | Production data and audited operator actions | Team accounts, through the **camelBots ops** connector's Discord sign-in |
+| `/ops` page | The team's dashboard in the web app for growth, usage, support and health | Team Discord accounts, signed in |
+| `scripts/ops.ts` | Supported ops API commands using the operator token | Operators with the token set up. See [observability](observability.md) for commands and audited access |
+| `GET /api/ops/:tool` | Read access for scheduled agents where a tool supports it | Agents granted an `OPS_READ_TOKEN` |
+| Workers & Pages | Active deployments, version metadata, logs and metrics for each Worker | Team members with Cloudflare access |
 
-None of them shows tokens, secrets, sessions, bots' source or what people wrote to camel-builder. The one exception is
-`builder <user> --content --reason "…"`, which is recorded (observability.md, "What it never shows").
+Access to bot source and builder conversation content is audited. See the
+[observability runbook](observability.md) for the scope and audit records.
 
 ## Alerts: who hears what
 
 | Source | What | Goes to |
 |---|---|---|
-| The watcher (src/ops/watcher.ts, every 5 min) | A `platform_fault` finding opening, and again resolving (after 15 min unseen) | Email to `OPS_ALERT_TO` (default support@camelai.com) |
-| The watcher's daily digest (after 15:00 UTC) | Every other finding (`user_fault`, `product_signal`, `quiet`), the day's numbers, camel-builder's reports | The same address |
-| CloudWatch alarms (below) | Load balancer, node health, memory, database | SNS topic `camel-bots-alerts`, by email to the CTO (`alert_email` in infra/terraform/variables.tf) |
-| camel-triage (triage-agent.md) | One GitHub issue per problem in qaml-ai/camel-bots, from the findings and alarms; a digest at 13:00 UTC | GitHub issues by `camel-triage[bot]`; the digest by email to `OPS_ALERT_TO` |
+| The watcher (src/ops/watcher.ts, every 5 min) | A `platform_fault` finding opening or resolving (after 15 min unseen) | Email to `OPS_ALERT_TO` |
+| The watcher's daily digest (after 15:00 UTC) | Other findings (`user_fault`, `product_signal`, `quiet`), the day's numbers and camel-builder's reports | The same address |
+| camel-triage | One issue per problem in qaml-ai/camel-bots from the watcher's findings, plus a digest at 13:00 UTC | Issues from `camel-triage[bot]` and email to `OPS_ALERT_TO` |
 
-Each check's class, threshold and first step are in observability.md ("Classes", and the table under "Email").
-`scripts/ops.ts findings` lists what is open now.
+Use the ops MCP `findings` tool to see what's open. Use Cloudflare Worker logs and metrics for infrastructure errors.
+See the [observability runbook](observability.md) for thresholds and first steps.
 
-### CloudWatch alarms
+### Historical CloudWatch alarms
 
-From infra/terraform/alarms.tf. Each one notifies both when it fires and when it recovers.
-
-| Alarm | Fires when |
-|---|---|
-| `camel-bots-unhealthy-hosts` | a node failed the load balancer's `/healthz` check for 3 minutes |
-| `camel-bots-alb-5xx` | over 10 5xx the load balancer made itself (no healthy target, reset, timeout) in 5 minutes |
-| `camel-bots-target-5xx-rate` | over 5% of requests to the nodes returned 5xx in two 5-minute periods in a row, with at least 20 requests |
-| `camel-bots-memory`, `camel-bots-gateway-memory` | a service's tasks are above 85% memory for 10 minutes |
-| `camel-bots-database-cpu` | Postgres above 80% CPU for 15 minutes |
-| `camel-bots-database-cpu-credits` | the burstable instance's CPU credits under 30 (it will be held to its baseline) |
-| `camel-bots-database-storage` | under 5 GB free (storage autoscales to 200 GB) |
-| `camel-bots-database-memory` | under 256 MB of freeable memory for 15 minutes (it is about to swap: move to a larger class) |
-| `camel-bots-database-swap` | over 256 MB of swap in use for 15 minutes (the working set no longer fits) |
-
-All three measure the one load balancer that serves `bots.camelai.com` (`local.ingress` in `alarms.tf`, the group its nodes
-register in). Until 2026-11-01 they measured the load balancer the cutover had already emptied, so 5xx on the serving one
-went unalerted (1,770 on 2026-10-24).
-
-camel-triage also reads alarms whose names start with `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and
-`camelai-agent-runtime-`, as in production). It files an issue for one still in ALARM, or for one that fired 3
-times in a day (triage-agent.md, "AWS alarms").
+The ECS-era ALB, task and RDS alarms notified via the `camel-bots-alerts` SNS topic. Until 2026-11-01, the three
+ALB alarms followed the load balancer that the mTLS cutover had already emptied. They missed 1,770 5xx on the
+serving load balancer on 2026-10-24. Worker triage uses the watcher's findings. CloudWatch polling lives in the
+Node runner. [Retained Terraform alarms](../../infra/terraform/README.md#alarms)
 
 ## Deploys
 
-- **CI → Deploy.** Every push to main runs CI. When it passes, `.github/workflows/deploy.yml` builds the arm64 image
-  (or finds it in ECR, tagged with the commit's first 12 characters) and runs `infra/ecs-deploy.sh <tag>`. That script
-  registers a task definition revision for each service (a copy of the latest with the new image), rolls both
-  services (the new task first, then the old one drains), and waits until the new tasks are healthy. It takes about
-  4-5 minutes from push to deployed (docs/ci.md).
-- **A superseded commit is skipped.** CI runs can finish out of order. When production already runs a commit that
-  contains this one (`git merge-base --is-ancestor`), Deploy logs "Production already runs …; not deploying" and stops
-  rather than roll production back. Concurrent deploys queue (`concurrency: deploy-production`), and a deploy that a
-  newer one replaced stops waiting ("superseded").
-- **The post-deploy smoke.** With `SMOKE_BOT` (`app_env`: a team bot with an agent), the first node of each deploy
-  (image tag and task definition revision, so a settings-only roll counts) runs one real agent turn of that bot and one
-  ctx.ai call on camelRun, as the bot's own would run, on its own key: nothing reaches Discord or the bot
-  (src/ops/smoke.ts). `infra/ecs-deploy.sh` waits for it at `/healthz/smoke` and fails when it failed; the watcher's
-  `smoke` finding (critical) alerts, with camelRun's words, as does `agent_turns` when turns fail across bots. Healthy
-  targets alone don't show bots' AI works: on 2026-10-15 every agent turn failed while /healthz was green. A
-  `SMOKE_BOT` that can't be smoked (deleted, unpublished, or its released version declares no agents) is
-  `skipped`: the deploy goes on, printing "smoke: SKIPPED (<why>)" and an Actions warning, and the watcher's
-  `smoke_skipped` finding stays open (emailed) until `SMOKE_BOT` names a bot that can be.
-- **The deploy check.** Once every old task has stopped, `infra/ecs-deploy.sh` asks `/healthz/deploy?since=<rollout
-  start>` (src/ops/deploy-check.ts) how the gateway messages since the rollout fared. It measures how late each one
-  reached the inbox after Discord sent it (from the time in its id), and whether each ran. A message given up on, or
-  still not run when the check gives up (10 minutes), fails the deploy ("lost"), and so does one received more than
-  15 s late ("late"). The rollout can't be undone by then: this tells, and the logs to read are in its message.
-  `tests/rolling-deploy.test.ts` shows the same in CI: a rolling deploy of two gateway nodes and a node, under a steady
-  stream of messages, loses none, runs each once and delays none past 5 s.
-- **Check after a deploy**: `scripts/ops.ts health` (every node on the new sha, drain times), `errors --since 15m`,
-  `inbox`.
-- **Roll back**: revert the commit on main, which deploys like any other. To go back faster, an operator runs
-  `infra/ecs-deploy.sh <older tag>` with an image already in ECR. The next merge to main deploys forward again.
-- A deploy drains each node (SIGTERM): it stops taking work, finishes running events, snapshots and releases its
-  bots. Fargate kills it at 120 s. The `slow_drain` finding fires past 90 s. What a deploy can lose or repeat:
-  deploy-safety.md.
+- A green CI push to main triggers Deploy. It runs `npm run migrate` with GitHub's `production` environment
+  `DATABASE_URL`, then deploys the control plane with Wrangler. The workflow also deploys `workerd/` when it
+  changes and `voice-worker/` when it or `src/app/voice-v2/` changes. Manual runs require a verified CI result
+  for the selected tree and can force either optional deploy. [Deploy workflow](../../.github/workflows/deploy.yml)
+- Deploy verifies `/healthz?db=1` on both production hosts and a 302 from `/roblox/link`, then records the commit
+  in a `deployed-sha-<sha>` artifact. To confirm what's serving, check the active deployments for all affected
+  Workers in Cloudflare Workers & Pages. The ops MCP `health` tool reports the control plane's version ID and
+  upload time. Check `errors`, `findings` and `inbox`, and exercise the affected feature. On 2026-10-15, every
+  agent turn failed while `/healthz` was green. [Staged rollouts](staged-rollouts.md)
+- For an urgent rollback, an operator can run `npx wrangler rollback <version-id>` from the affected Worker's
+  directory using an approved Cloudflare account. Confirm the target version's compatibility with the other
+  Workers, bindings and applied schema. The rollback leaves Postgres migrations in place. Verify the active
+  version, health, and the affected feature again. Revert or fix the change through main so the next Deploy
+  carries the intended code. [Cloudflare rollback procedures](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)
 
-## Changing production settings: `infra/apply.sh`
+<a id="changing-production-settings-infraapplysh"></a>
 
-Terraform is applied only through `infra/apply.sh`, by an operator with AWS credentials for 904534089871 and
-`CLOUDFLARE_API_TOKEN`. Never use a bare `tofu apply`.
+## Changing production settings
 
-1. It downloads production's settings, `s3://camelai-terraform-state-904534089871/camel-bots/prod.tfvars`, and applies
-   any `name=value` arguments to them (`infra/apply.sh triage_writes=on`), showing the change.
-2. It plans and lists every resource change.
-3. It refuses a plan that deletes or replaces anything unless `ALLOW_DESTROY` names each address. A changed environment,
-   secret wiring or CPU/memory replaces both task definitions (only a new revision is registered):
-   `ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]'`. It also refuses
-   unsafe combinations: tasks above 0 while a secret is missing, an optional secret wired in before it has a value,
-   `triage=true` without `inject_github_app=true`, `triage_writes=on` or `triage_alarms=true` without `triage=true`,
-   and `mail_feedback_enabled` before its subscription is confirmed.
-4. It applies only after you type `apply` (`CONFIRM=apply` when not at a terminal), and only then uploads the changed
-   `prod.tfvars`.
+Change non-secret variables in the relevant Wrangler configuration and ship them through Deploy. Use
+[staged rollouts](staged-rollouts.md) where a feature supports a team-only setting. `infra/apply.sh` plans and
+guards changes to retained infrastructure. [Terraform runbook](../../infra/terraform/README.md#plan-and-apply)
 
-**Settings that reach the tasks roll out with the apply.** The services ignore `task_definition` changes
-(`lifecycle.ignore_changes` in ecs.tf), so an apply that changes the environment, a secret's wiring or CPU/memory
-replaces the task definitions (`ALLOW_DESTROY` above) and then rolls the services onto them with the image they run:
-`infra/ecs-deploy.sh <running tag>`, with its checks. If that roll fails, the apply has still happened, and the
-script prints the command to roll again. `NO_ROLL=1 infra/apply.sh …` leaves the new revisions for the next deploy.
-
-A change to an IAM policy alone (`aws_iam_role_policy.task`) needs no roll: running tasks get it at once.
+The control plane's `MONEY_JOBS` setting controls scheduled credit operations. `on` runs bounded batches each
+tick, `dry` records the work it would do in the ops MCP `money` tool (`jobs.dry`), and `off` stops enqueueing
+the jobs. [Worker settings](../../cloudflare-worker/wrangler.jsonc)
 
 ## Secrets
 
-Every secret reaches the tasks as an environment variable from Secrets Manager `camel-bots/<NAME>`
-(infra/terraform/README.md, "Secrets").
+Production Worker credentials are secret bindings. The existing sync copies selected Secrets Manager values
+into the control plane's bindings. The regular Deploy workflow does not invoke the sync. See
+[manual secrets](manual-secrets.md) for Worker secret rotation and retained AWS sources.
 
-- **Generated by Terraform**: `SESSION_SECRET`, `INTERNAL_SECRET`, `OPS_TOKEN`, `DATABASE_URL`. To rotate one, bump its
-  `*_version` variable, apply and redeploy.
-- **Set by hand, required**: the Discord app's four (`DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`,
-  `DISCORD_CLIENT_SECRET`) and `CAMELRUN_API_KEY`. Tasks can't start without them.
-- **Set by hand, optional**: `OPS_READ_TOKEN` and the triage GitHub App's three `GITHUB_APP_*`. The feature stays off
-  until the value is set and its flag (`inject_ops_read_token`, `inject_github_app`) wires it in.
+The running control plane uses `HYPERDRIVE` for PlanetScale. The GitHub migration job has a separate direct
+`DATABASE_URL` in the GitHub `production` environment. Use the ops MCP for database-backed operations where
+a tool is available.
 
-```sh
-infra/secrets.sh status            # which have a value; never prints one
-infra/secrets.sh set <NAME>        # paste the value (hidden) or pipe it in
-```
+## Reviewer accounts
 
-Then wire it in and roll it out, as above. The steps for each: manual-secrets.md. Tasks read secrets only when they
-start, so a new value takes a deploy.
-
-Referral settings: `REFERRALS` (`off`, `team`, `on`) and `REFERRALS_MONTHLY_USD` (default $10,000) use the same
-settings procedure. Team means `OPS_MCP_USERS` and `pw_` accounts. See [referrals](../referrals.md#settings-and-rollout).
+Existing password-based reviewer accounts can sign in. Provisioning and password resets are unavailable at
+zero ECS tasks. The deprecated [reviewer wrapper](../../infra/reviewer.sh) requires ECS Exec. For the
+provisioning gap see `docs/operations/workers-migration-cleanup.md` on `chore/workers-migration-cleanup`.
 
 ## Model settings
 
-Non-secret settings come from `var.app_env` in infra/terraform/variables.tf. Its default is production's (merged with
-mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.ts).
-
-| Variable | Production | What |
-|---|---|---|
-| `BOT_MODEL` | `azure/gpt-6.1-terra` | Every bot's AI: `ctx.ai`, its agents, live and in previews. CamelRun defaults this model to low reasoning |
-| `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
-| `BUILDER_V2_MODEL` | `azure/gpt-6.1-terra` | Model for native v2 builders and bot managers. Defaults to `BUILDER_MODEL` when unset. CamelRun uses low reasoning for GPT-6.1 Terra |
-| `BUILDER_MODEL` | `openrouter/meta/muse-ember` | The legacy builder's and its workers' model |
-| `BUILDER_THINKING` | `high` | The legacy builder's and its workers' thinking level. Accepted values are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max` |
-| `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
-| `BUILDER_TEMPLATES` | unset (on) | camel-builder's and its workers' `use_template` (templates/), `create_bot`'s `templates`, the prompts' line on them and the `templates` guide; `off` takes them all out (a new definition revision). For the builder eval's A/B ([builder-eval.md](builder-eval.md)); production leaves it unset |
-| `TEMPLATE_AUTO_UPDATES`, `TEMPLATE_AUTO_UPDATES_BATCH` | unset (off), 20 | `on` enables automatic template safety fixes; anything else is off. Batch is a positive integer per 30-minute pass. Read the [dry run and rollout](template-updates.md) first |
-| `HEAL_MODE` | `on` (since 2026-10-23; `shadow` from 2026-10-22) | Self-healing ([self-heal.md](self-heal.md), "Phase 1"): `shadow` has each bot's heal worker (camel-builder's worker model, `BUILDER_MODEL`) fix a scratch copy of live bots' failures, verifies and records them, never releasing; `on` prompts the owner's idle camel-builder in their chat using their normal builder budget, tools, publish and rollback (phase 1b); `off` attempts nothing; anything else stops the node |
-| `MONEY_JOBS` | `dry` (since 2026-11-28) | The money jobs on the Workers deploy (src/app/money-tick.ts; the Node timers stopped at the cutover): `dry` computes what each round would do now and writes nothing but its summary, read with the `money` tool (`jobs.dry`) or `select value from ops_state where key = 'money_tick_dry'`; `on` runs the rounds every 5 minutes (rewards, referrals every 15), bounded per tick by `MONEY_CAPS` so the backlog goes in hours, and skips the DM for a reward paid more than 48 hours after it was earned; `off` runs nothing. Set it in `cloudflare-worker/wrangler.jsonc`. |
-| `SMOKE_BOT` | mochi (`b38b998981b759286`; pippy until it was deleted on 2026-10-28) | The bot the post-deploy smoke runs on ("Deploys" above; [staged-rollouts.md](staged-rollouts.md), "The smoke bot") |
-
-`BUILDER_PROMPT` (lean prompt, PR #191) and `BUILDER_DELEGATE` (workers write every bot, PR #189) are not merged.
-
-**To change one**:
-
-1. Evaluate a builder change first ([builder-eval.md](builder-eval.md)).
-2. Open a PR that changes the line in `app_env`'s default, and merge it. The merge deploys code only.
-3. An operator runs `infra/apply.sh` with the `ALLOW_DESTROY` above. The plan shows the two task definitions replaced
-   with the new value.
-4. The apply rolls the services out, waiting for the smoke and the deploy check.
-5. Check the logs. Each new node saves the v1 camel-builder definition once, on first use, and camelRun applies a
-   new revision to live v1 builders (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
-   `BOT_MODEL` at their next send (`agent_model_followed`), and `ctx.ai` uses it from the next call.
-
-Camel Bots sets `BUILDER_V2_MODEL` when it creates a native v2 builder. An idle model update applies it to existing v2
-builders and picks up builders after their v1 handoff. Legacy definitions keep their current model and thinking while
-v1 turns drain, including turns waiting for input.
-
-Deploy CamelRun's GPT-6.1 Terra support before applying these settings. To roll this model change back,
-restore `BOT_MODEL=azure/gpt-6.2-sol` and `BUILDER_V2_MODEL=azure/gpt-6.2-sol`, and existing v2
-builders, managers, and bot agents will pick up the model on their next turn.
-
-**Roll back** by the same steps with the old value: revert the PR, apply, roll. Between the apply and the roll nothing
-has changed in production, so a mistaken apply is undone by applying the previous value.
+See the [control plane configuration](../../cloudflare-worker/wrangler.jsonc) for `BOT_MODEL`,
+`BOT_MODEL_FALLBACK`, `BUILDER_V2_MODEL` and `MANAGER_V2_MODEL`. Evaluate builder changes with the
+[builder eval](builder-eval.md). Ship model values through the Worker Deploy workflow.
 
 ## Budgets and limits
 
@@ -353,48 +259,10 @@ charges credits, and camelRun's settings are sent as before.
 
 ### Voice calls (`VOICE`)
 
-On in production (`VOICE=on`; off when unset, as self-hosted nodes are, where ctx.voice says voice calls are
-turned off). With `VOICE=on`, a bot whose manifest has `listen` joins voice channels (`ctx.voice.join`), muted, in a
-session that only transcribes (`brain: "listen"`; camelRun before its listen brain: its default session without
-`speak`). With `speak` too it talks there through camelRun's realtime brain (src/app/voice.ts): its call starts with
-`brain: "realtime"` (`AGENT_VOICE_REALTIME` on camelRun; OpenAI first since Gemini Live failed at setup on
-2026-10-19), its persona the bot's name, description, first agent's
-instructions and the join's style, its `ask_agent` that agent (key `voice-<server>`). Bot code speaks into its call
-through camelRun since 2026-10-29: `ctx.voice.say` (POST …/say: text to speech in the call's voice, on the bot's
-bucket), `ctx.voice.prompt` (POST …/prompt: the model speaks up) and, with the manifest's `playAudio`,
-`ctx.voice.play`/`audio` (POST/GET/PATCH …/audio: MP3, Ogg Opus, WAV by URL or upload; not billed); logs
-`voice_say`, `voice_prompt`, `voice_play`, `voice_played`. camelRun holds the call (voice WebSocket, audio,
-DAVE, the model); camel-bots sends the join on the gateway node (OP 4), forwards Discord's voice credentials and the
-speakers' names to camelRun, posts the notice in the voice channel's chat, and turns camelRun's `voice.utterance`
-webhooks into `speech` events (transcripts) for bots with a speech handler. What a call costs (the model's tokens,
-transcription) is the bot's day (its `bot:<id>` bucket; recorded for the dashboard in `bot_ai_spend`: each
-`voice.utterance`'s and `voice.speech.ended`'s cost as it comes, once per event, and the rest of the call's total at
-`voice.session.ended`, once per call, in `voice_session_spend`). Calls in progress are `voice_calls` rows; logs say
-`voice_joined`, `voice_left`, `voice_ended` (with camelRun's reason), `voice_session_refused` (with camelRun's status
-and code: `REALTIME_UNAVAILABLE` is a provider key problem), `voice_join_unanswered`, `voice_heard`, `voice_spoke`,
-`voice_realtime_agent_failed`. camelRun's own logs time the model (`voice_turn_latency` `Path=realtime`) and its
-ask_agent (`voice_realtime_ask_agent`). `scripts/ops.ts voice` lists the released bots that listen and the removed
-APIs their code still calls.
-
-To turn it on, in order:
-
-1. camelRun runs with `AGENT_VOICE=true` and `AGENT_VOICE_REALTIME` naming a provider (and has its key, and an
-   OpenAI key to transcribe with).
-2. A webhook endpoint on the camel-bots tenant for the voice events, made once with the tenant's API key:
-   `POST /v1/webhooks {"url": "https://bots.camelai.com/webhooks/camelrun", "events": ["voice.utterance",
-   "voice.session.started", "voice.session.ended", "voice.speech.started", "voice.speech.ended", "voice.audio.ended"],
-   "description": "camel-bots voice"}` (`voice.audio.ended` puts a track that couldn't be played in the bot's logs;
-   an endpoint made before it takes it with `PATCH /v1/webhooks/:id {"events": [...]}`). Its answer's `secret`
-   (whsec_…, shown once) goes in `infra/secrets.sh set CAMELRUN_WEBHOOK_SECRET`.
-3. `infra/apply.sh inject_camelrun_webhook_secret=true` with `VOICE = "on"` in `app_env`, then roll both services.
-   A node with `VOICE=on` and no secret doesn't start.
-
-Before own apps' bots use it in production, run [voice-byo-test-plan.md](voice-byo-test-plan.md) by hand: their
-path is typechecked but not covered by the automatic tests.
-
-Roll back: `VOICE = "off"` (or remove it), apply, roll. Live calls end on their own (camelRun's idle and empty
-limits); `delete from voice_calls` clears what is left. Rotating the secret: `POST /v1/webhooks/:id/secret`, set the
-new one, roll (the old one signs for 24 hours).
+Production voice uses CamelRun v2. The control plane uses the `VOICE_SERVICE` binding to coordinate Discord
+media in the per-guild voice container. On 2026-10-19, OpenAI Realtime became the default after Gemini Live
+failed during call setup. Use the `voice` ops tool and the control plane and voice Worker logs to diagnose calls.
+[Voice implementation](../../src/app/voice-v2/)
 
 ## The About me line test
 
@@ -427,12 +295,8 @@ So do servers where no bot has a look (they show camelBot's own About me, one fo
     no arm: `summary.dm_runs` and `user_app_runs`.
 - **The stop rule.** After 7 days, if camel-create's `live_per_100_servers` is behind control's in a comparable week,
   turn it off.
-- **Turning it off.** `BIO_TEST = "off"` in `var.app_env` (infra/terraform/variables.tf), then apply and roll as in
-  [Model settings](#model-settings) ("To change one", steps 2 to 4). Without an operator, a one-line PR that passes
-  `bioTest: false` to createNode in src/app/main.ts does the same when it merges. Each node's start then queues the
-  test servers back to the usual line (the same re-send), and the first records the stop (`bio_test`'s `state` says
-  `off`). Check that `showing_test_line` falls to 0. A revert of the test's PR also sends the usual line back (the code
-  before it re-sends any server not ending with the usual line), but loses the `camel-create` ref and the runs.
+- **Turning it off.** Set `BIO_TEST = "off"` in the control plane's Wrangler configuration and ship it through
+  [Deploy](#deploys). Check that the `bio_test` tool records the stop and `showing_test_line` falls to 0.
 - **A stop is for good.** Once a node has started with it off, a node with it on goes by the stop (it logs
   `bio_test_stopped`) and shows the usual line, so an old task restarting during the rollout can't bring the test back.
   Testing again takes a new salt in `BIO_TEST.salt` (src/discord/bio-test.ts): a new split, a new row in `bio_tests`,
@@ -460,29 +324,9 @@ So do servers where no bot has a look (they show camelBot's own About me, one fo
 
 ## Reading the logs
 
-Every node logs one JSON object per line to CloudWatch, log group `/ecs/camel-bots` (streams `nodes/…` and
-`gateway/…`, kept 30 days). Each line has a `type`. Counters are `{"type":"metric","name":…}`.
-
-**Count events like this:**
-
-```sh
-since=$(( ($(date +%s) - 86400) * 1000 ))     # the last 24 hours, in ms
-aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots --start-time $since \
-  --filter-pattern '{ $.type = "ai_run_failed" }' --query 'events[].timestamp' --output text | wc -w
-```
-
-Not with `--query 'length(events)'`. The CLI pages through the results and applies the query to each page, and a page
-of a filtered search is often empty. You get one number per page, often `0`, and not the total. Printing every
-timestamp and counting words counts them all. To see the lines, use `--query 'events[].message' --output text`.
-
-For counts by hour or by a field, CloudWatch Logs Insights parses the JSON itself:
-
-```sh
-aws logs start-query --region us-west-2 --log-group-name /ecs/camel-bots \
-  --start-time $(( $(date +%s) - 86400 )) --end-time $(date +%s) \
-  --query-string 'filter type = "ai_model_fallback" | stats count() by bin(1h)'
-aws logs get-query-results --region us-west-2 --query-id <id>     # once its status is Complete
-```
+Use the ops MCP's `findings` and `errors` tools to find the affected route, bot or shard and time window. In
+Cloudflare Workers & Pages, select the Worker and open Observability for current logs and errors. The
+historical ECS log group was `/ecs/camel-bots` with streams `nodes/…` and `gateway/…`, retained for 30 days.
 
 | `type` | Means |
 |---|---|
@@ -494,7 +338,7 @@ aws logs get-query-results --region us-west-2 --query-id <id>     # once its sta
 | `signin_failed`, `signin_completed`, `signin_held` | a sign-in with Discord failed (`code`, `stage`, Discord's `status` and error, `ref`, `to`), worked (`isNew`, `sameBrowser`, `confirmed`), or came back to another browser and waits for the person to finish it there |
 | `builder_definition_applied`, `builder_definition_failed` | camel-builder's definition saved by a node (once per process) and applied to live builders (`revision`, `agents`, `failed`) |
 | `agent_definition_applied`, `agent_model_followed` | a bot's agents updated at a release, or moved to a new `BOT_MODEL` at their next send |
-| `metric` with `name` `moderation_breaker_tripped` | a bot's breaker tripped (`bot`, `kind`, `count`, `max`, `until`); filter `{ $.type = "metric" && $.name = "moderation_breaker_tripped" }` |
+| `metric` with `name` `moderation_breaker_tripped` | a bot's breaker tripped (`bot`, `kind`, `count`, `max`, `until`); filter by `type` and `name` |
 | `owner_notice_sent`, `owner_notice_failed` | an owner notice (`kind`, `channel`; a moderation breaker's also `breaker`: what tripped it, `members` say) |
 | `event_given_up`, `event_retry` | an inbox event dropped after its attempts (`key`, `reason`, `bots`: whose events), or retried (`key`, `reason`) |
 | `gateway_stalled`, `gateway_closed`, `gateway_fatal`, `gateway_resumed` | the shared gateway's trouble, by `shard` |
@@ -503,7 +347,7 @@ aws logs get-query-results --region us-west-2 --query-id <id>     # once its sta
 | `interaction_form` | a form (modal) a node answered an interaction with: a command's `modal`, or one a button opens (`form`: its custom id, `m:<bot>:<command>` or `f:<bot>:…`; `ageMs`, `ackMs` as `interaction_late`). A form runs no bot, so this is its only trace: a "form didn't open" with no line means the interaction never reached us; with one, Discord refused or the client couldn't show the form |
 | `app_commands_restored`, `app_commands_reshaped` | an own app's 5-minute check found its global commands unlike its bot's released ones and overwrote them: `missing`, `extra`, `changed` name the commands (a release's new ones missing; `extra` ones not the bot's: often the owner's own code registering its old commands with the same token). `reshaped`: Discord kept them in another shape than sent (`sent`, `kept`: the first command that differs). The same app restored at every check is a loop: each overwrite makes Discord's apps call its commands outdated |
 | `interaction_unknown_webhook` | a reply, edit or `finalize` through an interaction's webhook that Discord still didn't know after DiscordRest's tries (404, 10015): `ageMs` is the interaction's age when the call started, `attempts` when each try was answered (ms after the call was made). A few hundred ms old: Discord never took the ack (look for the same `interaction` in `interaction_late`); past 15 min: an expired token |
-| `draining`, `drained` | a node's drain at a deploy |
+| `draining`, `drained` | a Node drain (including historical ECS deploys) |
 | `triage_on`, `triage_off`, `triage_write`, `triage_breaker`, `triage_alarm_poll_failed`, `triage_spend_reset` | the triage agent (triage-agent.md, "Reading its record") |
 | `ops_read_token` | a use of the read-only ops token (its id, route, status) |
 | `mcp_session` | the ChatGPT app (or another MCP client) opened a conversation: `method` `initialize` (with the client's own `clientName`, `clientVersion` and `protocol`) or `tools/list`; `owner`, `client` (the OAuth client's registered name, `ChatGPT` say). A connected account with none never opened the app |
@@ -516,18 +360,8 @@ aws logs get-query-results --region us-west-2 --query-id <id>     # once its sta
 | `mcp_turn_delivered`, `mcp_turn_abandoned` | a camel-builder turn started from the MCP server reached the client's end (`status` done, failed, needs_you or refused, with the same `outcome`, `code`, `partial`, `reason` and `stopped` as `mcp_call`; `polls`, `waitMs` from its start, the `asks` kinds, `files`), or nobody fetched it within 15 minutes (`polls`; `finished`: whether camelRun had ended it). From `mcp_turns` |
 | `install_link_made`, `install_link`, `install_completed`, `install_failed` | Add to Discord: a link made (`bot`, `owner`, `via`: `web`, `mcp`, `chat` (camel-builder's request_install) or `link` (/bots/:id/add); `guild` when one was picked); its steps (`stage`: `pick_channel` with `where`, `web` the bot's page or `page` the callback's own channel picker); the bot in a channel (`where`: `callback`, `page` or `add_to_channel`); or a failure (`stage`, `code`). Each with `owner` and `via` (null on links made before 2026-10-21); the callback's lines with `linkAgeMs`, how long ago the link was made (it lasts 30 minutes) |
 
-`mcp_oauth` by UTC day (of the hour counted), client, step and outcome, across nodes:
-
-```sh
-aws logs start-query --region us-west-2 --log-group-name /ecs/camel-bots \
-  --start-time $(( $(date +%s) - 7 * 86400 )) --end-time $(date +%s) \
-  --query-string 'filter type = "mcp_oauth" | fields substr(hour, 0, 10) as day
-    | stats sum(`count`) as n by day, client, step, outcome | sort day desc'
-```
-
-The watcher's findings, `scripts/ops.ts errors` and the `ops_events` table already count most of these. Go to the
-logs for detail they don't keep, or for anything older than their windows.
-
+The watcher's findings and the ops MCP already count most of these events. Worker logs provide individual
+event details. The `after_signin` tool reports MCP connection counts by day.
 
 ### Bot managers
 

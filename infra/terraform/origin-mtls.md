@@ -1,7 +1,11 @@
 # Custom origin authentication for camel-bots
 
-The load balancer serves `bots.camelai.com` and its other names (terraform `HOSTNAMES`) behind Cloudflare, and it
-**requires** a Cloudflare client certificate on every connection: `mutual_authentication` with `mode = "verify"`
+This is the former ECS origin runbook. Cloudflare Worker custom domains now serve production. See the
+[Worker deploy runbook](../../docs/operations/README.md#deploys) for current releases and rollback. The procedures
+below describe the retained AWS listener and its canary.
+
+The former public origin served `bots.camelai.com` and its other names (Terraform `HOSTNAMES`) behind Cloudflare.
+The retained listener requires a Cloudflare client certificate on every connection with `mutual_authentication` set to `mode = "verify"`
 against a trust store built from a CA we control. The Cloudflare IP allowlist stays in place as well; the two together
 are what makes the origin reachable only through our Cloudflare account.
 
@@ -45,7 +49,7 @@ configuration without the CA cannot plan. Values live in `prod.tfvars` (the stat
 balancer by a proxied Cloudflare record (terraform, `origin-mtls-parallel.tf`). Nothing links to it, so a CA rotation or
 a listener change is tried there first, then on the real names.
 
-## Rotation, and what rollback means now
+## Rotation and recovery for the retained origin
 
 To rotate a CA: upload a bundle containing the **old and new** public CAs, apply its new version id, rotate Cloudflare's
 leaves, verify, then remove the old CA from the bundle in a second version id. Rotating a leaf inside the same CA needs

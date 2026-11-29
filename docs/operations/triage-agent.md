@@ -4,11 +4,10 @@ For operators. An agent on camelRun that reads what the ops watcher finds and wh
 issues in qaml-ai/camel-bots in step with it. It files issues only: no pull requests, no code, and nothing ever sent to
 a user (a reply to a user is a draft kept in our own table for the team to read).
 
-**Production is live since 2026-10-14** (PR #193, `triage_writes = "on"`): it files real issues in qaml-ai/camel-bots
-as `camel-triage[bot]`, under the rules and caps below. To stop it, see [The kill switch](#the-kill-switch). The code's
-defaults are unchanged, for any other environment: off without `TRIAGE=on`, and in **dry-run** once on (nothing reaches
-GitHub, and every write is recorded as what it would have been) until `TRIAGE_WRITES=on`: see
-[Going live](#going-live). Coding agents working on its issues: [AGENTS.md](../../AGENTS.md#triage-where-to-find-work-and-what-is-known).
+Production has filed issues in qaml-ai/camel-bots as `camel-triage[bot]` since 2026-10-14 (PR #193). The
+control-plane Worker enables triage with `TRIAGE=on` and GitHub writes with `TRIAGE_WRITES=on`. For controls and
+defaults, see [Settings](#settings) and [The kill switch](#the-kill-switch). For working on triage issues, see
+[AGENTS.md](../../AGENTS.md#triage-where-to-find-work-and-what-is-known).
 
 ## What there is
 
@@ -17,12 +16,12 @@ GitHub, and every write is recorded as what it would have been) until `TRIAGE_WR
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called, and, with a token of its own for Pull requests read, its merged pull requests (to link issues to their fixes). |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
-| AWS alarms (optional) | src/ops/triage-alarms.ts, read on each tick | CloudWatch alarms by name prefix, kept as occurrences. See [AWS alarms](#aws-alarms). |
+| AWS alarms (Node only) | src/ops/triage-alarms.ts | The ECS deployment read CloudWatch alarms by prefix and kept them as occurrences. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. On in production since 2026-10-13. See [Reading the code](#reading-the-code). |
 | The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state`, `triage_report_drafts` (migrations/067 to 071, 075, 076, 078 and 085: triage, problems, alarms, status, alarm history, status checks, live, people, report drafts) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make; draft replies to people's reports; the pull request that last named each issue. |
 
-**Who is answered.** camelRun signs each tool call. The server takes a token only from the tenant of the nodes' own
-`CAMELRUN_API_KEY`, for the audience `urn:camelrun:<tenant>:camel-triage`, unexpired: anything else is a 401. Then the
+**Who is answered.** camelRun signs each tool call. The server requires an unexpired token from the configured
+camelRun tenant for the audience `urn:camelrun:<tenant>:camel-triage`. An invalid token gets a 401. Then the
 caller must be the triage agent itself: its context says `triage: agent` (set when the agent is made, with the API key,
 out of the model's reach) and its id is the one camelRun has under the key `camel-triage`. Another agent of ours (a
 bot's, camel-builder) with a valid token is refused. If camelRun can't be asked who the tenant is, nothing is answered
@@ -205,9 +204,9 @@ left; the write tools hold to it whatever the model asks. Each change it sees is
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TRIAGE` | unset | `on` serves `/ops/triage/mcp`. Also needs the three `GITHUB_APP_*` and `PUBLIC_URL`; without them the route is a 404 and the log says `triage_off` and why. On the Workers deploy the three are Worker secrets (`cd cloudflare-worker && wrangler secret put GITHUB_APP_ID`, likewise `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`, the key's PEM with its newlines or `\n`); the tool server is built on the first request, the ops tools or the ops tick, and `TRIAGE_ALARM_*` is ignored there (no CloudWatch). |
+| `TRIAGE` | unset | `on` enables `/ops/triage/mcp` when all three `GITHUB_APP_*` bindings are configured. The Worker initializes the server on first use. A disabled or unconfigured route returns 404, with misconfiguration recorded as `triage_off` in Workers Logs. |
 | `TRIAGE_WRITES` | `dry-run` | `on` writes to GitHub (production since 2026-10-14). `off` refuses every write and starts no run. |
-| `TRIAGE_DIGEST` | unset | Production: `email` (`triage_digest = true`, since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (support@camelai.com); otherwise it is recorded only. In dry-run it is emailed too, its subject saying `[dry-run]`. The agent's summary must say something: an empty, placeholder or one-word text ("placeholder", "x", "test") is refused and leaves the day's digest unspent (on 2026-10-14 a "[camel-triage] [dry-run] placeholder" digest with the text "x" went out). Under the summary, code adds **Needs a human** (people's reports of the last 7 days with no reply from the team, an hour old or more, oldest first with their ids for `scripts/ops.ts reply`, each with its draft reply if it has one; each critical problem open; drafts and requester notes waiting), **Abuse and safety** when there is any (moderation breakers and provider refusals of the last 24 hours, bots the profiler flagged; never on GitHub), what is open now (each problem, its severity, how many are affected, its issue) and what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
+| `TRIAGE_DIGEST` | unset | Production: `email` (since 2026-10-13). `email` sends the digest to `OPS_ALERT_TO` (default support@camelai.com); otherwise it is recorded only. In dry-run it is emailed too, its subject saying `[dry-run]`. The agent's summary must say something: an empty, placeholder or one-word text ("placeholder", "x", "test") is refused and leaves the day's digest unspent (on 2026-10-14 a "[camel-triage] [dry-run] placeholder" digest with the text "x" went out). Under the summary, code adds **Needs a human** (people's reports of the last 7 days with no reply from the team, an hour old or more, oldest first with their ids for `scripts/ops.ts reply`, each with its draft reply if it has one; each critical problem open; drafts and requester notes waiting), **Abuse and safety** when there is any (moderation breakers and provider refusals of the last 24 hours, bots the profiler flagged; never on GitHub), what is open now (each problem, its severity, how many are affected, its issue) and what was filed, reopened, updated and closed in the last 24 hours, with links when live. |
 | `TRIAGE_REPO` | `qaml-ai/camel-bots` | The one repository. |
 | `TRIAGE_USER_FAULT_BOTS` | `3` | A user's fault gets an issue once this many distinct bots have it open. |
 | `TRIAGE_USER_FAULT_HOURS` | `24` | Or once one occurrence has been open this long. |
@@ -215,63 +214,38 @@ left; the write tools hold to it whatever the model asks. Each change it sees is
 | `TRIAGE_SIGNAL_HOURS` | `3` | Or once one occurrence lasted this long. |
 | `TRIAGE_SIGNAL_QUIET_HOURS` | `24` | A product signal's issue closes only after the signal has been quiet this long. |
 | `TRIAGE_FUNNEL_DROP_PERCENT` | `50` | funnel_drop's issue opens while this share (percent) of the last 24 hours' sign-ups built nothing, and closes once it is under it. |
-| `TRIAGE_ALARM_PREFIXES` | unset | The name prefixes (comma separated) of the CloudWatch alarms read on each tick, in `AWS_REGION`. Unset, none is. |
-| `TRIAGE_ALARM_BLIP_TIMES` | `3` | An alarm that cleared by itself gets an issue once it fired this many times in 24 hours. |
-| `TRIAGE_ALARM_BLIP_MINUTES` | `10` | Or once it stayed in ALARM this many minutes. |
 
-In production these come from Terraform (infra/terraform/triage.tf): `triage`, `triage_writes` (`on`, `dry-run` or
-`off`; `infra/apply.sh` refuses `on` without `triage=true`) and `triage_digest`, `triage_alarms` and `triage_alarm_prefixes`, and `inject_github_app` (secrets.tf) for the credentials. The two lines for a user's fault have no
-variable of their own, nor do the product signal's three: set them in `app_env` if the defaults need changing.
+Set production variables in [the control-plane Wrangler config](../../cloudflare-worker/wrangler.jsonc) and release
+them through [Deploy](README.md#deploys). Set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and
+`GITHUB_APP_PRIVATE_KEY` as [Worker secrets](manual-secrets.md#github-app-credentials).
 
 ## Turning it on (dry-run)
 
-Done in production (the first dry run was 2026-10-13); kept for another environment, or to start again. Steps 2, 3 and
-5 need credentials and are the operator's to run.
+The first production dry run was on 2026-10-13, after migration `067_triage.sql`. To set up another environment
+or start again:
 
-1. **Merge** the PR. Its deploy applies migrations/067_triage.sql and changes nothing else: `TRIAGE` is unset, so the
-   route stays a 404.
-2. **Wire the GitHub App's credentials and the flag.** The three secrets have values already
-   (`infra/secrets.sh status` shows `set` for each `GITHUB_APP_*`; docs/operations/manual-secrets.md).
-
-   ```sh
-   ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
-     infra/apply.sh inject_github_app=true triage=true
-   ```
-
-   The plan must list exactly the two task definitions replaced (`delete+create`, which only registers new revisions)
-   and `update aws_iam_role_policy.task_execution_secrets`. `infra/apply.sh` refuses `inject_github_app=true` while one
-   of the three has no value, and `triage=true` without `inject_github_app=true`. Add `triage_digest=true` to get the
-   dry run's digests by email.
-3. **Roll** the services onto the new task definitions (docs/operations/manual-secrets.md, step 6), or wait for the
-   next merge's deploy.
-4. **Check.** The log has `{"type":"triage_on","writes":"dry-run","repo":"qaml-ai/camel-bots",…}` from each node, and
-   the route is there, refusing a caller without a token:
+1. Install the GitHub App on the target repository and add the three Worker secret bindings.
+2. Set `TRIAGE = "on"` and `TRIAGE_WRITES = "dry-run"` in the Worker config. Set `TRIAGE_DIGEST = "email"` if the
+   dry-run digest should go to `OPS_ALERT_TO`. Deploy the Worker.
+3. Check Workers Logs for `triage_on` with `writes: "dry-run"` and confirm the mode with the ops MCP's `triage`
+   tool or `scripts/ops.ts triage`. An unauthenticated POST to `/ops/triage/mcp` should return 401.
+4. Once the endpoint is serving, run the setup script. First print the plan. For `--apply`, supply the same
+   camelRun tenant as the Worker through `BUILDER_V2_TENANT` in the environment. The default URL is production.
+   For another environment, pass its Worker URL with `--public-url` on both calls.
 
    ```sh
-   curl -sS -o /dev/null -w '%{http_code}\n' -X POST https://bots.camelai.com/ops/triage/mcp   # 401 (404 before)
-   scripts/ops.ts triage                                                                         # mode dry-run
+   node --experimental-strip-types scripts/triage-agent.ts
+   node --experimental-strip-types scripts/triage-agent.ts --apply
    ```
 
-5. **Make the agent.** The server must be up first: camelRun lists a definition's tool servers as it saves one.
-
-   ```sh
-   node --experimental-strip-types scripts/triage-agent.ts            # prints the plan, calls nothing
-   CAMELRUN_API_KEY=… node --experimental-strip-types scripts/triage-agent.ts --apply
-   ```
-
-   The key is the nodes' own `CAMELRUN_API_KEY` (the same tenant: the server answers no other). Pass it in the
-   environment, never as an argument. Running it again changes nothing (`already there`, `kept`).
-6. **Watch the first tick**, within 16 minutes: a `{"type":"triage_write","action":"prompt",…}` line, then
-   `"outcome":"dry"` lines. `scripts/ops.ts triage [--since 24h]` lists what it would have filed.
-
-**The soak.** Leave it two or three days and read `scripts/ops.ts triage --since 3d` beside the watcher's emails: is
-each "would open" worth an issue, is anything missing, did a cap or a rule refuse something it should not have. The
-agent's own account of each run is in the camelRun console (the agent `camel-triage`, its history).
+5. Check the next 15-minute tick for a `triage_write` event with `action: "prompt"` if a problem warrants a run.
+   The ops MCP's `triage` tool shows dry-run activity. The agent's run history is in the camelRun console.
 
 ## AWS alarms
 
-CloudWatch alarms reach the triage agent as occurrences, like the watcher's findings. Off until `triage_alarms` is
-set. The alarms' SNS topic and its email are untouched: **the email is immediate, triage hears within 15 minutes.**
+Historical ECS design. The Node implementation turns CloudWatch alarms into triage occurrences and preserves the
+separate immediate SNS email. The Worker uses the watcher's findings and has no CloudWatch poller. See
+[production alerts](README.md#alerts-who-hears-what) for current signals.
 
 **How.** On each tick, with no model, the tool server reads CloudWatch (`DescribeAlarms`, with the task's own role)
 for the alarms whose names start with one of `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and `camelai-agent-runtime-`:
@@ -317,41 +291,11 @@ has no resource-level scoping for either (`Resource` must be `*`), so the nodes 
 history of state changes of every alarm in the account and region; they can change none. Which alarms are followed
 is the prefixes' to say.
 
-### Turning alarms on
+During the ECS deployment the task's `TriageReadAlarms` policy gained `DescribeAlarmHistory` after
+`DescribeAlarms`. Until the updated policy landed, the history read reported `triage_alarm_history_failed` and
+the current-state poll still worked. The old end-to-end check used the `camel-bots-database-storage` alarm. A
+brief manual ALARM was expected to appear as a resolved occurrence within one tick, without starting a run.
 
-After the triage server is on. One guarded apply and a roll:
-
-```sh
-ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
-  infra/apply.sh triage_alarms=true
-```
-
-The plan must list exactly the two task definitions replaced (they gain `TRIAGE_ALARM_PREFIXES`) and
-`update aws_iam_role_policy.task` (the statement `TriageReadAlarms`). Then roll the services
-(docs/operations/manual-secrets.md, step 6). `infra/apply.sh` refuses `triage_alarms=true` without `triage=true`.
-
-With alarms already on, the release that reads the history needs one more action in that statement: a plain
-`infra/apply.sh`, whose plan is `update aws_iam_role_policy.task` alone, and no roll (the role's policy applies to
-running tasks). Until it is applied the history is refused (`triage_alarm_history_failed`, access denied) and the
-states are followed as before.
-
-**Check.** After the first tick ever the log has `{"type":"triage_alarm_poll","first":true,"prefixes":[…],"alarms":N}`
-(once, not after each redeploy), and there is no `triage_alarm_poll_failed` or `triage_alarm_history_failed`.
-
-**Test end to end**, in dry-run, at any time: it need not be in ALARM when the tick comes.
-
-```sh
-aws cloudwatch set-alarm-state --region us-west-2 --alarm-name camel-bots-database-storage \
-  --state-value ALARM --state-reason "Set by hand to test triage's alarm polling"
-```
-
-Its email goes out as usual, and CloudWatch sets it back to OK at its next evaluation. Within one tick (15 minutes),
-`scripts/ops.ts triage --since 1h` shows the problem `alarm:camel-bots-database-storage` with one occurrence, opened
-and resolved, and `next: nothing: a brief alarm, over by itself (1 in 24 hours); recorded`. No run is started for one
-blip; a third within a day starts one.
-
-**Turn alarms off**: `infra/apply.sh triage_alarms=false` with the same `ALLOW_DESTROY`, and roll. Open alarm
-occurrences stay as they were; their issues are closed by hand.
 ## Reading the code
 
 Off by default; **on in production since 2026-10-13** (the definition saved with `--github`; each `--apply` since says
@@ -438,20 +382,19 @@ write nothing through GitHub's server. What it reads goes to the model, as the o
 
 ### Turning it on
 
-**The hosted runtime must have qaml-ai/run#147 deployed first** (the `exchange` auth type for tool servers). On an
-older runtime the script's save is refused with a 400, `mcpServers.0.auth: Invalid input`, and nothing changes.
+The original setup required the credential exchange support introduced by qaml-ai/run#147. Older runtimes
+returned 400 with `mcpServers.0.auth: Invalid input` when saving the definition.
 
 1. **Let the App read.** github.com → the `qaml-ai` organization's Settings → Developer settings → GitHub Apps →
    `camel-triage` → Permissions & events → Repository permissions: **Contents: Read-only** and **Pull requests:
    Read-only** (Issues: Read and write and Metadata stay). Save, then accept the new permissions on the installation
    (the organization's Settings → GitHub Apps → `camel-triage` → Review request). Until they are accepted GitHub
    refuses the read token, and the app says so (a 403 with GitHub's words).
-2. **Add GitHub's server to the agent.** No token is typed, pasted or stored:
+2. **Add GitHub's server to the agent.** Load the Worker's camelRun tenant into the environment as
+   `BUILDER_V2_TENANT`, then apply the definition.
 
    ```sh
-   CAMELRUN_API_KEY=$(aws secretsmanager get-secret-value --region us-west-2 \
-     --secret-id camel-bots/CAMELRUN_API_KEY --query SecretString --output text) \
-     node --experimental-strip-types scripts/triage-agent.ts --apply --github
+   node --experimental-strip-types scripts/triage-agent.ts --apply --github
    ```
 
    The output ends with `github      read-only access to the code added`, and the definition has a new revision,
@@ -476,10 +419,11 @@ lists them), and that it lists exactly the seven tools with `X-MCP-Tools` alone 
 ## After a change to the agent (its instructions, its tools)
 
 The definition lives in camelRun, so a deploy alone does not change what the agent was told. After a merge that
-changes src/ops/triage-agent.ts, run the script again:
+changes src/ops/triage-agent.ts, deploy the Worker and run the script with its `BUILDER_V2_TENANT` in the
+environment.
 
 ```sh
-CAMELRUN_API_KEY=… node --experimental-strip-types scripts/triage-agent.ts --apply
+node --experimental-strip-types scripts/triage-agent.ts --apply
 ```
 
 It saves a new revision of the same definition, which camelRun applies to the existing agent (`applyOnUpdate`); the
@@ -493,7 +437,7 @@ memory: the first tick after it sees every problem as new and the dry run goes o
 
 ## Going live
 
-`triage_writes=on` (`TRIAGE_WRITES=on`) files real issues in qaml-ai/camel-bots as the `camel-triage` GitHub App.
+`TRIAGE_WRITES=on` files real issues in qaml-ai/camel-bots as the `camel-triage` GitHub App.
 Every rule above holds as it is, in code: the caps (5 new issues a run and 20 a day, 20 writes a run and 60 a day, 5
 closes a run), the breaker, camelRun's idempotency keys, one issue per problem (and its marker), cleaned text, no
 source code, and labels from the fixed list.
@@ -539,35 +483,12 @@ person's close and a lost write can't be found by its marker: make it by hand if
 The two hold labels (`HOLD_LABELS`: by-design, wontfix) are made the same way, for people to pick; the tools never put
 them on an issue. Labels are added to what an issue has: a person's stay.
 
-### Steps
+### Enable writes
 
-Done in production on 2026-10-14. Steps 2 to 4 need credentials and are the operator's.
-
-1. **Merge.** Its deploy applies migrations/076_triage_live.sql (one column) and changes nothing else: still dry-run.
-   The issue footer changed, so the first tick rewrites each open dry issue's text once (dry: nothing reaches GitHub).
-2. **Turn writes on.**
-
-   ```sh
-   ALLOW_DESTROY='aws_ecs_task_definition.app["nodes"] aws_ecs_task_definition.app["gateway"]' \
-     infra/apply.sh triage_writes=on
-   ```
-
-   The prod.tfvars change is `triage_writes = "on"`, and the plan lists exactly the two task definitions replaced
-   (`delete+create`: their `TRIAGE_WRITES` goes from `dry-run` to `on`). `infra/apply.sh` refuses `triage_writes=on`
-   without `triage=true`.
-3. **Roll** the services (docs/operations/manual-secrets.md, step 6), or wait for the next merge's deploy.
-4. **Give the agent its new instructions** (they changed: the digest's list is code's now, and a dry-run-only theme is
-   written afresh), with the nodes' own key, as in [After a change to the agent](#after-a-change-to-the-agent-its-instructions-its-tools):
-
-   ```sh
-   CAMELRUN_API_KEY=$(aws secretsmanager get-secret-value --region us-west-2 \
-     --secret-id camel-bots/CAMELRUN_API_KEY --query SecretString --output text) \
-     node --experimental-strip-types scripts/triage-agent.ts --apply
-   ```
-
-   Without `--github` it keeps the read access to the code it has (`read-only access to the code kept`).
-5. **Check.** Each node logs `{"type":"triage_on","writes":"on",…}`. `scripts/ops.ts triage` says `mode ON (writes to
-   GitHub)`, `issues 0 open of 0`, `waiting for an issue N` and `dry run's open 6 …`.
+The first production rollout enabled writes on 2026-10-14 after migration `076_triage_live.sql`. To enable writes
+after a dry run, set `TRIAGE_WRITES = "on"` in the Wrangler config and release through [Deploy](README.md#deploys).
+Check Workers Logs for `triage_on` with `writes: "on"` and the ops MCP's `triage` tool for mode `on`. If the
+agent definition changed too, [apply its new revision](#after-a-change-to-the-agent-its-instructions-its-tools).
 
 **The first hour.** Within 15 minutes a tick starts a run (`triage_write` `"action":"prompt"`), which files up to five
 issues: on GitHub, issues by `camel-triage[bot]`, each labelled `triage` and its class, the labels made in the
@@ -578,13 +499,11 @@ and lists the issues filed, updated and closed, with links.
 
 ### The kill switch
 
-Production is live; these stop it:
-
-- **Stop writing**: `infra/apply.sh triage_writes=dry-run` (or `off`), with the same `ALLOW_DESTROY`, then roll. From
-  then GitHub is not called at all. Real issues stay as they are, and so does their record; `on` again later goes on
-  from them and never files one twice.
-- **Faster, with no roll**: stop it waking, `scripts/triage-agent.ts --apply --remove-schedules` (below). A run already
-  going finishes.
+- **Stop writing.** Set `TRIAGE_WRITES = "off"` in the Wrangler config and release through
+  [Deploy](README.md#deploys). Verify the mode with the ops MCP's `triage` tool. Use `"dry-run"` to continue
+  recording proposed writes. Existing issues and their records carry forward when writes resume.
+- **Stop new scheduled runs.** With `BUILDER_V2_TENANT` in the environment, run
+  `scripts/triage-agent.ts --apply --remove-schedules`. An active run can finish.
 - **Close every issue it filed**, in one command, as anyone with triage access to the repository (after stopping
   writes, or a later run may file again):
 
@@ -602,11 +521,11 @@ From the lightest:
 
 | To | Do | Effect |
 |---|---|---|
-| Stop writes now | `infra/apply.sh triage_writes=off` (or `dry-run`), roll | Every write is refused and recorded (dry-run: recorded as what it would have been); ticks start no run (dry-run: dry runs). Reads still answer. |
+| Stop writes | Deploy `TRIAGE_WRITES = "off"` or `"dry-run"` | Off refuses writes and suppresses runs from the tick. Dry-run records proposed writes. Reads remain available. |
 | Undo what it filed | the `gh` line in [The kill switch](#the-kill-switch) | Every open issue by camel-triage closed, as not planned. |
-| Stop it waking | `CAMELRUN_API_KEY=… scripts/triage-agent.ts --apply --remove-schedules` | Its three schedules are removed. `--apply` alone puts them back. |
-| Turn the server off | `infra/apply.sh triage=false`, roll | The route is a 404. Remove the schedules too, or the reconcile and digest runs still wake the model (with no tools). |
-| Take the credentials back | `infra/apply.sh triage=false inject_github_app=false`, roll | No task has the App's key. For a leaked key: delete it on the App's page, generate and set another. |
+| Stop it waking | `scripts/triage-agent.ts --apply --remove-schedules` with `BUILDER_V2_TENANT` set | Its three schedules are removed. `--apply` alone puts them back. |
+| Turn the server off | Remove `TRIAGE` from the Wrangler config and deploy, then remove the schedules | The MCP and token exchange routes return 404. |
+| Withdraw the GitHub App credentials | Turn off triage and remove the three Worker secret bindings | For a leaked key, revoke it on the GitHub App and install a replacement if triage still needs access. |
 | Remove the agent | delete the agent and the definition `camel-triage` in the camelRun console | Its history goes with it. |
 
 The tables are inert without the server. An issue it filed is closed by hand like any other; closing one as "not
@@ -614,7 +533,8 @@ planned" tells the agent never to reopen it.
 
 ## Reading its record
 
-`scripts/ops.ts triage [--since 24h] [--json]` (`GET /ops/triage`, `OPS_TOKEN`):
+Use the [team ops MCP](README.md#who-can-see-what) tools `triage` and `triage_problem` for the summary and a
+problem's details. `scripts/ops.ts triage [--since 24h] [--json]` shows the operator record:
 
 - the mode, the repository, the last tick, the breaker and the lines for a user's fault;
 - **problems**: each with its class, open occurrences, bots affected, its issue (or none) and `next`, what the rules
@@ -632,8 +552,8 @@ The same rows are in `triage_writes`, `triage_issues`, `triage_occurrences` and 
 text and labels as they were or would have been written.
 
 Log lines: `triage_on` / `triage_off`, `triage_write` (action, key, outcome, dryRun, run; never text), `triage_pr_linked`, `triage_pulls_failed`,
-`triage_alarm_poll` (the first read, then each change), `triage_alarm_poll_failed`, `triage_breaker`,
-`triage_spend_reset`, `triage_read_failed`, `triage_unavailable`.
+`triage_breaker`, `triage_spend_reset`, `triage_read_failed`, `triage_unavailable`. The Node alarm poller also
+logged `triage_alarm_poll` and `triage_alarm_poll_failed`.
 
 ## Not built yet
 

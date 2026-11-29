@@ -334,7 +334,7 @@ channels' reach).
 
 ## Sending is on by default
 
-Notices are sent unless `OWNER_NOTICES=off` (src/app/main.ts). Off, incidents are still kept, and nothing is sent or
+Notices are sent unless `OWNER_NOTICES=off`. Off, incidents are still kept, and nothing is sent or
 recorded in `owner_notices`. Either way, to see who would be told now, and what:
 
 ```sh
@@ -348,11 +348,10 @@ Missing Permissions notice now, with the channels and permission it would name, 
 channels a bot can't view, paused schedules, not-added channels, the published bots with nowhere to answer, and (paid
 credits on) the bots that used their free AI today, with their owner's credits. It sends nothing and writes nothing.
 
-To turn sending off: a PR adding `OWNER_NOTICES = "off"` to `app_env`'s default in infra/terraform/variables.tf
-(not prod.tfvars: a map there replaces the whole default), then `infra/apply.sh` and a roll
-([README.md](README.md#changing-production-settings-infraapplysh)). Turning it back on tells everyone whose app is
+To turn sending off, set `OWNER_NOTICES` to `off` in [`cloudflare-worker/wrangler.jsonc`](../../cloudflare-worker/wrangler.jsonc)
+and release through the [Deploy workflow](../../.github/workflows/deploy.yml). Turning it back on tells everyone whose app is
 down and due at that moment. (`scripts/ops.ts notices` then prints `off (OWNER_NOTICES=off)`.) To turn off only the
-first-real-users tips ("Its tips", above), the same with `OWNER_TIPS = "off"`: the problem notices go on.
+first-real-users tips ("Its tips", above), set `OWNER_TIPS` to `off` the same way. Problem notices continue.
 
 ## If someone asks why they got one
 
