@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Dispatched } from "../src/app/dispatcher.ts";
 import type { BotEvent } from "../src/types.ts";
-import { WorkerInbox, claimInboxSweep, createWorkerNode, scheduleDispatchItem } from "../cloudflare-worker/src/worker-node.ts";
+import { WorkerInbox, abandonInboxRows, claimInboxSweep, createWorkerNode, handleWorkerQueue, scheduleDispatchItem } from "../cloudflare-worker/src/worker-node.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -250,4 +250,51 @@ test("a row's events run side by side, each under its own delivery key", async (
   assert.ok(done.done_at);
   // What they said is not kept once they ran.
   assert.deepEqual(done.events, [{ bot: "slow-mod", kind: "message" }, { bot: "chat", kind: "message" }, { bot: "third", kind: "message" }]);
+});
+
+test("step 4b never gives up a row a live invocation holds (its run queued in the bot's line), and tells no one", async () => {
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-busy-inbox', 'busy', now() + interval '10 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  const events = JSON.stringify([command("b5", "5")]);
+  await db.query(`insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values
+    ('int:held-past-due', $1, 'cf-worker-busy-inbox', 'busy', 3, now() - interval '4 minutes', now() - interval '1 minute'),
+    ('int:dead-past-due', $1, 'cf-worker-dead-inbox', 'gone', 3, now() - interval '4 minutes', now() - interval '1 minute')`, [events]);
+  const given = (await abandonInboxRows(db)).filter((r) => r.key.endsWith("-past-due"));
+  // Only the dead holder's row: the live one's run settles it itself (before, it was given up mid-run, its person told
+  // it failed, and the run then went ahead).
+  assert.deepEqual(given.map((r) => r.key), ["int:dead-past-due"]);
+  assert.equal(given[0]!.waiting?.length, 1);
+  const held = await row("int:held-past-due");
+  assert.equal(held.done_at, null);
+  assert.equal(held.dropped, null);
+  assert.equal((await row("int:dead-past-due")).dropped, "attempts");
+});
+
+test("a redelivery takes the row from a holder that looks live (its consumer was killed) and runs it at once", async () => {
+  await db.query("insert into nodes (node, session, expires_at) values ('cf-worker-killed-inbox', 'killed', now() + interval '15 minutes') on conflict (node) do update set session = excluded.session, expires_at = excluded.expires_at");
+  const item = scheduleDispatchItem({ kind: "schedule", bot: "b6", name: "tick", guild: null, channel: null, user: null, at: 1, firedAt: 1, scheduledAt: 1 });
+  await db.query("insert into event_inbox (key, events, node, session) values ($1, $2, 'cf-worker-killed-inbox', 'killed')", [item.key, JSON.stringify(item.events)]);
+  const ran: string[] = [];
+  const deliver = (attempts: number) => handleWorkerQueue(
+    {
+      queue: "camel-bots-jobs",
+      messages: [{ id: `r${attempts}`, timestamp: new Date(), body: { kind: "schedule", key: item.key, events: item.events }, attempts, ack: () => {}, retry: () => {} }],
+      ackAll() {},
+      retryAll() {},
+    },
+    { INTERNAL_SECRET: "s" },
+    undefined,
+    { db, onDispatchEvent: async (event) => { ran.push(event.bot); return RAN; } },
+  );
+  // A first delivery of a re-sent item leaves a live-looking holder alone (no two runs at once)...
+  const consumer = new WorkerInbox({ db, node: "cf-worker-other-consumer-inbox", session: "other", dispatch: async (event) => { ran.push(event.bot); return RAN; } });
+  assert.equal(await consumer.runClaimed(item.key, item.events), "none");
+  assert.deepEqual(ran, []);
+  // ...but Cloudflare's redelivery (attempts 2) runs it now, as on main, not 16 minutes on when the heartbeat lapses.
+  const redelivered = await deliver(2);
+  assert.equal(redelivered.acked, 1);
+  assert.deepEqual(ran, ["b6"]);
+  assert.ok((await row(item.key)).done_at);
+  // Done: another redelivery runs nothing.
+  await deliver(3);
+  assert.deepEqual(ran, ["b6"]);
 });

@@ -1131,18 +1131,20 @@ export class WorkerInbox {
    * (395332187) finds written, by what the dispatcher answers, as any try: done, or let go on a `retry`. Before, these
    * paths marked the row done whatever it answered. It is taken over first (this invocation's node and session), unless
    * it is done (it ran, or step 4b gave it up) or a live invocation holds it (that run settles it), so no two runs have
-   * it at once. One never written (its write failed) runs from the item, with no row to settle, as before. "none": done,
-   * or held by a live run.
+   * it at once. `takeOver` (a queue redelivery: the consumer that held it was killed, its heartbeat live up to
+   * INVOCATION_LEASE_MS) takes it from a live holder too, as main's redelivery ran it at once; a done row still is not.
+   * One never written (its write failed) runs from the item, with no row to settle, as before. "none": done, or held by
+   * a live run.
    */
-  async runClaimed(key: string, events: BotEvent[]): Promise<"ran" | "retry" | "none"> {
+  async runClaimed(key: string, events: BotEvent[], options: { takeOver?: boolean } = {}): Promise<"ran" | "retry" | "none"> {
     await this.join();
     const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
       `update event_inbox e set node = $2, session = $3, due_at = now() + $4 * interval '1 millisecond'
        where e.key = $1 and e.done_at is null
-         and (e.session is null or not exists (
+         and ($5::boolean or e.session is null or not exists (
            select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
        returning e.events, e.attempts`,
-      [key, this.#node, this.#session, this.#limits.leaseMs],
+      [key, this.#node, this.#session, this.#limits.leaseMs, options.takeOver === true],
     );
     if (row) return await this.#run(key, Array.isArray(row.events) ? row.events : events, row.attempts);
     const { rowCount } = await this.#db.query("select 1 from event_inbox where key = $1", [key]);
@@ -4839,6 +4841,41 @@ export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, sess
   return rows;
 }
 
+/**
+ * The cron's step 4b: give up (close as `dropped`) up to `limit` rows pending past 30 minutes or 3 attempts, oldest
+ * first, and return them with their bots, kinds and the interactions still waiting on them (under 15 minutes old). A
+ * row some invocation still holds (its (node, session) has a live heartbeat in `nodes`, as claimInboxSweep checks) is
+ * left alone: its run is queued in its bot's line or going on, and it settles the row itself. Before, a held row past
+ * its due time was given up mid-run, its person told it failed, and the run then went ahead.
+ */
+export async function abandonInboxRows(db: Pick<import("pg").Pool, "query">, limit = INBOX_ABANDON_BATCH): Promise<Array<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>> {
+  const { rows } = await db.query<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>(
+    `update event_inbox
+     set done_at = now(), node = null, session = null,
+       dropped = case when attempts >= 3 then 'attempts' else 'expired' end,
+       events = case when key like 'webhook:%' then ${STRIPPED_INBOX_EVENTS} else events end
+     where key in (
+       select key from event_inbox i
+       where done_at is null
+         and due_at <= now()
+         and (attempts >= 3 or created_at <= now() - interval '30 minutes')
+         and (i.session is null
+           or not exists (select 1 from nodes n where n.node = i.node and n.session = i.session and n.expires_at > now()))
+       order by created_at asc
+       limit $1
+       for update skip locked
+     )
+     returning key, attempts, created_at,
+       (select coalesce(array_agg(distinct e->>'bot'), '{}') from jsonb_array_elements(events) e) as bots,
+       (select coalesce(array_agg(distinct e->>'kind'), '{}') from jsonb_array_elements(events) e) as kinds,
+       case when created_at > now() - interval '15 minutes'
+         then (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(events) e where e->>'kind' in ('command', 'interaction'))
+       end as waiting`,
+    [limit],
+  );
+  return rows;
+}
+
 export async function readSharedAppFlags(node: Pick<WorkerNode, "rest">): Promise<number | null> {
   if (!node.rest) return null;
   try {
@@ -5285,28 +5322,7 @@ export async function runWorkerScheduled(
     //     (their token's life) are answered as failed (Dispatcher.giveUp), as Node's Inbox did.
     if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
-        const { rows } = await node.db.query<{ key: string; attempts: number; created_at: Date | string; bots: string[]; kinds: string[]; waiting: BotEvent[] | null }>(
-          `update event_inbox
-           set done_at = now(), node = null, session = null,
-             dropped = case when attempts >= 3 then 'attempts' else 'expired' end,
-             events = case when key like 'webhook:%' then ${STRIPPED_INBOX_EVENTS} else events end
-           where key in (
-             select key from event_inbox
-             where done_at is null
-               and due_at <= now()
-               and (attempts >= 3 or created_at <= now() - interval '30 minutes')
-             order by created_at asc
-             limit $1
-             for update skip locked
-           )
-           returning key, attempts, created_at,
-             (select coalesce(array_agg(distinct e->>'bot'), '{}') from jsonb_array_elements(events) e) as bots,
-             (select coalesce(array_agg(distinct e->>'kind'), '{}') from jsonb_array_elements(events) e) as kinds,
-             case when created_at > now() - interval '15 minutes'
-               then (select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(events) e where e->>'kind' in ('command', 'interaction'))
-             end as waiting`,
-          [INBOX_ABANDON_BATCH],
-        );
+        const rows = await abandonInboxRows(node.db);
         if (rows.length > 0) {
           summary.inboxAbandoned = rows.length;
           const byKind: Record<string, number> = {};
@@ -5440,9 +5456,10 @@ export async function handleWorkerQueue(
           alreadyDone = Boolean(check.rows[0]?.done_at);
         }
         if (alreadyDone) return;
-        // Settled by what the dispatcher answers (a `retry` lets the row go), not marked done whatever it said.
+        // Settled by what the dispatcher answers (a `retry` lets the row go), not marked done whatever it said. A
+        // redelivery takes the row from a holder that looks live: the consumer it went to first was killed.
         if (node.inbox) {
-          await node.inbox.runClaimed(item.key, item.events);
+          await node.inbox.runClaimed(item.key, item.events, { takeOver: attempts > 1 });
           return;
         }
         for (let idx = 0; idx < item.events.length; idx++) {
@@ -5592,8 +5609,12 @@ export async function handleWorkerQueue(
               await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 20_000, claimer: job.wake ? "cf-worker-wake" : `cf-worker-claim-${job.round ?? 0}` });
             }
           } else if (job.kind === "inbox_retry") {
-            // A throw retries the job; the row it took counts that try, so the second delivery does nothing.
-            if (node.inbox && typeof job.key === "string") await node.inbox.retry(job.key, typeof job.attempts === "number" ? job.attempts : undefined);
+            // A redelivery (the first went to a consumer that threw or was killed, maybe holding the row it took)
+            // takes the row over, done rows aside; a first delivery takes it only at the tries it was sent after.
+            if (node.inbox && typeof job.key === "string") {
+              if (message.attempts > 1) await node.inbox.runClaimed(job.key, [], { takeOver: true });
+              else await node.inbox.retry(job.key, typeof job.attempts === "number" ? job.attempts : undefined);
+            }
           } else if (job.kind === "schedule") {
             await runScheduleItem(job, message.attempts);
           } else if (job.kind === "schedule_batch") {
