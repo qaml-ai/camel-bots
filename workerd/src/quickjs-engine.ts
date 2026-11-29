@@ -1165,6 +1165,11 @@ function makeJsError(
   return vm.newError(message);
 }
 
+function parseDumpMemoryUsedBytes(dump: string): number {
+  const match = dump.match(/^memory used\s+\d+\s+(\d+)/m);
+  return match ? Number(match[1]) : Number.NaN;
+}
+
 /**
  * Execute one `codemode` script in a fresh, isolated, hardened QuickJS-NG WASM runtime.
  * 100% compatible with `v8-exec` (`sandbox/v8-exec/src/main.rs`) wire & execution semantics.
@@ -1200,12 +1205,6 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
   }
 
   const mod = await getQuickJSModule();
-  const rt: QuickJSRuntime = mod.newRuntime();
-  rt.setMemoryLimit(memoryLimitBytes);
-  rt.setMaxStackSize(SANDBOX_LIMITS.MAX_STACK_BYTES);
-  rt.setModuleLoader(() => ({ error: new Error("Module imports are disabled in codemode") }));
-
-  const vm: QuickJSContext = rt.newContext();
 
   // Execution state
   let remaining = maxOutputCharacters;
@@ -1228,13 +1227,6 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
   let stopReason: StopReason = null;
 
   const execController = new AbortController();
-  const onOuterAbort = () => {
-    stopReason = "aborted";
-    execController.abort(new Error("Codemode aborted"));
-    wake();
-  };
-  signal?.addEventListener("abort", onOuterAbort, { once: true });
-
   // Wake mechanism for async tool responses & timeout/abort
   let waiter: (() => void) | null = null;
   const wake = () => {
@@ -1244,15 +1236,11 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       fn();
     }
   };
-
-  // Wall-clock deadline timer for deadlocked promises or slow tool calls
-  const timeoutTimer = setTimeout(() => {
-    if (stopReason === null) {
-      stopReason = "timeout";
-      execController.abort(new Error(`Codemode timed out after ${timeoutMs}ms`));
-      wake();
-    }
-  }, timeoutMs);
+  const onOuterAbort = () => {
+    stopReason = "aborted";
+    execController.abort(new Error("Codemode aborted"));
+    wake();
+  };
 
   const cpuExceededMsg = () =>
     `Codemode CPU limit exceeded: the execution kept its thread busy for over ${cpuMs} ms`;
@@ -1271,78 +1259,90 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     return h;
   };
 
-  // Pre-allocate trusted handles before guest code runs (avoids allocations inside
-  // interrupt/error paths and prevents guest hijacking of globalThis.TypeError).
-  const memUsedKeyH = track(vm.newString("memory_used_size"));
-  const typeErrorCtor = track(vm.getProp(vm.global, "TypeError"));
+  let runtime: QuickJSRuntime | undefined;
+  let context: QuickJSContext | undefined;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+  let abortListenerAttached = false;
   let compileDepth = 0;
 
-  // Interrupt handler runs periodically inside QuickJS bytecode loop.
-  // Note: @jitl/quickjs-ng-wasmfile-release-sync@0.32.0 does not reject allocations on
-  // js_def_malloc_usable_size == 0 even when rt.setMemoryLimit() is set, while
-  // computeMemoryUsage().memory_used_size tracks real usage accurately. Checking it here
-  // enforces memoryLimitBytes deterministically with uncatchable interruption.
-  let checkingMemory = false;
-  const checkMemoryExceeded = (extraBytes = 0): boolean => {
-    if (checkingMemory) return false;
-    checkingMemory = true;
-    let usageH: QuickJSHandle | undefined;
-    let usedH: QuickJSHandle | undefined;
-    try {
-      // Temporarily lift the C memory limit so computeMemoryUsage() cannot OOM mid-check
-      // and leave partial allocations behind.
-      rt.setMemoryLimit(-1);
-      usageH = rt.computeMemoryUsage();
-      usedH = vm.getProp(usageH, memUsedKeyH);
-      const usedBytes = vm.getNumber(usedH);
-      if (Number.isFinite(usedBytes) && usedBytes + extraBytes > memoryLimitBytes) {
+  try {
+    signal?.addEventListener("abort", onOuterAbort, { once: true });
+    abortListenerAttached = Boolean(signal);
+    if (signal?.aborted) {
+      stopReason = "aborted";
+      throw new Error("Codemode aborted");
+    }
+
+    // Wall-clock deadline timer for deadlocked promises or slow tool calls
+    timeoutTimer = setTimeout(() => {
+      if (stopReason === null) {
+        stopReason = "timeout";
+        execController.abort(new Error(`Codemode timed out after ${timeoutMs}ms`));
+        wake();
+      }
+    }, timeoutMs);
+
+    const rt: QuickJSRuntime = (runtime = mod.newRuntime());
+    rt.setMemoryLimit(memoryLimitBytes);
+    rt.setMaxStackSize(SANDBOX_LIMITS.MAX_STACK_BYTES);
+    rt.setModuleLoader(() => ({ error: new Error("Module imports are disabled in codemode") }));
+
+    const vm: QuickJSContext = (context = rt.newContext());
+
+    // Pre-allocate trusted handle before guest code runs (avoids allocations inside
+    // error paths and prevents guest hijacking of globalThis.TypeError).
+    const typeErrorCtor = track(vm.getProp(vm.global, "TypeError"));
+
+    // Interrupt handler runs periodically inside QuickJS bytecode loop.
+    // Note: @jitl/quickjs-ng-wasmfile-release-sync@0.32.0 does not reject allocations on
+    // js_def_malloc_usable_size == 0 even when rt.setMemoryLimit() is set, while
+    // dumpMemoryUsage() reads QuickJS's C JSMemoryUsage struct directly without creating a
+    // second QuickJSContext or allocating JS/GC objects inside the bytecode interrupt hook.
+    let checkingMemory = false;
+    const checkMemoryExceeded = (extraBytes = 0): boolean => {
+      if (checkingMemory) return false;
+      checkingMemory = true;
+      try {
+        const usedBytes = parseDumpMemoryUsedBytes(rt.dumpMemoryUsage());
+        if (Number.isFinite(usedBytes) && usedBytes + extraBytes > memoryLimitBytes) {
+          stopReason = "memory";
+          return true;
+        }
+        return false;
+      } catch {
         stopReason = "memory";
+        return true;
+      } finally {
+        checkingMemory = false;
+      }
+    };
+
+    rt.setInterruptHandler(() => {
+      if (checkingMemory) return false;
+      if (stopReason !== null) return true;
+      if (signal?.aborted || execController.signal.aborted) {
+        if (stopReason === null) stopReason = "aborted";
+        return true;
+      }
+      ticks++;
+      if (ticks > maxTicks) {
+        stopReason = "cpu";
+        return true;
+      }
+      if (checkMemoryExceeded(0)) {
+        return true;
+      }
+      const now = Date.now();
+      if (now > wallDeadlineMs) {
+        stopReason = "timeout";
+        return true;
+      }
+      if (cpuElapsedMs + Math.max(0, now - turnStartMs) > cpuMs) {
+        stopReason = "cpu";
         return true;
       }
       return false;
-    } catch {
-      stopReason = "memory";
-      return true;
-    } finally {
-      safeDispose(usedH);
-      safeDispose(usageH);
-      try {
-        rt.setMemoryLimit(memoryLimitBytes);
-      } catch {
-        // ignore if runtime is already tearing down
-      }
-      checkingMemory = false;
-    }
-  };
-
-  rt.setInterruptHandler(() => {
-    if (checkingMemory) return false;
-    if (stopReason !== null) return true;
-    if (signal?.aborted || execController.signal.aborted) {
-      if (stopReason === null) stopReason = "aborted";
-      return true;
-    }
-    ticks++;
-    if (ticks > maxTicks) {
-      stopReason = "cpu";
-      return true;
-    }
-    if (checkMemoryExceeded(0)) {
-      return true;
-    }
-    const now = Date.now();
-    if (now > wallDeadlineMs) {
-      stopReason = "timeout";
-      return true;
-    }
-    if (cpuElapsedMs + Math.max(0, now - turnStartMs) > cpuMs) {
-      stopReason = "cpu";
-      return true;
-    }
-    return false;
-  });
-
-  try {
+    });
     // 1. Build native host callbacks (passed as arguments to __setup__, NEVER placed on globalThis!)
     const sendFn = track(
       vm.newFunction("send", (idH, nameH, jsonH) => {
@@ -1588,15 +1588,55 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     );
 
     // 2. Evaluate trusted setup closure and retrieve [deliver, install, formatError, finish, lockdown]
+    const safeDumpErrorHandle = (errHandle: QuickJSHandle): string => {
+      if (!errHandle.alive) return "";
+      const promiseState = vm.getPromiseState(errHandle);
+      if (promiseState.type === "pending") {
+        return "[Promise pending]";
+      }
+      if (promiseState.type === "fulfilled" && !promiseState.notAPromise) {
+        try {
+          const inner = safeDumpErrorHandle(promiseState.value);
+          return inner ? `Promise fulfilled: ${inner}` : "[Promise fulfilled]";
+        } finally {
+          safeDispose(promiseState.value);
+        }
+      }
+      if (promiseState.type === "rejected") {
+        try {
+          const inner = safeDumpErrorHandle(promiseState.error);
+          return inner ? `Promise rejected: ${inner}` : "[Promise rejected]";
+        } finally {
+          safeDispose(promiseState.error);
+        }
+      }
+      let dumpDup: QuickJSHandle | undefined;
+      try {
+        dumpDup = errHandle.dup();
+        const dumped = vm.dump(dumpDup) as { name?: string; message?: string } | string;
+        if (typeof dumped === "string") return dumped;
+        if (dumped && typeof dumped === "object") {
+          return dumped.message ? String(dumped.message) : JSON.stringify(dumped);
+        }
+        return dumped === undefined ? "" : String(dumped);
+      } catch {
+        return "";
+      } finally {
+        safeDispose(dumpDup);
+      }
+    };
+
     const setupEval = vm.evalCode(GUEST_SETUP_JS, "sandbox-bootstrap.js", { type: "global" });
     if (setupEval.error) {
-      let dumped: unknown;
+      let dumped = "";
       try {
-        dumped = vm.dump(setupEval.error);
+        if (stopReason !== null) throw new Error(limitMessage());
+        dumped = safeDumpErrorHandle(setupEval.error);
       } finally {
         safeDispose(setupEval.error);
       }
-      throw new Error(`Sandbox bootstrap failed: ${String(dumped)}`);
+      if (stopReason !== null) throw new Error(limitMessage());
+      throw new Error(`Sandbox bootstrap failed: ${dumped || "unknown error"}`);
     }
     const setupFn = track(setupEval.value);
     const helpersRes = vm.callFunction(
@@ -1620,13 +1660,15 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       rgiEmojiTestFn,
     );
     if (helpersRes.error) {
-      let dumped: unknown;
+      let dumped = "";
       try {
-        dumped = vm.dump(helpersRes.error);
+        if (stopReason !== null) throw new Error(limitMessage());
+        dumped = safeDumpErrorHandle(helpersRes.error);
       } finally {
         safeDispose(helpersRes.error);
       }
-      throw new Error(`Sandbox glue init failed: ${String(dumped)}`);
+      if (stopReason !== null) throw new Error(limitMessage());
+      throw new Error(`Sandbox glue init failed: ${dumped || "unknown error"}`);
     }
     const helpersArr = track(helpersRes.value);
     const deliverFn = track(vm.getProp(helpersArr, 0));
@@ -1639,21 +1681,7 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       if (stopReason !== null) return limitMessage();
       if (!errHandle || !errHandle.alive) return "Sandbox execution failed (memory or execution limit)";
       // Inspect raw dump first to reliably detect QuickJS OOM even when heap is exhausted.
-      // Always dump a dup() because quickjs-emscripten's vm.dump() disposes Promise handles.
-      let rawText = "";
-      let dumpDup: QuickJSHandle | undefined;
-      try {
-        dumpDup = errHandle.dup();
-        const dumped = vm.dump(dumpDup) as { name?: string; message?: string } | string;
-        if (typeof dumped === "string") rawText = dumped;
-        else if (dumped && typeof dumped === "object") {
-          rawText = dumped.message ? String(dumped.message) : JSON.stringify(dumped);
-        }
-      } catch {
-        // Heap may be too tight to dump
-      } finally {
-        safeDispose(dumpDup);
-      }
+      const rawText = safeDumpErrorHandle(errHandle);
       if (isOomText(rawText)) {
         stopReason = "memory";
         return "Codemode memory limit exceeded";
@@ -1662,14 +1690,9 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
         const fmtRes = vm.callFunction(formatErrorFn, vm.undefined, errHandle);
         if (fmtRes.error) {
           let fmtErrStr = "";
-          let fmtErrDup: QuickJSHandle | undefined;
           try {
-            fmtErrDup = fmtRes.error.dup();
-            fmtErrStr = String(vm.dump(fmtErrDup));
-          } catch {
-            // ignore
+            fmtErrStr = safeDumpErrorHandle(fmtRes.error);
           } finally {
-            safeDispose(fmtErrDup);
             safeDispose(fmtRes.error);
           }
           if (stopReason !== null) return limitMessage();
@@ -1820,6 +1843,10 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
         }
       }
 
+      if (stopReason !== null) {
+        throw new Error(limitMessage());
+      }
+
       // Wait for at least one tool response, timeout, or external abort.
       if (inbox.length === 0) {
         await new Promise<void>((resolve) => {
@@ -1875,39 +1902,49 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       cpuMs: reportedCpuMs,
     };
   } finally {
-    clearTimeout(timeoutTimer);
-    signal?.removeEventListener("abort", onOuterAbort);
+    if (timeoutTimer !== undefined) {
+      clearTimeout(timeoutTimer);
+    }
+    if (abortListenerAttached) {
+      signal?.removeEventListener("abort", onOuterAbort);
+    }
     execController.abort(new Error("Codemode completed"));
-    try {
-      rt.removeInterruptHandler();
-    } catch {
-      // ignore during teardown
-    }
-    try {
-      rt.removeModuleLoader();
-    } catch {
-      // ignore during teardown
-    }
-    try {
-      rt.setMemoryLimit(-1);
-    } catch {
-      // ignore during teardown
+    if (runtime) {
+      try {
+        runtime.removeInterruptHandler();
+      } catch {
+        // ignore during teardown
+      }
+      try {
+        runtime.removeModuleLoader();
+      } catch {
+        // ignore during teardown
+      }
+      try {
+        runtime.setMemoryLimit(-1);
+      } catch {
+        // ignore during teardown
+      }
     }
     for (let i = handlesToDispose.length - 1; i >= 0; i--) {
       safeDispose(handlesToDispose[i]);
     }
-    try {
-      vm.dispose();
-    } catch {
-      // ignore during teardown
+    if (context) {
+      try {
+        context.dispose();
+      } catch {
+        // ignore during teardown
+      }
     }
-    try {
-      rt.dispose();
-    } catch (err) {
-      // If QuickJS-NG WASM ever aborted during teardown, drop the cached WASM module so the
-      // next execution starts cleanly instead of reusing a poisoned Emscripten instance.
-      if (err instanceof WebAssembly.RuntimeError || /Aborted\(/i.test(String(err))) {
-        sharedWasmModulePromise = null;
+    if (runtime) {
+      try {
+        runtime.dispose();
+      } catch (err) {
+        // If QuickJS-NG WASM ever aborted during teardown, drop the cached WASM module so the
+        // next execution starts cleanly instead of reusing a poisoned Emscripten instance.
+        if (err instanceof WebAssembly.RuntimeError || /Aborted\(/i.test(String(err))) {
+          sharedWasmModulePromise = null;
+        }
       }
     }
   }
