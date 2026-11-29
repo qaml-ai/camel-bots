@@ -8,7 +8,9 @@ import { expect, test } from "@playwright/test";
 
 // The bot page's own file, named after its source (router.tsx imports it by name): a file the bundler shares between
 // pages is named by whichever pages share it, and a test that waits on a name no build has passes by showing the page.
-const chunk = /\/assets\/bot-page-[^/]+\.js$/;
+// Its name and an 8-character hash, nothing between: bot-page-places-<hash>.js (src/shared/bot-page-places.ts) is part
+// of the app's own start, and with that file missing the app can't start at all (index.html's own screen says so).
+const chunk = /\/assets\/bot-page-[\w-]{8}\.js$/;
 const missing = { status: 404, body: "not found", headers: { "cache-control": "no-store" } };
 
 test("a code file of another build: the page loads again once, then shows or says camel bots was updated", async ({ page, browserName }) => {

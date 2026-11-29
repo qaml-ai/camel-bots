@@ -806,7 +806,7 @@
   "Your picture shows in Camel. In Discord,": "आपकी तस्वीर Camel में दिखती है। Discord में,",
   "Language": "भाषा",
   "Português (Brasil)": "पुर्तगाली (ब्राज़ील)",
-  "it reaches the bot's speech handler as a transcript, as live. Nothing is said back: to hear the bot, start a live call. Pick who is talking with the circle in the message box.": "यह bot's speech handler तक लिप्यंतरण के रूप में पहुँचता है, लाइव की तरह। जवाब में कुछ नहीं बोला जाता: बॉट को सुनने के लिए लाइव कॉल शुरू करें। संदेश बॉक्स में गोले से चुनें कि कौन बोल रहा है।",
+  "it reaches the bot's speech handler as a transcript, as live. Nothing is said back. Pick who is talking with the circle in the message box.": "यह bot's speech handler तक लिप्यंतरण के रूप में पहुँचता है, लाइव की तरह। जवाब में कुछ नहीं बोला जाता। संदेश बॉक्स में गोले से चुनें कि कौन बोल रहा है।",
   "Your bot gets its own @name, picture and About me everywhere in Discord, DMs too, and can chat in a server next to your other bots. About 5 minutes on Discord's developer site; we check each step.": "आपके बॉट को पूरे Discord में, DM में भी, अपना @name, तस्वीर और About me मिलता है, और वह आपके दूसरे बॉट्स के साथ सर्वर में चैट कर सकता है। Discord डेवलपर साइट पर लगभग 5 मिनट लगते हैं; हम हर चरण जाँचते हैं।",
   "What should your bot do?": "आपका बॉट क्या करे?",
   "Describe it in your own words. You can change anything later.": "अपने शब्दों में बताएँ। बाद में सब कुछ बदल सकते हैं।",

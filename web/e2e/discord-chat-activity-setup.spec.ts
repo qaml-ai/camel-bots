@@ -75,8 +75,8 @@ test("closing the window before it's ready says not now, and the card stays a wa
 
 test("on camelBot there's nothing to set up, and a finished setup is one line", async ({ page }) => {
   await ask(page, "", "@mochi set up its dashboard inside Discord");
-  await expect(card(page)).toContainText("@mochi's dashboard opens inside Discord. Try it in Discord");
-  await expect(card(page)).toContainText("Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch.");
+  // On camelBot, how members open it comes before the link, so the link ends what's said.
+  await expect(card(page)).toContainText("@mochi's dashboard opens inside Discord. Nothing to set up. Members press the App Launcher next to the message box, pick camelBot, then Launch. Try it in Discord");
   await expect(card(page).getByRole("link", { name: "Try it in Discord" })).toHaveAttribute("href", "https://discord.com/channels/900000000000000002/920000000000000002");
 
   await ask(page, "&mockActivity=done", "@juniper set up its dashboard inside Discord");
