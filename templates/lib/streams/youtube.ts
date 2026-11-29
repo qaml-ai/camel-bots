@@ -5,9 +5,9 @@
 // sent, so there is no seen list here. The daily sweep reads each feed once, since camel says nothing when one fails.
 import type { Ctx, FeedEvent } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
-import { FEATURED, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
+import { FEATURED, UNREACHABLE_DAYS, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
 import { SETTINGS, type StreamsCore } from "./settings.ts";
-import { anyFollow, anyShorts, followedKeys, rowsFor, saveRow, type Channel } from "./store.ts";
+import { anyFollow, anyShorts, CAMEL_FULL_OTHERS, followedKeys, missingServer, rowsFor, saveLeftChecks, saveRow, serversToCheck, type Channel } from "./store.ts";
 import { fanOut, featuredRows, later, NO_ALERTS_CHANNEL, stopHearing, systemChannel, type Video } from "./deliver.ts";
 import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
@@ -66,8 +66,8 @@ export async function postVideo(ctx: Ctx, core: StreamsCore, row: Channel, video
   const line = fillLine(template, { ping: mention, name, title: safe(video.title), url: video.url });
   const posted = await core.post({ guild, channel, purpose: "video" }, videoPost(line, video.url, notifyRole(row, settings, made), mention && role ? [role] : []));
   if (!posted.ok && posted.problem === "busy") return later(core, guild, { action: "video", channel: row.key, video }, 30_000);
-  // The bot was removed from the server: its rows and watches go, and there is no row left to save.
-  if (!posted.ok && await leftServer(ctx, guild, posted.problem)) return;
+  // When camel no longer lists this server, leftServer deletes its rows. Saving this one would bring it back.
+  if (!posted.ok && await leftServer(ctx, core, guild, posted.problem)) return;
   if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "video", NO_ALERTS_CHANNEL);
   if (posted.ok && mention) row.last_ping_at = now;
   await saveRow(ctx, row);
@@ -92,18 +92,22 @@ async function moreLine(ctx: Ctx, core: StreamsCore, row: Channel, channel: stri
   }
   const posted = await core.post({ guild: row.guild_id, channel, purpose: "video" }, text);
   if (!posted.ok && posted.problem === "busy") return later(core, row.guild_id, { action: "video", channel: row.key, video }, 30_000);
-  if (!posted.ok && await leftServer(ctx, row.guild_id, posted.problem)) return;
+  if (!posted.ok && await leftServer(ctx, core, row.guild_id, posted.problem)) return;
   row.burst_message = posted.ok ? posted.id : null;
   await saveRow(ctx, row);
 }
 
 /**
  * The bot starts watching a channel (Add channels): one read of its uploads feed shows it exists and gives its name,
- * the channel feed when that 404s, then a watch. A channel the bot watches already needs neither. Its name, or what to
- * say instead.
+ * the channel feed when that 404s, then a watch. For an existing watch, skip the lookup and claim the feeds this
+ * server wants if it's one of the owner's. Its name, or what to say instead.
  */
-export async function startWatching(ctx: Ctx, id: string, spend?: () => Promise<string | null>): Promise<{ name: string | null } | { refused: string }> {
-  if (await ctx.shared.kv.get(stateKey(id))) return { name: null };
+export async function startWatching(ctx: Ctx, id: string, shorts: boolean, spend?: () => Promise<string | null>): Promise<{ name: string | null } | { refused: string }> {
+  const state = await ctx.shared.kv.get<FeedState>(stateKey(id));
+  if (state) {
+    await claimWatches(ctx, id, { feed: true, shorts }, state);
+    return { name: null };
+  }
   // The reads below are a lookup of the server's (Add channels counts them): the words when they're used up.
   const wait = spend ? await spend() : null;
   if (wait) return { refused: wait };
@@ -132,6 +136,20 @@ export async function startWatching(ctx: Ctx, id: string, spend?: () => Promise<
   return { name: items[0]?.author ?? null };
 }
 
+/**
+ * Re-watch the feeds this server wants so camel counts them as the owner's. Only events in one of the owner's
+ * servers may claim (Add channels, the setup card, the page or /settings). The daily sweep and other events without
+ * a server also see ctx.othersServer === false. A claim there would hand a stranger's watch to the owner.
+ * Only a recorded watch can be claimed. Without a kv state, the uploads default would start a new watch.
+ */
+export async function claimWatches(ctx: Ctx, id: string, kinds: { feed: boolean; shorts: boolean }, state?: FeedState): Promise<void> {
+  if (ctx.othersServer !== false) return;
+  state ??= await ctx.shared.kv.get<FeedState>(stateKey(id));
+  if (!state) return;
+  if (kinds.feed && (state.feed !== "uploads" || !isFeatured(id))) await setWatch(ctx, feedUrl(id, state.feed), true);
+  if (kinds.shorts && wantedFeeds(state).includes("shorts")) await setWatch(ctx, feedUrl(id, "shorts"), true);
+}
+
 function youtubeDown(error: unknown): string {
   console.warn(`[streams] a YouTube feed read failed: ${errorText(error)}`);
   return "YouTube didn't answer just now. Try again in a minute.";
@@ -141,7 +159,7 @@ function youtubeDown(error: unknown): string {
 async function feedCapText(ctx: Ctx, error: unknown): Promise<string> {
   if (!/Feed limit/i.test(errorText(error))) return youtubeDown(error);
   // In a server the owner doesn't run, without the owner's counts.
-  if (ctx.othersServer === true) return "The bot can't follow more channels right now. Ask its owner.";
+  if (ctx.othersServer === true) return CAMEL_FULL_OTHERS;
   const watched = await ctx.feeds.list().catch(() => []);
   return watched.length >= 20 ? "This bot follows 20 YouTube feeds, the most camel allows. Remove a YouTube channel first."
     : "Your bots follow 100 feeds together, the most camel allows.";
@@ -161,25 +179,29 @@ async function setWatch(ctx: Ctx, url: string, on: boolean): Promise<boolean> {
 
 /**
  * The bot's watches of one channel made right after rows changed (an add, a removal, Shorts turned on or off): the
- * Shorts feed while a server wants Shorts, and nothing once no server follows it. FEATURED's are the manifest's.
+ * Shorts feed while a server wants Shorts, and nothing once no server follows it. Return the previous state so a
+ * server turning Shorts on can claim an existing watch without repeating one it just made.
  */
-export async function syncWatch(ctx: Ctx, id: string): Promise<void> {
+export async function syncWatch(ctx: Ctx, id: string): Promise<FeedState | null> {
   const state = await ctx.shared.kv.get<FeedState>(stateKey(id));
-  if (!state) return;
+  if (!state) return null;
   if (!(await anyFollow(ctx, "youtube", id)) && !isFeatured(id)) {
     // The state goes only once camel has let go of every URL: a failed unwatch is tried again (the daily sweep, by URL).
     const feed = await setWatch(ctx, feedUrl(id, state.feed), false);
     const shorts = !state.shorts || await setWatch(ctx, feedUrl(id, "shorts"), false);
     if (feed && shorts) await ctx.shared.kv.delete(stateKey(id));
-    return;
+    return null;
   }
   const shorts = state.feed === "uploads" && await anyShorts(ctx, id);
   if (shorts !== state.shorts && await setWatch(ctx, feedUrl(id, "shorts"), shorts)) await ctx.shared.kv.set(stateKey(id), { ...state, shorts });
+  return state;
 }
 
 /**
  * The daily check of every channel followed: one read of its feed (cached; it throws for one camel is backing off).
- * Two days failing: each server following it sees the problem, and an uploads feed falls back to the channel feed.
+ * After two failing days, each server following the channel gets the notice while the sweep has room (past it, some
+ * miss this outage's notice, or keep it after a recovery).
+ * An uploads feed falls back to the channel feed.
  * A channel on the fallback goes back to its uploads feed as soon as that reads again. Then camel's list is set right.
  */
 export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
@@ -192,7 +214,10 @@ export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
     const name = safe(rows[0]?.name ?? id, 60);
     try {
       await ctx.feeds.read(feedUrl(id, state.feed));
-      if (state.fails >= 2) for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, null);
+      if (state.fails >= 2) for (const row of rows) {
+        if (core.callsLeft() < 50) break;
+        await core.problem(row.guild_id, `youtube ${id}`, null);
+      }
       state.fails = 0;
       delete state.since;
       if (state.feed === "all" && await reads(ctx, feedUrl(id, "uploads"))) await switchFeed(ctx, id, state, "uploads");
@@ -204,7 +229,11 @@ export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
       if (state.fails >= 2) {
         // Said once, on the second day: saying it daily would date it newest and crowd out a server's other problems
         // (core keeps a module's newest 10).
-        if (state.fails === 2) for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, `YouTube hasn't answered about **${name}** for a day. I'll keep trying.`);
+        if (state.fails === 2) for (const row of rows) {
+          if (core.callsLeft() < 50) break;
+          await core.problem(row.guild_id, `youtube ${id}`,
+            `YouTube hasn't answered about **${name}** for a day. I'll keep trying.`);
+        }
         if (state.feed === "uploads" && await reads(ctx, feedUrl(id, "all"))) await switchFeed(ctx, id, state, "all");
       }
     }
@@ -265,29 +294,104 @@ async function reconcile(ctx: Ctx, core: StreamsCore, ids: readonly string[]): P
   }
 }
 
+function serverWait(text: string): "held" | "busy" | null {
+  // camel refused these requests before they reached Discord.
+  if (/Discord actions per event|request queue is full|not sent:|slow down: a bot can make/i.test(text)) return "held";
+  // A Discord 5xx counts as an unclear check even though core would retry it as busy.
+  return isBusy(text) && !/failed: 5\d\d\b/i.test(text) ? "busy" : null;
+}
+
 /**
- * The bot isn't in `guild` any more, as a post's refusal says: Discord answers "isn't added to" a channel, "can't see"
- * it, or that it "was deleted". Then the server's rows go, and every channel it alone follows is let go — a Twitch
- * follow, a YouTube feed — so a server that removed the bot doesn't hold a slot of camel's caps (100 Twitch channels, 20
- * feeds) for ever. A bot can't list its servers, so a refusal is how it finds out. False when the bot is still there: the
- * channel is the problem then, which core.post shows on /settings.
+ * camel stops listing a link-added server when Discord removes camelBot from it. It also stops listing any server
+ * removed through camel. On a bot's own app, removing the app keeps every binding, including strangers' servers.
+ * camel also keeps listing an owner's server when camelBot is removed from it. If Discord answers Unknown Guild
+ * or Missing Access, servers not noted as the owner's get 14 days for the app to return.
  */
-export async function leftServer(ctx: Ctx, guild: string, problem: string): Promise<boolean> {
-  if (problem !== "not_added" && problem !== "no_access" && problem !== "gone") return false;
-  try { await ctx.discord.getServer(guild); return false; }
-  catch (error) {
-    // Only "not one of the bot's servers" says so: a Discord that is busy or down says nothing about where the bot is, and a
-    // server's channels are not deleted over one.
-    if (!/reads only servers the bot is added to|isn't in this server/.test(errorText(error))) return false;
+async function goneFrom(ctx: Ctx, guild: string, onWait?: (wait: "held" | "busy", guild: string, reason: string) => void):
+  Promise<"present" | "unlisted" | "unreachable" | "held" | "busy" | "unclear"> {
+  try {
+    await ctx.discord.getServer(guild);
+    return "present";
+  } catch (error) {
+    const text = errorText(error);
+    const missing = missingServer(text);
+    if (missing) return missing;
+    const wait = serverWait(text);
+    if (wait) onWait?.(wait, guild, text);
+    return wait ?? "unclear";
   }
-  const rows = await ctx.shared.sql.query<Channel>("select * from streams_channels where guild_id = ?", guild);
-  await ctx.shared.sql.exec("delete from streams_channels where guild_id = ?", guild);
+}
+
+/** Delete all rows. Only active follows need releasing. This or a later daily sweep picks up the rest. */
+async function dropServer(ctx: Ctx, core: StreamsCore, guild: string, reason: "unlisted" | "unreachable", floor = 300): Promise<void> {
+  const rows = await ctx.shared.sql.query<Pick<Channel, "platform" | "key">>(
+    "select platform, key from streams_channels where guild_id = ? and state <> 'blocked'", guild);
+  const { changes } = await ctx.shared.sql.exec("delete from streams_channels where guild_id = ?", guild);
+  await ctx.shared.kv.delete(`streams:seeded:${guild}`);
   for (const row of rows) {
+    if (core.callsLeft() < floor) break;
     if (row.platform === "twitch") await stopHearing(ctx, row.key);
     else await syncWatch(ctx, row.key);
   }
-  console.warn(`[streams] the bot is no longer in ${guild}: its ${rows.length} channels are gone, and what only it followed`);
+  const why = reason === "unlisted" ? "camel no longer lists the server"
+    : `the bot's app has been missing for ${UNREACHABLE_DAYS} days or more`;
+  console.warn(`[streams] removed ${changes} channel rows from ${guild}: ${why}`);
+}
+
+/** After a refused post, only camel's own list can confirm removal. */
+export async function leftServer(ctx: Ctx, core: StreamsCore, guild: string, problem: string): Promise<boolean> {
+  if (problem !== "not_added" && problem !== "no_access" && problem !== "gone") return false;
+  if (await goneFrom(ctx, guild) !== "unlisted") return false;
+  await dropServer(ctx, core, guild, "unlisted");
   return true;
+}
+
+/**
+ * Even a server that never posts gets checked. Stop starting reads 10 seconds into the 30-second event, when core
+ * has under 14 seconds left. That leaves time for one slow read and the rest of the sweep.
+ * A Discord wait (or a database timeout) on a read or removal stops the batch. A held read or any other removal
+ * failure skips only that server. In each case the server keeps its turn for tomorrow.
+ */
+export async function sweepLeftServers(ctx: Ctx, core: StreamsCore): Promise<void> {
+  const warnWait = (wait: "held" | "busy", guild: string, reason: string) => {
+    const action = wait === "busy" ? "the server check stopped for today" : "skipped the server check";
+    console.warn(`[streams] ${action}: ${guild}: ${reason}`);
+  };
+  const floor = Math.max(300, core.callsLeft() - 300);
+  const checks: Record<string, number> = {};
+  const unreachable: Record<string, number | null> = {};
+  for (const { guild_id, unreachable_since, own } of await serversToCheck(ctx)) {
+    if (core.callsLeft() < floor || core.timeLeft() < 14_000) break;
+    const status = await goneFrom(ctx, guild_id, warnWait);
+    if (status === "busy") break;
+    if (status === "held") continue;
+    const now = Date.now();
+    checks[guild_id] = now;
+    if (status === "unclear") continue;
+    if (status === "present" || (own && status === "unreachable")) {
+      if (unreachable_since !== null) unreachable[guild_id] = null;
+      continue;
+    }
+    if (status === "unreachable") {
+      if (unreachable_since === null) {
+        unreachable[guild_id] = now;
+        continue;
+      }
+      if (now - unreachable_since < UNREACHABLE_DAYS * 86_400_000) continue;
+    }
+    try {
+      await ctx.shared.sql.transaction(() => dropServer(ctx, core, guild_id, status, floor));
+    } catch (error) {
+      delete checks[guild_id];
+      const reason = errorText(error);
+      if (serverWait(reason) === "busy") {
+        warnWait("busy", guild_id, reason);
+        break;
+      }
+      console.warn(`[streams] couldn't remove channels from ${guild_id}: ${reason}`);
+    }
+  }
+  await saveLeftChecks(ctx, checks, unreachable);
 }
 
 /**

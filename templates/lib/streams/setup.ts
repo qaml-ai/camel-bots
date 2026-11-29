@@ -6,11 +6,11 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-b
 import { errorText, isBusy, joinList, privately, type GeneralKey } from "../core/index.ts";
 import { COOLDOWN, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import type { SETTINGS, StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, spendLookup, type Channel, type Platform } from "./store.ts";
+import { CAMEL_FULL_OTHERS, counts, deleteRow, getRow, newRow, noteOwn, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, spendLookup, type Channel, type Platform } from "./store.ts";
 export { shortsOverShare } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
-import { channelOfHandle, startWatching, syncWatch } from "./youtube.ts";
+import { channelOfHandle, claimWatches, startWatching, syncWatch } from "./youtube.ts";
 import { readLink, safe } from "./links.ts";
 import { markTested } from "./history.ts";
 import { listCard, liveAlert, panelCard, roleHazard, roleText, setupCard, where, type AlertView } from "./views.ts";
@@ -92,8 +92,6 @@ const LOOKUP_WAIT = "Wait a minute before adding more channels.";
 const HANDLES_USED = "This server has looked up as many YouTube @names as it may today. Paste the channel's link instead, like youtube.com/channel/UC…";
 /** In a server the owner doesn't run, the day's @names are shared by all such servers. */
 const HANDLES_USED_OTHERS = "Servers the bot's owner doesn't run have used today's YouTube @name lookups. Paste the channel's link instead, like youtube.com/channel/UC…";
-/** Camel's limits on what the bot follows, in a server the owner doesn't run: no counts of the owner's. */
-export const CAMEL_FULL_OTHERS = "The bot can't follow more channels right now. Ask its owner.";
 const FULL = `This server follows ${LIMITS.server} channels, the most it can. Remove one first.`;
 
 /**
@@ -186,6 +184,7 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   const platform: Platform = link.platform;
   const existing = await getRow(ctx, form.guild, platform, key);
   if (existing && existing.source !== "member" && existing.state !== "blocked") {
+    if (platform === "youtube") await claimWatches(ctx, key, { feed: true, shorts: Boolean(existing.shorts) });
     const shown = safe(existing.name, 60);
     if (!form.where && !form.ping) return { text: `**${shown}** is already on the list.` };
     Object.assign(existing, { post_channel: form.where ?? existing.post_channel, ping_role: form.ping ?? existing.ping_role });
@@ -211,7 +210,7 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
     return platform === "twitch" ? { twitch: safe(existing.name, 60) } : { text: `Following **${safe(existing.name, 60)}** on YouTube. New videos go to ${destination}, usually within 15 minutes.` };
   }
   if (platform === "twitch") return addTwitch(ctx, form, key, own);
-  const watched = await startWatching(ctx, key, () => lookup(ctx, form));
+  const watched = await startWatching(ctx, key, Boolean(own.shorts), () => lookup(ctx, form));
   if ("refused" in watched) {
     const stop = watched.refused === LOOKUP_WAIT || watched.refused === CAMEL_FULL_OTHERS || /the most camel allows/.test(watched.refused);
     return { text: watched.refused, ...(stop ? { stop: true as const } : {}) };
@@ -400,7 +399,11 @@ export async function onSettingsChanged(guild: string, changed: ReadonlyArray<Ex
     const on = settings.shorts && !(await shortsOverShare(ctx, guild));
     await core.problem(guild, "shorts", settings.shorts && !on ? SHORTS_OVER : null);
     await ctx.shared.sql.exec("update streams_channels set shorts = ? where guild_id = ? and platform = 'youtube'", on ? 1 : 0, guild);
-    for (const row of (await serverRows(ctx, guild)).filter(found => found.platform === "youtube")) await syncWatch(ctx, row.key);
+    for (const row of await serverRows(ctx, guild)) {
+      if (row.platform !== "youtube") continue;
+      const state = await syncWatch(ctx, row.key);
+      if (on && state) await claimWatches(ctx, row.key, { feed: false, shorts: true }, state);
+    }
   }
 }
 

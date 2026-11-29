@@ -10,7 +10,7 @@ import { SETTINGS } from "../templates/lib/streams/settings.ts";
 import { logPrefix, LOG_KEEP, type LogEntry } from "../templates/lib/streams/history.ts";
 import {
   addChannels, addRow, ALERTS, answer, bo, call, cy, DAY, feedUrl, HOUR, IDS, kv, logEntry, logRows, logs, MANAGED, MEMBERS, ok, OTHER_ALERTS, OTHER_PING, PAGE,
-  pageBot, PING, pool, problems, putKv, QUIET, read, refused, rowFor, rows, seedServer, seedYouTubeRows, sent, sends, setStreams,
+  pageBot, PING, pool, problems, putKv, QUIET, read, refused, rowFor, rows, seedServer, seedYouTubeRows, sent, sends, serverReads, setStreams,
   RETRO, setup, skip, streamsHosts, streamsSettings, sweep, TemplateRig, UC, YT, YT_SHORTS, type Answer, type Args, type Run,
 } from "./templates-streams-page-rig.ts";
 
@@ -53,7 +53,9 @@ function effects({ rig, twitch, feeds }: Bot, runs: Run[]) {
   for (const run of runs) for (const post of sends(run)) names.set(post.id, `<message ${names.size + 1}>`);
   if (runs.some(run => run.calls.some(call => call.method === "createRole"))) names.set(String(streamsSettings(rig).pingRole), "<made role>");
   return steady({ rows: rows(rig), settings: streamsSettings(rig), problems: problems(rig),
-    kv: rig.queryIn(null, "select key, value from kv order by key"), follows: twitch.follows, unfollows: twitch.unfollows,
+    // The owner's-server note is bookkeeping, not what the act saved: every card button notes the server
+    // (index.ts interaction), while the page notes it on Add and its settings, and a refused page call undoes its note.
+    kv: rig.queryIn(null, "select key, value from kv where key not like 'streams:own:%' order by key"), follows: twitch.follows, unfollows: twitch.unfollows,
     watches: feeds.watches, unwatches: feeds.unwatches, watching: [...feeds.watching].sort(),
     discord: runs.flatMap(run => run.calls.filter(call => ["send", "createRole"].includes(call.method)).map(call => [call.method, ...call.args])),
   }, names);
@@ -174,6 +176,42 @@ test("following an already pooled channel at ten feeds uses no extra feed", opti
   assert.equal(rowFor(rig, "youtube", UC, IDS.guildB)?.source, "staff");
   assert.deepEqual([feeds.reads, feeds.watches], [[], []]);
   assert.deepEqual(usage(rig, "others"), before);
+});
+
+test("page settings keep the owner's note until the bot's app can read the server", options, async () => {
+  const { rig } = await start();
+  const note = `streams:own:${IDS.guildA}`, settings = { part: "alerts" };
+  await call(rig, "settings", settings);
+  const original = kv(rig, note);
+  assert.ok(original);
+  rig.othersServer = true;
+  rig.refusals.set(`getServer:${IDS.guildA}`, "Discord refused it: 404 (10004) Unknown Guild");
+  await call(rig, "settings", settings);
+  assert.deepEqual(kv(rig, note), original);
+  const before = state(rig), slowDown = "slow down: a bot can make 200 Discord actions per 10 s";
+  rig.refusals.set(`getServer:${IDS.guildA}`, slowDown);
+  const failed = await method(rig, "settings", { ...settings, streams_channel: ALERTS });
+  assert.equal(failed.outcome.ok, false);
+  assert.ok(failed.outcome.error?.includes(slowDown), failed.outcome.error);
+  assert.equal(state(rig), before);
+  rig.refusals.delete(`getServer:${IDS.guildA}`);
+  await call(rig, "settings", settings);
+  assert.equal(kv(rig, note), undefined);
+});
+
+test("a page Add of ten links checks the owner's note once when the app is missing", options, async () => {
+  const { rig, twitch } = await start();
+  const note = `streams:own:${IDS.guildA}`, original = { at: 1 };
+  putKv(rig, note, original);
+  rig.othersServer = true;
+  rig.refusals.set(`getServer:${IDS.guildA}`, "ctx.discord.getServer reads only servers the bot is added to");
+  // Adding back blocked channels checks others' share for every link without spending a lookup.
+  const links = Array.from({ length: 10 }, (_, i) => `stream_${i}`);
+  for (const key of links) addRow(rig, { platform: "twitch", key, source: "member", state: "blocked" });
+  const run = ok(await method(rig, "add", { links: links.join("\n") }));
+  assert.deepEqual(twitch.follows, links);
+  assert.deepEqual(serverReads(run), [IDS.guildA]);
+  assert.deepEqual(kv(rig, note), original);
 });
 
 test("a duplicate page Add after a server changes hands keeps the owner note deletion", options, async () => {

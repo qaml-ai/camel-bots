@@ -2,7 +2,8 @@
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
 // the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
-import { FEATURED, HANDLES, LOOKUPS, OTHERS_SHARE } from "./config.ts";
+import { errorText } from "../core/index.ts";
+import { FEATURED, HANDLES, LEFT_CHECKS, LOOKUPS, OTHERS_SHARE, UNREACHABLE_DAYS } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists streams_channels (guild_id text not null, platform text not null, key text not null, ext_id text,
@@ -90,6 +91,38 @@ export async function serverRows(ctx: Ctx, guild: string): Promise<Channel[]> {
     "select * from streams_channels where guild_id = ? order by source = 'member', state = 'blocked', platform desc, name collate nocase", guild);
 }
 
+const leftChecksKey = "streams:left-checks";
+const unreachableKey = "streams:unreachable-since";
+type ServerCheck = { guild_id: string; unreachable_since: number | null; own: number };
+
+/** Check servers due for removal first, then by oldest check or first active row. */
+export async function serversToCheck(ctx: Ctx): Promise<ServerCheck[]> {
+  await kvReady(ctx);
+  return ctx.shared.sql.query<ServerCheck>(`with checked as (
+      select stamp.key as guild_id, stamp.value as at from kv, json_each(kv.value) as stamp where kv.key = ?
+    )
+    select servers.guild_id,
+      json_extract((select value from kv where key = ?), '$."' || servers.guild_id || '"') as unreachable_since,
+      exists (select 1 from kv where key = ? || servers.guild_id) as own
+    from (select guild_id, min(added_at) as first_add from streams_channels where state <> 'blocked' group by guild_id) as servers
+    left join checked using (guild_id)
+    order by case when own = 0 and unreachable_since <= ? then 0 else 1 end,
+      coalesce(checked.at, servers.first_add), servers.guild_id limit ?`,
+    leftChecksKey, unreachableKey, ownPrefix, Date.now() - UNREACHABLE_DAYS * 86_400_000, LEFT_CHECKS);
+}
+
+/** Merge the day's checks and changed first-seen times. A null clears a mark. Both maps forget servers without rows. */
+export async function saveLeftChecks(ctx: Ctx, checks: Record<string, number>, unreachable: Record<string, number | null>): Promise<void> {
+  await kvReady(ctx);
+  for (const [key, patch] of [[leftChecksKey, checks], [unreachableKey, unreachable]] as const) {
+    await ctx.shared.sql.exec(`insert into kv (key, value)
+      select ?, json_group_object(stamp.key, stamp.value)
+      from json_each(json_patch(coalesce((select value from kv where key = ?), '{}'), ?)) as stamp
+      where exists (select 1 from streams_channels where guild_id = stamp.key)
+      on conflict (key) do update set value = excluded.value`, key, key, JSON.stringify(patch));
+  }
+}
+
 /** Whether any server still follows a channel (so the bot keeps hearing it). */
 export async function anyFollow(ctx: Ctx, platform: Platform, key: string): Promise<boolean> {
   const [row] = await ctx.shared.sql.query<{ n: number }>("select count(*) as n from streams_channels where platform = ? and key = ? and state <> 'blocked'", platform, key);
@@ -113,20 +146,50 @@ const ownPrefix = "streams:own:";
  * and Twitch follow cost camel nothing new, whichever server's row has them.
  */
 const featuredKeys = () => JSON.stringify(FEATURED.map(entry => (entry.platform === "twitch" ? entry.id.toLowerCase() : entry.id)));
-/** The pool's SQL reads the kv table, which camel makes at the store's first kv call: a bot that never made one yet. */
+/** camel creates the kv table on its first kv call. Make it available to the pool and the daily check's SQL. */
 const kvReady = (ctx: Ctx) => ctx.shared.kv.get(`${ownPrefix}`);
 /** The parameters of the SQL's "not one of the owner's noted servers" (written out in each query). */
 const notOwn = [ownPrefix.length + 1, ownPrefix, "streams:own;"] as const;
+
+/** The answers that say the bot's app isn't in a server: camel no longer lists it, or Discord's Unknown Guild or
+ * Missing Access. */
+export function missingServer(text: string): "unlisted" | "unreachable" | null {
+  if (text.includes("reads only servers the bot is added to")) return "unlisted";
+  if (/\(10004\)|\bUnknown Guild\b|can't see that channel/.test(text)) return "unreachable";
+  return null;
+}
+
+// Per event on purpose: each event is a fresh sandbox, and the key is that event's ctx (README rule 12's reason).
+const ownerNotes = new WeakMap<Ctx, Map<string, Promise<boolean>>>();
 /**
- * Note this event's server as the owner's when camel says so (`ctx.othersServer` false), or take the note back when
- * camel says it's someone else's now (handed over, or an editor removed from the bot): staff's Add, the setup card,
- * the page's settings, a member's link. True when this call changed the note, which a page method's refusal would undo
- * (Add then answers in words instead).
+ * Streams commands and buttons, and the page's Add and settings, note the owner's server when camel says it's theirs.
+ * When camel says it's someone else's now, take the note back only if the app can read the server. After a move,
+ * camel can say that before the new app is added. Any other failed read throws, so the command, button or page save
+ * fails and saves nothing. Each server is settled once an event: true when the event's first call changed the note
+ * (a page method's refusal would undo it, so Add then answers in words instead), false on later calls.
  */
 export async function noteOwn(ctx: Ctx, guild: string): Promise<boolean> {
+  let notes = ownerNotes.get(ctx);
+  if (!notes) { notes = new Map(); ownerNotes.set(ctx, notes); }
+  const prior = notes.get(guild);
+  if (prior) { await prior; return false; }
+  const change = settleOwn(ctx, guild);
+  notes.set(guild, change);
+  return change;
+}
+
+async function settleOwn(ctx: Ctx, guild: string): Promise<boolean> {
   const key = `${ownPrefix}${guild}`, noted = Boolean(await ctx.shared.kv.get(key));
   if (ctx.othersServer === false && !noted) { await ctx.shared.kv.set(key, { at: Date.now() }); return true; }
-  if (ctx.othersServer === true && noted) { await ctx.shared.kv.delete(key); return true; }
+  if (ctx.othersServer === true && noted) {
+    try { await ctx.discord.getServer(guild); }
+    catch (error) {
+      if (missingServer(errorText(error))) return false;
+      throw error;
+    }
+    await ctx.shared.kv.delete(key);
+    return true;
+  }
   return false;
 }
 /**
@@ -193,6 +256,8 @@ export async function spendLookup(ctx: Ctx, guild: string, handle = false): Prom
 
 /** The plain words for a follow past others' half (OTHERS_SHARE). */
 export const OVER_SHARE = "The bot's owner has set how many channels other servers can follow, and that's reached.";
+/** Camel's limits on what the bot follows, in a server the owner doesn't run: no counts of the owner's. */
+export const CAMEL_FULL_OTHERS = "The bot can't follow more channels right now. Ask its owner.";
 
 /** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */
 export async function anyShorts(ctx: Ctx, key: string): Promise<boolean> {

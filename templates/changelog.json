@@ -847,6 +847,22 @@
       ],
       "data": false,
       "summary": "Help desk bots answer a member's corrected question when they fix a typo while the AI is still answering, take edited or deleted words off the help requests cards, and use the answer a member replied to, and applications bots no longer lose an applicant's next question or a review card when Discord is busy and name any old thread or review card Discord won't let them delete."
+    },
+    {
+      "version": 34,
+      "kind": "safety",
+      "files": [
+        "lib/streams/README.md",
+        "lib/streams/config.ts",
+        "lib/streams/index.ts",
+        "lib/streams/live.ts",
+        "lib/streams/members.ts",
+        "lib/streams/setup.ts",
+        "lib/streams/store.ts",
+        "lib/streams/youtube.ts"
+      ],
+      "data": false,
+      "summary": "Streams bots now count a YouTube channel added in the owner's own server as the owner's, Shorts included, and once a day let go of the channels of servers the bot has left, so other people's servers can't hold the room new channels need."
     }
   ]
 }

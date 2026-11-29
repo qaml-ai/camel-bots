@@ -137,8 +137,8 @@ async function postAlert(ctx: Ctx, core: StreamsCore, row: Channel, settings: St
   const alert = { ...viewOf(row, payload.stream.thumbnail, notifyRole(row, settings, made)), ...(mention && role ? { pingRoles: [role] } : {}) };
   const posted = await core.post({ guild, channel, purpose: member ? "member-live" : "live" }, liveAlert(alert));
   if (!posted.ok && posted.problem === "busy") return later(core, guild, { action: "online", ...payload }, 30_000);
-  // The bot was removed from the server: its rows and watches go, and there is no row left to save.
-  if (!posted.ok && await leftServer(ctx, guild, posted.problem)) return;
+  // When camel no longer lists this server, leftServer deletes its rows. Saving this one would bring it back.
+  if (!posted.ok && await leftServer(ctx, core, guild, posted.problem)) return;
   if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "live", NO_ALERTS_CHANNEL);
   Object.assign(row, { live: 1, stream_id: payload.stream.id, checked_at: now, alert_id: posted.ok ? posted.id : null, alert_channel: channel });
   if (posted.ok && mention) row.last_ping_at = now;
@@ -203,16 +203,17 @@ async function applyRead(ctx: Ctx, row: Channel, stream: { id: string; startedAt
  * The hourly safety net: live rows not read for an hour get one stream read per channel (SWEEP_LOGINS at most; the rest
  * next hour). Offline: ended as the offline event would have. So a lost end leaves "live" up an hour at most.
  */
-export async function liveSafetyNet(ctx: Ctx, core: StreamsCore): Promise<void> {
+export async function liveSafetyNet(ctx: Ctx, core: StreamsCore, floor = { calls: 150, ms: 3_000 }): Promise<void> {
   const rows = await staleLive(ctx, Date.now() - 3_600_000);
   const logins = [...new Set(rows.map(row => row.key))].slice(0, SWEEP_LOGINS);
   for (const login of logins) {
     // A login is a read or two and its servers' settings, edits and saves: past the room left, the rest go next hour.
-    if (core.timeLeft() < 3_000 || core.callsLeft() < 150) return;
+    if (core.timeLeft() < floor.ms || core.callsLeft() < floor.calls) return;
     let stream;
     try { stream = await ctx.twitch.stream(login); } catch (error) { console.warn(`[streams] safety net: ${login}: ${errorText(error)}`); continue; }
     const replay = stream ? null : await lastBroadcast(ctx, login);
     for (const row of rows.filter(found => found.key === login)) {
+      if (core.timeLeft() < floor.ms || core.callsLeft() < floor.calls) return;
       // Each server alone; one Discord asked to wait with is read again next hour.
       try {
         await ctx.shared.sql.transaction(async () => {

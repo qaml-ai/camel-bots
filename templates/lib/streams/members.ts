@@ -6,7 +6,7 @@ import type { Ctx, InteractionEvent, Questions } from "camel-bots";
 import { errorText, isBusy, isDayBudget, privately } from "../core/index.ts";
 import { CODE_MS, CODES_PER_HOUR, COOLDOWN, LIMITS, TITLE_CHECK, TWITCH } from "./config.ts";
 import type { StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, memberRow, newRow, OVER_SHARE, overShare, saveRow, spendLookup, type Channel } from "./store.ts";
+import { CAMEL_FULL_OTHERS, counts, deleteRow, getRow, memberRow, newRow, OVER_SHARE, overShare, saveRow, spendLookup, type Channel } from "./store.ts";
 import { stopHearing, twitchTrouble, type LiveStream } from "./deliver.ts";
 import { namesOf, readRoles } from "./pings.ts";
 import { twitchLogin } from "./links.ts";
@@ -150,8 +150,10 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   try {
     await ctx.twitch.follow(proof.login);
   } catch (error) {
-    const text = /Twitch channels at most/.test(errorText(error)) ? "This bot follows as many Twitch channels as camel allows. Ask the staff." : twitchTrouble(error, false);
-    return void await say(text);
+    if (/Twitch channels at most/.test(errorText(error))) {
+      return void await say(ctx.othersServer === true ? CAMEL_FULL_OTHERS : "This bot can't follow more Twitch channels right now. Ask the server's staff to remove one.");
+    }
+    return void await say(twitchTrouble(error, false));
   }
   // One channel each: a new one replaces their old one.
   if (mine?.state === "on" && mine.key !== proof.login) {

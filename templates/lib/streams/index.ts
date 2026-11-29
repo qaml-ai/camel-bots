@@ -6,10 +6,10 @@ import type { Command, Modal } from "camel-bots";
 import { defineModule, errorText, idParts, privately } from "../core/index.ts";
 import { BLOCK_MS, FEATURED, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import { MEMBER_KEYS, SETTINGS } from "./settings.ts";
-import { MIGRATIONS, channelPingRoles, counts, serverRows } from "./store.ts";
+import { MIGRATIONS, channelPingRoles, counts, noteOwn, serverRows } from "./store.ts";
 import { inServer, rowNow, seedFeatured, type Payload } from "./deliver.ts";
 import { dailyTwitch, goLive, goOffline, liveSafetyNet, onTwitch, refreshAlert } from "./live.ts";
-import { dailyFeeds, onFeed, postVideo } from "./youtube.ts";
+import { dailyFeeds, onFeed, postVideo, sweepLeftServers } from "./youtube.ts";
 import { checkPingRole, notifyClick, roleJob } from "./pings.ts";
 import { cancelProof, checkProof, linkCard, linkForm, unlink } from "./members.ts";
 import { listCommand, onSettingsChanged, setupClick, setupView } from "./setup.ts";
@@ -57,6 +57,7 @@ export default defineModule({
   async command(event, ctx, core) {
     const guild = event.guild;
     if (!guild) return ctx.reply(privately("Use this in a server."));
+    await noteOwn(ctx, guild);
     await seedFeatured(ctx, guild);
     if (event.name === "setup") return ctx.reply(await setupView(ctx, core, guild));
     if (event.name === "list") return listCommand(event, ctx, core, guild);
@@ -65,6 +66,7 @@ export default defineModule({
   async interaction(event, ctx, core) {
     const guild = event.guild;
     if (!guild) return;
+    await noteOwn(ctx, guild);
     await seedFeatured(ctx, guild);
     const [action = "", detail = ""] = idParts(event.customId);
     if (action === "ping") return notifyClick(event, ctx, core, guild, detail);
@@ -97,11 +99,17 @@ export default defineModule({
   },
 
   async sweep(sweep, ctx, core) {
-    if (TWITCH) await liveSafetyNet(ctx, core);
     // The daily work is bot-wide, all in the shared store: once a day, in the shared sweep (a one-database bot's only
     // sweep), never again in each server's under per-server storage.
-    if (!sweep.daily || ctx.shared.sql !== ctx.sql) return;
-    await ctx.shared.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
+    const daily = sweep.daily && ctx.shared.sql === ctx.sql;
+    if (daily) {
+      await ctx.shared.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
+      try { await sweepLeftServers(ctx, core); }
+      catch (error) { console.warn(`[streams] couldn't check the servers: ${errorText(error)}`); }
+    }
+    // On the daily sweep the net leaves 450 calls and 8 seconds for the daily repairs below.
+    if (TWITCH) await liveSafetyNet(ctx, core, daily ? { calls: 450, ms: 8_000 } : undefined);
+    if (!daily) return;
     // A code's kv row is one delete each: a pile started by a raid waits for the next day rather than eat the sweep.
     for (const { key, value } of await ctx.shared.kv.list<{ at?: number }>("streams:proof:")) {
       if (core.callsLeft() < 300) break;

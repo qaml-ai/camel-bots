@@ -32,9 +32,10 @@ optional key, `YOUTUBE_API`-style `YOUTUBE_KEY` in `ctx.secrets`, is only for ty
   Shorts), the Shorts feed (`UUSH…`) while a server following the channel has Shorts on, or the channel feed
   (`channel_id=UC…`) as the fallback when the uploads feed fails. Videos older than 2 days, or older than the
   server's own row, aren't posted; 3 from a channel in 10 minutes, then one "…and n more" line. A daily `read` of each
-  feed is the failure check (camel says nothing when a feed fails): after two days failing, each server following the
-  channel sees "YouTube hasn't answered about X for a day. I'll keep trying.", and an uploads feed switches to the
-  channel feed. camel's first poll of the new watch is silent, so nothing old posts.
+  feed is the failure check (camel says nothing when a feed fails). After two days failing, "YouTube hasn't answered
+  about X for a day. I'll keep trying." goes to each server following the channel while the day's sweep has room
+  (one with hundreds of servers can leave some without it, or keep it after the feed works again), and an
+  uploads feed switches to the channel feed. camel's first poll of the new watch is silent, so nothing old posts.
 - **Members' own channels** (Members link their own, off): from the posted panel a member types their channel, gets a
   `cb-XXXXX` code for their bio, and presses Check; camel's read of the channel's bio proves it. Then their go-lives
   post in the members' channel, ping nobody, and pass a few checks first: still in the server, their role if one is
@@ -84,6 +85,7 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   reads are capped at **60 calls to Twitch a minute** (`TWITCH_LIMITS.readsPerMinute`); cached answers are free
   (stream 30 s, channel 60 s, user 10 min, videos 5 min). Twitch's own budget is 800 calls a minute for the app, 100
   of them kept for subscriptions and alerts. Channels: **100 a bot, 300 an owner** (shared by all its bots).
+  Other people's servers share at most half of each, 50 a bot and 150 an owner, so the owner's servers have room.
 - **How a go-live is learned: pushed, not polled.** Twitch posts to camel's `/webhooks/twitch`, signed with the
   EventSub secret; camel turns it into one inbox row per bot that hears the channel, a few seconds after Twitch saw
   it. **Requests per hour per stream: none.** The module's own reads are 1 per go-live at most (only when Twitch was
@@ -94,9 +96,10 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   token would have to be the owner's key. This module doesn't. (`ctx.fetch` is used only for YouTube @names: at most
   10 a form.)
 - **YouTube needs no key**: the public feeds need none, and camel's poller does the fetching. Limits: **20 feeds a bot,
-  100 an owner** (shared with any other module's feeds; a channel is 1 feed, or 2 while a server wants its Shorts), a
-  poll every **5 to 15 minutes**, up to **10 new items a poll**, seen items kept 30 days, failures backed off to 6
-  hours, and `ctx.feeds.read` cached **5 minutes** at **30 reads an owner a minute**.
+  100 an owner** (shared with any other module's feeds; a channel is 1 feed, or 2 while a server wants its Shorts).
+  Other people's servers share at most half of each, 10 a bot and 50 an owner, so the owner's servers have room.
+  camel polls every **5 to 15 minutes**, up to **10 new items a poll**, with seen items kept 30 days, failures
+  backed off to 6 hours, and `ctx.feeds.read` cached **5 minutes** at **30 reads an owner a minute**.
 - **The optional `YOUTUBE_KEY`** (a free YouTube Data API key, the bot owner's, in `ctx.secrets`, so the bot only ever
   holds a stand-in) resolves `@name` and `youtube.com/@name`: `channels.list?forHandle`, 1 unit of the key's 10,000 a
   day. Without it, Add channels asks for the channel's ID (YouTube's Share channel → Copy channel ID). A key YouTube
@@ -111,26 +114,35 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   (`streams:lookups:others`, `LOOKUPS`), so more of them don't add up to more. A new YouTube id is one lookup, or two
   when its uploads feed 404s and the channel feed is read too. A member's Check in an others' server counts its Twitch
   read in the same shared count ("Lots of channels are being added right now. Try again in a minute."). Each is
-  counted and checked before it's made, card and page: "Wait a minute before adding more channels." An @name is checked against a full list and others' half before
-  its lookup. The page's Add answers in done words once a lookup ran (a refusal would undo the count).
+  counted and checked before it's made, card and page: "Wait a minute before adding more channels." An @name is
+  checked against a full list and others' half before its lookup. The page's Add answers in done words once a lookup
+  ran (a refusal would undo the count).
 - **Servers the owner doesn't run** (`ctx.othersServer === true`: a public link's server, or a stranger's on the owner's
   own app) all together may use at most half of the bot's lists: 10 YouTube feeds (a channel is 1, or 2 with Shorts)
   and 50 Twitch channels (`OTHERS_SHARE`). The owner's servers are the ones noted (`streams:own:<guild>` in shared kv,
-  when camel says a server is the owner's at an Add, the setup card, the page's settings or a member's link); the
+  when camel says a server is the owner's on a streams command or button, the page's Add or its settings); the
   note is taken back at those same moments when camel says the server is someone else's now (handed over, or an
-  editor removed from the bot), and the page's Add answers in words so that stays. Every other server's rows are
-  counted, and in an others' server always its own, so a stranger's server from before this release counts at once,
-  and a server not seen since the update counts as others' until it is (it fails closed). A FEATURED channel (the
-  manifest's own) isn't counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts
-  feed, watched from code, is. One query counts them, each channel once. A new follow past it (Add channels, card and page; a member's
-  link and its Check; a blocked member's row taken over), and turning Shorts on past it, say "The bot's owner has set
+  editor removed from the bot) and the bot's app can read the server (after a move, camel says so before the new app
+  is added; any other failed read stops the command, button or page save, which saves nothing), and the page's Add
+  answers in words so that stays. Every other server's rows are counted, and in an
+  others' server always its own, so a stranger's server from before this release counts at once, and a server not seen
+  since the update counts as others' until it is (it fails closed). A FEATURED channel (the manifest's own) isn't
+  counted for its uploads feed or its Twitch follow, which the manifest holds, but its Shorts feed, watched from
+  code, is. One query counts them, each channel once.
+  In one of the owner's servers, Add re-watches the feed of a YouTube channel the bot already watches, even when the
+  server already lists the channel. Add also re-watches its existing Shorts feed if the row wants Shorts. Turning
+  Shorts on re-watches the Shorts feeds the bot already watches for this server's channels. camel counts those feeds
+  as the owner's, outside other people's half. These claims skip a FEATURED channel's uploads feed because the
+  manifest holds it.
+  A new follow past that half (Add channels, card and page; a member's link and its Check; a blocked member's row
+  taken over), and turning Shorts on past it, say "The bot's owner has set
   how many channels other servers can follow, and that's reached." (Shorts: refused on the page; through /settings the
   rows stay without Shorts and a `shorts` problem says why.) camel's own limits are said there without the owner's
   counts: "The bot can't follow more channels right now. Ask its owner." The owner's own adds are never counted or
   refused by it. The page's Shorts switch waits 30 seconds a presser between changes, as each one watches or lets go
   of a feed per YouTube channel: "You just changed YouTube Shorts. Try again in half a minute."
 - **Per event**: 30 seconds and 1,000 platform calls (core keeps 100 back). The fan-out posts in 10 servers in the
-  event; the sweep's loops stop with 150 to 300 calls left and go on in the next hour's or next day's sweep.
+  event; the sweep's loops stop with 50 to 450 calls left and go on in the next hour's or next day's sweep.
 - **What a member's link costs**: 1 Twitch read at Check (capped at 20 codes a server an hour, 60 seconds a member),
   and one `ctx.decide` call per members' go-live (about 0.3 s and about $0.00001; it has its own $0.25 a day first,
   then the bot's AI budget). Out of budget, busy, or no answer: the alert posts without the title, the topic check
@@ -146,8 +158,8 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
 2. `/stream setup` in the channel alerts should go to, then **Make a ping role** (the only way members get the role
    with 🔔 Notify me; a role picked by hand is pinged only. Either must allow anyone to @mention it), and **Test
    alert**.
-3. **Add channels**: `twitch.tv/sam`, `youtube.com/channel/UC…`, `@samplays` with a key, one a line, 10 a form. Each may
-   post somewhere else and ping its own role.
+3. **Add channels**: `twitch.tv/sam`, `youtube.com/channel/UC…`, `@samplays` with a key, one a line, 10 a form. Each
+   may post somewhere else and ping its own role.
 4. In an announcement channel, press **Publish** on an alert: bots can't crosspost.
 5. For members' own channels: turn on **Members link their own**, pick who may (a Streamer role), their channel and
    topic, then **Post the panel**.
@@ -159,8 +171,12 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   `views.ts` (the alert, ended card, video post, setup card, list, panel, member cards).
 - **Twitch**: `live.ts` (`onTwitch`, the fan-out's per-server part, `goLive`, `goOffline`, `refreshAlert`,
   `liveSafetyNet`, `dailyTwitch`), `deliver.ts` (fan-out, timers, FEATURED's rows, `systemChannel`).
-- **YouTube**: `youtube.ts` (`onFeed`, `postVideo`, the watch and its fallback, the daily check, `channelOfHandle`,
-  and `leftServer`, which lets go of what a server that removed the bot followed).
+- **YouTube**: `youtube.ts` (`onFeed`, `postVideo`, the watch and its fallback, the daily check, `channelOfHandle`).
+- **Servers that removed the bot** (`youtube.ts`). A refused alert clears the server's channels only if camel no
+  longer lists it for the bot. The daily sweep checks up to 10 servers with non-blocked channels, due servers first.
+  It clears a server at once if camel no longer lists it. If Discord says the app is missing, the bot keeps the
+  setup for servers noted as the owner's. It clears any other server only if Discord still says the app is missing
+  at least 14 days later. A successful read clears the date. A slow or down Discord never clears a server's channels.
 - **Members**: `members.ts` (the panel, the code, Check, the checks, Remove). **Pings**: `pings.ts` (`pingFor`,
   `checkPingRole`, Notify me and its queue job). **Reading what people paste**: `links.ts`.
 - **The table**: `store.ts` (`MIGRATIONS`, every query). **Commands and customIds**: `index.ts`.
@@ -176,24 +192,25 @@ Two indexes: `(platform, key)` for the fan-out and `(guild_id, member_id)`.
 `ctx.kv`: `streams:yt:<id>` (which feed is watched, Shorts, failed daily reads), `streams:join:<guild>` (the role Make
 a ping role made, the only one Notify me gives), `streams:proof:<guild>:<user>` (a bio code, 30 minutes),
 `streams:proofs:<guild>` (codes started this hour), `streams:seeded:<guild>` (FEATURED's rows made),
-`streams:log:<guild>:…` (the dashboard's history, below). The daily sweep deletes old codes, blocked rows and log
-entries past a server's newest 500 or 30 days, unwatches a feed no row wants any more (a removal or switch whose unwatch
-failed), and forgets a feed state only once camel watches none of its URLs. A feed state's `since` is when its daily
-reads started failing.
+`streams:left-checks` (each server's last check), `streams:unreachable-since` (when Discord first reported the app
+missing in a server not noted as the owner's), and `streams:log:<guild>:…` (the dashboard's history).
+The daily sweep deletes old codes, blocked rows and log entries past a server's newest 500 or 30 days. It unwatches
+a feed no row wants any more (a removal or switch whose unwatch failed) and forgets its state only once camel
+watches none of its URLs. A feed state's `since` is when its daily reads started failing.
 
 ## Dashboard (`page.tsx`, `dashboard.ts`, `history.ts`, words in `PAGE` at the end of `views.ts`)
 
 `page.tsx` is a bot's `ui/streams.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press; an Administrator has it). Members keep the Discord panel; there
-is no member page. From the top: four tiles (Following, Live now, Members' channels, Channels with a problem), a Needs a look
-list while something does, the channels live now (each "Live for 2 hours"), and four tabs. Each Needs a look line says
-what's wrong, which streamers (channels whose last alert didn't post in one channel for one reason share a line: "The
-last alerts for Nova, Ari and 2 more didn't post."), and where to fix it in Discord ("In Discord, open that channel's
-settings, then Permissions, and let the bot's role Send Messages and Embed Links."), with the channel under it and Test
-alert beside a line a test can prove fixed. The words are fixed, by purpose and kind, never a problem's stored text
-(Discord's or a host's words): for kind other the module's own two sentences are known (`NO_ALERTS_CHANNEL`,
-`ALERT_FAILED`), and anything else reads as Discord refusing it. Each channel's test has its own core purpose (`test`, `member-test`), so
-one's success never clears the other's refusals.
+is no member page. From the top: four tiles (Following, Live now, Members' channels, Channels with a problem), a Needs
+a look list while something does, the channels live now (each "Live for 2 hours"), and four tabs. Each Needs a look
+line says what's wrong, which streamers (channels whose last alert didn't post in one channel for one reason share a
+line: "The last alerts for Nova, Ari and 2 more didn't post."), and where to fix it in Discord ("In Discord, open that
+channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links."), with the channel under
+it and Test alert beside a line a test can prove fixed. The words are fixed, by purpose and kind, never a problem's
+stored text (Discord's or a host's words): for kind other the module's own two sentences are known (`NO_ALERTS_CHANNEL`,
+`ALERT_FAILED`), and anything else reads as Discord refusing it. Each channel's test has its own core purpose (`test`,
+`member-test`), so one's success never clears the other's refusals.
 
 - **Channels**: Add channels (the card's form: links one a line, Post their alerts in, Ping for these; greyed, with a
   line saying so, while the server follows 25, and "There's room for 3 more." while fewer than a form's 10 fit), and a
@@ -218,18 +235,19 @@ one's success never clears the other's refusals.
   settings shown only while Members link their own is on), a live preview of the Live message, Make a ping role and
   Test alert. Who may link their own is shown, not changed (the page's role picker never offers a role Discord
   manages, and Twitch Subscriber or Server Booster is a right pick there): it changes with /settings in Discord, and
-  `streams_settings`' closed input has no such field, so a call carrying it is refused. Who gets pinged is A role or No role (the Ping role picker shows for A role; `pingMode`, not a setting),
-  with a line saying how many channels have their own ping role, which it doesn't change. Bot-wide switches
-  (config.ts) aren't here: the owner changes them through camel-builder.
+  `streams_settings`' closed input has no such field, so a call carrying it is refused. Who gets pinged is A role or
+  No role (the Ping role picker shows for A role; `pingMode`, not a setting), with a line saying how many channels
+  have their own ping role, which it doesn't change. Bot-wide switches (config.ts) aren't here: the owner changes them
+  through camel-builder.
 
 Everything is read from the shared store (`ctx.shared`), filtered by the page's server: `streams_channels` holds every
 server's rows, so a handler never uses `rowsFor`, `anyFollow`, `followedKeys`, `staleLive` or `knownName`. A row id is
 `platform:key` (`twitch:sam_plays`, `youtube:UC…`); one that isn't this server's reads "That channel isn't on the list
 any more.", as one that never existed. Data handlers make no Discord call (`core.problems` gives each problem's channel
 as an id, which the page names; without an alerts channel only a line about the members' own channel offers Test
-alert, as only a read could name the system channel the test posts in). Names, titles and games are Twitch's and YouTube's words:
-cleaned of control and bidi characters, Discord markup and long ids, and cut. Avatars aren't sent (a page shows only
-Discord's pictures).
+alert, as only a read could name the system channel the test posts in). Names, titles and games are Twitch's and
+YouTube's words: cleaned of control and bidi characters, Discord markup and long ids, and cut. Avatars aren't sent (a
+page shows only Discord's pictures).
 
 Camel's app rules (`docs/operations/camel-app-rules.md`) don't touch this module: it sends no DM and kicks or bans
 nobody (alerts, the test and the panel are channel posts, and Notify me and Make a ping role are role changes).
@@ -257,9 +275,9 @@ Data (read-only; a field that doesn't apply is left out, never null):
   share a notice line count apart, as their rows do),
   `notices` (`id line channel_id? can_test?`: core's problems by purpose first, then the channels', six of those at
   most and then "And n more in Channels."; `can_test` where a test posts in that line's channel and clears it),
-  `twitch_on member_adds can_make_role full`, `ping_mode` (role, none), `role_line`, `own_ping_line`, `panel_line` (while
-  members link their own), `room_line`, `members_line`, `live_now` (`id name detail title? game? started_at live_line
-  alert_channel? alert_id?`), and `settings` (each setting's value under its key; the forms' defaults).
+  `twitch_on member_adds can_make_role full`, `ping_mode` (role, none), `role_line`, `own_ping_line`, `panel_line`
+  (while members link their own), `room_line`, `members_line`, `live_now` (`id name detail title? game? started_at
+  live_line alert_channel? alert_id?`), and `settings` (each setting's value under its key; the forms' defaults).
 - `streams_channels`: `scope` (server, members), `q`, `show` (server: all, twitch, youtube, trouble; members: all,
   held, blocked), `page`, `limit` (50 at most). `rows` and `total`. Each row: `id key name platform platform_name
   handle_line status status_tone`, and as they apply `post_channel ping_role last_at trouble_line live alert_channel

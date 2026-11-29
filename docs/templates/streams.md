@@ -397,7 +397,8 @@ row  "Check" (primary, `streams:proof`) · "Cancel" (`streams:proof:no`)
   - Not there: "I don't see **cb-7F3KQ** in your bio yet. Twitch can take up to 10 minutes to show me a change, so try
     again in a few minutes." camel keeps a channel's bio for 10 minutes once anything reads it, which is why the form
     submit reads nothing: a member who adds the code before the first Check is seen at once.
-  - The bot's 100 Twitch channels: "This bot follows as many Twitch channels as camel allows. Ask the staff."
+  - When a Twitch channel limit is reached in one of the owner's servers, "This bot can't follow more Twitch channels right now. Ask the server's staff to remove one."
+    In someone else's server, "The bot can't follow more channels right now. Ask its owner."
   - Older than 30 minutes: "That code ran out. Press Link my channel to start again."
   - A 60-second cooldown per member: "Give it a minute, then try again."
 - **Cancel**: "Okay. Nothing changed."
@@ -481,12 +482,17 @@ One table, made by `migrations` (append-only).
 
 **`ctx.kv`** (no expiry of its own, so values carry their time and the daily sweep deletes stale ones):
 
-- `streams:yt:<UC id>`: the channel's feed state for the whole bot: `{ feed, shorts, fails, failingSince }` (`feed`:
+- `streams:yt:<UC id>`: the channel's feed state for the whole bot: `{ feed, shorts, fails, since }` (`feed`:
   `uploads` or `all`; `shorts`: its Shorts feed is watched; `fails`: daily reads in a row that threw). camel keeps what
   it has sent, so the module keeps no seen list. A channel's entry goes only once camel watches none of its URLs, so
   an unwatch that failed is tried again rather than forgotten.
 - `streams:join:<guild>`: the id of the role Make a ping role made: the only role 🔔 Notify me gives out.
 - `streams:proof:<guild>:<user>` `{ login, code, at }` (30 minutes) and `streams:proofs:<guild>` `{ hour, count }`.
+- `streams:own:<guild>` notes a server as the owner's.
+- `streams:seeded:<guild>` lists the FEATURED channels already added to the server.
+- `streams:left-checks` maps each server ID to its last daily check. `streams:unreachable-since` maps each server not
+  noted as the owner's where Discord says the app is missing to the first such check since the last successful read.
+  The daily sweep forgets servers with no channel rows in both maps.
 
 **What is kept**: public channel data (names, the latest stream's title and game, which each new stream overwrites)
 and message ids. No member messages, ever. A removed server channel's row is deleted. A member's row is deleted when
@@ -569,10 +575,17 @@ shapes is taken for this module's: one nobody follows is unwatched (8.6), and kv
 to remove it calls `unwatch`. The Shorts feed is watched while any server following the channel has Shorts on (kept
 right on adds, removals and `settingsChanged`). `FEATURED`'s YouTube channels go in the manifest's `feeds` instead
 (their uploads URLs), as its Twitch ones go in `twitch.channels`, and are never unwatched by code.
+In one of the owner's servers, Add re-watches a YouTube channel's feed if the bot already watches it. This includes
+channels the server already lists. Add also re-watches its existing Shorts feed when the server's row wants Shorts.
+Turning Shorts on re-watches the Shorts feeds the bot already watches for this server's channels. camel counts each
+re-watched feed as the owner's, outside other people's half. These claims skip a `FEATURED` channel's uploads feed,
+which the manifest holds.
 
 **The cap.** camel allows 20 feeds a bot and 100 an owner, shared with any other module's feeds. A channel is one
 feed, or two while a server wants its Shorts. So a bot follows 20 YouTube channels at most (10 if every one has Shorts
-on). `watch` throws past either cap; `ctx.feeds.list()` having 20 says which (5.5's two refusals).
+on). In an owner's server, `watch` throws past either cap and `ctx.feeds.list()` having 20 says which (5.5's two
+refusals). Other people's servers together can use at most half of camel's limits. That's 10 feeds and 50 Twitch
+channels per bot, and 50 feeds and 150 Twitch channels across an owner's bots.
 
 **Adding a channel.** One `ctx.feeds.read(uploads URL)` (cached 5 minutes; 30 reads an owner a minute, so a form of 10
 links fits): it shows the channel exists, and the newest item's `author` is its name (no videos yet: the id, until the
@@ -594,8 +607,10 @@ A video deleted and uploaded again is a new id, and is posted.
 **Failures.** camel retries a failing feed, backing off up to 6 hours, and doesn't tell the bot. So the daily sweep
 reads each feed it follows once with `ctx.feeds.read` (cached, and it throws without fetching while a failing feed
 waits for its retry), in a `try`; one refused for the owner's 30 a minute waits a day. After two daily reads in a row
-that throw, each server following the channel gets the problem on /settings and the setup card: "YouTube hasn't
-answered about **Sam Plays** for a day. I'll keep trying." The next read that works clears both.
+that throw, the notice goes to each server following the channel while the day's sweep has room. On /settings and the
+setup card it says "YouTube hasn't answered about **Sam Plays** for a day. I'll keep trying." The next read that
+works clears the notice from both places, again while the sweep has room: a channel followed by hundreds of
+servers can leave some without the notice, or keep it after the feed works again.
 
 **The fallback.** When the uploads feed fails two daily reads in a row, the sweep reads the channel feed once. If that
 works, it watches the channel feed instead (`feed = "all"`; camel's first poll is silent) and skips `/shorts/` links
@@ -642,13 +657,15 @@ questions: {
 - **Queue**: only for Notify me's "slow down" (`moderation` lane).
 - **`core.post`** for every alert (purposes `live`, `member-live`, `video`); edits are `ctx.discord.edit`, deletes
   `ctx.discord.delete`.
-- **Sweep** (hourly): the live safety net (8.3). **Daily**: one `ctx.feeds.read` per followed YouTube feed (failures
-  and the fallback, 8.4); `ctx.feeds.list()` against the rows, watching what rows lack and unwatching every URL of
-  ours no row wants any more (never `FEATURED`'s): a removal or feed switch whose unwatch failed, or an add that
-  rolled back after its watch, would otherwise hold one of camel's 20 feeds a bot for ever; and one
-  `ctx.twitch.following()`: rows whose login is `not_found` become `gone`, rows it lacks are followed again (follows
-  are idempotent), logins it follows with no rows are unfollowed (never `FEATURED`'s). It also deletes `blocked` rows
-  over 90 days old, kv proofs over a day old, and kv feed states no row follows.
+- **Sweep** (hourly): the live safety net (8.3). **Daily**, first: up to 10 `ctx.discord.getServer` reads of servers
+  with active channels (10, "The bot removed from a server"), within 300 calls and the event's first 10 seconds;
+  then the live safety net, leaving 450 calls and 8 seconds for the rest. Then one `ctx.feeds.read` per followed YouTube feed (failures and the fallback, 8.4), `ctx.feeds.list()` against
+  the rows, watching what rows lack and unwatching every URL of ours no row wants any more (never `FEATURED`'s): a
+  removal or feed switch whose unwatch failed, or an add that rolled back after its watch, would otherwise hold one
+  of camel's 20 feeds a bot for ever; and one `ctx.twitch.following()`: rows whose login is `not_found` become
+  `gone`, rows it lacks are followed again (follows are idempotent), logins it follows with no rows are unfollowed
+  (never `FEATURED`'s). It also deletes `blocked` rows over 90 days old, kv proofs over a day old, and kv feed
+  states no row follows.
 
 ### 8.7 Cost per day
 
@@ -658,6 +675,7 @@ questions: {
 | Edits (refreshes, ends) | 3-4 | ~60 | ~150 |
 | Twitch reads | ~5 | ~100 | ~250 |
 | YouTube reads by the bot | 1 a channel (the daily check) | ~3 (3 channels) | ~10 (10 channels) |
+| Server checks (Discord reads) | 10 at most | 10 at most | 10 at most |
 | `feed` events | 0-2 | ~5 | ~15 |
 | `ctx.decide` | 0 | ~15 ($0.0002) | ~40 ($0.0004) |
 | `ctx.ai`, agents | none | none | none |
@@ -699,11 +717,15 @@ Nothing runs per message. With the AI budget used up, members' alerts post witho
   moderator role is never handed out by a member's press. If the role the bot made is later given permissions, or is a
   bot's or an integration's, Notify me refuses it and the setup card says why. The setup card offers Make a ping role
   whenever the ping role isn't the bot's own.
-- **The bot removed from a server.** Nothing tells a bot it left: its next alert's post is refused, and then
-  `ctx.discord.getServer(guild)` answers "reads only servers the bot is added to". The server's rows are deleted and its
-  follows let go (`stopHearing`, `syncWatch`), so the server's channels stop counting against camel's caps (8.4, 8.6).
-  Any other answer (a channel it can't see, one deleted, Discord busy) leaves the rows: only that message says the bot
-  is gone, and no server's channels are deleted over a refusal that doesn't.
+- **The bot removed from a server.** After a refused alert, the bot clears a server's channels only if camel no
+  longer lists it. Before the rest of its daily work, the bot also checks up to 10 servers with active channels, even if
+  they never post, those due to be cleared first. It clears a server at once if camel no longer lists it. If Discord
+  says the app is missing, the setup stays for servers noted as the owner's (any streams command or button there
+  notes it). For other servers the bot waits until Discord says the app is still missing at least 14 days later. A
+  successful read clears that date. A slow or down Discord never clears a server's channels, and a busy one stops
+  the day's checks. A cleared server's FEATURED channels come back with its next command or button. After removal,
+  the bot lets go of the feeds and follows only that server used (8.4, 8.6). With few calls left, this or a later
+  daily sweep releases the rest.
 - **A ping role that can't be pinged.** Not mentionable: the setup card, Test alert, the role select and each alert
   that pings say how to fix it. Under a persona (a server with two or more camel bots), role pings fail whatever the
   role. The module can't see that, so Test alert says it in general terms (section 11).
@@ -874,9 +896,14 @@ watches; `rig.feed(url, item)` sends a `feed` event; `rig.fetches.set(urlPart, {
     are refused for the caps; removing a channel (unwatch, unfollow) frees the slot and the same add works.
 34. Given the daily `ctx.feeds.read` of UC123's feed throwing on two days running, then both servers' /settings show
     "YouTube hasn't answered"; the next read that works clears them.
-34b. Given servers A and B follow `bob` and UC123, but only B follows UC123, when B's post is refused as the bot not
-    added and `getServer` of B throws, then B's rows are deleted, and `bob`'s follow and UC123's feed (only B wanted
-    them) are let go; A keeps its channels.
+34b. Given A follows `sam` and only B follows `bob` and UC123, when B's alert is refused and camel no longer lists B,
+    B's rows go, its Twitch follow and YouTube feed are released, and A keeps its channels. Any other answer to the
+    server check keeps B's setup.
+34c. Before the rest of the daily work, check up to 10 servers, including ones that never post. A server missing
+    from camel's list loses its channels at once. If Discord says the app is missing, an owner-noted server keeps
+    its setup. Another server loses its channels only if Discord still says the app is missing at least 14 days
+    after the first such answer. A successful read clears the date. A timeout, 5xx or rate limit keeps the setup
+    and any date already recorded.
 
 **Live checks** (by hand, once, in the test server)
 

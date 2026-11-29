@@ -66,3 +66,7 @@ export const COOLDOWN = { check: MINUTE, notify: 3_000, list: 10_000 } as const;
 /** The hourly safety net reads this many live channels at most; a channel staff removed stays blocked this long. */
 export const SWEEP_LOGINS = 30;
 export const BLOCK_MS = 90 * 24 * HOUR;
+/** At most this many Discord server reads a day to check whether the bot is still there. */
+export const LEFT_CHECKS = 10;
+/** Long enough for an owner to add a moved bot's new app back to a server. */
+export const UNREACHABLE_DAYS = 14;

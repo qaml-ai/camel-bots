@@ -310,6 +310,18 @@ export async function streamsFiles(): Promise<Record<string, string>> {
   return (await assembleTemplate(["streams"])).files;
 }
 
+/** Give streams successive budget readings in each event, keeping the final reading for the rest of the event. */
+export async function budgetFiles(budget: "callsLeft" | "timeLeft", readings: number[], remaining: number) {
+  const files = await streamsFiles(), path = "lib/core/core.ts";
+  const original = `${budget}: () => ${budget}(s)`;
+  assert.ok(files[path]!.includes(original));
+  files[path] = files[path]!.replace(original, `${budget}: (() => {
+    const readings: number[] = ${JSON.stringify(readings)};
+    return () => readings.shift() ?? ${remaining};
+  })()`);
+  return files;
+}
+
 /** streams's files plus the probe module that records its bus events (a bot with two modules: `/stream …`). */
 async function withProbe(from: string[] | Record<string, string>): Promise<Record<string, string>> {
   const assembled = Array.isArray(from) ? (await assembleTemplate(from)) : undefined;
@@ -438,6 +450,10 @@ export async function sweep(rig: TemplateRig, options: { daily?: boolean } = {})
   if (options.daily !== false) rig.execIn(null, "delete from core_state where name = 'sweep_day'");
   return ok(await rig.schedule("core:sweep", null));
 }
+
+/** The servers this event asked Discord about, including reads that threw. */
+export const serverReads = (run: Run): string[] =>
+  run.calls.filter(call => call.method === "getServer").map(call => String(call.args[0]));
 
 /** The setup card's message id (its buttons are pressed on it). */
 export async function setup(rig: TemplateRig, guild: string = IDS.guildA): Promise<{ run: Run; id: string }> {
