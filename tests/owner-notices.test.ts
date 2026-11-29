@@ -12,6 +12,7 @@ import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { appNews, breakerNotice, creditsLowNotice, freeAiNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
 import { creditsForecast } from "../src/shared/credits-forecast.ts";
+import { TIER_LIMITS } from "../src/shared/tiers.ts";
 import type { CreditsToday } from "../src/app/credit-ledger.ts";
 import { buyRow, parseCreditSkus, storeUrl, type PaidCredits } from "../src/app/credit-skus.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
@@ -127,7 +128,7 @@ test("sign-in keeps the email Discord verified, and /api/me turns the notices of
     { id: USERS.bo.id, email: null, notify_offline: true },
     { id: USERS.cy.id, email: null, notify_offline: true },
   ]);
-  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [] });
+  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], tier: "free", tierLimits: TIER_LIMITS.free });
   assert.equal((await me(cookies.ana, { notifyOffline: false })).notifyOffline, false);
   assert.equal((await me(cookies.ana)).notifyOffline, false);
   assert.equal((await me(cookies.ana, { notifyOffline: true })).notifyOffline, true);
