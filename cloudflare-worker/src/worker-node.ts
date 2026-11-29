@@ -296,7 +296,7 @@ import {
   type PoolAppSpec,
   type PoolPresenceAnswer,
 } from "./app-gateway-pool-do.ts";
-import { createWorkerVoice, type WorkerVoiceController } from "./worker-voice.ts";
+import { createWorkerVoice, staleWorkerVoiceCall, type WorkerVoiceController } from "./worker-voice.ts";
 import { createServerCommandWorker, enqueueJoinedGuild, roundJobs, runRound, type WorkerRounds } from "./worker-rounds.ts";
 import {
   RequestScope,
@@ -3628,7 +3628,10 @@ async function handleGatewayDispatch(
     let hasActiveCall = !node.db;
     if (node.db && appId && guildId) {
       const { rowCount } = await node.db
-        .query("select 1 from voice_calls where app = $1 and guild = $2 limit 1", [appId, guildId])
+        .query(
+          `select 1 from voice_calls c where c.app = $1 and c.guild = $2 and not (${staleWorkerVoiceCall("$3")}) limit 1`,
+          [appId, guildId, WORKER_NODE_NAME],
+        )
         .catch(() => ({ rowCount: 0 }));
       hasActiveCall = Boolean(rowCount);
     }
@@ -3653,6 +3656,22 @@ async function handleGatewayDispatch(
       if (envelope.type === "VOICE_SERVER_UPDATE") {
         return jsonResponse({ ok: true, accepted: true, routedEvents: 1, forwardedToVoice: true, dedupKey });
       }
+    }
+    if (envelope.type === "VOICE_STATE_UPDATE" && appId && node.voiceController) {
+      const autoJoin = node.voiceController
+        .maybeAutoJoinVoice(appId, envelope.data, { hasActiveCall })
+        .catch((err) =>
+          console.error(
+            JSON.stringify({
+              type: "voice_auto_join_dispatch_failed",
+              app: appId,
+              guild: guildId ?? null,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          ),
+        );
+      if (track) track(autoJoin);
+      else await autoJoin;
     }
   }
 

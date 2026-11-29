@@ -28,7 +28,9 @@ export {
 } from "./request-scope.ts";
 export {
   createWorkerVoice,
+  joinsByItself,
   sendGatewayVoiceState,
+  staleWorkerVoiceCall,
   type WorkerVoiceController,
   type WorkerVoiceDeps,
 } from "./worker-voice.ts";

@@ -8,7 +8,6 @@
  * Zero `@discordjs/voice`, zero `werift`, zero `@snazzah/davey`, zero `minimp3-wasm`, zero `opusscript`.
  */
 
-import { staleVoiceJoin } from "../../src/app/voice-v2/join-claim.ts";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Db } from "../../src/db.ts";
 import { transaction } from "../../src/db.ts";
@@ -75,6 +74,41 @@ const ENDED_REASONS: Record<string, string> = {
   credentials: "Discord stopped taking the bot's voice connection",
   error: "the voice connection failed",
 };
+
+const VALID_END_REASONS = new Set(Object.keys(ENDED_REASONS));
+
+function normalizeEndReason(raw: unknown): string {
+  return typeof raw === "string" && VALID_END_REASONS.has(raw) ? raw : "error";
+}
+
+/**
+ * A `voice_calls` row (`c`) that is permanently dead and must not block joins, auto-join, or listing:
+ * 1. Any `joining` row older than 2 minutes (a Worker join finishes within ~30s; `cf-worker` may hold a
+ *    `nodes` heartbeat from unrelated requests, so `joining` expiry cannot depend on `nodes`).
+ * 2. Any row belonging to a non-`cf-worker` legacy node whose `nodes` lease has expired (e.g. pre-cutover
+ *    EC2 `ip-10-78-...` rows left in `joining` or `live` state, whether `v2` is true or false).
+ * Real live `cf-worker` calls (`state = 'live' and node = 'cf-worker'`) are never matched.
+ */
+export function staleWorkerVoiceCall(nodeParam: string): string {
+  return `((c.state = 'joining' and c.updated_at < now() - interval '2 minutes')
+  or (c.node is distinct from ${nodeParam}
+    and not exists (select 1 from nodes n where n.node = c.node and n.expires_at > now())))`;
+}
+
+/** Mirrors `joinsByItself` in `src/app/voice.ts` without pulling Node-only voice dependencies into Workers. */
+export function joinsByItself(
+  manifest: { listen?: boolean; speak?: boolean; autoJoin?: boolean | string[] } | null | undefined,
+  channel: Snowflake,
+): boolean {
+  if (!manifest || manifest.listen !== true) return false;
+  const auto = manifest.autoJoin ?? false;
+  return Array.isArray(auto) ? auto.includes(channel) : auto === true;
+}
+
+class ConsentRefusedError extends HostError {}
+
+/** Isolate-local dedupe for concurrent human `VOICE_STATE_UPDATE` auto-join attempts on `(app, guild)`. */
+const isolateAutoJoining = new Set<string>();
 
 function idleHeldMessage(reason: string): string {
   return (
@@ -274,6 +308,12 @@ export interface WorkerVoiceDeps {
 }
 
 export interface WorkerVoiceController extends WorkerVoiceProxy {
+  leave(bot: string, guild: string | null, options?: { hold?: boolean }): Promise<{ left: boolean }>;
+  maybeAutoJoinVoice(
+    app: Snowflake,
+    data: unknown,
+    options?: { hasActiveCall?: boolean; botUserId?: Snowflake },
+  ): Promise<boolean>;
   handleCallback(body: Record<string, unknown>): Promise<{ ok: boolean }>;
   handleWebhook(request: Request): Promise<Response>;
 }
@@ -386,11 +426,78 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
   const findCall = async (bot: string, guild: string | null, includeJoining = false): Promise<VoiceCallRow | undefined> => {
     if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
     const { rows } = await db.query<VoiceCallRow>(
-      "select app, guild, bot, channel, state, session, speak, options, created_at, v2 from voice_calls where bot = $1 and ($2::text is null or guild = $2) and ($3 or state = 'live')",
-      [bot, guild, includeJoining],
+      `select app, guild, bot, channel, state, session, speak, options, created_at, v2
+       from voice_calls c
+       where c.bot = $1 and ($2::text is null or c.guild = $2)
+         and ($3 or (c.state = 'live' and not (${staleWorkerVoiceCall("$4")})))`,
+      [bot, guild, includeJoining, nodeName],
     );
     if (rows.length > 1) throw new HostError("The bot is in voice in more than one server: pass the server's id");
     return rows[0];
+  };
+
+  const recordAutoJoinHold = async (bot: string, guild: Snowflake, reason: string): Promise<void> => {
+    await db
+      .query(
+        `insert into voice_auto_join_holds (bot, guild, until, reason) values ($1, $2, now() + $3 * interval '1 second', $4)
+         on conflict (bot, guild) do update set until = excluded.until, reason = excluded.reason`,
+        [bot, guild, AUTO_JOIN_HOLD_SECS, reason],
+      )
+      .catch((error: unknown) =>
+        console.error(
+          JSON.stringify({
+            type: "voice_hold_failed",
+            bot,
+            guild,
+            reason,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        ),
+      );
+  };
+
+  const recordIdleHold = async (bot: string, guild: Snowflake, channel: Snowflake, reason: string): Promise<void> => {
+    if (reason !== "empty" && reason !== "idle") return;
+    await db
+      .query(
+        `insert into voice_idle_holds (bot, guild, channel, reason, at) values ($1, $2, $3, $4, now())
+         on conflict (bot, guild) do update set channel = excluded.channel, reason = excluded.reason, at = now()`,
+        [bot, guild, channel, reason],
+      )
+      .catch((error: unknown) =>
+        console.error(
+          JSON.stringify({
+            type: "voice_idle_hold_failed",
+            bot,
+            guild,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        ),
+      );
+    await recordAutoJoinHold(bot, guild, reason);
+  };
+
+  const recordBotLog = async (bot: string, level: "info" | "warn", message: string): Promise<void> => {
+    await db
+      .query<{ id: string | number; at: Date }>(
+        "insert into bot_logs (bot, event_id, level, message, at) values ($1, 0, $2, $3, now()) returning id, at",
+        [bot, level, message],
+      )
+      .then((result) => {
+        const row = result?.rows?.[0];
+        if (analytics && row) {
+          analytics.recordBotLog({ id: row.id, bot, event_id: 0, level, message, at: row.at ?? new Date() });
+        }
+      })
+      .catch((error: unknown) =>
+        console.error(
+          JSON.stringify({
+            type: "voice_log_failed",
+            bot,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        ),
+      );
   };
 
   const liveCall = async (bot: string, guild: string | null, requireSpeak = false): Promise<VoiceCallRow> => {
@@ -468,21 +575,27 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     return { deleted: true };
   };
 
-  const leave = async (bot: string, guild: string | null): Promise<{ left: boolean }> => {
+  const leave = async (bot: string, guild: string | null, { hold = true }: { hold?: boolean } = {}): Promise<{ left: boolean }> => {
     const call = await findCall(bot, guild, true);
     if (!call) return { left: false };
+    if (hold) await recordAutoJoinHold(call.bot, call.guild, "left");
+    // Tell camelRun `requested` BEFORE closing the media worker's WebRTC/WS peer, otherwise OpenAI/ElevenLabs
+    // observes the abrupt peer close first and records the session as `reason = 'error'`.
+    const camelRunEnded = !call.session || (await endCamelRunCall(call, call.session, "requested"));
     if (call.session) await voiceRpc(call, { op: "leave", reason: "requested" }).catch(() => {});
     await leaveGatewayChannel(call);
-    if (call.session && !(await endCamelRunCall(call, call.session, "requested"))) {
+    if (!camelRunEnded) {
       // The row stays, as the Node process keeps its call: the next leave ends camelRun's session.
       throw new HostError("The voice call could not be ended with camelRun; try leaving again");
     }
-    await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]);
+    await db.query(
+      "delete from voice_calls where app = $1 and guild = $2 and (session = $3 or ($3::text is null and session is null))",
+      [call.app, call.guild, call.session],
+    );
     return { left: true };
   };
 
-  return {
-    async join(bot, channel, joinOpts = {}) {
+  const join: WorkerVoiceController["join"] = async (bot, channel, joinOpts = {}) => {
       const { speak = false, options = {}, wakeWords = [], unasked = false, records = false } = joinOpts as {
         speak?: boolean;
         options?: VoiceJoinOptions;
@@ -517,10 +630,18 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           [bot, guild],
         );
         if (blocked.rowCount) throw new HostError("The team blocked this bot in other servers");
-        const consent = await publicServers(db, bot, publicUrl);
-        await requirePublicCapability(consent, guild, "listen");
-        if (speak) await requirePublicCapability(consent, guild, "speak");
-        if (records) await requirePublicCapability(consent, guild, "recordVoice");
+        try {
+          const consent = await publicServers(db, bot, publicUrl);
+          await requirePublicCapability(consent, guild, "listen");
+          if (speak) await requirePublicCapability(consent, guild, "speak");
+          if (records) await requirePublicCapability(consent, guild, "recordVoice");
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error);
+          await recordAutoJoinHold(bot, guild, "consent");
+          console.log(JSON.stringify({ type: "voice_consent_refused", bot, guild, channel }));
+          await recordBotLog(bot, "warn", msg);
+          throw new ConsentRefusedError(msg);
+        }
       }
 
       const app = profile.app ?? sharedAppId;
@@ -562,8 +683,9 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         }
         if (rem.enabled) {
           const { rows: [active] } = await db.query<{ n: number }>(
-            "select count(*)::int as n from voice_calls c join app_bots b using (bot) where b.owner = $1 and c.v2",
-            [credit.subject],
+            `select count(*)::int as n from voice_calls c join app_bots b using (bot)
+             where b.owner = $1 and c.v2 and not (${staleWorkerVoiceCall("$2")})`,
+            [credit.subject, nodeName],
           );
           const share = Math.floor((rem.rawUsd / ((active?.n ?? 0) + 1)) * 1_000_000) / 1_000_000;
           if (share < 0.01) {
@@ -619,7 +741,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           ? voiceChoice.id
           : callVoice(typeof voiceChoice === "string" ? voiceChoice : voiceChoice.id || DEFAULT_VOICE);
 
-      const claimed = await transaction(db, async (sql) => {
+      const { claimed, swept } = await transaction(db, async (sql) => {
         const { rows: [payer] } = await sql.query("select owner from app_bots where bot = $1 for share", [bot]);
         if (credit.subject && credit.subject !== (payer?.owner ?? `bot:${bot}`)) throw new HostError("The bot changed owner. Try joining again.");
         await lockPublicBot(sql, bot);
@@ -631,11 +753,12 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           [bot, guild],
         );
         if (!allowed.rowCount) throw new HostError("The bot can no longer join voice in that server");
-        await sql.query(
-          `delete from voice_calls c where c.app = $1 and c.guild = $2 and c.v2 and ${staleVoiceJoin}`,
-          [app, guild],
+        const sweptRes = await sql.query<{ bot: string; guild: string; session: string | null; state: string }>(
+          `delete from voice_calls c where c.app = $1 and c.guild = $2 and ${staleWorkerVoiceCall("$3")}
+           returning bot, guild, session, state`,
+          [app, guild, nodeName],
         );
-        return sql.query<VoiceCallRow>(
+        const claimedRes = await sql.query<VoiceCallRow>(
           `insert into voice_calls (app, guild, bot, channel, state, node, speak, realtime, agent_id, options, v2)
            values ($1, $2, $3, $4, 'joining', $5, $6, true, $7, $8, true)
            on conflict (app, guild) do nothing
@@ -651,7 +774,14 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             JSON.stringify({ ...options, voice: provider === "elevenlabs" ? voiceChoice : selectedVoice }),
           ],
         );
+        return { claimed: claimedRes, swept: sweptRes.rows };
       });
+
+      for (const stale of swept) {
+        if (stale.state === "joining" && stale.session && !stale.session.startsWith("pending_")) {
+          await endCamelRunCall({ bot: stale.bot, guild: stale.guild }, stale.session, "error");
+        }
+      }
 
       const call = claimed.rows[0];
       if (!call) {
@@ -672,6 +802,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       const tempSession = `pending_${randomUUID()}`;
       let activeSession = tempSession;
       let camelRunSession: string | null = null;
+      let sessionSaved = false;
       let workerStarted = false;
       let gatewaySent = false;
 
@@ -734,6 +865,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           [app, guild, created.id, nodeName],
         );
         if (!updated.rowCount) throw new HostError("The voice call was cancelled");
+        sessionSaved = true;
 
         if (provider === "elevenlabs") {
           if (!created.connect || !("signedUrl" in created.connect) || typeof created.connect.signedUrl !== "string") {
@@ -775,10 +907,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           command: { op: "wait_connect", timeoutMs: 12_000 },
         });
 
-        await db.query(
+        const live = await db.query(
           "update voice_calls set state = 'live', voice_session = $2, updated_at = now() where session = $1",
           [activeSession, connected.sessionId],
         );
+        if (!live.rowCount) throw new HostError("The voice call was cancelled");
         await db.query("delete from voice_idle_holds where bot = $1 and guild = $2", [bot, guild]);
         return { channel, guild };
       } catch (error) {
@@ -786,6 +919,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           await noteCreditRefusal(db, bot, since, error);
           limitHit("ai_budget", bot, null);
         }
+        const camelRunEnded = !camelRunSession || (await endCamelRunCall({ bot, guild }, camelRunSession, "error"));
         if (workerStarted) {
           await voiceService
             .fetch(`https://voice.internal/voice/v2/sessions/${encodeURIComponent(activeSession)}`, {
@@ -796,12 +930,21 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         }
         if (gatewaySent) await leaveGatewayChannel({ app, guild, bot });
         // camelRun's session ended, or the joining row stays for the sweep above to end it with the next join.
-        if (!camelRunSession || await endCamelRunCall({ bot, guild }, camelRunSession, "error")) {
-          await db.query("delete from voice_calls where app = $1 and guild = $2", [app, guild]).catch(() => {});
+        if (camelRunEnded) {
+          const savedSession = sessionSaved ? camelRunSession : null;
+          await db
+            .query(
+              "delete from voice_calls where app = $1 and guild = $2 and (session = $3 or ($3::text is null and session is null and state = 'joining'))",
+              [app, guild, savedSession],
+            )
+            .catch(() => {});
         }
         throw error instanceof HostError ? error : new HostError(`Could not start voice v2: ${(error as Error).message}`);
       }
-    },
+  };
+
+  return {
+    join,
 
     async channelOf(bot, guild, user) {
       if (!isSnowflake(guild)) throw new HostError("guild must be a server's id");
@@ -827,7 +970,11 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         channel: string;
         speak: boolean;
         created_at: Date;
-      }>("select guild, channel, speak, created_at from voice_calls where bot = $1 and state = 'live'", [bot]);
+      }>(
+        `select guild, channel, speak, created_at from voice_calls c
+         where c.bot = $1 and c.state = 'live' and not (${staleWorkerVoiceCall("$2")})`,
+        [bot, nodeName],
+      );
       return rows.map((r) => ({
         guild: r.guild,
         channel: r.channel,
@@ -970,8 +1117,115 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         [bot],
       );
       for (const row of rows) {
-        if (row.state === "recording") await leave(bot, row.guild).catch(() => {});
+        if (row.state === "recording") await leave(bot, row.guild, { hold: false }).catch(() => {});
         await deleteRecording(bot, row.id).catch(() => {});
+      }
+    },
+
+    async maybeAutoJoinVoice(app, data, options = {}) {
+      if (!isSnowflake(app) || !data || typeof data !== "object") return false;
+      const state = data as {
+        guild_id?: unknown;
+        channel_id?: unknown;
+        user_id?: unknown;
+        member?: { user?: { bot?: unknown } };
+      };
+      const guildId = typeof state.guild_id === "string" ? state.guild_id : "";
+      const channelId = typeof state.channel_id === "string" ? state.channel_id : "";
+      const userId = typeof state.user_id === "string" ? state.user_id : "";
+      if (!isSnowflake(guildId) || !isSnowflake(channelId) || !isSnowflake(userId)) return false;
+      if (state.member?.user?.bot === true || userId === app || (options.botUserId && userId === options.botUserId)) {
+        return false;
+      }
+
+      // Any non-bot member present in a voice channel clears idle/empty holds for that channel
+      // (matching `src/app/voice.ts` dispatch), even when another call is active or no bot auto-joins.
+      await db
+        .query("delete from voice_idle_holds where guild = $1 and channel = $2", [guildId, channelId])
+        .catch(() => {});
+
+      if (options.hasActiveCall === true) return false;
+
+      const key = `${app}:${guildId}`;
+      if (isolateAutoJoining.has(key)) return false;
+      isolateAutoJoining.add(key);
+      try {
+        if (options.hasActiveCall === undefined) {
+          const { rowCount } = await db.query(
+            `select 1 from voice_calls c where c.app = $1 and c.guild = $2 and not (${staleWorkerVoiceCall("$3")}) limit 1`,
+            [app, guildId, nodeName],
+          );
+          if (rowCount) return false;
+        }
+
+        const shared = app === sharedAppId;
+        const candidates = shared
+          ? (await directory.guildBots(guildId)).map((found) => ({
+              bot: found.bot.id,
+              manifest: found.manifest ?? null,
+            }))
+          : await (async () => {
+              const own = await directory.appBot(app);
+              if (!own) return [];
+              if (!(await directory.botGuilds(own.id)).includes(guildId)) return [];
+              return [{ bot: own.id, manifest: await directory.manifest(own.id) }];
+            })();
+
+        const eligible = candidates
+          .filter(
+            (found): found is { bot: string; manifest: BotManifest } =>
+              Boolean(found.manifest) && joinsByItself(found.manifest, channelId),
+          )
+          .sort((x, y) => x.bot.localeCompare(y.bot));
+        if (!eligible.length) return false;
+
+        const { rows } = await db.query<{ bot: string }>(
+          "select bot from voice_auto_join_holds where guild = $1 and bot = any($2) and until > now()",
+          [guildId, eligible.map((found) => found.bot)],
+        );
+        const held = new Set(rows.map((row) => row.bot));
+        const chosen = eligible.find((found) => !held.has(found.bot));
+        if (!chosen) return false;
+
+        try {
+          await join(chosen.bot, channelId, {
+            speak: chosen.manifest.speak === true,
+            wakeWords: chosen.manifest.wakeWords ?? [],
+            records: chosen.manifest.recordVoice === true,
+          });
+          console.log(JSON.stringify({ type: "voice_auto_joined", bot: chosen.bot, app, guild: guildId, channel: channelId }));
+          return true;
+        } catch (error) {
+          // Another isolate may have claimed (app, guild) concurrently; don't penalize with a failed hold or warning.
+          const { rowCount: claimedElsewhere } = await db
+            .query(
+              `select 1 from voice_calls c where c.app = $1 and c.guild = $2 and not (${staleWorkerVoiceCall("$3")}) limit 1`,
+              [app, guildId, nodeName],
+            )
+            .catch(() => ({ rowCount: 0 }));
+          if (claimedElsewhere) return false;
+
+          const message = error instanceof Error ? error.message : String(error);
+          if (!(error instanceof ConsentRefusedError)) {
+            await recordAutoJoinHold(chosen.bot, guildId, "failed");
+          }
+          console.log(
+            JSON.stringify({
+              type: "voice_auto_join_failed",
+              bot: chosen.bot,
+              app,
+              guild: guildId,
+              channel: channelId,
+              error: message.slice(0, 200),
+            }),
+          );
+          if (!(error instanceof ConsentRefusedError)) {
+            await recordBotLog(chosen.bot, "warn", `camel: couldn't join voice channel ${channelId} by itself: ${message}`);
+          }
+          return false;
+        }
+      } finally {
+        isolateAutoJoining.delete(key);
       }
     },
 
@@ -989,32 +1243,50 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       );
 
       if (type === "lost") {
-        const reason = typeof payload.reason === "string" ? payload.reason : "error";
+        const rawReason = typeof payload.reason === "string" ? payload.reason : "error";
+        const reason = normalizeEndReason(rawReason);
+        const isPendingSession = session.startsWith("pending_");
+        console.log(
+          JSON.stringify({
+            type: "voice_v2_lost",
+            bot: call?.bot ?? null,
+            guild: call?.guild ?? guild,
+            session,
+            reason,
+            ...(rawReason !== reason ? { detail: rawReason.slice(0, 200) } : {}),
+          }),
+        );
         // The row is matched by session or by server: a late callback for an earlier call finds the newer call that took
         // the server since, and must not leave its channel, delete its row or hold its bot. Only its own session ends.
         if (call && call.session !== session) {
-          await endCamelRunCall(call, session, reason);
+          if (isPendingSession) {
+            if (!call.session && call.state === "joining") {
+              await db
+                .query("delete from voice_calls where app = $1 and guild = $2 and session is null and state = 'joining'", [
+                  call.app,
+                  call.guild,
+                ])
+                .catch(() => {});
+            }
+          } else {
+            await endCamelRunCall(call, session, reason);
+          }
         } else if (call) {
           await leaveGatewayChannel(call);
           // camelRun's session ended, or the row stays so the call is not forgotten while camelRun still bills it.
-          if (await endCamelRunCall(call, session, reason)) {
-            await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+          if (isPendingSession || (await endCamelRunCall(call, session, reason))) {
+            await db
+              .query("delete from voice_calls where app = $1 and guild = $2 and session = $3", [
+                call.app,
+                call.guild,
+                session,
+              ])
+              .catch(() => {});
           }
           if (reason === "empty" || reason === "idle") {
-            await db
-              .query(
-                `insert into voice_idle_holds (bot, guild, channel, reason, at) values ($1, $2, $3, $4, now())
-                 on conflict (bot, guild) do update set channel = excluded.channel, reason = excluded.reason, at = now()`,
-                [call.bot, call.guild, call.channel, reason],
-              )
-              .catch(() => {});
-            await db
-              .query(
-                `insert into voice_auto_join_holds (bot, guild, until, reason) values ($1, $2, now() + $3 * interval '1 second', $4)
-                 on conflict (bot, guild) do update set until = excluded.until, reason = excluded.reason`,
-                [call.bot, call.guild, AUTO_JOIN_HOLD_SECS, reason],
-              )
-              .catch(() => {});
+            await recordIdleHold(call.bot, call.guild, call.channel, reason);
+          } else if (reason === "kicked") {
+            await recordAutoJoinHold(call.bot, call.guild, "kicked");
           }
         }
         return { ok: true };
@@ -1106,10 +1378,22 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
               [session],
             )
             .catch(() => ({ rows: [] as VoiceCallRow[] }));
+          const endReason = String(data?.reason ?? "error");
           if (call) {
-            await voiceRpc(call, { op: "leave", reason: "ended", ended: true }).catch(() => {});
+            await voiceRpc(call, { op: "leave", reason: endReason, ended: true }).catch(() => {});
             await leaveGatewayChannel(call);
-            await db.query("delete from voice_calls where app = $1 and guild = $2", [call.app, call.guild]).catch(() => {});
+            await db
+              .query("delete from voice_calls where app = $1 and guild = $2 and session = $3", [
+                call.app,
+                call.guild,
+                session,
+              ])
+              .catch(() => {});
+            if (endReason === "empty" || endReason === "idle") {
+              await recordIdleHold(call.bot, call.guild, call.channel, endReason);
+            } else if (endReason === "kicked") {
+              await recordAutoJoinHold(call.bot, call.guild, "kicked");
+            }
           }
           // The call's total, charged once (the rest after its turns, by a key the total fixes) and its
           // voice_sessions_ended row for `/ops/voice`: the same settlement as the Node process
