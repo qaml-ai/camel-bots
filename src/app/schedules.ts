@@ -115,7 +115,7 @@ export function checkName(name: unknown): asserts name is string {
 
 /** The schedules and alarms one claim takes at most. */
 const CLAIM_BATCH = 50;
-/** How often an alarm of a bot whose own app is not ready is looked at again (claimDue). */
+/** How often a paused bot's alarm is looked at again (claimDue). */
 export const APP_WAIT_MS = 60_000;
 /** Max deterministic stagger applied when enqueueing manifest cron and per-guild fan-out schedules into event_inbox. */
 export const CRON_JITTER_MAX_SECONDS = 45;
@@ -206,8 +206,12 @@ const SKIPPED_SAMPLE = 20;
  * both `scheduledAt` and `firedAt`.
  *
  * A bot on its own Discord app that can't be used (Discord refused its token: needs_token; disabled; deleted) is not
- * dispatched to at all: its repeating schedules skip their times, and its alarms wait, until the app is ready again
- * (its owner is told it is down: src/ops/owner-notices.ts). Nothing of it is retried, given up on or counted as failed.
+ * dispatched to at all, and its rows are not claimed: they stay due, untouched, until the app is ready again (its owner
+ * is told it is down: src/ops/owner-notices.ts). Then each repeating schedule runs once and goes on at its cadence from
+ * the next future time (nextTick), and each alarm fires, late. Nothing of it is retried, given up on or counted as
+ * failed. Before this every claim moved such a schedule to its next time and looked at its alarms again each minute:
+ * 2,200 claim rows an hour for some 40 schedules of deleted apps (2026-11-29), re-advanced for good. Only a taken or
+ * exhausted alarm of a down app is still claimed, to be dropped.
  */
 export class Schedules {
   private readonly db: pg.Pool;
@@ -307,15 +311,16 @@ export class Schedules {
    */
   async claimDue(limit = CLAIM_BATCH, skipped?: SkippedTicks): Promise<ScheduleEvent[]> {
     const skips = skipped ?? skippedTicks();
-    const { events, waiting } = await transaction(this.db, async client => {
-      // With the status of the bot's own app, if it has one.
+    const { events } = await transaction(this.db, async client => {
+      // Not a bot whose own app can't be used (its rows wait, due, for the app), but its taken or exhausted alarms.
       const { rows } = await client.query(`
-        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.guild, s.guild_key, s.scope, s.fire_at, s.attempts, s.taken_at, a.status as app_status, b.paused
+        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.guild, s.guild_key, s.scope, s.fire_at, s.attempts, s.taken_at, b.paused
         from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app left join app_bots b on b.bot = s.bot
-        where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
+        where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null)
+          and (a.status is null or a.status = 'ready' or (s.source = 'alarm' and (s.taken_at is not null or s.attempts >= $2)))
+        order by s.next_at limit $1 for update of s skip locked`, [limit, SCHEDULE_LIMITS.alarmAttempts]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
-      const waiting: Array<{ bot: string; name: string; status: string }> = [];
       const nextUpdates: Array<{ bot: string; name: string; guildKey: string; nextAt: Date }> = [];
       const alarmUpdates: Array<{ bot: string; name: string; guildKey: string; claim: string; nextAt: Date }> = [];
       for (const row of rows) {
@@ -324,20 +329,12 @@ export class Schedules {
         // A repeating schedule's spec and the time claimed: its next time keeps the cadence from there (nextTick).
         const schedule: Spec | null = row.source === "alarm" ? null : row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
         const scheduledAt = new Date(row.next_at as Date | string);
-        // Its own app can't be used (needs a new token, disabled, deleted): nothing could reach Discord, so nothing is
-        // dispatched. A repeating schedule skips this time; an alarm waits, unclaimed and without using an attempt, and
-        // fires (late) once the app is ready again. Looked at again each APP_WAIT_MS.
-        const appDown = row.app_status !== null && row.app_status !== "ready";
         // A paused bot's alarm waits unclaimed for it to be resumed; its repeating schedules advance cleanly without
         // enqueueing into event_inbox (which would otherwise drop them as `event_dropped`).
         if (row.source === "alarm" && row.paused === true && !row.taken_at) {
           nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: new Date(now.getTime() + APP_WAIT_MS) });
         } else if (schedule !== null && row.paused === true) {
           nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: nextTick(schedule, scheduledAt, now).nextAt });
-        } else if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
-          const later = schedule === null ? new Date(now.getTime() + APP_WAIT_MS) : nextTick(schedule, scheduledAt, now).nextAt;
-          nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: later });
-          waiting.push({ bot: row.bot, name: row.name, status: row.app_status });
         } else if (schedule !== null) {
           const tick = nextTick(schedule, scheduledAt, now);
           nextUpdates.push({ bot: row.bot, name: row.name, guildKey, nextAt: tick.nextAt });
@@ -409,9 +406,8 @@ export class Schedules {
           ],
         );
       }
-      return { events, waiting };
+      return { events };
     });
-    if (waiting.length) console.log(JSON.stringify({ type: "schedules_waiting", reason: "the bot's own Discord app is not ready", schedules: waiting.slice(0, 20), count: waiting.length }));
     if (!skipped) await this.recordSkipped(skips);
     return events;
   }
@@ -486,17 +482,20 @@ export class Schedules {
     return false;
   }
 
-  /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
+  /**
+   * How long until the next schedule or alarm `claimDue` would claim is due, in ms (0 when one is), by the database's
+   * clock; null when none is set. Paused schedules and the rows of bots whose own app is down are not due.
+   */
   async nextDueMs(): Promise<number | null> {
     const { rows } = await this.db.query<{ ms: number }>(`
       select greatest(0, extract(epoch from s.next_at - now()) * 1000)::float8 as ms
-      from bot_schedules s
+      from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app
       where not exists (
         select 1 from bot_schedule_pauses p
         where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null
-      )
+      ) and (a.status is null or a.status = 'ready' or (s.source = 'alarm' and (s.taken_at is not null or s.attempts >= $1)))
       order by s.next_at asc
-      limit 1`);
+      limit 1`, [SCHEDULE_LIMITS.alarmAttempts]);
     return rows[0]?.ms ?? null;
   }
 }
