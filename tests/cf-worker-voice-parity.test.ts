@@ -660,7 +660,7 @@ test("Finding 2: maybeAutoJoinVoice reconciles fresh DO VoiceStates snapshot AFT
 
   const { controller, voiceOps, camelRunCreates } = makeHarness({
     guildChannelMap: { [chanSeeded]: { guild_id: guildSeeded } },
-    onVoiceStart: async () => {
+    onVoiceStart: () => {
       // Simulate Charlie joining DURING autojoin (after T=0 snapshot, before post-insert reconciliation)!
       voiceStates.observe("VOICE_STATE_UPDATE", {
         guild_id: guildSeeded,
