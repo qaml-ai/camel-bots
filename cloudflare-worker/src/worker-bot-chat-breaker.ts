@@ -49,7 +49,9 @@ export function createBotChatBreakerState(): BotChatBreakerState {
   return { sent: new Map(), pausedAt: new Map(), checks: 0, failures: 0 };
 }
 
-export interface WorkerBotChatBreakerOptions extends BotChatBreakerOptions {
+export interface WorkerBotChatBreakerOptions extends Omit<BotChatBreakerOptions, "limits"> {
+  /** Override rate/cooldown limits (widened from literal defaults for tests). */
+  limits?: Partial<{ channelPerMinute: number; pairPerMinute: number; cooldownMs: number; depth: number }>;
   /** Pure-data state kept across requests in this isolate. */
   state?: BotChatBreakerState;
   /** Optional `BotLimitsDO` namespace for cross-isolate sliding-window durability. */
@@ -82,7 +84,7 @@ export class WorkerBotChatBreaker extends BotChatBreaker {
   readonly #dirtyChannels = new Set<Snowflake>();
 
   constructor(options: WorkerBotChatBreakerOptions = {}) {
-    super(options);
+    super(options as BotChatBreakerOptions);
     const { channelPerMinute, pairPerMinute, cooldownMs, depth } = HEAR_BOTS_LIMITS;
     this.#limits = { channelPerMinute, pairPerMinute, cooldownMs, depth, ...options.limits };
     this.#now = options.now ?? Date.now;

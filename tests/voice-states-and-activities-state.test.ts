@@ -69,9 +69,9 @@ class FakeWebSocket implements WebSocketLike {
   addEventListener(type: "message", listener: (event: WebSocketMessageEventLike) => void): void;
   addEventListener(type: "close", listener: (event: WebSocketCloseEventLike) => void): void;
   addEventListener(type: "error", listener: (event: unknown) => void): void;
-  addEventListener(type: string, listener: (event: unknown) => void): void {
+  addEventListener(type: string, listener: (...args: any[]) => void): void {
     const list = this.#listeners.get(type) ?? [];
-    list.push(listener);
+    list.push(listener as (event: unknown) => void);
     this.#listeners.set(type, list);
   }
   receive(payload: GatewayPayload): void {
@@ -454,7 +454,7 @@ describe("P1 #23: Cross-request Activities & ClientLimit isolate state persisten
       assert.equal(res?.status, 204, `report ${i + 1} should pass`);
     }
     assert.equal(reports.length, 5);
-    assert.ok(apiState.reportLimit.key instanceof Buffer, "key lazily created on first request");
+    assert.ok(Buffer.isBuffer(apiState.reportLimit.key), "key lazily created on first request");
 
     const blockedReport = await makeFreshApi()(
       new Request("https://bots.camelai.com/api/public-bots/abc123/report", {

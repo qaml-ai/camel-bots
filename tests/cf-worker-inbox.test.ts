@@ -392,7 +392,7 @@ test("inbox_retry redelivery enforces expectedAttempts, maxAttempts, and maxAgeM
       },
       { INTERNAL_SECRET: "s" },
       undefined,
-      { db, onDispatchEvent: async (event) => { ran.push(`${event.bot}:${event.delivery}`); return RAN; } },
+      { db, onDispatchEvent: async (event, deliveryKey) => { ran.push(`${event.bot}:${deliveryKey}`); return RAN; } },
     );
 
   // Case 1: first inbox_retry delivery crashed BEFORE incrementing attempts (DB still at attempts = 1).

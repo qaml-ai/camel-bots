@@ -2508,9 +2508,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       twitch?.kick();
       await releaseBot(admin, bot, stored.manifest);
       await agents!.apply(bot, prepared);
-      const voiceReleased = (voice as { released?: (bot: string, manifest: typeof stored.manifest) => Promise<void> | void } | undefined)?.released;
-      if (voiceReleased) {
-        const work = Promise.resolve(voiceReleased.call(voice, bot, stored.manifest)).catch((error) => {
+      if (voice && "released" in voice && typeof voice.released === "function") {
+        const releasedManifest = stored.manifest;
+        const work = Promise.resolve(voice.released(bot, releasedManifest)).catch((error) => {
           console.error(JSON.stringify({ type: "voice_released_failed", bot, error: error instanceof Error ? error.message : String(error) }));
         });
         if (options.background) options.background(work, "voice_released");
