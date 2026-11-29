@@ -1,0 +1,612 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { createWorkerVoice, type WorkerVoiceController } from "../cloudflare-worker/src/worker-voice.ts";
+import type { WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
+import { CamelRun } from "../src/app/camelrun.ts";
+import { PgBotDirectory } from "../src/discord/pg-directory.ts";
+import { R2ObjectStore, type R2BucketLike } from "../src/storage/r2-object-store.ts";
+import type { BotEvent } from "../src/types.ts";
+import { testDatabase } from "./storage-helpers.ts";
+
+const { pool } = await testDatabase();
+const db = pool();
+
+const SHARED_APP = "555555555555555555";
+const WEBHOOK_SECRET = "voice-parity-webhook-secret";
+
+await db.query("insert into users (id, name) values ('owner-parity', 'Owner Parity') on conflict (id) do nothing");
+
+function createMemoryR2(): { store: R2ObjectStore; objects: Map<string, Uint8Array> } {
+  const objects = new Map<string, Uint8Array>();
+  const bucket: R2BucketLike = {
+    async put(key, value) {
+      objects.set(key, Uint8Array.from(value));
+    },
+    async get(key) {
+      const bytes = objects.get(key);
+      if (!bytes) return null;
+      return {
+        key,
+        uploaded: new Date(),
+        async arrayBuffer() {
+          return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        },
+      };
+    },
+    async delete(key) {
+      objects.delete(key);
+    },
+    async list(opts) {
+      const prefix = opts?.prefix ?? "";
+      const matched = [...objects.keys()]
+        .filter((k) => k.startsWith(prefix))
+        .sort()
+        .map((key) => ({ key, uploaded: new Date() }));
+      return { objects: matched, truncated: false };
+    },
+  };
+  return { store: new R2ObjectStore(bucket), objects };
+}
+
+async function seedBot(opts: {
+  id: string;
+  name: string;
+  guild: string;
+  manifest: Record<string, unknown>;
+}) {
+  await db.query("insert into app_bots (bot, owner) values ($1, 'owner-parity') on conflict (bot) do nothing", [opts.id]);
+  await db.query(
+    "insert into discord_bots (bot, name, app, manifest) values ($1, $2, null, $3) on conflict (bot) do update set name = excluded.name, manifest = excluded.manifest",
+    [opts.id, opts.name, JSON.stringify(opts.manifest)],
+  );
+  await db.query(
+    "insert into bot_versions (bot, version, script, manifest) values ($1, 1, 'export default {}', $2) on conflict (bot, version) do update set manifest = excluded.manifest",
+    [opts.id, JSON.stringify(opts.manifest)],
+  );
+  await db.query(
+    "insert into bot_releases (bot, version) values ($1, 1) on conflict (bot) do update set version = 1",
+    [opts.id],
+  );
+  await db.query(
+    "insert into discord_bindings (bot, guild, channels) values ($1, $2, '{}') on conflict (bot, guild) do nothing",
+    [opts.id, opts.guild],
+  );
+}
+
+let sessionSeq = 0;
+
+function makeHarness(opts: {
+  guildChannelMap: Record<string, { guild_id: string; type?: number; name?: string }>;
+  onVoiceRpc?: (op: string, body: any) => Response | Promise<Response> | undefined;
+  dbOverride?: typeof db;
+}) {
+  const voiceOps: Array<{ method: string; path: string; body: any }> = [];
+  const postedMessages: Array<{ path: string; body: any }> = [];
+  const gatewayCommands: Array<{ body: any }> = [];
+  const camelRunCreates: Array<Record<string, unknown>> = [];
+  const camelRunUpdates: Array<{ session: string; body: Record<string, unknown> }> = [];
+  const camelRunEnds: Array<{ session: string; reason: string }> = [];
+  const acceptedEvents: Array<{ key: string; events: BotEvent[] }> = [];
+  const { store: blobsStore, objects } = createMemoryR2();
+
+  const env: WorkerEnv = {
+    INTERNAL_SECRET: "int-sec",
+    CAMELRUN_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    DISCORD_APPLICATION_ID: SHARED_APP,
+    SHARED_GATEWAY: {
+      idFromName: (name: string) => ({ toString: () => name }),
+      get: () => ({
+        async fetch(_input, init) {
+          gatewayCommands.push({ body: JSON.parse(String(init?.body ?? "{}")) });
+          return Response.json({ ok: true });
+        },
+      }),
+    },
+  };
+
+  const voiceService = {
+    async fetch(input: RequestInfo | URL, init?: RequestInit) {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const path = new URL(req.url).pathname;
+      const body = req.method === "POST" ? await req.json() : null;
+      voiceOps.push({ method: req.method, path, body });
+      if (path === "/voice/v2/sessions" && req.method === "POST") {
+        return Response.json({ ok: true, activeCalls: 1 });
+      }
+      if (path === "/voice/v2/rpc") {
+        const op = body?.command?.op;
+        const custom = await opts.onVoiceRpc?.(op, body);
+        if (custom) return custom;
+        if (op === "offer") return Response.json({ result: "v=0\r\no=fake\r\n" });
+        if (op === "wait_connect") return Response.json({ result: { sessionId: `disc_${sessionSeq}` } });
+        return Response.json({ result: { ok: true } });
+      }
+      return Response.json({ ok: true });
+    },
+  };
+
+  const camelRun = new CamelRun({
+    url: "https://camelrun.test",
+    apiKey: "test-key",
+    fetch: async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const pathname = new URL(url).pathname;
+      const endMatch = /^\/v2\/voice\/calls\/([^/]+)\/end$/.exec(pathname);
+      if (endMatch) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { reason: string };
+        camelRunEnds.push({ session: decodeURIComponent(endMatch[1]!), reason: parsed.reason });
+        return Response.json({ ok: true });
+      }
+      const patchMatch = /^\/v2\/voice\/calls\/([^/]+)$/.exec(pathname);
+      if (patchMatch && init?.method === "PATCH") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        camelRunUpdates.push({ session: decodeURIComponent(patchMatch[1]!), body: parsed });
+        return Response.json({ id: decodeURIComponent(patchMatch[1]!) });
+      }
+      if (pathname === "/v2/voice/calls" && init?.method === "POST") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        camelRunCreates.push(parsed);
+        const id = `vc_parity_${++sessionSeq}`;
+        return Response.json({ id, connect: { sdpAnswer: "v=0\r\no=ans\r\n" } });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+
+  const activeDb = opts.dbOverride ?? db;
+  const directory = new PgBotDirectory(activeDb);
+  const controller: WorkerVoiceController = createWorkerVoice({
+    voiceService,
+    env,
+    db: activeDb,
+    directory,
+    restOf: async () => ({
+      async get(path: string) {
+        const chMatch = /^\/channels\/(\d+)$/.exec(path);
+        if (chMatch) {
+          const ch = opts.guildChannelMap[chMatch[1]!];
+          if (!ch) return null as never;
+          return { id: chMatch[1]!, guild_id: ch.guild_id, type: ch.type ?? 2, name: ch.name ?? "Voice", permission_overwrites: [] } as never;
+        }
+        if (path === "/users/@me") return { id: "999999999999999999" } as never;
+        if (path.endsWith("/roles")) {
+          const guild = path.split("/")[2]!;
+          return [{ id: guild, permissions: String(1n << 3n) }] as never;
+        }
+        if (path.includes("/members/")) return { roles: [] } as never;
+        return {} as never;
+      },
+      async post(path: string, init?: { body?: unknown }) {
+        postedMessages.push({ path, body: init?.body });
+        return { id: `msg-${postedMessages.length}` } as never;
+      },
+    }),
+    camelRun,
+    publicUrl: "https://bots.camelai.com",
+    sharedAppId: SHARED_APP,
+    blobsStore,
+    agents: {
+      async voiceAgent(bot: string) {
+        return { agent: `agent_${bot}`, instructions: "Be helpful." };
+      },
+    } as never,
+    accept: async (key, events) => {
+      acceptedEvents.push({ key, events });
+    },
+    nodeName: "cf-worker",
+  });
+
+  return {
+    controller,
+    voiceOps,
+    postedMessages,
+    gatewayCommands,
+    camelRunCreates,
+    camelRunUpdates,
+    camelRunEnds,
+    acceptedEvents,
+    blobsStore,
+    objects,
+  };
+}
+
+function signedWebhook(event: Record<string, unknown>): Request {
+  const body = JSON.stringify(event);
+  const t = Math.floor(Date.now() / 1000);
+  const sig = createHmac("sha256", WEBHOOK_SECRET).update(`${t}.${body}`).digest("hex");
+  return new Request("https://bots.camelai.com/webhooks/camelrun", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-camelrun-signature": `t=${t},v1=${sig}` },
+    body,
+  });
+}
+
+test("P0 #9: maybeAutoJoinVoice seeds initial occupant snapshot into voice-worker + camelRun, and people callback updates camelRun speakers", async () => {
+  const guild = "810000000000000001";
+  const channel = "820000000000000001";
+  await seedBot({
+    id: "parity-occupants-bot",
+    name: "Occupants Bot",
+    guild,
+    manifest: { listen: true, speak: true, autoJoin: true },
+  });
+
+  const { controller, voiceOps, camelRunCreates, camelRunUpdates } = makeHarness({
+    guildChannelMap: { [channel]: { guild_id: guild } },
+  });
+
+  const joined = await controller.maybeAutoJoinVoice(SHARED_APP, {
+    guild_id: guild,
+    channel_id: channel,
+    user_id: "830000000000000001",
+    member: { nick: "Alice Nick", user: { id: "830000000000000001", username: "alice", bot: false } },
+  });
+  assert.equal(joined, true);
+
+  const startOp = voiceOps.find((op) => op.path === "/voice/v2/sessions");
+  assert.ok(startOp);
+  assert.deepEqual(startOp.body.occupants, [
+    { userId: "830000000000000001", channelId: channel, name: "Alice Nick", bot: false },
+  ]);
+  assert.deepEqual(startOp.body.settings.speakers, { "830000000000000001": "Alice Nick" });
+  assert.deepEqual(camelRunCreates[0]?.speakers, { "830000000000000001": "Alice Nick" });
+
+  // People callback from voice-worker forwards updated speaker names to camelRun.
+  const { rows: [call] } = await db.query<{ session: string }>(
+    "select session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  await controller.handleCallback({
+    type: "people",
+    session: call!.session,
+    app: SHARED_APP,
+    guild,
+    payload: { speakers: { "830000000000000001": "Alice Nick", "830000000000000002": "Bob" }, ignore: ["830000000000000099"] },
+  });
+  assert.deepEqual(camelRunUpdates, [
+    {
+      session: call!.session,
+      body: { speakers: { "830000000000000001": "Alice Nick", "830000000000000002": "Bob" } },
+    },
+  ]);
+});
+
+test("P0 #10: recordStart posts consent notice, writes DB, sends op:'recordStart', recordStop + callback upload Ogg files to R2, and sweepRecordings cleans expired rows/objects", async () => {
+  const guild = "810000000000000002";
+  const channel = "820000000000000002";
+  await seedBot({
+    id: "parity-rec-bot",
+    name: "Recorder Bot",
+    guild,
+    manifest: { listen: true, speak: true, recordVoice: true },
+  });
+
+  const oggBytes = Buffer.from("OggS-fake-opus-audio-payload");
+  let failRecordStart = false;
+  const { controller, voiceOps, postedMessages, acceptedEvents, objects } = makeHarness({
+    guildChannelMap: { [channel]: { guild_id: guild } },
+    onVoiceRpc: (op) => {
+      if (op === "recordStart" && failRecordStart) {
+        return Response.json({ error: "worker busy" }, { status: 409 });
+      }
+      if (op === "recordStop") {
+        return Response.json({
+          result: {
+            seconds: 12.5,
+            reason: "stopped",
+            files: [
+              {
+                name: "recording.ogg",
+                contentType: "audio/ogg",
+                bytes: oggBytes.byteLength,
+                seconds: 12.5,
+                data: { voiceBytes: oggBytes.toString("base64") },
+              },
+            ],
+          },
+        });
+      }
+      return undefined;
+    },
+  });
+
+  await controller.join("parity-rec-bot", channel, { speak: true, records: true });
+
+  // 1) Invalid options rejected cleanly before posting consent or calling voice-worker.
+  await assert.rejects(() => controller.recordStart("parity-rec-bot", guild, { tracks: "bogus" }), /mixed/);
+
+  // 2) Failed voiceRpc rolls back voice_recordings and voice_calls.recording cleanly.
+  failRecordStart = true;
+  await assert.rejects(() => controller.recordStart("parity-rec-bot", guild, { tracks: "mixed", maxMinutes: 10 }));
+  failRecordStart = false;
+  assert.equal((await db.query("select 1 from voice_recordings where bot = 'parity-rec-bot'")).rowCount, 0);
+
+  // 3) Successful recordStart posts Discord consent notice, inserts voice_recordings, and sends op:'recordStart' (NOT 'startRecording').
+  const messagesBefore = postedMessages.length;
+  const started = await controller.recordStart("parity-rec-bot", guild, { tracks: "mixed", maxMinutes: 15 });
+  assert.match(started.id, /^v2r_/);
+  assert.equal(started.tracks, "mixed");
+  assert.equal(started.maxMinutes, 15);
+  assert.equal(postedMessages.length, messagesBefore + 1);
+  assert.match(String(postedMessages.at(-1)!.body.content), /is recording this voice channel now/);
+
+  const recordStartRpc = voiceOps.filter((op) => op.path === "/voice/v2/rpc" && op.body?.command?.op === "recordStart").at(-1);
+  assert.ok(recordStartRpc, "Must send op:'recordStart' (not 'startRecording') to voice-worker");
+  assert.equal(recordStartRpc.body.command.tracks, "mixed");
+  assert.equal(recordStartRpc.body.command.maxMinutes, 15);
+  assert.equal(typeof recordStartRpc.body.command.startedAt, "number");
+  assert.equal(typeof recordStartRpc.body.command.maxBytes, "number");
+  assert.equal(
+    voiceOps.some((op) => op.body?.command?.op === "startRecording"),
+    false,
+    "Must never send legacy 'startRecording' op to voice-worker",
+  );
+
+  // Duplicate recordStart while already recording is refused.
+  await assert.rejects(() => controller.recordStart("parity-rec-bot", guild, {}), /already/);
+
+  // 4) recordStop uploads Ogg track + manifest.json to R2 and updates voice_recordings to state='ready'.
+  const stopped = await controller.recordStop("parity-rec-bot", guild);
+  assert.equal(stopped.id, started.id);
+  assert.equal(stopped.endedBy, "stopped");
+  assert.equal(stopped.seconds, 12.5);
+  assert.equal(stopped.files.length, 1);
+  assert.equal(stopped.files[0]!.name, "recording.ogg");
+  assert.ok(objects.has(`voice-v2/${started.id}/recording.ogg`), "Ogg track must be uploaded to R2");
+  assert.ok(objects.has(`voice-v2/${started.id}/manifest.json`), "manifest.json must be uploaded to R2");
+
+  const fetchedManifest = await controller.recording("parity-rec-bot", started.id);
+  assert.equal(fetchedManifest.id, started.id);
+  const fetchedFile = await controller.recordingFile("parity-rec-bot", started.id, "recording.ogg", 1024 * 1024);
+  assert.deepEqual(Buffer.from(fetchedFile), oggBytes);
+
+  // 5) Automatic cap callback (`type: "recording"`) saves to R2 and dispatches `recording` bot event!
+  const started2 = await controller.recordStart("parity-rec-bot", guild, { tracks: "speakers", maxMinutes: 5 });
+  const { rows: [callRow] } = await db.query<{ session: string }>(
+    "select session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  const speakerOgg = Buffer.from("OggS-speaker-track");
+  await controller.handleCallback({
+    type: "recording",
+    session: callRow!.session,
+    app: SHARED_APP,
+    guild,
+    payload: {
+      seconds: 300,
+      reason: "max_duration",
+      files: [
+        {
+          name: "u1.ogg",
+          contentType: "audio/ogg",
+          bytes: speakerOgg.byteLength,
+          seconds: 300,
+          speakerId: "u1",
+          data: { voiceBytes: speakerOgg.toString("base64") },
+        },
+      ],
+    },
+  });
+  assert.ok(objects.has(`voice-v2/${started2.id}/u1.ogg`));
+  assert.ok(objects.has(`voice-v2/${started2.id}/manifest.json`));
+  const recEvent = acceptedEvents.find((e) => e.key === `voice:recording:${started2.id}`);
+  assert.ok(recEvent, "Automatic recording completion must emit recording bot event");
+  assert.equal(recEvent.events[0]!.kind, "recording");
+  assert.equal((recEvent.events[0] as { recording: { endedBy: string } }).recording.endedBy, "maxMinutes");
+
+  // 6) sweepRecordings() deletes ONLY expired v2r_* recordings and their R2 objects!
+  await db.query("update voice_recordings set expires_at = now() - interval '1 hour' where id = $1", [started.id]);
+  const sweptCount = await controller.sweepRecordings();
+  assert.equal(sweptCount, 1);
+  assert.equal(objects.has(`voice-v2/${started.id}/recording.ogg`), false, "Expired recording Ogg must be deleted from R2");
+  assert.equal(objects.has(`voice-v2/${started.id}/manifest.json`), false, "Expired manifest must be deleted from R2");
+  assert.equal((await db.query("select 1 from voice_recordings where id = $1", [started.id])).rowCount, 0);
+  assert.ok(objects.has(`voice-v2/${started2.id}/u1.ogg`), "Unexpired recording must remain in R2");
+  assert.equal((await db.query("select 1 from voice_recordings where id = $1", [started2.id])).rowCount, 1);
+});
+
+test("P0 #10: released() stops recording/leaves/rejoins on manifest changes and identified() ends live calls with reason='credentials'", async () => {
+  const guild1 = "810000000000000003";
+  const chan1 = "820000000000000003";
+  const guild2 = "810000000000000004";
+  const chan2 = "820000000000000004";
+  await seedBot({
+    id: "parity-rel-bot",
+    name: "Release Bot",
+    guild: guild1,
+    manifest: { listen: true, speak: true, recordVoice: true },
+  });
+  await db.query(
+    "insert into discord_bindings (bot, guild, channels) values ('parity-rel-bot', $1, '{}') on conflict (bot, guild) do nothing",
+    [guild2],
+  );
+
+  const oggBytes = Buffer.from("OggS-rel-rec");
+  const { controller, camelRunEnds } = makeHarness({
+    guildChannelMap: {
+      [chan1]: { guild_id: guild1 },
+      [chan2]: { guild_id: guild2 },
+    },
+    onVoiceRpc: (op) => {
+      if (op === "recordStop") {
+        return Response.json({
+          result: {
+            seconds: 2,
+            reason: "stopped",
+            files: [{ name: "recording.ogg", bytes: oggBytes.byteLength, seconds: 2, data: { voiceBytes: oggBytes.toString("base64") } }],
+          },
+        });
+      }
+      return undefined;
+    },
+  });
+
+  await controller.join("parity-rel-bot", chan1, { speak: true, records: true });
+  await controller.recordStart("parity-rel-bot", guild1, {});
+
+  // Removing recordVoice + toggling speak=false stops recording and rejoins muted!
+  await controller.released("parity-rel-bot", { listen: true, speak: false, recordVoice: false });
+  const { rows: afterRel } = await db.query<{ speak: boolean; recording: string | null }>(
+    "select speak, recording from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild1],
+  );
+  assert.deepEqual(afterRel, [{ speak: false, recording: null }]);
+
+  // identified() ends calls in matching guilds with reason='credentials' and NO auto-join hold!
+  await controller.join("parity-rel-bot", chan2, { speak: false });
+  camelRunEnds.splice(0);
+  await controller.identified(SHARED_APP, (g) => g === guild2);
+  assert.equal(camelRunEnds.length, 1);
+  assert.equal(camelRunEnds[0]!.reason, "credentials");
+  assert.equal((await db.query("select 1 from voice_calls where app = $1 and guild = $2", [SHARED_APP, guild2])).rowCount, 0);
+  assert.equal((await db.query("select 1 from voice_calls where app = $1 and guild = $2", [SHARED_APP, guild1])).rowCount, 1);
+  assert.equal(
+    (await db.query("select 1 from voice_auto_join_holds where bot = 'parity-rel-bot' and guild = $1", [guild2])).rowCount,
+    0,
+    "identified() gateway reset must not write an auto-join hold",
+  );
+
+  // Removing listen leaves the remaining call cleanly.
+  await controller.released("parity-rel-bot", { listen: false });
+  assert.equal((await db.query("select 1 from voice_calls where bot = 'parity-rel-bot'")).rowCount, 0);
+});
+
+test("P1 #17: handleCallback('lost') and handleWebhook('voice.session.ended') do NOT swallow Postgres delete failures, and >90m live cf-worker calls are swept while active webhooks touch updated_at", async () => {
+  const guildErr = "810000000000000005";
+  const chanErr = "820000000000000005";
+  const guildOld = "810000000000000006";
+  const chanOld = "820000000000000006";
+  const guildFresh = "810000000000000007";
+  const chanFresh = "820000000000000007";
+
+  await seedBot({ id: "parity-err-bot", name: "Err Bot", guild: guildErr, manifest: { listen: true, speak: true, autoJoin: true } });
+  await seedBot({ id: "parity-old-bot", name: "Old Bot", guild: guildOld, manifest: { listen: true, speak: true, autoJoin: true } });
+  await seedBot({ id: "parity-fresh-bot", name: "Fresh Bot", guild: guildFresh, manifest: { listen: true, speak: true, autoJoin: true } });
+
+  let failDeleteCalls = false;
+  const flakyDb = new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "query") {
+        return async (...args: unknown[]) => {
+          const sql = typeof args[0] === "string" ? args[0] : "";
+          if (failDeleteCalls && sql.toLowerCase().includes("delete from voice_calls")) {
+            throw new Error("simulated Postgres delete timeout");
+          }
+          return Reflect.apply(target.query, target, args);
+        };
+      }
+      const val = Reflect.get(target, prop, receiver);
+      return typeof val === "function" ? val.bind(target) : val;
+    },
+  });
+
+  const { controller, camelRunEnds } = makeHarness({
+    guildChannelMap: {
+      [chanErr]: { guild_id: guildErr },
+      [chanOld]: { guild_id: guildOld },
+      [chanFresh]: { guild_id: guildFresh },
+    },
+    dbOverride: flakyDb,
+  });
+
+  // 1) handleCallback('lost') rethrows on delete failure instead of swallowing!
+  await db.query(
+    `insert into voice_calls (app, guild, bot, channel, state, session, node, v2)
+     values ($1, $2, 'parity-err-bot', $3, 'live', 'vc_del_fail_lost', 'cf-worker', true)`,
+    [SHARED_APP, guildErr, chanErr],
+  );
+  failDeleteCalls = true;
+  await assert.rejects(
+    () =>
+      controller.handleCallback({
+        type: "lost",
+        session: "vc_del_fail_lost",
+        app: SHARED_APP,
+        guild: guildErr,
+        payload: { reason: "idle" },
+      }),
+    /simulated Postgres delete timeout/,
+  );
+
+  // 2) handleWebhook('voice.session.ended') returns HTTP 500 on delete failure so CamelRun retries!
+  const failedWh = await controller.handleWebhook(
+    signedWebhook({
+      id: "evt_del_fail_1",
+      type: "voice.session.ended",
+      data: {
+        session: "vc_del_fail_lost",
+        provider: "openai",
+        reason: "requested",
+        metadata: { botId: "parity-err-bot", guild: guildErr },
+        costUsd: 0,
+      },
+    }),
+  );
+  assert.equal(failedWh.status, 500, "voice.session.ended must return 500 if deleting voice_calls fails");
+
+  // Once Postgres recovers, retry succeeds (204) and deletes the row!
+  failDeleteCalls = false;
+  const okWh = await controller.handleWebhook(
+    signedWebhook({
+      id: "evt_del_fail_2",
+      type: "voice.session.ended",
+      data: {
+        session: "vc_del_fail_lost",
+        provider: "openai",
+        reason: "requested",
+        metadata: { botId: "parity-err-bot", guild: guildErr },
+        costUsd: 0,
+      },
+    }),
+  );
+  assert.equal(okWh.status, 204);
+  assert.equal((await db.query("select 1 from voice_calls where session = 'vc_del_fail_lost'")).rowCount, 0);
+
+  // 3) 90-minute live-call age backstop: a 100-minute-old live cf-worker call IS swept, while a 45-minute-old one is protected!
+  await db.query(
+    `insert into voice_calls (app, guild, bot, channel, state, session, node, v2, updated_at)
+     values
+       ($1, $2, 'parity-old-bot', $3, 'live', 'vc_aged_100m', 'cf-worker', true, now() - interval '100 minutes'),
+       ($1, $4, 'parity-fresh-bot', $5, 'live', 'vc_aged_45m', 'cf-worker', true, now() - interval '45 minutes')`,
+    [SHARED_APP, guildOld, chanOld, guildFresh, chanFresh],
+  );
+
+  assert.deepEqual(await controller.list("parity-old-bot"), [], "100m-old live cf-worker row must be treated as stale");
+  assert.equal((await controller.list("parity-fresh-bot")).length, 1, "45m-old live cf-worker row must remain protected");
+
+  // Active usage.recorded webhook touches updated_at on the 45m-old live call!
+  const beforeTouch = (
+    await db.query<{ updated_at: Date }>("select updated_at from voice_calls where session = 'vc_aged_45m'")
+  ).rows[0]!.updated_at.getTime();
+  const usageRes = await controller.handleWebhook(
+    signedWebhook({
+      id: "evt_touch_1",
+      type: "usage.recorded",
+      data: {
+        session: "vc_aged_45m",
+        provider: "openai",
+        metadata: { botId: "parity-fresh-bot", guild: guildFresh },
+        cost: { usd: 0.01 },
+      },
+    }),
+  );
+  assert.equal(usageRes.status, 204);
+  const afterTouch = (
+    await db.query<{ updated_at: Date }>("select updated_at from voice_calls where session = 'vc_aged_45m'")
+  ).rows[0]!.updated_at.getTime();
+  assert.ok(afterTouch > beforeTouch + 60_000, "Active turn webhook must refresh voice_calls.updated_at");
+
+  // Auto-join sweeps the 100m-old live cf-worker row and ends its stranded CamelRun session!
+  const rejoined = await controller.maybeAutoJoinVoice(SHARED_APP, {
+    guild_id: guildOld,
+    channel_id: chanOld,
+    user_id: "830000000000000010",
+    member: { user: { id: "830000000000000010", username: "Zoe", bot: false } },
+  });
+  assert.equal(rejoined, true);
+  assert.ok(
+    camelRunEnds.some((e) => e.session === "vc_aged_100m" && e.reason === "error"),
+    "Sweeping aged live cf-worker call must end its stranded CamelRun session",
+  );
+});
