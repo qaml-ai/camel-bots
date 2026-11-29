@@ -7,6 +7,7 @@
  * The web app imports this file too, as `@shared/bot-page-places` (web/vite.config.ts).
  */
 import type { SafetyKind } from "./safety-limits.ts";
+import { canParseUrl } from "./url.ts";
 
 export type BotPageTab = "activity" | "versions" | "dashboard" | "channels" | "share" | "settings" | "editors";
 
@@ -77,7 +78,7 @@ export const botDashboardPath = (botId: string, page?: string): string =>
 
 /** Chat can link to a place. Only trusted UI cards can prefill a form. Used by both web chat and DMs. */
 export function chatSiteLink(href: string, origin: string) {
-  if (!URL.canParse(href)) return null;
+  if (!canParseUrl(href)) return null;
   const url = new URL(href);
   if (url.origin !== origin) return null;
   const page = /^\/bots\/([^/]+)(\/dashboard)?\/?$/i.exec(url.pathname);

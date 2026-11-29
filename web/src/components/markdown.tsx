@@ -1,3 +1,4 @@
+import { canParseUrl } from "@shared/url";
 import { translate as translateText } from "@/i18n";
 import { Fragment, type ReactNode } from "react";
 
@@ -21,7 +22,7 @@ function inline(text: string, plain?: Plain, link?: Link, at = ""): ReactNode[] 
       return <code key={index} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{piece.slice(1, -1)}</code>;
     if (piece.startsWith("[")) {
       const match = /^\[([^\]]+)\]\(<?(https?:\/\/[^)\s<>]+)>?\)$/i.exec(piece);
-      if (match && URL.canParse(match[2])) return link?.(match[2], match[1], `${at}-${index}`) ??
+      if (match && canParseUrl(match[2])) return link?.(match[2], match[1], `${at}-${index}`) ??
         <a key={index} href={match[2]} target="_blank" rel="noreferrer" className={markdownLinkClass}>{match[1]}</a>;
     }
     if (piece.startsWith("*") && piece.endsWith("*") && piece.length > 2) return <em key={index}>{plain ? plain(piece.slice(1, -1), `${at}-${index}`) : piece.slice(1, -1)}</em>;

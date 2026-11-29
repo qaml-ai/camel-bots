@@ -1,3 +1,4 @@
+import "@/lib/dom-translate-guard";
 import "@fontsource-variable/inter";
 import "./index.css";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
