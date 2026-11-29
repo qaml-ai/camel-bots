@@ -57,7 +57,9 @@ export async function runScanLogin(args: string[], env: NodeJS.ProcessEnv, fetch
   try {
     const db = createPool(databaseUrl(DATABASE_URL, DATABASE_HOST), { max: 1 });
     const hashPrefix = await transaction(db, async sql => {
-      const { token, hashPrefix } = await mintScanLoginToken(sql, SCAN_LOGIN_SECRET, SCAN_LOGIN_USER.trim());
+      const minted = await mintScanLoginToken(sql, SCAN_LOGIN_SECRET, SCAN_LOGIN_USER.trim(), "scan-login-cli");
+      if (!minted) throw new Error("SCAN_LOGIN_USER must identify an active dedicated scan account");
+      const { token, hashPrefix } = minted;
       await writeFile(output, `${token}\n`, { mode: 0o600, flag: "wx" });
       return hashPrefix;
     }).finally(() => db.end());

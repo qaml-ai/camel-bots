@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runScanAccount } from "../scripts/scan-account.ts";
 import { runScanLogin } from "../scripts/scan-login.ts";
+import { scanLoginTokenHash } from "../src/api/scan-login-shared.ts";
+import { manageScanAccount } from "../src/ops/scan-account.ts";
+import { TEST_DATABASE_URL, tempDir, testDatabase } from "./storage-helpers.ts";
 
 const BASE = "https://staging.example";
 const ENDPOINT = `${BASE}/ops/admin/mcp`;
@@ -81,6 +84,36 @@ test("scan-login writes the remotely minted token only to a new 0600 file", asyn
   assert.equal(await runScanLogin([output], { ...env, OPS_URL: BASE }, fetchAdmin), 1);
   assert.equal(calls.length, 1, "existing output prevents a mint request");
   assert.ok((await readFile(output, "utf8")) === `${token}\n`, "existing file stays intact");
+});
+
+test("scan-login audits a direct mint and refuses to mint for an ordinary user", async t => {
+  const { stdout } = captureOutput(t);
+  const { pool, schema } = await testDatabase();
+  const db = pool();
+  const created = await manageScanAccount(db, { action: "create", name: "CLI scanner" });
+  assert.ok("account" in created && created.account);
+  const url = new URL(TEST_DATABASE_URL);
+  url.searchParams.set("options", `-c search_path=${schema}`);
+  const secret = randomBytes(32).toString("base64url");
+  const env = { DATABASE_URL: url.href, SCAN_LOGIN_SECRET: secret };
+  const directory = tempDir();
+  const output = join(directory, "scan-token");
+  assert.equal(await runScanLogin([output], { ...env, SCAN_LOGIN_USER: created.account.id }), 0);
+  const token = (await readFile(output, "utf8")).trim();
+  assert.ok(/^[A-Za-z0-9_-]{43}$/.test(token));
+  assert.equal((await stat(output)).mode & 0o777, 0o600);
+  assert.ok(stdout.every(line => !line.includes(token) && !line.includes(secret)));
+  const hash = await scanLoginTokenHash(secret, token);
+  const { rows } = await db.query("select subject, detail, node from ops_events where kind = 'scan_login_minted' and subject = $1", [created.account.id]);
+  assert.ok(rows.length === 1 && !JSON.stringify(rows).includes(token));
+  assert.deepEqual(rows, [{ subject: created.account.id, detail: { tokenHashPrefix: hash.slice(0, 12) }, node: "scan-login-cli" }]);
+
+  const ordinary = "pw_not_a_scanner";
+  await db.query("insert into users (id, name) values ($1, 'Ordinary user')", [ordinary]);
+  const refused = join(directory, "refused-token");
+  assert.equal(await runScanLogin([refused], { ...env, SCAN_LOGIN_USER: ordinary }), 1);
+  await assert.rejects(stat(refused), { code: "ENOENT" });
+  assert.equal((await db.query("select 1 from scan_login_tokens where user_id = $1", [ordinary])).rowCount, 0);
 });
 
 test("the admin clients refuse unsafe URLs and server errors without printing credentials", async t => {

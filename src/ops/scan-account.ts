@@ -22,7 +22,7 @@ export async function manageScanAccount(db: Db, request: ScanAccountAction, node
   return transaction(db, async sql => {
     if (action === "list") {
       const { rows: accounts } = await sql.query<ScanAccount>(`
-        select id, scan_account_name as name from users where scan_account_name is not null order by scan_account_name`);
+        select user_id as id, name from scan_accounts order by name`);
       await writeOpsEvent(sql, "scan_account", null, { action, changed: false }, node ?? null);
       return { accounts };
     }
@@ -31,12 +31,13 @@ export async function manageScanAccount(db: Db, request: ScanAccountAction, node
     // Serialize create and remove even before this name has an account row to lock.
     await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`scan-account:${name}`]);
     const { rows } = await sql.query<ScanAccount>(`
-      select id, scan_account_name as name from users where scan_account_name = $1 for update`, [name]);
+      select u.id, a.name from scan_accounts a join users u on u.id = a.user_id where a.name = $1 for update of u`, [name]);
     let account = rows[0] ?? null;
     let changed = false;
     if (action === "create" && !account) {
       account = { id: `scan_${randomBytes(16).toString("hex")}`, name };
-      await sql.query("insert into users (id, name, scan_account_name) values ($1, $2, $2)", [account.id, name]);
+      await sql.query("insert into users (id, name) values ($1, $2)", [account.id, name]);
+      await sql.query("insert into scan_accounts (user_id, name) values ($1, $2)", [account.id, name]);
       changed = true;
     }
     if (action === "remove" && account) {
@@ -47,7 +48,10 @@ export async function manageScanAccount(db: Db, request: ScanAccountAction, node
         await writeOpsEvent(sql, "scan_account", account.id, { action, changed: false, reason: "owns_resources" }, node ?? null);
         return { error: "scan account owns bots or Discord apps" };
       }
-      await sql.query("delete from users where id = $1 and scan_account_name = $2", [account.id, name]);
+      // Pending OAuth codes carry the owner in JSON and have no grant foreign key.
+      await sql.query("delete from mcp_tokens where kind = 'code' and data->>'owner' = $1", [account.id]);
+      // Sessions, scan tokens, and OAuth grants cascade from the account. Access and refresh tokens cascade from grants.
+      await sql.query("delete from users where id = $1", [account.id]);
       changed = true;
     }
     await writeOpsEvent(sql, "scan_account", account?.id ?? null, { action, changed }, node ?? null);

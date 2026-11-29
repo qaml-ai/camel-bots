@@ -1,18 +1,29 @@
 import { randomBytes } from "node:crypto";
-import type { Db, Sql } from "../db.ts";
+import type { Sql } from "../db.ts";
+import { writeOpsEvent } from "../ops/events.ts";
 import { scanLoginTokenHash } from "./scan-login-shared.ts";
 
 const EXPIRES_IN_SECONDS = 15 * 60;
 
-/** Return the bearer token to the operator. Postgres stores only its keyed hash. */
-export async function mintScanLoginToken(db: Pick<Db, "query">, secret: string, user: string) {
+async function lockActiveScanAccount(sql: Sql, user: string): Promise<boolean> {
+  // Ban and removal take the same user lock before revoking sessions, grants, and tokens.
+  const { rowCount } = await sql.query(`
+    select 1 from users u join scan_accounts s on s.user_id = u.id
+    where u.id = $1 and u.banned_at is null for update of u`, [user]);
+  return rowCount === 1;
+}
+
+/** Issue and audit a token on the same transaction. Postgres stores only its keyed hash. */
+export async function mintScanLoginToken(sql: Sql, secret: string, user: string, node: string | null = null) {
+  if (!await lockActiveScanAccount(sql, user)) return null;
   const token = randomBytes(32).toString("base64url");
   const hash = await scanLoginTokenHash(secret, token);
-  const { rowCount } = await db.query(`
+  await sql.query(`
     insert into scan_login_tokens (token_hash, user_id, expires_at)
-    select $1, id, clock_timestamp() + make_interval(secs => $3) from users where id = $2`, [hash, user, EXPIRES_IN_SECONDS]);
-  if (!rowCount) throw new Error("SCAN_LOGIN_USER must identify an existing account");
-  return { token, hashPrefix: hash.slice(0, 12), expiresInSeconds: EXPIRES_IN_SECONDS };
+    values ($1, $2, clock_timestamp() + make_interval(secs => $3))`, [hash, user, EXPIRES_IN_SECONDS]);
+  const hashPrefix = hash.slice(0, 12);
+  await writeOpsEvent(sql, "scan_login_minted", user, { tokenHashPrefix: hashPrefix }, node);
+  return { token, hashPrefix, expiresInSeconds: EXPIRES_IN_SECONDS };
 }
 
 /** Revoke one live unused token by its audit prefix. An ambiguous prefix never removes a token. */
@@ -30,6 +41,7 @@ export async function revokeScanLoginToken(sql: Sql, hashPrefix: string): Promis
 
 /** Use the same transaction as session creation so a failed sign-in leaves the token available. */
 export async function redeemScanLoginToken(sql: Sql, user: string, hash: string): Promise<string | null> {
+  if (!await lockActiveScanAccount(sql, user)) return null;
   // Check the expiry after the lock is acquired, even if a competing redemption rolled back.
   const { rows } = await sql.query<{ token_hash: string }>(`
     with locked as (

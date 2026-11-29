@@ -504,7 +504,7 @@ export class Auth {
     if (saved.inserted) this.config.credits?.accountCreated(user.id);
     // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
     if (begun.terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
-    const cookie = await this.createSession(user.id, this.config.db, tokens);
+    const { cookie } = await this.createSession(user.id, this.config.db, tokens);
     // Await attribution so a successful sign-in has a recorded claim. Failed grants keep their reservation for a round.
     if (begun.referral_code && this.config.referrals) {
       try {
@@ -659,15 +659,16 @@ export class Auth {
     const checked = await checkPassword(this.config.db, ip, email, password);
     if ("error" in checked) return checked;
     if (await accountBanned(this.config.db, checked.user)) return { error: ACCOUNT_BANNED };
-    return { cookie: await this.createSession(checked.user), user: checked.user };
+    const { cookie } = await this.createSession(checked.user);
+    return { cookie, user: checked.user };
   }
 
   /** Start a normal session after the caller has authenticated the user. */
-  async createSession(user: string, sql: Pick<Db, "query"> = this.config.db, tokens: Tokens | null = null): Promise<string> {
+  async createSession(user: string, sql: Pick<Db, "query"> = this.config.db, tokens: Tokens | null = null): Promise<{ id: string; cookie: string }> {
     const id = base64url(randomBytes(32));
     await sql.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, $3, now() + make_interval(secs => $4))",
       [id, user, tokens ? this.encrypt(tokens) : null, SESSION_MS / 1000]);
-    return this.cookie(this.seal(id), SESSION_MS / 1000);
+    return { id, cookie: this.cookie(this.seal(id), SESSION_MS / 1000) };
   }
 
   cookie(value: string, maxAgeSeconds: number) {

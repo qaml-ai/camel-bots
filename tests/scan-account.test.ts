@@ -1,9 +1,15 @@
 // The operator's scan account route uses a real schema, including its user and audit rows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { copyFileSync } from "node:fs";
+import { join } from "node:path";
+import { Auth } from "../src/api/auth.ts";
+import { OAuth } from "../src/api/oauth.ts";
+import { OAuthCounts } from "../src/api/oauth-counts.ts";
+import { MIGRATIONS, migrate, transaction } from "../src/db.ts";
 import { opsHandler } from "../src/ops/api.ts";
-import { testDatabase } from "./storage-helpers.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const SCAN_ACCOUNT_URL = "http://bots.test/ops/scan-account";
 const TOKEN = randomBytes(32).toString("base64url");
@@ -11,6 +17,20 @@ const NAME = "drost-edge";
 const REGULAR_USER = "300000000000000011";
 const PREFIX_USER = "scan_00000000000000000000000000000000";
 const BOT = "b0123456789abcdef";
+const PUBLIC_URL = "https://bots.example";
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+
+test("scan migrations can run while the live auth tables are being read", async () => {
+  const { pool } = await testDatabase({ upTo: "202611292229" });
+  const db = pool();
+  const names = ["202611292230_scan_login_tokens.sql", "202611292237_scan_accounts.sql"];
+  const directory = tempDir();
+  for (const name of names) copyFileSync(join(MIGRATIONS, name), join(directory, name));
+  await transaction(db, async reader => {
+    await reader.query("lock table users, sessions in access share mode");
+    assert.deepEqual(await migrate(db, directory), names);
+  });
+});
 
 test("scan accounts are managed by name through the operator API", async t => {
   const { pool } = await testDatabase();
@@ -66,16 +86,12 @@ test("scan accounts are managed by name through the operator API", async t => {
     assert.equal((await db.query("select owner from app_bots where bot = $1", [BOT])).rows[0].owner, account.id);
 
     await db.query("delete from app_bots where bot = $1", [BOT]);
-    await db.query("insert into sessions (id, user_id, expires_at) values ('scan-session-fixture', $1, now() + interval '30 days')", [account.id]);
-    await db.query("insert into scan_login_tokens (token_hash, user_id, expires_at) values ($1, $2, now() + interval '15 minutes')", [randomBytes(32).toString("hex"), account.id]);
     const removed = await post({ action: "remove", name: NAME });
     assert.equal(removed.status, 200);
     assert.deepEqual(await removed.json(), { account, changed: true });
     assert.equal(await user(account.id), undefined);
     assert.deepEqual(await user(REGULAR_USER), { id: REGULAR_USER, name: NAME });
     assert.deepEqual(await user(PREFIX_USER), { id: PREFIX_USER, name: NAME });
-    assert.equal((await db.query("select 1 from sessions where user_id = $1", [account.id])).rowCount, 0);
-    assert.equal((await db.query("select 1 from scan_login_tokens where user_id = $1", [account.id])).rowCount, 0);
 
     const repeated = await post({ action: "remove", name: NAME });
     assert.equal(repeated.status, 200);
@@ -92,5 +108,64 @@ test("scan accounts are managed by name through the operator API", async t => {
       { subject: null, detail: { action: "remove", changed: false } },
       { subject: null, detail: { action: "list", changed: false } },
     ]);
+  });
+
+  await t.test("teardown revokes the session, scan tokens and OAuth grants in the same transaction", async () => {
+    const { account } = await (await post({ action: "create", name: NAME })).json() as { account: { id: string; name: string } };
+    const secret = randomBytes(32).toString("base64url");
+    const auth = new Auth({ db, publicUrl: PUBLIC_URL, clientId: "discord", clientSecret: "fixture", sessionSecret: secret });
+    const oauth = new OAuth({ db, auth, publicUrl: PUBLIC_URL, secret, counts: new OAuthCounts({ db, node: "scan-account-test" }) });
+    const redirectUri = "https://client.example/callback";
+    const client = oauth.register({ redirect_uris: [redirectUri], token_endpoint_auth_method: "none", client_name: "fixture" });
+    const session = "scan-session-fixture", grant = "scan-grant-fixture";
+    const access = `cbo_${randomBytes(32).toString("base64url")}`, refresh = `cbr_${randomBytes(32).toString("base64url")}`;
+    const code = `cbc_${randomBytes(32).toString("base64url")}`, verifier = randomBytes(32).toString("base64url");
+
+    await db.query("insert into sessions (id, user_id, expires_at) values ($1, $2, now() + interval '30 days')", [session, account.id]);
+    await db.query(`insert into scan_login_tokens (token_hash, user_id, expires_at, used_at, session_id) values
+      ($1, $3, now() + interval '15 minutes', now(), $4), ($2, $3, now() + interval '15 minutes', null, null)`,
+    [randomBytes(32).toString("hex"), randomBytes(32).toString("hex"), account.id, session]);
+    await db.query("insert into mcp_grants (id, owner, client_id, client_name) values ($1, $2, $3, 'fixture')", [grant, account.id, client.client_id]);
+    await db.query(`insert into mcp_tokens (sha256, kind, grant_id, expires_at, data) values
+      ($1, 'access', $5, now() + interval '1 hour', null), ($2, 'refresh', $5, now() + interval '1 day', null),
+      ($3, 'code', null, now() + interval '10 minutes', $6), ($4, 'code', null, now() + interval '10 minutes', $7)`,
+    [sha(access), sha(refresh), sha(code), "unrelated-code-fixture", grant, {
+      owner: account.id, clientId: client.client_id, redirectUri, challenge: createHash("sha256").update(verifier).digest("base64url"), resource: "bots",
+    }, { owner: REGULAR_USER }]);
+
+    const browser = new Request(`${PUBLIC_URL}/api/me`, { headers: { cookie: auth.cookie(auth.seal(session), 10).split(";", 1)[0] } });
+    assert.equal((await auth.session(browser))?.user.id, account.id);
+    assert.equal((await oauth.authenticate(`Bearer ${access}`))?.owner, account.id);
+
+    // A failure at the last write rolls the entire teardown back, including unexchanged OAuth codes.
+    await db.query(`alter table ops_events add constraint scan_account_test_audit check
+      (kind <> 'scan_account' or detail->>'action' <> 'remove') not valid`);
+    assert.equal((await post({ action: "remove", name: NAME })).status, 500);
+    assert.equal((await auth.session(browser))?.user.id, account.id);
+    assert.equal((await oauth.authenticate(`Bearer ${access}`))?.owner, account.id);
+    assert.equal((await db.query("select 1 from mcp_tokens where sha256 = $1", [sha(code)])).rowCount, 1);
+    await db.query("alter table ops_events drop constraint scan_account_test_audit");
+
+    assert.equal((await post({ action: "remove", name: NAME })).status, 200);
+    assert.equal(await auth.session(browser), null);
+    assert.equal(await oauth.authenticate(`Bearer ${access}`), undefined);
+    assert.equal((await db.query("select 1 from sessions where user_id = $1", [account.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from scan_login_tokens where user_id = $1", [account.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from mcp_grants where owner = $1", [account.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from mcp_tokens where grant_id = $1 or sha256 = $2", [grant, sha(code)])).rowCount, 0);
+    assert.equal((await db.query("select 1 from mcp_tokens where sha256 = 'unrelated-code-fixture'")).rowCount, 1);
+
+    const forms: Record<string, string>[] = [
+      { grant_type: "refresh_token", refresh_token: refresh },
+      { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirectUri },
+    ];
+    for (const form of forms) {
+      const response = await oauth.handle(new Request(`${PUBLIC_URL}/oauth/token`, {
+        method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ client_id: client.client_id, ...form }),
+      }));
+      assert.equal(response?.status, 400);
+      assert.equal((await response.json()).error, "invalid_grant");
+    }
   });
 });

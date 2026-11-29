@@ -50,20 +50,15 @@ export function createOpsAdminMcp(db: Db, scanLogin: ScanLoginConfig | undefined
       { readOnlyHint: true, destructiveHint: false, idempotentHint: true }, () => account("list")),
     tool("scan_account_create", "Create a dedicated scan account by name, or return the existing account.", named,
       { readOnlyHint: false, destructiveHint: false, idempotentHint: true }, ({ name }) => account("create", name)),
-    tool("scan_account_remove", "Remove a dedicated scan account by name and end its sessions. Refuses accounts with bots or Discord apps.", named,
+    tool("scan_account_remove", "Remove a dedicated scan account by name and revoke its sessions and OAuth grants. Refuses accounts with bots or Discord apps.", named,
       { readOnlyHint: false, destructiveHint: true, idempotentHint: true }, ({ name }) => account("remove", name)),
     tool("scan_login_mint", "Issue a one-time, 15-minute token for the configured scan account. Treat the token in structuredContent as a credential.", empty,
       { readOnlyHint: false, destructiveHint: false, idempotentHint: false }, async () => {
         const enabled = scanLogin && enabledScanLogin(scanLogin, team);
         if (!enabled) return { error: "Scan login is disabled" };
         const { secret, user } = enabled;
-        return transaction(db, async sql => {
-          const { rowCount } = await sql.query("select 1 from users where id = $1 and scan_account_name is not null and banned_at is null for key share", [user]);
-          if (!rowCount) return { error: "SCAN_LOGIN_USER must identify an active dedicated scan account" };
-          const minted = await mintScanLoginToken(sql, secret, user);
-          await writeOpsEvent(sql, "scan_login_minted", user, { tokenHashPrefix: minted.hashPrefix }, node ?? null);
-          return minted;
-        });
+        const minted = await transaction(db, sql => mintScanLoginToken(sql, secret, user, node ?? null));
+        return minted ?? { error: "SCAN_LOGIN_USER must identify an active dedicated scan account" };
       }),
     tool("scan_login_revoke", "Revoke an unused scan login token by its 12-character hash prefix.",
       z.strictObject({ hashPrefix: z.string().regex(/^[0-9a-f]{12}$/) }),

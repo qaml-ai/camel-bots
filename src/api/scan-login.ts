@@ -1,6 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
 import { isIPv4 } from "node:net";
-import { accountBanned } from "../app/bans.ts";
 import { transaction, type Db } from "../db.ts";
 import { writeOpsEvent } from "../ops/events.ts";
 import {
@@ -45,10 +44,10 @@ export function createScanLogin(db: Db, auth: Auth, config: ScanLoginConfig, tea
       if (!hash) return forbidden();
 
       const cookie = await transaction(db, async sql => {
-        if (await accountBanned(sql, user)) return null;
         const tokenHashPrefix = await redeemScanLoginToken(sql, user, hash);
         if (!tokenHashPrefix) return null;
-        const cookie = await auth.createSession(user, sql);
+        const { cookie, id } = await auth.createSession(user, sql);
+        await sql.query("update scan_login_tokens set session_id = $2 where token_hash = $1", [hash, id]);
         await writeOpsEvent(sql, "scan_login", user, { ip, tokenHashPrefix }, node);
         return cookie;
       });

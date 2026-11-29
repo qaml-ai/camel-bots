@@ -26,6 +26,7 @@ test("admin MCP manages scan accounts and tokens under a separate bearer key", a
   const db = pool();
   const adminToken = randomBytes(32).toString("base64url");
   const opsToken = randomBytes(32).toString("base64url");
+  const opsReadToken = randomBytes(32).toString("base64url");
   const readToken = `cbo_${randomBytes(32).toString("base64url")}`;
   const scanSecret = randomBytes(32).toString("base64url");
 
@@ -55,7 +56,7 @@ test("admin MCP manages scan accounts and tokens under a separate bearer key", a
       camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
       web: { publicUrl: "https://bots.example", clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters",
         scanLogin: { secret: scanSecret, user: scanner.id, ips: "203.0.113.9" } },
-      ops: { token: opsToken, adminToken: token, watch: false, mcpUsers: [READ_USER] },
+      ops: { token: opsToken, adminToken: token, readTokens: [opsReadToken], watch: false, mcpUsers: [READ_USER] },
     });
     nodes.push(node);
     return node;
@@ -88,11 +89,13 @@ test("admin MCP manages scan accounts and tokens under a separate bearer key", a
   await t.test("admin and existing operations MCP accept only their respective credentials", async () => {
     const disabled = await startNode("admin-mcp-off");
     assert.equal((await send(ADMIN_PATH, adminToken, "initialize", {}, disabled.url)).status, 404);
-    for (const denied of [null, "wrong-token", opsToken, readToken]) {
+    const reused = await startNode("admin-mcp-reused-read-token", opsReadToken);
+    assert.equal((await send(ADMIN_PATH, opsReadToken, "initialize", {}, reused.url)).status, 404);
+    for (const denied of [null, "wrong-token", opsToken, opsReadToken, readToken]) {
       const response = await send(ADMIN_PATH, denied, "tools/call", { name: "scan_account_create", arguments: { name: "Unauthorized" } });
       assert.equal(response.status, 401);
     }
-    assert.equal((await db.query("select 1 from users where scan_account_name = 'Unauthorized'")).rowCount, 0);
+    assert.equal((await db.query("select 1 from scan_accounts where name = 'Unauthorized'")).rowCount, 0);
     assert.equal((await send(READ_PATH, adminToken, "tools/list")).status, 401);
     const readList = (await rpc(READ_PATH, readToken, "tools/list")).result as { tools: Tool[] };
     assert.ok(readList.tools.length > 0);
@@ -143,7 +146,7 @@ test("admin MCP manages scan accounts and tokens under a separate bearer key", a
     assert.deepEqual(await tool("scan_account_list"), { accounts: [scanner] });
 
     const { rows: events } = await db.query("select kind, subject, detail from ops_events where kind like 'scan_%' order by id");
-    for (const secret of [adminToken, opsToken, readToken, scanSecret, minted.token]) {
+    for (const secret of [adminToken, opsToken, opsReadToken, readToken, scanSecret, minted.token]) {
       assert.ok(!JSON.stringify(events).includes(secret), "audit excludes secrets and bearer tokens");
     }
     assert.ok(events.some(event => event.kind === "scan_account" && event.subject === created.account.id && event.detail.action === "create"));

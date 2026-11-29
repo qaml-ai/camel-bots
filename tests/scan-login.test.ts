@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { handleScanLogin } from "../infra/cloudflare/scan-login.ts";
 import { mintScanLoginToken } from "../src/api/scan-login-tokens.ts";
 import { createNode, type BotsNode, type NodeConfig } from "../src/app/index.ts";
+import { transaction } from "../src/db.ts";
+import { manageScanAccount } from "../src/ops/scan-account.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { SCAN_LOGIN_HASH_HEADER, SCAN_LOGIN_IP_HEADER, SCAN_LOGIN_PROOF_HEADER, scanLoginTokenHash } from "../src/api/scan-login-shared.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -15,7 +17,6 @@ import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { sessionOf } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
-const USER = "pw_0123456789abcdef";
 const CIDR_IP = "203.0.113.9";
 const EXACT_IP = "203.0.113.10";
 const SECRET = randomBytes(32).toString("base64url");
@@ -37,8 +38,11 @@ async function refused(response: Response, token: string) {
 }
 
 test("scan login at the edge and on the app node", async t => {
-  const { pool } = await testDatabase();
+  const { pool, schema } = await testDatabase();
   const db = pool();
+  const provisioned = await manageScanAccount(db, { action: "create", name: "Scan account" });
+  assert.ok("account" in provisioned && provisioned.account);
+  const { id: user, name: accountName } = provisioned.account;
   const discord = await new FakeRest().start();
   discord.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const camelRun = await fakeCamelRun();
@@ -53,7 +57,7 @@ test("scan login at the edge and on the app node", async t => {
   const staticDir = tempDir();
   writeFileSync(join(staticDir, "index.html"), "<html>web app</html>");
   const auth = { publicUrl: PUBLIC_URL, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", staticDir };
-  const enabled = { ...auth, scanLogin: { secret: SECRET, user: USER, ips: `${CIDR_IP}/32, ${EXACT_IP}` } };
+  const enabled = { ...auth, scanLogin: { secret: SECRET, user, ips: `${CIDR_IP}/32, ${EXACT_IP}` } };
   const start = async (name: string, web: NodeConfig["web"]) => {
     const node = await createNode({
       node: name, database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: workerd, web,
@@ -65,7 +69,12 @@ test("scan login at the edge and on the app node", async t => {
     return node;
   };
 
-  const mint = async () => (await mintScanLoginToken(db, SECRET, USER)).token;
+  const issue = () => transaction(db, sql => mintScanLoginToken(sql, SECRET, user));
+  const mint = async () => {
+    const minted = await issue();
+    assert.ok(minted, "the configured scan account can mint a token");
+    return minted.token;
+  };
   const url = (base: string, token: string) => `${base}${PATH}?${new URLSearchParams({ t: token })}`;
   // At this boundary CF-Connecting-IP is written by Cloudflare. The Worker strips the query before fetching the node.
   const scan = async (node: BotsNode, token: string, headers: HeadersInit = { "cf-connecting-ip": CIDR_IP }) => {
@@ -83,8 +92,6 @@ test("scan login at the edge and on the app node", async t => {
     return response;
   };
 
-  // An existing account with no Discord credentials and no team privileges.
-  await db.query("insert into users (id, name) values ($1, 'Scan account')", [USER]);
   await t.test("the ingress Worker rejects suffix paths without forwarding their query", async () => {
     const token = await mint();
     const response = await handleScanLogin(new Request(`${PUBLIC_URL}${PATH}/other?t=${token}`),
@@ -116,6 +123,19 @@ test("scan login at the edge and on the app node", async t => {
   });
 
   const node = await start("scan-login-on", enabled);
+  await t.test("a configured account must have scan membership when it mints or redeems", async () => {
+    const token = await mint();
+    const hash = await scanLoginTokenHash(SECRET, token);
+    await db.query("delete from scan_accounts where user_id = $1", [user]);
+    try {
+      assert.ok((await issue()) === null, "mint refuses an account without scan membership");
+      await refused(await scan(node, token), token);
+      const { rows: [pending] } = await db.query("select used_at from scan_login_tokens where token_hash = $1", [hash]);
+      assert.equal(pending?.used_at, null);
+    } finally {
+      await db.query("insert into scan_accounts (user_id, name) values ($1, $2)", [user, accountName]);
+    }
+  });
   await t.test("403 for malformed, unknown, or expired tokens with the same body", async () => {
     const expired = await mint();
     await db.query("update scan_login_tokens set expires_at = now() - interval '1 second' where token_hash = $1", [await scanLoginTokenHash(SECRET, expired)]);
@@ -156,18 +176,19 @@ test("scan login at the edge and on the app node", async t => {
     assert.ok(response.headers.getSetCookie().includes(`${session}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`), "uses the normal cookie attributes");
     const me = await fetch(`${node.url}/api/me`, { headers: { cookie: session } });
     assert.equal(me.status, 200);
-    assert.equal((await me.json()).id, USER);
+    assert.equal((await me.json()).id, user);
     assert.equal(await refused(await scan(node, token), token), forbidden);
 
     const { rows: [spent] } = await db.query("select used_at from scan_login_tokens where token_hash = $1", [hash]);
     assert.ok(spent.used_at instanceof Date);
     const { rows: [saved] } = await db.query(`
-      select discord_tokens is null as no_discord_tokens, extract(epoch from expires_at - created_at) = 2592000 as normal_lifetime
-      from sessions where user_id = $1`, [USER]);
+      select s.discord_tokens is null as no_discord_tokens, extract(epoch from s.expires_at - s.created_at) = 2592000 as normal_lifetime
+      from sessions s join scan_login_tokens t on t.session_id = s.id
+      where s.user_id = $1 and t.token_hash = $2`, [user, hash]);
     assert.deepEqual(saved, { no_discord_tokens: true, normal_lifetime: true });
     const { rows } = await db.query("select subject, detail from ops_events where kind = 'scan_login'");
     assert.ok(!JSON.stringify(rows).includes(token), "audit excludes the token");
-    assert.deepEqual(rows, [{ subject: USER, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } }]);
+    assert.deepEqual(rows, [{ subject: user, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } }]);
     assert.ok(logs.every(line => !line.includes(token) && !line.includes(SECRET)), "logs exclude the token and secret");
   });
 
@@ -179,7 +200,7 @@ test("scan login at the edge and on the app node", async t => {
     await Promise.all(responses.map(response => noToken(response, token)));
     assert.deepEqual(responses.map(response => response.status).sort(), [303, 403]);
     assert.equal(responses.filter(response => sessionOf(response)).length, 1);
-    const { rows: [sessions] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [USER]);
+    const { rows: [sessions] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [user]);
     assert.equal(sessions.count, 2);
   });
 
@@ -200,16 +221,32 @@ test("scan login at the edge and on the app node", async t => {
     assert.equal(allowed.status, 303);
   });
 
-  await t.test("a banned account cannot redeem a token until its ban is lifted", async () => {
+  await t.test("redemption waits for a concurrent ban and leaves the token unspent", async () => {
     const token = await mint();
     const hash = await scanLoginTokenHash(SECRET, token);
-    await db.query("update users set banned_at = now() where id = $1", [USER]);
+    let redemption: Promise<Response> | undefined;
     try {
-      await refused(await scan(node, token), token);
+      await transaction(db, async ban => {
+        await ban.query("select id from users where id = $1 for update", [user]);
+        await ban.query("update users set banned_at = now() where id = $1", [user]);
+        await ban.query("delete from sessions where user_id = $1", [user]);
+        const { rows: [{ pid }] } = await ban.query("select pg_backend_pid() as pid");
+        redemption = scan(node, token);
+        const deadline = Date.now() + 5_000;
+        while (!(await db.query(`select 1 from pg_stat_activity
+          where application_name = $1 and $2 = any(pg_blocking_pids(pid))`, [schema, pid])).rowCount) {
+          assert.ok(Date.now() < deadline, "redemption reaches the locked account row before the ban commits");
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+      });
+      assert.ok(redemption);
+      await refused(await redemption, token);
       const { rows: [pending] } = await db.query("select used_at from scan_login_tokens where token_hash = $1", [hash]);
       assert.equal(pending?.used_at, null);
+      assert.equal((await db.query("select 1 from sessions where user_id = $1", [user])).rowCount, 0);
     } finally {
-      await db.query("update users set banned_at = null where id = $1", [USER]);
+      await redemption?.catch(() => {});
+      await db.query("update users set banned_at = null where id = $1", [user]);
     }
     const allowed = await scan(node, token);
     await noToken(allowed, token);
