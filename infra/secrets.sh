@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The secrets set by hand (infra/terraform/secrets.sh). Never prints a value.
+# Manage Secrets Manager entries set by hand (infra/terraform/secrets.tf). Never prints a value.
 # Usage: infra/secrets.sh status                 which secrets have a value (from their versions, not their values);
 #                                                fails if one every task gets has none (optional ones may be unset)
 #        infra/secrets.sh status <VARIABLE>...   fails unless each of these has a value
 #        infra/secrets.sh set <VARIABLE>         reads the value from stdin (hidden at a terminal) and stores it;
 #                                                GITHUB_APP_PRIVATE_KEY only from a file: set ... < key.pem
-# Tasks read secrets only when they start: after changing one, redeploy (infra/ecs-deploy.sh <running tag>).
+# Changes are stored in AWS. For Worker bindings, see docs/operations/manual-secrets.md.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/config.sh"
