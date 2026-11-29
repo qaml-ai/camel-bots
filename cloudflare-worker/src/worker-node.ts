@@ -49,7 +49,8 @@ import {
   cfAnalyticsConfigFromEnv,
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
-import { opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
+import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
+import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { ACTIVITY_CSP, ASSET_NAME } from "../../src/app/activity-csp.ts";
 import { registerVersionBlobStore } from "../../src/app/version-blobs.ts";
 import {
@@ -1142,6 +1143,12 @@ export interface WorkerNode {
   readonly runMoneyTick?: (now?: Date) => Promise<MoneyTickResult>;
   /** Once the referral qualifications a request started (builder turns) are done: drained before `close` ends the pool. */
   readonly referralsSettled?: () => Promise<void>;
+  /**
+   * The counters this invocation kept in memory, written: ctx.ai's calls (the watcher's ai_calls_failing), the OAuth
+   * steps, fetch hosts, limit hits and Discord's invalid answers. Node flushed them every minute from a timer; a Worker
+   * has no timer between requests, so each invocation writes its own before `close` ends the pool. Never throws.
+   */
+  readonly flushCounters?: () => Promise<void>;
   dispatchEvent(event: BotEvent, deliveryKey: string): Promise<void>;
   close(): Promise<void>;
 }
@@ -1462,6 +1469,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
   let inbox: WorkerInbox | undefined;
   let refreshOpsSpend: ((now?: Date) => Promise<OpsSpendRefreshResult>) | undefined;
+  /** What `flushCounters` writes, by name: each service's own flush, registered where it is made. */
+  const flushes: Array<{ name: string; flush: () => Promise<void> }> = [];
 
   // Event dispatcher: uses real `Dispatcher` when wired (unless test overrides via `options.onDispatchEvent`).
   const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<void> => {
@@ -1781,6 +1790,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     };
 
     const aiStats = new AiCallStats();
+    flushes.push({ name: "ai_stats", flush: () => aiStats.flush(db, nodeName) });
     ai = new CamelRunAi({
       db,
       url: camelRunUrl,
@@ -1869,6 +1879,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     const fetchHosts = new FetchHosts();
+    flushes.push({ name: "fetch_hosts", flush: () => fetchHosts.flush(db) });
     const outbound = new Outbound({
       fetchHosts,
       ...(options.fetch || rawGlobalFetch ? { fetch: options.fetch ?? rawGlobalFetch } : {}),
@@ -2504,6 +2515,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const alarmRepair = schedules ? new AlarmRepair({ db, schedules, node: nodeName }) : undefined;
 
     const oauthCounts = new OAuthCounts({ db, node: nodeName });
+    // The hour so far, not only a turned hour: an isolate may not live to see the hour turn.
+    flushes.push({ name: "oauth_counts", flush: () => oauthCounts.close() });
     oauth = new OAuth({
       db,
       auth,
@@ -2930,6 +2943,27 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     runOwnerNotices,
     runMoneyTick: runMoneyTickImpl,
     referralsSettled,
+    ...(db
+      ? {
+          flushCounters: async () => {
+            const failed = (name: string, error: unknown) =>
+              console.error(JSON.stringify({ type: "cf_worker_flush_failed", name, error: error instanceof Error ? error.message : String(error) }));
+            await Promise.all([
+              ...flushes.map((f) => f.flush().catch((error) => failed(f.name, error))),
+              flushLimitHits(db, nodeName).catch((error) => failed("limit_hits", error)),
+              (async () => {
+                // As flushDiscordRequests (src/ops/events.ts) writes it, without its per-flush log line: one per
+                // invocation would be noise. No AZ on Workers, so no peers' count is read back (the address-wide
+                // ceiling in invalid-requests.ts stays per isolate).
+                const counts = takeDiscordResponses();
+                if (counts.invalid || counts.held || counts.botHeld || counts.repeated) {
+                  await opsEvent(db, "discord_invalid_requests", null, { az: null, ...counts }, nodeName);
+                }
+              })().catch((error) => failed("discord_invalid_requests", error)),
+            ]);
+          },
+        }
+      : {}),
     dispatchEvent,
     async close() {
       if (db) {
@@ -3923,6 +3957,7 @@ export async function handleWorkerRequest(
   });
   const scope = new RequestScope(pathname);
   scope.defer(() => node.close());
+  scope.defer(() => node.flushCounters?.());
   // LIFO: drain any in-process help delivery and background v2 credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
   scope.defer(() => node.credits?.settled());
@@ -4475,6 +4510,7 @@ export async function runWorkerScheduled(
   });
   const scope = new RequestScope("cron");
   scope.defer(() => node.close());
+  scope.defer(() => node.flushCounters?.());
   const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
   const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
   const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
@@ -4967,6 +5003,7 @@ export async function handleWorkerQueue(
     });
     const scope = new RequestScope(`queue:${batch.queue}`);
     scope.defer(() => node.close());
+    scope.defer(() => node.flushCounters?.());
     // LIFO: finish credit settlements and referral qualifications before node.close() ends the pool.
     scope.defer(() => node.credits?.settled());
     scope.defer(() => node.referralsSettled?.());
