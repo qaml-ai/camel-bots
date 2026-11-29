@@ -69,6 +69,12 @@ export const EDGE_INTENTS =
   Intents.GUILD_VOICE_STATES |
   Intents.GUILD_MODERATION;
 
+/**
+ * How long the shared gateway goes without an intent Discord refused (4014) before a new session asks for it again. The
+ * cron configures the intents (sharedIntents from the camel app's flags); a refusal leaves the shard up without one.
+ */
+export const INTENT_RETRY_MS = 24 * 60 * 60_000;
+
 export const AppFlags = {
   GATEWAY_PRESENCE: 1 << 12,
   GATEWAY_PRESENCE_LIMITED: 1 << 13,
@@ -273,7 +279,10 @@ export interface SharedGatewayStatus {
   resumeGatewayUrl: string | null;
   seq: number | null;
   botUserId: string | null;
+  /** The intents a /start configured (the cron compares them with the camel app's). */
   intents: number;
+  /** Of those, intents Discord refused (4014) in the last INTENT_RETRY_MS: a new session asks without them until then. */
+  refusedIntents: number;
   heartbeatIntervalMs: number | null;
   acked: boolean;
   latencyMs: number | null;
@@ -302,7 +311,8 @@ export interface PersistedFatal {
  * What the shared shard tells the control plane of its own health, as the Node gateway wrote `gateway_closed`,
  * `gateway_stalled` and `gateway_fatal` ops events (src/app/node.ts): the watcher's shared-gateway check and the
  * `health` tool read them. `closed`: Discord closed the socket (not fatal); `stalled`: no READY/RESUMED in time, or
- * heartbeats unanswered; `fatal`: a close code the shard will not retry (persisted; see `fatal`).
+ * heartbeats unanswered; `fatal`: a close code the shard will not retry (persisted; see `fatal`), or a 4014 it retries
+ * without the refused intent (as Node's gateway_fatal on 4014).
  */
 export interface SharedGatewayStatusEvent {
   kind: "closed" | "stalled" | "fatal";
@@ -350,6 +360,7 @@ const STORAGE_KEYS = {
   PRESENCE: "presence",
   FATAL: "fatal",
   IDENTIFIES: "identify_history",
+  REFUSED_INTENTS: "refused_intents",
 } as const;
 
 export function buildGatewayUrl(baseUrl: string): string {
@@ -395,6 +406,8 @@ export class SharedGatewayController {
   #totalShards: number;
   #token: string;
   #intents: number;
+  /** Intents Discord refused (4014), and when: left out of new sessions for INTENT_RETRY_MS. */
+  #refused: { intents: number; at: number } | null = null;
   #gatewayUrl: string;
   #presence: Presence | null;
   #presenceUnsent = false;
@@ -485,6 +498,8 @@ export class SharedGatewayController {
       this.#storage.get<PersistedFatal>(STORAGE_KEYS.FATAL),
       this.#storage.get<number[]>(STORAGE_KEYS.IDENTIFIES),
     ]);
+    const refused = await this.#storage.get<{ intents: number; at: number }>(STORAGE_KEYS.REFUSED_INTENTS);
+    if (typeof refused?.intents === "number" && typeof refused.at === "number") this.#refused = refused;
     if (savedFatal && typeof savedFatal.code === "number") {
       this.#fatal = { code: savedFatal.code, at: typeof savedFatal.at === "number" ? savedFatal.at : 0 };
       this.#state = "fatal";
@@ -579,6 +594,7 @@ export class SharedGatewayController {
     this.#nextReconnectAt = null;
 
     const resuming = this.#canResume();
+    if (!resuming) this.#retryRefusedIntents();
     const base = (resuming && this.#resumeGatewayUrl) || this.#gatewayUrl;
     const url = buildGatewayUrl(base);
 
@@ -766,6 +782,7 @@ export class SharedGatewayController {
       seq: this.#seq,
       botUserId: this.#botUserId,
       intents: this.#intents,
+      refusedIntents: this.#refused?.intents ?? 0,
       heartbeatIntervalMs: this.#heartbeatIntervalMs,
       acked: this.#acked,
       latencyMs: this.#latencyMs,
@@ -781,6 +798,19 @@ export class SharedGatewayController {
       fatal: this.#fatal,
       identifiesToday: this.#pruneIdentifyHistory(this.#now()),
     };
+  }
+
+  /** What a new session asks for: the configured intents without those Discord refused (4014) lately. */
+  #effectiveIntents(): number {
+    return this.#intents & ~(this.#refused?.intents ?? 0);
+  }
+
+  /** Before an IDENTIFY: an intent Discord refused INTENT_RETRY_MS ago is asked for again. */
+  #retryRefusedIntents(): void {
+    if (this.#refused && this.#now() - this.#refused.at >= INTENT_RETRY_MS) {
+      this.#refused = null;
+      this.#track(this.#storage.delete(STORAGE_KEYS.REFUSED_INTENTS));
+    }
   }
 
   #canResume(): boolean {
@@ -939,7 +969,7 @@ export class SharedGatewayController {
       op: GatewayOp.IDENTIFY,
       d: {
         token: this.#token,
-        intents: this.#intents,
+        intents: this.#effectiveIntents(),
         properties: { os: "cloudflare-workers", browser: "camel-bots", device: "camel-bots" },
         shard: [this.#shardId, this.#totalShards],
         ...(this.#presence ? { presence: presencePayload(this.#presence) } : {}),
@@ -1023,6 +1053,23 @@ export class SharedGatewayController {
     if (this.#stopped) {
       this.#state = "stopped";
       return;
+    }
+    // 4014: Discord refused a privileged intent (it doesn't say which). As the Node gateway did, connect again without
+    // the newest one asked for (withoutRefusedIntent), so bots keep hearing mentions, DMs and reactions rather than the
+    // shard staying down; each refusal asks for fewer, so this ends, and only an empty choice is fatal.
+    if (code === 4014) {
+      const from = this.#effectiveIntents();
+      const to = withoutRefusedIntent(from);
+      if (to !== from) {
+        this.#refused = { intents: (this.#refused?.intents ?? 0) | (from & ~to), at: this.#now() };
+        console.error(JSON.stringify({ type: "cf_shared_gateway_intent_refused", shardId: this.#shardId, from, to }));
+        this.#track(this.#storage.put(STORAGE_KEYS.REFUSED_INTENTS, this.#refused));
+        // Recorded as the Node gateway did on a 4014: gateway_fatal with the code and the intents refused.
+        this.#reportStatus({ kind: "fatal", code, intents: from });
+        this.#track(this.#clearSession());
+        this.#scheduleReconnect(0);
+        return;
+      }
     }
     if (FATAL_CLOSE_CODES.has(code)) {
       // Persisted: `start()` (the cron, every minute) and a fresh isolate must not IDENTIFY again with the same token
@@ -1143,6 +1190,11 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
   "GUILD_DELETE",
   "CHANNEL_CREATE",
   "CHANNEL_UPDATE",
+  // Threads' parents, for the Worker's ThreadMap (src/discord/threads.ts): a bot bound to a channel hears its threads.
+  "THREAD_CREATE",
+  "THREAD_UPDATE",
+  "THREAD_DELETE",
+  "THREAD_LIST_SYNC",
   "VOICE_STATE_UPDATE",
   "VOICE_SERVER_UPDATE",
   "GUILD_AUDIT_LOG_ENTRY_CREATE",
@@ -1157,10 +1209,12 @@ export const FORWARDED_GATEWAY_EVENTS = new Set([
 ]);
 
 /**
- * Keeps the guild and channel fields used by dispatch. The allowlist excludes heavy arrays such as
- * members, presences, roles, emojis, stickers, threads, stage instances, scheduled events, and sounds.
+ * Keeps the guild and channel fields used by dispatch, and a GUILD_CREATE's active threads as id, type and parent (the
+ * Worker's ThreadMap reads them, so a new session's open threads need no lookup). The allowlist excludes heavy arrays
+ * such as members, presences, roles, emojis, stickers, stage instances, scheduled events, and sounds.
  */
 export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+  if (envelope.type.startsWith("THREAD_")) return trimThreadEnvelope(envelope);
   if ((envelope.type !== "GUILD_CREATE" && envelope.type !== "GUILD_UPDATE") || !envelope.data || typeof envelope.data !== "object") {
     return envelope;
   }
@@ -1173,6 +1227,11 @@ export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayD
         ...(c.name === HIDDEN_CHANNEL_NAME ? { name: c.name } : {}),
       }))
     : undefined;
+  const threads = envelope.type === "GUILD_CREATE" && Array.isArray(d.threads)
+    ? (d.threads as Array<Record<string, unknown>>)
+        .filter((t) => typeof t.id === "string" && typeof t.parent_id === "string")
+        .map((t) => ({ id: t.id, type: t.type, parent_id: t.parent_id }))
+    : [];
   return {
     ...envelope,
     data: {
@@ -1186,8 +1245,20 @@ export function trimGatewayEnvelope(envelope: GatewayDispatchEnvelope): GatewayD
       owner_id: d.owner_id,
       joined_at: d.joined_at,
       ...(channels ? { channels } : {}),
+      ...(threads.length ? { threads } : {}),
     },
   };
+}
+
+/** A thread event, cut to what ThreadMap reads: each thread's id, type and parent (a THREAD_LIST_SYNC's many). */
+export function trimThreadEnvelope(envelope: GatewayDispatchEnvelope): GatewayDispatchEnvelope {
+  if (!envelope.data || typeof envelope.data !== "object") return envelope;
+  const d = envelope.data as Record<string, unknown>;
+  const thread = (t: Record<string, unknown>) => ({ id: t.id, type: t.type, parent_id: t.parent_id });
+  const data = envelope.type === "THREAD_LIST_SYNC"
+    ? { guild_id: d.guild_id, threads: Array.isArray(d.threads) ? (d.threads as Array<Record<string, unknown>>).map(thread) : [] }
+    : { ...thread(d), guild_id: d.guild_id };
+  return { ...envelope, data };
 }
 
 export interface GatewayDispatchQueueStats {

@@ -5,6 +5,7 @@ import {
   DEFAULT_WATCHDOG_INTERVAL_MS,
   EDGE_INTENTS,
   GatewayOp,
+  INTENT_RETRY_MS,
   Intents,
   SharedGatewayController,
   SharedGatewayDO,
@@ -941,6 +942,119 @@ describe("SharedGatewayController & SharedGatewayDO", () => {
     assert.equal(statusJson.totalShards, 4);
     assert.equal(statusJson.live, true);
     assert.equal(statusJson.seq, 2);
+  });
+
+  it("a 4014 on camelBot's gateway drops only the refused intent, kept across a restart and asked for a day later; its configured intents stay the cron's", async (t) => {
+    // What the cron configures from the camel app's flags (sharedIntents) when Discord lets it have Server Members.
+    const WITH_MEMBERS = EDGE_INTENTS | Intents.GUILD_MEMBERS;
+    const errors: unknown[] = [];
+    t.mock.method(console, "error", (line: string) => errors.push(JSON.parse(line)));
+    const storage = new MockDurableObjectStorage();
+    const sockets: MockWebSocket[] = [];
+    let clock = 1_700_000_000_000;
+    const reported: Array<{ url: string; secret: string | null; body: unknown }> = [];
+    const worker: FetcherLike = {
+      async fetch(input, init) {
+        reported.push({ url: String(input), secret: new Headers(init?.headers).get("x-internal-secret"), body: JSON.parse(String(init?.body)) });
+        return new Response(JSON.stringify({ ok: true }));
+      },
+    };
+    const make = (ctx: MockDurableObjectState) => new SharedGatewayDO(ctx, { DISCORD_TOKEN: "camel-token", INTERNAL_SECRET: "sec", DISPATCH_SERVICE: worker }, {
+      useInternalTimers: false,
+      jitter: false,
+      now: () => clock,
+      createWebSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      onDispatch: () => {},
+    });
+    const identified = (ws: MockWebSocket) => {
+      ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+      assert.equal(ws.sent[0]!.op, GatewayOp.IDENTIFY);
+      return (ws.sent[0]!.d as { intents: number }).intents;
+    };
+
+    const ctx1 = new MockDurableObjectState("shared-shard-0", storage);
+    const first = make(ctx1);
+    await first.controller.start({ shardId: 0, totalShards: 1, intents: WITH_MEMBERS });
+    assert.equal(identified(sockets[0]!), WITH_MEMBERS);
+
+    // Discord refuses a privileged intent: the shard connects again without Server Members, rather than going dark.
+    sockets[0]!.simulateClose(4014);
+    await ctx1.flush();
+    assert.notEqual(first.controller.status().state, "fatal");
+    assert.equal(first.controller.status().refusedIntents, Intents.GUILD_MEMBERS);
+    assert.deepEqual(errors, [{ type: "cf_shared_gateway_intent_refused", shardId: 0, from: WITH_MEMBERS, to: EDGE_INTENTS }]);
+    // The configured intents are still the cron's, so it doesn't configure the shard again each minute.
+    assert.equal(first.controller.status().intents, WITH_MEMBERS);
+    // The Worker records it as the Node gateway did (gateway_fatal, code 4014, the intents refused), which the watcher raises.
+    assert.deepEqual(reported, [{
+      url: "https://internal/_internal/gateway/app-status",
+      secret: "sec",
+      body: { event: "shared", kind: "fatal", code: 4014, intents: WITH_MEMBERS, shardId: 0, totalShards: 1 },
+    }]);
+    await first.controller.onAlarm();
+    assert.equal(identified(sockets[1]!), EDGE_INTENTS);
+    sockets[1]!.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "sess-edge", resume_gateway_url: "wss://resume.discord.gg", user: { id: "1" } } });
+    sockets[1]!.receive({ op: GatewayOp.DISPATCH, s: 2, t: "MESSAGE_CREATE", d: { id: "m1" } });
+    await ctx1.flush();
+    await first.controller.onAlarm();
+
+    // A restart (a deploy) remembers the refusal, so it resumes that session rather than asking again.
+    const ctx2 = new MockDurableObjectState("shared-shard-0", storage);
+    const second = make(ctx2);
+    clock += 60_000;
+    await second.controller.onAlarm();
+    assert.equal(sockets[2]!.url, "wss://resume.discord.gg/?v=10&encoding=json");
+    sockets[2]!.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    assert.deepEqual(sockets[2]!.sent[0], { op: GatewayOp.RESUME, d: { token: "camel-token", session_id: "sess-edge", seq: 2 } });
+    assert.equal(second.controller.status().intents, WITH_MEMBERS);
+    assert.equal(second.controller.status().refusedIntents, Intents.GUILD_MEMBERS);
+
+    // A day on, the next new session asks for Server Members again.
+    clock += INTENT_RETRY_MS;
+    sockets[2]!.receive({ op: GatewayOp.INVALID_SESSION, d: false });
+    await ctx2.flush();
+    clock += 1_000;
+    await second.controller.onAlarm();
+    assert.equal(identified(sockets[3]!), WITH_MEMBERS);
+    assert.equal(second.controller.status().refusedIntents, 0);
+    await ctx2.flush();
+    assert.equal(await storage.get("refused_intents"), undefined);
+  });
+
+  it("forwards thread events, cut to each thread's id, type and parent", async () => {
+    const ctx = new MockDurableObjectState("shared-shard-0");
+    const socket = new MockWebSocket("wss://gateway.discord.gg");
+    const dispatches: GatewayDispatchEnvelope[] = [];
+    const controller = new SharedGatewayController({
+      storage: ctx.storage,
+      waitUntil: (p) => ctx.waitUntil(p),
+      token: "camel-token",
+      useInternalTimers: false,
+      createWebSocket: () => socket,
+      onDispatch: (envelope) => void dispatches.push(envelope),
+    });
+    await controller.start();
+    socket.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "sess" } });
+    const heavy = { name: "help", owner_id: "3", member_count: 40, thread_metadata: { archived: false }, member: { id: "1", user_id: "2" } };
+    socket.receive({ op: GatewayOp.DISPATCH, s: 2, t: "THREAD_CREATE", d: { id: "11", type: 11, parent_id: "10", guild_id: "1", ...heavy } });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 3, t: "THREAD_MEMBERS_UPDATE", d: { id: "11", guild_id: "1" } });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 4, t: "THREAD_LIST_SYNC", d: { guild_id: "1", channel_ids: ["10"], threads: [{ id: "12", type: 12, parent_id: "10", ...heavy }], members: [{ id: "12", user_id: "2" }] } });
+    socket.receive({ op: GatewayOp.DISPATCH, s: 5, t: "THREAD_DELETE", d: { id: "11", type: 11, parent_id: "10", guild_id: "1" } });
+    // A new session's GUILD_CREATE: its open threads stay, cut the same way, so the Worker needn't look them up.
+    socket.receive({ op: GatewayOp.DISPATCH, s: 6, t: "GUILD_CREATE", d: { ...guildPayload(), threads: [{ id: "14", type: 11, parent_id: "10", ...heavy }, {}] } });
+    await ctx.flush();
+    assert.deepEqual(dispatches.slice(0, 3).map((envelope) => [envelope.type, envelope.data]), [
+      ["THREAD_CREATE", { id: "11", type: 11, parent_id: "10", guild_id: "1" }],
+      ["THREAD_LIST_SYNC", { guild_id: "1", threads: [{ id: "12", type: 12, parent_id: "10" }] }],
+      ["THREAD_DELETE", { id: "11", type: 11, parent_id: "10", guild_id: "1" }],
+    ]);
+    assert.equal(dispatches[3]?.type, "GUILD_CREATE");
+    assert.deepEqual((dispatches[3]?.data as { threads?: unknown }).threads, [{ id: "14", type: 11, parent_id: "10" }]);
+    assert.equal(JSON.stringify(dispatches[3]).length < 1_000, true);
   });
 });
 

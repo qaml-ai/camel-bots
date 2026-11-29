@@ -19,12 +19,14 @@ export class BotRoles {
   readonly #rest: DiscordRest | null;
   readonly #max: number;
   /** role → the bot user it belongs to, or null when it is no bot's. */
-  readonly #owners = new Map<Snowflake, Snowflake | null>();
+  readonly #owners: Map<Snowflake, Snowflake | null>;
   readonly #lookups = new Map<string, Promise<void>>();
 
-  constructor(options: { rest?: DiscordRest; max?: number } = {}) {
+  /** `owners`: what is known, when it outlives this instance (a Cloudflare Worker's isolate, as ThreadMap's `parents`). */
+  constructor(options: { rest?: DiscordRest; max?: number; owners?: Map<Snowflake, Snowflake | null> } = {}) {
     this.#rest = options.rest ?? null;
     this.#max = options.max ?? 100_000;
+    this.#owners = options.owners ?? new Map();
   }
 
   /**
