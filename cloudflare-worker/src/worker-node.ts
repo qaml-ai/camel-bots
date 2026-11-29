@@ -4603,6 +4603,12 @@ export async function runWorkerScheduled(
             { body: { kind: "erlc_tick", sync: true } },
             { body: { kind: "erlc_tick" }, delaySeconds: 20 },
             { body: { kind: "erlc_tick" }, delaySeconds: 40 },
+            // Previews' alarms (ctx.schedule.at in camel-builder's test channel) go off when due: Node swept every 5 s
+            // (src/app/node.ts fireAlarms); here four times a minute, each alarm claimed once (due() deletes it).
+            { body: { kind: "preview_alarms" } },
+            { body: { kind: "preview_alarms" }, delaySeconds: 15 },
+            { body: { kind: "preview_alarms" }, delaySeconds: 30 },
+            { body: { kind: "preview_alarms" }, delaySeconds: 45 },
             ...(now.getUTCMinutes() % 2 === 0 ? [{ body: { kind: "purchases_reconcile" as const } }] : []),
             ...(now.getUTCMinutes() % 5 === 0 ? [{ body: { kind: "ops_spend_refresh" as const } }] : []),
             // The ops plane (src/ops/tick.ts): the watcher's round every 5 minutes, every app's servers hourly.
@@ -5042,6 +5048,8 @@ export async function handleWorkerQueue(
         m.body?.kind === "agent_turn" ||
         // The ops tick's self-healing round needs the builder; the servers' refresh, the ops assembly.
         m.body?.kind === "ops_tick" ||
+        // A preview alarm runs the bot's draft in its test channel: the builder's preview machinery.
+        m.body?.kind === "preview_alarms" ||
         m.body?.kind === "ops_servers_refresh" ||
         m.body?.kind === "template_updates_sweep" ||
         m.body?.kind === "owner_notices_tick" ||
@@ -5162,6 +5170,15 @@ export async function handleWorkerQueue(
             // Never retried: the tick never throws, and the next one is five minutes away. Its minute is the cron's (`at`): which
             // jobs are due is decided by it, not by when the queue got to the message.
             if (node.runMoneyTick) await node.runMoneyTick(job.at ? new Date(job.at) : undefined);
+          } else if (job.kind === "preview_alarms") {
+            if (node.bots) {
+              const bots = node.bots;
+              const due = await bots.schedules.due();
+              await Promise.all(due.map((alarm) =>
+                bots.firePreviewAlarm(alarm).catch((error) =>
+                  console.error(JSON.stringify({ type: "preview_alarm_failed", bot: alarm.bot, error: error instanceof Error ? error.message : String(error) })))));
+              if (due.length) console.log(JSON.stringify({ type: "cf_worker_preview_alarms", fired: due.length }));
+            }
           } else if (job.kind === "purchases_reconcile") {
             if (node.purchases) {
               await node.purchases.run();

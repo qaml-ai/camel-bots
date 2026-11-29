@@ -157,6 +157,8 @@ export type WorkerQueueJob =
   /** The money jobs' tick (src/app/money-tick.ts): dry or on, as MONEY_JOBS says. */
   | { kind: "money_tick"; at?: number }
   | { kind: "purchases_reconcile" }
+  /** Previews' alarms due (camel-builder's test channel: src/app/preview-schedules.ts due → Bots.firePreviewAlarm). */
+  | { kind: "preview_alarms" }
   | { kind: "builder_dm_message"; message: RawMessage; via: BuilderVia }
   | { kind: "builder_dm_tick" };
 
