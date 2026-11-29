@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { Ownership } from "../src/storage/ownership.ts";
 import { INBOX_LIMITS } from "../src/app/inbox.ts";
 import type { BotEvent } from "../src/types.ts";
-import { WorkerInbox } from "../cloudflare-worker/src/worker-node.ts";
+import { WorkerInbox, claimInboxSweep } from "../cloudflare-worker/src/worker-node.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 /** Whether the inbox sweep (src/app/inbox.ts) would take `key` now: unheld and due, or held by a session with no live heartbeat. */
@@ -111,4 +111,18 @@ test("the inbox, money and ops leases of one invocation each hold their own `nod
   assert.equal(await abandoned(db, "k-same"), false, "closing them leaves the inbox lease alone");
   await inboxLease.close();
   assert.equal(await abandoned(db, "k-same"), true);
+});
+
+test("the cron's inbox sweep leaves a row a live invocation holds, however old, and takes an unheld one", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const lease = new Ownership(db, { node: "cf-worker-live-inbox", ttlMs: 16 * 60_000 });
+  await lease.join();
+  await db.query(`insert into event_inbox (key, events, node, session, created_at) values
+    ('held', '[{"bot":"b"}]', $1, $2, now() - interval '10 minutes'),
+    ('orphan', '[{"bot":"b"}]', 'cf-worker-dead-inbox', 'gone', now() - interval '10 minutes')`, [lease.node, lease.sessionId]);
+  const taken = await claimInboxSweep(db, "cron-session");
+  assert.deepEqual(taken.map(r => r.key), ["orphan"]);
+  await lease.close();
+  assert.deepEqual((await claimInboxSweep(db, "cron-session-2")).map(r => r.key).sort(), ["held", "orphan"]);
 });

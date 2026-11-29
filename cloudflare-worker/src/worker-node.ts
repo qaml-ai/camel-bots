@@ -4526,6 +4526,33 @@ export async function claimScheduleWave(
  * closes the gateway with 4014). Read each cron tick, one request; unread, this tick changes no shard's intents, so a
  * failed read never makes a shard identify again.
  */
+/**
+ * The cron's inbox sweep: claims pending rows (named for this deploy's `cf-worker`, this invocation's session). A row
+ * some invocation still holds (its (node, session) has a live heartbeat in `nodes`: WorkerInbox's `-inbox` lease) is
+ * not taken, however old: a long run is not a lost one. Unheld rows are taken after 3 minutes, as before.
+ */
+export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, session: string): Promise<Array<{ key: string; events: BotEvent[] }>> {
+  const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
+    `update event_inbox
+     set node = $1, session = $2, attempts = attempts + 1
+     where key in (
+       select e.key from event_inbox e
+       where e.done_at is null
+         and e.due_at <= now()
+         and e.attempts < 3
+         and (e.node is null or (e.created_at < now() - interval '3 minutes'
+           and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now())))
+         and e.created_at > now() - interval '30 minutes'
+       order by e.due_at asc
+       limit 100
+       for update skip locked
+     )
+     returning key, events`,
+    [WORKER_NODE_NAME, session],
+  );
+  return rows;
+}
+
 export async function readSharedAppFlags(node: Pick<WorkerNode, "rest">): Promise<number | null> {
   if (!node.rest) return null;
   try {
@@ -4930,23 +4957,7 @@ export async function runWorkerScheduled(
     // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback.
     if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
-        const { rows } = await node.db.query<{ key: string; events: BotEvent[] }>(
-          `update event_inbox
-           set node = $1, session = $2, attempts = attempts + 1
-           where key in (
-             select key from event_inbox
-             where done_at is null
-               and due_at <= now()
-               and attempts < 3
-               and (node is null or created_at < now() - interval '3 minutes')
-               and created_at > now() - interval '30 minutes'
-             order by due_at asc
-             limit 100
-             for update skip locked
-           )
-           returning key, events`,
-          ["cf-worker", node.sessionId],
-        );
+        const rows = await claimInboxSweep(node.db, node.sessionId);
         const valid: ScheduleDispatchItem[] = rows
           .filter((r) => Array.isArray(r.events) && r.events.length > 0)
           .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
