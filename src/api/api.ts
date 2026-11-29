@@ -24,7 +24,7 @@ import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from 
 import { avatarUrl } from "../discord/api.ts";
 import type { AuthorizedEvent } from "../types.ts";
 import { voiceChecklist } from "../shared/next-steps.ts";
-import { SigninError, type Auth, type Session, type SignedIn, type SigninStart, type SigninTo } from "./auth.ts";
+import { migrateSessionCookie, SigninError, type Auth, type Session, type SignedIn, type SigninStart, type SigninTo } from "./auth.ts";
 import { FINISH_SIGNIN_PATH, finishSigninPage } from "./finish-signin.ts";
 import { browserOf } from "../ops/browser.ts";
 import type { Bots } from "./bots.ts";
@@ -2233,13 +2233,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   return async request => {
+    const respond = async () => {
+      const response = await handleRequest(request);
+      return response ? migrateSessionCookie(request, response, auth) : null;
+    };
     const tool = request.method === "GET" && /^\/api\/ops\/([^/]+)$/.exec(new URL(request.url).pathname)?.[1];
-    if (!tool) return handleRequest(request);
+    if (!tool) return respond();
     // Include session lookup and database retries, and emit the final HTTP status once per request.
     const started = Date.now();
     let status = 500;
     try {
-      const response = await handleRequest(request);
+      const response = await respond();
       status = response?.status ?? 404;
       return response;
     } finally {

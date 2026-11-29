@@ -221,7 +221,7 @@ import { MigrationRepair } from "../../src/app/migration-repair.ts";
 import { AlarmRepair } from "../../src/app/alarm-repair.ts";
 import { SourceRepair } from "../../src/app/source-repair.ts";
 import { createApi } from "../../src/api/api.ts";
-import { Auth, sealWith } from "../../src/api/auth.ts";
+import { Auth, migrateSessionCookie, sealWith } from "../../src/api/auth.ts";
 import { OAuth } from "../../src/api/oauth.ts";
 import { OAuthCounts } from "../../src/api/oauth-counts.ts";
 import { Bots, type BotsDeps } from "../../src/api/bots.ts";
@@ -4770,7 +4770,7 @@ export async function handleWorkerRequest(
       throw error;
     }
     if (response.status >= 500) record5xx(response.status);
-    return response;
+    return node.auth ? migrateSessionCookie(request, response, node.auth) : response;
   } finally {
     await scope.close(ctx);
   }

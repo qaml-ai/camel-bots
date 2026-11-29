@@ -68,7 +68,12 @@ export interface User { id: string; name: string; avatarUrl: string | null }
 export interface Session { id: string; user: User }
 type Tokens = { access: string; refresh: string | null; expiresAt: number; clientId?: string };
 
-export const SESSION_COOKIE = "camel_session";
+export const SESSION_COOKIE = "__Host-camel_session";
+/** Read during the cookie-name transition; every response retires it in that browser. */
+const LEGACY_SESSION_COOKIE = "camel_session";
+// Presence is checked before decoding: malformed percent-encoding in a new cookie must not select the old one.
+const hasHostSessionCookie = (request: Request) => /(?:^|;)[ \t]*__Host-camel_session[ \t]*=/.test(request.headers.get("cookie") ?? "");
+const hasLegacySessionCookie = (request: Request) => /(?:^|;)[ \t]*camel_session[ \t]*=/.test(request.headers.get("cookie") ?? "");
 const SESSION_MS = 30 * 24 * 3600_000;
 const STATE_MS = 10 * 60_000;
 /** How long a sign-in that came back to another browser waits for the person to finish it there (Auth.confirm). */
@@ -218,6 +223,32 @@ export class SigninError extends ApiError {
 
 /** `Auth.seal` with the session secret, for what signs a state before the web's Auth exists (an authorize link's). */
 export const sealWith = (secret: string, value: string) => `${value}.${createHmac("sha256", secret).update(value).digest("base64url")}`;
+
+/**
+ * Keep existing sign-ins when moving to the host-locked name. The signed value and the database session are
+ * unchanged: reissuing a cookie cannot extend the session's database expiry. A new cookie, including a logout's
+ * deletion, always wins over the legacy value; a request carrying both names only authenticates with the new one.
+ */
+export function migrateSessionCookie(request: Request, response: Response, auth: Pick<Auth, "unseal" | "cookie">): Response {
+  if (!hasLegacySessionCookie(request)) return response;
+  const cleared = `${LEGACY_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+  const set = response.headers.getSetCookie();
+  // The API and the server's static fallback share this wrapper. Do the migration once per response.
+  if (set.includes(cleared)) return response;
+  const jar = cookies(request);
+  // A fetched or redirected response may have immutable headers. Preserve each Set-Cookie independently.
+  const headers = new Headers(response.headers);
+  // Some public images are cacheable; a response carrying a person's migrated cookie must not be shared.
+  headers.set("cache-control", "no-store");
+  headers.delete("set-cookie");
+  for (const cookie of set) headers.append("set-cookie", cookie);
+  if (!hasHostSessionCookie(request) && !set.some(cookie => cookie.startsWith(`${SESSION_COOKIE}=`))) {
+    const legacy = jar[LEGACY_SESSION_COOKIE];
+    if (auth.unseal(legacy)) headers.append("set-cookie", auth.cookie(legacy, SESSION_MS / 1000));
+  }
+  headers.append("set-cookie", cleared);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 export class Auth {
   private readonly config: AuthConfig;
@@ -639,12 +670,23 @@ export class Auth {
     return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
   }
 
+  /** Retire the legacy cookie on a handled response (also used at the server boundary for static pages). */
+  migrateSessionCookie(request: Request, response: Response): Response {
+    return migrateSessionCookie(request, response, this);
+  }
+
+  private sessionId(request: Request): string | null {
+    const jar = cookies(request);
+    // Do not fall back after a bad new cookie: a sibling domain must not override an established host cookie.
+    return this.unseal(hasHostSessionCookie(request) ? jar[SESSION_COOKIE] : jar[LEGACY_SESSION_COOKIE]);
+  }
+
   /**
    * The signed-in session, or null. Read from the database each time, so a session deleted (a sign-out, a ban) stops at
    * once; a banned account's never counts, even one made while the ban was under way.
    */
   async session(request: Request): Promise<Session | null> {
-    const id = this.unseal(cookies(request)[SESSION_COOKIE]);
+    const id = this.sessionId(request);
     if (!id) return null;
     // And when the user was last seen (users.last_seen_at, for operations): at most every 5 minutes, and at a new UTC
     // day's first request (lastSeenDue). Each time, that write's UTC day is one of their active days (user_days),
@@ -697,7 +739,7 @@ export class Auth {
   async agreeToTerms(user: string, via: TermsVia): Promise<void> { await agreeToTerms(this.config.db, user, via); }
 
   async logout(request: Request) {
-    const id = this.unseal(cookies(request)[SESSION_COOKIE]);
+    const id = this.sessionId(request);
     if (id) await this.config.db.query("delete from sessions where id = $1", [id]);
     return this.cookie("", 0);
   }

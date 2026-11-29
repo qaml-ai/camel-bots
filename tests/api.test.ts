@@ -229,7 +229,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     challenges.set(state, authorize.searchParams.get("code_challenge")!);
     const back = await callback(base, started, `${user}:${state}`);
     assert.equal(back.headers.get("location"), "/");
-    const cookie = back.headers.getSetCookie().find(line => line.startsWith("camel_session="))!;
+    const cookie = back.headers.getSetCookie().find(line => line.startsWith("__Host-camel_session="))!;
     assert.match(cookie, /HttpOnly; Secure; SameSite=Lax; Max-Age=2592000/);
     assert.equal(createHash("sha256").update(verifiers.get(state)!).digest("base64url"), challenges.get(state));
     // Their first: it made the account. No link's ref; to the web app, from a link (no page of the site), and back

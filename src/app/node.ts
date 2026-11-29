@@ -84,7 +84,7 @@ import { Ideas } from "../api/ideas.ts";
 import { FrontDoorCounts } from "../api/front-door.ts";
 import { OAuth } from "../api/oauth.ts";
 import { OAuthCounts } from "../api/oauth-counts.ts";
-import { Auth, sealWith } from "../api/auth.ts";
+import { Auth, migrateSessionCookie, sealWith } from "../api/auth.ts";
 import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, withMadeWithSwitch, type BuilderLimits } from "../api/builder.ts";
@@ -761,6 +761,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const previewFiles = config.web ? new PreviewFiles({ db, objects: config.objects, publicUrl: config.web.publicUrl, secret: config.web.sessionSecret }) : undefined;
   // Who is signed in, for a preview file asked for without a working signed link (the web API's sessions).
   let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
+  let webAuth: Auth | undefined;
   // A preview's ended agent turn goes to the previewed code's agent handler, which the web API's Bots runs.
   let previewDeliver: ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>) | undefined;
   let fireAlarms: (() => Promise<void>) | undefined;
@@ -1020,6 +1021,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const signinApp = webSigninClient(config.web, config.discord.applicationId);
     const auth: Auth = new Auth({ db, journey, referrals, creators, credits, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: signinApp.clientId, clientSecret: signinApp.clientSecret, ...(config.web.signin ? { legacyClient: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret } } : {}), sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     signedInUser = async request => (await auth.session(request))?.user.id ?? null;
+    webAuth = auth;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun v2 CamelFS (src/api/drafts.ts): the web API's and the builder's.
     const camelRun = { apiKey: config.camelRun.apiKey, url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}), v2: v2Tenant };
@@ -1315,7 +1317,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       throw error;
     }
     if (response.status >= 500 && accepting) void opsEvent(db, "http_5xx", null, { method: request.method, route: routeOf(new URL(request.url).pathname), status: response.status }, config.node);
-    return response;
+    return webAuth ? migrateSessionCookie(request, response, webAuth) : response;
   };
   const voiceForwardBytes = Math.ceil(AUDIO_LIMITS.uploadBytes / 3) * 4 + 65_536;
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.

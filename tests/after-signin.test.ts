@@ -154,7 +154,7 @@ async function signIn(who: Person, start: string, browsers: { start: Record<stri
     });
     assert.equal(back.status, 303);
   } else assert.equal(back.status, 302);
-  return { location: back.headers.get("location")!, session: back.headers.getSetCookie().find(cookie => cookie.startsWith("camel_session="))!.split(";")[0] };
+  return { location: back.headers.get("location")!, session: back.headers.getSetCookie().find(cookie => cookie.startsWith("__Host-camel_session="))!.split(";")[0] };
 }
 
 test("a sign-in records where it went, where it started and whether it came back to that browser; the account, how it was made", async t => {
