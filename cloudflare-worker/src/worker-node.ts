@@ -345,17 +345,18 @@ const SENT_RETENTION_MS = 30 * 24 * 3600_000;
  * (`event_inbox`, `dm_held`, `bot_owners`) read as held while it lives, and as a dead node's once it is gone. One name
  * for the whole deploy, as before, made every invocation's registration replace the others' sessions.
  *
- * Once joined, `Ownership` (`autoRenew: true`) actively renews its heartbeat every `INVOCATION_HEARTBEAT_MS` (20 s):
- * - Fast requests (<20 s, 99%+ of traffic) issue zero extra renewal queries and drop their `nodes` row in `close()`.
- * - Long-running live invocations (slow handlers, queued bot runs, ops/money/servers ticks) renew continuously so
+ * Once joined, `Ownership` (`autoRenew: true`) actively renews its heartbeat every `INVOCATION_HEARTBEAT_MS` (10 s):
+ * - Fast requests (<10 s, 99%+ of traffic) issue zero extra renewal queries and drop their `nodes` row in `close()`.
+ * - Long-running live invocations (slow handlers, queued bot runs, ops/money/servers ticks) renew continuously with
+ *   ~8 retry attempts before fencing (surviving ~75 s transient DB hiccups, matching Node's cadence) so
  *   `claimInboxSweep`, `abandonInboxRows`, and peers never steal their work.
  * - Crashed/evicted invocations (deploy cutover, OOM, CPU limit kill where `close()` never runs) expire within
- *   `INVOCATION_LEASE_MS` (60 s), so the next 1-minute cron tick recovers orphaned events in ~1–2 minutes — well within
+ *   `INVOCATION_LEASE_MS` (90 s), so the next 1-minute cron tick recovers orphaned events in ~90–150 s — well within
  *   the 14-minute retry budget and Discord's 15-minute slash-command token window.
  */
-export const INVOCATION_LEASE_MS = 60_000;
-/** Active heartbeat renewal cadence while a joined Worker invocation stays alive (`ttlMs / 3`). */
-export const INVOCATION_HEARTBEAT_MS = 20_000;
+export const INVOCATION_LEASE_MS = 90_000;
+/** Active heartbeat renewal cadence while a joined Worker invocation stays alive (~8 tries before the 81 s fence). */
+export const INVOCATION_HEARTBEAT_MS = 10_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FETCH_COMPAT_INSTALLED = Symbol.for("camel_bots.workers_fetch_compat");
 const workerEnvStorage = new AsyncLocalStorage<WorkerEnv>();
@@ -990,7 +991,7 @@ export interface WorkerNodeOptions {
   /** Own background work until it settles, before this invocation closes its database pool. */
   background?: (work: Promise<unknown>, label?: string) => void;
   /** Tests: run events here instead of the Dispatcher; a returned `Dispatched` is the inbox's to act on. */
-  onDispatchEvent?: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
+  onDispatchEvent?: (event: BotEvent, deliveryKey: string, signal?: AbortSignal) => Promise<Dispatched | void>;
   /** Tests: who is told when the cron's step 4b gives up an interaction (default: Dispatcher.giveUp). */
   onGiveUp?: (event: BotEvent) => Promise<void>;
   /** What is known of the shared app's Activity (default: this isolate's; tests pass their own). */
@@ -1048,9 +1049,11 @@ export interface WorkerInboxOptions {
   /** This invocation's heartbeat session (a getter tracks session rotation if Ownership ever fences). */
   session: string | (() => string);
   /** Run one event (Dispatcher.dispatch): its `retry` lets the row go to be tried again. */
-  dispatch: (event: BotEvent, deliveryKey: string) => Promise<Dispatched | void>;
+  dispatch: (event: BotEvent, deliveryKey: string, signal?: AbortSignal) => Promise<Dispatched | void>;
   /** Registers this invocation's heartbeat (Ownership.join) before its first row goes in, so the row reads as held. */
   join?: () => Promise<void>;
+  /** Subscribe to invocation lease fences so queued and in-flight dispatches for a fenced session stop at once. */
+  onFence?: (listener: (reason: string) => void) => (() => void) | void;
   /** Wake a row again after `delayMs` (a JOBS_QUEUE `inbox_retry` job). Without it, the cron's sweep finds it. */
   wake?: (wake: InboxWake, delayMs: number) => Promise<void>;
   limits?: Partial<WorkerInboxLimits>;
@@ -1075,20 +1078,35 @@ export class WorkerInbox {
   readonly #db: Db;
   readonly #node: string;
   readonly #session: () => string;
+  readonly #dynamicSession: boolean;
   readonly #dispatch: WorkerInboxOptions["dispatch"];
   readonly #joinCluster?: () => Promise<void>;
   #joining?: Promise<void>;
+  readonly #activeRuns = new Map<string, Set<AbortController>>();
   readonly #wake?: WorkerInboxOptions["wake"];
   readonly #limits: WorkerInboxLimits;
 
   constructor(options: WorkerInboxOptions) {
     this.#db = options.db;
     this.#node = options.node;
+    this.#dynamicSession = typeof options.session === "function";
     this.#session = typeof options.session === "function" ? options.session : () => options.session as string;
     this.#dispatch = options.dispatch;
     this.#joinCluster = options.join;
     this.#wake = options.wake;
     this.#limits = { ...WORKER_INBOX_LIMITS, ...options.limits };
+    options.onFence?.((reason) => {
+      const current = this.#session();
+      for (const [runSession, controllers] of this.#activeRuns) {
+        if (!this.#dynamicSession || runSession !== current) {
+          for (const controller of controllers) {
+            if (!controller.signal.aborted) {
+              controller.abort(new Error(`Invocation lease fenced: ${reason}`));
+            }
+          }
+        }
+      }
+    });
   }
 
   /** This invocation's heartbeat row: coalesces concurrent calls and re-joins if Ownership ever fenced. */
@@ -1236,21 +1254,52 @@ export class WorkerInbox {
    * update stays held: the cron sweep's once this invocation's heartbeat is gone.
    */
   async #run(key: string, events: BotEvent[], attempts: number, session: string): Promise<"ran" | "retry"> {
+    const controller = new AbortController();
+    let controllers = this.#activeRuns.get(session);
+    if (!controllers) {
+      controllers = new Set();
+      this.#activeRuns.set(session, controllers);
+    }
+    controllers.add(controller);
+    const isFenced = () => {
+      if (controller.signal.aborted) return true;
+      if (this.#session() !== session) {
+        controller.abort(new Error("Invocation lease fenced"));
+        return true;
+      }
+      return false;
+    };
+
     const results: Array<Dispatched | void> = new Array(events.length);
     const thrown: unknown[] = [];
     const order = events.map((_, index) => index);
+    let fenced = false;
     // Each runner takes the next event at once, so the first ones start (and take their places in their bots' lines)
     // in the order they came.
-    const runner = async () => {
-      for (let index = order.shift(); index !== undefined; index = order.shift()) {
-        try {
-          results[index] = await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index));
-        } catch (error) {
-          thrown.push(error);
+    try {
+      const runner = async () => {
+        for (let index = order.shift(); index !== undefined; index = order.shift()) {
+          if (isFenced()) {
+            fenced = true;
+            break;
+          }
+          try {
+            results[index] = await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index), controller.signal);
+          } catch (error) {
+            if (isFenced()) {
+              fenced = true;
+              break;
+            }
+            thrown.push(error);
+          }
         }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.#limits.concurrency, events.length)) }, runner));
+      };
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(this.#limits.concurrency, events.length)) }, runner));
+      if (isFenced()) fenced = true;
+    } finally {
+      controllers.delete(controller);
+      if (controllers.size === 0) this.#activeRuns.delete(session);
+    }
     if (thrown.length > 0) {
       // This run is done with it: held, a retry's runClaimed would leave it to this live invocation and wait for the sweep.
       // Pull `due_at` back to `now()` if a claim/retry lease parked it in the future so the next sweep retries immediately.
@@ -1258,6 +1307,11 @@ export class WorkerInbox {
         .query("update event_inbox set node = null, session = null, due_at = least(due_at, now()) where key = $1 and done_at is null and session = $2", [key, session])
         .catch((error) => console.error(JSON.stringify({ type: "inbox_update_failed", key, error: error instanceof Error ? error.message : String(error) })));
       throw thrown[0];
+    }
+    if (fenced) {
+      // This session lost its heartbeat lease: stop all work for it without marking the row done or writing to Postgres.
+      // The cron sweep reclaims the row as soon as the expired `nodes` row drops out.
+      return "retry";
     }
     const retry = results.find((result): result is Extract<Dispatched, { ran: false }> => Boolean(result && !result.ran && result.retry));
     try {
@@ -1853,13 +1907,27 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   // Throws and `{ ran: false, retry: true }` outcomes (including one-off alarms after a lost workerd/network answer)
   // stay with `WorkerInbox`, which retries the exact same claim and delivery key — matching Node's `Inbox` — so
   // `BotDatabase.delivered(delivery)` sees an already-committed alarm handler and deletes it instead of firing twice.
-  const dispatchEvent = async (event: BotEvent, deliveryKey: string): Promise<Dispatched | void> => {
+  const dispatchEvent = async (event: BotEvent, deliveryKey: string, signal?: AbortSignal): Promise<Dispatched | void> => {
+    if (signal?.aborted) {
+      return { ran: false, reason: "invocation lease fenced", retry: true };
+    }
     if (options.onDispatchEvent || dispatcher) {
       const eventWithDelivery = "delivery" in event && event.delivery ? event : { ...event, delivery: deliveryKey };
-      const result = options.onDispatchEvent
-        ? await options.onDispatchEvent(event, deliveryKey)
-        : await dispatcher?.dispatch(eventWithDelivery);
+      let result: Dispatched | void;
+      try {
+        result = options.onDispatchEvent
+          ? await options.onDispatchEvent(event, deliveryKey, signal)
+          : await dispatcher?.dispatch(eventWithDelivery, undefined, signal);
+      } catch (error) {
+        if (signal?.aborted) {
+          return { ran: false, reason: "invocation lease fenced", retry: true };
+        }
+        throw error;
+      }
       if (!result || result.ran) return result;
+      if (signal?.aborted) {
+        return { ran: false, reason: "invocation lease fenced", retry: true };
+      }
       if (!result.retry && !result.skipped && !result.recorded) {
         const expectedDrop =
           result.reason === "the bot is paused" ||
@@ -1921,6 +1989,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       session: () => invocation.sessionId,
       dispatch: dispatchEvent,
       join: () => invocation.join(),
+      onFence: (listener) => invocation.onFence(listener),
       // A retry is woken by the queue after its backoff; without one (tests, local), by the cron sweep.
       ...(jobs
         ? {

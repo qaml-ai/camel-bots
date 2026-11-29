@@ -133,7 +133,11 @@ export async function execute(options: ScriptRun & {
   bridge: ToolBridge; onLog?: (log: Log) => void; pool?: CodeExecutor;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
-}): Promise<{ result: Prelude; cpuMs?: number; sqlWrote?: true; deliveryRecorded?: true; databaseSizeBytes?: number }> {
+  /** Non-page events defer their `wallMs` execution clock while waiting in `BotShardDO`'s per-bot turn lock queue. */
+  onQueued?: () => void;
+  onStarted?: () => void;
+  signal?: AbortSignal;
+}): Promise<{ result: Prelude; cpuMs?: number; sqlWrote?: true; deliveryRecorded?: true; alreadyDelivered?: true; databaseSizeBytes?: number }> {
   const { limits } = options;
   const wallBudgetMs = options.wallBudgetMs ?? (options.clock ? Math.max(0, Math.round(options.clock.end() - Date.now())) : limits.wallMs);
   const code = sandboxCode({ ...options, wallBudgetMs });
@@ -143,6 +147,9 @@ export async function execute(options: ScriptRun & {
   const run: CodeResult = await executeCode({
     code, bridge: options.bridge, timeoutMs: limits.wallMs, ...(options.clock ? { until: () => options.clock!.end(), maxTimeoutMs: options.clock.maxMs } : {}), cpuMs: limits.cpuMs, maxOutputCharacters: Math.min(MAX_OUTPUT_CHARACTERS, limits.logCharacters + room),
     ...(options.pool ? { pool: options.pool } : {}),
+    ...(options.onQueued ? { onQueued: options.onQueued } : {}),
+    ...(options.onStarted ? { onStarted: options.onStarted } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
     onEvent: ({ text }) => {
       let value: any;
       try { value = JSON.parse(text); } catch {}
@@ -156,6 +163,14 @@ export async function execute(options: ScriptRun & {
       options.onLog?.(log);
     },
   });
+  if (run.alreadyDelivered) {
+    return {
+      result: { ok: true, handled: false },
+      alreadyDelivered: true as const,
+      ...(run.cpuMs !== undefined ? { cpuMs: run.cpuMs } : {}),
+      ...(run.databaseSizeBytes !== undefined ? { databaseSizeBytes: run.databaseSizeBytes } : {}),
+    };
+  }
   const returned = run.returned?.index !== undefined ? run.output[run.returned.index] : undefined;
   let result: Prelude | undefined;
   try { result = returned === undefined ? undefined : JSON.parse(returned); } catch {}
@@ -174,7 +189,7 @@ export async function execute(options: ScriptRun & {
  * the host throws, the bot gets as an error it can catch. Bot errors and limits come back in the outcome; nothing here
  * throws but invalid `limits`. Once it resolves, none of the handler's SQL is running or left to run.
  */
-export async function runEvent(options: { version: BotVersion; event: BotEvent; host: BotHost; limits?: Partial<EventLimits>; pool?: CodeExecutor; clock?: EventClock }): Promise<EventOutcome> {
+export async function runEvent(options: { version: BotVersion; event: BotEvent; host: BotHost; limits?: Partial<EventLimits>; pool?: CodeExecutor; clock?: EventClock; signal?: AbortSignal }): Promise<EventOutcome> {
   const { event, host } = options;
   // A page call has one deadline, its queue wait included (the caller's clock), and no slow-call extension past it.
   const limits = eventLimits(event.kind === "page" ? {
@@ -197,7 +212,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     page = checked.spec;
   }
   const readOnly = event.kind === "page" && event.op === "data";
-  const started = performance.now();
+  let started = performance.now();
   const logs: Log[] = [];
   // A logged error's stack names the bot's files and lines, as the event's error does.
   const log = (logged: Log) => {
@@ -223,11 +238,18 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     // Not guessed when it can't be read: the event fails (reason "host") rather than run told it is the owner's server.
     const othersServer = await host.othersServer?.() === true;
-    const { result, cpuMs, sqlWrote, deliveryRecorded, databaseSizeBytes } = await execute({
+    if (options.signal?.aborted) throw options.signal.reason ?? new Error("Execution aborted");
+    const deferWallForLock = event.kind !== "page";
+    const { result, cpuMs, sqlWrote, deliveryRecorded, alreadyDelivered, databaseSizeBytes } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
       commandPrefix, othersServer, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
+      ...(deferWallForLock ? {
+        onQueued: () => { clock.beginQueueWait(); },
+        onStarted: () => { started = performance.now(); clock.endQueueWait(); },
+      } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
       onLog: log,
     });
     const cpu = {
@@ -236,6 +258,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
       ...(deliveryRecorded ? { deliveryRecorded: true as const } : {}),
       ...(databaseSizeBytes !== undefined ? { databaseSizeBytes } : {}),
     };
+    if (alreadyDelivered) return outcome({ ok: true, alreadyDelivered: true, ...cpu });
     if (result.ok && event.kind === "page") {
       if (!result.handled) return outcome({ ok: false, reason: "code", error: `This bot has no page ${event.op === "data" ? "data" : "method"} ${event.name}`, ...cpu });
       const value = result.result ?? null;
@@ -265,6 +288,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     // Its stack's places in the script, said as the bot's files and lines (source-map.ts): what everyone reads of it.
     return outcome({ ok: false, reason: "code", error: [result.error.message, mapStack(result.error.stack, options.version)].filter(Boolean).join("\n"), ...cpu });
   } catch (error) {
+    if (options.signal?.aborted) throw error;
     const message = errorText(error);
     if (/CPU limit exceeded|SIGXCPU/.test(message)) return outcome({ ok: false, reason: "cpu", error: `CPU limit exceeded: the handler used over ${limits.cpuMs} ms of CPU`, cpuMs: limits.cpuMs });
     if (/memory limit exceeded/i.test(message)) return outcome({ ok: false, reason: "memory", error: "Memory limit exceeded: the handler used over 128 MB of heap" });

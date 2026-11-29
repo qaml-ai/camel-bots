@@ -71,6 +71,8 @@ export interface ExecuteParams {
   timeoutMs?: number;
   cpuMs?: number;
   memoryLimitBytes?: number;
+  /** When true, emit `{ type: "event", event: { type: "queued" | "started" } }` around lock acquisition. */
+  notifyStarted?: boolean;
 }
 
 export interface ReturnedMeta {
@@ -101,6 +103,8 @@ export interface ExecuteResult {
   sqlWrote?: boolean;
   /** True when native SQL atomically recorded the event's `delivery` key inside `_camel_deliveries` on commit. */
   deliveryRecorded?: boolean;
+  /** True when `BotShardDO` found `delivery` already recorded inside its write turn lock and skipped execution. */
+  alreadyDelivered?: boolean;
   /** Post-event SQLite database size in bytes reported by `BotShardDO` when native SQL ran. */
   databaseSizeBytes?: number;
   /** Per-execution DO SQLite row metering reported by `BotShardDO` when native SQL ran. */
@@ -112,7 +116,7 @@ export interface ExecuteResult {
 export type WireMessage =
   | { type: "request"; id: string; method: string; params: Record<string, unknown> }
   | { type: "response"; id: string; result?: unknown; error?: string }
-  | { type: "event"; event: { type: "output"; text: string } };
+  | { type: "event"; event: { type: "output"; text: string } | { type: "queued" } | { type: "started" } };
 
 /**
  * Dispatches one tool call from guest -> host (or local DO native handler).
@@ -1964,7 +1968,10 @@ export function attachExecWebSocket(
       args: unknown,
       signal: AbortSignal,
     ) => Promise<unknown> | undefined;
-    onBeforeExecute?: () => Promise<void> | void;
+    onBeforeExecute?: (
+      signal: AbortSignal,
+      notifyQueued: () => void,
+    ) => Promise<ExecuteResult | void> | ExecuteResult | void;
     onAfterExecute?: (
       outcome: { ok: true; result: ExecuteResult } | { ok: false; error: unknown },
     ) => Promise<void> | void;
@@ -2086,11 +2093,21 @@ export function attachExecWebSocket(
         });
       };
 
+      let shortCircuited = false;
+      const notifyStarted = reqParams.notifyStarted === true;
+      const sendControl = (type: "queued" | "started") => {
+        if (notifyStarted) sendJson({ type: "event", event: { type } });
+      };
       void (async () => {
-        await options.onBeforeExecute?.();
+        const shortCircuit = await options.onBeforeExecute?.(controller.signal, () => sendControl("queued"));
         if (closed || controller.signal.aborted) {
           throw new Error("WebSocket closed");
         }
+        if (shortCircuit) {
+          shortCircuited = true;
+          return shortCircuit;
+        }
+        sendControl("started");
         return await executeInQuickJS({
           params: {
             code: String(reqParams.code ?? ""),
@@ -2110,11 +2127,15 @@ export function attachExecWebSocket(
         .then(
           async (result) => {
             if (closed) {
-              await options.onAfterExecute?.({ ok: false, error: new Error("WebSocket closed") });
+              if (!shortCircuited) {
+                await options.onAfterExecute?.({ ok: false, error: new Error("WebSocket closed") });
+              }
               return;
             }
             try {
-              await options.onAfterExecute?.({ ok: true, result });
+              if (!shortCircuited) {
+                await options.onAfterExecute?.({ ok: true, result });
+              }
               sendJson({ type: "response", id: execId, result });
             } catch (postErr) {
               const message = postErr instanceof Error ? postErr.message : String(postErr);
@@ -2123,7 +2144,9 @@ export function attachExecWebSocket(
           },
           async (error) => {
             try {
-              await options.onAfterExecute?.({ ok: false, error });
+              if (!shortCircuited) {
+                await options.onAfterExecute?.({ ok: false, error });
+              }
             } catch {
               // ignore cleanup errors on failure path
             }
