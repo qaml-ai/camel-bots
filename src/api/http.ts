@@ -1,8 +1,20 @@
 import type { z } from "zod";
 import type { CreatorPlatform } from "../shared/creators.ts";
 
+import type { TierResource } from "../shared/paywall.ts";
+import type { PaidTier, PlanTier } from "../shared/tiers.ts";
+
+export interface TierLimitDetail {
+  resource: TierResource;
+  tier: PlanTier;
+  requiredTier: PaidTier | null;
+  limit: number;
+  current: number;
+}
+
 /** An error the API answers with: `{ error: { code, message } }` and its status. */
 export class ApiError extends Error {
+  readonly tierLimit?: TierLimitDetail;
   readonly status: number;
   readonly code: string;
   /** What is wrong with a draft, for draft_invalid. */
@@ -37,7 +49,7 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
 
 export const errorResponse = (error: ApiError) => json(
-  { error: { code: error.code, message: error.message, ...error.details, ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}), ...(error.profile ? { profile: error.profile } : {}), ...(error.field ? { field: error.field } : {}) } },
+  { error: { code: error.code, message: error.message, ...error.details, ...(error.tierLimit ? error.tierLimit : {}), ...(error.problems ? { problems: error.problems } : {}), ...(error.retryAfter !== undefined ? { retryAfter: error.retryAfter } : {}), ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}), ...(error.profile ? { profile: error.profile } : {}), ...(error.field ? { field: error.field } : {}) } },
   error.status, error.retryAfter !== undefined ? { "retry-after": String(error.retryAfter) } : {},
 );
 

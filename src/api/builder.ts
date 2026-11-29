@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
@@ -180,6 +181,7 @@ export interface BuilderConfig {
    * camel-builder is told of free AI and credits (creditsNote). Absent, all is as before.
    */
   paidCredits?: PaidCredits;
+  tierGates?: TierGates;
   /**
    * Paid credits are on, so a bot's made-with line can be taken off (src/app/made-with-off.ts): the prompt, the
    * `settings` guide and the About me tools say how (MADE_WITH_SWITCH). Off unless true: they say it can't be.
@@ -717,6 +719,7 @@ export class Builder {
       ...(config.v2Skills === false ? { useSkills: false } : {}),
     });
     this.sharing = new Sharing({
+      tierGates: config.tierGates,
       db: config.db, publicUrl: config.publicUrl, apps: config.apps,
       afterAccept: async bot => {
         this.managers.invalidateEnsured(bot);

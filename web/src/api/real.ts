@@ -13,7 +13,7 @@ import { ALL_CHANNELS } from "@/lib/binding";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, notifyTierLimitError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTestServersSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
   templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, helloSchema, helloResultSchema, previewServerSchema,
@@ -41,13 +41,27 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
   const response = await fetch(apiPath(path), { method, headers, credentials: auth.credentials, body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
   if (!response.ok) {
     if (response.status === 401) apiUnauthorized();
-    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown } };
-    const error = typeof value.error === "object" ? value.error : { message: value.error };
+    const value = (await response.json().catch(() => ({}))) as {
+      error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown };
+      message?: string;
+      resource?: string;
+      tier?: string;
+      requiredTier?: string | null;
+      limit?: number;
+      current?: number;
+    };
+    const error = typeof value.error === "object" && value.error !== null
+      ? value.error
+      : value.error === "tier_limit"
+        ? { code: "tier_limit", message: value.message, resource: value.resource, tier: value.tier, requiredTier: value.requiredTier, limit: value.limit, current: value.current }
+        : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
     // A page call's field_invalid may name the field it is about (kit 3).
     // A transfer's refusal carries its counts (src/api/bot-transfers.ts): kept on the error for the words.
-    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile, error && "field" in error ? error.field : undefined, error);
+    const apiError = new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile, error && "field" in error ? error.field : undefined, error);
+    if (apiError.tierLimit) notifyTierLimitError(apiError.tierLimit);
+    throw apiError;
   }
   return response;
 }

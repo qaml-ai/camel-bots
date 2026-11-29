@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 import { LINE_OFF_SQL } from "../discord/made-with-off.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -111,11 +112,13 @@ async function editorRemoval(sql: Sql, person: string | null, why: "editor_left"
 export class Sharing {
   private readonly db: Db;
   private readonly publicUrl: string;
+  private readonly tierGates?: TierGates;
   hooks: SharingHooks;
   readonly transfers: BotTransfers;
 
-  constructor(options: ConstructorParameters<typeof BotTransfers>[0] & { publicUrl: string; hooks?: SharingHooks }) {
+  constructor(options: ConstructorParameters<typeof BotTransfers>[0] & { publicUrl: string; hooks?: SharingHooks; tierGates?: TierGates }) {
     this.db = options.db;
+    this.tierGates = options.tierGates;
     this.transfers = new BotTransfers(options);
     this.publicUrl = options.publicUrl;
     this.hooks = options.hooks ?? {};
@@ -238,6 +241,14 @@ export class Sharing {
       const { rowCount } = await sql.query(`select 1 from bot_collaborators c join users u on u.id = c.person
         where c.bot = $1 and lower(u.username) = $2`, [bot, username]);
       if (rowCount) throw new ApiError(409, "already_editor", `@${username} is already an editor.`);
+      if (this.tierGates?.covered(person)) {
+        const { rows: [seats] } = await sql.query(`select
+          (select count(*) from bot_collaborators where bot = $1)::int +
+          count(distinct for_username) filter (where for_username <> $2)::int as used,
+          count(*) filter (where for_username = $2) > 0 as replacing
+          from bot_invites where bot = $1 and revoked_at is null and used_at is null and expires_at > now()`, [bot, username]);
+        if (!seats.replacing) await this.tierGates.assertCanInviteCollaborator(person, bot, seats.used, sql);
+      }
       await sql.query(`update bot_invites set revoked_at = now()
         where bot = $1 and for_username = $2 and revoked_at is null and used_at is null`, [bot, username]);
       const { rows: [row] } = await sql.query<{ id: string; created_at: Date; expires_at: Date }>(`

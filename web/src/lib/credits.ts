@@ -3,8 +3,8 @@ import { creditsOfCostUsd } from "@shared/paywall";
 import { translate } from "@/i18n";
 
 /**
- * Paid AI credits as the web app shows them (the server's docs/paid-credits.md): bought in Discord's store, a link
- * opened in a new tab. /api/me's `credits` is null while they are off, and then none of this shows.
+ * Paid AI credits as the web app shows them (the server's docs/paid-credits.md): bought in Discord's store or web
+ * checkout. /api/me's `credits` is null while paid credits are off, and then none of this shows.
  */
 
 /**
@@ -21,11 +21,12 @@ export function creditsLine(credits: NonNullable<MeCredits>, locale = "en-US"): 
 /** A day as the menu says it: "Nov 28" (UTC, as the plan's months run). */
 const shortDay = (iso: string, locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(iso));
 
-/** The account menu's line for their monthly plan: "Monthly plan: 300 left, renews Nov 28" (or "ends Nov 28"); null without one. */
+/** The account menu's line for their monthly plan: "camelBot Pro: 2,200 left, renews Nov 28" (or "ends Nov 28"); null without one. */
 export function planLine(credits: NonNullable<MeCredits>, locale = "en-US"): string | null {
   const plan = credits.plan;
   if (!plan) return null;
   const when = plan.renewsAt ? translate(", renews {date}", { date: shortDay(plan.renewsAt, locale) }) : plan.endsAt ? translate(", ends {date}", { date: shortDay(plan.endsAt, locale) }) : "";
+  if (plan.tier === "pro") return `camelBot Pro: ${number(plan.left, locale)} left${when}`;
   return translate("Monthly plan: {count} left{when}", { count: number(plan.left, locale), when });
 }
 

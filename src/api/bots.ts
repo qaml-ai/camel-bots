@@ -41,7 +41,7 @@ import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
 import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
-import { publicStorageProblem } from "../discord/public-consent.ts";
+import { lockPublicBot, publicStorageProblem } from "../discord/public-consent.ts";
 import { RAN_PAST, migrationStepsProblem, stepsFor, stepsOf, stepsRow, type StepsRole } from "../app/migration-steps.ts";
 import type { CommandWorkLane } from "../discord/command-work.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
@@ -55,7 +55,7 @@ import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun,
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import { ExportTooLarge, exportBotData } from "../app/export.ts";
 import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, memberPermissions, notAddedChannel } from "../discord/manage.ts";
-import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
+import { bindChannels, DM_CHATS_SQL } from "../discord/pg-directory.ts";
 import { commandPath, fileTypeFits, findCommand, mergeServerCommands, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
@@ -72,7 +72,8 @@ import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, isSnowflake, userInstallUrl } from "../discord/index.ts";
 import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
-import { compilePages, hasCustomPageForOthers, isGeneratedPage } from "./pages.ts";
+import type { TierGates } from "../app/tier-gates.ts";
+import { compilePages, customPagePaths, hasCustomPageForOthers, isGeneratedPage } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
@@ -227,6 +228,7 @@ export function filePath(path: string): string {
 }
 
 export interface BotsDeps {
+  tierGates?: TierGates;
   copies?: ServerCopies;
   webhooks?: Webhooks;
   voiceLibrary?: Pick<import("../app/camelrun.ts").CamelRun, "searchVoices">;
@@ -1339,6 +1341,15 @@ export class Bots {
     return this.deps.admin.directory.dmChats(bot);
   }
 
+  /** Serialize additions to the owner's live-bot count across creates and resumes. */
+  private withLiveBotLock(owner: string, work: (sql: Db | Sql) => Promise<void>) {
+    if (!this.deps.tierGates?.covered(owner)) return work(this.deps.db);
+    return transaction(this.deps.db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`live-bots:${owner}`]);
+      await work(sql);
+    });
+  }
+
   /**
    * A bot from the template: on Camel's app with the name its owner picked (free among their bots), or with `appId`
    * under one of their own apps from the start (ready, and running no other bot), named after the app. Such a bot is
@@ -1367,7 +1378,10 @@ export class Bots {
       bot, owner: user, server_storage_required: true, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
       ...(picture ? { picture: picture.bytes, picture_type: picture.type, picture_hash: picture.hash } : {}),
     };
-    await this.deps.db.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
+    await this.withLiveBotLock(user, async sql => {
+      await this.deps.tierGates?.assertCanCreateBot(user, sql);
+      await sql.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
+    });
     try {
       // A new profile, under its app from the start (no guild or release yet: nothing to check or register).
       await this.deps.admin.directory.createBot({ id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
@@ -1412,6 +1426,8 @@ export class Bots {
     let renamed: { from: string; to: string } | undefined;
     let described = false;
     if (input.name !== undefined || input.description !== undefined) {
+      // Reject a combined rename and resume before changing the Discord profile.
+      if (before?.paused && input.paused === false) await this.deps.tierGates?.assertCanUnpauseBot(owner, bot);
       const current = (await this.deps.admin.directory.bot(bot))!;
       renamed = input.name === undefined ? undefined : fromTo(current.name, input.name);
       described = input.description !== undefined && input.description !== (current.description ?? "");
@@ -1427,14 +1443,22 @@ export class Bots {
       try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
       catch (error) { throw this.conflict(error); }
     }
-    await this.deps.db.query(`
-      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null then true else coalesce($3, paused) end,
-        avatar_color = case when $4 then $5 else avatar_color end,
-        picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
-        picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
-      where bot = $1`,
-      [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
-        pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
+    const update = async (sql: Db | Sql) => {
+      if (input.paused === false && this.deps.tierGates?.covered(owner)) {
+        const { rows: [current] } = await sql.query("select paused from app_bots where bot = $1 for no key update", [bot]);
+        if (current?.paused) await this.deps.tierGates.assertCanUnpauseBot(owner, bot, sql);
+      }
+      await sql.query(`
+        update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null then true else coalesce($3, paused) end,
+          avatar_color = case when $4 then $5 else avatar_color end,
+          picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
+          picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
+        where bot = $1`,
+        [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
+          pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
+    };
+    if (input.paused === false) await this.withLiveBotLock(owner, update);
+    else await update(this.deps.db);
     if (input.paused === false || input.resumeSchedule !== undefined) {
       await transaction(this.deps.db, async sql => {
         await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
@@ -2000,6 +2024,26 @@ export class Bots {
     return Object.fromEntries(Object.entries(await this.saved(bot)).filter(([path]) => !path.endsWith(".md")));
   }
 
+  /** HEAD may already contain the proposed files. Only accepted drafts and the live release supply existing pages. */
+  private async checkPageTier(bot: string, paths: readonly string[]) {
+    const gates = this.deps.tierGates;
+    if (!gates?.enabled || !paths.length) return;
+    const db = this.deps.db;
+    const { rows: [state] } = await db.query(`select b.owner, b.repo_id, b.saved_snapshot, v.pages, v.blob_key,
+      (v.script is not null) as inline from app_bots b left join bot_releases r using (bot)
+      left join bot_versions v on v.bot = r.bot and v.version = r.version where b.bot = $1`, [bot]);
+    if (!state || !gates.covered(state.owner)) return;
+    const existing = new Set<string>();
+    const livePages = await loadVersionPages(getVersionBlobStore(db), { pages: state.pages, inline: state.inline, blob_key: state.blob_key });
+    for (const page of livePages ?? []) if (!isGeneratedPage(page)) existing.add(`ui/${page.id}.tsx`);
+    if (state.repo_id && state.saved_snapshot && !state.saved_snapshot.startsWith("snap_")) {
+      const saved = await reach(() => this.deps.drafts.repoClient.ls(state.repo_id, { at: state.saved_snapshot, glob: "ui/*.tsx" }, AbortSignal.timeout(5_000)));
+      for (const entry of saved.entries) if (entry.type === "file") existing.add(entry.path.replace(/^\/+/, ""));
+    }
+    await gates.assertCanAddCustomPages(state.owner, bot, paths, existing);
+    return existing;
+  }
+
   /**
    * Make a draft the builder published (`snapshot`, of its volume at `seq`, checked clean) the bot's code: what the web
    * app shows, a preview of the owner's runs and a release bundles. Only the snapshot's id is recorded (and its
@@ -2007,7 +2051,8 @@ export class Bots {
    * changes nothing: `saved` false.
    */
   async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq?: number; commit?: string }, by?: string): Promise<{ saved: boolean; files: string[] }> {
-    const built = await this.bundle(bot, files);
+    const existingPages = await this.checkPageTier(bot, customPagePaths(files));
+    const built = await this.bundle(bot, files, existingPages);
     if (!built.ok) throw badRequest(built.problems.map(problem => problem.message).join("; "));
     const steps = await this.stepsProblem(bot, built.manifest);
     if (steps) throw badRequest(steps);
@@ -2051,7 +2096,7 @@ export class Bots {
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
-  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; sourceMap?: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
+  async bundle(bot: string, sources?: Record<string, string>, existingPages?: ReadonlySet<string>): Promise<{ ok: true; script: string; sourceMap?: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
     try {
       const files = sources ?? await this.saved(bot);
       const pool = this.deps.pool;
@@ -2059,7 +2104,7 @@ export class Bots {
       const bundled = await bundleBot(codeOf(files), ENTRY, { ...(pool ? { pool } : {}), ...(builds ? { builds } : {}) });
       const storageProblem = bot && await this.storageProblem(bot, bundled.manifest);
       if (storageProblem) return { ok: false, problems: [{ file: ENTRY, message: storageProblem }] };
-      const compiled = compilePages(files, bundled.manifest);
+      const compiled = compilePages(files, bundled.manifest, { existingPages });
       const warnings = [...compiled.warnings, ...uiWarnings(bundled.manifest.ui)];
       if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings, built: bundled };
       return { ok: true, ...bundled, pages: compiled.pages, warnings };
@@ -3052,6 +3097,8 @@ export class Bots {
     } else {
       const found = await this.deps.versions.get(bot, number);
       if (!found) throw notFound(`No version ${number}`);
+      await this.checkPageTier(bot, (found.pages ?? []).filter(page => !isGeneratedPage(page)).map(page => `ui/${page.id}.tsx`));
+      await this.deps.tierGates?.assertManifestSchedules(bot, (found.manifest.schedules ?? []).map(s => s.name));
       if (label !== undefined) await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
       warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
     }
@@ -3072,7 +3119,9 @@ export class Bots {
   }) {
     const sources = codeOf(files);
     const sizes = options.sizes ? sizeProblems(files).map(message => ({ message })) : [];
-    const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, files);
+    const existingPages = await this.checkPageTier(bot, customPagePaths(files));
+    const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, files, existingPages);
+    if (bundled.ok) await this.deps.tierGates?.assertManifestSchedules(bot, (bundled.manifest.schedules ?? []).map(s => s.name));
     const steps = bundled.ok ? await this.stepsProblem(bot, bundled.manifest) : null;
     const problems = !bundled.ok ? bundled.problems : steps ? [{ file: ENTRY, message: steps }] : await this.types(sources);
     if (!bundled.ok || problems.length) {
@@ -3552,7 +3601,7 @@ export class Bots {
    * (Binding.joined), takes its place; every channel picked by its owner stays.
    * `save` commits public consent with the binding, after Discord checks; it does only database work.
    */
-  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; by?: string; public?: boolean; save?: () => Promise<void> } = {}) {
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; by?: string; public?: boolean; save?: (sql?: Sql) => Promise<void> } = {}) {
     // Every add to a server or channel comes here (add, the web, camel-builder, public links): never a banned bot's.
     await assertBotNotBanned(this.deps.db, bot);
     const all = channel === ALL_CHANNELS;
@@ -3567,8 +3616,21 @@ export class Bots {
     const run = previous.catch(() => undefined).then(async () => {
       const current = await this.deps.admin.directory.binding(bot, guild);
       if (!options.save && !all && current?.all && !current.auto && !current.joined) return;
+      const gates = this.deps.tierGates;
       try {
-        if (options.save) {
+        if (!current && gates?.enabled) {
+          // Other Workers bind independently. The count and insert share the same lock as public consent.
+          await transaction(this.deps.db, async sql => {
+            await lockPublicBot(sql, bot);
+            const { rows: [row] } = await sql.query(`select owner, exists (
+              select 1 from discord_bindings where bot = $1 and guild = $2
+            ) as bound from app_bots where bot = $1`, [bot, guild]);
+            if (row && !row.bound) await gates.assertCanBindNewServer(row.owner, bot, guild, sql);
+            if (options.save) await options.save(sql);
+            else await bindChannels(sql, bot, guild, all ? ALL_CHANNELS : wanted, { auto: all && options.auto === true }, true);
+          });
+          if (options.save || !(await this.deps.admin.directory.bot(bot))?.app) await this.deps.admin.registrar.syncGuild(guild, bot);
+        } else if (options.save) {
           await options.save();
           await this.deps.admin.registrar.syncGuild(guild, bot);
         } else await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])], { auto: all && options.auto === true });

@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageKit, pageScope, publicPageScope, refusePublicPreview } from "./page-routes.ts";
 import { Activities, ActivityBots, ActivityChooseInput, ActivityChosen, ActivityPages, ActivityPageView, ActivitySession, ActivitySessionInput, activityGuild, checkActivityGuild, type ActivityConfig } from "./activity.ts";
@@ -45,7 +46,7 @@ import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import { ConfigKeySchema } from "../runtime/config-schema.ts";
 import { selectedTestSettings, testSettingsHash } from "../app/bot-config.ts";
 import type { CopyChoice, CopySource, ServerCopies } from "../app/server-copy.ts";
-import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
+import { tierLimits, type PlanTier } from "../shared/tiers.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import type { CreditLedger } from "../app/credit-ledger.ts";
 import type { CamelRun } from "../app/camelrun.ts";
@@ -120,6 +121,7 @@ export interface ApiConfig {
    * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
    */
   paidCredits?: PaidCredits;
+  tierGates?: TierGates;
   /** The Credits page (GET /api/credits, src/app/credit-ledger.ts): absent, 503 credits_unavailable. */
   creditLedger?: CreditLedger;
   referrals?: Referrals;
@@ -1124,7 +1126,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const paid = config.paidCredits;
     if (!paid) return null;
     const store = storeUrl(paid.applicationId);
-    const products = Object.fromEntries(CREDIT_PRODUCTS.map(product => [product, storeUrl(paid.applicationId, paid.skus.sku[product])])) as Record<CreditProduct, string>;
+    const { pack500, pack1000, pack2500, plan, pro } = paid.skus.sku;
+    const url = (sku: string) => storeUrl(paid.applicationId, sku);
+    const products = { pack500: url(pack500), pack1000: url(pack1000), pack2500: url(pack2500), plan: url(plan), ...(pro ? { pro: url(pro) } : {}) };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const wallet = await Promise.race([
@@ -1142,12 +1146,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    const tier: PlanTier = credits?.plan?.tier ?? (config.tierGates ? await config.tierGates.tierOf(user.id, { wallet: credits }) : "free");
     const sharedActivity = config.sharedActivity?.() ?? false;
     if (!config.creators?.covered(user.id)) {
       delete account.creator;
       account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);
     }
-    return ok(S.Me, { ...user, ...account, sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
+    return ok(S.Me, { ...user, ...account, tier, tierLimits: tierLimits(tier), sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
@@ -2349,7 +2354,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
-  { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
+  { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free on all bots with camelBot Pro and up to 3 bots with camelBot Plus. Other bots cost 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
   { method: "PUT", path: "/api/bots/{id}/safety-limits", summary: "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Its signed-in owner and editors can change these limits. camel-builder can't", body: S.SafetyLimitsInput, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },

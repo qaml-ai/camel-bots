@@ -116,3 +116,20 @@ for (const balance of [180, 0]) test(`the bots row warns while free AI remains, 
   expect(html.match(/>Buy credits</g)).toHaveLength(2); // Balance and the shared pool row.
   expect(html.match(/>39 used</g)).toHaveLength(2); // Pool and bot have the same unit.
 });
+
+test("renders current tier limits, Plus & Pro comparison, and friendly Bot capacity copy", () => {
+  const freeHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, { ledger, today: null, tier: "free", older: [], onOlder: () => {}, now: NOW })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["Your plan", "Free", "Bot capacity", "Standard", "camelBot Plus", "$9.99", "camelBot Pro", "$19.99", "Bot capacity: High", "Bot capacity: Scale", "Get Plus", "Get Pro"]) {
+    expect(freeHtml).toContain(text);
+  }
+  expect(freeHtml).not.toMatch(/durable object|sqlite/i);
+
+  const proHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, { ledger, today: null, tier: "pro", older: [], onOlder: () => {}, now: NOW })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["camelBot Pro", "Unlimited", "All bots", "Scale", "500 credits", "$4.99", "$9.99", "$24.99"]) {
+    expect(proHtml).toContain(text);
+  }
+});

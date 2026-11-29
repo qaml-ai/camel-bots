@@ -1146,7 +1146,7 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   assert.match(short.value, /you have 0/);
   assert.equal(charges, 1);
   assert.equal((await madeWith.view(owner, shortBot)).shown, true);
-  plan = { left: 1250, renewsAt: new Date(Date.now() + 20 * 86400_000).toISOString(), endsAt: null };
+  plan = { tier: "plus", provider: "discord", left: 1000, renewsAt: new Date(Date.now() + 20 * 86400_000).toISOString(), endsAt: null };
   // The call itself discovers Plus: its old paid card still needs a new free card.
   const freeMismatch = await set({ bot: planBot, shown: false, credits: 100 });
   assert.equal(freeMismatch.error, true);
@@ -1169,7 +1169,7 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
     assert.equal((await madeWith.view(owner, planBot)).shown, true);
   } finally {
     bots.setMadeWith = setMadeWith;
-    plan = { left: 1250, renewsAt: new Date(Date.now() + 20 * 86400_000).toISOString(), endsAt: null };
+    plan = { tier: "plus", provider: "discord", left: 1000, renewsAt: new Date(Date.now() + 20 * 86400_000).toISOString(), endsAt: null };
   }
   reads = 0;
   const listed = (await call("list_bots", {})).value.bots;

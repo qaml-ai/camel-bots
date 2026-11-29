@@ -15,7 +15,8 @@ const STORE = "https://discord.com/application-directory/1000000000000000001/sto
 const COST = 100;
 const DAYS = 30;
 const PLAN_BOTS = 3;
-let credits = mode && mode !== "plan" ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
+const isPlanMode = mode === "plan" || mode === "pro";
+let credits = mode && !isPlanMode ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
 const bots = new Map<string, { off: boolean; until: number; plan?: boolean }>();
 const planned = () => [...bots.values()].filter((entry) => entry.off && entry.plan).length;
 
@@ -29,7 +30,11 @@ export function mockCredits(earned = 0): MeResponse["credits"] {
   if (mode === null && !earned) return undefined;
   return {
     balance: credits + earned,
-    plan: mode === "plan" ? { left: 1250, renewsAt: "2026-11-30T00:00:00Z", endsAt: null } : null,
+    plan: mode === "pro"
+      ? { tier: "pro", provider: "discord", left: 2200, renewsAt: "2026-11-30T00:00:00Z", endsAt: null }
+      : mode === "plan"
+        ? { tier: "plus", provider: "discord", left: 1000, renewsAt: "2026-11-30T00:00:00Z", endsAt: null }
+        : null,
     store: STORE,
     products: Object.fromEntries(CREDIT_PRODUCTS.map((product, index) => [product, `${STORE}/100000000000000050${index + 1}`])) as Record<(typeof CREDIT_PRODUCTS)[number], string>,
   };
@@ -38,13 +43,13 @@ export function mockCredits(earned = 0): MeResponse["credits"] {
 /** A bot's line as the server says it, or undefined while paid credits are off here. */
 export function mockMadeWith(bot: string, now = Date.now()): MadeWith | undefined {
   if (!mode) return undefined;
-  const plan = mode === "plan" ? { used: planned(), of: PLAN_BOTS } : null;
+  const plan = mode === "pro" ? { used: planned(), of: null } : mode === "plan" ? { used: planned(), of: PLAN_BOTS } : null;
   const entry = bots.get(bot);
   if (plan && entry?.off && entry.plan) return { shown: false, why: "plan", until: null, plan, price: 0, storeUrl: STORE };
   const until = entry && entry.until > now ? new Date(entry.until).toISOString() : null;
   if (entry?.off && until) return { shown: false, why: "paid", until, plan, price: 0, storeUrl: STORE };
   // What off costs now, as the server works it out (no payment is ever under way here).
-  const price = (plan && plan.used < plan.of) || until ? 0 : COST;
+  const price = (plan && (plan.of === null || plan.used < plan.of)) || until ? 0 : COST;
   return { shown: true, why: "shown", until, plan, price, storeUrl: STORE };
 }
 
@@ -65,7 +70,7 @@ export function mockSetMadeWith(bot: string, shown: boolean, expect?: 0 | 100, n
     return;
   }
   if (entry?.off && (entry.plan || entry.until > now)) return;
-  if (mode === "plan" && planned() < PLAN_BOTS) {
+  if (mode === "pro" || (mode === "plan" && planned() < PLAN_BOTS)) {
     if (expect === COST) throw priceChanged("plan");
     bots.set(bot, { until: entry?.until ?? 0, off: true, plan: true });
     return;

@@ -1,3 +1,4 @@
+import { parseRolloutMode } from "../shared/tiers.ts";
 // main.ts and the builder eval build the node's product settings here so an eval runs what production runs.
 import { builderTemplates, builderWeb } from "../api/builder.ts";
 import { promptMode } from "../api/guides.ts";
@@ -95,6 +96,7 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
     ...(env.VOICE === "on" && webhookSecret ? { voice: { webhookSecret, ...(voiceElevenlabsEnabled ? { elevenlabsEnabled: true } : {}) } } : {}),
     publicLinks,
     templateStarts: startsMode,
+    tierGates: parseRolloutMode(env.TIER_GATES, "off"),
     referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },
     rewards: { mode: rewardsMode, monthlyCredits: rewardsMonthlyCredits },
     creators: { mode: creatorsMode },
