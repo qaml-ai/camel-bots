@@ -150,7 +150,10 @@ export class AlarmRepair {
     if (survivors.length) {
       const { rows: found } = await this.db.query<{ i: number; ran_since: boolean; payload_data: unknown; payload_guild: string | null }>(`
         select c.i::int as i,
-          exists (select 1 from bot_events ev where ev.bot = c.bot and ev.kind = 'schedule' and ev.name = c.name and ev.at > c.at) as ran_since,
+          -- Bounded to the hour after the drop: bot_events is indexed by (bot, at), and an unbounded probe scanned days of a
+          -- busy bot's rows per alarm (the page timed out in production). A chain that re-armed later has its next alarm in
+          -- bot_schedules, which has_row covers.
+          exists (select 1 from bot_events ev where ev.bot = c.bot and ev.at > c.at and ev.at < c.at + interval '1 hour' and ev.kind = 'schedule' and ev.name = c.name) as ran_since,
           p.payload->'data' as payload_data, p.payload->>'guild' as payload_guild
         from unnest($1::text[], $2::text[], $3::timestamptz[], $4::boolean[]) with ordinality as c(bot, name, at, need, i)
         left join lateral (select pp.payload from bot_event_payloads pp where c.need and pp.bot = c.bot and pp.kind = 'schedule' and pp.name = c.name and pp.payload->>'once' = 'true' order by pp.at desc limit 1) p on true`,
