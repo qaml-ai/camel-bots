@@ -50,7 +50,7 @@ export const MONEY_CAPS = {
   /** Tracked v2 runs read from camelRun (credits.sweepV2Runs's `limit`; the Node timer read 30 every 30 seconds). */
   v2Runs: 60,
   /** Rewards: bot_events scanned, in batches of 500, and rewards paid (reserved first). */
-  rewardScans: 200,
+  rewardScans: 40,
   rewardPays: 200,
   /** Referral claims whose due sides are paid (reserved sides, promises already, are all paid). */
   referralClaims: 200,
@@ -270,14 +270,14 @@ export function buildMoneyJobs(sources: MoneyJobsSources, caps: MoneyCaps = MONE
       on: async at => { if (moneyJobDue(at, 15)) await creators.round(); else await creators.expire(); return creators.lastRound ?? {}; },
     },
     {
-      name: "rewards", actor: "credits:rewards", everyMin: 15,
-      dry: (db, at) => rewards.preview(db, { scans: caps.rewardScans, pay: caps.rewardPays, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
-      on: async at => rewards.round({ scans: caps.rewardScans, pay: caps.rewardPays, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
-    },
-    {
       name: "referrals", actor: "credits:referrals", everyMin: 15,
       dry: db => referrals.preview(db, { limit: caps.referralClaims }),
       on: async () => referrals.round({ limit: caps.referralClaims }),
+    },
+    {
+      name: "rewards", actor: "credits:rewards", everyMin: 15,
+      dry: (db, at) => rewards.preview(db, { scans: caps.rewardScans, pay: caps.rewardPays, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
+      on: async at => rewards.round({ scans: caps.rewardScans, pay: caps.rewardPays, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
     },
   );
   return jobs;

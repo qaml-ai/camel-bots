@@ -80,7 +80,7 @@ describe("Workers money jobs: the tick from the cron and the queue", () => {
     assert.equal(registrations.length, 1);
     assert.match(registrations[0]!, /^cf-worker-/);
     const actors = queries.filter((q) => q.sql.includes("insert into bot_owners")).map((q) => q.params?.[0]);
-    assert.deepEqual(actors, ["credits:lots", "credits:v2-runs", "credits:free-tier", "credits:creators", "credits:rewards", "credits:referrals"]);
+    assert.deepEqual(actors, ["credits:lots", "credits:v2-runs", "credits:free-tier", "credits:creators", "credits:referrals", "credits:rewards"]);
     assert.ok(queries.filter((q) => q.sql.includes("insert into bot_owners")).every((q) => q.params?.[1] === registrations[0]));
     // Dry: every other statement is a plain read, but the summary into ops_state and leaving the cluster.
     const writes = queries.filter((q) => !isReadOnlySql(q.sql)).map((q) => q.sql.replace(/\s+/g, " ").trim());
