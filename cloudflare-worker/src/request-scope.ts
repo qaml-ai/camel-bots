@@ -159,7 +159,7 @@ export type WorkerQueueJob =
   | { kind: "manager_step"; briefId: string }
   | { kind: "help_deliver" }
   | { kind: "turns_sweep"; limit?: number }
-  | { kind: "agent_turn"; turnId: string }
+  | { kind: "agent_turn"; turnId: string; leaseNode?: string }
   | { kind: "erlc_tick"; sync?: boolean }
   | { kind: "ops_spend_refresh" }
   /** The ops watcher's round, self-healing and the triage spend reset (src/ops/tick.ts), every 5 minutes. */

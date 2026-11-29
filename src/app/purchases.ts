@@ -24,9 +24,8 @@
  * id is wrong is held (its events wait; the reconciler skips it) and said loudly (credit_skus_wrong) rather than granted
  * at the wrong amount.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CREDIT_OFFERS } from "../shared/paywall.ts";
-import pg from "pg";
 import type { Db } from "../db.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/ownership.ts";
@@ -65,6 +64,12 @@ export const SKU_TYPE: Readonly<Record<CreditProduct, number>> = Object.freeze({
 /** What each sells at in Discord, in USD (docs/paid-credits.md): the ops tool's gross. */
 export const LIST_PRICE_USD: Readonly<Record<CreditProduct, number>> = Object.freeze(Object.fromEntries(CREDIT_PRODUCTS.map(product => [product, CREDIT_OFFERS[product].priceUsd])) as Record<CreditProduct, number>);
 export const PURCHASES_ACTOR = "ops:purchases";
+/** `ops_state` key recording when the last full 31-day Discord entitlement reconcile finished across isolates/nodes. */
+export const PURCHASES_RECONCILED_AT_KEY = "purchases_reconciled_at";
+/** `ops_state` expiring row lease serializing `Purchases` rounds and support repairs without holding an open PG tx. */
+export const PURCHASES_LEASE_KEY = "purchases_lease";
+const PURCHASES_LEASE_SECONDS = 120;
+const PURCHASES_LEASE_RENEW_MS = 40_000;
 /** How often a node that doesn't hold the lease tries for it. */
 const LEASE_TRY_MS = 30_000;
 /** How many times an event that keeps failing is tried (about 4 hours at the backoff's 10 minutes) before it is given up, loudly. */
@@ -133,6 +138,7 @@ export class Purchases implements PaidCredits {
   private running?: Promise<{ events: number } | undefined>;
   private timer?: NodeJS.Timeout;
   private reconciledAt = 0;
+  private skusChecked = false;
   /** Told a person's plan started a month or ended (refunded too), so what follows the plan (src/app/made-with-off.ts) needn't wait. */
   onPlan?: (owner: string) => void;
   private triedAt = 0;
@@ -162,8 +168,10 @@ export class Purchases implements PaidCredits {
   /**
    * A gateway's purchase event, written to credit_events once; then handled on this node if it holds (or can take) the
    * lease, else by the node that does at its next tick. False: not a purchase event, or a copy already written.
+   * Pass `{ run: false }` when the caller delegates processing to a background queue (e.g. Cloudflare Workers gateway
+   * dispatch) so the ingress request never blocks on Discord REST / CamelRun HTTP calls.
    */
-  async receive(type: string, data: unknown): Promise<boolean> {
+  async receive(type: string, data: unknown, options: { run?: boolean } = {}): Promise<boolean> {
     if (!PURCHASE_EVENTS.includes(type) || !data || typeof data !== "object") return false;
     const id = String((data as { id?: unknown }).id ?? "");
     const key = `${type}:${id}:${createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 24)}`;
@@ -171,7 +179,7 @@ export class Purchases implements PaidCredits {
       [key, type, JSON.stringify(data), this.options.node]);
     if (!rowCount) return false;
     console.log(JSON.stringify({ type: "purchase_event", event: type, id }));
-    void this.run();
+    if (options.run !== false) void this.run();
     return true;
   }
 
@@ -184,25 +192,39 @@ export class Purchases implements PaidCredits {
     }).finally(() => { this.running = undefined; });
   }
 
-  /** Support repair and the background round must not race a grant against a refund on another node.
-   * Try rather than wait: a waiting lock must not exhaust the pool whose queries the active round needs.
+  /**
+   * Support repair and the background round must not race a grant against a refund on another node or Worker.
+   * Uses an expiring `ops_state` row lease with separate short queries (matching `worker-rounds.ts`) instead of an
+   * open `BEGIN` transaction, so slow Discord REST / CamelRun HTTP calls never hold an idle Postgres transaction or
+   * pin a pool connection (even on a size-1 pool or Hyperdrive).
    */
   private async exclusive<T>(work: () => Promise<T>): Promise<T | undefined> {
-    // Separate from the work's pool: credits.grant and ownership also use that pool, which may have size 1.
-    // Only reuse the already-configured connection options; no credential lookup or values logged here.
-    const lockClient = new pg.Client(this.options.db.options);
-    lockClient.on("error", () => {}); // A failed idle connection is surfaced by the next query/commit.
+    const token = randomUUID();
+    const { rows } = await this.options.db.query(
+      `insert into ops_state (key, value, updated_at) values ($1, $2, now())
+       on conflict (key) do update set value = excluded.value, updated_at = now()
+       where ops_state.updated_at < now() - make_interval(secs => $3)
+       returning key`,
+      [PURCHASES_LEASE_KEY, token, PURCHASES_LEASE_SECONDS],
+    );
+    if (!rows.length) return undefined;
+    let renewing: Promise<unknown> | undefined;
+    let done = false;
+    const timer = setInterval(() => {
+      if (done || renewing) return;
+      renewing = this.options.db
+        .query("update ops_state set updated_at = now() where key = $1 and value = $2", [PURCHASES_LEASE_KEY, token])
+        .catch(() => {})
+        .finally(() => { renewing = undefined; });
+    }, PURCHASES_LEASE_RENEW_MS);
+    (timer as { unref?: () => void }).unref?.();
     try {
-      await lockClient.connect();
-      await lockClient.query("begin");
-      const { rows: [lock] } = await lockClient.query("select pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':camel-bots:purchases',0)) as acquired");
-      if (!lock.acquired) return undefined;
-      const result = await work();
-      await lockClient.query("commit");
-      return result;
+      return await work();
     } finally {
-      // Closing releases the transaction lock on busy, failure and success, without returning it to a pool.
-      await lockClient.end();
+      done = true;
+      clearInterval(timer);
+      await renewing;
+      await this.options.db.query("delete from ops_state where key = $1 and value = $2", [PURCHASES_LEASE_KEY, token]).catch(() => {});
     }
   }
 
@@ -214,22 +236,42 @@ export class Purchases implements PaidCredits {
       const taken = await ownership.acquire(PURCHASES_ACTOR);
       if (!("claim" in taken)) return undefined;
       this.claim = taken.claim;
-      // A node newly holding it reconciles at once: the one before may have died part way.
+      // Re-read the persisted reconcile timestamp from `ops_state` on lease acquisition.
       this.reconciledAt = 0;
     }
     return this.exclusive(() => this.processRound());
   }
 
-  /** Only the lease holder opens a lock connection for background work. */
+  /** Serialized background work: process pending events, consumes, and plan endings; full 31-day reconcile at most every `reconcileMs`. */
   private async processRound(): Promise<{ events: number }> {
-    const reconcile = Date.now() - this.reconciledAt >= (this.options.reconcileMs ?? 5 * 60_000);
-    if (this.confirmed.size < CREDIT_PRODUCTS.length && (reconcile || this.reconciledAt === 0)) await this.checkSkus();
+    const reconcileMs = this.options.reconcileMs ?? 5 * 60_000;
+    let lastReconciledMs = this.reconciledAt;
+    if (Date.now() - lastReconciledMs >= reconcileMs) {
+      const { rows: [state] } = await this.options.db.query<{ value: string; updated_at: Date }>(
+        "select value, updated_at from ops_state where key = $1",
+        [PURCHASES_RECONCILED_AT_KEY],
+      );
+      if (state) {
+        const parsed = Number(state.value);
+        const persistedMs = Number.isFinite(parsed) && parsed > 0 ? parsed : new Date(state.updated_at).getTime();
+        if (Number.isFinite(persistedMs) && persistedMs > lastReconciledMs) lastReconciledMs = persistedMs;
+      }
+    }
+    const reconcile = Date.now() - lastReconciledMs >= reconcileMs;
+    if (!reconcile && lastReconciledMs > this.reconciledAt) this.reconciledAt = lastReconciledMs;
+    if (this.confirmed.size < CREDIT_PRODUCTS.length && (reconcile || !this.skusChecked)) await this.checkSkus();
     const events = await this.handleEvents();
     await this.consumeDue();
     await this.endDue();
     if (reconcile) {
-      this.reconciledAt = Date.now();
       await this.reconcile();
+      const finishedAt = Date.now();
+      this.reconciledAt = finishedAt;
+      await this.options.db.query(
+        `insert into ops_state (key, value, updated_at) values ($1, $2, now())
+         on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+        [PURCHASES_RECONCILED_AT_KEY, String(finishedAt)],
+      );
     }
     return { events };
   }
@@ -248,6 +290,7 @@ export class Purchases implements PaidCredits {
       if (requireFresh) throw error;
       return;
     }
+    this.skusChecked = true;
     const wrong: Array<{ product: CreditProduct; sku: string; type: number | null; want: number }> = [];
     for (const product of CREDIT_PRODUCTS) {
       const sku = listed.find(entry => entry.id === this.skus.sku[product]);

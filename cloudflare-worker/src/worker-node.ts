@@ -1162,22 +1162,49 @@ export class WorkerInbox {
    * One never written (its write failed) runs from the item, with no row to settle, as before. "none": done, or held by
    * a live run.
    */
-  async runClaimed(key: string, events: BotEvent[], options: { takeOver?: boolean } = {}): Promise<"ran" | "retry" | "none"> {
+  async runClaimed(
+    key: string,
+    events: BotEvent[],
+    options: { takeOver?: boolean; expectedAttempts?: number } = {},
+  ): Promise<"ran" | "retry" | "none"> {
     await this.join();
     const session = this.#session();
+    const expectedAttempts = typeof options.expectedAttempts === "number" ? options.expectedAttempts : null;
     const { rows: [row] } = await this.#db.query<{ events: BotEvent[] | null; attempts: number }>(
-      `update event_inbox e set node = $2, session = $3, due_at = now() + $4 * interval '1 millisecond'
+      `update event_inbox e
+       set node = $2,
+           session = $3,
+           attempts = case when $6::int is not null and e.attempts = $6::int then e.attempts + 1 else e.attempts end,
+           due_at = now() + $4 * interval '1 millisecond'
        where e.key = $1 and e.done_at is null
          and ($5::boolean or e.session is null or not exists (
            select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
+         and ($6::int is null or (
+           e.attempts in ($6::int, $6::int + 1)
+           and (case when e.attempts = $6::int then e.attempts + 1 else e.attempts end) <= $7::int
+           and e.created_at > now() - $8 * interval '1 millisecond'
+         ))
        returning e.events, e.attempts`,
-      [key, this.#node, session, this.#limits.leaseMs, options.takeOver === true],
+      [
+        key,
+        this.#node,
+        session,
+        this.#limits.leaseMs,
+        options.takeOver === true,
+        expectedAttempts,
+        this.#limits.attempts,
+        this.#limits.maxAgeMs,
+      ],
     );
     if (row) return await this.#run(key, Array.isArray(row.events) ? row.events : events, row.attempts, session);
+    if (events.length === 0) return "none";
     const { rowCount } = await this.#db.query("select 1 from event_inbox where key = $1", [key]);
     if (rowCount) return "none";
-    for (let index = 0; index < events.length; index++) await this.#dispatch(events[index]!, deliveryKeyOf(key, events, index));
-    return "ran";
+    // Attempt 1 crashed before inserting into `event_inbox`: insert durably via `#write` + `#run` so
+    // `{ ran: false, retry: true }` is retried with backoff and `done_at` is recorded against future redeliveries.
+    const written = await this.#write(key, events);
+    if (written === null) return "none";
+    return await this.#run(key, events, 1, written);
   }
 
   async #write(key: string, events: BotEvent[]): Promise<string | null> {
@@ -1214,8 +1241,9 @@ export class WorkerInbox {
     await Promise.all(Array.from({ length: Math.max(1, Math.min(this.#limits.concurrency, events.length)) }, runner));
     if (thrown.length > 0) {
       // This run is done with it: held, a retry's runClaimed would leave it to this live invocation and wait for the sweep.
+      // Pull `due_at` back to `now()` if a claim/retry lease parked it in the future so the next sweep retries immediately.
       await this.#db
-        .query("update event_inbox set node = null, session = null where key = $1 and done_at is null and session = $2", [key, session])
+        .query("update event_inbox set node = null, session = null, due_at = least(due_at, now()) where key = $1 and done_at is null and session = $2", [key, session])
         .catch((error) => console.error(JSON.stringify({ type: "inbox_update_failed", key, error: error instanceof Error ? error.message : String(error) })));
       throw thrown[0];
     }
@@ -2145,11 +2173,15 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ? new PreviewFiles({ db, objects: blobsStore, publicUrl, secret: sessionSecret })
         : undefined;
 
+    // Unique per-invocation lease owner for `BotAgents` and `Turns` (matching `BuilderDm`), so concurrent Workers
+    // cannot share `"cf-worker"` and steal or double-stream each other's active agent turns.
+    const turnsNode = `${nodeName}:${crypto.randomUUID()}`;
+
     agents = new BotAgents({
       db,
       camelRun: camelRunConfig,
       versions,
-      node: nodeName,
+      node: turnsNode,
       dailyUsd,
       transcribe: (bot, audio) => ai!.transcribe(bot, audio),
       credits,
@@ -2162,7 +2194,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       onStarted: (turnId) => {
         const q = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
         if (q) {
-          void q.send({ kind: "agent_turn", turnId }).catch((error) => {
+          void q.send({ kind: "agent_turn", turnId, leaseNode: turnsNode }).catch((error) => {
             console.error(
               JSON.stringify({
                 type: "cf_worker_agent_turn_enqueue_failed",
@@ -2329,7 +2361,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     turns = new Turns({
       db,
-      node: nodeName,
+      node: turnsNode,
       agents,
       dailyUsd,
       credits,
@@ -3772,12 +3804,18 @@ async function handleGatewayDispatch(
     envelope.source === "shared" &&
     (envelope.type.startsWith("ENTITLEMENT_") || envelope.type.startsWith("SUBSCRIPTION_"))
   ) {
+    const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
+    if (slowQueue) {
+      // Fast non-blocking write into `credit_events` + immediate queue handoff: never block gateway dispatch on
+      // Discord REST / CamelRun calls or full 31-day entitlement reconciliation.
+      const recorded = await node.purchases.receive(envelope.type, envelope.data, { run: false });
+      if (recorded) {
+        await slowQueue.send({ kind: "purchases_reconcile" }).catch(() => {});
+      }
+      return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: recorded, dedupKey });
+    }
     const recorded = await node.purchases.receive(envelope.type, envelope.data);
     await node.purchases.settled();
-    const slowQueue = node.env.SLOW_QUEUE ?? node.env.JOBS_QUEUE;
-    if (recorded && slowQueue) {
-      await slowQueue.send({ kind: "purchases_reconcile" }, { delaySeconds: 2 }).catch(() => {});
-    }
     return jsonResponse({ ok: true, accepted: true, type: envelope.type, purchaseRecorded: recorded, dedupKey });
   }
 
@@ -4844,6 +4882,11 @@ export const SCHEDULE_BATCH_CONCURRENCY = 8;
  * caught by the jobs the cron leaves every 5 s. One job per second an alarm is due in, per node.
  */
 export const ALARM_WAKE_WITHIN_MS = 60_000;
+/** event_inbox rows the cron sweeps per batch, per bot per batch, and wave bounds per cron tick (step 4). */
+export const INBOX_SWEEP_BATCH = 100;
+export const INBOX_SWEEP_PER_BOT = 20;
+export const INBOX_SWEEP_MAX_BATCHES = 5;
+export const INBOX_SWEEP_BUDGET_MS = 10_000;
 /** event_inbox rows the cron gives up on per tick (step 4b): a backlog drains over a few ticks, each one counted. */
 export const INBOX_ABANDON_BATCH = 200;
 
@@ -4931,12 +4974,18 @@ export async function claimScheduleWave(
  * any static age delay. A row this sweep just claimed (`node = 'cf-worker'`, no `nodes` row) is due again `leaseMs`
  * (3 minutes) on so neither the next tick's sweep nor step 4b takes it while its job travels through `JOBS_QUEUE`.
  */
-export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, session: string): Promise<Array<{ key: string; events: BotEvent[] }>> {
+export async function claimInboxSweep(
+  db: Pick<import("pg").Pool, "query">,
+  session: string,
+  options: { limit?: number; perBot?: number } = {},
+): Promise<Array<{ key: string; events: BotEvent[] }>> {
+  const limit = Math.max(1, Math.min(500, options.limit ?? INBOX_SWEEP_BATCH));
+  const perBot = Math.max(1, Math.min(limit, options.perBot ?? INBOX_SWEEP_PER_BOT));
   const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
-    `update event_inbox
-     set node = $1, session = $2, attempts = attempts + 1, due_at = now() + $3 * interval '1 millisecond'
-     where key in (
-       select e.key from event_inbox e
+    `with eligible as (
+       select e.key, e.attempts,
+         row_number() over (partition by coalesce(e.events->0->>'bot', e.key) order by e.due_at asc, e.key asc) as bot_rank
+       from event_inbox e
        where e.done_at is null
          and e.attempts < $4
          and e.created_at > now() - $5 * interval '1 millisecond'
@@ -4946,12 +4995,21 @@ export async function claimInboxSweep(db: Pick<import("pg").Pool, "query">, sess
              and (e.node is distinct from $1 or e.due_at <= now())
              and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
          )
-       order by e.due_at asc
-       limit 100
-       for update skip locked
      )
-     returning key, events`,
-    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs],
+     update event_inbox i
+     set node = $1, session = $2, attempts = i.attempts + 1, due_at = now() + $3 * interval '1 millisecond'
+     from (
+       select e.key from event_inbox e
+       join eligible r on r.key = e.key and r.attempts = e.attempts
+       where r.bot_rank <= $6
+         and e.done_at is null
+       order by e.due_at asc, e.key asc
+       limit $7
+       for update of e skip locked
+     ) due
+     where i.key = due.key
+     returning i.key, i.events`,
+    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, perBot, limit],
   );
   return rows;
 }
@@ -5416,21 +5474,30 @@ export async function runWorkerScheduled(
       }
     }
 
-    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback.
+    // 4. Sweep pending `event_inbox` rows (`feed:*` or retries) into `JOBS_QUEUE` (packed) or Service Binding fallback,
+    //    in a bounded wave (up to INBOX_SWEEP_MAX_BATCHES batches / INBOX_SWEEP_BUDGET_MS) so brief blips drain quickly
+    //    without starving healthy bots behind a noisy one.
     if (node.db && (env.JOBS_QUEUE || env.DISPATCH_SERVICE)) {
       try {
-        const rows = await claimInboxSweep(node.db, node.sessionId);
-        const valid: ScheduleDispatchItem[] = rows
-          .filter((r) => Array.isArray(r.events) && r.events.length > 0)
-          .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
-        if (valid.length > 0) {
-          if (env.JOBS_QUEUE) {
-            await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(valid, 10));
-            summary.inboxSwept = valid.reduce((acc, item) => acc + item.events.length, 0);
-          } else {
-            summary.inboxSwept = await dispatchScheduledBatch(valid);
+        const sweepStarted = Date.now();
+        let totalSwept = 0;
+        for (let wave = 0; wave < INBOX_SWEEP_MAX_BATCHES; wave++) {
+          if (wave > 0 && Date.now() - sweepStarted >= INBOX_SWEEP_BUDGET_MS) break;
+          const rows = await claimInboxSweep(node.db, node.sessionId);
+          const valid: ScheduleDispatchItem[] = rows
+            .filter((r) => Array.isArray(r.events) && r.events.length > 0)
+            .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
+          if (valid.length > 0) {
+            if (env.JOBS_QUEUE) {
+              await sendQueueBatches(env.JOBS_QUEUE, packScheduleQueueJobs(valid, 10));
+              totalSwept += valid.reduce((acc, item) => acc + item.events.length, 0);
+            } else {
+              totalSwept += await dispatchScheduledBatch(valid);
+            }
           }
+          if (rows.length < INBOX_SWEEP_BATCH) break;
         }
+        if (totalSwept > 0) summary.inboxSwept = totalSwept;
       } catch (error) {
         summary.errors.push(`inbox_sweep: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -5713,18 +5780,19 @@ export async function handleWorkerQueue(
             if (node.turns) {
               const swept = await node.turns.claimSweep(job.limit ?? 40);
               if (swept.running.length > 0 && slowQueue) {
+                const leaseNode = node.turns.node;
                 await sendQueueBatches(
                   slowQueue,
-                  swept.running.map((turnId) => ({ body: { kind: "agent_turn" as const, turnId } })),
+                  swept.running.map((turnId) => ({ body: { kind: "agent_turn" as const, turnId, leaseNode } })),
                 );
               }
             }
           } else if (job.kind === "agent_turn") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
             if (node.turns && job.turnId) {
-              const outcome = await node.turns.runOne(job.turnId, 45_000);
+              const outcome = await node.turns.runOne(job.turnId, 45_000, job.leaseNode);
               if (outcome === "reschedule" && slowQueue) {
-                await slowQueue.send({ kind: "agent_turn", turnId: job.turnId }, { delaySeconds: 2 });
+                await slowQueue.send({ kind: "agent_turn", turnId: job.turnId, leaseNode: node.turns.node }, { delaySeconds: 2 });
               }
             }
           } else if (job.kind === "schedule_claim") {
@@ -5733,10 +5801,18 @@ export async function handleWorkerQueue(
             }
           } else if (job.kind === "inbox_retry") {
             // A redelivery (the first went to a consumer that threw or was killed, maybe holding the row it took)
-            // takes the row over, done rows aside; a first delivery takes it only at the tries it was sent after.
+            // takes the row over ONLY if it has not already moved past `job.attempts + 1`, exhausted attempts, or expired;
+            // a first delivery takes it only while unheld at the exact tries it was sent after.
             if (node.inbox && typeof job.key === "string") {
-              if (message.attempts > 1) await node.inbox.runClaimed(job.key, [], { takeOver: true });
-              else await node.inbox.retry(job.key, typeof job.attempts === "number" ? job.attempts : undefined);
+              const expectedAttempts = typeof job.attempts === "number" ? job.attempts : undefined;
+              if (message.attempts > 1) {
+                await node.inbox.runClaimed(job.key, [], {
+                  takeOver: true,
+                  ...(expectedAttempts !== undefined ? { expectedAttempts } : {}),
+                });
+              } else {
+                await node.inbox.retry(job.key, expectedAttempts);
+              }
             }
           } else if (job.kind === "schedule") {
             await runScheduleItem(job, message.attempts);

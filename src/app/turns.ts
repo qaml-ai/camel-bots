@@ -209,6 +209,9 @@ export class Turns {
 
   constructor(options: TurnsOptions) { this.options = options; }
 
+  /** Unique lease owner identifier for this `Turns` instance (used for explicit queue handoffs). */
+  get node(): string { return this.options.node; }
+
   start() {
     this.stopped = false;
     this.schedule();
@@ -291,15 +294,20 @@ export class Turns {
   /**
    * Serverless/queue-friendly single-turn driver: claims/extends lease on `turnId`, streams it for up to
    * `maxMs`, delivers its `agent` event if it finishes, and returns `"reschedule"` if it is still running.
+   *
+   * Lease-fenced: never steals an active turn held by another live Worker. Only claims a turn whose lease
+   * is unset/expired, already held by this instance (`node`), or explicitly handed off by `expectedLeaseNode`
+   * (the invocation that started, swept, or rescheduled it).
    */
-  async runOne(turnId: string, maxMs = 45_000): Promise<"done" | "reschedule" | "missing"> {
+  async runOne(turnId: string, maxMs = 45_000, expectedLeaseNode?: string): Promise<"done" | "reschedule" | "missing"> {
     const { db, node } = this.options;
     const { rows } = await db.query(
       `update bot_agent_turns
-       set lease_node = $2, lease_until = now() + $3 * interval '1 millisecond'
+       set lease_node = $2, lease_until = now() + $4 * interval '1 millisecond'
        where id = $1 and state in ('running', 'ended')
+         and (lease_until is null or lease_until < now() or lease_node = $2 or ($3::text is not null and lease_node = $3))
        returning *`,
-      [turnId, node, Math.max(TURN_LIMITS.leaseMs, maxMs + 15_000)],
+      [turnId, node, expectedLeaseNode ?? null, Math.max(TURN_LIMITS.leaseMs, maxMs + 15_000)],
     );
     const row = rows[0] as TurnRow | undefined;
     if (!row) return "missing";
@@ -316,17 +324,23 @@ export class Turns {
     } finally {
       clearTimeout(timer);
     }
-    const check = await db.query<{ state: string }>("select state from bot_agent_turns where id = $1", [turnId]);
-    const state = check.rows[0]?.state;
-    if (state === "running") {
+    const check = await db.query<{ state: string; lease_node: string | null }>(
+      "select state, lease_node from bot_agent_turns where id = $1",
+      [turnId],
+    );
+    const current = check.rows[0];
+    if (current?.state === "running") {
+      if (current.lease_node !== node) return "missing";
+      // Keep a full lease window while the rescheduled job is in transit (handed off via `expectedLeaseNode = node`),
+      // so queue lag (>15 s) cannot let a sweep race this handoff while still recovering if the message is lost.
       await db.query(
-        "update bot_agent_turns set lease_until = now() + interval '15 seconds' where id = $1 and state = 'running'",
-        [turnId],
+        "update bot_agent_turns set lease_until = now() + $3 * interval '1 millisecond' where id = $1 and state = 'running' and lease_node = $2",
+        [turnId, node, TURN_LIMITS.leaseMs],
       ).catch(() => {});
       return "reschedule";
     }
-    if (state === "ended") {
-      const endedRes = await db.query("select * from bot_agent_turns where id = $1 and state = 'ended'", [turnId]);
+    if (current?.state === "ended" && current.lease_node === node) {
+      const endedRes = await db.query("select * from bot_agent_turns where id = $1 and state = 'ended' and lease_node = $2", [turnId, node]);
       if (endedRes.rows[0]) await this.deliver(endedRes.rows[0] as TurnRow);
     }
     return "done";
@@ -372,7 +386,7 @@ export class Turns {
       bot: row.bot, dm: inDm(row), rest: rest instanceof DiscordRest ? rest.within({ ...(inDm(row) ? { dm: true, dmSource: { kind: "bot" as const, bot: row.bot, guild: row.guild } } : {}), ...guard }) : rest, guard, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
-      save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
+      save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1 and lease_node = $3", [row.id, JSON.stringify(state), this.options.node]); },
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
       ...dm, ...invites,
     });
