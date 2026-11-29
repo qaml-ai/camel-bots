@@ -120,7 +120,7 @@ export function opsAuthorized(header: string | null, token: string): boolean {
 
 export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<Response | null> {
   const { db, adminToken } = config;
-  const admin = adminToken && adminToken === adminToken.trim() && adminToken !== config.token && !config.readTokens?.includes(adminToken)
+  const admin = adminToken && adminToken === adminToken.trim() && adminToken !== config.token?.trim() && !config.readTokens?.includes(adminToken)
     ? createOpsAdminMcp(db, config.scanLogin, config.team ?? [], config.node) : null;
   return async request => {
     const url = new URL(request.url);

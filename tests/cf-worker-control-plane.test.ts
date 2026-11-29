@@ -290,6 +290,15 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal((await handleWorkerRequest(new Request("https://bots.camelai.com/ops/health", {
       headers: { authorization: `Bearer ${env.OPS_ADMIN_TOKEN}` },
     }), both, undefined, { db })).status, 401);
+
+    const padded = { ...env, OPS_TOKEN: ` ${env.OPS_ADMIN_TOKEN}` };
+    assert.equal((await admin(env.OPS_ADMIN_TOKEN, padded)).status, 404);
+    assert.equal((await handleWorkerRequest(new Request("https://bots.camelai.com/ops/health", {
+      headers: { authorization: `Bearer ${padded.OPS_TOKEN}` },
+    }), padded, undefined, { db })).status, 200);
+    assert.equal((await handleWorkerRequest(new Request("https://bots.camelai.com/ops/health", {
+      headers: { authorization: `Bearer ${env.OPS_ADMIN_TOKEN}` },
+    }), padded, undefined, { db })).status, 401);
   });
 
   it("keeps scan login off by default, reports missing bindings, and rejects direct query redemption", async (t) => {
