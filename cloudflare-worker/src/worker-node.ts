@@ -4048,14 +4048,49 @@ export async function handleWorkerRequest(
           event?: string;
           applicationId?: string;
           generation?: number;
-          detail?: string;
+          detail?: string | null;
           refusedIntent?: string;
+          state?: string;
+          kind?: string;
+          shardId?: number;
+          totalShards?: number;
+          code?: number;
+          intents?: number;
         } | null;
-        if (!body || !body.applicationId) {
+        if (!body) return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+        if (body.event === "shared") {
+          // The shared shard's own health (SharedGatewayDO onStatus): the ops events the Node gateway wrote, which the
+          // watcher's shared-gateway check (gateway_closed/stalled/fatal in the window) and `health` read.
+          const kind = body.kind;
+          if (kind !== "closed" && kind !== "stalled" && kind !== "fatal" || typeof body.shardId !== "number") {
+            return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+          }
+          const detail = {
+            shard: body.shardId,
+            ...(typeof body.code === "number" ? { code: body.code } : {}),
+            ...(typeof body.intents === "number" ? { intents: body.intents } : {}),
+          };
+          if (kind !== "closed") console.error(JSON.stringify({ type: `gateway_${kind}`, ...detail }));
+          if (node.db) await opsEvent(node.db, `gateway_${kind}`, "shared", detail, WORKER_NODE_NAME);
+          return jsonResponse({ ok: true });
+        }
+        if (!body.applicationId) {
           return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
         }
         if (node.db) {
-          if (body.event === "needs_token") {
+          if (body.event === "gateway") {
+            // An app's gateway state, from its pool (AppGatewayPoolDO onGatewayState), on the record as the Node
+            // gateways kept it (DiscordApps.setGateway: `connected`/`reconnecting`/`offline`, since, and one
+            // `app_gateway` ops event per change): what bot pages show, what owner notices' downApps and recovery
+            // read, and what the watcher's app_status check counts. Before this, the Worker set it only to `offline`
+            // on needs_token, so every app's state was frozen at the cutover's value.
+            const state = body.state;
+            if (state !== "connected" && state !== "reconnecting" && state !== "offline") {
+              return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+            }
+            if (!node.apps) return jsonResponse({ ok: false, error: "no_apps" }, 503);
+            await node.apps.setGateway(body.applicationId, body.generation ?? 1, state, body.detail ?? null);
+          } else if (body.event === "needs_token") {
             await node.db.query(
               `update discord_apps
                set status = 'needs_token',
