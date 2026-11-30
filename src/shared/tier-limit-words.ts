@@ -46,6 +46,11 @@ export interface TierLimitCounts {
   upgradeTier: PaidTier | null;
   /** How many to pause or remove after upgrading to upgradeTier: 0 when it fits there, null without an upgradeTier. */
   upgradeNeeded: number | null;
+  /**
+   * Set when an editor's change was refused: the limit is the bot owner's plan's (tier and counts are the owner's), and
+   * only the owner can upgrade it, so the editor is offered nothing to buy.
+   */
+  editor?: true;
 }
 
 const capOf = (tier: PlanTier, resource: CountedResource) => tierLimits(tier)[RESOURCE_LIMIT_KEYS[resource]];
@@ -116,6 +121,21 @@ export const TIER_LIMIT_WORDS = {
     upgradeRoom: "Upgrade to {plan} and remove {count} to make room.",
   } satisfies NoneWords,
   publicLink: "Public install links come with camelBot Pro. Existing links keep working. Upgrade to camelBot Pro to turn on a new one.",
+  /** For an editor: the owner's plan, which only the owner can change. Schedules and pages are theirs to trim. */
+  editor: {
+    resources: {
+      bot: "This counts toward the owner's plan, which has no room for another live bot.",
+      byob: "This counts toward the owner's plan, which has no room for another custom Discord app.",
+      server: "This counts toward the owner's plan, which has no room for this bot in another server.",
+      schedule: "This counts toward the owner's plan, which allows {limit} repeating schedules per bot.",
+      page: "This counts toward the owner's plan, which allows {limit} custom pages per bot.",
+      collaborator: "This counts toward the owner's plan, which has no room for another editor on this bot.",
+    } satisfies Record<CountedResource, string>,
+    publicLink: "Public install links need the bot's owner to have camelBot Pro.",
+    askUpgrade: "Ask the owner to make room or upgrade their plan.",
+    askRoom: "Ask the owner to make room.",
+    orAskUpgrade: "Or ask the owner to upgrade their plan.",
+  },
   resources: {
     bot: {
       reachedOne: "You've reached your {plan} limit of 1 live bot. Existing bots stay online.",
@@ -212,9 +232,11 @@ function upgradeLine(resource: CountedResource, required: PaidTier, t: Translate
 
 /**
  * The words for a refusal: what there is against the plan's limit, then the way past it (upgrade when a plan fits,
- * otherwise how many to pause or remove, here or after upgrading). Null for a resource without words (capacity).
+ * otherwise how many to pause or remove, here or after upgrading). An editor's are about the owner's plan.
+ * Null for a resource without words (capacity).
  */
 export function tierLimitWords(detail: TierLimitCounts, t: Translate = english): string | null {
+  if (detail.editor) return editorWords(detail, t);
   if (detail.resource === "public_link") return t(TIER_LIMIT_WORDS.publicLink);
   if (!isCounted(detail.resource)) return null;
   const words: ResourceWords = TIER_LIMIT_WORDS.resources[detail.resource];
@@ -240,6 +262,23 @@ export function tierLimitWords(detail: TierLimitCounts, t: Translate = english):
     parts.push(t(words.roomOrUpgrade, { count: needed, plan: upgradePlan, upgradeCount: upgradeNeeded }));
   } else parts.push(needed === 1 ? t(words.roomOne) : t(words.room, { count: needed }));
 
-  // Japanese sentences run on without a space.
-  return parts.join(" ").replace(/(?<=[。！？]) /g, "");
+  return sentences(parts);
+}
+
+/** Japanese sentences run on without a space. */
+const sentences = (parts: string[]) => parts.join(" ").replace(/(?<=[。！？]) /g, "");
+
+/** An editor's refusal: the owner's plan is full. Schedules and pages are in the code they edit, so they can trim those. */
+function editorWords(detail: TierLimitCounts, t: Translate): string | null {
+  const words = TIER_LIMIT_WORDS.editor;
+  if (detail.resource === "public_link") return t(words.publicLink);
+  if (!isCounted(detail.resource)) return null;
+  const { resource, limit, needed, upgradeTier } = detail;
+  const parts = [t(words.resources[resource], { limit })];
+  if ((resource === "schedule" || resource === "page") && limit > 0) {
+    const room: ResourceWords = TIER_LIMIT_WORDS.resources[resource];
+    parts.push(needed === 1 ? t(room.roomOne) : t(room.room, { count: needed }));
+    if (upgradeTier) parts.push(t(words.orAskUpgrade));
+  } else parts.push(t(upgradeTier ? words.askUpgrade : words.askRoom));
+  return sentences(parts);
 }
