@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { TemplateStartCardBody } from "./template-start-card";
-import type { StartAnswer, TemplateStartCard } from "@shared/template-starts";
+import type { TemplateStartCard } from "@shared/template-starts";
 import type { FilePart, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { Check, ChevronRight, FlaskConical, LoaderCircle, Megaphone, Paperclip, RotateCw, Square, Users, Wrench, X } from "lucide-react";
 import { Fragment, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
@@ -103,7 +103,7 @@ function Message({ who, avatar, at, grouped, children, label }: { who: string; a
 }
 
 /** Template starts use camel-builder's own message row, both pending and in history. */
-export function TemplateStartMessage({ card, at, actions }: { card: TemplateStartCard; at: number; actions?: { answers: StartAnswer[]; busy: boolean; send: (text: string) => Promise<void> } }) {
+export function TemplateStartMessage({ card, at, actions }: { card: TemplateStartCard; at: number; actions?: { busy: boolean } }) {
   return <Message who="camel-builder" label="camel-builder" at={at} grouped={false} avatar={<CamelAvatar className="size-10" />}>
     <TemplateStartCardBody card={card} actions={actions} />
   </Message>;

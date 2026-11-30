@@ -1,3 +1,5 @@
+import { TierGates } from "./tier-gates.ts";
+import type { TierRolloutMode } from "../shared/tiers.ts";
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
 import { ServerCommandWorker, syncOwnGuildCommands } from "../discord/server-command-sync.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
@@ -333,6 +335,7 @@ export interface NodeConfig {
   /** Template-page onboarding rollout. */
   publicLinks?: "on" | "off";
   templateStarts?: TemplateStartsMode;
+  tierGates?: TierRolloutMode;
   /** Referral rollout and the program-wide UTC monthly budget. */
   referrals?: { mode: ReferralMode; monthlyUsd: number };
   rewards?: RewardsSettings;
@@ -496,7 +499,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       readsEnabled: config.cfAnalyticsReads === true,
     }));
   }
-  setCapObservedSink((bot, o) => { void opsEvent(db, "sqlite_cap_observed", bot, { cap: o.cap, limit: o.limit, value: o.value, day: o.day }); });
+  setCapObservedSink((bot, o) => {
+    void opsEvent(db, "sqlite_cap_observed", bot, {
+      cap: o.cap, limit: o.limit, value: o.value, day: o.day, level: o.level ?? "limit",
+      ...(o.enforced !== undefined ? { enforced: o.enforced } : {}),
+    });
+  });
   started.push(() => setCapObservedSink(null));
   const ownsAnalytics = !config.analytics && Boolean(chClient || cfClient?.canWrite);
   if (!analytics && (chClient || cfClient?.canWrite)) {
@@ -609,8 +617,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // "Made with camelAI" line and nothing below changes.
   const paidOn = config.paid !== undefined;
   if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
+  const tierGates = new TierGates({
+    db, mode: config.tierGates ?? "off", team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
+    get paidCredits() { return paidCredits; },
+  });
   const apps = config.apps && config.web
-    ? new DiscordApps({ db, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(paidOn ? { madeWithOff: true } : {}) })
+    ? new DiscordApps({ db, tierGates, vault: config.apps.vault, publicUrl: config.web.publicUrl, sharedApplicationId: config.discord.applicationId, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(paidOn ? { madeWithOff: true } : {}) })
     : undefined;
   // People's authorizations of bots' own apps (ctx.discord.authorizeLink, addToServer): their state is signed as the
   // web's install links are, and Discord's screen comes back to the same install callback.
@@ -646,7 +658,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ? new Personas({ db, rest, applicationId: config.discord.applicationId, vault: config.apps.vault, publicUrl: config.web.publicUrl, threads })
     : undefined;
   const versions = new Versions(db, { objects: config.objects, s3Only: process.env.BOT_VERSIONS_S3_ONLY === "true" });
-  const schedules = new Schedules(db);
+  const schedules = new Schedules(db, { tierGates });
   const publicUrl = config.web?.publicUrl ?? PRODUCTION_URL;
   const webhooks = new Webhooks(db, publicUrl);
   const feeds = new Feeds(db);
@@ -1038,6 +1050,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     firstUsers = hellos;
     const bots: Bots = new Bots({
+      tierGates,
       copies,
       voiceLibrary: new CamelRun(camelRun),
       db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
@@ -1057,8 +1070,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       firstUsers: hellos,
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
-    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
+    publicLinks = new PublicLinks({ db, bots, tierGates, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     builder = new Builder({
+      tierGates,
       afterTransfer: bot => [appGateways?.reconcile(), agents.ownershipChanged(bot), madeWithOff?.apply([bot])],
       sharedActivity: activityLaunch.sharedKnown,
       qualifyReferral: owner => referrals.qualify(owner),
@@ -1213,7 +1227,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const pageImageHost = process.env.PAGES_IMAGE_HOST;
     // Discord Activities (src/api/activity.ts): their sessions seal people's Discord tokens with the own apps' vault.
     const activity = config.apps ? { db, vault: config.apps.vault, secret: config.web.sessionSecret, rest: async (app: string) => app === config.discord.applicationId ? rest : (await apps!.client(app)).rest } : undefined;
-    api = createApi({ activity, sharedActivity: activityLaunch.sharedKnown, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    api = createApi({ tierGates, activity, sharedActivity: activityLaunch.sharedKnown, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.

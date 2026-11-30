@@ -20,6 +20,7 @@
  * identically in Cloudflare Workers (`wrangler`) and Node 22 unit tests (`--experimental-strip-types`).
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { HIDDEN_CHANNEL_NAME } from "../../src/discord/api.ts";
 import { VoiceStates, type VoiceChange, type VoiceOccupant } from "../../src/discord/server-events.ts";
 
@@ -797,6 +798,11 @@ export class SharedGatewayController {
         this.#sendPresence(this.#presence);
       }
     }
+  }
+
+  /** Complete voice channel occupant snapshot from stateful VoiceStates, or null when the guild is unseeded. */
+  channelOccupants(guild: string, channel: string): VoiceOccupant[] | null {
+    return this.#voiceStates.channelOccupants(guild, channel);
   }
 
   /** Sends OP 1 HEARTBEAT with the current sequence number. */
@@ -1752,8 +1758,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isAuthorized(request: Request, secret?: string): boolean {
-  if (!secret) return true;
-  return request.headers.get("x-internal-secret") === secret;
+  const provided = request.headers.get("x-internal-secret");
+  if (!provided || !secret) return false;
+  return timingSafeEqual(
+    createHash("sha256").update(provided).digest(),
+    createHash("sha256").update(secret).digest(),
+  );
 }
 
 /**
@@ -1809,6 +1819,9 @@ export class SharedGatewayDO {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (!this.#env.INTERNAL_SECRET) {
+      return jsonResponse({ error: "gateway_unavailable" }, 503);
+    }
     if (!isAuthorized(request, this.#env.INTERNAL_SECRET)) {
       return jsonResponse({ error: "forbidden" }, 403);
     }
@@ -1838,6 +1851,20 @@ export class SharedGatewayDO {
         return jsonResponse({ ok: false, error: "fatal", status: this.controller.status() }, 409);
       }
       return jsonResponse({ ok: true, status: this.controller.status() });
+    }
+
+    if (request.method === "POST" && pathname === "/voice/occupants") {
+      await this.controller.load();
+      const body = (await request.json().catch(() => null)) as { guild?: unknown; channel?: unknown } | null;
+      if (typeof body?.guild !== "string" || typeof body.channel !== "string") {
+        return jsonResponse({ ok: false, error: "invalid_voice_occupants_query" }, 400);
+      }
+      const occupants = this.controller.channelOccupants(body.guild, body.channel);
+      return jsonResponse({
+        ok: true,
+        complete: occupants !== null,
+        ...(occupants !== null ? { occupants } : {}),
+      });
     }
 
     if (request.method === "POST" && pathname === "/command") {

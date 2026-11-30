@@ -12,6 +12,8 @@ test("time left: minutes under an hour (rounded up, at least 1), else hours (rou
   expect(resetsIn("2026-11-04T00:00:00.000Z", Date.parse("2026-11-03T23:18:20Z"))).toBe("42m");
   expect([timeLeft(59 * 60_000), timeLeft(59 * 60_000 + 1), timeLeft(60 * 60_000), timeLeft(89 * 60_000), timeLeft(90 * 60_000), timeLeft(0), timeLeft(-5_000)]).toEqual(["59m", "1h", "1h", "1h", "2h", "1m", "1m"]);
   expect(timeLeft(23.4 * 3_600_000)).toBe("23h");
+  expect(resetsIn("2026-12-01T00:00:00.000Z", Date.parse("2026-11-13T00:00:00Z"))).toBe("18d");
+  expect(timeLeft(24 * 3_600_000)).toBe("1d");
 });
 
 test("numbers and dates take the chosen locale; names stay as they are", async () => {

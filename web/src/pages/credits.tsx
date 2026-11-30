@@ -1,17 +1,26 @@
-import { Zap } from "lucide-react";
+import { Gauge, Sparkles, X, Zap } from "lucide-react";
 import { FREE_TIER } from "@shared/free-tier";
+import { TIER_LIMITS, type PlanTier } from "@shared/tiers";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Bot as BotIcon, ChevronDown, ChevronRight, Clock, Coins } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
-import type { Bot, CreditLedger, CreditsToday } from "@/api";
-import { useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe } from "@/api/queries";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { Bot, CreditLedger, CreditsToday, MeCredits } from "@/api";
+import { keys, refreshCreditsToday, useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { UsageRing } from "@/components/discord/usage-ring";
 import { useBotsCopy } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
 import { translate, useI18n } from "@/i18n";
+import {
+  billingErrorMessage,
+  checkoutStatusMessage,
+  handleCheckoutReturn,
+  openBillingPortal,
+  useBillingConfig,
+} from "@/lib/billing";
 import { openPaywall } from "@/lib/paywall";
 import { faceOf } from "@/lib/rail";
 import { historyName, poolName, resetsIn, resourceName, shortDate, signedCredits, credits as decimal } from "@/lib/credit-ledger";
@@ -20,44 +29,143 @@ import { cn } from "@/lib/utils";
 import { Label, SwitchRow } from "@/pages/settings/sections";
 
 /**
- * Credits and usage (Settings, D2's): what a person holds and what uses it (GET /api/credits, read from camelRun each
- * time, with /api/credits/today's forecast). Calm and in steps: the credits they hold, by lot, with Buy credits; each
- * pool's free AI today (camel-builder and Your bots), one open at a time with what it used; the last 7 days; and every
- * entry that moved their credits. Its words are in the person's language (docs/localization.md); an entry's own words
- * (camelRun's description, our reference) are data and shown as they are.
+ * Credits and usage (Settings, D2's): current plan & bot capacity, what a person holds and what uses it (GET /api/credits),
+ * side-by-side Plus/Pro plan comparison & one-time top-up packs, each pool's AI today, the last 7 days, and credit history.
  */
 export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
   const { t } = useI18n();
+  const client = useQueryClient();
   const [pages, setPages] = useState<number[]>([]);
+  const [checkoutBanner, setCheckoutBanner] = useState<{ tone: "ok" | "info" | "error"; text: string } | null>(null);
   const ledger = useCredits("day");
   const me = useMe().data;
   const today = useCreditsToday(!!me?.credits).data ?? null;
   const bots = useBots().data ?? [];
   const referrals = useReferrals(me?.referrals === true).data;
   const offerFree = !!(referrals?.enabled || me?.rewards);
+
+  useEffect(() => {
+    let active = true;
+    void handleCheckoutReturn()
+      .then((outcome) => {
+        if (!active || !outcome) return;
+        if (outcome.state === "canceled") {
+          setCheckoutBanner({ tone: "info", text: "Checkout canceled. Nothing was charged." });
+          return;
+        }
+        setCheckoutBanner({
+          tone: outcome.result.status === "paid" ? "ok" : "info",
+          text: checkoutStatusMessage(outcome.result),
+        });
+        void client.invalidateQueries({ queryKey: keys.me });
+        void client.invalidateQueries({ queryKey: ["credits"] });
+        void refreshCreditsToday(client);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setCheckoutBanner({ tone: "error", text: billingErrorMessage(error) });
+      });
+    return () => { active = false; };
+  }, [client]);
+
   if (ledger.isError) return <p role="alert" className={embedded ? undefined : "p-6"}>{t("Your credits couldn't be read just now. Try again in a minute.")}</p>;
   if (!ledger.data) return embedded ? <div className="min-h-60" aria-busy="true" /> : <main className="min-h-dvh" aria-busy="true" />;
-  return <CreditsView ledger={ledger.data} today={today} bots={bots} offerFree={offerFree} older={pages} onOlder={next => setPages(list => [...list, next])} embedded={embedded} />;
+  return (
+    <CreditsView
+      ledger={ledger.data}
+      today={today}
+      bots={bots}
+      tier={me?.credits?.plan?.tier ?? me?.tier ?? "free"}
+      credits={me?.credits ?? null}
+      offerFree={offerFree}
+      older={pages}
+      onOlder={next => setPages(list => [...list, next])}
+      checkoutBanner={checkoutBanner}
+      onDismissBanner={() => setCheckoutBanner(null)}
+      embedded={embedded}
+    />
+  );
 }
 
 /** `embedded`: inside Settings (pages/settings), whose own heading names it: the sections only. */
-export function CreditsView({ ledger, today = null, bots = [], offerFree = false, older, onOlder, now = Date.now(), embedded = false }: {
-  ledger: CreditLedger; today?: CreditsToday | null; bots?: readonly Bot[]; offerFree?: boolean; older: number[]; onOlder(next: number): void; now?: number; embedded?: boolean;
+export function CreditsView({
+  ledger,
+  today = null,
+  bots = [],
+  tier = "free",
+  credits = null,
+  offerFree = false,
+  older,
+  onOlder,
+  now = Date.now(),
+  checkoutBanner = null,
+  onDismissBanner,
+  embedded = false,
+}: {
+  ledger: CreditLedger;
+  today?: CreditsToday | null;
+  bots?: readonly Bot[];
+  tier?: PlanTier;
+  credits?: MeCredits;
+  offerFree?: boolean;
+  older: number[];
+  onOlder(next: number): void;
+  now?: number;
+  checkoutBanner?: { tone: "ok" | "info" | "error"; text: string } | null;
+  onDismissBanner?: () => void;
+  embedded?: boolean;
 }) {
   const { t, number } = useI18n();
   const faces = { bots, ledger };
+  const monthly = (ledger.today?.period ?? today?.period ?? credits?.freePeriod) === "month";
   const sections = (
     <>
-      <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">{t("The standard free AI is {builder} credits a day for camel-builder and {bot} shared by all your bots. After that, they use your credits.", { builder: number(FREE_TIER.builderCredits), bot: number(FREE_TIER.botCredits) })} {t("camel-builder gets {credits} credits a day on your first two days.", { credits: number(FREE_TIER.firstDaysCredits) })}</p>
-      <Balance ledger={ledger} offerFree={offerFree} />
-      <Today ledger={ledger} today={today} faces={faces} now={now} />
+      {checkoutBanner ? (
+        <div
+          role={checkoutBanner.tone === "error" ? "alert" : "status"}
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-[13px]",
+            checkoutBanner.tone === "ok"
+              ? "border-dc-green/40 bg-dc-green/10 text-dc-strong"
+              : checkoutBanner.tone === "error"
+                ? "border-destructive/30 bg-destructive/10 text-destructive"
+                : "border-brand/30 bg-brand/10 text-dc-text",
+          )}
+        >
+          <span>{checkoutBanner.text}</span>
+          {onDismissBanner ? (
+            <button type="button" onClick={onDismissBanner} aria-label="Dismiss" className="rounded p-0.5 opacity-75 hover:opacity-100">
+              <X aria-hidden className="size-4" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">
+        {monthly ? (
+          t("Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.", {
+            monthly: number(FREE_TIER.monthlyCredits),
+            welcome: number(FREE_TIER.welcomeCredits),
+          })
+        ) : (
+          <>
+            {t("The standard free AI is {builder} credits a day for camel-builder and {bot} shared by all your bots. After that, they use your credits.", {
+              builder: number(FREE_TIER.builderCredits),
+              bot: number(FREE_TIER.botCredits),
+            })}{" "}
+            {t("camel-builder gets {credits} credits a day on your first two days.", { credits: number(FREE_TIER.firstDaysCredits) })}
+          </>
+        )}
+      </p>
+      <Balance ledger={ledger} tier={tier} monthly={monthly} offerFree={offerFree} />
+      <PlanAndPricing tier={tier} credits={credits} />
+      <Today ledger={ledger} today={today} faces={faces} now={now} monthly={monthly} />
       <LastSevenDays ledger={ledger} faces={faces} now={now} />
       <HistoryList ledger={ledger} older={older} onOlder={onOlder} />
     </>
   );
   if (embedded) return <div className="grid content-start gap-4">{sections}</div>;
   return (
-    <main className="mx-auto grid w-full max-w-[740px] content-start gap-4 px-6 py-10 max-md:px-4 max-md:py-6">
+    <main className="mx-auto grid w-full max-w-[780px] content-start gap-4 px-6 py-10 max-md:px-4 max-md:py-6">
       <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{t("Credits and usage")}</h1>
       {sections}
     </main>
@@ -73,18 +181,24 @@ function Card({ labelId, children, className }: { labelId: string; children: Rea
   );
 }
 
-/** The colour of each part of the balance's bar: camelBot Plus light gold, other credits that end between, the rest deep. */
+/** The colour of each part of the balance's bar: plan light gold, other credits that end between, the rest deep. */
 const LOT_COLOR = { plan: "bg-gold-plan", expiring: "bg-gold-other", kept: "bg-gold-kept" } as const;
 
-function Balance({ ledger, offerFree }: { ledger: CreditLedger; offerFree: boolean }) {
+function Balance({ ledger, tier, monthly, offerFree }: { ledger: CreditLedger; tier: PlanTier; monthly: boolean; offerFree: boolean }) {
   const { t, locale } = useI18n();
   const id = useId();
   const buy = useRef<HTMLButtonElement>(null);
   const parts = ledger.balance !== null && ledger.balance > 0 && ledger.lots ? lotParts(ledger.lots) : [];
   const total = parts.reduce((sum, part) => sum + part.credits, 0);
+  const planLotName = tier === "pro" ? "camelBot Pro" : "camelBot Plus";
   const legend = (part: (typeof parts)[number]) => {
     const amount = whole(part.credits, locale);
-    if (part.kind === "plan") return { name: "camelBot Plus", amount, line: part.endsAt ? t("Used after free AI. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Used after free AI.") };
+    if (part.kind === "plan") {
+      const line = monthly
+        ? (part.endsAt ? t("Monthly plan credits. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Monthly plan credits."))
+        : (part.endsAt ? t("Used after free AI. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Used after free AI."));
+      return { name: planLotName, amount, line };
+    }
     if (part.kind === "expiring") return { name: t("Free credits"), amount, line: t("{count} end {date}.", { count: whole(part.endingCredits, locale), date: shortDate(part.endsAt!, locale) }) };
     return { name: t("Bought"), amount, line: t("Used last. Never expire.") };
   };
@@ -103,7 +217,7 @@ function Balance({ ledger, offerFree }: { ledger: CreditLedger; offerFree: boole
           </span>
           <span aria-hidden className="flex-1" />
           <span className="flex flex-wrap gap-2">
-            <Button ref={buy} variant="blurple" size="sm" className="px-4" onClick={() => openPaywall("menu", buy.current)}>{t("Buy credits")}</Button>
+            <Button ref={buy} variant={tier === "pro" ? "blurple" : "grey"} size="sm" className="px-4" onClick={() => openPaywall("menu", buy.current)}>{t("Buy credits")}</Button>
             {offerFree ? <Button asChild variant="grey" size="sm" className="px-4"><Link to="/free-credits">{t("Get free credits")}</Link></Button> : null}
           </span>
         </div>
@@ -133,6 +247,143 @@ function Balance({ ledger, offerFree }: { ledger: CreditLedger; offerFree: boole
   );
 }
 
+/** Compact current-plan summary with progressive disclosure for limits; keeps AI usage front and center above the fold. */
+function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits }) {
+  const { locale } = useI18n();
+  const id = useId();
+  const limitsId = useId();
+  const upgradeRef = useRef<HTMLButtonElement>(null);
+  const [showLimits, setShowLimits] = useState(false);
+  const [portalBusy, setPortalBusy] = useState(false);
+  const billing = useBillingConfig(!!credits);
+  const limits = TIER_LIMITS[tier];
+  const plan = credits?.plan ?? null;
+  const canManageStripe = plan?.provider === "stripe" || (billing.hasPortal && billing.subscriptionProvider === "stripe");
+  const planStatus = plan?.renewsAt
+    ? `Renews ${shortDate(plan.renewsAt, locale)}`
+    : plan?.endsAt
+      ? `Ends ${shortDate(plan.endsAt, locale)}`
+      : tier === "free"
+        ? "Free forever"
+        : null;
+
+  const handlePortal = async () => {
+    setPortalBusy(true);
+    try {
+      await openBillingPortal({ returnPath: "/settings/credits" });
+    } catch (error) {
+      toast.error(billingErrorMessage(error));
+    } finally {
+      setPortalBusy(false);
+    }
+  };
+
+  const botsText = limits.maxLiveBots === 1 ? "1 live bot" : `Up to ${limits.maxLiveBots} live bots`;
+  const serversText = limits.maxServersPerBot === null ? "Unlimited servers" : `Up to ${limits.maxServersPerBot} servers per bot`;
+  const capacityText = tier === "pro" ? "Scale (25×)" : tier === "plus" ? "High (5×)" : "Standard";
+  const summaryLine = `${botsText} · ${serversText} · ${limits.capacityLabel} bot capacity`;
+
+  const specs = [
+    { label: "Live bots", value: limits.maxLiveBots === 1 ? "1" : `Up to ${limits.maxLiveBots}` },
+    { label: "Custom Discord bot", value: limits.maxByobApps === 0 ? "Shared camelBot" : limits.maxByobApps === 1 ? "1 bot" : `Up to ${limits.maxByobApps} bots` },
+    { label: "Servers per bot", value: limits.maxServersPerBot === null ? "Unlimited" : `Up to ${limits.maxServersPerBot}` },
+    { label: "Remove branding", value: limits.madeWithFreeBots === null ? "All bots" : limits.madeWithFreeBots === 0 ? "100 cr / mo" : `Up to ${limits.madeWithFreeBots} bots` },
+    { label: "Collaborators", value: limits.maxCollaboratorsPerBot === 0 ? "—" : `${limits.maxCollaboratorsPerBot} / bot` },
+    { label: "Bot data & traffic", value: capacityText },
+  ];
+
+  // Consistent icons across the entire app: Zap for Plus, Sparkles for Pro, Gauge for Free.
+  const TierIcon = tier === "pro" ? Sparkles : tier === "plus" ? Zap : Gauge;
+
+  return (
+    <Card labelId={id} className="gap-3 px-5 py-4 max-md:px-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid min-w-0 flex-1 gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Label id={id}>Your plan</Label>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                tier === "pro"
+                  ? "bg-gold-soft text-gold"
+                  : tier === "plus"
+                    ? "bg-brand/15 text-dc-blurple-text"
+                    : "bg-secondary text-dc-text",
+              )}
+            >
+              <TierIcon aria-hidden className="size-3.5" />
+              {limits.name}
+            </span>
+            {planStatus ? <span className="text-xs text-muted-foreground">{planStatus}</span> : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug text-dc-subtle">
+            <span>{summaryLine}</span>
+            <button
+              type="button"
+              aria-expanded={showLimits}
+              aria-controls={limitsId}
+              onClick={() => setShowLimits((was) => !was)}
+              className="inline-flex items-center gap-0.5 rounded-sm text-xs font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {showLimits ? "Hide limits" : "See all limits"}
+              <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", showLimits && "rotate-180")} />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+          {canManageStripe ? (
+            <Button
+              type="button"
+              variant="grey"
+              size="sm"
+              disabled={portalBusy}
+              onClick={() => void handlePortal()}
+              className="max-sm:flex-1"
+            >
+              {portalBusy ? "Opening…" : "Manage subscription"}
+            </Button>
+          ) : null}
+          {tier === "free" ? (
+            <Button
+              ref={upgradeRef}
+              type="button"
+              variant="blurple"
+              size="sm"
+              className="px-4 font-semibold max-sm:flex-1"
+              onClick={() => openPaywall("menu", upgradeRef.current)}
+            >
+              Upgrade plan
+            </Button>
+          ) : tier === "plus" ? (
+            <Button
+              ref={upgradeRef}
+              type="button"
+              variant="grey"
+              size="sm"
+              className="max-sm:flex-1"
+              onClick={() => openPaywall("menu", upgradeRef.current)}
+            >
+              Upgrade to Pro
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {showLimits ? (
+        <dl id={limitsId} className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg border border-border bg-dc-embed p-3 sm:grid-cols-3">
+          {specs.map((spec) => (
+            <div key={spec.label} className="grid gap-0.5">
+              <dt className="text-[11px] text-muted-foreground">{spec.label}</dt>
+              <dd className="text-[13px] font-semibold text-dc-strong">{spec.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </Card>
+  );
+}
+
 /** "DM me when my credits run low": the same setting as Notifications' Credits running low. */
 function LowCreditsSwitch() {
   const { t } = useI18n();
@@ -159,7 +410,7 @@ function Face({ pool, size, faces }: { pool: string; size: keyof typeof FACE; fa
   return <span aria-hidden className={cn("grid flex-none place-items-center rounded-full bg-secondary text-muted-foreground", FACE[size])}><BotIcon className="size-[58%]" /></span>;
 }
 
-function Today({ ledger, today, faces, now }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number }) {
+function Today({ ledger, today, faces, now, monthly }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number; monthly: boolean }) {
   const { t, locale } = useI18n();
   const id = useId();
   const day = ledger.today;
@@ -173,7 +424,7 @@ function Today({ ledger, today, faces, now }: { ledger: CreditLedger; today: Cre
   return (
     <Card labelId={id} className="px-3.5 pt-3.5 pb-1.5">
       <div className="flex items-center justify-between gap-3 px-1.5 pb-1.5">
-        <Label id={id}>{t("AI today")}</Label>
+        <Label id={id}>{monthly ? t("Free AI this month") : t("AI today")}</Label>
         {day ? (
           <span className="flex items-center gap-1.5 text-[13px] text-dc-subtle">
             <Clock aria-hidden className="size-3.5 text-muted-foreground" />

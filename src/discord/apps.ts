@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 /**
  * Bring-your-own Discord apps: a user makes an application in Discord's developer portal (we can't: it needs a
  * CAPTCHA), pastes its bot token, and one of their bots then runs under it with its own name, avatar, description,
@@ -574,6 +575,7 @@ export interface AppClient {
 }
 
 export interface DiscordAppsOptions {
+  tierGates?: TierGates;
   db: Db;
   vault: TokenVault;
   /** Where Discord reaches this service: the apps' interactions endpoint is `<publicUrl>/interactions/<application id>`. */
@@ -651,6 +653,7 @@ export class DiscordApps {
       await lockAppOwner(sql, owner);
       const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2 and status <> 'deleted'", [owner, found.applicationId]);
       const existing = (await sql.query("select owner from discord_apps where application_id = $1 for update", [found.applicationId])).rows[0];
+      if (!existing && !expect) await this.#options.tierGates?.assertCanConnectByobApp(owner, rows[0]!.n, sql);
       if (!existing && rows[0]!.n >= MAX_APPS_PER_OWNER) {
         limitHit("apps", null, owner, MAX_APPS_PER_OWNER);
         throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications. Remove one you don't use first (an app deleted on Discord doesn't count).`);

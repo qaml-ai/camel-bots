@@ -55,6 +55,7 @@ interface CandidateRow {
   bot_name: string | null;
   name: string;
   guild: string | null;
+  has_guild: boolean;
   at: Date;
   reason: string;
   data: unknown;
@@ -66,6 +67,8 @@ interface CandidateRow {
   payload_data: unknown;
   payload_guild: string | null;
 }
+
+const repairKey = (bot: string, name: string, guild: string | null, droppedAt: string) => `${bot}\n${name}\n${guild ?? ""}\n${droppedAt}`;
 
 /**
  * Put back the alarms dropped since the workerd Phase 2 import (ops_events `alarm_dropped`, src/app/schedules.ts). A
@@ -85,10 +88,10 @@ interface CandidateRow {
  */
 export class AlarmRepair {
   private readonly db: Db;
-  private readonly schedules: Pick<Schedules, "at">;
+  private readonly schedules: Pick<Schedules, "atIfAbsent">;
   private readonly node: string | null;
 
-  constructor(options: { db: Db; schedules: Pick<Schedules, "at">; node?: string | null }) {
+  constructor(options: { db: Db; schedules: Pick<Schedules, "atIfAbsent">; node?: string | null }) {
     this.db = options.db;
     this.schedules = options.schedules;
     this.node = options.node ?? null;
@@ -104,15 +107,15 @@ export class AlarmRepair {
     // drop time, bot, name, guild). Reads only ops_events_kind_at; no per-candidate lookups.
     const { rows: page } = await this.db.query<CandidateRow & { at_text: string }>(`
       with dropped as (
-        select e.at, e.subject as bot, e.detail->>'name' as name, e.detail->>'guild' as guild, e.detail->'data' as data,
+        select e.at, e.subject as bot, e.detail->>'name' as name, e.detail->>'guild' as guild, (e.detail ? 'guild') as has_guild, e.detail->'data' as data,
           coalesce(e.detail->>'reason', case when (e.detail->>'taken')::boolean then 'taken' when (e.detail->>'failed')::boolean then 'failed' else 'attempts' end) as reason
         from ops_events e
         where e.kind = 'alarm_dropped' and e.at >= $1 and e.subject is not null and e.detail->>'name' is not null and ($2::text is null or e.subject = $2)
       ), latest as (
-        select distinct on (bot, name, guild) bot, name, guild, at, reason, data, count(*) over (partition by bot, name, guild)::int as drops
+        select distinct on (bot, name, guild) bot, name, guild, has_guild, at, reason, data, count(*) over (partition by bot, name, guild)::int as drops
         from dropped order by bot, name, guild, at desc
       )
-      select l.bot, l.name, l.guild, l.at, l.at::text as at_text, l.reason, l.data, l.drops
+      select l.bot, l.name, l.guild, l.has_guild, l.at, l.at::text as at_text, l.reason, l.data, l.drops
       from latest l
       where $3::timestamptz is null or (l.at, l.bot, l.name, coalesce(l.guild, '')) > ($3::timestamptz, $4::text, $5::text, $6::text)
       order by l.at, l.bot, l.name, coalesce(l.guild, '') limit $7`,
@@ -134,17 +137,17 @@ export class AlarmRepair {
       for (const row of found) facts.set(row.i - 1, row);
     }
     const bots = [...new Set(rows.map(row => row.bot))];
-    const { rows: done } = bots.length ? await this.db.query<{ bot: string; name: string; dropped_at: string }>(
-      "select subject as bot, detail->>'name' as name, detail->>'droppedAt' as dropped_at from ops_events where kind = 'alarm_repaired' and subject = any($1::text[]) and at >= $2 and detail->>'repair' = $3",
+    const { rows: done } = bots.length ? await this.db.query<{ bot: string; name: string; guild: string; dropped_at: string }>(
+      "select subject as bot, detail->>'name' as name, coalesce(detail->>'guild', '') as guild, detail->>'droppedAt' as dropped_at from ops_events where kind = 'alarm_repaired' and subject = any($1::text[]) and at >= $2 and detail->>'repair' = $3",
       [bots, since, ALARM_CHAIN_REPAIR]) : { rows: [] };
-    const repaired = new Set(done.map(row => `${row.bot}\n${row.name}\n${row.dropped_at}`));
+    const repaired = new Set(done.map(row => repairKey(row.bot, row.name, row.guild, row.dropped_at)));
 
     // 3 of 3, for the survivors only: ran a schedule event of that name since the drop (one indexed probe each), and the
     // latest captured event's data for those whose drop carried none.
     const survivors: number[] = [];
     rows.forEach((row, i) => {
       const fact = facts.get(i)!;
-      if (fact.released && fact.paused === false && !fact.has_row && !repaired.has(`${row.bot}\n${row.name}\n${row.at.toISOString()}`)) survivors.push(i);
+      if (fact.released && fact.paused === false && !fact.has_row && !repaired.has(repairKey(row.bot, row.name, row.guild, row.at.toISOString()))) survivors.push(i);
     });
     const extra = new Map<number, { ran_since: boolean; payload_data: unknown; payload_guild: string | null }>();
     if (survivors.length) {
@@ -153,11 +156,23 @@ export class AlarmRepair {
           -- Bounded to the hour after the drop: bot_events is indexed by (bot, at), and an unbounded probe scanned days of a
           -- busy bot's rows per alarm (the page timed out in production). A chain that re-armed later has its next alarm in
           -- bot_schedules, which has_row covers.
-          exists (select 1 from bot_events ev where ev.bot = c.bot and ev.at > c.at and ev.at < c.at + interval '1 hour' and ev.kind = 'schedule' and ev.name = c.name) as ran_since,
+          exists (select 1 from bot_events ev where ev.bot = c.bot and ev.at > c.at and ev.at < c.at + interval '1 hour' and ev.kind = 'schedule' and ev.name = c.name and ev.guild is not distinct from c.guild) as ran_since,
           p.payload->'data' as payload_data, p.payload->>'guild' as payload_guild
-        from unnest($1::text[], $2::text[], $3::timestamptz[], $4::boolean[]) with ordinality as c(bot, name, at, need, i)
-        left join lateral (select pp.payload from bot_event_payloads pp where c.need and pp.bot = c.bot and pp.kind = 'schedule' and pp.name = c.name and pp.payload->>'once' = 'true' order by pp.at desc limit 1) p on true`,
-        [survivors.map(i => rows[i]!.bot), survivors.map(i => rows[i]!.name), survivors.map(i => rows[i]!.at_text), survivors.map(i => rows[i]!.data === null || rows[i]!.data === undefined)]);
+        from unnest($1::text[], $2::text[], $3::text[], $4::boolean[], $5::timestamptz[], $6::boolean[]) with ordinality as c(bot, name, guild, has_guild, at, need, i)
+        left join lateral (
+          select pp.payload from bot_event_payloads pp
+          where c.need and pp.bot = c.bot and pp.kind = 'schedule' and pp.name = c.name and pp.payload->>'once' = 'true'
+            and (not c.has_guild or pp.payload->>'guild' is not distinct from c.guild)
+          order by pp.at desc limit 1
+        ) p on true`,
+        [
+          survivors.map(i => rows[i]!.bot),
+          survivors.map(i => rows[i]!.name),
+          survivors.map(i => rows[i]!.guild),
+          survivors.map(i => rows[i]!.has_guild),
+          survivors.map(i => rows[i]!.at_text),
+          survivors.map(i => rows[i]!.data === null || rows[i]!.data === undefined),
+        ]);
       for (const row of found) extra.set(survivors[row.i - 1]!, row);
     }
 
@@ -172,26 +187,34 @@ export class AlarmRepair {
       const row = { ...base, ...facts.get(index)!, ...(extra.get(index) ?? { ran_since: false, payload_data: null, payload_guild: null }) } as CandidateRow;
       const droppedAt = row.at.toISOString();
       if (!row.released || row.paused !== false) { view.skipped.notLive++; continue; }
-      if (repaired.has(`${row.bot}\n${row.name}\n${droppedAt}`)) { view.skipped.repaired++; continue; }
-      if (row.has_row || row.ran_since) { view.skipped.rearmed++; continue; }
       const data = row.data !== null && row.data !== undefined ? row.data : row.payload_data ?? null;
-      const guild = row.guild ?? row.payload_guild ?? null;
+      // Only fall back to payload_guild when the drop predates guild recording (had no `guild` key at all);
+      // never overwrite an explicit `null` global alarm with another guild's payload.
+      const guild = row.has_guild ? row.guild : (row.payload_guild ?? null);
+      if (repaired.has(repairKey(row.bot, row.name, row.guild, droppedAt)) || repaired.has(repairKey(row.bot, row.name, guild, droppedAt))) { view.skipped.repaired++; continue; }
+      if (row.has_row || row.ran_since) { view.skipped.rearmed++; continue; }
       if (!options.dryRun) {
         const delayMs = ALARM_REPAIR_STAGGER.firstMs + (((cursor?.armed ?? 0) + view.armed) % ALARM_REPAIR_STAGGER.spreadSeconds) * ALARM_REPAIR_STAGGER.stepMs;
         const fireAt = new Date(Date.now() + delayMs);
+        let inserted: boolean;
         try {
-          await this.schedules.at(row.bot, row.name, delayMs, data ?? undefined, guild);
+          inserted = await this.schedules.atIfAbsent(row.bot, row.name, delayMs, data ?? undefined, guild);
         } catch (error) {
-          // The bot's alarms are full (SCHEDULE_LIMITS.alarmsPerBot), or the name is a manifest schedule's now: its words.
+          // The bot's alarms are full (SCHEDULE_LIMITS.alarmsPerBot), or another host rule refused it: its words.
           if (!(error instanceof HostError)) throw error;
           view.refused.push({ bot: row.bot, name: row.name, error: error.message });
+          continue;
+        }
+        if (!inserted) {
+          // The bot set a newer alarm/schedule of that name in the meantime: leave it untouched.
+          view.skipped.rearmed++;
           continue;
         }
         await this.db.query("insert into ops_events (kind, subject, detail, node) values ('alarm_repaired', $1, $2, $3)", [row.bot, {
           name: row.name, guild, droppedAt, repair: ALARM_CHAIN_REPAIR, fireAt: fireAt.toISOString(), hadData: data !== null,
           by: options.by, via: options.via, ...(options.reason ? { reason: scrub(options.reason, 1000) } : {}),
         }, this.node]);
-        console.log(JSON.stringify({ type: "alarm_repaired", repair: ALARM_CHAIN_REPAIR, bot: row.bot, name: row.name, droppedAt, fireAt: fireAt.toISOString() }));
+        console.log(JSON.stringify({ type: "alarm_repaired", repair: ALARM_CHAIN_REPAIR, bot: row.bot, name: row.name, guild, droppedAt, fireAt: fireAt.toISOString() }));
       }
       view.armed++;
       armed.push({ bot: row.bot, botName: row.bot_name, name: row.name, guild, droppedAt, reason: row.reason, drops: row.drops, hasData: data !== null });

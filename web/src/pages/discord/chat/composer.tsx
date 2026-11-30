@@ -159,7 +159,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
           <AttachButton onFiles={staged.add} label={t("Attach files for camel-builder")} />
         </div>
         <div className="grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
-          <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere]">
+          <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere] max-md:px-2.5 max-md:text-[15px]">
             {mirror(value, names)}
             {"​"}
           </div>
@@ -214,7 +214,7 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
                 send();
               }
             }}
-            className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent"
+            className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:whitespace-nowrap placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent max-md:px-2.5 max-md:text-[15px]"
           />
         </div>
         <button

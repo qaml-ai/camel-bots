@@ -1,4 +1,4 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -317,11 +317,18 @@ type Asking = AskFor & { settings: TestSetting[]; from: Element | null };
  * (`checking`) or the window is open another ask does nothing, so a second press can't publish past the offer. The
  * window gives the focus back to what had it at the press (the button was disabled meanwhile). Render `dialog`.
  */
-export function useTestSettingsOffer(bot: Bot): { ask: (ask: AskFor) => void; checking: boolean; dialog: ReactNode } {
+export function useTestSettingsOffer(bot: Bot): { ask: (ask: AskFor) => void; show: (ask: AskFor, settings: TestSetting[]) => void; checking: boolean; dialog: ReactNode } {
   const client = useQueryClient();
   const [checking, setChecking] = useState(false);
   const [asking, setAsking] = useState<Asking | null>(null);
   const busy = useRef(false);
+  const show = (wanted: AskFor, settings: TestSetting[]) => {
+    if (busy.current) return;
+    if (!settings.length) return void wanted.run([]).catch(() => {});
+    busy.current = true;
+    const from = wanted.from ?? (typeof document === "undefined" ? null : document.activeElement);
+    setAsking({ ...wanted, settings, from });
+  };
   const ask = (wanted: AskFor) => {
     if (busy.current) return;
     busy.current = true;
@@ -336,7 +343,7 @@ export function useTestSettingsOffer(bot: Bot): { ask: (ask: AskFor) => void; ch
     });
   };
   const close = () => { busy.current = false; setAsking(null); };
-  return { ask, checking, dialog: asking ? <PublishOfferWindow bot={bot} {...asking} onClose={close} /> : null };
+  return { ask, show, checking, dialog: asking ? <PublishOfferWindow bot={bot} {...asking} onClose={close} /> : null };
 }
 
 /** `useTestSettingsOffer`'s window: Discord's small window, its title the button's question, and the green action. */
@@ -366,15 +373,58 @@ const INSTALL_KEYS = 20;
  * says how that went on the way back (the bot page's `testSettings` return). Any other: `go([])` at once, as before;
  * one that comes back to pick its channel asks at that pick's confirm. `open({ title, action, go })`; render `dialog`.
  */
-export function useInstallOffer(bot: Bot | undefined): { open: (wanted: { title: string; action: string; go: (testSettings: string[]) => Promise<unknown> }) => void; checking: boolean; dialog: ReactNode } {
+export function useInstallOffer(bot: Bot | undefined): {
+  open: (wanted: { title: string; action: string; go: (testSettings: string[]) => Promise<unknown> }) => void;
+  checking: boolean;
+  /** True when prefetched queries already prove no test-settings dialog is needed, so callers can navigate directly. */
+  readyWithoutDialog: boolean;
+  dialog: ReactNode;
+} {
   const client = useQueryClient();
   const offer = useTestSettingsOffer(bot ?? ({} as Bot));
   const [steps, setSteps] = useState(false);
   const busy = useRef(false);
+  const releases = !!bot && (bot.releasedVersion === null || (!bot.bindings.length && bot.draftChanged));
+  const nextQuery = useQuery({
+    queryKey: keys.nextSteps(bot?.id ?? ""),
+    queryFn: () => api.nextSteps(bot!.id),
+    enabled: !!bot?.id && releases && typeof api.nextSteps === "function",
+    retry: false,
+  });
+  const needsOfferCheck = !!bot?.id && releases && nextQuery.data?.needsChannel === false;
+  const liveConfigQuery = useQuery({
+    queryKey: keys.config(bot?.id ?? "", false),
+    queryFn: () => api.botConfig(bot!.id, false),
+    enabled: needsOfferCheck && bot.releasedVersion !== null && typeof api.botConfig === "function",
+    retry: false,
+  });
+  const liveHasSchema = !!liveConfigQuery.data && Object.keys(liveConfigQuery.data.schema).length > 0;
+  const changesQ = useQuery({
+    queryKey: bot ? changesQuery(bot).queryKey : (["bots", "", "changes", ""] as const),
+    queryFn: () => api.changes(bot!.id),
+    enabled: needsOfferCheck && !liveHasSchema && (bot.releasedVersion === null || !liveConfigQuery.isPending) && typeof api.changes === "function",
+    retry: false,
+  });
+  const prefetchedSettings: TestSetting[] | null = !bot || !releases
+    ? []
+    : nextQuery.isError || (nextQuery.data && nextQuery.data.needsChannel !== false)
+      ? []
+      : needsOfferCheck
+        ? liveHasSchema || changesQ.isError
+          ? []
+          : changesQ.data
+            ? changesQ.data.testSettings
+            : null
+        : null;
   return {
     open: ({ title, action, go }) => {
-      const releases = !!bot && (bot.releasedVersion === null || (!bot.bindings.length && bot.draftChanged));
       if (!bot || !releases) return void go([]).catch(() => {});
+      // Fast synchronous path when prefetched queries are warm: keeps user-gesture activation intact for mobile/desktop browsers.
+      if (prefetchedSettings !== null) {
+        if (!prefetchedSettings.length) return void go([]).catch(() => {});
+        const from = typeof document === "undefined" ? null : document.activeElement;
+        return offer.show({ title, action, max: INSTALL_KEYS, from, run: chosen => go(chosen.map(setting => setting.key)) }, prefetchedSettings);
+      }
       if (busy.current) return;
       busy.current = true;
       // Read at the press, before anything disables the button: where the window gives the focus back. And one wait
@@ -391,6 +441,7 @@ export function useInstallOffer(bot: Bot | undefined): { open: (wanted: { title:
       });
     },
     checking: steps || offer.checking,
+    readyWithoutDialog: prefetchedSettings !== null && prefetchedSettings.length === 0,
     dialog: bot ? offer.dialog : null,
   };
 }

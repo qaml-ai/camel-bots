@@ -660,7 +660,10 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
       "published (of those bots, published a version), in_server (of those bots, currently bound to a server), " +
       `used_by_others_7d (of those bots, a visible use, ${VISIBLE}, by someone other than the owner in the seven days after the start: the used_by_others rule), ` +
       "builder_messages_7d (median messages per start, zeros included; null without starts), active_2_days (distinct people active on two or more UTC days), and answers (template only: counts by answer id, picked for the link's add-ons, typed for anything else; unanswered starts left out). " +
-      "Messages and activity use the start's UTC day and the next six. Recent starts are counted so far; wait seven days for their full window. Deleted bots lose their events and no longer count as made, published, installed or used. Use team true to check the team rollout.",
+      "Builder messages and active_2_days use the start's UTC day and the next six. " +
+      "any_published, any_in_server and any_other_user_7d count people with the same outcomes on the start's bot or any bot they created since the start. " +
+      "Across those bots, discord_active_7d and discord_active_2_days count people with visible non-scheduled use or a voice call on at least one or two distinct UTC days in the first seven days. Calls ending in error or credentials count only with utterances or speech time. " +
+      "Recent starts are counted so far; wait seven days for their full window. Deleted bots lose their events and no longer count as made, published, installed or used. Use team true to check the team rollout.",
     input: z.object({
       days: z.number().int().min(1).max(30).default(30).describe("Days of starts to compare (1 to 30; 30 by default)"),
       team: z.union([z.boolean(), z.enum(["true", "false"]).transform(value => value === "true")]).default(false)

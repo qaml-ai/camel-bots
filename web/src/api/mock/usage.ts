@@ -27,10 +27,10 @@ export function usageScenario(search: string): { scenario: UsageScenario; explic
   const known = USAGE_SCENARIOS.find(scenario => scenario === asked);
   return { scenario: known ?? "busy", explicit: !!known };
 }
-/** The five-bot scene turns the mock wallet on too, so the rail reads the selected usage. */
+/** The five-bot scene or a ?mockPaywall preview turns the mock wallet on too, so credits & paywall UI render cleanly. */
 export function poolWalletMode(search: string): string | null {
   const params = new URLSearchParams(search);
-  return params.get("mockCredits") ?? (params.get("mock") === "pool" ? String(SHAPES[usageScenario(search).scenario].balance) : null);
+  return params.get("mockCredits") ?? (params.get("mock") === "pool" ? String(SHAPES[usageScenario(search).scenario].balance) : params.has("mockPaywall") ? "0" : null);
 }
 
 /** Test-channel headers use the same builder spend as the selected moment's Credits row. */

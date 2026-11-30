@@ -176,3 +176,33 @@ test("OAuth token endpoints enforce a client's registered scopes even for pre-ex
   const deniedRefresh = await token(client, { grant_type: "refresh_token", refresh_token: granted.body.refresh_token });
   assert.equal(deniedRefresh.body.error, "invalid_scope");
 });
+
+test("OAuth /oauth/revoke enforces client ownership binding (RFC 7009) and consent awaits opsEvent", async () => {
+  const { oauth, register, code, exchange } = setup();
+  const clientA = register("bots");
+  const clientB = register("bots");
+
+  const grantA = await exchange(clientA, await code(clientA, { scope: "bots" }));
+  const grantB = await exchange(clientB, await code(clientB, { scope: "bots" }));
+  assert.equal(grantA.status, 200);
+  assert.equal(grantB.status, 200);
+
+  // Consent already awaited its mcp_consent ops_events write before returning the redirect.
+  const { rows: consentRows } = await db.query("select count(*)::int as n from ops_events where kind = 'mcp_consent' and subject = $1", [person.id]);
+  assert.ok(consentRows[0].n >= 2);
+
+  const revoke = (client: ReturnType<typeof register>, tok: string) => oauth.handle(new Request(`${ORIGIN}/oauth/revoke`, {
+    method: "POST",
+    body: new URLSearchParams({ client_id: client.client_id, token: tok }),
+  }));
+
+  // Client B presenting Client A's access or refresh token gets 200 OK (RFC 7009) but MUST NOT revoke Client A's grant.
+  assert.equal((await revoke(clientB, grantA.body.access_token))!.status, 200);
+  assert.equal((await revoke(clientB, grantA.body.refresh_token))!.status, 200);
+  assert.ok(await oauth.authenticate(`Bearer ${grantA.body.access_token}`), "Client A's access token still works after Client B attempted to revoke it");
+
+  // Client A revoking its own token ends Client A's grant and leaves Client B's grant intact.
+  assert.equal((await revoke(clientA, grantA.body.access_token))!.status, 200);
+  assert.equal(await oauth.authenticate(`Bearer ${grantA.body.access_token}`), undefined, "Client A's token is revoked");
+  assert.ok(await oauth.authenticate(`Bearer ${grantB.body.access_token}`), "Client B's grant stands");
+});

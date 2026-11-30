@@ -1,7 +1,7 @@
 import type { BotManifest } from "../types.ts";
 import type { Db } from "../db.ts";
 import { getVersionBlobStore, loadVersionPages } from "../app/version-blobs.ts";
-import { MAX_PAGE_PROBLEMS, MORE_PROBLEMS, PAGE_REFUSAL_BUDGET, checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
+import { MAX_PAGE_PROBLEMS, MORE_PROBLEMS, PAGE_REFUSAL_BUDGET, checkPageUserPaths, compilePage, pageIdOf, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
 import { isServerField, type ConfigSchema } from "../shared/bot-config.ts";
 import type { BotUi } from "../shared/bot-ui.ts";
 import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
@@ -65,15 +65,27 @@ type PagesProblem = { file: string; line: number; message: string; code: string;
 /** Thrown to end the checks across pages once they have said all they will. */
 class Full {}
 
+export function customPagePaths(files: Record<string, string>): string[] {
+  return Object.keys(files).filter(path => pageIdOf(path) !== null).sort();
+}
+
+export function exceedsCustomPageLimit(nextPaths: readonly string[], existingPaths: ReadonlySet<string>, maxPages: number) {
+  const paths = [...new Set(nextPaths)];
+  const added = paths.filter(path => !existingPaths.has(path));
+  return { exceeded: added.length > 0 && paths.length > maxPages, added, current: paths.length - added.length };
+}
+
 /** Compile against the loaded backend declaration, identically for checks, previews and releases. */
-export function compilePages(files: Record<string, string>, manifest: BotManifest) {
+export function compilePages(files: Record<string, string>, manifest: BotManifest, options?: { maxPages?: number; existingPages?: ReadonlySet<string> }) {
   const pages: PageTree[] = [];
   const compiled: Array<{ path: string; result: Extract<PageCompileResult, { ok: true }> }> = [];
   const problems: PagesProblem[] = [];
   const warnings: string[] = [];
   const entries = Object.entries(files).filter(([path]) => path.startsWith("ui/")).sort(([a], [b]) => a.localeCompare(b));
-  if (entries.length > PAGE_LIMITS.pages) {
-    problems.push({ file: entries[PAGE_LIMITS.pages][0], line: 1, code: "pages_limit", part: "Page", message: `A bot can have at most ${PAGE_LIMITS.pages} pages; combine or remove pages.` });
+  const max = options?.maxPages ?? PAGE_LIMITS.pages;
+  const checked = exceedsCustomPageLimit(entries.map(([path]) => path), options?.existingPages ?? new Set(), max);
+  if (checked.exceeded) {
+    problems.push({ file: checked.added.at(-1)!, line: 1, code: "pages_limit", part: "Page", message: `A bot can have at most ${max} pages; combine or remove pages.` });
     return { pages, problems, warnings };
   }
   if (!entries.length) entries.push(["ui/index.tsx", GENERATED_PAGE]);

@@ -23,12 +23,12 @@ export interface StatusLine {
 export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersion" | "draftChanged" | "app"> & Partial<Pick<Bot, "banned">>, appServers?: readonly string[]): StatusLine {
   // Banned by the team: that says it all. Nothing its owner does turns it back on or publishes it.
   if (bot.banned) return { text: translateText("Banned by the camelBots team."), dot: null, changes: null };
-  const changes = bot.releasedVersion !== null && bot.draftChanged ? "Unpublished changes" : null;
-  if (bot.app?.status === "deleted") return { text: "Discord app deleted", dot: "yellow", changes };
-  if (bot.app?.status === "needs_token") return { text: "Needs a new token", dot: "yellow", changes };
-  if (bot.app?.status === "disabled") return { text: "Discord app turned off", dot: "yellow", changes };
-  if (bot.status === "paused") return { text: "Paused", dot: null, changes };
-  if (bot.status === "draft") return { text: "Draft", dot: null, changes };
+  const changes = bot.releasedVersion !== null && bot.draftChanged ? translateText("Unpublished changes") : null;
+  if (bot.app?.status === "deleted") return { text: translateText("Discord app deleted"), dot: "yellow", changes };
+  if (bot.app?.status === "needs_token") return { text: translateText("Needs a new token"), dot: "yellow", changes };
+  if (bot.app?.status === "disabled") return { text: translateText("Discord app turned off"), dot: "yellow", changes };
+  if (bot.status === "paused") return { text: translateText("Paused"), dot: null, changes };
+  if (bot.status === "draft") return { text: translateText("Draft"), dot: null, changes };
   const unreached = bot.app && appServers ? bot.bindings.filter((binding) => !appServers.includes(binding.guildId)) : [];
   if (unreached.length) {
     const [first, ...rest] = unreached;
@@ -43,6 +43,6 @@ export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersi
     ? translateText("Live in {value1}{value2}", { value1: String(placeText(first)), value2: String((more ? ` +${more}` : "")) })
     : others
       ? translateText("Live in {value1}{value2}", { value1: otherServersText(others), value2: "" })
-      : "Live";
+      : translateText("Live");
   return { text, dot: "green", changes };
 }

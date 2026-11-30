@@ -8,28 +8,36 @@ export const shortDate = (iso: string, timeZone?: string, locale = "en-US") =>
 /**
  * The one line under "Show “Made with camelAI”" in a bot's Settings (docs/paid-credits.md): what it costs (the
  * server's `price`, which the switch sends back as `expect`), why it's off, or why it came back. With camelBot Plus,
- * it covers up to `plan.of` bots for free, and says how many are used.
+ * it covers up to `plan.of` bots for free and says how many are used. With camelBot Pro (`plan.of === null`), it covers
+ * all bots for free.
  */
 export function madeWithNote(madeWith: MadeWith, timeZone?: string, locale = "en-US"): string {
   const plan = madeWith.plan ?? null;
-  const room = plan !== null && plan.used < plan.of;
+  const isPro = plan !== null && plan.of === null;
+  const room = plan !== null && (plan.of === null || plan.used < plan.of);
   const number = (value: number) => new Intl.NumberFormat(locale).format(value);
-  if (madeWith.why === "plan") return plan
-    ? translate("Included in camelBot Plus ({used} of {total} bots).", { used: number(plan.used), total: number(plan.of) })
-    : translate("Included in camelBot Plus (up to 3 bots).");
+  if (madeWith.why === "plan") {
+    if (isPro) return "Included in camelBot Pro on all bots.";
+    return plan
+      ? translate("Included in camelBot Plus ({used} of {total} bots).", { used: number(plan.used), total: number(plan.of!) })
+      : translate("Included in camelBot Plus (up to 3 bots).");
+  }
   if (madeWith.why === "paid" && madeWith.until) {
-    return `${translate("Off until {date}.", { date: shortDate(madeWith.until, timeZone, locale) })} ${room ? translate("Then camelBot Plus covers it.") : translate("Renews from your credits.")}`;
+    const until = translate("Off until {date}.", { date: shortDate(madeWith.until, timeZone, locale) });
+    if (isPro) return `${until} Then camelBot Pro covers it.`;
+    return `${until} ${room ? translate("Then camelBot Plus covers it.") : translate("Renews from your credits.")}`;
   }
   if (madeWith.why === "paying") return translate("A payment for this bot is still going through. Try again in a few minutes.");
   if (madeWith.price === 0) {
-    if (plan && room) return translate("Turning it off is free with camelBot Plus. You've used {used} of {total} bots.", { used: number(plan.used), total: number(plan.of) });
+    if (isPro) return "Turning it off is free on all bots with camelBot Pro.";
+    if (plan && room) return translate("Turning it off is free with camelBot Plus. You've used {used} of {total} bots.", { used: number(plan.used), total: number(plan.of!) });
     // Switched back on with paid days left: off again costs nothing until they end.
     if (madeWith.until) return translate("Turning it off is free until {date}, then {credits} credits every 30 days.", { date: shortDate(madeWith.until, timeZone, locale), credits: number(100) });
     return translate("Turning it off is free.");
   }
-  const full = plan ? translate("camelBot Plus covers {count} bots, and all {count} are in use. ", { count: number(plan.of) }) : "";
+  const full = plan && plan.of !== null ? translate("camelBot Plus covers {count} bots, and all {count} are in use. ", { count: number(plan.of) }) : "";
   if (madeWith.why === "short") return `${full}${translate("It's back on. There weren't enough credits to renew it.")}`;
-  if (plan) return `${full}${translate("This one costs {credits} credits every 30 days.", { credits: number(100) })}`;
+  if (plan && plan.of !== null) return `${full}${translate("This one costs {credits} credits every 30 days.", { credits: number(100) })}`;
   return translate("Turning it off costs {credits} credits every 30 days for this bot. It's free on up to 3 bots with camelBot Plus.", { credits: number(100) });
 }
 

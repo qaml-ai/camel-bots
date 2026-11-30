@@ -16,6 +16,6 @@ export function LanguagePicker({ className, compact = false }: { className?: str
   return <div className={cn("inline-flex items-center gap-2 text-xs text-muted-foreground", className)}>
     <label htmlFor={id} className={compact ? "sr-only" : undefined}>{t("Language")}</label>
     <Select id={id} size="sm" value={locale} choices={CHOICES} onChange={next => setLocale(next as Locale)}
-      className={cn("w-auto", compact && "max-md:max-w-28")} />
+      className={cn("w-auto", compact && "max-md:max-w-[172px]")} />
   </div>;
 }

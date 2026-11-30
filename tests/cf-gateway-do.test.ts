@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   BoundedDispatchQueue,
+  DAY_MS,
   DEFAULT_WATCHDOG_INTERVAL_MS,
   DISPATCH_RETRY_DELAYS_MS,
   GatewayForwardError,
@@ -1418,12 +1419,41 @@ describe("shared gateway shard count", () => {
 
   it("the deploy's SHARED_SHARD_COUNT wins over a /start's count (a cron on the code before, during the rollout)", async () => {
     const { sockets, options } = mockSockets();
-    const gatewayDo = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0"), { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "3" }, options);
-    const res = await gatewayDo.fetch(new Request("https://do/start", { method: "POST", body: JSON.stringify({ shardId: 0, totalShards: 1 }) }));
+    const gatewayDo = new SharedGatewayDO(
+      new MockDurableObjectState("shared-shard-0"),
+      { DISCORD_TOKEN: "tok", SHARED_SHARD_COUNT: "3", INTERNAL_SECRET: "sec" },
+      options,
+    );
+    const res = await gatewayDo.fetch(
+      new Request("https://do/start", {
+        method: "POST",
+        headers: { "x-internal-secret": "sec", "content-type": "application/json" },
+        body: JSON.stringify({ shardId: 0, totalShards: 1 }),
+      }),
+    );
     assert.equal(res.status, 200);
     hello(sockets[0]!);
     assertIdentifies(sockets[0]!, [0, 3]);
     assert.equal(gatewayDo.controller.status().totalShards, 3);
+  });
+
+  it("fails closed with 503 when SharedGatewayDO has no INTERNAL_SECRET and rejects wrong secret with 403", async () => {
+    const unconfigured = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0"), { DISCORD_TOKEN: "tok" });
+    assert.equal((await unconfigured.fetch(new Request("https://do/status"))).status, 503);
+
+    const configured = new SharedGatewayDO(new MockDurableObjectState("shared-shard-0"), {
+      DISCORD_TOKEN: "tok",
+      INTERNAL_SECRET: "shared-sec",
+    });
+    assert.equal((await configured.fetch(new Request("https://do/status"))).status, 403);
+    assert.equal(
+      (await configured.fetch(new Request("https://do/status", { headers: { "x-internal-secret": "wrong" } }))).status,
+      403,
+    );
+    assert.equal(
+      (await configured.fetch(new Request("https://do/status", { headers: { "x-internal-secret": "shared-sec" } }))).status,
+      200,
+    );
   });
 
   it("configuredShardCount reads a number or a string, and anything else as unset", () => {
@@ -2875,7 +2905,7 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
   it("reads a member's presence for ctx.discord.getPresence: as kept, else by asking Discord over op 8", async () => {
     const ctx = new MockDurableObjectState("app-pool-0");
     const sockets: MockWebSocket[] = [];
-    const poolDo = new AppGatewayPoolDO(ctx, { APP_POOL_COUNT: "1" }, {
+    const poolDo = new AppGatewayPoolDO(ctx, { APP_POOL_COUNT: "1", INTERNAL_SECRET: "pool-sec" }, {
       useInternalTimers: false,
       jitter: false,
       onDispatch: () => {},
@@ -2887,7 +2917,7 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     });
     const read = async (applicationId: string, guild: string, user: string) => (await (await poolDo.fetch(new Request("https://do/presence/read", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-internal-secret": "pool-sec" },
       body: JSON.stringify({ applicationId, guild, user }),
     }))).json()) as { ok?: boolean; presence?: { status: string }; error?: string; notHere?: boolean };
 
@@ -2957,7 +2987,7 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
 
     const poolDo1 = new AppGatewayPoolDO(
       ctx1,
-      { APP_POOL_COUNT: "16" },
+      { APP_POOL_COUNT: "16", INTERNAL_SECRET: "pool-sec" },
       {
         useInternalTimers: false,
         jitter: false,
@@ -2969,7 +2999,7 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     const res = await poolDo1.fetch(
       new Request("https://do/reconcile", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-internal-secret": "pool-sec" },
         body: JSON.stringify({
           poolIndex: 5,
           poolCount: 16,
@@ -3207,14 +3237,17 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.deepEqual(op9Delays, [1_000, 1_000, 2_000, 4_000]);
   });
 
-  it("clears presence on Discord when transitioning to null and deletes app_budget:<id> on app removal", async () => {
+  it("clears presence on Discord when transitioning to null and retains pruned app_budget:<id> on app removal until expired", async () => {
     const storage = new MockDurableObjectStorage();
     const ctx = new MockDurableObjectState("app-pool-0", storage);
     const sockets: MockWebSocket[] = [];
+    let clock = 1_700_000_000_000;
     const pool = new AppGatewayPoolController({
       storage,
       waitUntil: (p) => ctx.waitUntil(p),
       poolCount: 1,
+      identifiesPerDay: 2,
+      now: () => clock,
       useInternalTimers: false,
       jitter: false,
       createWebSocket: (url) => { const ws = new MockWebSocket(url); sockets.push(ws); return ws; },
@@ -3245,7 +3278,7 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
 
     // Verify app_budget keys were persisted during IDENTIFY.
     assert.ok(await storage.get("app_budget:1"));
-    assert.ok(await storage.get("app_budget:2"));
+    assert.deepEqual(await storage.get("app_budget:2"), { identifies: [clock], exhaustedUntil: null });
 
     // 1. Clearing presence via reconcile() sends OP 3 clear payload on live socket.
     const sentBeforeA = wsA.sent.length;
@@ -3274,12 +3307,53 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     pool.setPresence("2", null);
     assert.equal(wsB.sent.length, sentBeforeB + 1);
 
-    // 3. Removing app 2 deletes both app_session:2 and app_budget:2 from DO storage.
+    // 3. Removing app 2 deletes app_session:2, but RETAINS recent app_budget:2 so flapping cannot reset the daily cap!
+    const firstIdentifyAt = clock;
     const removed = await pool.reconcile([{ ...specA, presence: null }], { complete: true });
     assert.deepEqual(removed.removed, ["2"]);
     assert.equal(await storage.get("app_session:2"), undefined);
-    assert.equal(await storage.get("app_budget:2"), undefined);
+    assert.deepEqual(
+      await storage.get("app_budget:2"),
+      { identifies: [firstIdentifyAt], exhaustedUntil: null },
+      "recent app_budget must be retained across app removal to prevent flapping budget reset",
+    );
     assert.ok(await storage.get("app_session:1"), "remaining app session preserved");
     assert.ok(await storage.get("app_budget:1"), "remaining app budget preserved");
+
+    // 4. Re-adding app 2 preserves its prior IDENTIFY count; spending the 2nd IDENTIFY and flapping again exhausts it.
+    clock += 1_000;
+    const secondIdentifyAt = clock;
+    await pool.reconcile([{ ...specA, presence: null }, specB], { complete: true });
+    const wsB2 = sockets.at(-1)!;
+    wsB2.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    await ctx.flush();
+    assert.deepEqual(await storage.get("app_budget:2"), {
+      identifies: [firstIdentifyAt, secondIdentifyAt],
+      exhaustedUntil: null,
+    });
+
+    // 5. After >24h with no recent entries, removing app 2 deletes app_budget:2 cleanly.
+    clock += DAY_MS + 1_000;
+    await pool.reconcile([{ ...specA, presence: null }], { complete: true });
+    assert.equal(await storage.get("app_budget:2"), undefined, "expired app_budget is deleted when empty");
+  });
+
+  it("fails closed with 503 when AppGatewayPoolDO has no INTERNAL_SECRET and rejects wrong secret with 403", async () => {
+    const unconfigured = new AppGatewayPoolDO(new MockDurableObjectState("app-pool-0"), { APP_POOL_COUNT: "1" });
+    assert.equal((await unconfigured.fetch(new Request("https://do/status"))).status, 503);
+
+    const configured = new AppGatewayPoolDO(new MockDurableObjectState("app-pool-0"), {
+      APP_POOL_COUNT: "1",
+      INTERNAL_SECRET: "pool-sec",
+    });
+    assert.equal((await configured.fetch(new Request("https://do/status"))).status, 403);
+    assert.equal(
+      (await configured.fetch(new Request("https://do/status", { headers: { "x-internal-secret": "wrong" } }))).status,
+      403,
+    );
+    assert.equal(
+      (await configured.fetch(new Request("https://do/status", { headers: { "x-internal-secret": "pool-sec" } }))).status,
+      200,
+    );
   });
 });

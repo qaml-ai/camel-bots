@@ -892,7 +892,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free on all bots with camelBot Pro and up to 3 bots with camelBot Plus. Other bots cost 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
         put: operations["putApiBotsBy_idMadewith"];
         post?: never;
         delete?: never;
@@ -2583,9 +2583,16 @@ export interface components {
                 message: string;
                 /** @description draft_invalid: what check found */
                 problems?: components["schemas"]["Problem"][];
+                /** @enum {string} */
+                resource?: "bot" | "byob" | "server" | "schedule" | "page" | "collaborator" | "public_link" | "capacity";
+                /** @enum {string} */
+                tier?: "free" | "plus" | "pro";
+                /** @enum {string|null} */
+                requiredTier?: "plus" | "pro" | null;
+                current?: number;
                 /** @description Transfer accept only. The recipient’s total including this bot. */
                 count?: number;
-                /** @description Transfer accept only. The applicable cap. */
+                /** @description The applicable cap. */
                 limit?: number;
                 /** @description Transfer accept only. This bot’s contribution to the applicable cap. */
                 adds?: number;
@@ -2608,7 +2615,33 @@ export interface components {
                 field?: string;
             };
         };
+        TierLimits: {
+            /** @enum {string} */
+            tier: "free" | "plus" | "pro";
+            name: string;
+            priceUsd: number;
+            monthlyCredits: number;
+            welcomeCredits: number;
+            welcomeDays: number;
+            maxLiveBots: number;
+            maxByobApps: number;
+            maxServersPerBot: number | null;
+            publicLinksAllowed: boolean;
+            madeWithFreeBots: number | null;
+            maxSchedulesPerBot: number;
+            maxPagesPerBot: number;
+            maxCollaboratorsPerBot: number;
+            /** @enum {string} */
+            capacityLabel: "Standard" | "High" | "Scale";
+            sqliteMaxDailyRowsWritten: number;
+            sqliteMaxDailyRowsRead: number;
+            sqliteMaxEventRowsRead: number;
+            sqliteMaxStorageBytes: number;
+        };
         Me: {
+            /** @enum {string} */
+            tier?: "free" | "plus" | "pro";
+            tierLimits?: components["schemas"]["TierLimits"];
             id: string;
             name: string;
             avatarUrl: string | null;
@@ -2667,6 +2700,10 @@ export interface components {
                 balance: number | null;
                 /** @description Their monthly plan while it lasts; null: none, or not read just now */
                 plan: {
+                    /** @enum {string} */
+                    tier: "plus" | "pro";
+                    /** @enum {string} */
+                    provider: "discord" | "stripe";
                     /** @description This month's plan credits left */
                     left: number;
                     /** @description When the next month's credits come (ISO time); null when the plan ends instead */
@@ -2682,7 +2719,13 @@ export interface components {
                     pack1000: string;
                     pack2500: string;
                     plan: string;
+                    pro?: string;
                 };
+                /**
+                 * @description Whether free AI resets daily (day) or monthly on the 1st UTC (month)
+                 * @enum {string}
+                 */
+                freePeriod?: "day" | "month";
             };
         };
         OpsRows: {
@@ -2744,9 +2787,9 @@ export interface components {
             /** @enum {string} */
             action: "shown" | "buy" | "invite";
             /** @enum {string} */
-            trigger: "out" | "low" | "menu" | "gift" | "made_with" | "referrals";
+            trigger: "out" | "low" | "menu" | "gift" | "made_with" | "referrals" | "bot_limit" | "byob_limit" | "server_limit" | "schedule_limit" | "page_limit" | "collaborator_limit" | "public_link_limit" | "capacity_limit";
             /** @enum {string} */
-            product?: "pack500" | "pack1000" | "pack2500" | "plan";
+            product?: "pack500" | "pack1000" | "pack2500" | "plan" | "pro";
         };
         AnnouncementEvent: {
             /**
@@ -2983,26 +3026,26 @@ export interface components {
             /** @description Its About me ends with "Made with camelAI · bots.camelai.com" in Discord */
             shown: boolean;
             /**
-             * @description plan: off, one of the bots the owner's camelBot Plus covers (3 at most); paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on
+             * @description plan: off, one of the bots the owner's plan covers; paid: switched off and paid for until `until`, renewed from credits before then; short: back on, since a renewal found too few credits; paying: on, with a payment for it still going through (a few minutes; try again then); shown: on
              * @enum {string}
              */
             why: "plan" | "paid" | "shown" | "short" | "paying";
             /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
             until: string | null;
-            /** @description With camelBot Plus: switching a bot off is free while used is under of, then it costs as without the plan. null: no plan */
+            /** @description Plus covers up to three bots. Pro covers all bots. Null when the owner has no plan. */
             plan: {
-                /** @description How many of the owner's bots their camelBot Plus covers now (this one too, when it's one) */
+                /** @description How many of the owner's bots their plan covers now (this one too, when it's one) */
                 used: number;
-                /** @description How many it covers at most */
-                of: number;
+                /** @description How many bots the plan covers. Null for unlimited. */
+                of: number | null;
             } | null;
             /** @description What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect` */
             price: 0 | 100;
-            /** @description Where credits and camelBot Plus are sold (Discord's store page) */
+            /** @description Discord store for credit packs and subscriptions */
             storeUrl: string;
         };
         SetMadeWith: {
-            /** @description false takes the line off: free on up to 3 bots with camelBot Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
+            /** @description false takes the line off: free on all bots with Pro or up to 3 with Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
             shown: boolean;
             /** @description With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now */
             expect?: 0 | 100;
@@ -3460,14 +3503,32 @@ export interface components {
             arm: "template" | "control";
             botId: string | null;
         };
+        /** @description Exactly one of name and appId */
         StartTemplate: {
             /** @description Its name: numbered (name-2, …) when the user has a bot by that name */
-            name: string;
+            name?: string;
             description: string;
             avatarEmoji?: string;
             avatarColor?: string;
+            /** @description On the camel app: a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most) */
+            picture?: string;
+            /** @description Under this Discord app of the user's (ready, and running no other bot) from the start: named after the app */
+            appId?: string;
+            /** @description Save its look in Discord on the camel app (default true) */
+            look?: boolean;
+            /** @description Discord profile avatar when no picture was uploaded */
+            lookAvatar?: string;
+            /** @description Its About me in Discord */
+            lookBio?: string;
             /** @description The known picked add-ons' sentences, one per line, resolved by the web's start screen */
             pickedMessage?: string;
+            /** @description Optional customization asked for on the Quick-Start screen */
+            customization?: string;
+            /**
+             * @description The web app's active locale when starting the template
+             * @enum {string}
+             */
+            locale?: "en" | "es" | "pt-BR" | "fr" | "de" | "ja" | "hi";
         };
         TemplateStarted: {
             bot: components["schemas"]["Bot"];
@@ -5049,6 +5110,8 @@ export interface components {
         CreditsToday: {
             day: string;
             resetsAt: string;
+            /** @enum {string} */
+            period?: "day" | "month";
             balance: number | null;
             pools: {
                 pool: string;
@@ -5103,6 +5166,8 @@ export interface components {
             today: {
                 day: string;
                 resetsAt: string;
+                /** @enum {string} */
+                period?: "day" | "month";
                 pools: {
                     pool: string;
                     freeCredits: number;

@@ -19,6 +19,7 @@
  *   `POST /stop`, and `GET /status`.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { PresenceFeed, Presences, presencesOff } from "../../src/discord/presences.ts";
 import { VoiceStates, type VoiceChange, type VoiceOccupant } from "../../src/discord/server-events.ts";
 import { HostError } from "../../src/discord/manage.ts";
@@ -441,6 +442,7 @@ export class AppGatewayPoolController {
   #stopGeneration = 0;
   #reconcileLock: Promise<unknown> | null = null;
   #lastReconcileAt: number | null = null;
+  #lastBudgetSweepAt: number | null = null;
   #alarmScheduledAt: number | null = null;
 
   readonly #connections = new Map<string, ManagedAppConnection>();
@@ -680,7 +682,19 @@ export class AppGatewayPoolController {
       }
       this.#teardownConnection(conn, 1000, "removed");
       this.#connections.delete(appId);
-      await this.#storage.delete([sessionStorageKey(appId), budgetStorageKey(appId)]);
+      await this.#storage.delete(sessionStorageKey(appId));
+      // Retain pruned daily IDENTIFY budget so flapping apps (removed and re-added) cannot reset their 50/day cap.
+      const now = this.#now();
+      const recentIdentifies = conn.identifies.filter((t) => t > now - DAY_MS);
+      const exhaustedUntil = conn.exhaustedUntil !== null && conn.exhaustedUntil > now ? conn.exhaustedUntil : null;
+      if (recentIdentifies.length > 0 || exhaustedUntil !== null) {
+        await this.#storage.put(budgetStorageKey(appId), {
+          identifies: recentIdentifies,
+          exhaustedUntil,
+        } satisfies PersistedAppBudget);
+      } else {
+        await this.#storage.delete(budgetStorageKey(appId));
+      }
       removed.push(appId);
     }
     if (unresolved.size > 0) {
@@ -806,6 +820,14 @@ export class AppGatewayPoolController {
       }
     }
 
+    if (
+      typeof this.#storage.list === "function" &&
+      (this.#lastBudgetSweepAt === null || now - this.#lastBudgetSweepAt >= 60 * 60_000)
+    ) {
+      this.#lastBudgetSweepAt = now;
+      await this.#sweepExpiredBudgets(now).catch(() => {});
+    }
+
     const dueReconnects: ManagedAppConnection[] = [];
     for (const conn of this.#connections.values()) {
       // Retry any state / 4004 / 4014 report that previously failed transiently, or flush a deferred reconnecting report once due.
@@ -913,6 +935,17 @@ export class AppGatewayPoolController {
       if (error instanceof HostError) return { ok: false, error: error.message };
       throw error;
     }
+  }
+
+  /** Complete voice channel occupant snapshot from an app's stateful VoiceStates, or null when unseeded. */
+  channelOccupants(
+    applicationId: string,
+    guild: string,
+    channel: string,
+  ): { found: boolean; occupants: VoiceOccupant[] | null } {
+    const conn = this.#connections.get(applicationId);
+    if (!conn) return { found: false, occupants: null };
+    return { found: true, occupants: conn.voiceStates.channelOccupants(guild, channel) };
   }
 
   /** Sends a gateway command (e.g. OP 4 voice state or OP 8 guild members) on a BYO app's live socket. */
@@ -1557,6 +1590,26 @@ export class AppGatewayPoolController {
     }
   }
 
+  async #sweepExpiredBudgets(now: number): Promise<void> {
+    if (typeof this.#storage.list !== "function") return;
+    const entries = await this.#storage.list<PersistedAppBudget>({ prefix: BUDGET_PREFIX });
+    const expiredKeys: string[] = [];
+    for (const [key, value] of entries) {
+      if (!key.startsWith(BUDGET_PREFIX)) continue;
+      const appId = key.slice(BUDGET_PREFIX.length);
+      if (this.#connections.has(appId)) continue;
+      const hasRecent =
+        Array.isArray(value?.identifies) && value.identifies.some((t) => typeof t === "number" && t > now - DAY_MS);
+      const stillExhausted = typeof value?.exhaustedUntil === "number" && value.exhaustedUntil > now;
+      if (!hasRecent && !stillExhausted) {
+        expiredKeys.push(key);
+      }
+    }
+    if (expiredKeys.length > 0) {
+      await this.#storage.delete(expiredKeys);
+    }
+  }
+
   /** Spends one IDENTIFY of the app's daily budget, or marks it exhausted until the oldest one ages out. Persisted. */
   #consumeIdentifyBudget(conn: ManagedAppConnection): boolean {
     const now = this.#now();
@@ -1863,8 +1916,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isAuthorized(request: Request, secret?: string): boolean {
-  if (!secret) return true;
-  return request.headers.get("x-internal-secret") === secret;
+  const provided = request.headers.get("x-internal-secret");
+  if (!provided || !secret) return false;
+  return timingSafeEqual(
+    createHash("sha256").update(provided).digest(),
+    createHash("sha256").update(secret).digest(),
+  );
 }
 
 /**
@@ -1918,6 +1975,9 @@ export class AppGatewayPoolDO {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (!this.#env.INTERNAL_SECRET) {
+      return jsonResponse({ error: "gateway_unavailable" }, 503);
+    }
     if (!isAuthorized(request, this.#env.INTERNAL_SECRET)) {
       return jsonResponse({ error: "forbidden" }, 403);
     }
@@ -1989,6 +2049,29 @@ export class AppGatewayPoolDO {
         return jsonResponse({ ok: false, error: "a presence read takes an app, a server and a user" }, 400);
       }
       return jsonResponse(await this.controller.readPresence(body.applicationId, body.guild, body.user));
+    }
+
+    if (request.method === "POST" && pathname === "/voice/occupants") {
+      await this.controller.load();
+      const body = (await request.json().catch(() => null)) as {
+        applicationId?: unknown;
+        guild?: unknown;
+        channel?: unknown;
+      } | null;
+      if (
+        typeof body?.applicationId !== "string" ||
+        typeof body.guild !== "string" ||
+        typeof body.channel !== "string"
+      ) {
+        return jsonResponse({ ok: false, error: "invalid_voice_occupants_query" }, 400);
+      }
+      const res = this.controller.channelOccupants(body.applicationId, body.guild, body.channel);
+      if (!res.found) return jsonResponse({ ok: false, error: "app_not_found" }, 404);
+      return jsonResponse({
+        ok: true,
+        complete: res.occupants !== null,
+        ...(res.occupants !== null ? { occupants: res.occupants } : {}),
+      });
     }
 
     if (request.method === "POST" && pathname === "/command") {

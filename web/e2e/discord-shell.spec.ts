@@ -108,7 +108,7 @@ test("the bolt owns the ring and card; out bots retain live dots and only AI bot
   await bolt.hover();
   await expect(card).toContainText("Your bots are still online, and anything that doesn't use AI still works.");
   await card.getByRole("button", { name: "Buy credits" }).click();
-  await expect(page.getByRole("dialog", { name: "Get more AI" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Plans & credits" })).toBeVisible();
 });
 
 test("the account menu keeps its shape and Buy credits row across the pool moments", async ({ page }) => {

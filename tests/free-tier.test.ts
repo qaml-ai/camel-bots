@@ -5,7 +5,8 @@ import { PGlite } from "@electric-sql/pglite";
 import type pg from "pg";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { creditsOfCostUsd } from "../src/shared/paywall.ts";
-import { dailyAllowanceSql } from "../src/app/creator-sql.ts";
+import { readOnlyDb } from "../src/app/money-tick.ts";
+import { activeOwnerTier, dailyAllowanceSql, hasPurchasesSchema } from "../src/app/creator-sql.ts";
 import { EndUserCredits, microUsd } from "../src/app/credits.ts";
 import { CamelRunError } from "../src/app/camelrun.ts";
 import { FreeTierAllowances, FREE_TIER_ROUND_MS, FREE_TIER_WRITES } from "../src/app/free-tier.ts";
@@ -288,4 +289,18 @@ test("team accounts receive $1,000/day allowances on configure and round without
   const countAfterConfigure = writes.length;
   await round.round();
   assert.equal(writes.length, countAfterConfigure, "team allowances stay converged across free-tier rounds");
+});
+
+test("monthly rollout also previews and applies on a schema without purchases", async () => {
+  const credits = new EndUserCredits({ ...fixture().credits.options, monthlyFreeTier: "on" });
+  const owner = await person();
+  const dry = readOnlyDb(db);
+  assert.equal(await hasPurchasesSchema(dry), false);
+  assert.equal(await activeOwnerTier(dry, owner, made), "free");
+  const round = new FreeTierAllowances(credits, undefined, () => made);
+  assert.equal((await round.preview(dry)).wouldApply, 1);
+  await round.round();
+  assert.equal((await round.preview(dry)).due, 0);
+  const { rows: [applied] } = await query("select pool_version, builder, bot from credit_allowances where user_id=$1", [owner]);
+  assert.deepEqual([applied.pool_version, Number(applied.builder), Number(applied.bot)], [2, 571429, 571429]);
 });

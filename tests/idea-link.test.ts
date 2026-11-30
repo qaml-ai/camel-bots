@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { cleanIdea, cleanRef, MAX_IDEA } from "../src/api/ideas.ts";
-import { MAX_START_ADD_LENGTH, startPath } from "../src/shared/create-flow-steps.ts";
+import { MAX_START_ADD_LENGTH, startLang, startPath } from "../src/shared/create-flow-steps.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -42,7 +42,16 @@ test("an idea from a link is plain text, cut to 2,000 characters; a ref is a sho
   for (const bad of ["", "a b", "x".repeat(65), "<b>", "a/b", null]) assert.equal(cleanRef(bad), null);
 });
 
-test("a link's start screen (for) and add-ons (add) are kept for the create flow as the web app reads them, and nothing else", () => {
+test("start languages accept two-letter languages and optional letter or numeric regions", () => {
+  for (const [input, tag] of [[" pt-br ", "pt-BR"], ["PT-BR", "pt-BR"], ["ES", "es"], ["es-419", "es-419"]]) {
+    assert.equal(startLang(input), tag);
+  }
+  for (const bad of [null, undefined, "", "  ", "eng", "e", "en_US", "zh-Hant-TW", "es-41", "en-4a1", "fr&add=x"]) {
+    assert.equal(startLang(bad), null);
+  }
+});
+
+test("a link keeps its start screen, add-ons and language as the web app reads them", () => {
   const path = (query: string) => startPath(new URLSearchParams(query));
   const ids = (count: number) => Array.from({ length: count }, (_, i) => `a${i}`).join(",");
   assert.equal(path(""), "/new");
@@ -50,6 +59,11 @@ test("a link's start screen (for) and add-ons (add) are kept for the create flow
   assert.equal(path("for=voice"), "/new?for=voice");
   assert.equal(path("for=Moderation&add=Embeds,purge&ref=seo"), "/new?for=moderation&add=embeds,purge");
   assert.equal(path("add=embeds"), "/new?add=embeds");
+  assert.equal(path("lang=ja"), "/new?lang=ja");
+  assert.equal(path("lang=PT-br&for=voice"), "/new?for=voice&lang=pt-BR");
+  assert.equal(path("lang=ES&add=embeds,purge&for=moderation"), "/new?for=moderation&add=embeds,purge&lang=es");
+  assert.equal(path("lang=fr&lang=ES-419"), "/new?lang=es-419");
+  assert.equal(path("for=voice&lang=es&lang=es_419"), "/new?for=voice");
   // Trimmed; each add-on id on its own: a trailing comma, spaces, empty or ill-formed items drop only themselves.
   assert.equal(path("for=%20moderation%20&add=embeds,purge,"), "/new?for=moderation&add=embeds,purge");
   assert.equal(path("for=moderation&add=embeds,%20purge"), "/new?for=moderation&add=embeds,purge");

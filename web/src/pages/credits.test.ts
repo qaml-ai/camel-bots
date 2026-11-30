@@ -116,3 +116,44 @@ for (const balance of [180, 0]) test(`the bots row warns while free AI remains, 
   expect(html.match(/>Buy credits</g)).toHaveLength(2); // Balance and the shared pool row.
   expect(html.match(/>39 used</g)).toHaveLength(2); // Pool and bot have the same unit.
 });
+
+test("renders compact plan summary with progressive disclosure, keeping AI usage front and center with zero jargon", () => {
+  const freeHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, { ledger, today: null, tier: "free", older: [], onOlder: () => {}, now: NOW })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["Your plan", "Free", "Free forever", "1 live bot · Up to 2 servers per bot · Standard bot capacity", "See all limits", "Upgrade plan"]) {
+    expect(freeHtml).toContain(text);
+  }
+  expect(freeHtml).not.toContain("Compare everything included");
+  expect(freeHtml).not.toMatch(/durable object|sqlite|shard|entitlement|\bbyob\b/i);
+
+  const plusHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, { ledger, today: null, tier: "plus", older: [], onOlder: () => {}, now: NOW })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["camelBot Plus", "Up to 3 live bots · Up to 10 servers per bot · High bot capacity", "Upgrade to Pro"]) {
+    expect(plusHtml).toContain(text);
+  }
+
+  const proHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, { ledger, today: null, tier: "pro", older: [], onOlder: () => {}, now: NOW })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["camelBot Pro", "Up to 10 live bots · Unlimited servers · Scale bot capacity"]) {
+    expect(proHtml).toContain(text);
+  }
+  expect(proHtml).not.toContain("Upgrade plan");
+  expect(proHtml).not.toContain("Upgrade to Pro");
+
+  const monthlyHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, {
+      ledger: { ...ledger, today: { ...ledger.today!, resetsAt: "2026-12-01T00:00:00.000Z", period: "month" } },
+      today: null,
+      tier: "plus",
+      older: [],
+      onOlder: () => {},
+      now: Date.parse("2026-11-13T00:00:00Z"),
+    })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["Free AI this month", "Resets in 18d", "Free accounts include 100 AI credits a month", "Monthly plan credits. Ends Dec 1."]) {
+    expect(monthlyHtml).toContain(text);
+  }
+});

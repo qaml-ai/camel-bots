@@ -192,6 +192,10 @@ import {
 } from "../../src/app/credits.ts";
 import { CreditLedger } from "../../src/app/credit-ledger.ts";
 import { parseCreditSkus, type PaidCredits } from "../../src/app/credit-skus.ts";
+import { StripePurchases } from "../../src/app/stripe-purchases.ts";
+import { StripeClient, parseStripePrices } from "../../src/app/stripe-client.ts";
+import { TierGates } from "../../src/app/tier-gates.ts";
+import { parseRolloutMode, type TierRolloutMode } from "../../src/shared/tiers.ts";
 import { Purchases } from "../../src/app/purchases.ts";
 import { BuilderDm } from "../../src/app/builder-dm.ts";
 import { MadeWithOff } from "../../src/app/made-with-off.ts";
@@ -590,6 +594,14 @@ export interface WorkerEnv {
   REFERRALS?: string;
   REFERRALS_MONTHLY_USD?: string;
   CREDIT_SKUS?: string;
+  MONTHLY_FREE_TIER?: string;
+  MONTHLY_FREE_TIER_CUTOFF?: string;
+  TIER_GATES?: string;
+  STRIPE_CHECKOUT?: string;
+  STRIPE_PRICES?: string;
+  STRIPE_PORTAL_CONFIGURATION?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
   SHARED_SHARD_COUNT?: string;
   APP_GATEWAY_POOLS?: string;
   APP_POOL_COUNT?: string;
@@ -1204,16 +1216,16 @@ export class WorkerInbox {
       `update event_inbox e
        set node = $2,
            session = $3,
-           attempts = case when $6::int is not null and e.attempts = $6::int then e.attempts + 1 else e.attempts end,
+           attempts = case when ($6::int is not null and e.attempts = $6::int) or ($6::int is null and e.session is null)
+                           then e.attempts + 1 else e.attempts end,
            due_at = now() + $4 * interval '1 millisecond'
        where e.key = $1 and e.done_at is null
          and ($5::boolean or e.session is null or not exists (
            select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
-         and ($6::int is null or (
-           e.attempts in ($6::int, $6::int + 1)
-           and (case when e.attempts = $6::int then e.attempts + 1 else e.attempts end) <= $7::int
-           and e.created_at > now() - $8 * interval '1 millisecond'
-         ))
+         and (case when ($6::int is not null and e.attempts = $6::int) or ($6::int is null and e.session is null)
+                   then e.attempts + 1 else e.attempts end) <= $7::int
+         and e.created_at > now() - $8 * interval '1 millisecond'
+         and ($6::int is null or e.attempts in ($6::int, $6::int + 1))
        returning e.events, e.attempts`,
       [
         key,
@@ -1396,6 +1408,8 @@ export interface WorkerNode {
   readonly previewFiles?: PreviewFiles;
   readonly credits?: EndUserCredits;
   readonly purchases?: Purchases;
+  readonly stripePurchases?: StripePurchases;
+  readonly madeWithOff?: MadeWithOff;
   readonly ai?: CamelRunAi;
   readonly agents?: BotAgents;
   readonly turns?: Turns;
@@ -1822,6 +1836,16 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   } catch {
     paidSkus = null;
   }
+  let stripePrices: ReturnType<typeof parseStripePrices> = null;
+  let stripeMode: TierRolloutMode = "off";
+  let monthlyFreeTier: TierRolloutMode = "off";
+  let tierGatesMode: TierRolloutMode = "off";
+  try { monthlyFreeTier = parseRolloutMode(env.MONTHLY_FREE_TIER, "off"); } catch { console.error("Invalid MONTHLY_FREE_TIER"); }
+  try { tierGatesMode = parseRolloutMode(env.TIER_GATES, "off"); } catch { console.error("Invalid TIER_GATES"); }
+  if (env.STRIPE_SECRET_KEY) {
+    try { stripePrices = parseStripePrices(env.STRIPE_PRICES); } catch { console.error("Invalid STRIPE_PRICES"); }
+    try { stripeMode = parseRolloutMode(env.STRIPE_CHECKOUT, "off"); } catch { console.error("Invalid STRIPE_CHECKOUT"); }
+  }
   const paidOn = paidSkus !== null;
   const opsAccess = productionOpsAccess();
   const team = opsAccess.mcpUsers ?? OPS_MCP_USERS;
@@ -1866,6 +1890,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let previewFiles: PreviewFiles | undefined;
   let credits: EndUserCredits | undefined;
   let purchases: Purchases | undefined;
+  let stripePurchases: StripePurchases | undefined;
+  let madeWithOff: MadeWithOff | undefined;
   let ai: CamelRunAi | undefined;
   let agents: BotAgents | undefined;
   let turns: Turns | undefined;
@@ -2009,10 +2035,19 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       directory,
     });
 
+    let paidCreditsRef: PaidCredits | undefined;
+    const tierGates = new TierGates({
+      db,
+      mode: tierGatesMode,
+      team,
+      get paidCredits() { return paidCreditsRef; },
+    });
+
     apps =
       vault && sharedAppId
         ? new DiscordApps({
             db,
+            tierGates,
             vault,
             publicUrl,
             sharedApplicationId: sharedAppId,
@@ -2085,7 +2120,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           })
         : undefined;
 
-    schedules = new Schedules(db);
+    schedules = new Schedules(db, { tierGates });
     if (env.JOBS_QUEUE && env.SCHEDULE_ALARM_WAKE !== "off") {
       const queue = env.JOBS_QUEUE;
       const woken = new Set<number>();
@@ -2144,10 +2179,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       botDailyUsd: dailyUsd,
       decideDailyUsd,
       triageDailyUsd: TRIAGE_DAILY_USD,
-      paid: paidOn,
+      paid: paidOn || !!stripePrices,
       creatorCovered: (user) => creatorsRef.covered(user),
       team,
       gptCostMultiplier,
+      monthlyFreeTier,
+      ...(env.MONTHLY_FREE_TIER_CUTOFF ? { monthlyFreeTierCutoff: env.MONTHLY_FREE_TIER_CUTOFF } : {}),
     });
     credits.useV2Runtime(v2RuntimeUrl(v2Tenant), v2Tenant.apiKey, boundFetch);
 
@@ -2224,16 +2261,38 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           })
         : undefined;
     const paidCredits: PaidCredits | undefined = purchases;
-    const madeWithOff = paidCredits
+    paidCreditsRef = paidCredits;
+    madeWithOff = paidCredits
       ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
       : undefined;
     if (purchases && madeWithOff) {
+      const madeWith = madeWithOff;
+      const creditsRef = credits;
       purchases.onPlan = (owner) => {
-        const work = madeWithOff.refreshOwner(owner).catch((error) => {
-          console.error(JSON.stringify({ type: "made_with_off_refresh_owner_failed", owner, error: error instanceof Error ? error.message : String(error) }));
-        });
+        const work = Promise.allSettled([
+          madeWith.refreshOwner(owner).catch((error) => {
+            console.error(JSON.stringify({ type: "made_with_off_refresh_owner_failed", owner, error: error instanceof Error ? error.message : String(error) }));
+          }),
+          creditsRef.applyAllowances(owner).catch(() => {}),
+        ]);
         if (options.background) options.background(work, "made_with_off_refresh_owner");
         else void work;
+      };
+    }
+    if (env.STRIPE_SECRET_KEY && stripePrices) {
+      stripePurchases = new StripePurchases({ db, credits, prices: stripePrices, team, publicUrl, node: nodeName, mode: stripeMode,
+        client: new StripeClient({ secretKey: env.STRIPE_SECRET_KEY, fetch: options.fetch }),
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+        portalConfiguration: env.STRIPE_PORTAL_CONFIGURATION?.trim() || undefined });
+      const madeWith = madeWithOff;
+      const creditsRef = credits;
+      stripePurchases.onPlan = owner => {
+        const refresh = Promise.allSettled([
+          madeWith ? madeWith.refreshOwner(owner) : Promise.resolve(),
+          creditsRef.applyAllowances(owner),
+        ]);
+        if (options.background) options.background(refresh, "stripe-plan-refresh");
+        else void refresh.catch(() => {});
       };
     }
     rounds = { serverProfiles, registrar, serverCommands: createServerCommandWorker(db, registrar, apps, directory) };
@@ -2487,6 +2546,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }, { state: isolateBotLimitsState, ...(internalSecret ? { secret: internalSecret } : {}) })
         : undefined;
       dispatcher = new Dispatcher({
+        tierGates: tierGatesMode,
+        team,
         copies,
         testServers,
         publicUrl,
@@ -2674,7 +2735,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           console.error(JSON.stringify({ type: "builder_spend_capture_failed", error: msg }));
         }
 
-        if (paidOn) {
+        if (paidOn || stripePrices) {
           const creditSignal = AbortSignal.timeout(20_000);
           try {
             const done = await captureCreditDays(
@@ -2798,6 +2859,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     let builderRef: Builder | undefined;
     bots = new Bots({
+      tierGates,
       copies,
       voiceLibrary: new CamelRun(camelRunConfig),
       db,
@@ -2856,6 +2918,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const publicLinksMode = env.PUBLIC_LINKS === "off" ? "off" : "on";
     const publicLinks = new PublicLinks({
       db,
+      tierGates,
       bots,
       publicUrl,
       ...(voice ? { voice: voice as unknown as ConstructorParameters<typeof PublicLinks>[0]["voice"] } : {}),
@@ -2931,6 +2994,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         reports,
         firstUsers,
         ...(paidCredits ? { paidCredits } : {}),
+        tierGates,
       });
       builderRef = builder;
     }
@@ -3151,6 +3215,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     api = createApi({
+      stripePurchases,
+      tierGates,
       ...(options.now ? { now: options.now } : {}),
       state: options.apiState ?? isolateApiState,
       ...(activity ? { activity: { ...activity, startLimiter: createPublicRequestLimiter(env.PUBLIC_LIMITS, { secret: env.INTERNAL_SECRET }) } } : {}),
@@ -3225,6 +3291,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         db, ownership: lease, rest: noticeRest, publicUrl,
         send: noticeSettings.send, tips, sendTips: noticeSettings.tips,
         referrals: referralsMode === "on",
+        monthlyFreeTier,
+        team,
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
       });
@@ -3470,6 +3538,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     previewFiles,
     credits,
     purchases,
+    stripePurchases,
+    madeWithOff,
     ai,
     agents,
     turns,
@@ -4061,11 +4131,11 @@ async function handleGatewayDispatch(
       }
     }
     if (envelope.type === "VOICE_STATE_UPDATE" && appId && node.voiceController) {
-      const completeOccupants = Array.isArray(envelope.channelOccupants) ? envelope.channelOccupants : undefined;
+      const initialOccupants = Array.isArray(envelope.channelOccupants) ? envelope.channelOccupants : undefined;
       const autoJoin = node.voiceController
         .maybeAutoJoinVoice(appId, envelope.data, {
           hasActiveCall,
-          ...(completeOccupants ? { occupants: completeOccupants, occupantsComplete: true } : {}),
+          ...(initialOccupants ? { occupants: initialOccupants } : {}),
         })
         .catch((err) =>
           console.error(
@@ -4733,12 +4803,13 @@ export async function handleWorkerRequest(
     pathname === "/_internal/feeds/tick" ||
     pathname === "/_internal/ops/refresh-spend" ||
     pathname === "/_internal/voice/callback" ||
-    pathname === "/webhooks/camelrun";
+    pathname === "/webhooks/camelrun" || pathname === "/webhooks/stripe";
   const needsTemplates =
     !isLightweightGatewayInternal &&
     !pathname.endsWith("/events") &&
     !pathname.endsWith("/live") &&
     !pathname.startsWith("/p/") &&
+    !pathname.startsWith("/api/billing") &&
     !pathname.startsWith("/api/credits") &&
     pathname !== "/api/me" &&
     pathname !== "/healthz" &&
@@ -4757,6 +4828,7 @@ export async function handleWorkerRequest(
   // LIFO: drain any in-process help delivery, DM/test-server counts, DM chat/ask work, and background credit settlements BEFORE `node.close()` calls `db.end()`.
   scope.defer(() => node.help?.settled());
   scope.defer(() => node.credits?.settled());
+  scope.defer(() => node.madeWithOff?.settled());
   scope.defer(() => node.purchases?.settled());
   scope.defer(() => node.referralsSettled?.());
   scope.defer(() => node.dms?.settled());
@@ -5115,6 +5187,12 @@ export async function handleWorkerRequest(
     }
 
     // 5. External webhooks: CamelRun voice webhooks (`/webhooks/camelrun`) & Twitch EventSub (`/webhooks/twitch`)
+    if (pathname === "/webhooks/stripe") {
+      if (!node.stripePurchases) return new Response("not found", { status: 404 });
+      return await node.stripePurchases.receiveWebhook(request, { onRetryNeeded: async () => {
+        await (env.SLOW_QUEUE ?? env.JOBS_QUEUE)?.send({ kind: "purchases_reconcile" }, { delaySeconds: 10 });
+      } });
+    }
     if (pathname === "/webhooks/camelrun") {
       if (node.voiceController) return await node.voiceController.handleWebhook(request);
       return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
@@ -5344,16 +5422,31 @@ export async function claimScheduleWave(
 export async function claimInboxSweep(
   db: Pick<import("pg").Pool, "query">,
   session: string,
-  options: { limit?: number; perBot?: number } = {},
+  options: { limit?: number; perBot?: number; botCounts?: ReadonlyMap<string, number> } = {},
 ): Promise<Array<{ key: string; events: BotEvent[] }>> {
   const limit = Math.max(1, Math.min(500, options.limit ?? INBOX_SWEEP_BATCH));
   const perBot = Math.max(1, Math.min(limit, options.perBot ?? INBOX_SWEEP_PER_BOT));
+  const priorBots: string[] = [];
+  const priorCounts: number[] = [];
+  if (options.botCounts) {
+    for (const [bot, count] of options.botCounts) {
+      if (count > 0) {
+        priorBots.push(bot);
+        priorCounts.push(Math.floor(count));
+      }
+    }
+  }
   const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
-    `with eligible as (
+    `with prior(bot, claimed) as (
+       select * from unnest($8::text[], $9::int[])
+     ),
+     eligible as (
        select e.key, e.attempts,
-         row_number() over (partition by coalesce(e.events->0->>'bot', e.key) order by e.due_at asc, e.key asc) as bot_rank
+         coalesce(p.claimed, 0) + row_number() over (partition by coalesce(e.events->0->>'bot', e.key) order by e.due_at asc, e.key asc) as bot_rank
        from event_inbox e
+       left join prior p on p.bot = coalesce(e.events->0->>'bot', e.key)
        where e.done_at is null
+         and coalesce(p.claimed, 0) < $6
          and e.attempts < $4
          and e.created_at > now() - $5 * interval '1 millisecond'
          and (
@@ -5370,13 +5463,21 @@ export async function claimInboxSweep(
        join eligible r on r.key = e.key and r.attempts = e.attempts
        where r.bot_rank <= $6
          and e.done_at is null
-       order by e.due_at asc, e.key asc
+         and e.attempts < $4
+         and e.created_at > now() - $5 * interval '1 millisecond'
+         and (
+           (e.session is null and e.due_at <= now())
+           or (e.session is not null
+             and (e.node is distinct from $1 or e.due_at <= now())
+             and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
+         )
+       order by r.bot_rank asc, e.due_at asc, e.key asc
        limit $7
        for update of e skip locked
      ) due
      where i.key = due.key
      returning i.key, i.events`,
-    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, perBot, limit],
+    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, perBot, limit, priorBots, priorCounts],
   );
   return rows;
 }
@@ -5488,7 +5589,7 @@ export async function runWorkerScheduled(
   // Safe staging guard: while GATEWAY_CRON_ENABLED="false" (pre-cutover), skip opening duplicate
   // Discord Gateway connections or firing bot_schedules until AWS gateway tasks are drained.
   if (env.GATEWAY_CRON_ENABLED === "false") {
-    await scope.close(ctx);
+    await scope.close();
     return summary;
   }
 
@@ -5854,9 +5955,15 @@ export async function runWorkerScheduled(
       try {
         const sweepStarted = Date.now();
         let totalSwept = 0;
+        const botCounts = new Map<string, number>();
         for (let wave = 0; wave < INBOX_SWEEP_MAX_BATCHES; wave++) {
           if (wave > 0 && Date.now() - sweepStarted >= INBOX_SWEEP_BUDGET_MS) break;
-          const rows = await claimInboxSweep(node.db, node.sessionId);
+          const rows = await claimInboxSweep(node.db, node.sessionId, { botCounts });
+          for (const r of rows) {
+            const first = Array.isArray(r.events) ? r.events[0] : undefined;
+            const bot = first && typeof first.bot === "string" ? first.bot : r.key;
+            botCounts.set(bot, (botCounts.get(bot) ?? 0) + 1);
+          }
           const valid: ScheduleDispatchItem[] = rows
             .filter((r) => Array.isArray(r.events) && r.events.length > 0)
             .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
@@ -5955,7 +6062,8 @@ export async function runWorkerScheduled(
 
     return summary;
   } finally {
-    await scope.close(ctx);
+    // Scheduled handlers have no waiting HTTP client; drain inside the handler's own budget instead of the 30s waitUntil cutoff.
+    await scope.close();
   }
   });
 }
@@ -6013,6 +6121,7 @@ export async function handleWorkerQueue(
     scope.defer(() => node.flushCounters?.());
     // LIFO: finish credit settlements, referral qualifications, and DM/test-server work before node.close() ends the pool.
     scope.defer(() => node.credits?.settled());
+    scope.defer(() => node.madeWithOff?.settled());
     scope.defer(() => node.referralsSettled?.());
     scope.defer(() => node.dms?.settled());
     scope.defer(() => node.dmChat?.settled());
@@ -6134,6 +6243,7 @@ export async function handleWorkerQueue(
               await node.purchases.run();
               await node.purchases.settled();
             }
+            await node.stripePurchases?.reconcileRecent();
           } else if (job.kind === "agents_sweep_idle") {
             if (node.agents) {
               const deleted = await node.agents.sweepIdle(30);
@@ -6265,7 +6375,8 @@ export async function handleWorkerQueue(
       }
       return summary;
     } finally {
-      await scope.close(ctx);
+      // Queue handlers have no waiting HTTP client; drain inside the handler's own budget instead of the 30s waitUntil cutoff.
+      await scope.close();
     }
   });
 }

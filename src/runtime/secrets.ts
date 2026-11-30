@@ -155,6 +155,40 @@ export class EventSecrets {
     return hidden;
   }
 
+  /**
+   * `bytes` with every UTF-8 occurrence (raw and URL-encoded) of values opened this event replaced by UTF-8
+   * `[hidden: secret NAME]`, preserving all surrounding binary bytes untouched.
+   */
+  hideBytes(bytes: Uint8Array): Uint8Array {
+    if (!this.#values.size || !bytes.byteLength) return bytes;
+    let current: Buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let changed = false;
+    for (const [name, values] of this.#values) {
+      const replacement = Buffer.from(`[hidden: secret ${name}]`, "utf8");
+      for (const value of values) {
+        // Match `hide()`'s exact length and encoding-variant rules.
+        if (value.length < 4) continue;
+        for (const form of new Set([value, encodeURIComponent(value)])) {
+          const needle = Buffer.from(form, "utf8");
+          let at = current.indexOf(needle);
+          if (at === -1) continue;
+          const parts: Uint8Array[] = [];
+          let from = 0;
+          while (at !== -1) {
+            if (at > from) parts.push(current.subarray(from, at));
+            parts.push(replacement);
+            from = at + needle.length;
+            at = current.indexOf(needle, from);
+          }
+          if (from < current.length) parts.push(current.subarray(from));
+          current = Buffer.concat(parts);
+          changed = true;
+        }
+      }
+    }
+    return changed ? new Uint8Array(current.buffer, current.byteOffset, current.byteLength) : bytes;
+  }
+
   /** Whether any value has been opened this event (so there is something to hide). */
   get opened(): boolean {
     return this.#values.size > 0;

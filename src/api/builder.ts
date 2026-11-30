@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
@@ -45,6 +46,7 @@ import { ApiError, notFound } from "./http.ts";
 import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { TemplateStarts } from "./template-starts.ts";
+import { isEnglishLocale } from "../shared/template-starts.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
 import { TEMPLATE, filePath, type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
@@ -180,6 +182,7 @@ export interface BuilderConfig {
    * camel-builder is told of free AI and credits (creditsNote). Absent, all is as before.
    */
   paidCredits?: PaidCredits;
+  tierGates?: TierGates;
   /**
    * Paid credits are on, so a bot's made-with line can be taken off (src/app/made-with-off.ts): the prompt, the
    * `settings` guide and the About me tools say how (MADE_WITH_SWITCH). Off unless true: they say it can't be.
@@ -629,7 +632,7 @@ export function compactCheckResult<T extends { pages?: unknown; manifest?: unkno
  */
 type Actor = { owner: string; agent: string; v2?: true; bot?: string; heal?: { volume: string }; brief?: string };
 
-type BuilderRoute = { runtime: "v1" | "v2"; agent: string; v2_agent: string | null; setup?: string | null };
+type BuilderRoute = { runtime: "v1" | "v2"; agent: string; v2_agent: string | null; setup?: string | null; locale?: string | null };
 type BuilderV2Entry = { client: BuilderV2; chat: AgentHandler };
 
 /**
@@ -717,6 +720,7 @@ export class Builder {
       ...(config.v2Skills === false ? { useSkills: false } : {}),
     });
     this.sharing = new Sharing({
+      tierGates: config.tierGates,
       db: config.db, publicUrl: config.publicUrl, apps: config.apps,
       afterAccept: async bot => {
         this.managers.invalidateEnsured(bot);
@@ -754,7 +758,10 @@ export class Builder {
   }
 
   private async ownerRoute(owner: string, sql: Sql | Db = this.config.db) {
-    const { rows: [row] } = await sql.query<BuilderRoute>("select runtime, agent, v2_agent, setup from builder_agents where owner = $1", [owner]);
+    const { rows: [row] } = await sql.query<BuilderRoute>(
+      "select runtime, agent, v2_agent, setup, coalesce(u.preferred_locale, u.locale) as locale from builder_agents left join users u on u.id = builder_agents.owner where owner = $1",
+      [owner],
+    );
     return row;
   }
 
@@ -834,15 +841,29 @@ export class Builder {
     });
   }
 
+  private async userLanguage(owner: string): Promise<string | null> {
+    const { rows: [user] } = await this.config.db.query<{ locale: string | null }>(
+      "select coalesce(preferred_locale, locale) as locale from users where id = $1",
+      [owner],
+    );
+    return localeLanguage(user?.locale);
+  }
+
+  private v2AgentSetup(definitionSetup: string, language: string | null): string {
+    return `${definitionSetup}|lang=${language ?? ""}`;
+  }
+
   private async activeV2(owner: string, create = false): Promise<BuilderV2Entry | undefined> {
     let row = await this.ownerRoute(owner);
     if (create) {
       if (!row || row.runtime === "v1" || !row.v2_agent) {
-        row = await this.prepareNewV2(owner, this.v2Tenant);
+        const language = row ? localeLanguage(row.locale) : await this.userLanguage(owner);
+        row = await this.prepareNewV2(owner, this.v2Tenant, language);
       } else if (row.runtime === "v2" && row.v2_agent) {
-        const expectedSetup = this.v2BuilderDefinitionSpec().setup;
+        const language = localeLanguage(row.locale);
+        const expectedSetup = this.v2AgentSetup(this.v2BuilderDefinitionSpec().setup, language);
         if (row.setup !== expectedSetup) {
-          row = await this.syncV2AgentDefinition(owner, this.v2Tenant, row);
+          row = await this.syncV2AgentDefinition(owner, this.v2Tenant, row, language);
         }
       }
     }
@@ -850,12 +871,14 @@ export class Builder {
     return this.v2Entry(this.v2Config(owner, row));
   }
 
-  private async syncV2AgentDefinition(owner: string, tenant: BuilderV2Tenant, row: BuilderRoute): Promise<BuilderRoute> {
+  private async syncV2AgentDefinition(owner: string, tenant: BuilderV2Tenant, row: BuilderRoute, language: string | null): Promise<BuilderRoute> {
     try {
-      const { slug, setup } = await this.ensureV2Definition(tenant);
+      const { slug, setup: defSetup } = await this.ensureV2Definition(tenant);
+      const setup = this.v2AgentSetup(defSetup, language);
       const payload = {
         definition: slug,
         toolIdentity: { subject: owner, context: { builder: "user" } },
+        language: language ?? null,
       };
       const synced = await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), payload, this.config.camelRun.fetch);
       if (row.v2_agent && synced.id !== row.v2_agent) {
@@ -869,13 +892,15 @@ export class Builder {
     }
   }
 
-  private async prepareNewV2(owner: string, tenant: BuilderV2Tenant): Promise<BuilderRoute> {
+  private async prepareNewV2(owner: string, tenant: BuilderV2Tenant, language: string | null): Promise<BuilderRoute> {
     await assertAccountNotBanned(this.config.db, owner);
     const { config } = this;
-    const { slug, setup } = await this.ensureV2Definition(tenant);
+    const { slug, setup: defSetup } = await this.ensureV2Definition(tenant);
+    const setup = this.v2AgentSetup(defSetup, language);
     const agent = await BuilderV2.provision(tenant, userAgentKey(config.publicUrl, owner), {
       definition: slug,
       toolIdentity: { subject: owner, context: { builder: "user" } },
+      language: language ?? null,
     }, config.camelRun.fetch);
     return this.forOwner(owner, async sql => {
       const existing = await this.ownerRoute(owner, sql);
@@ -994,13 +1019,16 @@ export class Builder {
       };
     }
 
-    const { slug, setup } = await this.ensureV2Definition(tenant);
+    const { slug, setup: defSetup } = await this.ensureV2Definition(tenant);
+    const language = localeLanguage(row.locale);
+    const setup = this.v2AgentSetup(defSetup, language);
     const baseKey = userAgentKey(this.config.publicUrl, owner);
     const suffix = opts?.suffix?.trim() || "v1r1";
     const targetAgentKey = row.v2_agent ? `${baseKey}-${suffix}` : baseKey;
     const upsertPayload = {
       definition: slug,
       toolIdentity: { subject: owner, context: { builder: "user" } },
+      language: language ?? null,
       ...(repoId ? { repoId } : {}),
     };
     let targetAgentId: string;
@@ -1195,9 +1223,10 @@ export class Builder {
     let team: TeamMessage[] = [];
     try { team = await claimTeamMessages(this.config.db, owner); }
     catch (error) { console.error(JSON.stringify({ type: "team_messages_failed", owner, error: (error as Error).message })); }
-    const [deleted, renamed, webReleases, news, apps, unpublished, noServer, sdk] = await Promise.all([
+    const [deleted, renamed, webReleases, news, apps, unpublished, noServer, sdk, userLocale] = await Promise.all([
       this.deletedNews(owner), this.renamedNews(owner), this.webReleaseNews(owner),
       this.previewNews(owner), this.appNews(owner), this.unpublished(owner, text), this.noServer(owner), this.sdkNews(owner),
+      this.userLocaleNews(owner),
     ]);
     const template = await new TemplateStarts(this.config.db).lead(owner, text, viewing).catch(error => {
       console.error(JSON.stringify({ type: "template_start_lead_failed", owner, error: (error as Error).message }));
@@ -1205,6 +1234,7 @@ export class Builder {
     });
     const blocks = [
       ...(template ? [template] : []),
+      ...(userLocale && !template?.includes("\nLocale: ") ? [userLocale] : []),
       ...team.map(teamMessageBlock),
       ...(sdk ? [sdk] : []),
       ...(deleted ? [deleted] : []),
@@ -1217,6 +1247,30 @@ export class Builder {
     ];
     if (team.length) console.log(JSON.stringify({ type: "team_messages_delivered", owner, messages: team.map(message => message.id) }));
     return { text: blocks.length ? blocks.join("\n\n") : null, team };
+  }
+
+  /**
+   * The person's preferred web or Discord language when non-English, as a hidden `<user-locale>` lead block so
+   * camel-builder replies in their language from turn 1 without splitting the shared v2 system prompt cache.
+   */
+  async userLocaleNews(owner: string): Promise<string | null> {
+    try {
+      const { rows: [row] } = await this.config.db.query<{ user_locale: string | null }>(
+        "select coalesce(preferred_locale, locale) as user_locale from users where id = $1",
+        [owner],
+      );
+      const raw = row?.user_locale?.trim();
+      if (!raw || isEnglishLocale(raw)) return null;
+      return [
+        "<user-locale>",
+        `Language: ${raw}`,
+        "Reply to the user in this language unless they write in another language. Keep user-facing bot text (slash command descriptions, replies, embeds, button/modal labels, and setup prompts) in this language unless they ask for another.",
+        "</user-locale>",
+      ].join("\n");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "user_locale_news_failed", owner, error: (error as Error).message }));
+      return null;
+    }
   }
 
   /**

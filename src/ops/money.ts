@@ -4,6 +4,7 @@ import { TEAM_SQL } from "./queries.ts";
 import { REFERRAL_TEAM_PAIR_SQL } from "./referrals-report.ts";
 import { USAGE_KEY } from "./spend.ts";
 import { FREE_AI_USED } from "./owner-notices.ts";
+import { STRIPE_PRODUCT_OFFERS, type StripeProduct } from "../app/stripe-client.ts";
 import { LIST_PRICE_USD } from "../app/purchases.ts";
 import { CREDIT_MARKUP_BPS, CREDIT_MICRO_USD, type CreditProduct } from "../app/credit-skus.ts";
 
@@ -137,6 +138,11 @@ export async function captureCreditDays(db: Db, reads: CreditReads, options: { t
   return done;
 }
 
+interface SaleRow {
+  day: string; provider: "stripe" | "discord"; product: StripeProduct;
+  payment_method: string | null; amount_cents: number | null; fee_cents?: number | null;
+}
+
 /** A UTC day's row of the `money` tool. */
 export interface MoneyDay {
   day: string;
@@ -167,24 +173,41 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
   const params = [days], teamParams = [team, days];
   const BUYS = `
     buys as (
-      select owner, granted_at as at from credit_purchases where product <> 'plan' and ${sale()} and granted_at is not null
+      select owner, granted_at as at from credit_purchases where product not in ('plan','pro') and ${sale()} and granted_at is not null
       union all
       select owner, granted_at from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
       where first and ${sale()} and granted_at is not null
     ), firsts as (select owner, min(at) as first_at from buys group by owner)`;
   const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, rewards, paid, bill, held, plans, line, funnel, paywall, triggers, devices, products, tests, state] = await Promise.all([
-    db.query(`select ${day("granted_at")} as day, product, count(*)::int as n from credit_purchases
-      where product <> 'plan' and ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1, 2`, teamParams),
-    db.query(`select ${day("granted_at")} as day, count(*) filter (where first)::int as new, count(*) filter (where not first)::int as renewed
-      from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
-      where ${sale()} and granted_at is not null and ${window("granted_at", "$2")} group by 1`, teamParams),
-    // A refund of something never granted gave nothing back to Discord's buyer we had counted: no dollars, still a refund.
-    db.query(`select ${day("coalesce(deleted_at, clawed_back_at)")} as day, product, count(*)::int as n,
-        count(*) filter (where granted_at is not null or exists (select 1 from credit_plan_months m where m.entitlement = p.entitlement and m.granted_at is not null))::int as sold,
-        coalesce(sum(clawed_back), 0)::bigint as micro, coalesce(sum(unrecovered), 0)::bigint as unrecovered
-      from credit_purchases p where deleted and ${sale("p.")} and coalesce(deleted_at, clawed_back_at) is not null and ${window("coalesce(deleted_at, clawed_back_at)", "$2")} group by 1, 2`, teamParams),
+    db.query<SaleRow & { n: number }>(`select ${day("granted_at")} as day, product, provider, amount_cents, fee_cents, payment_method, count(*)::int as n
+      from credit_purchases where product not in ('plan','pro') and ${sale()} and granted_at is not null and ${window("granted_at", "$2")}
+      group by 1,2,3,4,5,6`, teamParams),
+    db.query<SaleRow & { new: number; renewed: number }>(`with periods as (
+        select m.owner,m.test,m.subscription,m.provider,m.granted_at as at,coalesce(p.product,'plan') as product,
+          p.amount_cents,p.fee_cents,p.payment_method,m.period_start
+        from credit_plan_months m left join credit_purchases p on p.entitlement=m.entitlement
+        where m.granted_at is not null and (m.provider='discord' or not exists(select 1 from stripe_invoices i where i.lot_key=m.lot_key))
+        union all
+        select p.owner,p.test,p.subscription,p.provider,i.paid_at,i.product,i.amount_cents,i.fee_cents,i.payment_method,coalesce(m.period_start,i.paid_at)
+        from stripe_invoices i join credit_purchases p using(entitlement) left join credit_plan_months m on m.lot_key=i.lot_key
+        where i.credits>0 or i.amount_cents>0
+      ) select ${day("at")} as day,provider,product,amount_cents,fee_cents,payment_method,
+        count(*) filter(where first)::int as new,count(*) filter(where not first)::int as renewed
+      from (select *,row_number() over(partition by subscription order by period_start,at)=1 as first from periods) m
+      where ${sale()} and ${window("at", "$2")} group by 1,2,3,4,5,6`, teamParams),
+    db.query<SaleRow & { n: number; sold: number; micro: string; unrecovered: string }>(`with refunds as (
+        select owner,test,provider,product,payment_method,amount_cents,coalesce(deleted_at,clawed_back_at) as at,
+          granted_at is not null or exists(select 1 from credit_plan_months m where m.entitlement=p.entitlement and m.granted_at is not null) as sold,
+          clawed_back as micro,unrecovered from credit_purchases p where deleted
+          and not exists(select 1 from stripe_refunds r where r.entitlement=p.entitlement)
+        union all
+        select p.owner,p.test,p.provider,coalesce(i.product,p.product),coalesce(i.payment_method,p.payment_method),r.cents,r.done_at,true,r.recovered,r.owed
+        from stripe_refunds r join credit_purchases p using(entitlement) left join stripe_invoices i on i.invoice=r.payment where r.done_at is not null
+      ) select ${day("at")} as day, provider, product,payment_method,amount_cents,count(*)::int as n,count(*) filter(where sold)::int as sold,
+        coalesce(sum(micro),0) as micro,coalesce(sum(unrecovered),0) as unrecovered
+      from refunds where ${sale()} and ${window("at","$2")} group by 1,2,3,4,5`, teamParams),
     db.query(`select ${day("ended_at")} as day, count(*)::int as n from credit_purchases
-      where product = 'plan' and ${sale()} and not deleted and ended_at is not null and ${window("ended_at", "$2")} group by 1`, teamParams),
+      where product in ('plan','pro') and ${sale()} and not deleted and ended_at is not null and ${window("ended_at", "$2")} group by 1`, teamParams),
     db.query(`with ${BUYS}
       select ${day("b.at")} as day, count(distinct b.owner)::int as buyers,
         count(distinct b.owner) filter (where (f.first_at at time zone 'utc')::date = (b.at at time zone 'utc')::date)::int as first_buyers
@@ -211,9 +234,9 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     db.query(`select to_char(day, 'YYYY-MM-DD') as day, held, holders, owed, owing, read_at from credit_balance_days where day > ${today} - $1::int order by day`, params),
     // A cancelled plan (its subscription ENDING) is paid to its period's end: live until then, over once it has passed.
     db.query(`select count(*) filter (where not ending)::int as renewing, count(*) filter (where ending)::int as cancelling from (
-      select exists (select 1 from credit_subscriptions s where (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)) and s.status = 2) as ending,
-        (select max(s.period_end) from credit_subscriptions s where (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)) and s.status = 2) as ending_at
-      from credit_purchases p where product = 'plan' and ${sale("p.")} and not deleted and ended_at is null and (ends_at is null or ends_at > now())) live
+      select exists (select 1 from credit_subscriptions s where s.provider=p.provider and (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)) and s.status = 2) as ending,
+        (select max(s.period_end) from credit_subscriptions s where s.provider=p.provider and (s.subscription = p.subscription or (p.subscription is null and s.owner = p.owner)) and s.status = 2) as ending_at
+      from credit_purchases p where product in ('plan','pro') and ${sale("p.")} and not deleted and ended_at is null and (ends_at is null or ends_at > now())) live
       where not ending or ending_at is null or ending_at > now()`, [team]),
     // Published bots without the line now (src/discord/made-with-off.ts LINE_OFF_SQL): switched off, and one of the bots
     // its owner's camelBot Plus covers (`plan_at`, MADE_WITH_PLAN_BOTS of them), or else paid for through a time to come.
@@ -282,12 +305,12 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     [team, MONEY_LIMITS.funnelDays, MONEY_LIMITS.boughtWithinDays]),
     // What isn't a sale, as purchases counts it: packs bought and plan months granted, Test Mode's or else the team's.
     db.query(`select ${day("at")} as day, count(*) filter (where test)::int as tests, count(*) filter (where not test)::int as team from (
-        select received_at as at, test from credit_purchases where product <> 'plan' and not (${sale()}) and ${window("received_at", "$2")}
+        select received_at as at, test from credit_purchases where product not in ('plan','pro') and not (${sale()}) and ${window("received_at", "$2")}
         union all select granted_at, test from credit_plan_months where granted_at is not null and not (${sale()}) and ${window("granted_at", "$2")}) t group by 1`, teamParams),
     db.query(`select
       (select count(*)::int from credit_events where done_at is null) as events_waiting,
       (select count(*)::int from credit_events where done_at is null and tries > 0) as events_failing,
-      (select count(*)::int from credit_purchases where granted_at is not null and consumed_at is null and not deleted and product <> 'plan') as unconsumed,
+      (select count(*)::int from credit_purchases where granted_at is not null and consumed_at is null and not deleted and provider='discord' and product not in ('plan','pro')) as unconsumed,
       (select max(at) from ops_events where kind = 'credit_skus_wrong' and at > now() - interval '1 day') as skus_wrong_at,
       (select value from ops_state where key = $1) as meter,
       (select to_char(least((select min(day) from credit_balance_days), (select min(day) from credit_days)), 'YYYY-MM-DD')) as paid_from`, [USAGE_KEY]),
@@ -310,24 +333,46 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     });
   }
   const at = (date: string) => rows.get(date);
+  const zero = () => ({ sales: 0, gross_usd: 0, refunds: 0, refunds_usd: 0, fee_usd: 0, kept_usd: 0 });
+  const byProvider = { discord: zero(), stripe: zero() };
+  const byMethod = new Map<string, ReturnType<typeof zero> & { provider: string; payment_method: string }>();
+  const daily = new Map<string, typeof byProvider>();
+  function record(row: SaleRow, sales: number, refunds = 0, soldRefunds = 0) {
+    const provider = row.provider;
+    const method = row.payment_method ?? (provider === "discord" ? "discord" : "unknown");
+    const price = provider === "stripe" ? (row.amount_cents ?? STRIPE_PRODUCT_OFFERS[row.product].priceCents) / 100
+      : LIST_PRICE_USD[row.product as CreditProduct] ?? STRIPE_PRODUCT_OFFERS[row.product].priceCents / 100;
+    const gross = sales * price, returned = soldRefunds * price;
+    const fee = provider === "discord" ? (gross - returned) * (1 - KEEP_SHARE)
+      : sales * (row.fee_cents != null ? row.fee_cents / 100 : method === "crypto" ? price * 0.015 : price * 0.029 + 0.30);
+    const methodKey = provider + ":" + method;
+    const group = byMethod.get(methodKey) ?? { ...zero(), provider, payment_method: method };
+    byMethod.set(methodKey, group);
+    const day = daily.get(row.day) ?? { discord: zero(), stripe: zero() };
+    daily.set(row.day, day);
+    for (const part of [byProvider[provider], day[provider], group]) {
+      part.sales += sales; part.refunds += refunds;
+      part.gross_usd += gross; part.refunds_usd += returned; part.fee_usd += fee;
+    }
+  }
   for (const row of packs.rows) {
     const entry = at(row.day);
     if (!entry) continue;
     entry[row.product as "pack500" | "pack1000" | "pack2500"] += row.n;
-    entry.gross_usd += row.n * LIST_PRICE_USD[row.product as CreditProduct];
+    record(row, row.n);
   }
   for (const row of months.rows) {
     const entry = at(row.day);
     if (!entry) continue;
     entry.plan_new += row.new;
     entry.plan_renewed += row.renewed;
-    entry.gross_usd += (row.new + row.renewed) * LIST_PRICE_USD.plan;
+    record(row, row.new + row.renewed);
   }
   for (const row of refunds.rows) {
     const entry = at(row.day);
     if (!entry) continue;
     entry.refunds += row.n;
-    entry.refunds_usd += row.sold * LIST_PRICE_USD[row.product as CreditProduct];
+    record(row, 0, row.n, row.sold);
     entry.credits_clawed_back += creditsOf(row.micro);
     entry.credits_unrecovered += creditsOf(row.unrecovered);
   }
@@ -347,11 +392,22 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
   for (const row of tests.rows) if (at(row.day)) Object.assign(at(row.day)!, { tests: row.tests, team: row.team });
   const list = [...rows.values()];
   for (const row of list) {
-    row.kept_usd = cents((row.gross_usd - row.refunds_usd) * KEEP_SHARE);
-    row.gross_usd = cents(row.gross_usd);
-    row.refunds_usd = cents(row.refunds_usd);
+    const part = daily.get(row.day);
+    if (part) {
+      const { discord, stripe } = part;
+      row.kept_usd = cents((discord.gross_usd - discord.refunds_usd) * KEEP_SHARE + stripe.gross_usd - stripe.refunds_usd - stripe.fee_usd);
+      row.gross_usd = cents(discord.gross_usd + stripe.gross_usd);
+      row.refunds_usd = cents(discord.refunds_usd + stripe.refunds_usd);
+    }
     if (row.paid_cost_usd !== null) row.paid_cost_usd = cents(row.paid_cost_usd);
     if (row.ai_bill_usd !== null) row.ai_bill_usd = cents(row.ai_bill_usd);
+  }
+
+  for (const part of [...Object.values(byProvider), ...byMethod.values()]) {
+    part.kept_usd = cents(part.gross_usd - part.refunds_usd - part.fee_usd);
+    part.gross_usd = cents(part.gross_usd);
+    part.refunds_usd = cents(part.refunds_usd);
+    part.fee_usd = cents(part.fee_usd);
   }
 
   const sum = (pick: (row: MoneyDay) => number | null) => list.reduce((total, row) => total + (pick(row) ?? 0), 0);
@@ -372,6 +428,9 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     summary: {
       days, keep_share: KEEP_SHARE, markup_bps: CREDIT_MARKUP_BPS, first_sale_at: total.first_sale_at ? new Date(total.first_sale_at).toISOString() : null,
       gross_usd: cents(sum(row => row.gross_usd)), kept_usd: keptUsd,
+      by_provider: byProvider,
+      by_payment_method: [...byMethod.values()].sort((a,b) => a.provider.localeCompare(b.provider) || a.payment_method.localeCompare(b.payment_method))
+        .map(({ provider, payment_method, sales, gross_usd, fee_usd, kept_usd }) => ({ provider, payment_method, sales, gross_usd, fee_usd, kept_usd })),
       sales: { pack500: sum(row => row.pack500), pack1000: sum(row => row.pack1000), pack2500: sum(row => row.pack2500), plan_new: sum(row => row.plan_new), plan_renewed: sum(row => row.plan_renewed) },
       refunds: sum(row => row.refunds), refunds_usd: cents(sum(row => row.refunds_usd)),
       credits_clawed_back: cents(sum(row => row.credits_clawed_back)), credits_unrecovered: cents(sum(row => row.credits_unrecovered)),
