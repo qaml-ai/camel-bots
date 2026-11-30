@@ -620,7 +620,7 @@ function HistoryRows({ rows }: { rows: CreditLedger["history"]["rows"] }): React
       {rows.map(row => (
         <li key={row.id} className="flex min-h-11 items-center gap-4 border-t border-border py-2 text-sm first:border-t-0">
           <span className="w-[46px] flex-none text-[13px] whitespace-nowrap text-muted-foreground">{shortDate(row.at, locale)}</span>
-          <span className="min-w-0 flex-1 break-words text-dc-text">{historyName(row.kind)}{row.label ? <span className="text-muted-foreground"> · {row.label}</span> : null}</span>
+          <span className="min-w-0 flex-1 break-words text-dc-text">{historyName(row.kind, row.label)}{row.label ? <span className="text-muted-foreground"> · {row.label}</span> : null}</span>
           <span className={cn("flex-none font-semibold whitespace-nowrap tabular-nums", row.kind === "writeoff" ? "text-muted-foreground" : row.credits > 0 ? "text-success" : "text-dc-text")}>
             {row.kind === "writeoff" ? decimal(row.credits, locale) : signedCredits(row.credits, locale)}
           </span>

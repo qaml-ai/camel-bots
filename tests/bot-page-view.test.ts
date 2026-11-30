@@ -90,6 +90,20 @@ test("shared AI reads the bots pool, handles an unread wallet, and leaves idle b
   assert.equal(await sharedAiState({ publicUrl, paidCredits, creditLedger }, owner, bot.id), null);
   day = today(0, null);
   assert.deepEqual(await state(), { unavailable: "Couldn’t read today’s AI credits." });
+  // Monthly free AI: back on the 1st, said as a day. A paid plan (no free AI at all): credits, back when there are more.
+  const monthly = (leftCredits: number, balance: number, freeCredits = 100): CreditsToday => ({ ...today(leftCredits, balance), resetsAt: "2026-12-01T00:00:00.000Z", period: "month",
+    botsPool: { freeCredits, heldCredits: 0, usedCredits: freeCredits - leftCredits, leftCredits } });
+  day = monthly(40, 0);
+  assert.equal((await state() as { note: string }).note, "Your bots have free AI left this month.");
+  day = monthly(0, 5);
+  assert.deepEqual(await state() as Record<string, unknown>, { state: "credits", back: "on December 1", resetsAt: "2026-12-01T00:00:00.000Z", buyLink: publicUrl + "/credits",
+    note: "Your free AI for this month is used up, so your bots are using your credits. The free AI comes back on December 1." });
+  day = monthly(0, 0);
+  assert.match((await state() as { note: string }).note, /^Your free AI for this month is used up, so your bots' AI replies have stopped\. It comes back on December 1\. To start them again now, \[buy credits\]/);
+  day = monthly(0, 500, 0);
+  assert.equal((await state() as { note: string }).note, "Your bots are using your credits.");
+  day = monthly(0, 0, 0);
+  assert.match((await state() as { note: string }).note, /^You're out of credits, so your bots' AI replies have stopped\. To start them again, \[buy credits\]/);
 });
 
 test("owner and editor read the same bot through the page services", async t => {

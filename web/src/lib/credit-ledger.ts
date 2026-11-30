@@ -1,5 +1,6 @@
 import type { CreditHistoryKind, CreditLedger, CreditResource } from "@/api/types";
 import { translate } from "@/i18n";
+import { TIER_LIMITS } from "@shared/tiers";
 
 /**
  * Credits and usage's words and numbers (pages/credits.tsx, lib/usage.ts), from GET /api/credits and /api/credits/today. Everything is credits: paid as charged,
@@ -54,11 +55,14 @@ export function resetsIn(resetsAt: string, now = Date.now(), locale = "en"): str
   return timeLeft(Date.parse(resetsAt) - now, locale);
 }
 
-/** A history entry's kind, in the chosen language (camelBot Plus is a name). */
-export function historyName(kind: CreditHistoryKind): string {
+/**
+ * A history entry's kind, in the chosen language. A plan's month is named by its plan, a name: its label begins with
+ * it ("camelBot Pro: 2200 credits for the month"); months from before Pro are camelBot Plus.
+ */
+export function historyName(kind: CreditHistoryKind, label?: string | null): string {
   switch (kind) {
     case "purchase": return translate("Bought");
-    case "plan": return "camelBot Plus";
+    case "plan": return label?.startsWith(TIER_LIMITS.pro.name) ? TIER_LIMITS.pro.name : TIER_LIMITS.plus.name;
     case "expiry": return translate("Expired");
     case "refund": return translate("Refunded");
     case "reward": return translate("Earned");

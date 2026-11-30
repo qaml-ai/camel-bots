@@ -539,6 +539,7 @@ export function PackCard({
   busy?: boolean;
   onSelect: () => void;
 }) {
+  const { t, number } = useI18n();
   return (
     <article
       data-pack={pack.product}
@@ -556,7 +557,7 @@ export function PackCard({
             </span>
           ) : null}
         </div>
-        <p className="text-[11.5px] leading-4 text-muted-foreground">~{pack.messages} builds or bot AI</p>
+        <p className="text-[11.5px] leading-4 text-muted-foreground">{t("About {messages} camel-builder messages, or AI for your bots", { messages: number(pack.messages) })}</p>
       </div>
       <Button
         type="button"

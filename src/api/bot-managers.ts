@@ -200,7 +200,7 @@ export interface ManagersConfig {
   /** Attach CamelRun v2 First-Class Skills (`CODE_SKILL_SLUGS`) to manager agents (default `true`). */
   useSkills?: boolean;
   /** What a person hears when their camel-builder day is used up (Builder.dayUsed). */
-  dayUsed?: () => string;
+  dayUsed?: (person: string) => string | Promise<string>;
   /** Local Postgres end-user credits (enforced on every v2 manager run). */
   credits?: EndUserCredits;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
@@ -416,7 +416,7 @@ export class BotManagers {
       if (this.config.credits && typeof this.config.credits.remaining === "function") {
         const rem = await this.config.credits.remaining(brief.person, BUILDER_BUCKET);
         if (!rem.allowed) {
-          const message = this.config.dayUsed?.() ?? rem.refusal ?? "Daily AI credit limit reached.";
+          const message = await this.config.dayUsed?.(brief.person) ?? rem.refusal ?? "Daily AI credit limit reached.";
           await db.query(
             "update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'",
             [brief.id, message, JSON.stringify({ status: "failed", error: message })],
@@ -462,7 +462,7 @@ export class BotManagers {
       const status = (error as { status?: number }).status;
       if (status && status >= 400 && status < 500) {
         const code = (error as { code?: string }).code;
-        const message = (status === 402 && (code === "END_USER_CREDIT" || code === "insufficient_credits") ? this.config.dayUsed?.() : undefined) ?? (error as Error).message.slice(0, 500);
+        const message = (status === 402 && (code === "END_USER_CREDIT" || code === "insufficient_credits") ? await this.config.dayUsed?.(brief.person) : undefined) ?? (error as Error).message.slice(0, 500);
         await db.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'", [brief.id, message, JSON.stringify({ status: "failed", error: message })]);
         this.follow(brief.id);
         return "ended";

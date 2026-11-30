@@ -197,12 +197,12 @@ function Block({ id, title, line, children }: { id: string; title: string; line:
 /** Before the link goes on: what turning it on means. */
 function TurnOnDialog({ name, open, busy, onConfirm, onClose }: { name: string; open: boolean; busy: boolean; onConfirm: () => void; onClose: () => void }) {
   const { t } = useI18n();
-  // Who pays for AI there (founder, 2026-11-09): the owner's shared bots pool each day, then their
-  // credits, as for a bot on its own app.
+  // Who pays for AI there (founder, 2026-11-09): the owner, as in their own servers. Free AI first where they have it
+  // (a paid plan replaces it, and public links come with Pro), then their credits.
   const lines = [
     t("Anyone who manages a Discord server can add it with your link."),
-    t("AI it uses in other servers comes out of your bots' shared free AI each day. After that, it uses your credits."),
-    t("A popular bot can use up its free AI fast. What it does without AI costs nothing."),
+    t("AI it uses in other servers is paid for just like in your own servers. Any free AI you have goes first, then your credits."),
+    t("A popular bot can use a lot of AI fast. What it does without AI costs nothing."),
     t("It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours."),
     t("Changes you publish go there too."),
     t("Anyone in those servers can use its member pages."),

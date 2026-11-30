@@ -55,6 +55,12 @@ describe("what the editor it's for takes on", () => {
     expect(recipientLines(mochi, "Rowan", facts(), { others: [] })[3]!.text).toBe("You pay for its AI from now on. It uses your free AI first, then your credits.");
     expect(recipientLines(mochi, "Rowan", facts(), { others: [] })[2]!.text).toBe("Rowan stays an editor, so they can still change and publish mochi. You can remove them.");
   });
+  it("with monthly free AI: a month's, shared with camel-builder; a paid plan's holder (no free AI) pays with credits", () => {
+    const ai = (freeAi: number | null) => recipientLines(mochi, "Rowan", facts(), { others: [], freeAi, period: "month" })[3]!.text;
+    expect(ai(100)).toBe("You pay for its AI from now on. It uses your free AI first (100 credits a month, shared by camel-builder and your bots), then your credits.");
+    expect(ai(0)).toBe("You pay for its AI from now on. It uses your credits.");
+    expect(ai(null)).toBe("You pay for its AI from now on. It uses your free AI first, then your credits.");
+  });
   it("the owner's keys, its own app, and the line that comes back, when they apply", () => {
     const lines = recipientLines(mochi, "Rowan", facts({ secrets: 2, appName: "Pebble", madeWithReturns: true }), { others: [] });
     expect(icons(lines)).toEqual(["owner", "undo", "editor", "ai", "moves", "secrets", "app", "madeWith"]);

@@ -111,8 +111,8 @@ describe("PaywallBody", () => {
     for (const text of [
       "You're out of free AI for today",
       "Plans", "Top-up credits",
-      "camelBot Plus", "$9.99", "1,000 AI credits / month", "High bot capacity",
-      "camelBot Pro", "$19.99", "2,200 AI credits / month", "Scale bot capacity",
+      "camelBot Plus", "$9.99", "1,000 AI credits a month", "High bot capacity",
+      "camelBot Pro", "$19.99", "2,200 AI credits a month", "Scale bot capacity",
       "Compare everything included",
       "Want free credits?", 'href="/free-credits"', "See ways to earn",
     ]) {
