@@ -34,8 +34,9 @@ export function tierOfProduct(product: CreditProduct): PlanTier | null {
 export const CREDIT_MARKUP_BPS = 7_500;
 
 /**
- * AI at raw cost, in credits: what the same AI takes from a balance. People only ever read credits, so the free amounts
- * read this way too ($1 of free AI at cost is 175 credits) and a credit always buys the same AI.
+ * AI's USD as charged (after GPT_CREDIT_MULTIPLIER, before the markup: EndUserCredits.chargedUsd), in credits: what the
+ * same AI takes from a balance. People only ever read credits, so the free amounts read this way too ($1 of free AI is
+ * 175 credits) and a credit always buys the same AI.
  */
 export const creditsOfCostUsd = (usd: number) => (usd * 100 * (10_000 + CREDIT_MARKUP_BPS)) / 10_000;
 
@@ -57,6 +58,14 @@ export type PaywallTrigger = (typeof PAYWALL_TRIGGERS)[number];
 /** `shown`: it opened. `buy`: a product's link was clicked (`product` says which). `invite`: an invite was copied or shared. */
 export const PAYWALL_ACTIONS = ["shown", "buy", "invite"] as const;
 export type PaywallAction = (typeof PAYWALL_ACTIONS)[number];
+
+/**
+ * Where the web app opened the paywall, when it says: `refusal`, a 402 tier_limit answer (the token step's, say);
+ * `create_flow`, `quick_start`, `switch_app`, `token_request` and `own_app_page`, choosing your own Discord app there
+ * while the plan has no room for one (before any setup). Absent from other ways in and from pages older than it.
+ */
+export const PAYWALL_PLACEMENTS = ["refusal", "create_flow", "quick_start", "switch_app", "token_request", "own_app_page"] as const;
+export type PaywallPlacement = (typeof PAYWALL_PLACEMENTS)[number];
 
 export const TIER_RESOURCES = ["bot", "byob", "server", "schedule", "page", "collaborator", "public_link", "capacity"] as const;
 export type TierResource = (typeof TIER_RESOURCES)[number];

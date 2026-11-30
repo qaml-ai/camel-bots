@@ -1,10 +1,39 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { creditsForecast, botsForecast } from "../src/shared/credits-forecast.ts";
+import { creditsForecast, botsForecast, lowSoon, paceWindow } from "../src/shared/credits-forecast.ts";
 
 const now = Date.parse("2026-11-04T18:00:00Z");
 const reset = Date.parse("2026-11-05T00:00:00Z");
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+test("daily pace rounds back to the hour, stopping at midnight with a ten-minute floor", () => {
+  const midnight = Date.parse("2026-11-04");
+  assert.deepEqual(paceWindow(now + HOUR / 2, false, midnight), { from: now - 2 * HOUR, hours: 2.5, step: "hour" });
+  assert.deepEqual(paceWindow(midnight + 60_000, false, midnight), { from: midnight, hours: 1 / 6, step: "hour" });
+});
+
+test("monthly pace uses seven days within the UTC month and at least 24 hours of denominator", () => {
+  const start = Date.parse("2026-11-01");
+  const later = start + 10 * DAY + 37 * 60_000;
+  assert.deepEqual(paceWindow(later, true, start), { from: later - 7 * DAY, hours: 168, step: "day" });
+  assert.deepEqual(paceWindow(start + 30 * HOUR, true, start), { from: start, hours: 30, step: "day" });
+  assert.deepEqual(paceWindow(start + 3 * HOUR, true, start), { from: start, hours: 24, step: "day" });
+});
+
+test("low means running out before reset, and in monthly mode within three days", () => {
+  const forecast = (hours: number) => creditsForecast(hours, 1, now + 10 * DAY, now);
+  assert.equal(lowSoon(1, forecast(96), now, false), true);
+  assert.equal(lowSoon(1, forecast(48), now, true), true);
+  assert.equal(lowSoon(1, forecast(72), now, true), true);
+  assert.equal(lowSoon(1, forecast(72), now - 1, true), false);
+  for (const monthly of [false, true]) {
+    assert.equal(lowSoon(1, creditsForecast(24, 1, now + DAY, now), now, monthly), false);
+    assert.equal(lowSoon(0, forecast(0), now, monthly), false);
+    assert.equal(lowSoon(null, forecast(1), now, monthly), false);
+    assert.equal(lowSoon(1, null, now, monthly), false);
+  }
+});
 
 test("a forecast needs a balance and a paid pace", () => {
   assert.equal(creditsForecast(null, 52, reset, now), null);

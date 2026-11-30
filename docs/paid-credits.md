@@ -1,50 +1,72 @@
-# Paid credits (Discord Premium Apps)
+# Paid credits (Discord Premium Apps and the web)
 
-People buy AI credit for camel-builder and their bots inside Discord. This page is the design. Decided by the
-founder on 2026-10-28; the numbers behind it are in the "Why" section.
+People buy AI credit for camel-builder and their bots in Discord or on the web. This page is the design. Decided by
+the founder on 2026-10-28, with monthly free AI and the Free, Plus and Pro plans since 2026-11-29; the numbers behind
+the first decision are in the "Why" section.
 
 ## What people get
 
-- **Free, every UTC day**: 60 credits of camel-builder AI (100 on the first two UTC days) and 45 shared by all
-  the person's bots (`ctx.ai`, agents, voice calls). Creators get 5 times both amounts. Free spend always comes first, before any paid credit, Plus included.
-- **A warning before camel-builder's free AI runs out**: under $0.20 left and no credits, once a UTC day per person
-  (`builder_agents.free_low_day`), a footnote on a DM's answer. The web app says it with the bar above the message box, below. Only a message:
-  nothing is limited, and the model isn't told.
-- **Credits**: 1 credit = 1 US cent of what we charge. Spent once a free amount is used up, by camel-builder and by
-  every bot of the person who holds them. A camel-builder message is about 8 credits.
-- **Packs** (Discord consumables, never expire): 500 credits for $4.99, 1,050 for $9.99, 2,650 for $24.99.
-- **Plan** (Discord user subscription, monthly): 1,250 credits each month for $9.99, 19% more than the $9.99 pack.
-  Plan credits are spent after the free amount and before pack credits, by camel-builder and every bot alike, and end with the month: each
-  month is a camelRun credit lot expiring at its period's end, and camelRun takes away what is left of it then (an
-  `expiry` entry). Decided by Miguel on 2026-11-03: plan credits expire, pack credits never do.
+Since 2026-11-29 free AI comes once a month and there are three plans (`MONTHLY_FREE_TIER`, `TIER_GATES` and
+`STRIPE_CHECKOUT` on in production). The numbers live in `src/shared/tiers.ts`, `src/shared/free-tier.ts` and
+`src/shared/paywall.ts`; this section says them as people read them, and the sales site's prices come from here.
+
+| | Free | camelBot Plus | camelBot Pro |
+|---|---|---|---|
+| Price | $0 | $9.99 a month | $19.99 a month |
+| AI credits | 100 free AI credits a month | 1,000 credits a month | 2,200 credits a month |
+| Live bots (published and not paused) | 1 | 3 | 10 |
+| Their own Discord apps | none | 1 | 5 |
+| Servers per bot | 10 | unlimited | unlimited |
+| Repeating schedules per bot | 3 | 25 | 100 |
+| Custom pages per bot | 2 | 10 | 10 |
+| Collaborators per bot | none | 1 | 5 |
+| Public install links | no | no | yes |
+| No "Made with camelAI" line at no charge | no bots | 3 bots | all bots |
+| Bot database (storage, traffic) | Standard: 25 MiB | High: 4× the storage, 5× the traffic | Scale: 16× the storage, 20× the traffic |
+
+- **Free AI**: 100 credits each UTC calendar month, one pool for camel-builder and all the person's bots (`ctx.ai`,
+  agents, voice calls). It comes back at 00:00 UTC on the 1st, and what is left doesn't roll over. 100 credits are
+  about 10 camel-builder messages (`CREDITS_PER_MESSAGE`, 10). Creators get 5 times the free AI, 500 credits a month.
+- **Welcome credits**: a new Free account gets 125 credits once, which expire 14 days after they are granted.
+- **Plans**: a paid plan's credits replace the free pool; they never add to it. Each month's credits come on the plan's
+  renewal date and end with that month. Each month is a camelRun credit lot expiring at its period's end, and camelRun
+  takes away what is left of it then (an `expiry` entry). Decided by Miguel on 2026-11-03: plan credits expire, pack
+  credits never do.
+- **Limits**: a plan's limit stops only something new (another live bot, server, schedule and so on). What people
+  already have keeps working, and bots and apps from before the launch are grandfathered. Past a limit, people make room
+  (pause a bot, remove a server) or upgrade.
+- **Packs** (one-time purchases, never expire): 500 credits for $4.99, 1,050 for $9.99, 2,650 for $24.99. Bigger packs
+  give more credits per dollar, so no mix of smaller packs beats a bigger one for the same money.
+- **Where to buy**: in Discord (camelBot's buy buttons and its store) or on the web at bots.camelai.com, through Stripe
+  Checkout (card, Apple Pay, Google Pay, Link or USDC). The prices are the same. Discord's Developer Policy requires
+  the same final price anywhere else we sell, so the web is never cheaper.
+- **Credits**: spent once the free AI is used up, by camel-builder and every bot of the person who holds them.
 - **Earned and invite credits** (founder, 2026-11-10): new grants, including codes, last 30 days from the grant
   (`FREE_CREDIT_DAYS` in `src/shared/rewards.ts`). They are camelRun lots; camelRun posts an `expiry` for what remains.
   The updated Free Credits Terms also allow existing free balances to get one end date, 30 days after
-  [the one-off](credits-handoff.md#one-offs) runs. Packs never expire and Plus months are unchanged.
-- **Order of spend** (the founder, 2026-11-04: better that Plus credits expire than that someone spends a month of them
-  in a day and has only free AI left): AI takes a bucket's free amount for the day first. Only when that is used does
-  it take from the balance, the soonest-expiring lot first (Plus, earned or invite credits), then bought packs last.
-  No AI call takes a Plus lot or any of the balance while its bucket still
-  has free AI today. The one gap is calls running
-  at the same moment: while one holds the last of the free amount, another is held against the balance, and if the first
-  then costs less than it held, a few cents of free AI stay unspent for later calls. It is at most one call's cost. camel-builder and `ctx.decide` have independent free amounts; all bot buckets share one pool. Bots whose pool is used spend credits even while
-  camel-builder still has free AI. Checked in camelRun's code (`split`, `settleUsage` and `moveLots` in
+  [the one-off](credits-handoff.md#one-offs) runs.
+- **Order of spend**: AI takes the free pool first. Only when that is used does it take from the balance, the
+  soonest-expiring lot first (a plan's month, welcome, earned or invite credits), then bought packs last. The one gap
+  is calls running at the same moment: while one holds the last of the free pool, another is held against the
+  balance, and if the first then costs less than it held, a few credits of free AI stay unspent for later calls. It is
+  at most one call's cost. Checked in camelRun's code (`split`, `settleUsage` and `moveLots` in
   src/end-user-credits.ts) and in `ctx.decide`'s fall-through (src/app/ai.ts). Not AI: the 100-credit "Made with
   camelAI" spend takes straight from the balance, the soonest-expiring lot first, with no free amount in front of it.
-- **No day's cap** (removed 2026-10-30): credits work as soon as they are bought, until they run out. A 500-credit
-  day's cap stopped our first buyer with 2,002 credits unused, and buying more did nothing. A busy or runaway bot can
-  now spend its owner's whole balance in a day: only the balance bounds it.
+- **A warning before camel-builder's free AI runs out**: about 4 messages left and no credits, once a UTC day per
+  person (`builder_agents.free_low_day`), a footnote on a DM's answer. The web app says it with the bar above the
+  message box, below. Only a message: nothing is limited, and the model isn't told.
+- **No day's cap** (removed 2026-10-30): credits work as soon as they are bought, until they run out. A busy or
+  runaway bot can spend its owner's whole balance in a day: only the balance bounds it.
 - **No "Made with camelAI" line** (added 2026-10-28 by the founder): Camel ends every bot's About me with "Made with
-  camelAI · bots.camelai.com" (src/shared/made-with.ts). A switch in a bot's Settings takes it off that bot. The plan
-  covers up to 3 of the person's bots at no charge while it lasts (when it starts, it takes the line off their bots
-  already paid for first, then their live bots in the most servers). Any other bot costs 100 credits per 30 days,
-  renewed by itself while the credits are there; when they aren't, or the plan ends, the line comes back. It costs us
-  nothing to run, so it is all margin.
+  camelAI · bots.camelai.com" (src/shared/made-with.ts). A switch in a bot's Settings takes it off that bot. Plus covers
+  up to 3 of the person's bots at no charge while it lasts (when it starts, it takes the line off their bots already
+  paid for first, then their live bots in the most servers), and Pro covers all of them. Any other bot costs 100
+  credits per 30 days, renewed by itself while the credits are there; when they aren't, or the plan ends, the line
+  comes back. It costs us nothing to run, so it is all margin.
 
-Bigger packs give more credits per dollar, so no mix of smaller packs beats a bigger one for the same money.
-
-Payments are Discord's only (docs: the founder's Discord-only decision of 2026-10-19). Discord's Developer Policy
-requires the same final price anywhere else we sell, so a web checkout added later must not be cheaper.
+Outside the monthly free tier (`MONTHLY_FREE_TIER` off, or `team` for anyone not on the team) the free AI is daily, as
+before: 60 credits a UTC day for camel-builder (100 on the first two UTC days) and 45 shared by all the person's bots,
+back at midnight UTC.
 
 ## Credits, not dollars
 
@@ -52,7 +74,7 @@ GET `/api/credits/today` supplies the shared-balance forecast for the usage ring
 It caches each owner for 30 seconds; `?fresh=1` bypasses and refreshes that cache after a purchase. If only the usage
 read fails, balance and pools remain available, with no pace, forecast or low-credit warning.
 
-People read AI as credits everywhere: the test channel's "AI today: 12 of 60 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so $1 of raw cost reads as 175 credits and a credit always buys the same AI. The daily amounts come from `src/shared/free-tier.ts`: builder 60, first two UTC days 100, all bots share 45. Creators get 5 times the free AI.
+People read AI as credits everywhere: the test channel's "AI today: 12 of 60 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so $1 of raw cost reads as 175 credits and a credit always buys the same AI. GPT models cost 0.7 of that while `GPT_CREDIT_MULTIPLIER` is 0.7. The free amounts come from `src/shared/free-tier.ts` and `src/shared/tiers.ts`: 100 credits a month shared by camel-builder and the bots (daily, outside the monthly free tier: builder 60, first two UTC days 100, all bots share 45). Creators get 5 times the free AI.
 
 ## Pricing, in camelRun
 
@@ -66,13 +88,18 @@ camelRun's end-user credits do the accounting (camelRun docs/guides/end-user-cre
 | `dailyLimit` | `null` | no cap; sent so it clears the old 500 |
 | `bucketLimits` | `*` and `decide:*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
 
+The `builder` and `bot:*` allowances above are the daily free AI. Under the monthly free tier, a person's free AI is
+one shared allowance instead, `monthly` (`MONTHLY_POOL_KEY` in src/app/local-end-user-credits.ts): 100 credits a UTC
+month for camel-builder and every bot together, 5 times that for creators, and none on a paid plan.
+
 `ctx.decide` uses `decide:<bot id>` first, under the same subject as the bot. IDs over 93 characters use
 `decide:sha256:<hash>` to fit camelRun's 100-character bucket limit. It never spends paid balance. Once
 refused for credit it retries the bot's normal wallet, which can use paid credits. Owner AI allowance overrides
 apply only to `bot:*`. Previews and heal replays keep their existing payer. Live bot costs still enter `bot_ai_spend`; preview and heal accounting stays unchanged.
 
 A person's balance is in charged micro-USD, so a credit is 10,000 of them. A pack grants its credits at the pack's
-rate; the plan grants 1,250 credits, which at the +75% markup cost us $7.14 (cost +40% against its $9.99).
+rate; camelBot Plus grants 1,000 credits a month and camelBot Pro 2,200. All used, at the +75% markup, they cost us
+$5.71 and $12.57 of AI, or $8.16 and $17.96 if it is all GPT AI while `GPT_CREDIT_MULTIPLIER` is 0.7.
 
 What we keep, after Discord's 6% processing fee and 15% of the rest (about 79% of the price, a point less for tax):
 
@@ -81,7 +108,10 @@ What we keep, after Discord's 6% processing fee and 15% of the rest (about 79% o
 | 500-credit pack | $4.99 | $2.86 | about $1.08 (22%) |
 | 1,050-credit pack | $9.99 | $6.00 | about $1.89 (19%) |
 | 2,650-credit pack | $24.99 | $15.14 | about $4.60 (18%) |
-| Plan, a month | $9.99 | $7.14 | about $0.75 (8%), more for credits left unused |
+| camelBot Plus, a month | $9.99 | $5.71 ($8.16 if all GPT) | about $2.18 (22%); about $0.27 lost if all GPT; more for credits left unused |
+| camelBot Pro, a month | $19.99 | $12.57 ($17.96 if all GPT) | about $3.22 (16%); about $2.17 lost if all GPT; more for credits left unused |
+
+These are Discord's cuts. A web purchase pays Stripe's fees instead, not worked out here.
 
 Past $1M of Discord sales the cut rises to about 34% (Standard tier): packs then keep about 5–9%, and a fully used plan
 loses about 6%. Revisit then.
@@ -95,7 +125,8 @@ guild). Grants are idempotent by key in camelRun, so every path below may run an
   then consume the entitlement (`POST /applications/{app}/entitlements/{id}/consume`). Discord lets nobody buy the
   same pack again until it is consumed, so consume promptly.
 - **Plan started** (`ENTITLEMENT_CREATE`, the subscription SKU) and **each month after** (`SUBSCRIPTION_UPDATE` with a
-  later `current_period_start`): if the entitlement is live (not deleted, `ends_at` unset or later), grant 1,250 (key
+  later `current_period_start`): if the entitlement is live (not deleted, `ends_at` unset or later), grant the plan's
+  month, 1,000 credits for Plus or 2,200 for Pro (key
   `discord-plan:<subscription id>:<period start>`) with `expiresAt` its period's end (31 days from its start if Discord
   gives none): a lot camelRun spends after the day's free AI and before credits that never expire, and expires itself. Discord sends no entitlement event on renewal. A period
   already over when first seen gets nothing: its credits would expire as they came.
@@ -140,39 +171,52 @@ team's accounts (OPS_MCP_USERS).
 ## Where people buy
 
 - **Discord**: premium buttons (`style: 6`, `sku_id`; Discord shows the name and price) for the three packs and the
-  plan, in camelBot's replies when camel-builder's free day is used up, and in the notice to an owner whose bot used
-  its free day. A premium button needs a published SKU.
-- **Web**: Buy credits in the account menu opens the in-app paywall. It offers the 500 pack and camelBot Plus,
-  with the bigger packs below; with Plus already active it offers packs alone, the smallest first. Each opens its own product in Discord's
-  store, in a new tab. The dialog checks the balance every 5 seconds for up to 15 minutes after a buy click, and when
-  the window gets focus. It says when the credits arrive. The account menu shows the balance ("Credits: 1,240") and plan.
-  The bot's “Made with camelAI” switch opens it on `credits_short`, with Plus first.
-- **ChatGPT app**: a link to the store page, `https://discord.com/application-directory/{app}/store`.
+  plans, in camelBot's replies when camel-builder's free AI is used up, and in the notice to an owner whose bots used
+  theirs. A premium button needs a published SKU. Discord's DMs, slash commands and Activities only ever sell through
+  Discord.
+- **Web**: Buy credits in the account menu opens the in-app paywall, with Plus and Pro, and packs (none on a plan
+  limit, which a pack can't lift). With `STRIPE_CHECKOUT` on, each opens Stripe Checkout (card, Apple Pay, Google Pay,
+  Link or USDC; src/app/stripe-purchases.ts, web/src/lib/billing.ts), and "Prefer Discord billing?" opens Discord's
+  store instead; off, each opens its own product in Discord's store, in a new tab. The dialog checks the balance every 5
+  seconds for up to 15 minutes after a buy click, and when the window gets focus. It says when the credits arrive. The
+  account menu shows the balance ("Credits: 1,240") and plan. The bot's “Made with camelAI” switch opens it on
+  `credits_short`, with Plus first.
+- **ChatGPT app**: when camel-builder's AI is used up, links to camelBot's store in Discord,
+  `https://discord.com/application-directory/{app}/store`, and to the web app's Credits page.
 - **Invites**: while referrals are open to the person, the paywall also offers their invite. The rail's gift and the
   account menu's invite item open it with the invite first. No published bot yet: it says what unlocks an invite.
-- **camel-builder** knows the free amounts and credits (`creditsNote` in src/api/builder.ts, after docs/builder.md in
-  its prompt while paid credits are on), so it can answer "how do I get more?" and never promises free AI it can't give.
+- **camel-builder** knows the plans, their limits, the free AI and credits (`creditsNote` and `creditsNoteV2` in
+  src/api/builder.ts, after its instructions while paid credits are on, made from src/shared/tiers.ts and
+  src/shared/free-tier.ts), so it can answer "what do I get?", "why can't I publish another bot?" and "how do I get
+  more?", and never promises free AI it can't give.
 
-What each place says when camel-builder's free AI is used up (`builderFreeUsed`): "camel-builder's free AI for today
-is used up. It comes back at midnight UTC (in N hours), or buy credits to keep going." Only camelRun's end-user credit
+What each place says when camel-builder's AI is used up (`builderFreeUsed`, with when it comes back from
+src/app/ai-back.ts): with monthly free AI, "Your free AI for this month is used up. It comes back on December 1, or
+buy credits to keep going."; on a paid plan, "You're out of credits. Your plan's credits renew on December 14, or buy
+credits to keep going." (no date when the renewal isn't at hand); with daily free AI, "camel-builder's free AI for
+today is used up. It comes back at midnight UTC (in N hours), or buy credits to keep going." Only camelRun's end-user credit
 says so: the tenant's monthly cap (a spend limit without an end-user reason, or a service refusal) keeps the daily
 limit's or the service's words, with nothing to buy. The web chat's refusal is a 429 `free_ai_used` while paid credits
 are on, `builder_limit` as before while off. The chat client doesn't throw for it: it marks the message failed, with the
 code. That opens the paywall at most once a UTC day in that browser, and the failed message offers “Get more AI” after
-that. A turn the web chat sees stopped for credit says "camel-builder's AI for today is used up. It comes back at
-midnight UTC." Only the last message offers “Get more AI”, when the balance is zero, negative or unread. A live turn that
+that. A turn the web chat sees stopped for credit says "Your free AI for this month is used up. It comes back on
+December 1." (the day in the person's language; on a paid plan, when its credits renew; with daily free AI,
+"camel-builder's AI for today is used up. It comes back at midnight UTC."). Only the last message offers “Get more
+AI”, when the balance is zero, negative or unread. A live turn that
 stops for credit opens the paywall when the balance is zero or negative; loading history never opens it. Once credits
 arrive, the dialog offers to send the refused message.
 
-Above the message box, after any LiveBar and before an announcement, a bar says “About 3 messages of today's free
-AI left” at 80% used, counted as they spend, or “You're out of free AI for today” at 99% or after a refused send. Each says when it comes back and
-has “Get more AI”. The low bar can be dismissed for that UTC day. Neither shows with credits held or an unread balance.
-The bars never stop typing. The paywall's headlines are “Get more AI” from the menu, “You're out of free AI for today”
-when out, and “You've used most of today's free AI” when low. Purchases happen in Discord; it shows the final price and
+Above the message box, after any LiveBar and before an announcement, a bar says “About 3 messages of this month's
+free AI left” at 80% used, counted as they spend, or “You're out of free AI for this month” at 99% or after a refused
+send (“today's” and “for today” with daily free AI). Each says when it comes back and has “Get more AI”. The low bar
+can be dismissed for that UTC day. Neither shows with credits held or an unread balance. The bars never stop typing.
+The paywall's headlines are “Plans & credits” from the menu, “You're out of free AI for this month” when out, and
+“You've used most of this month's free AI” when low. Discord's store and Stripe Checkout show the final price and
 any tax. With `REFERRALS=on`, the free-AI builder DM and the owner notice DM add:
 "Or invite a friend with `/camel invite` and you both get 100 credits."
 
-When the sum of an owner's bots uses the shared pool, the owner gets one notice that UTC day. It excludes
+When the sum of an owner's bots uses the shared pool, the owner gets one notice that UTC day (with monthly free AI,
+once a month: "Your free AI for this month is used up."). It excludes
 decision spend, follows creator/team pool amounts and the existing quiet periods, and uses different words with
 and without credits (docs/operations/owner-notices.md).
 
@@ -246,7 +290,12 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    | `pack500` | consumable | $4.99 | 500 credits | 500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack1000` | consumable | $9.99 | 1,050 credits | 1,050 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack2500` | consumable | $24.99 | 2,650 credits | 2,650 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
-   | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,250 credits every month, and no "Made with camelAI" on up to 3 of your bots. Your free daily AI is always used first. Then plan credits go before other credits, and they end with the month. |
+   | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,000 monthly AI credits, up to 3 live bots, 1 custom Discord app, unlimited servers per bot, High bot capacity, and no "Made with camelAI" on up to 3 bots. Credits end with the month. |
+   | `pro` | user subscription, in Plus's subscription group | $19.99 a month | camelBot Pro | 2,200 monthly AI credits, up to 10 live bots, up to 5 custom Discord apps, unlimited servers, Scale bot capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots. Credits end with the month. |
+
+   The `plan` and `pro` rows are the descriptions since the plans launch of 2026-11-29 (Plus gave 1,250 credits a
+   month before it). [stripe-and-discord-pro-setup-for-gpt.txt](operations/stripe-and-discord-pro-setup-for-gpt.txt)
+   has the Pro SKU's setup and the Stripe products.
 
    `CREDIT_SKUS` then names them: `pack500:<id>,pack1000:<id>,pack2500:<id>,plan:<id>` (the plan's type-5 SKU, not
    the subscription group Discord makes beside it). They exist (unpublished) on the camelBot app
@@ -263,7 +312,7 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    camelBot Plus (free to the app's team: a live subscription that renews until cancelled). Check grants, consumes,
    the balance and plan in the account menu, Plus's 3 bots in a bot's Settings, and the `purchases` ops tool.
    Done 2026-10-29, after the apply that set `CREDIT_SKUS` (task definitions 520): each pack landed in the balance
-   within seconds and was consumed (`unconsumed` 0), Plus granted 1,250 and showed in the account menu, its 3 places
+   within seconds and was consumed (`unconsumed` 0), Plus granted 1,250 (its amount then) and showed in the account menu, its 3 places
    took the line off for free, a 4th bot charged 100 credits (from the plan's credits first), and a page's stale price
    was refused with 409 `price_changed`. The team's Plus is a $0 live subscription that renews monthly: the
    `purchases` tool counts it as a plan start with $9.99 gross, the price Discord lists, not what was paid.

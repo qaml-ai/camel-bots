@@ -37,7 +37,7 @@ function CodeTag({ code }: { code: "saved" | "draft" }) {
   );
 }
 
-/** What a run's AI cost, from the person's camel-builder budget. */
+/** Credits charged to the person's camel-builder budget for this run. */
 function CostTag({ usd }: { usd: number }) {
   const { t, locale } = useI18n();
   return (

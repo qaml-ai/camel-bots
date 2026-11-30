@@ -11,6 +11,7 @@ import { errorText } from "./rpc.ts";
 import { BUNDLE_LIMITS, BundleError, builds as processBuilds, problem, type Builds } from "./build.ts";
 import { EVENT_LIMITS, execute, sandboxCode, type ScriptRun } from "./run.ts";
 import { mapStack } from "./source-map.ts";
+import { TIER_LIMITS } from "../shared/tiers.ts";
 import { VoiceCharacterSchema } from "./voice-character.ts";
 import { REALTIME_ONLY, removedVoiceCalls } from "./voice-removed.ts";
 
@@ -78,7 +79,7 @@ export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
       z.number().int().min(60_000, "at least a minute").max(31 * 24 * 3600_000, "at most 31 days"),
     ]),
     scope: z.enum(["bot", "guild"]).optional(),
-  })).max(25).refine(unique, "schedule names must be unique").optional(),
+  })).max(TIER_LIMITS.pro.maxSchedulesPerBot, `at most ${TIER_LIMITS.pro.maxSchedulesPerBot} schedules`).refine(unique, "schedule names must be unique").optional(),
   agents: z.record(name, z.strictObject({
     instructions: z.string().min(1).max(AGENT_LIMITS.instructions),
     model: z.string().min(1).max(200).optional(),

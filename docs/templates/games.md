@@ -940,8 +940,9 @@ The bank, buttons rounds, counting and dice cost no AI at all.
 | AI answer checks (typed rounds, daily form) | 0–10 | about 150 | 2,000 (the cap) |
 | AI a day | under $0.003 | about $0.006 | about $0.06, $0.12 at most |
 
-A daily question from AI adds about $0.0002 a day (a batch of 7 lasts a week). A bot's free AI is 45 credits a day ($0.257143 raw; `src/shared/free-tier.ts`) across all
-its servers, plus the separate `ctx.decide` allowance. The per-server caps (20 AI rounds, 2,000 checks) keep any one
+A daily question from AI adds about $0.0002 a day (a batch of 7 lasts a week). A bot's free AI is its owner's, 100 credits a month shared with camel-builder and their other bots (45 credits a
+day, $0.257143 raw, outside the monthly free tier; `src/shared/free-tier.ts`), across all its servers, plus the
+separate `ctx.decide` allowance. The per-server caps (20 AI rounds, 2,000 checks) keep any one
 server under about $0.12 before other modules' use.
 The original caps of 10 and 500 were set for decide prices 30 to 70 times too high; at real prices they would have stopped play
 long before cost mattered.

@@ -643,8 +643,9 @@ the safety check. Nothing keeps messages: the module reads none. Roblox accounts
 - **No message handler.** Verification reads no messages, so the hot path costs it nothing: zero queries, zero calls.
 - **`ctx.decide`**, one call per check at most: an answer's four questions plus the name, or the name alone. Never
   `ctx.ai`, agents or images.
-- **Image CAPTCHAs are out.** `ctx.images.generate` is about $0.01 and 10 s an image: 400 checks a day would be $4 of
-  the standard 45-credit daily free amount ($0.257143 raw; `src/shared/free-tier.ts`), and a raid would empty it exactly when the check matters. An image lives only for its event, so a set
+- **Image CAPTCHAs are out.** `ctx.images.generate` is about $0.01 and 10 s an image: 400 checks a day would be $4 a day,
+  far past the owner's free AI (100 credits a month shared with camel-builder, $0.57 raw; 45 credits a day outside the
+  monthly free tier; `src/shared/free-tier.ts`), and a raid would empty it exactly when the check matters. An image lives only for its event, so a set
   can't be made once and reused. The text it draws isn't guaranteed to be what was asked, and vision models read it
   anyway. A typed answer judged by `ctx.decide` costs about 500 times less and is kinder.
 - **Account age is free**: `Number(BigInt(id) >> 22n) + 1420070400000`. So is "no profile picture" (the avatar URL is

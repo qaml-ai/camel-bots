@@ -119,7 +119,7 @@ test("ctx.ai: the owner's bot bucket, local credits day; calls are refused at th
   // bot_ai_spend says the day is used: it is only the dashboard's record.
   await db.query("insert into bot_ai_spend (bot, day, usd) values ('on-bot', (now() at time zone 'utc')::date, 5)");
   camelRun.settings.runCostUsd = 0.6;
-  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, previewDailyUsd: 10, credits: cr });
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, credits: cr });
 
   // First call spends $0.60, second spends $0.60 (total $1.20 >= $1 daily allowance -> next call refused).
   await ai.run("on-bot", { prompt: "one" });
@@ -162,7 +162,7 @@ test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wall
   await db.query("insert into app_bots (bot, owner) values ('mod-bot', 'dee')");
   camelRun.settings.decisionCostUsd = 0.25;
   const stats = new AiCallStats();
-  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, previewDailyUsd: 10, stats });
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, stats });
   const questions = {
     spam: { type: "noul", instructions: "This message is spam." },
     topic: { type: "choice", instructions: "The topic.", criteria: { billing: "payments", other: "" } },

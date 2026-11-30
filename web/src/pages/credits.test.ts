@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -16,7 +17,15 @@ vi.mock("@/i18n", async (original) => {
     T: ({ source }: { source: string }) => source,
   };
 });
-import { CreditsView } from "./credits";
+vi.mock("@/lib/billing", async (original) => ({
+  ...await original<typeof import("@/lib/billing")>(),
+  useBillingConfig: () => ({ enabled: false, hasPortal: false }),
+  openBillingPortal: vi.fn(),
+}));
+import { openBillingPortal } from "@/lib/billing";
+import { renderWithClient } from "@/test/render";
+import { CreditsView, PoolDetail } from "./credits";
+import { usageOf } from "@/lib/usage";
 import type { CreditLedger, CreditsToday } from "@/api/types";
 
 const ledger: CreditLedger = {
@@ -58,7 +67,7 @@ test("the balance by lot, each pool's free AI today (the one on credits open), t
   for (const text of [
     "The standard free AI is 60 credits a day for camel-builder and 45 shared by all your bots. After that, they use your credits.",
     "1,588", "Shared by all your bots", "camelBot Plus", "940", "Used after free AI. Ends Dec 1.", "Bought", "648", "Used last. Never expire.",
-    "DM me when my credits run low", "A DM from camelBot when your credits won't last until free AI resets.",
+    "DM me when my credits run low", "A DM from camelBot when your credits are about to run out.",
     "AI today", "Resets in 5h", "camel-builder", "96 of 175 left", "79 used", "0 of 175 left", "175 free, then 42 from your credits.", "217 used", "Your bots",
     "Last 7 days", "From your credits", "660", "310 from your credits",
     "Nov 2", "AI past your credits, not charged", " · camelBot Plus: 1250 credits", "+1,250", "Expired", " · Plan credits expired", "−212", "Spent", "−100", "Show older",
@@ -73,12 +82,12 @@ test("the balance by lot, each pool's free AI today (the one on credits open), t
   expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
 });
 
-test("at today's pace the credits run out before the reset; out of them, the row says so", () => {
+test("at this pace the credits run out before the reset; out of them, the row says so", () => {
   expect(render(ledger, today({ balance: 120, forecast: { fraction: 0.38, lastsUntilReset: false, runsOutAt: "2026-11-03T21:18:00.000Z" }, low: true, botsForecast: { poolRunsOutAt: new Date(NOW).toISOString(), repliesStopAt: "2026-11-03T21:18:00.000Z", lastsUntilReset: false } })))
     .toContain("AI replies stop in about 2h.");
   const out = render({ ...ledger, balance: 0, lots: [] }, today({ balance: 0, botsForecast: { poolRunsOutAt: new Date(NOW).toISOString(), repliesStopAt: new Date(NOW).toISOString(), lastsUntilReset: false } }));
   expect(out).toContain("Out of credits");
-  expect(out).not.toContain("At today's pace");
+  expect(out).not.toContain("At this pace");
 });
 
 test("the free-credit legend names only the credits ending on the earliest date", () => {
@@ -97,6 +106,33 @@ test("a camelRun without lots, an unread balance or day, and nothing yet: each s
   expect(html).not.toContain("Ends");
   expect(html).not.toContain("Last 7 days");
   expect(render({ ...ledger, balance: -40 })).toContain("You owe these from a refund. Your next purchase pays them first.");
+});
+
+test("the monthly pool names camel-builder and shows which bots used none this month", () => {
+  const day = today({
+    period: "month", resetsAt: "2026-12-01T00:00:00Z",
+    botsPool: { freeCredits: 100, leftCredits: 80, usedCredits: 20, heldCredits: 0 },
+    bots: [{ bot: "b1", freeCredits: 0, paidCredits: 0, usesAi: true }],
+  });
+  const html = render({ ...ledger, today: { ...ledger.today!, period: day.period, resetsAt: day.resetsAt, pools: [
+    { pool: "builder", freeCredits: 100, leftCredits: 80, usedCredits: 20, paidCredits: 0, decide: null },
+  ] } }, day);
+  // The shared pool is said once, in the card's header; each row says how its own use was paid.
+  for (const line of ["Free AI this month", " · 80 of 100 left", "All free", "dice used none this month."]) expect(html).toContain(line);
+  expect(html.match(/80 of 100 left/g)).toHaveLength(1);
+  expect(render({ ...ledger, today: null }, day)).toContain("This month's free AI couldn't be read just now.");
+});
+
+test.each([0, 7])("the monthly builder detail totals its own free spend plus %i paid credits", paidCredits => {
+  const row = { pool: "builder", freeCredits: 100, usedCredits: 30, leftCredits: 0, paidCredits, decide: null };
+  const day = today({ period: "month", resetsAt: "2026-12-01T00:00:00Z" });
+  const monthlyLedger = { ...ledger, today: { ...day, pools: [row] } };
+  const usage = usageOf(row, day, NOW)!;
+  const html = renderToStaticMarkup(createElement(PoolDetail, { id: "builder", ledger: monthlyLedger, row, usage, used: usage.used }));
+  const sum = paidCredits ? "37 in all this month. The first 30 were free. Then 7 came from your credits." : "30 in all this month.";
+  expect(html).toContain(sum);
+  expect(html).toContain("Used today");
+  expect(html).toContain("At this pace, your credits should last until the reset.");
 });
 
 for (const balance of [180, 0]) test(`the bots row warns while free AI remains, with ${balance} credits`, () => {
@@ -153,9 +189,30 @@ test("renders compact plan summary with progressive disclosure, keeping AI usage
       now: Date.parse("2026-11-13T00:00:00Z"),
     })))
     .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
-  for (const text of ["Free AI this month", "Resets in 18d", "Free accounts include 100 AI credits a month", "Monthly plan credits. Ends Dec 1."]) {
+  // A plan in place of free AI: its own words, and no free AI anywhere on the page's usage.
+  for (const text of ["camelBot Plus includes 1,000 AI credits a month for camel-builder and your bots.", "Monthly plan credits. Ends Dec 1."]) {
     expect(monthlyHtml).toContain(text);
   }
+  const freeHtml2 = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, {
+      ledger: { ...ledger, today: { ...ledger.today!, resetsAt: "2026-12-01T00:00:00.000Z", period: "month" } },
+      today: null, tier: "free", older: [], onOlder: () => {}, now: Date.parse("2026-11-13T00:00:00Z"),
+    }))).replace(/&#x27;|&#39;/g, "'").replace(/<!-- -->/g, "");
+  for (const text of ["Free AI this month", "Resets in 18d", "Free accounts include 100 AI credits a month", "New accounts also get 125 welcome credits that last 14 days."]) {
+    expect(freeHtml2).toContain(text);
+  }
+});
+
+
+test("Upgrade to Pro opens the Stripe subscriber's customer portal", () => {
+  const view = renderWithClient(createElement(CreditsView, {
+    ledger, tier: "plus", older: [], onOlder: () => {}, now: NOW,
+    credits: { balance: 1000, plan: { tier: "plus", provider: "stripe", left: 1000, renewsAt: null, endsAt: null }, store: "", products: null },
+  }));
+  const button = [...view.querySelectorAll("button")].find(button => button.textContent === "Upgrade to Pro");
+  expect(button).toBeDefined();
+  button!.click();
+  expect(openBillingPortal).toHaveBeenCalledExactlyOnceWith({ returnPath: "/settings/credits" });
 });
 
 test("a founder's account (unlimited) says so: no plan limits, nothing to upgrade, and no free AI amount", () => {

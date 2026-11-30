@@ -4,12 +4,14 @@ import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, ApiError, type DiscordApp } from "@/api";
-import { appsUnavailable, storeApp, useApp, useApps } from "@/api/queries";
+import { appsUnavailable, storeApp, useApp, useApps, useMe } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { OwnAppPlanNote } from "@/components/discord/own-app-plan";
 import { AppChecks, CreateAppHelp, SetupStep, TokenHelp } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { setupErrorText } from "@/lib/app-setup";
+import { ownAppLimit } from "@/lib/own-app-room";
 import { AppTag } from "./create/discord-bits";
 import { StepHead } from "./create/step-head";
 
@@ -20,7 +22,8 @@ import {T, useI18n} from "@/i18n";
  * with its own @name, or a second bot that chats in a server, and anyone setting one up outside the create flow. The
  * guided steps on Discord's developer site, the private token field, then the live checks on the app (intents switched
  * on here) and the button that adds it to a server, watched until it's there. `name`: what to call the app; `app`: an
- * app of theirs connected already, to check and finish.
+ * app of theirs connected already, to check and finish. With no room on their plan for another app: the plan it comes
+ * with, and See plans, instead of the steps.
  */
 export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
   const { t: translateMessage } = useMessageTranslation();
@@ -29,6 +32,8 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
   const apps = useApps();
   const [connected, setConnected] = useState<{ id: string; codeGrant: boolean } | null>(appId ? { id: appId, codeGrant: false } : null);
   const live = useApp(connected?.id ?? null).data;
+  const me = useMe().data;
+  const planFull = connected ? null : ownAppLimit(me, apps.data);
   // An app whose Interactions Endpoint URL points somewhere else: connecting points it at camel bots, so that waits for
   // "Connect anyway" and the token pasted again (the token is never kept).
   const [elsewhere, setElsewhere] = useState<{ id: string; name: string; url: string; confirmed: boolean } | null>(null);
@@ -61,6 +66,18 @@ export function OwnAppPage({ name, appId }: { name?: string; appId?: string }) {
       <Page>
         <StepHead title={t("Set up your own Discord app")} focus>
            <T source={"Using your own Discord app isn't switched on here yet."} /></StepHead>
+      </Page>
+    );
+  if (planFull)
+    return (
+      <Page>
+        <StepHead title={t("Set up your own Discord app")} focus>
+          <T source={"Its own Discord account, profile, and /commands."} />
+        </StepHead>
+        <OwnAppPlanNote limit={planFull} placement="own_app_page" className="mt-1" />
+        <Button asChild variant="grey" size="sm" className="mt-1 justify-self-start px-3.5">
+          <Link to="/"><T source={"Back to camel-builder"} /></Link>
+        </Button>
       </Page>
     );
   return (

@@ -239,11 +239,11 @@ export class Schedules {
   }
 
   /** Make the bot's manifest schedules the release's: new ones start, changed ones restart, gone ones stop. */
-  async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db): Promise<void> {
+  async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db, actor?: string): Promise<void> {
     if (this.tierGates?.enabled) {
-      if (!("release" in client)) return transaction(client, sql => this.sync(bot, manifest, sql));
+      if (!("release" in client)) return transaction(client, sql => this.sync(bot, manifest, sql, actor));
       await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
-      await this.tierGates.assertManifestSchedules(bot, (manifest.schedules ?? []).map(s => s.name), client);
+      await this.tierGates.assertManifestSchedules(bot, (manifest.schedules ?? []).map(s => s.name), client, actor);
     }
     await resumeSchedules(client, bot, null, "release");
     const wanted = new Map((manifest.schedules ?? []).map(entry => {

@@ -870,7 +870,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
   return {
     rows,
     summary: {
-      days: count, keep_share: KEEP, markup_bps: 7500, first_sale_at: sold ? `${ledger.days[launch]}T17:12:00.000Z` : null,
+      days: count, keep_share: KEEP, markup_bps: 7500, gpt_multiplier: 1, first_sale_at: sold ? `${ledger.days[launch]}T17:12:00.000Z` : null,
       gross_usd: Math.round(sum((row) => row.gross_usd) * 100) / 100, kept_usd: keptUsd, sales,
       refunds: sum((row) => row.refunds), refunds_usd: Math.round(sum((row) => row.refunds_usd) * 100) / 100,
       credits_clawed_back: sum((row) => row.credits_clawed_back), credits_unrecovered: sum((row) => row.credits_unrecovered),

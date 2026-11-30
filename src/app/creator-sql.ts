@@ -1,5 +1,5 @@
 import type { Db, Sql } from "../db.ts";
-import type { PlanTier } from "../shared/tiers.ts";
+import type { PaidTier, PlanTier } from "../shared/tiers.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { CREATORS } from "../shared/creators.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
@@ -59,12 +59,14 @@ const livePurchasesSql = (owner: string, now: string) => `from credit_purchases 
 export const activePaidPlanSql = (ownerExpr: string, nowExpr = "now()", purchasesAvailable = true): string =>
   purchasesAvailable ? `exists(select 1 ${livePurchasesSql(ownerExpr, nowExpr)})` : "false";
 
+export const activePaidTierSql = (owner: string, now = "now()", purchasesAvailable = true): string =>
+  purchasesAvailable ? `(select case when p.product = 'pro' then 'pro' else 'plus' end ${livePurchasesSql(owner, now)}
+    order by (p.product = 'pro') desc limit 1)` : "null::text";
+
 export async function activeOwnerTier(db: Db | Sql, owner: string, now = new Date(), purchasesAvailable?: boolean): Promise<PlanTier> {
   if (!(purchasesAvailable ?? await hasPurchasesSchema(db))) return "free";
-  const { rows: [row] } = await db.query<{ product: string }>(
-    `select p.product ${livePurchasesSql("$1", "$2")} order by (p.product = 'pro') desc limit 1`, [owner, now],
-  );
-  return row?.product === "pro" ? "pro" : row?.product === "plan" ? "plus" : "free";
+  const { rows: [row] } = await db.query<{ tier: PaidTier | null }>(`select ${activePaidTierSql("$1", "$2")} as tier`, [owner, now]);
+  return row.tier ?? "free";
 }
 
 export const monthlyAllowanceSql = (user: string, now = "now()", purchasesAvailable = true): string => `case

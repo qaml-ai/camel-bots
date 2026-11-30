@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ApiConfig } from "../src/api/api.ts";
-import { CreditsToday as Schema } from "../src/api/schemas.ts";
+import { CreditsToday as Schema, CreditLedger as LedgerSchema } from "../src/api/schemas.ts";
 import { CreditLedger } from "../src/app/credit-ledger.ts";
 import { decideBucket, type EndUserCredits } from "../src/app/credits.ts";
 import type { EndUserUsage } from "../src/app/camelrun.ts";
+import { LocalEndUserCredits } from "../src/app/local-end-user-credits.ts";
 
 const NOW = Date.parse("2026-11-04T18:30:00Z");
 const HOUR = 3_600_000;
@@ -224,8 +225,13 @@ test("the shared snapshot is counted once; bot spend is its own, the recent-AI f
   assert.deepEqual(today.botsForecast, { poolRunsOutAt: new Date(NOW + HOUR).toISOString(), repliesStopAt: new Date(NOW + 3 * HOUR).toISOString(), lastsUntilReset: false });
 });
 
-test("monthly-covered owners get period='month', resetsAt on the 1st of next UTC month, and the monthly shared pool", async () => {
-  const db = { query: async (sql: string) => ({ rows: sql.includes("bot_ai_spend") ? [{ bot: "a" }] : [{ bot: "a", name: "A" }] }) } as unknown as CreditLedger["db"];
+test("monthly owners with free AI reset on the 1st without a plan lookup", async () => {
+  const start = Date.parse("2026-11-01"), now = start + 3 * HOUR;
+  let planReads = 0;
+  const db = { query: async (sql: string) => {
+    if (sql.includes("from credit_purchases")) planReads++;
+    return { rows: sql.includes("bot_ai_spend") ? [{ bot: "a" }] : [{ bot: "a", name: "A" }] };
+  } } as unknown as CreditLedger["db"];
   const monthlyPool = { key: "monthly", allowance: 571_429, allowanceSpent: 100_000, held: 0, allowanceLeft: 471_429 };
   const credits = {
     isMonthlyCovered: () => true,
@@ -233,18 +239,163 @@ test("monthly-covered owners get period='month', resetsAt on the 1st of next UTC
       balance: 0,
       available: 0,
       today: {
-        day: "2026-11-04",
+        day: "2026-11-01",
         pools: [monthlyPool],
         buckets: [
-          { bucket: "builder", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 0, allowanceLeft: monthlyPool.allowanceLeft },
+          { bucket: "builder", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 240_000, allowanceLeft: monthlyPool.allowanceLeft },
           { bucket: "bot:a", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 0, allowanceLeft: monthlyPool.allowanceLeft },
         ],
       },
     }),
-    usage: async () => ({ rows: [] }),
+    usage: async (_owner: string, range: unknown) => {
+      assert.deepEqual(range, { from: start, to: now, step: "day" });
+      return { rows: [{ bucket: "builder", raw: 200_000, paid: 240_000 }] };
+    },
   } as unknown as EndUserCredits;
-  const today = await new CreditLedger({ db, credits }).today("owner", NOW);
+  const today = await new CreditLedger({ db, credits }).today("owner", now);
   assert.equal(today.period, "month");
+  assert.equal("plan" in today, false);
+  assert.equal(planReads, 0);
   assert.equal(today.resetsAt, "2026-12-01T00:00:00.000Z");
   assert.equal(today.botsPool?.freeCredits, 100);
+  assert.equal(today.pace, 1, "24 credits in the first three hours are averaged over 24 hours");
+  assert.equal(today.pools[0].paidCredits, 24, "missing days keeps today's paid spend");
+});
+
+test("monthly forecasts and both ledger views use the shared pace and each bucket's month-to-date spend", async () => {
+  const now = Date.parse("2026-11-14T03:30:00Z");
+  const db = { query: async (sql: string) => ({ rows: sql.includes("bot_agents") ? [] : [{ bot: "a", name: "A" }] }) } as unknown as CreditLedger["db"];
+  const pool = { key: "monthly", allowance: 571_429, allowanceLeft: 160_000, allowanceSpent: 400_000, held: 11_429 };
+  const daysRead: unknown[] = [], usageRead: unknown[] = [];
+  let balance = 120, failDays = false;
+  const credits = {
+    isMonthlyCovered: () => true,
+    get: async () => ({ balance: balance * 10_000, available: balance * 10_000, today: { day: "2026-11-14", pools: [pool], buckets: [
+      { ...pool, bucket: "builder", allowanceSpent: 80_000, paidSpent: 20_000 },
+      { ...pool, bucket: "bot:a", allowanceSpent: 320_000, paidSpent: 30_000 },
+      { bucket: decideBucket("a"), allowance: 100_000, allowanceLeft: 40_000, allowanceSpent: 60_000, paidSpent: 0 },
+    ] } }),
+    days: async (owner: string, options: { limit?: number; from?: string }) => {
+      daysRead.push({ owner, options });
+      if (failDays) throw new Error("days unavailable");
+      const day = (date: string, builder: number, bot: number) => ({ day: date, writtenOff: 0, buckets: [
+        { bucket: "builder", paidCharged: builder, freeRaw: 0 }, { bucket: "bot:a", paidCharged: bot, freeRaw: 0 },
+      ] });
+      return { days: [day("2026-11-14", 20_000, 30_000), day("2026-11-13", 400_000, 390_000), day("2026-11-01", 100_000, 200_000),
+        ...(options.limit ? [day("2026-10-31", 1_000_000, 1_000_000)] : [])] };
+    },
+    usage: async (owner: string, range: unknown) => {
+      usageRead.push({ owner, range });
+      return { rows: [
+        { bucket: "builder", raw: 800_000, paid: 420_000 }, { bucket: "bot:a", raw: 1_120_000, paid: 420_000 },
+        { bucket: decideBucket("a"), raw: 480_000, paid: 840_000 },
+      ].map(row => ({ ...row, at: now - HOUR, allowance: 0 })) };
+    },
+    endUsers: { ledger: async () => ({ entries: [] }) },
+  } as unknown as EndUserCredits;
+  const ledger = new CreditLedger({ db, credits });
+  const today = await ledger.today("owner", now);
+  assert.deepEqual(usageRead, [{ owner: "owner", range: { from: now - 7 * 24 * HOUR, to: now, step: "day" } }]);
+  assert.deepEqual(daysRead, [{ owner: "owner", options: { from: "2026-11-01" } }]);
+  assert.equal(today.pace, 1);
+  assert.equal(today.forecast?.runsOutAt, new Date(now + 5 * 24 * HOUR).toISOString());
+  assert.equal(today.low, false);
+  // Builder and bot spend 2 credits/hour of free AI. Decisions spend 0.5 credits/hour from the wallet.
+  assert.deepEqual(today.botsForecast, { poolRunsOutAt: new Date(now + 14 * HOUR).toISOString(),
+    repliesStopAt: new Date(now + 59.2 * HOUR).toISOString(), lastsUntilReset: false });
+  assert.deepEqual(today.pools.map(row => [row.pool, row.usedCredits, row.paidCredits]), [["builder", 14, 52], ["bot:a", 56, 62]]);
+  assert.deepEqual(today.bots, [{ bot: "a", freeCredits: 56, paidCredits: 62, usesAi: true }]);
+  const view = await ledger.view("owner", { now });
+  assert.ok(view.today && !("plan" in view.today));
+  assert.equal(view.today.resetsAt, "2026-12-01T00:00:00.000Z");
+  assert.deepEqual(view.today?.pools.map(({ decide, ...row }) => row), today.pools);
+  assert.deepEqual(view.today?.pools[1].decide, { freeCredits: 17.5, usedCredits: 10.5, leftCredits: 7 });
+  assert.deepEqual(daysRead.slice(1), [{ owner: "owner", options: { limit: 31 } }]);
+
+  balance = 48;
+  failDays = true;
+  const low = await ledger.today("owner", now, true);
+  assert.equal(low.forecast?.runsOutAt, new Date(now + 2 * 24 * HOUR).toISOString());
+  assert.equal(low.low, true);
+  assert.deepEqual(low.pools.map(row => row.paidCredits), [2, 3]);
+  assert.equal(low.bots[0].paidCredits, 3);
+});
+
+const PLAN_NOW = Date.parse("2026-11-30T12:00:00Z");
+const DEC_15 = new Date("2026-12-15T00:00:00Z");
+const boughtLot = { key: "stripe:pack", remaining: 1_200_000, expiresAt: null };
+
+function paidLedger(plan: { ends_at: Date | null; period_end: Date | null } | null,
+  lots: Array<{ key: string; remaining: number; expiresAt: number | null }>, lotExpiry: Date | null = null) {
+  let expiryReads = 0;
+  const db = { query: async (sql: string, params: unknown[]) => {
+    if (sql.includes("from credit_purchases")) {
+      assert.deepEqual(params, ["owner"]);
+      return { rows: plan ? [plan] : [] };
+    }
+    if (sql.includes("from end_user_lots")) {
+      expiryReads++;
+      assert.deepEqual(params.slice(0, 3), ["camel-bots", "owner", PLAN_NOW]);
+      return { rows: [{ expires_at: lotExpiry?.getTime().toString() ?? null }] };
+    }
+    return { rows: [] };
+  } } as unknown as CreditLedger["db"];
+  const pool = { key: "monthly", allowance: 0, allowanceLeft: 0, allowanceSpent: 0, held: 0 };
+  const balance = lots.reduce((sum, lot) => sum + lot.remaining, 0);
+  const credits = {
+    isMonthlyCovered: () => true,
+    local: new LocalEndUserCredits(db),
+    get: async () => ({ balance, available: balance, lots, today: { day: "2026-11-30", pools: [pool],
+      buckets: [{ ...pool, bucket: "builder", paidSpent: 0 }] } }),
+    usage: async () => ({ rows: [{ bucket: "builder", at: PLAN_NOW, allowance: 0, raw: 19_200_000, paid: 33_600_000 }] }),
+    days: async () => ({ days: [] }),
+    endUsers: { ledger: async () => ({ entries: [] }) },
+  } as unknown as EndUserCredits;
+  return { ledger: new CreditLedger({ db, credits }), expiryReads: () => expiryReads };
+}
+
+test("the paid monthly forecast and Credits page use the plan renewal", async () => {
+  const { ledger, expiryReads } = paidLedger({ ends_at: null, period_end: DEC_15 }, [
+    { key: "discord-plan:sub", remaining: 6_000_000, expiresAt: DEC_15.getTime() }, boughtLot,
+  ]);
+  const today = Schema.parse(await ledger.today("owner", PLAN_NOW));
+  const page = LedgerSchema.parse(await ledger.view("owner", { now: PLAN_NOW }));
+  for (const snapshot of [today, page.today]) {
+    assert.equal(snapshot?.period, "month");
+    assert.deepEqual(snapshot?.plan, { credits: 600, renewsAt: DEC_15.toISOString(), endsAt: null });
+    assert.equal(snapshot?.resetsAt, DEC_15.toISOString());
+  }
+  assert.equal(expiryReads(), 0);
+  // At 20 credits/hour the wallet lasts past December 1, but it runs out before renewal.
+  const runsOutAt = "2026-12-02T00:00:00.000Z";
+  assert.equal(today.balance, 720);
+  assert.deepEqual(today.forecast, { fraction: 36 / 348, lastsUntilReset: false, runsOutAt });
+  assert.deepEqual(today.botsForecast, { poolRunsOutAt: new Date(PLAN_NOW).toISOString(), repliesStopAt: runsOutAt, lastsUntilReset: false });
+  assert.equal(today.low, true);
+});
+
+test("an ending plan uses its end date and sums plan lots before rounding", async () => {
+  const end = new Date("2026-12-10T08:00:00Z");
+  const { ledger, expiryReads } = paidLedger({ ends_at: end, period_end: DEC_15 }, [
+    { key: "entry:discord-plan-upgrade:sub", remaining: 6_000, expiresAt: DEC_15.getTime() },
+    { key: "lot:stripe-plan:sub", remaining: 6_000, expiresAt: DEC_15.getTime() }, boughtLot,
+  ]);
+  const today = await ledger.today("owner", PLAN_NOW);
+  assert.deepEqual(today.plan, { credits: 1, renewsAt: null, endsAt: end.toISOString() });
+  assert.equal(today.resetsAt, end.toISOString());
+  assert.equal(expiryReads(), 0);
+});
+
+test("a spent plan lot gives the renewal when the plan or its period end is missing", async () => {
+  for (const plan of [null, { ends_at: null, period_end: null }]) {
+    const { ledger, expiryReads } = paidLedger(plan, [boughtLot], DEC_15);
+    const today = await ledger.today("owner", PLAN_NOW);
+    assert.deepEqual(today.plan, { credits: 0, renewsAt: DEC_15.toISOString(), endsAt: null });
+    assert.equal(today.resetsAt, DEC_15.toISOString());
+    assert.equal(expiryReads(), 1);
+  }
+  const { ledger } = paidLedger(null, [boughtLot]);
+  const today = await ledger.today("owner", PLAN_NOW);
+  assert.deepEqual(today.plan, { credits: 0, renewsAt: null, endsAt: null });
+  assert.equal(today.resetsAt, "2026-12-01T00:00:00.000Z");
 });

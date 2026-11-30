@@ -25,13 +25,14 @@
  * at the wrong amount.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { withOwnerLock } from "./owner-lock.ts";
 import { activeDiscordPlan } from "./discord-plan.ts";
 import { tierLimits } from "../shared/tiers.ts";
 import { CREDIT_OFFERS, isPlanProduct, tierOfProduct, type PlanProduct } from "../shared/paywall.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/ownership.ts";
-import { clip, opsEvent } from "../ops/events.ts";
+import { clip, opsEvent, writeOpsEvent } from "../ops/events.ts";
 import { TEAM_SQL } from "../ops/queries.ts";
 import type { EndUser } from "@camelai/run";
 import type { EndUserCredits } from "./credits.ts";
@@ -493,7 +494,7 @@ export class Purchases implements PaidCredits {
   /** Write what Discord says of an entitlement (deleted stays deleted; a subscription once known is kept); the row. */
   private async record(e: Entitlement, product: CreditProduct): Promise<PurchaseRow> {
     await this.verifyLeaseHeld();
-    return transaction(this.options.db, async (sql) => {
+    const record = () => transaction(this.options.db, async (sql) => {
       await this.assertLeaseInTx(sql, "lease lost before recording entitlement");
       const { rows: [row] } = await sql.query(`
         insert into credit_purchases (entitlement, owner, sku, product, type, test, subscription, starts_at, ends_at, deleted, deleted_at, consumed_at)
@@ -503,10 +504,19 @@ export class Purchases implements PaidCredits {
           subscription = coalesce(credit_purchases.subscription, excluded.subscription),
           deleted = credit_purchases.deleted or excluded.deleted, deleted_at = coalesce(credit_purchases.deleted_at, excluded.deleted_at),
           consumed_at = coalesce(credit_purchases.consumed_at, excluded.consumed_at)
-        returning *`,
+        returning *, (xmax = 0) as inserted`,
       [e.id, e.user_id, e.sku_id, product, e.type, e.type === TEST_MODE, e.subscription_id ?? null, iso(e.starts_at), iso(e.ends_at), e.deleted === true, e.consumed === true]);
+      if (row.inserted && isPlanProduct(product) && live(row)) {
+        const stripe = await activeDiscordPlan(sql, row.owner, "stripe");
+        if (stripe) {
+          const detail = { entitlement: e.id, stripe_entitlement: stripe.entitlement };
+          await writeOpsEvent(sql, "plan_both_providers", row.owner, detail, this.options.node);
+          console.error(JSON.stringify({ type: "plan_both_providers", owner: row.owner, ...detail }));
+        }
+      }
       return row;
     });
+    return isPlanProduct(product) && e.user_id ? withOwnerLock(this.options.db, e.user_id, record) : record();
   }
 
   /** A pack's credits, once (key `discord:<entitlement>`), posted atomically with `granted_at` under row + lease fencing. */
@@ -1040,15 +1050,22 @@ export class Purchases implements PaidCredits {
     const ending = plan.status === ENDING;
     const endsAt = plan.ends_at;
     const provider = plan.provider === "stripe" ? "stripe" : "discord";
-    const { rows: [month] } = await db.query(`select * from credit_plan_months where owner = $1 and provider = $2
+    const { rows: months } = await db.query<MonthRow>(`select * from credit_plan_months where owner = $1 and provider = $2
       and (entitlement = $3 or (subscription = $4 and coalesce(tier, 'plus') = $5) or ($2 = 'stripe' and subscription = $4))
-      and granted_at is not null and expired_at is null order by period_start desc limit 1`,
+      and granted_at is not null and expired_at is null order by period_start desc`,
     [owner, provider, plan.entitlement, plan.subscription, tierOfProduct(plan.product)]);
+    const month = months[0];
+    // A Stripe upgrade adds its own lot to the same period: what is left counts every lot of the latest period.
+    const current = provider === "stripe" && month
+      ? months.filter(m => m.subscription === month.subscription && m.period_end?.getTime() === month.period_end?.getTime())
+      : month ? [month] : [];
+    let left = 0;
+    for (const m of current) left += await this.leftover(m, user);
     return {
       credits: signedCreditsOf(user.balance),
       plan: {
         tier: tierOfProduct(plan.product), provider,
-        left: month ? creditsOf(await this.leftover(month, user)) : 0,
+        left: month ? creditsOf(left) : 0,
         renewsAt: endsAt || ending ? null : (plan.period_end ?? month?.period_end)?.toISOString() ?? null,
         endsAt: endsAt?.toISOString() ?? (ending ? (plan.period_end ?? month?.period_end)?.toISOString() ?? null : null),
       },

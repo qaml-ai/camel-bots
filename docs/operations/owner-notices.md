@@ -295,7 +295,11 @@ Only while paid credits are on (`CREDIT_SKUS`): `deliverFreeAi`, `dueFreeAi`, `f
 - **Words**, first line in both channels: **Your bots used today's free AI.**
   With credits: `They're on your credits now.`
   Without credits: `AI replies are off until it comes back in {time}, or until you buy credits.`
-  Time is until midnight UTC. The existing premium buy buttons remain on the DM; email has Buy credits linking to
+  Time is until midnight UTC.
+- **Under the monthly free tier** (`MONTHLY_FREE_TIER`): the pool is the month's, shared with camel-builder, and the
+  notice comes once per owner per month. First line: **Your free AI for this month is used up.** With credits:
+  `Your bots and camel-builder are using your credits now.` Without: `AI replies are off until your monthly allowance
+  resets on {December 1}, or until you buy credits.` The existing premium buy buttons remain on the DM; email has Buy credits linking to
   the store. Both keep the credit-ledger link and opt-out. If Discord refuses the buy buttons, retry once without
   them, with the store link. Referral invitation copy stays in DMs when enabled.
 
@@ -303,21 +307,21 @@ Only while paid credits are on (`CREDIT_SKUS`): `deliverFreeAi`, `dueFreeAi`, `f
 ## Credits running low (opt-in)
 
 `notify_credits_low` (`notifyCreditsLow` in GET/PATCH `/api/me`) defaults off. With paid credits on, an opted-in
-person gets a DM when their positive balance will run out before free AI resets. `deliverCreditsLow` uses the same
-cached `CreditLedger.today` view as GET `/api/credits/today`: paid spend in the last two hours, rounded back to the
-hour and clipped to UTC midnight, divided by the window's hours (at least ten minutes). Unread data sends nothing.
+person gets a DM when their positive balance will run out before the next reset. The DM and GET `/api/credits/today`
+use the same forecast. Daily mode uses the last two hours, rounded back to the hour and clipped to UTC midnight,
+with a ten-minute minimum denominator. Monthly mode uses up to seven days of this month's spend, averages over at
+least 24 hours, and warns only when the balance will run out within three days.
 
 - Candidates are checked at most every ten minutes (`credit_low_checks`, claimed before the read), up to 100 per
   round, never-checked first and then oldest checked. Known balances at or below zero in `credit_holders` are
   skipped. `OWNER_NOTICES=off` stops the checks and delivery.
-- One attempt per person per UTC day, and no further attempt until camelRun's ledger has a `grant` created after
-  the last attempt: a purchase, plan renewal, reward, referral, code or any other grant. The ledger is read only
-  when the person is low and has a previous attempt; an unread ledger waits until the next check.
+- One attempt per person per UTC day. Daily mode requires a new ledger grant after the last attempt.
+  Monthly mode requires a later check that found the owner was no longer low, or the start of a new UTC month.
   `credit_low_notices` records the day, balance in credits, channel, result, detail and time. It is
   claimed `pending` under the user's lock before sending, with the opt-in rechecked. Attempts are not retried,
   including unreachable DMs (Discord 50007/50278).
 - DM only, with `buyRow` and the existing fallback to plain text with a store link if Discord refuses the buttons.
-  It says how many credits remain, roughly how long they last, when free AI resets, and how to turn these DMs off
+  It says how many credits remain, roughly how long they last, when free AI resets if they have it, and how to turn these DMs off
   in Settings > Notifications. It neither waits on nor starts an owner quiet period.
 
 ## camel-builder hears it too

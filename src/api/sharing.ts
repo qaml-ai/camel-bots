@@ -116,7 +116,7 @@ export class Sharing {
   hooks: SharingHooks;
   readonly transfers: BotTransfers;
 
-  constructor(options: ConstructorParameters<typeof BotTransfers>[0] & { publicUrl: string; hooks?: SharingHooks; tierGates?: TierGates }) {
+  constructor(options: ConstructorParameters<typeof BotTransfers>[0] & { publicUrl: string; hooks?: SharingHooks }) {
     this.db = options.db;
     this.tierGates = options.tierGates;
     this.transfers = new BotTransfers(options);

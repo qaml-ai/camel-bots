@@ -494,6 +494,10 @@ test("a bundle with a manifest round-trips; imports reach only the bot's files",
 
   await assert.rejects(bundleBot({ "bot.ts": `import fs from "node:fs"; export default { message() { fs; } };` }, "bot.ts", { pool }), /imports only its own files/);
   await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { commands: [{ name: "Bad Name", description: "" }] }; export default { message() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
+  // Pro's 100 schedules fit the manifest; one more than the highest plan allows does not.
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `s${i}`, every: 60000 }));
+  await bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(many(100))} }; export default { schedule() {} };` }, "bot.ts", { pool });
+  await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(many(101))} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
   for (const schedules of [[{ name: "fast", every: 1000 }], [{ name: "x", every: "* * *" }], [{ name: "a", every: 60000 }, { name: "a", every: 120000 }]]) {
     await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(schedules)} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
   }
@@ -1572,11 +1576,15 @@ test("wall: a handler waiting past its time ends, naming the call it waited on",
   const bot = await version(`
     export const manifest = {};
     export default {
-      async message(event, ctx) { await ctx.ai("slow"); },
+      async message(event, ctx) { if (event.message.content === "warm") return; await ctx.ai("slow"); },
       async command(event, ctx) { await new Promise(() => {}); },
     };
   `);
   const { host } = fakeHost({ ai: () => new Promise(() => {}) });
+  // A cold isolate boot on a loaded runner can take longer than the wall under test: boot and load the bot with one
+  // trivial event first, so the timed runs below measure the wait and not the start.
+  const warm = await run(bot, { ...events.message, message: { ...events.message.message, content: "warm" } }, host);
+  assert.equal(warm.ok, true, warm.error);
   const outcome = await run(bot, events.message, host, { wallMs: 1_500, waitingWallMs: 1_500 });
   assert.equal(outcome.reason, "wall");
   assert.match(outcome.error!, /over 1500 ms while ai was still running/);
@@ -1623,15 +1631,16 @@ test("wall: time waiting on ctx.ai isn't the event's, up to its longest; the bot
   const answered = await run(bot, events.message, answers.host, { wallMs: 1_000 });
   assert.equal(answered.ok, true, answered.error);
   assert.deepEqual(answers.calls.filter(call => call[0] === "reply").length, 1);
-  // An AI that never answers: stopped at the longest, as the event that waited on it.
-  const hung = await run(bot, events.message, fakeHost({ ai: () => new Promise(() => {}) }).host, { wallMs: 300, waitingWallMs: 900 });
+  // An AI that never answers: stopped at the longest, as the event that waited on it. A second of its own, like above:
+  // with 300 ms a loaded runner's start-up used it up before ctx.ai was in flight, and the error lost "while ai…".
+  const hung = await run(bot, events.message, fakeHost({ ai: () => new Promise(() => {}) }).host, { wallMs: 1_000, waitingWallMs: 2_500 });
   assert.equal(hung.reason, "wall");
-  assert.match(hung.error!, /over 900 ms while ai was still running/);
-  assert.ok(hung.wallMs >= 899 && hung.wallMs < 2_000, `${hung.wallMs} ms`);
-  // After the AI answers, the wall time is what it was: the wait for nothing ends at about 400 ms of its own.
-  const after = await run(bot, events.command, fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 500)); return { text: "done" }; } }).host, { wallMs: 400, waitingWallMs: 10_000 });
+  assert.match(hung.error!, /over 2500 ms while ai was still running/);
+  assert.ok(hung.wallMs >= 2_499 && hung.wallMs < 4_000, `${hung.wallMs} ms`);
+  // After the AI answers, the wall time is what it was: the wait for nothing ends at about a second of its own.
+  const after = await run(bot, events.command, fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 1_200)); return { text: "done" }; } }).host, { wallMs: 1_000, waitingWallMs: 10_000 });
   assert.equal(after.reason, "wall");
-  assert.ok(after.wallMs >= 850 && after.wallMs < 2_500, `${after.wallMs} ms`);
+  assert.ok(after.wallMs >= 2_150 && after.wallMs < 4_500, `${after.wallMs} ms`);
 });
 
 test("wall: a background event of a backlogged bot doesn't wait on the AI past its time, and ctx.ai is told so", { skip, timeout: 30_000 }, async () => {

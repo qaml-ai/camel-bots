@@ -19,7 +19,7 @@ popular kind of bot we host (439 bots, 25% of all published), so the deepest spe
 - **Raids**: it spots them from messages and joins, times out the raiders, holds new accounts and posts one live card.
   It locks no channels (that needs Manage Roles); the raid card says how to lock by hand.
 - **A server log** (deleted and edited messages, role and server changes) once a log channel is picked.
-- **Cost**: about 4 cents of AI per 1,000 messages. Free AI follows `src/shared/free-tier.ts`: 45 credits shared by an owner’s bots ($0.257143 raw), after its separate $0.25 raw `ctx.decide` allowance.
+- **Cost**: about 4 cents of AI per 1,000 messages. Free AI follows `src/shared/free-tier.ts`: 100 credits a month shared by an owner’s bots and camel-builder (45 credits a day, $0.257143 raw, outside the monthly free tier), after its separate $0.25 raw `ctx.decide` allowance.
 
 ### Decisions for the founder
 

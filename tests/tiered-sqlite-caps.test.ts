@@ -16,7 +16,7 @@ import { BOT_CAPACITY_LIMIT, BOT_CAPACITY_WARNING, OwnerNotices, botCapacityNoti
 import { CfWorkerdExec } from "../src/runtime/cf-workerd-client.ts";
 import { execWebSocketUrl, type WorkerdScopeOptions } from "../src/runtime/workerd-exec.ts";
 import { PLAN_TIERS, TIER_LIMITS, type PlanTier, type TierRolloutMode } from "../src/shared/tiers.ts";
-import { reportCapsObserved, setCapObservedSink, setCapWarningSink } from "../src/storage/cap-observed.ts";
+import { recordCapObserved, reportCapsObserved, setCapObservedSink, setCapWarningSink } from "../src/storage/cap-observed.ts";
 import { checkStorageCeiling, DEFAULT_MAX_STORAGE_BYTES, ShardQuotaTracker, type QuotaCheckOptions, type QuotaStorage, type SqliteCapName } from "../workerd/src/shard-quota.ts";
 
 const jargon = /durable object|\bDO\b|sqlite|rows written|rows read|shard|full-table scan/i;
@@ -282,7 +282,10 @@ test("capacity events, metrics and deliveries share incident identity across bot
   };
   const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Db;
   await migrate(db);
-  const ctx = { owner: "owner", node: "node", db };
+  // The claim and the event are written in the background, as the node does: wait for them where the test reads.
+  const pending: Promise<unknown>[] = [];
+  const written = () => Promise.all(pending.splice(0));
+  const ctx = { owner: "owner", node: "node", db, background: (work: Promise<unknown>) => { pending.push(work); } };
   setCapObservedSink(null);
   setCapWarningSink(null);
   t.after(() => { setCapObservedSink(null); setCapWarningSink(null); });
@@ -291,6 +294,7 @@ test("capacity events, metrics and deliveries share incident identity across bot
   const warnings = rows.map(({ cap, limit, day }) => ({ cap, limit, value: 80, day }));
   takeLimitHits();
   for (let i = 0; i < 2; i++) reportCapsObserved("metrics", rows, warnings, ctx);
+  await written();
   assert.deepEqual(takeLimitHits().map(hit => [hit.limit, hit.bot, hit.owner, hit.value, hit.n]), [
     "bot_capacity_writes", "bot_capacity_reads", "bot_capacity_event_reads", "bot_capacity_storage",
   ].map(name => [name, "metrics", "owner", 100, 1]));
@@ -302,6 +306,7 @@ test("capacity events, metrics and deliveries share incident identity across bot
   setCapObservedSink((bot, o) => sinkCalls.push(`${bot}:${o.level}`));
   setCapWarningSink((bot, o) => sinkCalls.push(`${bot}:${o.level}`));
   reportCapsObserved("with-sink", rows.slice(0, 1), warnings.slice(0, 1), ctx);
+  await written();
   assert.deepEqual(sinkCalls, ["with-sink:limit", "with-sink:warning"]);
   assert.deepEqual((await db.query("select detail->>'level' as level from ops_events where subject='with-sink'")).rows, [{ level: "warning" }]);
   setCapObservedSink(null);
@@ -324,11 +329,13 @@ test("capacity events, metrics and deliveries share incident identity across bot
   }
   await addBot("Maple");
   reportCapsObserved("Maple--g123", [], [warnings[0]], { ...ctx, bot: "Maple" });
+  await written();
   assert.equal(await deliver("off"), 0, "observe-only warnings stay internal");
   assert.equal(await deliver("on"), 2);
   assert.equal(await deliver("on"), 0);
   assert.match(dms[0], /Maple reached 80% of its daily database activity capacity/);
   reportCapsObserved("Maple--g456", [rows[0]], [], { ...ctx, bot: "Maple" });
+  await written();
   assert.equal(await deliver("off"), 0, "a queued enforced limit stays silent after rollback");
   assert.equal(await deliver("on"), 2);
   assert.match(dms[1], /new database actions are paused until midnight UTC/);
@@ -339,6 +346,7 @@ test("capacity events, metrics and deliveries share incident identity across bot
   await addBot("Oak");
   const observed = { cap: "daily_write", limit: 100, value: 101, day };
   reportCapsObserved("Oak", [observed], [], ctx);
+  await written();
   assert.deepEqual((await db.query("select detail from ops_events where kind='sqlite_cap_observed' and subject='Oak'")).rows,
     [{ detail: { ...observed, level: "limit" } }]);
   await addBot("Quiet", true);
@@ -347,6 +355,7 @@ test("capacity events, metrics and deliveries share incident identity across bot
   await db.query("update app_bots set paused=true where bot='Paused'");
   for (const bot of team) {
     reportCapsObserved(bot, [], [warnings[3]], ctx);
+    await written();
     // Previous hosts wrote limit events without level, day or enforcement metadata.
     await db.query("insert into ops_events(kind,subject,detail) values('sqlite_cap_observed',$1,$2)", [bot, { cap: "storage_bytes" }]);
   }
@@ -457,4 +466,26 @@ test("native execution returns crossings on successful writes, guest errors and 
       check(JSON.parse(saved.result.output[saved.result.returned.index])[0].saved === 0, saved);
     } };`);
   execFileSync(workerdBinary()!, ["test", "test.capnp", "test"], { cwd: dir, timeout: 20_000, stdio: "pipe" });
+});
+
+test("a cap hit writes one ops event per bot, cap, level and UTC day however many isolates and nodes see it", async t => {
+  const pg = new PGlite();
+  t.after(() => pg.close());
+  const query = async (sql: string, params?: unknown[]) => {
+    const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;
+    return { rows: result.rows, rowCount: result.affectedRows || result.rows.length };
+  };
+  const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Db;
+  await migrate(db);
+  const hit = { cap: "daily_write", limit: 100, value: 101, day: "2026-11-30", enforced: true };
+  // Many isolates, each with an empty memory: the same observation reaches the database from all of them.
+  await Promise.all([1, 2, 3, 4, 5].map(i => recordCapObserved(db, "busy", { ...hit, level: "limit" }, `node-${i}`)));
+  await recordCapObserved(db, "busy", { ...hit, level: "warning", value: 80 }, "node-1");
+  await recordCapObserved(db, "busy", { ...hit, cap: "daily_read" }, "node-1");
+  await recordCapObserved(db, "busy", { ...hit, day: "2026-12-01" }, "node-1");
+  await recordCapObserved(db, "other", hit, "node-1");
+  const events = await db.query("select subject, detail->>'cap' as cap, detail->>'level' as level, detail->>'day' as day from ops_events where kind = 'sqlite_cap_observed' order by id");
+  assert.equal(events.rows.length, 5);
+  assert.equal(events.rows.filter((row: { subject: string; cap: string; day: string; level: string | null }) => row.subject === "busy" && row.cap === "daily_write" && row.day === "2026-11-30" && row.level === "limit").length, 1);
+  assert.equal((await db.query("select count(*)::int as n from cap_observed_days")).rows[0].n, 5);
 });

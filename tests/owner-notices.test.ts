@@ -10,8 +10,8 @@ import assert from "node:assert/strict";
 import { createNode, Schedules, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
-import { appNews, breakerNotice, creditsLowNotice, freeAiNotice, hiddenNotice, maskEmail, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
-import { creditsForecast } from "../src/shared/credits-forecast.ts";
+import { appNews, breakerNotice, creditsLowNotice, freeAiNotice, hiddenNotice, maskEmail, nextUtcMonthStartMs, offlineNotice, OwnerNotices, permissionNotice, placementNotice, placementProblems, recoveredNotice, refusedCall, tokenPageUrl } from "../src/ops/owner-notices.ts";
+import { creditsForecast, lowSoon } from "../src/shared/credits-forecast.ts";
 import { TIER_LIMITS } from "../src/shared/tiers.ts";
 import type { CreditsToday } from "../src/app/credit-ledger.ts";
 import { buyRow, parseCreditSkus, storeUrl, type PaidCredits } from "../src/app/credit-skus.ts";
@@ -128,7 +128,7 @@ test("sign-in keeps the email Discord verified, and /api/me turns the notices of
     { id: USERS.bo.id, email: null, notify_offline: true },
     { id: USERS.cy.id, email: null, notify_offline: true },
   ]);
-  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], tier: "free", tierLimits: TIER_LIMITS.free });
+  assert.deepEqual(await me(cookies.ana), { id: USERS.ana.id, name: "Ana", avatarUrl: null, email: "ana@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], tier: "free", tierLimits: TIER_LIMITS.free, ownApps: { counted: 0, unused: 0, limit: null } });
   assert.equal((await me(cookies.ana, { notifyOffline: false })).notifyOffline, false);
   assert.equal((await me(cookies.ana)).notifyOffline, false);
   assert.equal((await me(cookies.ana, { notifyOffline: true })).notifyOffline, true);
@@ -982,6 +982,51 @@ test("low credits: opt in, one DM per day, and wait for a grant after the last n
     await db.query("delete from permission_notices where bot = 'credit-low-test'");
     await db.query("delete from credit_holders where owner = $1", [USERS.bo.id]);
     delete dmAnswer[USERS.bo.id]; delete dmAnswer[USERS.cy.id];
+  }
+});
+
+test("monthly low credits notify again after a readable recovery or a new UTC month", async t => {
+  await reset();
+  await db.query("delete from credit_low_checks; delete from credit_low_notices; update users set notify_credits_low = false");
+  const owner = USERS.ana.id, first = Date.parse("2026-11-27T06:00:00Z"), tomorrow = first + 86_400_000;
+  const spacing = 10 * 60_000;
+  const skus = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
+  let grantAt: number | null = null, balance = 12, pace: number | null = 1;
+  let botsPool: CreditsToday["botsPool"] = { freeCredits: 100, usedCredits: 100, leftCredits: 0, heldCredits: 0 };
+  const creditLedger = { today: async (_owner: string, now = Date.now()): Promise<CreditsToday> => {
+    const reset = nextUtcMonthStartMs(now);
+    const forecast = creditsForecast(balance, pace, reset, now);
+    return { day: new Date(now).toISOString().slice(0, 10), period: "month", resetsAt: new Date(reset).toISOString(),
+      balance, pools: [], botsPool, bots: [], botsForecast: null, pace, forecast, low: lowSoon(balance, forecast, now, true) };
+  }, latestGrantAt: t.mock.fn(async () => grantAt) };
+  const low = new OwnerNotices({ db, ownership: {} as any, rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }),
+    publicUrl, send: true, creditLedger, paidCredits: { skus, applicationId: APP, wallet: async () => ({ credits: balance, plan: null }), spend: async () => false } });
+  const cleared = async () => (await db.query("select cleared_at from credit_low_checks where user_id = $1", [owner])).rows[0].cleared_at;
+  try {
+    await me(cookies.ana, { notifyCreditsLow: true });
+    assert.equal(await low.deliverCreditsLow(first), 1);
+    assert.match(dmsTo(owner)[0].body.content, /Free AI resets on December 1\./);
+    grantAt = first + spacing;
+    balance += 2;
+    assert.equal(await low.deliverCreditsLow(tomorrow), 0, "a reward during the same low stretch does not rearm it");
+    pace = null;
+    assert.equal(await low.deliverCreditsLow(tomorrow + spacing), 0);
+    assert.equal(await cleared(), null, "an unread forecast cannot clear a notice");
+    pace = 0;
+    const recovered = tomorrow + 2 * spacing;
+    assert.equal(await low.deliverCreditsLow(recovered), 0);
+    assert.equal((await cleared()).getTime(), recovered);
+    pace = 1;
+    assert.equal(await low.deliverCreditsLow(recovered + spacing), 1);
+    assert.equal(await low.deliverCreditsLow(recovered + 2 * spacing), 0, "one attempt per day");
+    assert.equal(await low.deliverCreditsLow(tomorrow + 86_400_000), 0, "the earlier recovery cannot rearm a later notice");
+    botsPool = null;
+    assert.equal(await low.deliverCreditsLow(Date.parse("2026-12-01T00:00:00Z")), 1);
+    assert.equal(dmsTo(owner).length, 3);
+    assert.doesNotMatch(dmsTo(owner)[2].body.content, /Free AI/);
+    assert.equal(creditLedger.latestGrantAt.mock.callCount(), 0);
+  } finally {
+    await db.query("delete from credit_low_checks; delete from credit_low_notices; update users set notify_credits_low = false");
   }
 });
 

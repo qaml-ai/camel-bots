@@ -16,8 +16,8 @@ import {T, translate, useI18n} from "@/i18n";
 
 /**
  * The bar above the message box about camel-builder's free AI (lib/paywall.ts usageLevel), as LiveBar's: near the end
- * of it, until they close it for the day, and once it's used up, for as long as that's true. It only tells: nothing here
- * stops them typing, and the paywall opens only from its button.
+ * of it, until they close it for the free AI period (the UTC day or month), and once it's used up, for as long as
+ * that's true. It only tells: nothing here stops them typing, and the paywall opens only from its button.
  */
 export function UsageBar({ level, left, period = "day" }: { level: "low" | "out"; left: number; period?: "day" | "month" }) {
   const { t } = useI18n();
@@ -38,10 +38,8 @@ export function UsageBar({ level, left, period = "day" }: { level: "low" | "out"
 }
 
 /**
- * The bars about credits, while some are held (lib/usage.ts creditsBar), in UsageBar's look. credits_low: at today's
- * pace they run out before free AI resets, with Buy credits, and (while it's off) a link that turns on the DM for next
- * time. builder_low: camel-builder's free AI is nearly used, and the credits take over after it. × closes each for the
- * UTC day, for this account.
+ * credits_low warns when credits will run out soon and offers to turn on the DM for next time. Dismissing it lasts
+ * for the UTC day. builder_low warns before camel-builder switches to credits. Dismissing it lasts until free AI resets.
  */
 export function CreditsUsageBar({ level, today, me }: { level: CreditsBar; today: CreditsToday; me: Me }) {
   const { t, locale } = useI18n();
@@ -72,7 +70,7 @@ export function CreditsUsageBar({ level, today, me }: { level: CreditsBar; today
           <Coins aria-hidden className="size-4 flex-none text-gold" />
           {/* The DM's small link follows the words, so the buttons keep their room. */}
           <span className="min-w-0 text-dc-text">
-            {t("Your credits are running low. At today's pace, they run out in about {time}.", { time })}
+            {t("Your credits are running low. At this pace, they run out in about {time}.", { time })}
             {told ? (
               <span className="ml-2 text-xs whitespace-nowrap text-muted-foreground">{t("We'll DM you.")}</span>
             ) : !me.notifyCreditsLow ? (
@@ -99,7 +97,9 @@ export function CreditsUsageBar({ level, today, me }: { level: CreditsBar; today
             <CamelMark className="size-[11px]" />
           </span>
         </UsageRing>
-        <span className="min-w-0 text-[13px] text-dc-text">{t("{left} of camel-builder's free AI left today. Then it uses your credits.", { left: whole(left, locale) })}</span>
+        <span className="min-w-0 text-[13px] text-dc-text">{t(today.period === "month"
+          ? "{left} of your free AI left this month. Then camel-builder uses your credits."
+          : "{left} of camel-builder's free AI left today. Then it uses your credits.", { left: whole(left, locale) })}</span>
       </span>
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <Clock aria-hidden className="size-3" />

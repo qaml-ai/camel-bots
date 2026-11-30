@@ -26,7 +26,7 @@ export function planLine(credits: NonNullable<MeCredits>, locale = "en-US"): str
   const plan = credits.plan;
   if (!plan) return null;
   const when = plan.renewsAt ? translate(", renews {date}", { date: shortDay(plan.renewsAt, locale) }) : plan.endsAt ? translate(", ends {date}", { date: shortDay(plan.endsAt, locale) }) : "";
-  if (plan.tier === "pro") return `camelBot Pro: ${number(plan.left, locale)} left${when}`;
+  if (plan.tier === "pro") return translate("camelBot Pro: {count} left{when}", { count: number(plan.left, locale), when });
   return translate("Monthly plan: {count} left{when}", { count: number(plan.left, locale), when });
 }
 
@@ -41,11 +41,13 @@ export function costInCredits(usd: number, locale = "en-US"): string {
 }
 
 /**
- * The test channel's line: "AI today: 12 of 60 credits"; past the free amount, or for an account without limits
- * (`unlimited`, /api/me's), what the day has used.
+ * The test channel's line: what is used of the free AI ("AI today: 12 of 60 used"); past the day's free amount, what the
+ * day has used. For an account without limits (`unlimited`, /api/me's), only what has been used, today or this month.
  */
-export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }, locale = "en-US", unlimited = false): string {
-  return unlimited || budget.spentUsd > budget.dailyUsd
-    ? translate("AI today: {spent} credits", { spent: whole(creditsOfCostUsd(budget.spentUsd), locale) })
-    : translate("AI today: {spent} of {limit} credits", { spent: whole(creditsOfCostUsd(budget.spentUsd), locale), limit: whole(creditsOfCostUsd(budget.dailyUsd), locale) });
+export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }, locale = "en-US", period: "day" | "month" = "day", unlimited = false): string {
+  const spent = whole(creditsOfCostUsd(budget.spentUsd), locale);
+  if (unlimited) return translate(period === "month" ? "AI this month: {spent} credits" : "AI today: {spent} credits", { spent });
+  if (period === "day" && budget.spentUsd > budget.dailyUsd) return translate("AI today: {spent} credits", { spent });
+  return translate(period === "month" ? "Free AI this month: {spent} of {limit} used" : "AI today: {spent} of {limit} used",
+    { spent, limit: whole(creditsOfCostUsd(budget.dailyUsd), locale) });
 }

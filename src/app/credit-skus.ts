@@ -5,6 +5,7 @@
  * grants them or charges them, and the free amounts are set in src/shared/free-tier.ts.
  */
 import type { Db, Sql } from "../db.ts";
+import { activeDiscordPlan } from "./discord-plan.ts";
 import { TIER_LIMITS, type PlanTier } from "../shared/tiers.ts";
 import { ComponentType } from "../discord/api.ts";
 import { DiscordApiError } from "../discord/rest.ts";
@@ -116,7 +117,18 @@ export const storeUrl = (applicationId: string, sku?: string) =>
 export const premiumButton = (sku: string) => ({ type: ComponentType.BUTTON, style: 6, sku_id: sku });
 
 /** One premium button per configured SKU in store order. */
-export const buyRow = (skus: CreditSkus) => ({ type: ComponentType.ACTION_ROW, components: CREDIT_PRODUCTS.flatMap(name => skus.sku[name] ? [premiumButton(skus.sku[name])] : []) });
+export const buyRow = (skus: CreditSkus, options?: { plans?: boolean }) => ({
+  type: ComponentType.ACTION_ROW,
+  components: CREDIT_PRODUCTS.flatMap(name => {
+    if (options?.plans === false && (name === "plan" || name === "pro")) return [];
+    const sku = skus.sku[name];
+    return sku ? [premiumButton(sku)] : [];
+  }),
+});
+
+export async function ownerBuyRow(db: Db, owner: string, skus: CreditSkus) {
+  return buyRow(skus, { plans: (await activeDiscordPlan(db, owner))?.provider !== "stripe" });
+}
 
 /**
  * Whether Discord refused a message for what is in it (a 4xx that isn't about access, the channel or the rate: 400 and

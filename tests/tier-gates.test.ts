@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
-import { type TierLimitDetail } from "../src/api/http.ts";
+import { ApiError, type TierLimitDetail } from "../src/api/http.ts";
 import { compilePages, customPagePaths } from "../src/api/pages.ts";
 import { PublicLinks } from "../src/api/public-links.ts";
 import { Sharing } from "../src/api/sharing.ts";
@@ -12,9 +12,10 @@ import { productOptionsFromEnv } from "../src/app/product-env.ts";
 import { Schedules } from "../src/app/schedules.ts";
 import { resolveDbPlanTier, TierGates, TierLimitError } from "../src/app/tier-gates.ts";
 import { Versions } from "../src/app/versions.ts";
-import type { Db } from "../src/db.ts";
+import { transaction, type Db } from "../src/db.ts";
 import { DiscordApps, HostError, PgBotDirectory } from "../src/discord/index.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
+import { tierLimitWords } from "../src/shared/tier-limit-words.ts";
 import { PLAN_TIERS, tierLimits, type PlanTier } from "../src/shared/tiers.ts";
 import type { BotManifest } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -27,14 +28,19 @@ const filesOf = (count: number) => Object.fromEntries(Array.from({ length: count
 const skus = "pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504";
 const proSku = "100000000000000505";
 
+function isTierRefusal(err: unknown): err is TierLimitError {
+  if (!(err instanceof TierLimitError)) return false;
+  assert.equal(err.message, tierLimitWords(err.tierLimit));
+  return true;
+}
+
 async function denied(call: () => Promise<unknown>, detail: TierLimitDetail) {
   takeLimitHits();
   await assert.rejects(call, (err: unknown) => {
-    assert.ok(err instanceof TierLimitError);
+    assert.ok(isTierRefusal(err));
     assert.deepEqual(err.tierLimit, detail);
     assert.equal(err.code, "tier_limit");
     assert.equal(err.status, 402);
-    assert.ok(err.message.length > 0);
     return true;
   });
   assert.deepEqual(takeLimitHits().map(hit => [hit.limit, hit.n]), [[`tier_${detail.resource}`, 1]]);
@@ -53,7 +59,7 @@ test("rollout uses TIER_GATES and gates only pw_ accounts in team mode and exemp
       const gated = !FOUNDER_IDS.includes(owner) && (mode === "on" || (mode === "team" && owner === "pw_test"));
       assert.equal(gates.covered(owner), gated);
       const invite = () => gates.assertCanInviteCollaborator(owner, bot, 0);
-      if (gated) await assert.rejects(invite, TierLimitError);
+      if (gated) await assert.rejects(invite, isTierRefusal);
       else await invite();
     }
   }
@@ -61,7 +67,10 @@ test("rollout uses TIER_GATES and gates only pw_ accounts in team mode and exemp
 
 for (const tier of PLAN_TIERS) test(`${tier} limits apply only to additions`, async () => {
   let count = 0;
-  const db = { query: async () => ({ rows: [{ n: count }] }) } as unknown as Db;
+  let released = false;
+  const db = { query: async (query: string) => query.startsWith("select 1 from bot_releases")
+    ? { rowCount: released ? 1 : 0 }
+    : { rows: [{ owner: user, paused: false, n: count }] } } as unknown as Db;
   const gates = new TierGates({ db, mode: "on", resolveTier: async () => tier });
   const limits = {
     free: { maxLiveBots: 1, maxByobApps: 0, maxServersPerBot: 10, maxSchedulesPerBot: 3, maxPagesPerBot: 2, maxCollaboratorsPerBot: 0 },
@@ -72,9 +81,11 @@ for (const tier of PLAN_TIERS) test(`${tier} limits apply only to additions`, as
   const check = async (resource: TierLimitDetail["resource"], limit: number, call: (used: number) => Promise<void>, requiredTier: TierLimitDetail["requiredTier"] = next) => {
     if (limit > 0) { count = limit - 1; await call(count); }
     count = limit;
-    await denied(() => call(count), { resource, tier, requiredTier, limit, current: count });
+    await denied(() => call(count), { resource, tier, requiredTier, limit, current: count,
+      adding: 1, needed: 1, upgradeTier: requiredTier, upgradeNeeded: requiredTier ? 0 : null });
   };
-  await check("bot", limits.maxLiveBots, () => gates.assertCanCreateBot(user));
+  await check("bot", limits.maxLiveBots, () => gates.assertCanGoLive(bot));
+  released = true;
   await check("bot", limits.maxLiveBots, () => gates.assertCanUnpauseBot(user, bot));
   await check("byob", limits.maxByobApps, used => gates.assertCanConnectByobApp(user, used));
   if (limits.maxServersPerBot !== null) await check("server", limits.maxServersPerBot, () => gates.assertCanBindNewServer(user, bot, "guild"));
@@ -83,13 +94,28 @@ for (const tier of PLAN_TIERS) test(`${tier} limits apply only to additions`, as
   await check("collaborator", limits.maxCollaboratorsPerBot, used => gates.assertCanInviteCollaborator(user, bot, used));
   await check("page", limits.maxPagesPerBot, used => gates.assertCanAddCustomPages(user, bot, Object.keys(filesOf(used + 1)), new Set(Object.keys(filesOf(used)))), tier === "free" ? "plus" : null);
   if (tier === "pro") await gates.assertCanEnablePublicLink(user, bot);
-  else await denied(() => gates.assertCanEnablePublicLink(user, bot), { resource: "public_link", tier, requiredTier: "pro", limit: 0, current: 0 });
+  else await denied(() => gates.assertCanEnablePublicLink(user, bot), { resource: "public_link", tier, requiredTier: "pro", limit: 0, current: 0,
+    adding: 1, needed: 1, upgradeTier: "pro", upgradeNeeded: 0 });
 
   const files = filesOf(limits.maxPagesPerBot + 1);
   const existing = new Set(customPagePaths(files));
   await gates.assertCanAddCustomPages(user, bot, [...existing], existing);
   assert.deepEqual(compilePages(files, {}, { maxPages: limits.maxPagesPerBot, existingPages: existing }).problems, []);
   assert.equal(compilePages(files, {}, { maxPages: limits.maxPagesPerBot }).problems[0]?.code, "pages_limit");
+});
+
+test("unpausing one more bot on Free with 12 live bots explains both ways to make room", async () => {
+  const db = { query: async () => ({ rowCount: 1, rows: [{ n: 12 }] }) } as unknown as Db;
+  const gates = new TierGates({ db, mode: "on", resolveTier: async () => "free" });
+  await assert.rejects(() => gates.assertCanUnpauseBot(user, bot), (err: unknown) => {
+    assert.ok(isTierRefusal(err));
+    assert.deepEqual(err.tierLimit, {
+      resource: "bot", tier: "free", requiredTier: null, limit: 1, current: 12,
+      adding: 1, needed: 12, upgradeTier: "pro", upgradeNeeded: 3,
+    });
+    assert.equal(err.message, "You have 12 live bots, over your Free plan limit of 1. Existing bots stay online. Pause 12 bots to make room, or upgrade to camelBot Pro and pause 3.");
+    return true;
+  });
 });
 
 const api = (config: Partial<ApiConfig>, owner = user) => createApi({
@@ -115,6 +141,29 @@ test("/api/me exposes effective limits, paid tier and provider, and only configu
   }
 });
 
+test("/api/me says how many own apps count and the plan's limit on another", async t => {
+  const getMe = async (config: Partial<ApiConfig>) => {
+    const response = await api(config)(new Request(publicUrl + "/api/me"));
+    assert.equal(response?.status, 200);
+    return response!.json();
+  };
+  const apps = { usage: async (owner: string) => { assert.equal(owner, user); return { counted: 1, unused: 0 }; } } as DiscordApps;
+  for (const [mode, tier, limit] of [["on", "free", 0], ["on", "plus", 1], ["off", "free", null], ["team", "free", null]] as const) {
+    const tierGates = new TierGates({ mode, db: {} as Db, resolveTier: async () => tier });
+    assert.deepEqual((await getMe({ apps, tierGates })).ownApps, { counted: 1, unused: 0, limit });
+  }
+  // A founder's own apps have no plan limit, so the web shows no plan badge on them.
+  const founderApps = { usage: async () => ({ counted: 30, unused: 0 }) } as unknown as DiscordApps;
+  const gatesOn = new TierGates({ mode: "on", db: {} as Db, resolveTier: async () => "free" });
+  const founder = await api({ apps: founderApps, tierGates: gatesOn }, FOUNDER_IDS[0])(new Request(publicUrl + "/api/me"));
+  assert.deepEqual((await founder!.json()).ownApps, { counted: 30, unused: 0, limit: null });
+  assert.equal("ownApps" in await getMe({}), false);
+  const log = t.mock.method(console, "error", () => {});
+  const failed = { usage: async () => { throw new Error("offline"); } } as unknown as DiscordApps;
+  assert.equal("ownApps" in await getMe({ apps: failed }), false);
+  assert.deepEqual(log.mock.calls.map(call => JSON.parse(call.arguments[0])), [{ type: "own_apps_read_failed", user, error: "offline" }]);
+});
+
 test("/api/me gives each founder the unlimited flag on their actual tier", async () => {
   for (const owner of FOUNDER_IDS) {
     const res = await api({}, owner)(new Request(publicUrl + "/api/me"));
@@ -133,26 +182,29 @@ test("the API returns structured 402 tier limits", async () => {
     body: JSON.stringify({ name: "test-bot", description: "Saves notes" }) }));
   assert.equal(res?.status, 402);
   const { error } = await res!.json();
-  const detail: TierLimitDetail = { resource: "byob", tier: "free", requiredTier: "plus", limit: 0, current: 0 };
-  assert.deepEqual(error, { code: "tier_limit", message: error.message, ...detail });
-  assert.ok(error.message.length > 0);
+  const detail: TierLimitDetail = { resource: "byob", tier: "free", requiredTier: "plus", limit: 0, current: 0,
+    adding: 1, needed: 1, upgradeTier: "plus", upgradeNeeded: 0 };
+  assert.deepEqual(error, { code: "tier_limit", message: tierLimitWords(detail), ...detail });
 });
 
 test("database gates grandfather existing resources through the service entry points", async t => {
   const db = (await testDatabase()).pool();
   let tier: PlanTier = "free";
-  const gates = new TierGates({ db, mode: "on", resolveTier: async () => tier });
+  const editor = "100000000000000002";
+  const gates = new TierGates({ db, mode: "on", resolveTier: async owner => owner === editor ? "pro" : tier });
   const directory = new PgBotDirectory(db);
   const versions = new Versions(db);
   const schedules = new Schedules(db, { tierGates: gates });
-  const editor = "100000000000000002";
   await db.query("insert into users (id, name) values ($1, 'Owner'), ($2, 'Editor')", [user, editor]);
   await db.query("insert into app_bots (bot, owner) values ($1, $2), ('older', $2)", [bot, user]);
   await directory.createBot({ id: bot, name: "notes" });
+  await db.query("insert into bot_shares (bot) values ($1)", [bot]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot, editor]);
   let files = filesOf(3);
   let manifest: BotManifest = { storage: "server" };
   const drafts = {
     saved: async () => ({ files, snapshot: "head" }),
+    restore: async () => 1,
     repoClient: { ls: async (_repo: string, { at }: { at: string }) => {
       assert.equal(at, "accepted");
       return { entries: [{ type: "file", path: "/ui/page-2.tsx" }] };
@@ -160,29 +212,86 @@ test("database gates grandfather existing resources through the service entry po
     withReleaseSnapshot: async (_bot: string, _files: unknown, _snapshot: unknown, work: (pin: () => Promise<string>) => Promise<unknown>) => work(async () => "head"),
   };
   const bots = new Bots({ db, tierGates: gates, admin: { directory, registrar: { syncGuild: async () => ({}) } },
-    rest: { get: async () => [{ id: channel, name: "general", type: 0 }] }, drafts, versions,
-    builds: { typecheck: async () => [] }, release: async (id: string, version: number) => { await versions.release(id, version); },
+    rest: { within() { return this; }, get: async () => [{ id: channel, name: "general", type: 0 }] }, drafts, versions,
+    dispatcher: { preview: async () => ({ outcome: { ok: true, wallMs: 1, logs: [] }, actions: [] }) },
+    builds: { typecheck: async () => [] }, release: (id: string, version: number, base?: number, actor?: string) => transaction(db, async sql => {
+      await gates.assertCanGoLive(id, sql, actor);
+      await versions.release(id, version, sql, base);
+    }),
   } as unknown as BotsDeps);
-  t.mock.method(bots, "get", async () => ({ id: bot }));
+  t.mock.method(bots, "get", async (_owner: string, id: string) => ({ id }));
   t.mock.method(bots, "bundle", async () => ({ ok: true, script: "", manifest, pages: compilePages(files, manifest).pages, handlers: [], warnings: [] }));
   t.mock.method(bots, "listVersions", async () => []);
 
-  await t.test("editing, pausing and publishing over-cap bots remain available", async () => {
-    await assert.rejects(bots.create(user, { name: "new-bot", description: "" }), TierLimitError);
-    await bots.update(user, bot, { avatarEmoji: "🌵", paused: false });
+  await t.test("draft creation, builds and previews stay available at the live bot limit", async () => {
+    const older = await versions.create("older", "", manifest);
+    await versions.release("older", older.version);
+    for (const name of ["draft-one", "draft-two", "draft-three"]) {
+      const draft = await bots.create(user, { name, description: "A draft" });
+      const code = { files: { "bot.ts": "export default { message() {} }" }, problems: [], ignored: [] };
+      assert.equal((await bots.check(draft.id, code)).ok, true);
+      const preview = await bots.preview({ id: user, name: "Owner" }, draft.id, { kind: "tool", tool: "preview" }, { draft: code });
+      assert.equal(preview.outcome?.ok, true);
+      assert.equal(await versions.released(draft.id), null);
+    }
+  });
+
+  await t.test("only a first unpaused release or resuming a released bot takes a live place", async () => {
+    const ownerWords = "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 3, or camelBot Pro for up to 10.";
+    const editorWords = "This counts toward the owner's plan, which has no room for another live bot. Ask the owner to make room or upgrade their plan.";
+    const refusal = (by: string) => (error: unknown) => {
+      assert.ok(isTierRefusal(error));
+      assert.equal(error.message, by === editor ? editorWords : ownerWords);
+      assert.equal(error.tierLimit.editor, by === editor ? true : undefined);
+      assert.equal(error.tierLimit.tier, "free");
+      assert.equal(error.tierLimit.current, 1);
+      return true;
+    };
+    for (const by of [user, editor]) await assert.rejects(bots.release(bot, undefined, by), refusal(by));
+    assert.equal((await db.query("select 1 from bot_versions where bot = $1", [bot])).rowCount, 0);
+
     await bots.update(user, bot, { paused: true });
-    await assert.rejects(bots.update(user, bot, { name: "renamed", paused: false }), TierLimitError);
+    await bots.update(editor, bot, { paused: false });
+    await bots.update(user, bot, { paused: true });
+    const script = 'var __bot = { manifest: { storage: "server" }, default: { message() {} } };';
+    const first = await versions.create(bot, script, manifest, { snapshot: "snap_first", pages: compilePages(filesOf(2), manifest).pages });
+    await bots.release(bot, first.version, editor);
+    for (const by of [user, editor]) await assert.rejects(bots.update(by, bot, { paused: false }), refusal(by));
+    await assert.rejects(bots.update(user, bot, { name: "renamed", paused: false }), refusal(user));
     assert.equal((await directory.bot(bot))?.name, "notes");
-    const first = await versions.create(bot, "", manifest, { pages: compilePages(filesOf(2), manifest).pages });
-    await bots.release(bot, first.version);
-    assert.equal((await versions.released(bot))?.version, first.version);
+
+    await bots.update(user, "older", { paused: true });
+    await bots.update(editor, bot, { paused: false });
+    // Grandfather another live bot. Neither republishing nor rolling back needs a second place.
+    await db.query("update app_bots set paused = false where bot = 'older'");
+    await bots.release(bot, first.version, editor);
+    await bots.rollback(bot, first.version, editor);
+    assert.equal((await versions.released(bot))?.version, first.version + 1);
+  });
+
+  await t.test("a first release and an unpause compete for one owner's last place", async () => {
+    const owner = "race-owner";
+    await db.query("insert into users (id, name) values ($1, 'Owner')", [owner]);
+    await db.query("insert into app_bots (bot, owner, paused) values ('new-live', $1, false), ('resume', $1, true)", [owner]);
+    for (const id of ["new-live", "resume"]) await versions.create(id, "", manifest);
+    await versions.release("resume", 1);
+    const attempts = await Promise.allSettled([
+      bots.release("new-live", 1, owner),
+      bots.update(owner, "resume", { paused: false }),
+    ]);
+    assert.equal(attempts.filter(a => a.status === "fulfilled").length, 1);
+    const refusal = attempts.find(a => a.status === "rejected");
+    assert.ok(refusal?.status === "rejected" && isTierRefusal(refusal.reason));
+    assert.equal(refusal.reason.tierLimit.current, 1);
+    const { rows } = await db.query("select b.bot from app_bots b join bot_releases using (bot) where owner = $1 and not paused", [owner]);
+    assert.equal(rows.length, 1);
   });
 
   await t.test("new servers are gated, changing an existing binding still works", async () => {
     for (let i = 1; i <= 11; i++) await directory.bind(bot, `guild-${i}`, [oldChannel]);
     await bots.bind(bot, "guild-1", channel);
     assert.deepEqual((await directory.binding(bot, "guild-1"))?.channels.sort(), [oldChannel, channel]);
-    await assert.rejects(bots.bind(bot, "guild-12", channel), TierLimitError);
+    await assert.rejects(bots.bind(bot, "guild-12", channel), isTierRefusal);
     assert.equal(await directory.binding(bot, "guild-12"), null);
   });
 
@@ -193,7 +302,7 @@ test("database gates grandfather existing resources through the service entry po
     t.mock.method(apps, "inspect", async () => ({ applicationId: id, botUserId: id, name: "notes", publicKey: "a".repeat(64),
       avatar: null, banner: null, description: "", flags: 0, interactionsEndpointUrl: apps.interactionsUrl(id) }));
     const token = ["a".repeat(20), "bbbb", "c".repeat(24)].join(".");
-    await assert.rejects(apps.connect(user, token), TierLimitError);
+    await assert.rejects(apps.connect(user, token), isTierRefusal);
     tier = "plus";
     await apps.connect(user, token);
     tier = "free";
@@ -201,16 +310,35 @@ test("database gates grandfather existing resources through the service entry po
     await apps.connect(user, token);
     assert.equal((await db.query("select token_generation from discord_apps where application_id = $1", [id])).rows[0].token_generation, 3);
     id = "100000000000000004";
-    await assert.rejects(apps.connect(user, token), TierLimitError);
+    await assert.rejects(apps.connect(user, token), isTierRefusal);
   });
 
   await t.test("a public link can be kept and reset after a downgrade", async () => {
     const links = new PublicLinks({ db, bots, publicUrl, tierGates: gates });
-    await assert.rejects(links.turnOn(bot, user), TierLimitError);
+    await assert.rejects(links.turnOn(bot, user), isTierRefusal);
+    await assert.rejects(links.turnOn(bot, editor), { message: "Public install links need the bot's owner to have camelBot Pro." });
     tier = "pro";
     const on = await links.turnOn(bot, user);
     tier = "free";
     assert.equal((await links.turnOn(bot, user)).url, on.url);
+    const code = new URL(on.url!).pathname.split("/").at(-1)!;
+    let expires = Date.now() + 60_000;
+    const install = async (installer: string | null) => {
+      const grant = { expires: expires++, permissions: 0n };
+      await links.installed(code, "guild-12", installer ? { id: installer, name: installer } : null, grant.expires);
+      return links.bind(code, "guild-12", channel, false, grant);
+    };
+    for (const installer of ["stranger", null]) {
+      takeLimitHits();
+      await assert.rejects(install(installer), (error: unknown) => {
+        assert.ok(error instanceof ApiError && !(error instanceof TierLimitError));
+        assert.deepEqual([error.status, error.code, error.message, error.tierLimit], [409, "bot_at_limit", "This bot can't join more servers right now.", undefined]);
+        return true;
+      });
+      assert.deepEqual(takeLimitHits().map(hit => hit.limit), ["tier_server"]);
+    }
+    await assert.rejects(install(editor),
+      { message: "This counts toward the owner's plan, which has no room for this bot in another server. Ask the owner to make room or upgrade their plan." });
     const reset = await links.turnOn(bot, user, true);
     assert.equal(reset.on, true);
     assert.notEqual(reset.url, on.url);
@@ -222,8 +350,10 @@ test("database gates grandfather existing resources through the service entry po
     await bots.release(bot);
     files = filesOf(4);
     await db.query("update app_bots set saved_snapshot = 'accepted' where bot = $1", [bot]);
-    await assert.rejects(bots.saveDraft(bot, files, { id: "new" }), TierLimitError);
-    await assert.rejects(bots.release(bot), TierLimitError);
+    await assert.rejects(bots.saveDraft(bot, files, { id: "new" }), isTierRefusal);
+    await assert.rejects(bots.saveDraft(bot, files, { id: "new" }, editor),
+      { message: "This counts toward the owner's plan, which allows 2 custom pages per bot. Combine or remove 2 pages to make room. Or ask the owner to upgrade their plan." });
+    await assert.rejects(bots.release(bot), isTierRefusal);
     files = {};
   });
 
@@ -236,29 +366,39 @@ test("database gates grandfather existing resources through the service entry po
     await schedules.sync(bot, manifest);
     tier = "free";
     await schedules.every(bot, "dynamic", 120_000, undefined, "one");
-    await assert.rejects(schedules.every(bot, "dynamic", 120_000, undefined, "two"), (err: unknown) =>
-      err instanceof HostError && "tierLimit" in err && (err.tierLimit as TierLimitDetail).resource === "schedule");
+    await assert.rejects(schedules.every(bot, "dynamic", 120_000, undefined, "two"), (err: unknown) => {
+      assert.ok(err instanceof HostError && "tierLimit" in err);
+      const detail: TierLimitDetail = { resource: "schedule", tier: "free", requiredTier: "plus", limit: 3, current: 4,
+        adding: 1, needed: 2, upgradeTier: "plus", upgradeNeeded: 0 };
+      assert.deepEqual(err.tierLimit, detail);
+      assert.equal(err.message, tierLimitWords(detail));
+      return true;
+    });
     await schedules.sync(bot, manifest);
     await bots.release(bot);
     manifest = { storage: "server", schedules: specs("core:sweep", "one", "two", "three", "four") };
-    await assert.rejects(schedules.sync(bot, manifest), TierLimitError);
-    await assert.rejects(bots.release(bot), TierLimitError);
+    const editorSchedule = { message: "This counts toward the owner's plan, which allows 3 repeating schedules per bot. Remove 2 repeating schedules to make room. Or ask the owner to upgrade their plan." };
+    await assert.rejects(bots.release(bot, undefined, editor), editorSchedule);
+    await assert.rejects(schedules.sync(bot, manifest, db, editor), editorSchedule);
+    await assert.rejects(schedules.sync(bot, manifest), isTierRefusal);
+    await assert.rejects(bots.release(bot), isTierRefusal);
     await schedules.sync(bot, { schedules: specs("core:sweep", "one", "four") });
   });
 
   await t.test("active invites count once per username, expired invites free a seat, and editors retain access", async () => {
+    await db.query("delete from bot_collaborators where bot = $1 and person = $2", [bot, editor]);
     const sharing = new Sharing({ db, publicUrl, tierGates: gates });
     await db.query("insert into bot_shares (bot) values ($1) on conflict do nothing", [bot]);
     tier = "plus";
     await sharing.invite(user, bot, { username: "guest" });
     await sharing.invite(user, bot, { username: "@Guest" });
-    await assert.rejects(sharing.invite(user, bot, { username: "another" }), TierLimitError);
+    await assert.rejects(sharing.invite(user, bot, { username: "another" }), isTierRefusal);
     await db.query("update bot_invites set expires_at = now() where bot = $1", [bot]);
     await sharing.invite(user, bot, { username: "another" });
     await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot, editor]);
     tier = "free";
     assert.equal((await sharing.access(editor, bot)).role, "collaborator");
-    await assert.rejects(sharing.invite(user, bot, { username: "third" }), TierLimitError);
+    await assert.rejects(sharing.invite(user, bot, { username: "third" }), isTierRefusal);
   });
 
   await t.test("a wallet failure falls back to the highest entitlement still paid through", async () => {

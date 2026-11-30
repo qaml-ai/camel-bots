@@ -537,9 +537,11 @@ outbox is read.
   web search. Not in the figures above (an estimate).
 - **A listen-only bot** (`TALKS = false`) pays transcription alone, $0.0045 a minute of speech.
 
-The default free AI is 45 credits a day per owner ($0.257143 raw, `src/shared/free-tier.ts`), shared by all
-their bots, servers, voice calls and text replies. At the measured hourly costs above, that is about 7 minutes with a Settings voice
-or 2–3 minutes with a character voice, before other AI use. Bought or earned credits pay for calls after that.
+The default free AI is 100 credits a month per owner (`src/shared/free-tier.ts`), shared by camel-builder and all
+their bots, servers, voice calls and text replies (45 credits a day, $0.257143 raw, outside the monthly free tier; none
+on a paid plan, whose credits replace it). At the measured hourly costs above, 100 credits are about 15 minutes with a
+Settings voice or 5–6 minutes with a character voice, before other AI use. Bought, plan or earned credits pay for calls
+after that.
 
 | A day | 100 members | 5,000 members | 50,000 members |
 |---|---|---|---|

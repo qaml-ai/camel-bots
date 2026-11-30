@@ -1,7 +1,7 @@
 import { FREE_TIER } from "@shared/free-tier";
 import type { CreditLedger, CreditRange, CreditResource } from "../types";
 import type { MockState } from "./db";
-import { mockCreditsToday } from "./usage";
+import { mockCreditsToday, monthScenario } from "./usage";
 
 /**
  * The mock Credits page (GET /api/credits): the mock person's bots, a plan month and bought credits, and today's free AI
@@ -19,9 +19,11 @@ export function mockCredits(state: MockState, search: string, options: { range?:
   if (new URLSearchParams(search).get("mockLedger") === "empty") {
     return { balance: 0, lots: [], expiring: null, pools, today: { day, resetsAt: usage.resetsAt, pools: pools.map(pool => ({ pool: pool.id, freeCredits: pool.kind === "builder" ? FREE_TIER.firstDaysCredits : FREE_TIER.botCredits, usedCredits: 0, leftCredits: pool.kind === "builder" ? FREE_TIER.firstDaysCredits : FREE_TIER.botCredits, paidCredits: 0, decide: pool.kind === "bot" ? { freeCredits: 43.75, usedCredits: 0, leftCredits: 43.75 } : null })) }, spend: { range, from: new Date(now - 86_400_000).toISOString(), to: new Date(now).toISOString(), truncated: false, rows: [] }, days: [], history: { rows: [], next: null } };
   }
-  const planEnds = new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)).toISOString();
+  const month = monthScenario(search);
+  const planEnds = usage.plan?.renewsAt ?? new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)).toISOString();
   const held = usage.balance ?? 0;
-  const plan = Math.min(940, Math.max(0, held));
+  // Monthly: a plan's credits are all plan credits; a free account's are bought ones.
+  const plan = month ? (usage.plan ? held : 0) : Math.min(940, Math.max(0, held));
   const lots = [{ credits: plan, expiresAt: planEnds, plan: true }, { credits: Math.max(0, held - plan), expiresAt: null, plan: false }].filter(lot => lot.credits > 0);
   const today = usage.pools.map((row, index) => ({ ...row, decide: decide(row.pool, index) }));
 
@@ -67,7 +69,7 @@ export function mockCredits(state: MockState, search: string, options: { range?:
   ].filter(row => !options.before || Number(row.id) < options.before);
   return {
     balance: usage.balance, lots, expiring: plan > 0 ? { credits: plan, at: planEnds } : null,
-    pools, today: { day, resetsAt: usage.resetsAt, pools: today }, spend: { range, from: new Date(to - count * step).toISOString(), to: new Date(to).toISOString(), truncated: false, rows },
+    pools, today: { day, resetsAt: usage.resetsAt, ...(usage.period ? { period: usage.period } : {}), ...(usage.plan ? { plan: usage.plan } : {}), pools: today }, spend: { range, from: new Date(to - count * step).toISOString(), to: new Date(to).toISOString(), truncated: false, rows },
     days, history: { rows: history, next: null },
   };
 }

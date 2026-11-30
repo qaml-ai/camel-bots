@@ -7,6 +7,7 @@ import { FREE_AI_USED } from "./owner-notices.ts";
 import { STRIPE_PRODUCT_OFFERS, type StripeProduct } from "../app/stripe-client.ts";
 import { LIST_PRICE_USD } from "../app/purchases.ts";
 import { CREDIT_MARKUP_BPS, CREDIT_MICRO_USD, type CreditProduct } from "../app/credit-skus.ts";
+import { DEFAULT_GPT_COST_MULTIPLIER } from "../app/credits.ts";
 
 /**
  * What paid credits sell and cost, for the team's dashboard (the ops tool `money`, the /ops Money tab;
@@ -26,8 +27,6 @@ import { CREDIT_MARKUP_BPS, CREDIT_MICRO_USD, type CreditProduct } from "../app/
 
 /** Of a sale's list price, what we keep: 94% after Discord's processing fee, 85% of that after its share, less about a point of tax. */
 export const KEEP_SHARE = 0.79;
-/** What a credit spent on AI cost us, of what it is charged at: paid spend is charged at cost +75%. */
-const COST_OF_CHARGED = 1 / (1 + CREDIT_MARKUP_BPS / 10_000);
 
 export const MONEY_LIMITS = Object.freeze({
   /** People whose days are read in a round, at most (`delayMs` apart); the rest wait for the next round. */
@@ -162,7 +161,11 @@ export interface MoneyDay {
  * the line's bots or the funnel. The paywall's device and product groups count people, with purchases within
  * `boughtWithinDays` of their first click on each. By product, only a purchase of that product counts.
  */
-export async function moneyReport(db: Db, team: string[], days: number, now = new Date()) {
+export async function moneyReport(db: Db, team: string[], days: number, now = new Date(), options: { gptCostMultiplier?: number } = {}) {
+  const gptMultiplier = options.gptCostMultiplier ?? DEFAULT_GPT_COST_MULTIPLIER;
+  // Nearly all paid spend is GPT text. Estimate its cost with the current multiplier for every day.
+  // This slightly overstates the cost of pictures and transcription, which get no GPT discount.
+  const costOfCharged = 1 / ((1 + CREDIT_MARKUP_BPS / 10_000) * gptMultiplier);
   const today = "(now() at time zone 'utc')::date";
   // Each query's parameters: the days alone ($1), or the team ($1, for TEAM_SQL) and the days ($2).
   const window = (column: string, days = "$1") => `(${column} at time zone 'utc')::date > ${today} - ${days}::int`;
@@ -178,7 +181,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
       select owner, granted_at from (select *, row_number() over (partition by subscription order by period_start) = 1 as first from credit_plan_months) m
       where first and ${sale()} and granted_at is not null
     ), firsts as (select owner, min(at) as first_at from buys group by owner)`;
-  const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, rewards, paid, bill, held, plans, line, funnel, paywall, triggers, devices, products, tests, state] = await Promise.all([
+  const [packs, months, refunds, ended, buyers, totals, expired, spends, invites, rewards, paid, bill, held, plans, line, funnel, paywall, triggers, devices, products, placements, tests, state] = await Promise.all([
     db.query<SaleRow & { n: number }>(`select ${day("granted_at")} as day, product, provider, amount_cents, fee_cents, payment_method, count(*)::int as n
       from credit_purchases where product not in ('plan','pro') and ${sale()} and granted_at is not null and ${window("granted_at", "$2")}
       group by 1,2,3,4,5,6`, teamParams),
@@ -202,7 +205,9 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
           and not exists(select 1 from stripe_refunds r where r.entitlement=p.entitlement)
         union all
         select p.owner,p.test,p.provider,coalesce(i.product,p.product),coalesce(i.payment_method,p.payment_method),r.cents,r.done_at,true,r.recovered,r.owed
-        from stripe_refunds r join credit_purchases p using(entitlement) left join stripe_invoices i on i.invoice=r.payment where r.done_at is not null
+        from stripe_refunds r join credit_purchases p using(entitlement) left join stripe_invoices i on i.invoice=r.payment
+        -- A dispute won gave the money back to us: its row is restored and no refund.
+        where r.done_at is not null and r.restored_at is null
       ) select ${day("at")} as day, provider, product,payment_method,amount_cents,count(*)::int as n,count(*) filter(where sold)::int as sold,
         coalesce(sum(micro),0) as micro,coalesce(sum(unrecovered),0) as unrecovered
       from refunds where ${sale()} and ${window("at","$2")} group by 1,2,3,4,5`, teamParams),
@@ -303,6 +308,19 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
             and p.received_at >= c.at and p.received_at < c.at + make_interval(days => $3)))::int as bought
       from clicks c group by 1 order by c.product nulls first`,
     [team, MONEY_LIMITS.funnelDays, MONEY_LIMITS.boughtWithinDays]),
+    db.query(`with people as (
+        select detail->>'trigger' as trigger, detail->>'placement' as placement, subject as owner,
+          count(*) filter (where kind = 'paywall_shown') as shown, count(*) filter (where kind = 'paywall_buy') as buy,
+          min(at) filter (where kind = 'paywall_shown') as first_shown
+        from ops_events where kind in ('paywall_shown', 'paywall_buy', 'paywall_invite') and subject is not null
+          and detail->>'placement' is not null and at > now() - make_interval(days => $2) and ${outside("subject")}
+        group by 1, 2, 3
+      )
+      select trigger, placement, sum(shown)::int as shown, sum(buy)::int as buy, count(first_shown)::int as people,
+        count(*) filter (where exists (select 1 from credit_purchases p where p.owner = people.owner and not p.test
+          and p.received_at >= first_shown and p.received_at < first_shown + make_interval(days => $3)))::int as bought
+      from people group by trigger, placement order by trigger, placement`,
+    [team, MONEY_LIMITS.funnelDays, MONEY_LIMITS.boughtWithinDays]),
     // What isn't a sale, as purchases counts it: packs bought and plan months granted, Test Mode's or else the team's.
     db.query(`select ${day("at")} as day, count(*) filter (where test)::int as tests, count(*) filter (where not test)::int as team from (
         select received_at as at, test from credit_purchases where product not in ('plan','pro') and not (${sale()}) and ${window("received_at", "$2")}
@@ -385,7 +403,7 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     if (!entry) continue;
     entry.paid_credits = creditsOf(row.paid);
     entry.builder_paid_credits = creditsOf(row.builder);
-    entry.paid_cost_usd = usdOfCharged(num(row.paid)) * COST_OF_CHARGED;
+    entry.paid_cost_usd = usdOfCharged(num(row.paid)) * costOfCharged;
   }
   for (const row of bill.rows) if (at(row.day) && at(row.day)!.ai_bill_usd !== null) at(row.day)!.ai_bill_usd = num(row.usd);
   for (const row of held.rows) if (at(row.day)) Object.assign(at(row.day)!, { held_credits: creditsOf(row.held), owed_credits: creditsOf(row.owed) });
@@ -426,7 +444,8 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
     rows: list,
     jobs,
     summary: {
-      days, keep_share: KEEP_SHARE, markup_bps: CREDIT_MARKUP_BPS, first_sale_at: total.first_sale_at ? new Date(total.first_sale_at).toISOString() : null,
+      days, keep_share: KEEP_SHARE, markup_bps: CREDIT_MARKUP_BPS, gpt_multiplier: gptMultiplier,
+      first_sale_at: total.first_sale_at ? new Date(total.first_sale_at).toISOString() : null,
       gross_usd: cents(sum(row => row.gross_usd)), kept_usd: keptUsd,
       by_provider: byProvider,
       by_payment_method: [...byMethod.values()].sort((a,b) => a.provider.localeCompare(b.provider) || a.payment_method.localeCompare(b.payment_method))
@@ -448,11 +467,11 @@ export async function moneyReport(db: Db, team: string[], days: number, now = ne
         unpaid_usd: cents(Math.max(0, billDays.reduce((usd, row) => usd + (row.ai_bill_usd ?? 0), 0) - paidBillCost)),
       },
       held: latest ? {
-        credits: creditsOf(latest.held), people: latest.holders, cost_usd: cents(usdOfCharged(num(latest.held)) * COST_OF_CHARGED),
+        credits: creditsOf(latest.held), people: latest.holders, cost_usd: cents(usdOfCharged(num(latest.held)) * costOfCharged),
         owed_credits: creditsOf(latest.owed), owing_people: latest.owing, read_at: new Date(latest.read_at).toISOString(),
       } : null,
       made_with: { plan_people: made.plan_people, plan_bots: made.plan_bots, paid_bots: made.paid_bots },
-      funnel: { days: MONEY_LIMITS.funnelDays, within_days: MONEY_LIMITS.boughtWithinDays, ran_out: ran.ran_out, builder: ran.builder, bots: ran.bots, buttons: ran.buttons, bought: ran.bought, paywall: { ...paywall.rows[0], by_trigger: triggers.rows, by_device: devices.rows, by_product: products.rows } },
+      funnel: { days: MONEY_LIMITS.funnelDays, within_days: MONEY_LIMITS.boughtWithinDays, ran_out: ran.ran_out, builder: ran.builder, bots: ran.bots, buttons: ran.buttons, bought: ran.bought, paywall: { ...paywall.rows[0], by_trigger: triggers.rows, by_device: devices.rows, by_product: products.rows, by_placement: placements.rows } },
       tests: sum(row => row.tests), team: sum(row => row.team),
       processing: { events_waiting: open.events_waiting, events_failing: open.events_failing, unconsumed: open.unconsumed, skus_wrong_at: open.skus_wrong_at ? new Date(open.skus_wrong_at).toISOString() : null },
     },

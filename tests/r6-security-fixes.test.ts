@@ -6,8 +6,6 @@ import { OAuth } from "../src/api/oauth.ts";
 import { BotSecrets } from "../src/app/bot-secrets.ts";
 import { Dispatcher } from "../src/app/dispatcher.ts";
 import { ERLC_API_HOST, ROBLOX_OPEN_CLOUD_HOST, robloxHost } from "../src/app/roblox-host.ts";
-import { parseStripePrices } from "../src/app/stripe-client.ts";
-import { StripePurchases } from "../src/app/stripe-purchases.ts";
 import { DiscordApps, AppError } from "../src/discord/apps.ts";
 import { DiscordRest, HostError, SendLimiter } from "../src/discord/index.ts";
 import type { BotManifest } from "../src/types.ts";
@@ -581,83 +579,8 @@ describe("Round 6 verified fixes (non-DB unit tests)", () => {
     }
   });
 
-  it("Item 6: StripePurchases historical full refund & incomplete-grant retry never expire newer lots or delete active subscriptions", async () => {
-    const prices = parseStripePrices("pack500:price_s,pack1000:price_m,pack2500:price_l,plan:price_plus,pro:price_pro")!;
-    const executed: Array<{ sql: string; params: unknown[] }> = [];
-    let grantCalls = 0;
-    let refundCalls = 0;
-    const now = Math.floor(Date.now() / 1000);
-    const periodAStart = new Date((now - 40_000) * 1000);
-    const periodAEnd = new Date((now + 5_000) * 1000);
-    const periodBStart = new Date((now + 5_000) * 1000);
-    const periodBEnd = new Date((now + 45_000) * 1000);
-
-    const exec = async (sql: string, params: unknown[] = []) => {
-      executed.push({ sql, params });
-      if (sql.includes("select lot_key from credit_plan_months") && sql.includes("order by period_end desc")) {
-        return { rows: [{ lot_key: "stripe-plan:sub_1:B" }], rowCount: 1 };
-      }
-      if (sql.includes("select lot_key, credits from stripe_invoices")) {
-        return { rows: [{ lot_key: "stripe-plan:sub_1:A", credits: 1000 }], rowCount: 1 };
-      }
-      if (sql.includes("select granted_at, expired_at, clawed_back, period_start, period_end from credit_plan_months")) {
-        return { rows: [{ granted_at: null, expired_at: null, clawed_back: false, period_start: periodAStart, period_end: periodAEnd }], rowCount: 1 };
-      }
-      if (sql.includes("select p.deleted, s.status, s.stripe_deleted from credit_subscriptions")) {
-        return { rows: [{ deleted: false, status: 0, stripe_deleted: false }], rowCount: 1 };
-      }
-      if (sql.includes("select period_start, period_end from credit_plan_months") && sql.includes("order by period_end desc")) {
-        return { rows: [{ period_start: periodBStart, period_end: periodBEnd }], rowCount: 1 };
-      }
-      return { rows: [], rowCount: 0 };
-    };
-    const db = {
-      query: exec,
-      connect: async () => ({ query: exec, release() {} }),
-    };
-
-    const stripe = new StripePurchases({
-      db: db as any,
-      client: { getInvoice: async () => ({ id: "in_A" }) } as any,
-      credits: {
-        get: async () => ({ balance: 0 }),
-        grant: async () => { grantCalls++; },
-        refund: async () => { refundCalls++; return { entry: { id: "e1" } }; },
-        adjust: async () => {},
-      } as any,
-      prices,
-      publicUrl: "https://bots.example",
-    });
-
-    // 1) Historical full refund of invoice A when latest paid lot is B:
-    await (stripe as any).postRefund("u1", "sub_1", {
-      payment: "in_A",
-      cumulative_cents: 999,
-      entitlement: "stripe:sub_1",
-      recovered: "200",
-      owed: "0",
-      lot_key: "stripe-plan:sub_1:A",
-      full_refund: true,
-    });
-    assert.equal(refundCalls, 1);
-    assert.ok(!executed.some(q => q.sql.includes("update end_user_lots")), "must not expire newer lot B");
-    assert.ok(!executed.some(q => q.sql.includes("update credit_subscriptions set status=1,stripe_deleted=true")), "must not delete active subscription");
-    const purchaseUpd = executed.find(q => q.sql.includes("update credit_purchases set clawback="));
-    assert.ok(purchaseUpd);
-    assert.equal(purchaseUpd!.params[3], false, "credit_purchases.deleted must stay false on historical refund");
-    assert.ok(executed.some(q => q.sql.includes("update credit_plan_months set clawed_back=true") && q.params[1] === "stripe-plan:sub_1:A"));
-
-    // 2) Retrying incomplete invoice A after later-period invoice B already succeeded:
-    executed.length = 0;
-    await (stripe as any).fulfillPaidInvoice({
-      id: "in_A",
-      billing_reason: "subscription_create",
-      subscription: "sub_1",
-      amount_paid: 999,
-      parent: { subscription_details: { subscription: "sub_1", metadata: { owner: "u1" } } },
-      lines: { data: [{ pricing: { price_details: { price: prices.price.plan } }, amount: 999, period: { start: now - 40_000, end: now + 5_000 } }] },
-    });
-    assert.equal(grantCalls, 0, "stale incomplete invoice A must not grant credits after newer invoice B succeeded");
-    assert.ok(!executed.some(q => q.sql.includes("update end_user_lots")), "stale retry must not expire newer invoice B");
-  });
+  // Item 6 (a full refund of an older Stripe invoice, and a late retry of an ungranted one, never expire a newer paid
+  // month) is tested against Postgres in stripe-checkout.test.ts ("keeps invoice B's lot and paid coverage when a full
+  // refund of invoice A stops renewal", "does not expire newer invoice B or grant stale invoice A..."). Its mock of the
+  // old SQL went with the plan-state rework (2f7f1d64b): settle() now derives the plan, and a full refund stops renewal.
 });

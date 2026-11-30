@@ -93,7 +93,7 @@ test("the paywall's invite box links to every way to earn", async ({ page }) => 
 test("credits running low: a bar with Buy credits, a DM for next time, and × for the day", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockCredits=120&mockUsage=low");
   await mochi(page);
-  const low = page.getByRole("status").filter({ hasText: "Your credits are running low. At today's pace, they run out in about 2h." });
+  const low = page.getByRole("status").filter({ hasText: "Your credits are running low. At this pace, they run out in about 2h." });
   await expect(low).toBeVisible();
   await low.getByRole("button", { name: "DM me next time" }).click();
   await expect(low).toContainText("We'll DM you.");

@@ -1,4 +1,4 @@
-import type { TierGates } from "../app/tier-gates.ts";
+import { TierLimitError, tierLimitMessage, type TierGates } from "../app/tier-gates.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
@@ -56,7 +56,10 @@ import * as S from "./schemas.ts";
 import { imageEstimate, previewSpent, resetsIn } from "../app/ai.ts";
 import { agentFilePath } from "../app/camelrun.ts";
 import { BUILDER_BUCKET, bucketAllowance, bucketSpent, creditRefused, exhausted, freeRunningLow, type CreditsOptions, type EndUserCredits } from "../app/credits.ts";
-import { creditsOfCostUsd } from "../shared/paywall.ts";
+import { CREDIT_OFFERS, aboutMessages, creditsOfCostUsd } from "../shared/paywall.ts";
+import { PLAN_TIERS, TIER_LIMITS, type PlanTier, type TierLimits } from "../shared/tiers.ts";
+import { capacityTimes } from "../shared/capacity.ts";
+import { DAILY_BACK, aiBack, utcDate, type AiBack } from "../app/ai-back.ts";
 import { PRODUCT_CREDITS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
@@ -108,8 +111,8 @@ export const builderInstructions = (web: boolean, twitch = true, templates = tru
  */
 export const MADE_WITH_FIXED = `"${MADE_WITH_LINE}" (always)`;
 if (!BUILDER_INSTRUCTIONS.includes(MADE_WITH_FIXED)) throw new Error("docs/builder.md no longer says the made-with line is always there");
-export const MADE_WITH_SWITCH = `(its owner can take it off a bot: call set_made_with when they ask, with list_bots' madeWith.price; its card shows the charge and is their approval. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and the line comes back when they run out; camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots. The switch "Show 'Made with camelAI'" under the About me in the bot's Settings on the website does the same at once, with no confirm step)`;
-export const MADE_WITH_WORKER_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots)`;
+export const MADE_WITH_SWITCH = `(its owner can take it off a bot: call set_made_with when they ask, with list_bots' madeWith.price; its card shows the charge and is their approval. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and the line comes back when they run out; camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots, and camelBot Pro on all of them. The switch "Show 'Made with camelAI'" under the About me in the bot's Settings on the website does the same at once, with no confirm step)`;
+export const MADE_WITH_WORKER_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots, camelBot Pro on all of them)`;
 /** A prompt's or guide's text: only the person's builder can offer the approved tool. */
 export const withMadeWithSwitch = (text: string, on: boolean, audience: "builder" | "worker") => on ? text.replaceAll(MADE_WITH_FIXED, `"${MADE_WITH_LINE}" ${audience === "builder" ? MADE_WITH_SWITCH : MADE_WITH_WORKER_SWITCH}`) : text;
 
@@ -329,15 +332,28 @@ export const BUILDER_LIMITS: Readonly<BuilderLimits> = Object.freeze({ dailyUsd:
 /** camel-builder's own daily limit, used up: what it is, apart from the bots' AI budget, and when it starts again. */
 export const dailyBuilderLimit = (_usd: number, now = Date.now()) => `camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets ${resetsIn(now)}.`;
 
-/** camel-builder's free AI used up while paid credits are on: when it comes back, and buying credits keeps it going. */
-export const builderFreeUsed = (now = Date.now()) => `camel-builder's free AI for today is used up. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
+/**
+ * camel-builder's AI used up while paid credits are on: when it comes back (`back`, src/app/ai-back.ts: the day's free
+ * AI, the month's, or a paid plan's next month), and buying credits keeps it going.
+ */
+export const builderFreeUsed = (now = Date.now(), back: AiBack = DAILY_BACK) =>
+  back.period === "day" ? `camel-builder's free AI for today is used up. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`
+  : back.period === "month" ? `Your free AI for this month is used up. It comes back on ${utcDate(back.at)}, or buy credits to keep going.`
+  : back.at ? `You're out of credits. Your plan's credits renew on ${utcDate(back.at)}, or buy credits to keep going.`
+  : "You're out of credits. Buy credits to keep going.";
 
-/** camel-builder's free AI nearly used up (FREE_LOW_USD left, no credits): when it comes back, and buying credits keeps it going. */
-export const builderFreeLow = (now = Date.now()) => `About 4 messages of today's free AI left. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`;
+/**
+ * camel-builder's free AI nearly used up (FREE_LOW_USD left, no credits): when it comes back, and buying credits keeps
+ * it going. A paid plan has no free AI to run low (null).
+ */
+export const builderFreeLow = (now = Date.now(), back: AiBack = DAILY_BACK) =>
+  back.period === "day" ? `About 4 messages of today's free AI left. It comes back at midnight UTC (${resetsIn(now)}), or buy credits to keep going.`
+  : back.period === "month" ? `About 4 messages of this month's free AI left. It comes back on ${utcDate(back.at)}, or buy credits to keep going.`
+  : null;
 
-/** What a person hears when their camel-builder day is used up: the free AI's words while paid credits are on, else the daily limit's. */
-export const builderDayUsed = (paidCredits: PaidCredits | undefined, dailyUsd: number, now = Date.now()) =>
-  paidCredits ? builderFreeUsed(now) : dailyBuilderLimit(dailyUsd, now);
+/** What a person hears when their camel-builder AI is used up: the free AI's words while paid credits are on, else the daily limit's. */
+export const builderDayUsed = (paidCredits: PaidCredits | undefined, dailyUsd: number, now = Date.now(), back: AiBack = DAILY_BACK) =>
+  paidCredits ? builderFreeUsed(now, back) : dailyBuilderLimit(dailyUsd, now);
 
 /** About what a camel-builder message costs, in USD (docs/paid-credits.md: 4.6¢), for the messages a free day holds. */
 const BUILDER_MESSAGE_USD = 0.05;
@@ -345,27 +361,75 @@ const BUILDER_MESSAGE_USD = 0.05;
 const FREE_LOW_USD = 4 * BUILDER_MESSAGE_USD;
 
 /**
- * What camel-builder is told of free AI and credits while paid credits are on (docs/paid-credits.md), after its
- * instructions: the free amounts from src/shared/free-tier.ts, where credits are bought,
- * and never to promise free AI it can't give.
+ * The plans as creditsNote tells them while the monthly free tier is on for everyone (MONTHLY_FREE_TIER=on): `web`,
+ * where people buy on the web (PUBLIC_URL); `limits`, whether the plans' limits apply (TIER_GATES on).
  */
-export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false, creators = false) => [
+export interface PlansNote { web: string; limits: boolean }
+
+const commas = (n: number) => n.toLocaleString("en-US");
+const dollars = (usd: number) => `$${usd.toFixed(2)}`;
+/** Each plan's value, Free / Plus / Pro, from src/shared/tiers.ts. */
+const perPlan = (value: (limits: TierLimits) => number | string | null) =>
+  PLAN_TIERS.map(tier => { const v = value(TIER_LIMITS[tier]); return v === null ? "unlimited" : typeof v === "number" ? commas(v) : v; }).join(" / ");
+/** A plan's bot database: its name, and against Free's (src/shared/capacity.ts). */
+const planCapacity = (tier: PlanTier) => tier === "free" ? TIER_LIMITS.free.capacityLabel
+  : `${TIER_LIMITS[tier].capacityLabel} (${capacityTimes(tier).storage}× the storage, ${capacityTimes(tier).traffic}× the traffic)`;
+
+/**
+ * The monthly free tier and the plans (src/shared/tiers.ts, src/shared/free-tier.ts, src/shared/paywall.ts), so
+ * camel-builder can say what each plan gives, why a limit stopped something and how to get more, and where to buy.
+ */
+const plansLines = (applicationId: string, { web, limits }: PlansNote) => {
+  const { free, plus, pro } = TIER_LIMITS;
+  return [
+    `- Free plan: ${commas(free.monthlyCredits)} free AI credits a UTC month (about ${aboutMessages(free.monthlyCredits)} of your messages), shared by you and all the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at 00:00 UTC on the 1st, and what's left doesn't carry over. New accounts also get ${commas(free.welcomeCredits)} welcome credits once, which last ${free.welcomeDays} days.`,
+    `- ${plus.name} is ${dollars(plus.priceUsd)} a month for ${commas(plus.monthlyCredits)} credits a month, and ${pro.name} is ${dollars(pro.priceUsd)} a month for ${commas(pro.monthlyCredits)}. A plan's credits replace the free AI, come each month on its renewal date, and end with that month.`,
+    ...(limits ? [`- What Free / Plus / Pro allow: live bots (published and not paused) ${perPlan(t => t.maxLiveBots)}; their own Discord apps ${perPlan(t => t.maxByobApps)}; servers per bot ${perPlan(t => t.maxServersPerBot)}; repeating schedules per bot ${perPlan(t => t.maxSchedulesPerBot)}; custom pages per bot ${perPlan(t => t.maxPagesPerBot)}; collaborators per bot ${perPlan(t => t.maxCollaboratorsPerBot)}; no "Made with camelAI" line on ${perPlan(t => t.madeWithFreeBots ?? "all")} bots; public install links ${perPlan(t => t.publicLinksAllowed ? "yes" : "no")}; bot database ${PLAN_TIERS.map(planCapacity).join(" / ")}.`] : []),
+    `- Packs never expire: ${commas(CREDIT_OFFERS.pack500.credits)} credits for ${dollars(CREDIT_OFFERS.pack500.priceUsd)}, ${commas(CREDIT_OFFERS.pack1000.credits)} for ${dollars(CREDIT_OFFERS.pack1000.priceUsd)}, ${commas(CREDIT_OFFERS.pack2500.credits)} for ${dollars(CREDIT_OFFERS.pack2500.priceUsd)}. Credits work as soon as they're bought, for you and all their bots. Free AI is used first, then the credits that end soonest, and packs last.`,
+    `- People buy in Discord (camelBot's buy buttons in their DMs, or its store: ${storeUrl(applicationId)}) or on the web at ${web} (Buy credits in the account menu, by card, Apple Pay, Google Pay, Link or USDC). The prices are the same in both.`,
+    ...(limits ? ["- When a plan's limit stops something, say which limit it is and that what they have keeps working. Then say the ways past it, without pushing: make room (pause a live bot with `update_bot`, or remove a server, schedule, page or collaborator), or a plan that allows more."] : []),
+  ];
+};
+
+/**
+ * What camel-builder is told of free AI and credits while paid credits are on (docs/paid-credits.md), after its
+ * instructions: the free amounts from src/shared/free-tier.ts, where credits are bought, and never to promise free AI
+ * it can't give. With `plans` (the monthly free tier on for everyone), the plans and their limits instead of the day's
+ * free amounts.
+ */
+export const creditsNote = (applicationId: string, free: { builderUsd: number; botUsd: number }, referrals = false, creators = false, plans?: PlansNote) => plans ? [
+  "## Plans, free AI and credits",
+  ...plansLines(applicationId, plans),
+  ...(referrals ? [`- Anyone with a published bot can also invite friends: \`/camel invite\` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link and sends you their first message, both get ${REFERRAL_CREDITS} credits, and ${REWARDS.friend_bot.credits} more each when the friend publishes their first bot, for up to 10 friends a month.`] : []),
+  ...(referrals ? [`- People can also earn credits free, and the web app's Get free credits page (the gift in the rail, /free-credits) shows them all: ${REWARDS.person.credits} for each new person who uses one of their bots, ${REWARDS.server.credits} when someone else uses a bot in a server with ${REWARDS.server.minMembers} or more people, ${REWARDS.maker.credits} when someone who used their bot publishes their own, and codes we post in the camelAI Discord. Free credits, from invites or earned, last ${FREE_CREDIT_DAYS} days. Say this when they ask how to get more; never push them to add a bot to servers just for credits.`] : []),
+  ...(creators ? [`- People who post videos about camelBot can apply for a creator account on the web app's /creators page: ${FREE_TIER.creatorMultiplier} times the free AI (${commas(FREE_TIER.creatorMultiplier * FREE_TIER.monthlyCredits)} credits a month). Mention it only if they ask about making videos or promoting camelBot, or say they have one. Don't bring it up.`] : []),
+  `- Never promise free AI you can't give${creators ? ", or approval for a creator account" : ""}. When they ask how to get more, say plans and packs${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
+].join("\n") : [
   "## Free AI and credits",
   `- The standard free AI comes every UTC day: ${FREE_TIER.builderCredits} credits of yours (about ${Math.max(1, Math.round(FREE_TIER.builderDailyUsd / BUILDER_MESSAGE_USD))} messages), ${FREE_TIER.firstDaysCredits} on a person's first two days, and ${FREE_TIER.botCredits} credits shared by all the person's bots (\`ctx.ai\`, agents and voice calls; a voice call uses it fastest). It comes back at midnight UTC: say when as \`sharedAi.back\` ("in 3 hours"), never as UTC.`,
   "- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out.",
-  `- The free AI is always used first, for you and for the shared bots pool. After it, the credits that end soonest go first: camelBot Plus credits end with the month, and free credits last ${FREE_CREDIT_DAYS} days. Bought packs go last, because they never expire.`,
-  `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and a monthly plan.`,
+  `- The free AI is always used first, for you and for the shared bots pool. After it, the credits that end soonest go first: plan credits (camelBot Plus or Pro) end with the month, and free credits last ${FREE_CREDIT_DAYS} days. Bought packs go last, because they never expire.`,
+  `- Credits are bought in Discord: the buy buttons camelBot shows in their DMs, or the store (${storeUrl(applicationId)}). On the web, the account menu (their avatar) has Buy credits. ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} credits are $9.99; there are packs of ${PRODUCT_CREDITS.pack500} and ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, and two monthly plans, camelBot Plus and camelBot Pro.`,
   ...(referrals ? [`- Anyone with a published bot can also invite friends: \`/camel invite\` in Discord, or Invite friends in the web's account menu. When a friend makes a new account with their link and sends you their first message, both get ${REFERRAL_CREDITS} credits, and ${REWARDS.friend_bot.credits} more each when the friend publishes their first bot, for up to 10 friends a month.`] : []),
   ...(referrals ? [`- People can also earn credits free, and the web app's Get free credits page (the gift in the rail, /free-credits) shows them all: ${REWARDS.person.credits} for each new person who uses one of their bots, ${REWARDS.server.credits} when someone else uses a bot in a server with ${REWARDS.server.minMembers} or more people, ${REWARDS.maker.credits} when someone who used their bot publishes their own, and codes we post in the camelAI Discord. Free credits, from invites or earned, last ${FREE_CREDIT_DAYS} days. Say this when they ask how to get more; never push them to add a bot to servers just for credits.`] : []),
   ...(creators ? [`- People who post videos about camelBot can apply for a creator account, with ${FREE_TIER.creatorMultiplier} times the free AI for themselves and their shared bots pool, on the web app's /creators page. Mention it only if they ask about making videos or promoting camelBot, or say they have one. Don't bring it up.`] : []),
   `- Never promise free AI you can't give${creators ? ", or approval for a creator account" : ""}. When they ask how to get more, say credits${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
 ].join("\n");
 
-/** Concise credits section for lean v2 `camel-builder` instructions (same facts/numbers as `creditsNote`, ~2.5× shorter). */
-export const creditsNoteV2 = (applicationId: string, referrals = false, creators = false) => [
+/**
+ * Concise credits section for lean v2 `camel-builder` instructions (same facts/numbers as `creditsNote`, ~2.5× shorter).
+ * With `plans`, the same plans as creditsNote's, with the invites and creators in this note's few words.
+ */
+export const creditsNoteV2 = (applicationId: string, referrals = false, creators = false, plans?: PlansNote) => plans ? [
+  "## Plans, free AI and credits",
+  ...plansLines(applicationId, plans),
+  ...(referrals ? [`- Invites (\`/camel invite\` or web menu, published bot required, <=10/mo): ${REFERRAL_CREDITS} credits each on friend's first message + ${REWARDS.friend_bot.credits} on first publish. Free credits (/free-credits, ${FREE_CREDIT_DAYS}d expiry): ${REWARDS.person.credits}/new user, ${REWARDS.server.credits}/server (>=${REWARDS.server.minMembers} members), ${REWARDS.maker.credits}/new maker, Discord codes (mention only if asked).`] : []),
+  ...(creators ? [`- Creators posting camelBot videos can apply at /creators (${FREE_TIER.creatorMultiplier}x the free AI, ${commas(FREE_TIER.creatorMultiplier * FREE_TIER.monthlyCredits)} credits a month); mention only if asked.`] : []),
+  `- Never promise free AI you can't give${creators ? " or creator approval" : ""}${referrals ? " or credits for anything else" : ""}. To get more: a plan or a pack${referrals ? ", invites or free credits" : ""}.`,
+].join("\n") : [
   "## Free AI and credits",
   `- Daily free AI (resets midnight UTC, used first): ${FREE_TIER.builderCredits} builder credits (~${Math.max(1, Math.round(FREE_TIER.builderDailyUsd / BUILDER_MESSAGE_USD))} msgs; ${FREE_TIER.firstDaysCredits} first 2 days) + ${FREE_TIER.botCredits} shared bot credits (\`ctx.ai\`, agents, voice).`,
-  `- Paid credits keep working past free AI (spend order: Plus monthly -> ${FREE_CREDIT_DAYS}d free credits -> bought packs, never expire). Credits are bought in Discord DMs, the store (${storeUrl(applicationId)}), or web account menu (packs of ${PRODUCT_CREDITS.pack500}, ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} at $9.99, ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, plus monthly plan).`,
+  `- Paid credits keep working past free AI (spend order: plan credits (Plus or Pro, monthly) -> ${FREE_CREDIT_DAYS}d free credits -> bought packs, never expire). Credits are bought in Discord DMs, the store (${storeUrl(applicationId)}), or web account menu (packs of ${PRODUCT_CREDITS.pack500}, ${PRODUCT_CREDITS.pack1000.toLocaleString("en-US")} at $9.99, ${PRODUCT_CREDITS.pack2500.toLocaleString("en-US")}, plus monthly plans camelBot Plus and Pro).`,
   ...(referrals ? [`- Invites (\`/camel invite\` or web menu, published bot required, <=10/mo): ${REFERRAL_CREDITS} credits each on friend's first message + ${REWARDS.friend_bot.credits} on first publish. Free credits (/free-credits, ${FREE_CREDIT_DAYS}d expiry): ${REWARDS.person.credits}/new user, ${REWARDS.server.credits}/server (>=${REWARDS.server.minMembers} members), ${REWARDS.maker.credits}/new maker, Discord codes (mention only if asked).`] : []),
   ...(creators ? [`- Creators posting camelBot videos can apply at /creators (${FREE_TIER.creatorMultiplier}x free AI); mention only if asked.`] : []),
   `- Never promise free AI you can't give${creators ? " or creator approval" : ""}${referrals ? " or credits for anything else" : ""}.`,
@@ -736,7 +800,7 @@ export class Builder {
       managerToolsUrl,
       ensureRepo: bot => this.drafts.ensureRepo(bot),
       headCommit: bot => this.drafts.headCommit(bot).catch(() => null),
-      dayUsed: () => this.dayUsed(),
+      dayUsed: person => this.dayUsedFor(person),
       sendNotice: notice => this.sendManagerNotice(notice),
       credits: config.credits,
       ...(managerModel ? { model: managerModel } : {}),
@@ -813,8 +877,8 @@ export class Builder {
     const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
     const creditsSection = config.paidCredits
       ? `\n${useSkills
-        ? creditsNoteV2(config.paidCredits.applicationId, config.referrals === true, config.creators === true)
-        : creditsNote(config.paidCredits.applicationId, this.freeAmounts(), config.referrals === true, config.creators === true)}\n`
+        ? creditsNoteV2(config.paidCredits.applicationId, config.referrals === true, config.creators === true, this.plansNote())
+        : creditsNote(config.paidCredits.applicationId, this.freeAmounts(), config.referrals === true, config.creators === true, this.plansNote())}\n`
       : "";
     const instructions = useSkills
       ? [
@@ -1862,7 +1926,7 @@ export class Builder {
     const refused = await this.config.credits.refusal(caller.owner, BUILDER_BUCKET);
     if (refused) {
       await db.query("delete from builder_calls where key = $1 and claim = $2 and result is null", [key, claim]).catch(() => {});
-      throw new Error(`${this.dayUsed()} No more pictures until then.`);
+      throw new Error(`${await this.dayUsedFor(caller.owner)} No more pictures until then.`);
     }
     let made: { images: Array<{ data?: string; contentType?: string }>; costUsd?: number };
     let drawnBytes: Uint8Array | null = null;
@@ -1901,7 +1965,7 @@ export class Builder {
       console.error(JSON.stringify({ type: "builder_draw_failed", owner: caller.owner, status, code, error: clipError(error, 200) }));
       // camelRun's words for a refusal name the categories, never the prompt.
       if (code === "IMAGE_REFUSED") throw new Error(`The picture was refused: ${(error as Error).message}. Draw something else.`);
-      if (creditRefused(error)) throw new Error(`${this.dayUsed()} No more pictures until then.`);
+      if (creditRefused(error)) throw new Error(`${await this.dayUsedFor(caller.owner)} No more pictures until then.`);
       if (code === "IMAGE_UNAVAILABLE" || status === 402) throw new Error("Drawing pictures isn't available right now.");
       if (status === 429) throw new Error("camelRun is busy; try again in a moment");
       throw new Error("Drawing the picture failed; try again in a moment");
@@ -2019,6 +2083,8 @@ export class Builder {
     }
     let user;
     try {
+      // The welcome credits first: this read decides admission, and remaining() (which also grants) comes only after it.
+      await this.config.credits.ensureWelcomeGrant?.(owner).catch(error => console.error(JSON.stringify({ type: "welcome_grant_admit_failed", owner, error: clipError(error, 200) })));
       user = await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_credit_read_failed", owner, status: (error as { status?: number }).status ?? null, error: clipError(error, 200) }));
@@ -2061,12 +2127,33 @@ export class Builder {
 
   private async overBudget(owner: string, dailyUsd: number): Promise<Refusal> {
     await opsEvent(this.config.db, "builder_budget", owner, { dailyUsd });
-    return { text: this.dayUsed(dailyUsd), credit: true };
+    return { text: await this.dayUsedFor(owner, dailyUsd), credit: true };
   }
 
   /** What the person hears when their camel-builder day is used up: with paid credits on, builderFreeUsed; else dailyBuilderLimit. */
   dayUsed(dailyUsd = this.limits.dailyUsd): string {
     return builderDayUsed(this.config.paidCredits, dailyUsd);
+  }
+
+  /** dayUsed's words for `owner`, with when their AI comes back (aiBack): the day's, the month's, or their plan's. */
+  async dayUsedFor(owner: string, dailyUsd = this.limits.dailyUsd): Promise<string> {
+    return builderDayUsed(this.config.paidCredits, dailyUsd, Date.now(), await this.aiBack(owner));
+  }
+
+  /**
+   * When `owner`'s AI comes back (src/app/ai-back.ts): the next midnight UTC unless the monthly free tier covers them;
+   * then the 1st of next month, or with a paid plan its renewal from their wallet (records alone when it can't be read).
+   */
+  async aiBack(owner: string, now = Date.now()): Promise<AiBack> {
+    if (this.config.credits.isMonthlyCovered?.(owner) !== true) return DAILY_BACK;
+    const wallet = await this.config.paidCredits?.wallet(owner).catch(() => null);
+    return aiBack(this.config.db, owner, true, now, wallet ? wallet.plan : undefined);
+  }
+
+  /** The plans creditsNote tells while the monthly free tier is on for everyone, with the plans' limits when they apply. */
+  private plansNote(): PlansNote | undefined {
+    if (this.config.credits.monthlyFreeTier !== "on") return undefined;
+    return { web: new URL(this.config.publicUrl).host, limits: this.config.tierGates?.enabled === true };
   }
 
   /** The free amounts a UTC day, as camelRun's allowances are configured (src/shared/free-tier.ts): creditsNote's. */
@@ -2087,7 +2174,7 @@ export class Builder {
       if (!freeRunningLow(user, BUILDER_BUCKET, FREE_LOW_USD)) return null;
       const today = "(now() at time zone 'utc')::date";
       const { rowCount } = await this.config.db.query(`update builder_agents set free_low_day = ${today} where owner = $1 and free_low_day is distinct from ${today}`, [owner]);
-      return rowCount ? builderFreeLow() : null;
+      return rowCount ? builderFreeLow(Date.now(), await this.aiBack(owner)) : null;
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_free_low_failed", owner, error: clipError(error, 200) }));
       return null;
@@ -2095,11 +2182,10 @@ export class Builder {
   }
 
   /**
-   * GET /api/builder/budget: the owner's camel-builder budget today, and what their builder and previews spent of it:
-   * their "builder" bucket, as camelRun counts it (previews' part from our rows). camelRun busy after its retries is a
-   * 503 to try again, not a server error. `tell`: the web chat's read, which takes today's freeLow if it's due.
+   * The daily builder budget or the shared monthly free allowance. Preview spend is always today's.
+   * The web chat sets `tell` to take today's freeLow if it's due.
    */
-  async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
+  async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; period?: "month"; freeLow?: string }> {
     const deadline = AbortSignal.timeout(15_000);
     const [user, previews, drawings] = await Promise.all([
       readBuilder("credits", deadline, () => this.config.credits.today(owner, [BUILDER_BUCKET], deadline)).catch(error => {
@@ -2112,8 +2198,12 @@ export class Builder {
       this.drawingsToday(owner),
     ]);
     const freeLow = tell ? await this.freeLow(owner, user) : null;
+    const monthly = this.config.credits.isMonthlyCovered?.(owner) === true;
+    const bucket = monthly ? user.today.buckets.find(row => row.bucket === BUILDER_BUCKET) : undefined;
+    const dailyUsd = bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd;
+    const spentUsd = bucket ? (bucket.allowance - bucket.allowanceLeft) / 1e6 : bucketSpent(user, BUILDER_BUCKET);
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
-    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(freeLow ? { freeLow } : {}) };
+    return { dailyUsd, spentUsd, previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(monthly ? { period: "month" as const } : {}), ...(freeLow ? { freeLow } : {}) };
   }
 
   /** builder_sends kept a day, deleted now and then. */
@@ -3538,6 +3628,17 @@ export class Builder {
       if (args.app !== undefined && !app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       const bot = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot);
       if (bot) await this.ownerOnly(caller.owner, bot, "connect its Discord app or give it a token");
+      const gates = this.config.tierGates;
+      if (!app && gates?.covered(caller.owner)) {
+        const { counted, unused } = await apps.usage(caller.owner);
+        try { await gates.assertCanConnectByobApp(caller.owner, counted); }
+        catch (error) {
+          if (!(error instanceof TierLimitError)) throw error;
+          let message = `${tierLimitMessage(error, this.config.publicUrl)} No token card was sent, so they don't set anything up on Discord's site. Their bot works on Camel's app now.`;
+          if (unused > 0) message += ` ${unused === 1 ? "One of their Discord apps runs no bot" : `${unused} of their Discord apps run no bot`} (list_apps): switch_app or create_bot can use it without a new token.`;
+          throw new TierLimitError(error.tierLimit, message);
+        }
+      }
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) await apps.checkOwner(caller.owner);
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) {
         limitHit("apps", null, caller.owner, MAX_APPS_PER_OWNER);
@@ -3851,11 +3952,11 @@ export class Builder {
   }
 
   /** Copy and save a new bot, without a model turn or a release. Failed copies keep the saved starter. */
-  async startTemplate(bot: { id: string; name: string }, ids: readonly string[]): Promise<boolean> {
+  async startTemplate(bot: { id: string; name: string }, ids: readonly string[], actor?: string): Promise<boolean> {
     try {
       const copied = await this.useTemplate(bot, ids);
       if (copied.conflicts) throw new Error("The template draft changed while it was being copied");
-      await this.saveHead(bot);
+      await this.saveHead(bot, actor);
       return true;
     } catch (error) {
       console.error(JSON.stringify({ type: "template_start_failed", bot: bot.id, error: (error as Error).message }));
@@ -4790,7 +4891,7 @@ export class Builder {
         },
       }),
       request_bot_token: tool({
-        description: "Ask the person for a Discord bot token, in a card in the chat where they paste it: the token reaches the app, never the chat or you. Without `app`: connect one of their Discord apps (`bot`: the bot it is for, if any). With `app` (list_apps): a new token for that app (its status is needs_token, or they reset its token). Returns once they answer: done, with the app (then switch_app moves a bot onto it, or create_bot makes one under it), or done false when they chose not to.",
+        description: "Ask the person for a Discord bot token, in a card in the chat where they paste it: the token reaches the app, never the chat or you. Without `app`: connect one of their Discord apps (`bot`: the bot it is for, if any). Without `app`, refused at once (402, before any card) when their plan has no room for another app: tell them in its words; their bot stays on Camel's app. With `app` (list_apps): a new token for that app (its status is needs_token, or they reset its token). Returns once they answer: done, with the app (then switch_app moves a bot onto it, or create_bot makes one under it), or done false when they chose not to.",
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app that needs a new token: its id (list_apps)" })),

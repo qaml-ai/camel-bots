@@ -128,10 +128,10 @@ applications and weekly videos. The Creators tab shows the same checks beside ea
 
 | Limit | Default | Where | Reviewed: date, why it exists, hits at last review |
 |---|---|---|---|
-| A bot's AI a UTC day (`ctx.ai`, agents, transcribe, images) | 45 credits shared by all of a person’s bots, `src/shared/free-tier.ts` (2026-11-11) | camelRun's end-user credits ("End-user credits" below). Past it the owner's paid credits pay, if they have any; else camelRun refuses a call or cuts a run, and the bot is told the shared free AI is used | 2026-10-30. Why: bounds what free bots cost us. Hits, 7 days from logs: 597 agent sends, 1,344 voice calls, 67 `ctx.ai` calls. Past it: credits, `budget` |
+| A person's free AI (`ctx.ai`, agents, transcribe, images, camel-builder) | Since 2026-11-29 (`MONTHLY_FREE_TIER=on`): 100 credits a UTC month shared by camel-builder and all of a person's bots, back at 00:00 UTC on the 1st, none on a paid plan (`src/shared/tiers.ts`, `src/shared/free-tier.ts`). Before, and outside the rollout: 45 credits a UTC day shared by all of a person’s bots (2026-11-11) | camelRun's end-user credits ("End-user credits" below). Past it the owner's paid credits pay, if they have any; else camelRun refuses a call or cuts a run, and the bot is told the shared free AI is used | 2026-10-30. Why: bounds what free bots cost us. Hits, 7 days from logs: 597 agent sends, 1,344 voice calls, 67 `ctx.ai` calls. Past it: credits, `budget` |
 | A bot's `ctx.decide` a UTC day | $0.25 a bot, `DECIDE_DAILY_USD` | `decide:<id>` under the bot's subject, allowance only (`decide:*` paid limit 0). Then the normal bot wallet; no owner override. Previews and heal replays keep their payer | 2026-10-30. Why: a day's cheap decisions apart from the bot's other AI. Hits: not counted; past it the bot's wallet pays. Set ahead of real use; review by 2026-11-29 |
 | One person's bots, raised | up to $50 a bot | `scripts/ops.ts budget <user> <usd>`, operators only, when the person asked; `default` takes it back. Recorded as `ai_budget_set` | 2026-10-30. Why: the ceiling on an operator's raise. Hits: not counted. Set ahead of real use; review by 2026-11-29 |
-| A person's camel-builder a UTC day | 60 credits, or 100 on the first two UTC days (`src/shared/free-tier.ts`, 2026-11-10); and at most 600 messages in 10 minutes | Its previews and drawings count too. Past it their paid credits pay, if they have any. First days and creators use per-person overrides. A hit opens the `builder_budget` finding (product signal) | 2026-10-30. Why: bounds free building. Hits: 90 on 10-29, 53 on 10-30 (budget, ops events), plus credit-stopped turns. Past it: credits. Messages: not logged before today; Set ahead of real use; review by 2026-11-29 |
+| A person's camel-builder | Under the monthly free tier, the person's one monthly pool above; outside it, 60 credits a UTC day, or 100 on the first two UTC days (`src/shared/free-tier.ts`, 2026-11-10); and at most 600 messages in 10 minutes | Its previews and drawings count too. Past it their paid credits pay, if they have any. First days and creators use per-person overrides. A hit opens the `builder_budget` finding (product signal) | 2026-10-30. Why: bounds free building. Hits: 90 on 10-29, 53 on 10-30 (budget, ops events), plus credit-stopped turns. Past it: credits. Messages: not logged before today; Set ahead of real use; review by 2026-11-29 |
 | Earned people per owner | 50 a UTC month, 10 credits each | src/shared/rewards.ts; `limit_hit` `reward_people`. Past it no earning is recorded; another use next month can qualify. No per-owner override | 2026-11-01. Why: the founder set 50 for fear of spam, 500 credits a month. Hits: none yet |
 | Earned servers per owner | 10 a UTC month, 50 credits each; at least 10 members | src/shared/rewards.ts; `limit_hit` `reward_servers`. Past the cap, use again next month; an undersized or unknown server can qualify on a later use once it has 10 members | 2026-11-01. Why: bounds server farming to 500 credits per owner per month; tiny test servers earn nothing. New program, no hits yet |
 | New makers per owner | 50 a UTC month, 50 credits each | src/shared/rewards.ts; `limit_hit` `reward_makers`. Counts by the month earned, paid or waiting. A later round can qualify after reset while the touch and signup are within 30 days; no per-owner override | 2026-11-01. Why: bounds one owner's new-maker credits at 2,500 per month |
@@ -190,8 +190,10 @@ A row here says when it was reviewed, why it exists and its hits; a value chosen
 On for everyone since 2026-10-16 18:30 UTC (team first at 17:44; the `END_USER_CREDITS` switch and its staged
 `END_USER_CREDITS_OWNERS` were removed once it held for a week). camelRun's end-user credits keep the daily budgets
 above, and camel-bots keeps none of its own (src/app/credits.ts): each person is an end user, each bot's AI spends
-from their bucket `bot:<id>` (45 credits a day, or their own from `scripts/ops.ts budget`), and camel-builder (its
-turns, workers, drawings, pictures described, previews' AI) from `builder` (60 credits, or 100 on the first two UTC days). `ctx.decide` first uses
+from their bucket `bot:<id>`, and camel-builder (its turns, workers, drawings, pictures described, previews' AI) from
+`builder`. Under the monthly free tier both draw on one pool of 100 credits a month (none on a paid plan); outside it,
+`bot:<id>` has 45 credits a day (or their own from `scripts/ops.ts budget`) and `builder` 60 (100 on the first two UTC
+days). `ctx.decide` first uses
 `decide:<id>` (`DECIDE_DAILY_USD`, $0.25 by default), then falls back to `bot:<id>` on a credit refusal. Its own
 allowance has no owner override and never spends paid balance. camelRun holds credit
 before every model call, refuses a call past the day (402 `END_USER_CREDIT`) and cuts a run at the line (code
@@ -213,26 +215,31 @@ the older ones, 2026-10-16). Each node sets the allowances as it starts, in the 
 
 ### Paid credits (`CREDIT_SKUS`)
 
-People buy AI credit in Discord (Premium Apps: three packs and the camelBot Plus plan; the design and its numbers are
-[docs/paid-credits.md](../paid-credits.md)). **Off until `CREDIT_SKUS` is set**; unset, nothing offers, grants or
+People buy AI credit in Discord (Premium Apps: three packs, camelBot Plus and camelBot Pro) or on the web through
+Stripe (`STRIPE_CHECKOUT`), at the same prices; the design and its numbers are
+[docs/paid-credits.md](../paid-credits.md). **Off until `CREDIT_SKUS` is set**; unset, nothing offers, grants or
 charges credits, and camelRun's settings are sent as before.
 
-- **The free amounts**: camel-builder gets 60 credits (100 on the first two UTC days), each bot 45. Creators get
-  5 times the free AI. These code constants (`src/shared/free-tier.ts`) are sent to camelRun on deploy.
+- **The free amounts**: under the monthly free tier, 100 credits a UTC month shared by camel-builder and the bots,
+  and 125 welcome credits for 14 days on a new account; a paid plan's credits (1,000 for Plus, 2,200 for Pro) replace
+  them. Outside it, camel-builder gets 60 credits a day (100 on the first two UTC days), the bots share 45. Creators
+  get 5 times the free AI. These code constants (`src/shared/free-tier.ts`, `src/shared/tiers.ts`) are sent to
+  camelRun on deploy.
 - **Credits**: 1 credit is 1 US cent of what we charge, 10,000 of camelRun's balance units (micro-USD). With
   `CREDIT_SKUS` set, each node also sends camelRun paid credits' settings as it starts (src/app/credits.ts): spend
   past a free amount is charged at cost +75% (`markupBps` 7500). No daily limit since 2026-10-30: only the balance
   bounds it (`dailyLimit`: `null`, sent to clear the old 500). Only `builder` and `bot:*` may spend paid credit
   (`bucketLimits`: each $1,000,000, camelRun's highest, in effect none; `*` 0). Unset again, a node leaves those as they
   are: the rollback of a launch is the free amounts back, and the SKUs unpublished.
-- **`CREDIT_SKUS`**: `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>`; production's is
-  `pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534`
-  (the camelBot app 1556800379226951682). A malformed value stops the node. The node holding the purchases lease
+- **`CREDIT_SKUS`**: `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>,pro:<sku id>`; production's
+  is in [`cloudflare-worker/wrangler.jsonc`](../../cloudflare-worker/wrangler.jsonc) (the camelBot app
+  1556800379226951682). A malformed value stops the node. The node holding the purchases lease
   checks Discord lists each id with its type (3 for a pack, 5 for the plan): a wrong one's purchases wait, and it says
   so (`credit_skus_wrong` in the logs and ops events, `skus_wrong_at` in the `purchases` tool).
 - **How a purchase becomes credit** (src/app/purchases.ts): Discord sends entitlement and subscription events on
   shard 0, on a gateway task; it writes each to `credit_events` and goes on. The node holding the `ops:purchases`
-  lease (any node) grants it in seconds: a pack's credits then its consume, a plan month's 1,250 credits after taking
+  lease (any node) grants it in seconds: a pack's credits then its consume, a plan month's credits (1,000 for Plus,
+  2,200 for Pro) after taking
   away what was left of the last month, what was granted back on a refund. Every 5 minutes it reconciles with
   Discord's lists, so a missed event is made up. Every camelRun entry has a key (`discord:<entitlement>`,
   `discord-plan:<subscription>:<period start>`, `discord-plan-expire:…`, `discord-refund:<entitlement>`,

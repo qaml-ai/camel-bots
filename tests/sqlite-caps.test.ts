@@ -115,11 +115,19 @@ test("WorkerNode records sqlite_cap_observed into ops_events via RequestScope wh
   setCapObservedSink(null); // reset isolate dedup set
   const day = "2026-11-29";
   const inserts: Array<{ sql: string; params: unknown[] }> = [];
+  const claims: unknown[][] = [];
   let releaseInsert!: () => void;
   const insertGate = new Promise<void>((resolve) => { releaseInsert = resolve; });
   let ended = false;
   const db = {
     async query(sql: string, params: unknown[] = []) {
+      // recordCapObserved first claims (bot, cap, level, day) in cap_observed_days, and only the claim's winner writes
+      // the event (tiered-sqlite-caps.test.ts has the claim against Postgres). This is the day's first: it wins.
+      if (sql.includes("insert into cap_observed_days")) {
+        assert.equal(ended, false, "the claim finishes before RequestScope closes the pool");
+        claims.push(params);
+        return { rows: [{ "?column?": 1 }], rowCount: 1 };
+      }
       if (sql.includes("insert into ops_events")) {
         await insertGate;
         assert.equal(ended, false, "ops_events insert finishes before RequestScope closes the pool");
@@ -150,6 +158,7 @@ test("WorkerNode records sqlite_cap_observed into ops_events via RequestScope wh
   releaseInsert();
   await draining;
   assert.equal(ended, true);
+  assert.deepEqual(claims, [["bot-cf-worker", "daily_write", "limit", day]]);
   assert.equal(inserts.length, 1);
   assert.equal(inserts[0]!.params[0], "sqlite_cap_observed");
   assert.equal(inserts[0]!.params[1], "bot-cf-worker");

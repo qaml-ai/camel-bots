@@ -1,5 +1,5 @@
 /**
- * Local end-user credits meter each person's builder and bot AI in Postgres. Allowances measure raw model cost.
+ * Local end-user credits meter each person's builder and bot AI in Postgres. Allowances use USD after any GPT discount.
  * In daily mode, builder gets 60 credits (100 on the first two UTC days) and all bot:<id> buckets share 45.
  * In monthly mode, builder and bots share a single UTC calendar month's allowance. The free tier, creator amounts,
  * and welcome grant are documented in src/shared/free-tier.ts. Active Plus and Pro accounts spend their balance.
@@ -56,13 +56,26 @@ export const V2_RUN_MAX_RUNNING_MS = 7 * 24 * 3600_000;
 /** Persistently unreadable (`unknown`) v2 runs older than this are quarantined/dropped with an ops event. */
 export const V2_RUN_MAX_UNKNOWN_MS = 7 * 24 * 3600_000;
 
-/** Production default Azure GPT end-user credit multiplier: 1, people pay the run's cost (0.2 would be 80% off, 5x the AI on the same credits). */
+/** Azure GPT end-user credit multiplier when GPT_CREDIT_MULTIPLIER is unset: 1, people pay the run's cost (0.7 is 30% off). */
 export const DEFAULT_GPT_COST_MULTIPLIER = 1;
+/**
+ * The calls charged at GPT_CREDIT_MULTIPLIER: GPT text runs (ctx.ai, ctx.decide, agent turns, camel-builder's picture
+ * descriptions). Pictures made, transcription and speech are charged at cost.
+ */
+export const GPT_CREDIT_CALLS: ReadonlySet<string> = new Set(["response", "decision", "describe_picture"]);
+
+/**
+ * What AI that cost `rawUsd` takes from a person, in USD before the paid markup: the one place the multiplier applies.
+ * Whatever shows credits for AI (creditsOfCostUsd) converts this, so shown credits are what is charged.
+ */
+export function chargedCostUsd(rawUsd: number, call: unknown, multiplier: number): number {
+  return typeof call === "string" && GPT_CREDIT_CALLS.has(call) ? rawUsd * multiplier : rawUsd;
+}
 
 /** Hard single-run raw USD cap when scaling up `spendLimitUsd` for subsidized Azure GPT runs. */
 const MAX_SUBSIDIZED_RUN_RAW_USD = 5;
 
-export function parseGptCostMultiplier(value: string | undefined, fallback = 1): number {
+export function parseGptCostMultiplier(value: string | undefined, fallback = DEFAULT_GPT_COST_MULTIPLIER): number {
   if (value === undefined || value.trim() === "") return fallback;
   const parsed = Number(value.trim());
   if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) {
@@ -186,7 +199,7 @@ export class EndUserCredits {
   private v2Runtime?: V2Runtime;
   constructor(options: CreditsOptions) {
     this.options = options;
-    const mult = options.gptCostMultiplier ?? 1;
+    const mult = options.gptCostMultiplier ?? DEFAULT_GPT_COST_MULTIPLIER;
     if (!Number.isFinite(mult) || mult <= 0 || mult > 1) {
       throw new Error(`gptCostMultiplier must be in (0, 1], got ${String(mult)}`);
     }
@@ -436,9 +449,14 @@ export class EndUserCredits {
     this.v2Runtime = { baseUrl, apiKey, fetcher };
   }
 
+  /** chargedCostUsd at this deployment's multiplier. */
+  chargedUsd(rawUsd: number, call: unknown): number {
+    return chargedCostUsd(rawUsd, call, this.gptCostMultiplier);
+  }
+
   /** Scale raw Azure GPT USD into discounted end-user credit raw USD. */
   scaleGptCost(usd: number): number {
-    return usd * this.gptCostMultiplier;
+    return this.chargedUsd(usd, "response");
   }
 
   /**
@@ -510,9 +528,8 @@ export class EndUserCredits {
   /** Debit completed usage against local credits. */
   async debit(owner: string, bucket: string, usd: number, key?: string, metadata: Record<string, unknown> = {}, now = Date.now()): Promise<void> {
     if (!(usd > 0)) return;
-    const isGpt = metadata.call === "response" || metadata.call === "decision";
-    const billedUsd = isGpt ? this.scaleGptCost(usd) : usd;
-    const meta = isGpt && this.gptCostMultiplier < 1
+    const billedUsd = this.chargedUsd(usd, metadata.call);
+    const meta = billedUsd !== usd
       ? { ...metadata, rawCostUsd: usd, gptMultiplier: this.gptCostMultiplier }
       : metadata;
     await this.local.debit(owner, bucket, billedUsd, key, meta, now);
@@ -744,17 +761,18 @@ export class EndUserCredits {
 }
 
 /**
- * What a bucket spent today, in USD at cost: its allowance's spend, and the balance's taken back to cost. camelRun
- * keeps `allowanceSpent` raw but `paidSpent` charged, at cost plus the paid credits' markup (CREDIT_MARKUP_BPS, which
- * paidSettings sends): added as it comes, a day with paid spend would read 75% too high on what it cost us.
+ * Allowance and paid spend in the same USD units, after any GPT discount and before the paid markup. The allowance's
+ * spend is kept before the markup but the balance's at cost +75% (CREDIT_MARKUP_BPS): added as they come, a day with
+ * paid spend would read 75% too high.
  */
+export const spentUsdOf = (freeRaw: number, paidCharged: number) =>
+  usdOf(freeRaw + paidCharged * 10_000 / (10_000 + CREDIT_MARKUP_BPS));
+
+/** What a bucket spent today, in those units. */
 export function bucketSpent(user: EndUser, bucket: string): number {
   const day = user.today.buckets.find(entry => entry.bucket === bucket);
-  return day ? usdOf(day.allowanceSpent + rawOfCharged(day.paidSpent)) : 0;
+  return day ? spentUsdOf(day.allowanceSpent, day.paidSpent) : 0;
 }
-
-/** Charged micro-USD (paid spend, at cost plus CREDIT_MARKUP_BPS) as what it cost. */
-const rawOfCharged = (charged: number) => charged * 10_000 / (10_000 + CREDIT_MARKUP_BPS);
 
 /** A bucket's allowance today, in USD. */
 export function bucketAllowance(user: EndUser, bucket: string): number | null {

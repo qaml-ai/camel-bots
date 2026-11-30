@@ -234,7 +234,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user and whether Camel's shared app has Discord Activities on */
+        /** The signed-in user, their own Discord app usage and limit, and whether Camel's shared app has Discord Activities on */
         get: operations["getApiMe"];
         put?: never;
         post?: never;
@@ -373,7 +373,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product */
+        /** Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product and placement */
         post: operations["postApiMePaywall"];
         delete?: never;
         options?: never;
@@ -2025,7 +2025,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Owner only. Preview name_taken, not_on_app_team and too_soon, plus voice_live and made_with_renewing for this bot. Editor account limits are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable. */
+        /** Owner only. Preview name_taken, not_on_app_team, too_soon, voice_live, made_with_renewing, plan_live_bots and plan_apps. The editor’s counts and tier are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable. */
         get: operations["getApiBotsBy_idTransferCheck"];
         put?: never;
         post?: never;
@@ -2062,7 +2062,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A cap refusal includes count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable. */
+        /** Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A plan limit returns 402 tier_limit. Other cap refusals include count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable. */
         post: operations["postApiBotsBy_idTransferAccept"];
         delete?: never;
         options?: never;
@@ -2587,9 +2587,22 @@ export interface components {
                 resource?: "bot" | "byob" | "server" | "schedule" | "page" | "collaborator" | "public_link" | "capacity";
                 /** @enum {string} */
                 tier?: "free" | "plus" | "pro";
+                /** @description tier_limit: an editor's change, refused on the bot owner's plan; only the owner can upgrade */
+                editor?: boolean;
                 /** @enum {string|null} */
                 requiredTier?: "plus" | "pro" | null;
                 current?: number;
+                /** @description How many the refused change adds. */
+                adding?: number;
+                /** @description How many to pause or remove to make room on the current plan. */
+                needed?: number;
+                /**
+                 * @description The requiredTier when a plan fits, otherwise the cheapest plan with the highest limit. Null when no plan raises the limit.
+                 * @enum {string|null}
+                 */
+                upgradeTier?: "plus" | "pro" | null;
+                /** @description How many to pause or remove after upgrading to upgradeTier. Zero when the change fits there, null without an upgrade. */
+                upgradeNeeded?: number | null;
                 /** @description Transfer accept only. The recipient’s total including this bot. */
                 count?: number;
                 /** @description The applicable cap. */
@@ -2642,6 +2655,15 @@ export interface components {
             /** @enum {string} */
             tier?: "free" | "plus" | "pro";
             tierLimits?: components["schemas"]["TierLimits"];
+            /** @description Their own Discord apps, so the create flow can show the plan an own app needs before any setup: connecting another is refused (402 tier_limit, resource byob) when limit is not null and counted >= limit. Absent while own apps are off on this server */
+            ownApps?: {
+                /** @description Their own Discord apps that count toward their plan: all but those deleted on Discord */
+                counted: number;
+                /** @description Of those, ready and running no bot: a bot can move onto one without connecting another */
+                unused: number;
+                /** @description How many their plan allows them to connect (Free 0, Plus 1, Pro 5); null when plan limits don't apply to them (TIER_GATES off, or not covered) */
+                limit: number | null;
+            };
             id: string;
             name: string;
             avatarUrl: string | null;
@@ -2792,6 +2814,11 @@ export interface components {
             trigger: "out" | "low" | "menu" | "gift" | "made_with" | "referrals" | "bot_limit" | "byob_limit" | "server_limit" | "schedule_limit" | "page_limit" | "collaborator_limit" | "public_link_limit" | "capacity_limit";
             /** @enum {string} */
             product?: "pack500" | "pack1000" | "pack2500" | "plan" | "pro";
+            /**
+             * @description Where it opened, when the page says (src/shared/paywall.ts PAYWALL_PLACEMENTS)
+             * @enum {string}
+             */
+            placement?: "refusal" | "create_flow" | "quick_start" | "switch_app" | "token_request" | "own_app_page";
         };
         AnnouncementEvent: {
             /**
@@ -3122,7 +3149,13 @@ export interface components {
         };
         TransferProblem: {
             /** @enum {string} */
-            code: "name_taken" | "over_feeds" | "over_twitch" | "over_webhooks" | "not_on_app_team" | "voice_live" | "made_with_renewing" | "over_apps" | "too_soon";
+            code: "name_taken" | "over_feeds" | "over_twitch" | "over_webhooks" | "not_on_app_team" | "voice_live" | "made_with_renewing" | "over_apps" | "too_soon" | "plan_live_bots" | "plan_apps";
+            /**
+             * @description Incoming plan problems only. The recipient's tier.
+             * @enum {string}
+             */
+            tier?: "free" | "plus" | "pro";
+            /** @description For plan problems, the recipient's current count before the transfer. For other caps, the total including this bot. */
             count?: number;
             limit?: number;
             /**
@@ -3130,7 +3163,7 @@ export interface components {
              * @enum {string}
              */
             scope?: "all" | "others";
-            /** @description Incoming cap problems only. This bot’s contribution to count under the applicable limit. */
+            /** @description Incoming cap problems only. How many the transfer adds under the applicable limit. */
             adds?: number;
         };
         BotTransfer: {
@@ -3171,7 +3204,7 @@ export interface components {
         TransferCheck: {
             problems: {
                 /** @enum {string} */
-                code: "name_taken" | "not_on_app_team" | "too_soon" | "voice_live" | "made_with_renewing";
+                code: "name_taken" | "not_on_app_team" | "too_soon" | "voice_live" | "made_with_renewing" | "plan_live_bots" | "plan_apps";
             }[];
         };
         SendTransfer: {
@@ -5115,6 +5148,11 @@ export interface components {
             /** @enum {string} */
             period?: "day" | "month";
             balance: number | null;
+            plan?: {
+                credits: number;
+                renewsAt: string | null;
+                endsAt: string | null;
+            };
             pools: {
                 pool: string;
                 freeCredits: number;
@@ -5170,6 +5208,11 @@ export interface components {
                 resetsAt: string;
                 /** @enum {string} */
                 period?: "day" | "month";
+                plan?: {
+                    credits: number;
+                    renewsAt: string | null;
+                    endsAt: string | null;
+                };
                 pools: {
                     pool: string;
                     freeCredits: number;

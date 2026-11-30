@@ -1,4 +1,4 @@
-import { dailyLimit } from "../src/app/agents.ts";
+import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { classifyFailure, kindKey } from "../src/ops/heal.ts";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { REFERRAL_CREDITS, REFERRAL_COPY } from "../src/shared/referral-copy.ts";
@@ -10,7 +10,17 @@ import { FREE_CREDIT_DAYS } from "../src/shared/rewards.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, WALLET_WAIT_MS, type ApiConfig } from "../src/api/api.ts";
-import { builderDayUsed, builderFreeLow, builderFreeUsed, creditsNote, dailyBuilderLimit } from "../src/api/builder.ts";
+import { builderDayUsed, builderFreeLow, builderFreeUsed, creditsNote, creditsNoteV2, dailyBuilderLimit } from "../src/api/builder.ts";
+import { DAILY_BACK, aiBack, botAiUsed, listenUsed, nextUtcMonthStart, previewAiUsed, utcDate, voicePreviewsUsed } from "../src/app/ai-back.ts";
+import { CamelRunAi } from "../src/app/ai.ts";
+import { CamelRunError } from "../src/app/camelrun.ts";
+import { BUILDER_BUCKET, EndUserCredits } from "../src/app/credits.ts";
+import { PreviewRuns } from "../src/app/preview-runs.ts";
+import { Turns } from "../src/app/turns.ts";
+import type { Db } from "../src/db.ts";
+import type { AgentEvent, ScheduleEvent } from "../src/types.ts";
+import { aboutMessages } from "../src/shared/paywall.ts";
+import { TIER_LIMITS } from "../src/shared/tiers.ts";
 import { Auth } from "../src/api/auth.ts";
 import { BuilderDm } from "../src/app/builder-dm.ts";
 import { parseCreditSkus, storeUrl, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
@@ -43,7 +53,7 @@ test("camel-builder is told the code-defined free amounts, where credits are bou
   assert.match(other, /1,050 credits are \$9\.99/);
   assert.match(note, /voice calls/);
   assert.ok(note.includes("- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out."));
-  assert.ok(note.includes(`- The free AI is always used first, for you and for the shared bots pool. After it, the credits that end soonest go first: camelBot Plus credits end with the month, and free credits last ${FREE_CREDIT_DAYS} days. Bought packs go last, because they never expire.`));
+  assert.ok(note.includes(`- The free AI is always used first, for you and for the shared bots pool. After it, the credits that end soonest go first: plan credits (camelBot Plus or Pro) end with the month, and free credits last ${FREE_CREDIT_DAYS} days. Bought packs go last, because they never expire.`));
   assert.ok(note.includes(STORE));
   assert.match(note, /1,050 credits are \$9\.99/);
   assert.match(note, /the account menu \(their avatar\) has Buy credits/);
@@ -58,10 +68,159 @@ test("camel-builder is told the code-defined free amounts, where credits are bou
   assert.match(invites, /never push them to add a bot to servers just for credits/);
 });
 
+test("monthly free AI: camel-builder's used-up and low words name the 1st, a paid plan's its renewal or no date", () => {
+  const nov30 = Date.UTC(2026, 10, 30, 21);
+  const month = { period: "month" as const, at: nextUtcMonthStart(nov30) };
+  assert.equal(utcDate(month.at), "December 1");
+  assert.equal(builderFreeUsed(nov30, month), "Your free AI for this month is used up. It comes back on December 1, or buy credits to keep going.");
+  assert.equal(builderFreeUsed(nov30, { period: "plan", at: Date.UTC(2026, 11, 14, 8) }), "You're out of credits. Your plan's credits renew on December 14, or buy credits to keep going.");
+  assert.equal(builderFreeUsed(nov30, { period: "plan", at: null }), "You're out of credits. Buy credits to keep going.");
+  assert.equal(builderFreeLow(nov30, month), "About 4 messages of this month's free AI left. It comes back on December 1, or buy credits to keep going.");
+  assert.equal(builderFreeLow(nov30, { period: "plan", at: null }), null);
+  // Daily words as before, and the default.
+  assert.equal(builderFreeUsed(at19, DAILY_BACK), builderFreeUsed(at19));
+  assert.equal(builderDayUsed(paid(async () => ({ credits: 0, plan: null })), 50, nov30, month), builderFreeUsed(nov30, month));
+  assert.equal(nextUtcMonthStart(Date.UTC(2026, 11, 31, 23, 59)), Date.UTC(2027, 0, 1));
+});
+
+test("monthly free AI: a bot's AI, listening and voice previews refused say the 1st, a plan holder's when they have more", async () => {
+  const month = { period: "month" as const, at: Date.UTC(2026, 11, 1) };
+  const plan = { period: "plan" as const, at: null };
+  assert.equal(botAiUsed(DAILY_BACK), "This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.");
+  assert.equal(botAiUsed(month), "This bot's owner has used this month's free AI for their bots. It comes back on December 1, or as soon as they buy credits.");
+  assert.equal(botAiUsed(plan), "This bot's owner has used all their AI credits. It comes back as soon as they have more.");
+  assert.equal(listenUsed(month), "This bot's owner has used this month's free AI for their bots and has no credits left. Listening comes back on December 1, or as soon as they buy credits.");
+  assert.equal(listenUsed(plan), "This bot's owner has used all their AI credits. Listening comes back as soon as they have more.");
+  assert.equal(voicePreviewsUsed(DAILY_BACK), "Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)");
+  assert.equal(voicePreviewsUsed(month), "Your free AI for this month is used up. Voice previews come back on December 1, or as soon as you buy credits.");
+  assert.equal(voicePreviewsUsed(plan), "You're out of credits. Voice previews come back as soon as you have more.");
+  // The self-healer leaves them alone, as it does the daily words.
+  for (const words of [botAiUsed(DAILY_BACK), botAiUsed(month), botAiUsed(plan), listenUsed(month), listenUsed(plan)]) {
+    assert.equal(kindKey(classifyFailure("code", words)), "not_fixable:ai_budget", words);
+  }
+  // Not covered by the monthly free tier: the day. Covered: a wallet's plan says when it renews; none, the 1st.
+  const db = {} as never;
+  assert.deepEqual(await aiBack(db, "u", false), DAILY_BACK);
+  assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), null), { period: "month", at: Date.UTC(2026, 11, 1) });
+  assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), { renewsAt: "2026-12-14T08:00:00.000Z" }), { period: "plan", at: Date.parse("2026-12-14T08:00:00.000Z") });
+  assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), { renewsAt: null }), { period: "plan", at: null });
+});
+
+const previewAt = Date.UTC(2026, 10, 30, 22);
+const preview = { owner: "preview-owner", actor: "person", generation: 1, code: "draft" } as const;
+const previewMonthUsed = "Your free AI for this month is used up, so AI in previews is paused. It comes back on December 1, or as soon as you buy credits.";
+const previewPlanUsed = "You've used all your AI credits, so AI in previews is paused. It comes back as soon as you have more.";
+const previewRefusal = { endUser: preview.owner, bucket: BUILDER_BUCKET, reason: "balance", message: "This end user is out of credit" } as const;
+const previewCamelRun = { url: "https://run.example", apiKey: "test", fetch: async () => Response.json({ id: "agent" }) };
+
+function previewDb(tier: "plus" | null, other: (sql: string, values: unknown[]) => object[] = () => []): Db {
+  const query = async (sql: string, values: unknown[] = []) => {
+    if (sql.startsWith("select to_regclass")) return { rows: [{ ok: true }] };
+    if (sql.startsWith("select (select case when p.product")) return { rows: [{ tier }] };
+    return { rows: other(sql.trim(), values) };
+  };
+  return { query, connect: async () => ({ query, release() {} }) } as unknown as Db;
+}
+
+function previewCredits(db: Db) {
+  return new EndUserCredits({ db, camelRun: previewCamelRun, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1, monthlyFreeTier: "team", team: [preview.owner] });
+}
+
+test("AI in previews uses the same daily words and gives the date when monthly credits come back", () => {
+  assert.equal(previewAiUsed(DAILY_BACK, previewAt), "camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 2 hours.");
+  assert.equal(previewAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) }), previewMonthUsed);
+  assert.equal(previewAiUsed({ period: "plan", at: Date.UTC(2026, 11, 14) }), "You've used all your AI credits, so AI in previews is paused. It comes back on December 14, or as soon as you buy credits.");
+  assert.equal(previewAiUsed({ period: "plan", at: null }), previewPlanUsed);
+});
+
+test("ctx.ai refused in a preview uses the preview owner's monthly Free words", async t => {
+  t.mock.method(Date, "now", () => previewAt);
+  t.mock.method(console, "error", () => {});
+  const db = previewDb(null);
+  const credits = previewCredits(db);
+  const refusal = t.mock.method(credits, "refusal", async () => previewRefusal);
+  const ai = new CamelRunAi({ db, ...previewCamelRun, dailyUsd: 1, credits });
+  await assert.rejects(ai.run({ bot: "test-bot", preview }, { prompt: "hello" }), { message: previewMonthUsed, limit: "day" });
+  assert.deepEqual(refusal.mock.calls[0]?.arguments, [preview.owner, BUILDER_BUCKET]);
+});
+
+test("preview agent sends refused locally or by camelRun use the preview owner's plan words", async t => {
+  t.mock.method(console, "error", () => {});
+  const db = previewDb("plus", sql => {
+    if (sql.startsWith("select count(")) return [{ n: 0 }];
+    if (sql.startsWith("insert into preview_runs")) return [{ seq: 1 }];
+    return [];
+  });
+  let allowed = false;
+  const credits = previewCredits(db);
+  t.mock.method(credits, "remaining", async () => ({ allowed, enabled: false, rawUsd: 0 }));
+  const agents = new BotAgents({
+    db, credits, versions: {} as never, node: "test", dailyUsd: 1, runs: new PreviewRuns(db), camelRun: previewCamelRun,
+  });
+  const prompt = t.mock.method(agents.camelRun, "prompt", async () => {
+    throw new CamelRunError(402, previewRefusal.message, "END_USER_CREDIT");
+  });
+  const at = Date.now();
+  const event: ScheduleEvent = { kind: "schedule", bot: "test-bot", name: "ask", at, scheduledAt: at, firedAt: at, guild: null, channel: null, user: null };
+  const send = () => agents.sendPreview({ bot: event.bot, event, preview, manifest: { agents: { helper: { instructions: "Help." } } }, name: null, key: "one", text: "hello", options: {} });
+  await assert.rejects(send(), { message: previewPlanUsed, limit: "day" });
+  assert.equal(prompt.mock.callCount(), 0);
+  allowed = true;
+  await assert.rejects(send(), { message: previewPlanUsed, limit: "day" });
+  assert.equal(prompt.mock.callCount(), 1);
+});
+
+test("a preview turn ending for the owner's AI budget delivers the monthly Free words", async t => {
+  t.mock.method(Date, "now", () => previewAt);
+  const row = { id: "turn", bot: "test-bot", name: "helper", key: "one", agent_id: "agent", state: "running", budget_usd: "0.25", preview: { ...preview, run: 1 }, created_at: new Date(previewAt) };
+  const db = previewDb(null, (sql, values) => {
+    if (sql.startsWith("update bot_agent_turns") && sql.includes("set lease_node")) return [row];
+    if (sql.startsWith("update bot_agent_turns set state = 'ended'")) return [{ ...row, outcome: JSON.parse(values[2] as string) }];
+    return [];
+  });
+  const credits = previewCredits(db);
+  const agents = new BotAgents({ db, versions: {} as never, node: "test", dailyUsd: 1, camelRun: previewCamelRun });
+  t.mock.method(agents.camelRun, "request", async () => ({ id: row.id, state: "completed", outcome: { result: { code: "end_user_credit" } } }));
+  let delivered: AgentEvent["error"];
+  const turns = new Turns({
+    db, agents, node: "test", dailyUsd: 1, directory: {} as never, credits,
+    dispatch: async () => assert.fail("expected preview delivery"), discord: async () => assert.fail("expected no stream"),
+    previewDeliver: async event => { delivered = event.error; return { ran: false, reason: "test" }; },
+  });
+  assert.equal(await turns.runOne(row.id), "done");
+  assert.deepEqual(delivered, { code: "budget", limit: "day", message: previewMonthUsed });
+});
+
+test("with the monthly free tier on, camel-builder is told each plan, its limits, packs and where to buy, all from the tiers", () => {
+  const plans = { web: "bots.example", limits: true };
+  for (const note of [creditsNote(APP, { builderUsd: 1, botUsd: 1 }, true, true, plans), creditsNoteV2(APP, true, true, plans)]) {
+    assert.match(note, /^## Plans, free AI and credits\n/);
+    assert.ok(note.includes(`- Free plan: ${TIER_LIMITS.free.monthlyCredits} free AI credits a UTC month (about ${aboutMessages(TIER_LIMITS.free.monthlyCredits)} of your messages), shared by you and all the person's bots`), note);
+    assert.ok(note.includes("It comes back at 00:00 UTC on the 1st, and what's left doesn't carry over."));
+    assert.ok(note.includes(`New accounts also get ${TIER_LIMITS.free.welcomeCredits} welcome credits once, which last ${TIER_LIMITS.free.welcomeDays} days.`));
+    assert.ok(note.includes("- camelBot Plus is $9.99 a month for 1,000 credits a month, and camelBot Pro is $19.99 a month for 2,200. A plan's credits replace the free AI, come each month on its renewal date, and end with that month."));
+    assert.ok(note.includes("live bots (published and not paused) 1 / 3 / 10; their own Discord apps 0 / 1 / 5; servers per bot 10 / unlimited / unlimited; repeating schedules per bot 3 / 25 / 100; custom pages per bot 2 / 10 / 10; collaborators per bot 0 / 1 / 5; no \"Made with camelAI\" line on 0 / 3 / all bots; public install links no / no / yes; bot database Standard / High (4× the storage, 5× the traffic) / Scale (16× the storage, 20× the traffic)."));
+    assert.ok(note.includes("- Packs never expire: 500 credits for $4.99, 1,050 for $9.99, 2,650 for $24.99."));
+    assert.ok(note.includes(`camelBot's buy buttons in their DMs, or its store: ${STORE}) or on the web at bots.example (Buy credits in the account menu, by card, Apple Pay, Google Pay, Link or USDC). The prices are the same in both.`));
+    assert.match(note, /pause a live bot with `update_bot`/);
+    assert.match(note, /without pushing/);
+    assert.match(note, /Never promise free AI you can't give/);
+    assert.match(note, /500 credits a month/);
+    assert.doesNotMatch(note, /midnight|every UTC day|first two days|Daily free/i);
+    assert.doesNotMatch(note, /markup|allowance|bucket/i);
+  }
+  // Without the plans' limits on (TIER_GATES off), no limits to explain.
+  const noLimits = creditsNoteV2(APP, false, false, { web: "bots.example", limits: false });
+  assert.doesNotMatch(noLimits, /live bots|pause a live bot/);
+  assert.match(noLimits, /camelBot Pro is \$19\.99 a month/);
+  // Without plans (the monthly free tier off or for the team only), the daily note.
+  assert.match(creditsNoteV2(APP), /^## Free AI and credits\n- Daily free AI/);
+});
+
 test("a worker stopped for credit says camel-builder's AI is used up while paid credits are on, the daily limit while off", () => {
   const ended = (result: Record<string, unknown>, paidOn: boolean) => BuilderDm.workerStatus("dice", { id: "r", state: "completed", status: "failed", outcome: { result } }, paidOn);
-  assert.equal(ended({ stopped: "spend_limit", code: "end_user_credit", reason: "balance" }, true), "⏹ **@dice**: stopped, camel-builder's AI for today is used up");
-  assert.equal(ended({ code: "end_user_credit", reason: "balance", error: "This end user has used today's allowance" }, true), "⏹ **@dice**: stopped, camel-builder's AI for today is used up");
+  assert.equal(ended({ stopped: "spend_limit", code: "end_user_credit", reason: "balance" }, true), "⏹ **@dice**: stopped, camel-builder's AI is used up for now");
+  assert.equal(ended({ code: "end_user_credit", reason: "balance", error: "This end user has used today's allowance" }, true), "⏹ **@dice**: stopped, camel-builder's AI is used up for now");
   assert.equal(ended({ stopped: "spend_limit" }, false), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
   // The tenant's monthly cap is not the person's day: no "AI for today", even with paid credits on.
   assert.equal(ended({ stopped: "spend_limit", limit: "tenant" }, true), "⏹ **@dice**: stopped, camel-builder's own daily limit is used up");
@@ -110,23 +269,25 @@ test("/api/me: no credits while paid credits are off; on, the balance, the plan 
   } finally { console.error = errors; }
 });
 
-test("DM invites are appended only with referrals and paid credits on, keeping the buy buttons", () => {
+test("DM invites are appended only with referrals and paid credits on, keeping the buy buttons", async () => {
   const invite = REFERRAL_COPY.dayUsed;
   const on = paid(async () => ({ credits: 0, plan: null }));
   type Said = { text: string; components?: unknown[] };
-  const said = (dm: BuilderDm, words?: string) => (dm as unknown as { dayUsed(words?: string): Said }).dayUsed(words);
-  const dm = (referrals: boolean) => new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals, paidCredits: on, publicUrl: "https://bots.example" } as never);
+  // dayUsed reads the owner's plan for the buy row (ownerBuyRow): no plan here.
+  const db = { query: async () => ({ rows: [], rowCount: 0 }) };
+  const said = (dm: BuilderDm, words?: string) => (dm as unknown as { dayUsed(owner: string, words?: string): Promise<Said> }).dayUsed("u1", words);
+  const dm = (referrals: boolean) => new BuilderDm({ db, builder: { limits: { dailyUsd: 1 } }, referrals, paidCredits: on, publicUrl: "https://bots.example" } as never);
   const ledger = "Your credits and what used them: <https://bots.example/credits>";
-  const told = said(dm(true));
+  const told = await said(dm(true));
   assert.ok(told.text.endsWith(`${invite}\n\n${ledger}`));
   assert.equal(told.components?.length, 1);
   // The usual way there: a refusal, with camel-builder's own words for it.
-  const refused = said(dm(true), "camel-builder's free AI for today is used up.");
+  const refused = await said(dm(true), "camel-builder's free AI for today is used up.");
   assert.equal(refused.text, `camel-builder's free AI for today is used up.\n\n${invite}\n\n${ledger}`);
   assert.equal(refused.components?.length, 1);
-  assert.ok(!said(dm(false)).text.includes(invite));
-  const off = new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals: true } as never);
-  assert.ok(!said(off).text.includes(invite));
+  assert.ok(!(await said(dm(false))).text.includes(invite));
+  const off = new BuilderDm({ db, builder: { limits: { dailyUsd: 1 } }, referrals: true } as never);
+  assert.ok(!(await said(off)).text.includes(invite));
   const notice = freeAiNotice(40, STORE, "https://bots.example", true, at19);
   // Before the line about stopping these messages, and in the buttonless DM too.
   for (const text of [notice.dm, notice.plainDm]) {
@@ -153,13 +314,13 @@ test("POST /api/me/paywall requires a session, checks all enums, and records acc
   const send = async (data: unknown, userAgent?: string) => handler(new Request("https://bots.example/api/me/paywall", {
     method: "POST", headers: { origin: "https://bots.example", "x-requested-with": "fetch", "content-type": "application/json", ...(userAgent ? { "user-agent": userAgent } : {}) }, body: JSON.stringify(data),
   }));
-  const event = { action: "buy", trigger: "menu", product: "pack500" };
+  const event = { action: "buy", trigger: "byob_limit", product: "plan", placement: "create_flow" };
   const iphoneSafari = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1";
   const ok = await send(event, iphoneSafari);
   assert.equal(ok!.status, 200);
   assert.deepEqual(await ok!.json(), { ok: true });
-  assert.deepEqual(recorded, [{ kind: "paywall_buy", user: "ana", detail: { trigger: "menu", product: "pack500", device: "phone", inApp: null } }]);
-  for (const bad of [{ ...event, action: "clicked" }, { ...event, trigger: "unknown" }, { ...event, product: "pack1" }]) assert.equal((await send(bad))!.status, 400);
+  assert.deepEqual(recorded, [{ kind: "paywall_buy", user: "ana", detail: { trigger: "byob_limit", product: "plan", placement: "create_flow", device: "phone", inApp: null } }]);
+  for (const bad of [{ ...event, action: "clicked" }, { ...event, trigger: "unknown" }, { ...event, product: "pack1" }, { ...event, placement: "unknown" }]) assert.equal((await send(bad))!.status, 400);
   assert.equal((await send({ action: "shown", trigger: "out" }))!.status, 200);
   assert.deepEqual(recorded[1], { kind: "paywall_shown", user: "ana", detail: { trigger: "out", device: "unknown", inApp: null } });
   signedIn = false;

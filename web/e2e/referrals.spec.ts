@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { REWARDS } from "../../src/shared/rewards";
 
 test("free credits menu, page and notification switch are gated", async ({ page }) => {
   await page.goto("/?mock=seeded&mockReferrals=off&mockRewards=off&fast");
@@ -17,7 +18,8 @@ test("free credits menu, page and notification switch are gated", async ({ page 
   await expect(page).toHaveURL(/\/free-credits/);
   await expect(page.getByRole("heading", { name: "Get free credits" })).toBeVisible();
   await expect(page.getByText("Friends this month: 0 (up to 10)")).toBeVisible();
-  await expect(page.getByText("People this month: 37 (up to 50)")).toBeVisible();
+  // The mock's 8 people, under the cap of the day (15 a month since 2026-11-29: src/shared/rewards.ts).
+  await expect(page.getByText(`People this month: 8 (up to ${REWARDS.person.cap})`)).toBeVisible();
 });
 
 test("free credit updates have their own switch in Notifications", async ({ page }) => {

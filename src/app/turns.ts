@@ -10,7 +10,8 @@ import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmChat, type DmCounter, type DmSender, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
-import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
+import { botDailyUsd } from "./ai.ts";
+import { aiBack, previewAiUsed } from "./ai-back.ts";
 import { BUILDER_BUCKET, botCredit, dayRefused, refusedAtStart, type EndUserCredits } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
@@ -42,13 +43,11 @@ export interface TurnsOptions {
   idleDays?: number;
   /** The test channels' runs, which previews' turns stream into. */
   runs?: PreviewProgress;
-  /** Each person's camel-builder budget per UTC day, as a preview's turn stopped at it says. */
-  previewDailyUsd?: number;
   /** Where previews' files are kept (an agent's presented images), to show in the test channel. */
   previewFiles?: PreviewFiles;
   /**
    * Deliver a preview's ended turn to the previewed code's `agent` handler on its test data (Bots.previewAgentEvent),
-   * finishing its run: `costUsd` is what the turn cost.
+   * finishing its run with the USD charged to the preview.
    */
   previewDeliver?: (event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>;
   /** Local Postgres end-user credits (when enabled, debited as turns end). */
@@ -494,10 +493,13 @@ export class Turns {
 
   /** Record how the turn ended and what it cost (only while this node holds it), then deliver it. */
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
-    const { db, dailyUsd } = this.options;
-    const { costUsd, ...end } = row.preview
-      ? turnEnd(record, Number(row.budget_usd), dailyUsd, previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd))
-      : turnEnd(record, Number(row.budget_usd), await botDailyUsd(db, row.bot, dailyUsd));
+    const { db, dailyUsd, credits } = this.options;
+    const { preview } = row;
+    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), preview ? dailyUsd : await botDailyUsd(db, row.bot, dailyUsd));
+    if (preview && end.error?.code === "budget" && end.error.limit !== "turn") {
+      const monthly = credits?.isMonthlyCovered?.(preview.owner) === true;
+      end.error.message = previewAiUsed(await aiBack(db, preview.owner, monthly));
+    }
     // camelRun's own words for a failed run (its record's outcome.error, or its result's error and code), which the bot is
     // never told: logged, so operators can read why without camelRun's API.
     const result = record.outcome?.result;
@@ -569,11 +571,15 @@ export class Turns {
       ...(row.chain && row.chain > 1 ? { chain: row.chain } : {}),
     };
     let result: Dispatched;
-    const { previewDeliver } = this.options;
+    const { previewDeliver, credits } = this.options;
     try {
-      result = row.preview
-        ? previewDeliver ? await previewDeliver(event, row.preview, Number(row.cost_usd ?? 0)) : { ran: false, reason: "Previews are not set up on this node", retry: true }
-        : await this.options.dispatch(event);
+      if (row.preview) {
+        const usd = Number(row.cost_usd ?? 0);
+        result = previewDeliver ? await previewDeliver(event, row.preview, credits?.chargedUsd(usd, "response") ?? usd)
+          : { ran: false, reason: "Previews are not set up on this node", retry: true };
+      } else {
+        result = await this.options.dispatch(event);
+      }
     }
     catch (error) { result = { ran: false, reason: (error as Error).message, retry: true }; }
     const stale = row.ended_at && Date.now() - new Date(row.ended_at).getTime() > 24 * 3600_000;
