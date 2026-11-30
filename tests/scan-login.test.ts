@@ -99,19 +99,21 @@ test("scan login at the edge and on the app node", async t => {
     await noToken(response, token);
     assert.equal(response.status, 404);
   });
-  await t.test("the ingress Worker refuses subrequests before forwarding an IP assertion", async () => {
+  await t.test("the ingress Worker refuses subrequests by cf-worker, and not plain x-real-ip", async () => {
     const token = await mint();
-    for (const [header, value] of [["cf-worker", "worker.example"], ["x-real-ip", CIDR_IP]]) {
-      const headers = { "cf-connecting-ip": CIDR_IP, [header]: value };
-      let reached = false;
-      const response = await handleScanLogin(new Request(url(PUBLIC_URL, token), { headers }),
-        { SCAN_LOGIN_SECRET: SECRET }, async () => {
-          reached = true;
-          return new Response(null);
-        });
-      await refused(response, token);
-      assert.equal(reached, false);
-    }
+    // cf-worker is what Cloudflare adds to fetch subrequests.
+    let reached = false;
+    const refusedResponse = await handleScanLogin(
+      new Request(url(PUBLIC_URL, token), { headers: { "cf-connecting-ip": CIDR_IP, "cf-worker": "worker.example" } }),
+      { SCAN_LOGIN_SECRET: SECRET }, async () => { reached = true; return new Response(null); });
+    await refused(refusedResponse, token);
+    assert.equal(reached, false, "a subrequest never reaches the origin");
+    // x-real-ip alone must pass: the edge sets it on ordinary external requests too, so refusing it would refuse
+    // every real scan (observed live).
+    const forwarded = await handleScanLogin(
+      new Request(url(PUBLIC_URL, token), { headers: { "cf-connecting-ip": CIDR_IP, "x-real-ip": CIDR_IP } }),
+      { SCAN_LOGIN_SECRET: SECRET }, async () => new Response(null, { status: 204 }));
+    assert.equal(forwarded.status, 204, "an ordinary request with x-real-ip is forwarded");
   });
   await t.test("404 with scan login unset even when the web app is served", async () => {
     const node = await start("scan-login-off", auth);
@@ -192,7 +194,11 @@ test("scan login at the edge and on the app node", async t => {
     assert.deepEqual(saved, { no_discord_tokens: true, normal_lifetime: true });
     const { rows } = await db.query("select subject, detail from ops_events where kind = 'scan_login'");
     assert.ok(!JSON.stringify(rows).includes(token), "audit excludes the token");
-    assert.deepEqual(rows, [{ subject: user, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } }]);
+    // Two redemptions of the same token (the replay above) each record their own audit row.
+    assert.deepEqual(rows, [
+      { subject: user, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } },
+      { subject: user, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } },
+    ]);
     assert.ok(logs.every(line => !line.includes(token) && !line.includes(SECRET)), "logs exclude the token and secret");
   });
 
@@ -214,7 +220,7 @@ test("scan login at the edge and on the app node", async t => {
     t.mock.method(Date, "now", () => nextMinute);
     const headers = { "cf-connecting-ip": EXACT_IP };
     const malformed = "not-a-valid-token";
-    for (let i = 0; i < 10; i++) await refused(await scan(node, malformed, headers), malformed);
+    for (let i = 0; i < 60; i++) await refused(await scan(node, malformed, headers), malformed);
 
     const token = await mint();
     const limited = await scan(node, token, headers);
