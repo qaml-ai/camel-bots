@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { before, describe, it } from "node:test";
 import pg from "pg";
@@ -118,6 +118,7 @@ const owner = "400000000000000001";
 const site = "https://bots.example";
 const offers = new Map<string, StripeObject>();
 const requests: { method: string; path: string; form: URLSearchParams; key: string | null }[] = [];
+const stripeErrors = new Map<string, { status: number; code: string }>();
 let sessions = 0, refunds = 0;
 let missed: StripeEvent[] = [];
 const client = new StripeClient({ secretKey: "test", fetch: async (input, init) => {
@@ -125,7 +126,11 @@ const client = new StripeClient({ secretKey: "test", fetch: async (input, init) 
   const path = url.pathname.replace("/v1/", "");
   const form = init?.body ? new URLSearchParams(String(init.body)) : url.searchParams;
   const method = init?.method ?? "GET";
-  requests.push({ method, path, form, key: new Headers(init?.headers).get("Idempotency-Key") });
+  const key = new Headers(init?.headers).get("Idempotency-Key");
+  requests.push({ method, path, form, key });
+  const failure = stripeErrors.get(key ?? method + " " + path);
+  if (failure) return Response.json({ error: { code: failure.code } }, { status: failure.status });
+  if (path === "invoice_payments") return Response.json({ data: [] });
   if (path.startsWith("subscriptions/") && method === "DELETE") {
     const canceled = { id: path.split("/")[1], status: "canceled", ended_at: Math.floor(Date.now() / 1000) };
     offers.set(path, canceled);
@@ -210,17 +215,18 @@ describe("Stripe checkout in Postgres", () => {
     assert.equal(Math.round((cardFees(after) - cardFees(before)) * 100), Math.round(700 * 0.029 + 30));
   });
 
-  it("renews, replaces the Plus lot on upgrade, trims Pro on downgrade and keeps the last paid period", async () => {
+  it("renews, adds a prorated upgrade lot, and trims only that lot on downgrade", async () => {
     const who = "400000000000000022", sub = "sub_lifecycle", now = Math.floor(Date.now() / 1000);
     let changes = 0;
     stripe.onPlan = user => { if (user === who) changes++; };
     const invoice = (id: string, reason: string, product: "plan" | "pro", start: number, end: number, amount: number): StripeObject => ({
-      id, billing_reason: reason, amount_paid: Math.max(0, amount), customer: "cus_lifecycle", parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
+      id, payment_intent: "pi_" + id, billing_reason: reason, amount_paid: Math.max(0, amount), customer: "cus_lifecycle", parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
       lines: { data: [{ pricing: { price_details: { price: prices.price[product] } }, amount, period: { start, end } }] },
     });
-    const first = invoice("in_first", "subscription_create", "plan", now - 5000, now + 5000, 999);
-    const renewal = invoice("in_renewal", "subscription_cycle", "plan", now - 3000, now + 9000, 999);
-    const upgrade = invoice("in_upgrade", "subscription_update", "pro", now - 1000, now + 9000, 999);
+    const first = invoice("in_first", "subscription_create", "plan", now - 5000, now + 1000, 999);
+    const renewal = invoice("in_renewal", "subscription_cycle", "plan", now + 1000, now + 9000, 999);
+    const upgrade = invoice("in_upgrade", "subscription_update", "pro", now + 3000, now + 9000, 999);
+    const extra = Math.round((2200 - 1000) * (9000 - 3000) / (9000 - 1000));
     await stripe.processEvent(event("invoice.paid", first));
     assert.equal(await balance(who), microOfCredits(1000));
     await stripe.processEvent(event("invoice.paid", renewal));
@@ -228,24 +234,28 @@ describe("Stripe checkout in Postgres", () => {
     await stripe.processEvent(event("invoice.paid", upgrade));
     await stripe.processEvent(event("invoice.paid", upgrade));
     await stripe.processEvent(event("invoice.paid", { ...upgrade, id: "in_same_product" }));
-    assert.equal(await balance(who), microOfCredits(2200));
+    // The renewal keeps its unspent 850 credits alongside the prorated lot.
+    assert.equal(await balance(who), microOfCredits(850 + extra));
     const periods = (await db.query("select * from credit_plan_months where owner=$1 order by period_start", [who])).rows;
     assert.equal(periods.length, 3);
-    assert.deepEqual(periods.map(m => Number(m.expired)), [microOfCredits(1000), microOfCredits(850), 0]);
+    // Only the completed period expired.
+    assert.deepEqual(periods.map(m => Number(m.expired)), [microOfCredits(1000), 0, 0]);
     assert.deepEqual(periods.map(m => m.credits), [1000, 1000, 2200]);
-    assert.equal((await discord.wallet(who)).plan?.left, 2200);
+    // The wallet counts every lot of the period: the renewal's and the upgrade's.
+    assert.equal((await discord.wallet(who)).plan?.left, 850 + extra);
     const view = await new CreditLedger({ db, credits }).view(who);
-    assert.ok(view.lots?.some(lot => lot.plan && lot.credits === 2200));
+    // Both lots appear in the ledger with the same expiration.
+    assert.deepEqual(view.lots?.filter(l => l.plan).map(l => l.credits).sort((a, b) => a - b), [850, extra]);
     assert.ok(view.history.rows.some(row => row.kind === "expiry"));
     assert.ok(view.history.rows.some(row => row.kind === "plan"));
     const support = supportTools(db, { credits }, [owner], []);
     const read = await support.find(tool => tool.name === "customer_purchases")!.run({ user: who, reason: "billing test", limit: 3 }, owner);
     assert.ok((read.periods as { provider: string; lot_key: string }[]).every(m => m.provider === "stripe" && m.lot_key.startsWith("stripe-plan:")));
     await assert.rejects(stripe.createCheckout(who, { product: "plan" }), deny(409, "already_subscribed"));
-    const downgrade = invoice("in_credit", "subscription_update", "plan", now - 500, now + 9000, -100);
+    const downgrade = invoice("in_credit", "subscription_update", "plan", now + 4000, now + 9000, -100);
     await stripe.processEvent(event("invoice.paid", downgrade));
-    // The credit note returns unused Pro credits and the paid Plus period survives a later failure or cancellation.
-    assert.equal(await balance(who), microOfCredits(1000));
+    // Trimming the upgrade leaves the original 850 Plus credits.
+    assert.equal(await balance(who), microOfCredits(850));
     const update = { id: sub, metadata: { owner: who }, cancel_at_period_end: true, status: "active",
       items: { data: [{ price: { id: prices.price.plan }, current_period_end: now + 9000 }] } };
     await stripe.processEvent(event("customer.subscription.updated", update));
@@ -255,7 +265,8 @@ describe("Stripe checkout in Postgres", () => {
     assert.equal((await stripe.activeSubscription(who))?.provider, "stripe");
     await stripe.processEvent(event("customer.subscription.deleted", update));
     await stripe.processEvent(event("invoice.payment_failed", { ...failed, next_payment_attempt: null }, "evt_lifecycle_final"));
-    assert.equal(await balance(who), microOfCredits(1000));
+    // Cancellation preserves the same unspent Plus credits until period end.
+    assert.equal(await balance(who), microOfCredits(850));
     assert.equal((await discord.wallet(who)).plan?.endsAt, new Date((now + 9000) * 1000).toISOString());
     assert.equal((await stripe.activeSubscription(who))?.product, "plan");
     assert.ok(changes >= 8);
@@ -292,7 +303,7 @@ describe("Stripe checkout in Postgres", () => {
 
   it("rolls back a monthly credit grant and entitlement together when invoice bookkeeping fails", async () => {
     const who = "invoice-rollback", sub = "sub_rollback", now = Math.floor(Date.now() / 1000);
-    const paid = event("invoice.paid", { id: "in_rollback", subscription: sub, billing_reason: "subscription_create",
+    const paid = event("invoice.paid", { id: "in_rollback", payment_intent: "pi_rollback", subscription: sub, billing_reason: "subscription_create",
       metadata: { owner: who }, amount_paid: 999, lines: { data: [{ price: { id: prices.price.plan }, amount: 999,
         period: { start: now - 100, end: now + 2000 } }] } });
     await db.query("alter table stripe_invoices add constraint simulate_failure check (invoice <> 'in_rollback')");
@@ -352,7 +363,7 @@ describe("Stripe checkout in Postgres", () => {
     const sub = "sub_deleted_first", who = "deleted-first", now = Math.floor(Date.now() / 1000);
     await stripe.processEvent({ ...event("customer.subscription.deleted", { id: sub, status: "canceled", metadata: { owner: who },
       items: { data: [{ price: { id: prices.price.plan }, current_period_end: now + 10000 }] } }), created: now });
-    await stripe.processEvent({ ...event("invoice.paid", { id: "in_deleted_first", billing_reason: "subscription_create", subscription: sub,
+    await stripe.processEvent({ ...event("invoice.paid", { id: "in_deleted_first", payment_intent: "pi_deleted_first", billing_reason: "subscription_create", subscription: sub,
       metadata: { owner: who }, amount_paid: 999, lines: { data: [{ price: { id: prices.price.plan }, amount: 999, period: { start: now - 200, end: now + 10000 } }] } }), created: now - 10 });
     // Stripe ended the subscription after payment, so that period still belongs to the customer.
     assert.equal((await stripe.activeSubscription(who))?.product, "plan");
@@ -475,7 +486,7 @@ describe("Stripe checkout in Postgres", () => {
     assert.equal((await db.query("select tries from credit_events where key='stripe:evt_transient'")).rows[0].tries, 1);
   });
 
-  it("passes STRIPE_PORTAL_CONFIGURATION through createPortal and preserves pack credits when replacing plan lots", async () => {
+  it("passes STRIPE_PORTAL_CONFIGURATION through createPortal and preserves pack and Plus credits on upgrade", async () => {
     const portalStripe = service("on", "bpc_1UhGCqGvliMKf4vHxK2ukbTU");
     const who = "400000000000000022";
     const beforeCount = requests.length;
@@ -483,22 +494,23 @@ describe("Stripe checkout in Postgres", () => {
     const portalReq = requests.slice(beforeCount).find(r => r.path === "billing_portal/sessions")!;
     assert.equal(portalReq.form.get("configuration"), "bpc_1UhGCqGvliMKf4vHxK2ukbTU");
 
-    // Verify replacing an expiring plan lot on upgrade never touches non-expiring pack credits.
+    // Keep the pack and the earlier plan lot through an upgrade.
     const packUser = "pack-plus-pro";
     const now = Math.floor(Date.now() / 1000);
     await stripe.processEvent(event("checkout.session.completed", pack(packUser, "keep500", "card")));
     await stripe.processEvent(event("invoice.paid", {
-      id: "in_pack_plus", billing_reason: "subscription_create", subscription: "sub_pack_plus", amount_paid: 999,
+      id: "in_pack_plus", payment_intent: "pi_pack_plus", billing_reason: "subscription_create", subscription: "sub_pack_plus", amount_paid: 999,
       parent: { subscription_details: { subscription: "sub_pack_plus", metadata: { owner: packUser } } },
       lines: { data: [{ pricing: { price_details: { price: prices.price.plan } }, amount: 999, period: { start: now - 1000, end: now + 9000 } }] },
     }));
     assert.equal(await balance(packUser), microOfCredits(1500));
     await stripe.processEvent(event("invoice.paid", {
-      id: "in_pack_pro", billing_reason: "subscription_update", subscription: "sub_pack_plus", amount_paid: 1000,
+      id: "in_pack_pro", payment_intent: "pi_pack_pro", billing_reason: "subscription_update", subscription: "sub_pack_plus", amount_paid: 1000,
       parent: { subscription_details: { subscription: "sub_pack_plus", metadata: { owner: packUser } } },
       lines: { data: [{ pricing: { price_details: { price: prices.price.pro! } }, amount: 1000, period: { start: now - 500, end: now + 9000 } }] },
     }));
-    assert.equal(await balance(packUser), microOfCredits(2700), "500 pack credits preserved + 2200 Pro credits granted");
+    // The upgrade adds the tier difference for the remaining 9,500 seconds.
+    assert.equal(await balance(packUser), microOfCredits(500 + 1000 + Math.round((2200 - 1000) * 9500 / 10000)));
   });
 
   it("cleanly ignores non-CamelBots events on the shared camelAI Stripe account with 200 OK and zero errors", async () => {
@@ -543,6 +555,7 @@ describe("Stripe checkout in Postgres", () => {
         id: "dp_camelai_2", charge: "ch_camelai_unexpanded",
       }, "evt_foreign_dispute_unexpanded"),
     ];
+    offers.set("charges/ch_camelai_1", { id: "ch_camelai_1", payment_intent: "pi_camelai_1", customer: "cus_camelai_1", amount: 2900 });
     offers.set("charges/ch_camelai_unexpanded", { id: "ch_camelai_unexpanded", payment_intent: "pi_camelai_unexpanded", customer: "cus_camelai_other", amount: 5000 });
 
     let retries = 0;
@@ -557,11 +570,12 @@ describe("Stripe checkout in Postgres", () => {
     assert.equal(retries, 0, "foreign events must never trigger retries");
     assert.equal(await balance("camelai_foreign_user_1"), 0);
     assert.equal(await balance("camelai_foreign_user_2"), 0);
-    const foreignKeys = foreignEvents.filter(e => e.id !== "evt_foreign_dispute_unexpanded").map(e => "stripe:" + e.id);
+    // The ownership lookup can now filter a foreign charge ID before recording the event.
+    const foreignKeys = foreignEvents.map(e => "stripe:" + e.id);
     const { rows: storedForeign } = await db.query("select key from credit_events where key = any($1::text[])", [foreignKeys]);
     assert.equal(storedForeign.length, 0, "filtered foreign events must not clutter credit_events");
     const { rows: unexpandedRow } = await db.query("select done_at, error from credit_events where key = 'stripe:evt_foreign_dispute_unexpanded'");
-    assert.ok(unexpandedRow[0]?.done_at && unexpandedRow[0]?.error === null, "unexpanded foreign dispute resolved cleanly with no error");
+    assert.equal(unexpandedRow.length, 0, "unexpanded foreign dispute was filtered");
 
     // reconcileRecent also filters out foreign events while still fulfilling genuine CamelBots events in the same page.
     missed = [
@@ -595,6 +609,8 @@ describe("Stripe checkout in Postgres", () => {
     // Month 1 unused 800 expired when Month 2 granted 1000.
     assert.equal(await balance(who), microOfCredits(1000));
 
+    // A is historical once its period has ended.
+    await db.query("update stripe_invoices set period_end=now()-interval '1 second' where invoice=$1", [invA.id]);
     // Full refund of historical invoice A: should only claw back the 200 spent from A (as debt), NOT expire B's 1000 or delete the subscription.
     await stripe.processEvent(event("charge.refunded", {
       id: "ch_hist_A", invoice: invA.id, payment_intent: "pi_hist_A", amount: 999, amount_refunded: 999, refunded: true,
@@ -609,19 +625,22 @@ describe("Stripe checkout in Postgres", () => {
     const { rows: [purchaseRow] } = await db.query("select deleted, ended_at from credit_purchases where entitlement=$1", ["stripe:" + sub]);
     assert.equal(purchaseRow.deleted, false);
     assert.equal(purchaseRow.ended_at, null);
+    // Only A's month is marked taken back; B's month and its lot stay.
+    const { rows: months } = await db.query("select clawed_back from credit_plan_months where subscription=$1 order by period_start", [sub]);
+    assert.deepEqual(months.map(month => month.clawed_back), [true, false]);
   });
 
   it("does not expire newer invoice B or grant stale invoice A when retrying an incomplete grant for invoice A", async t => {
     const who = "incomplete-retry-user", sub = "sub_incomplete_retry", now = Math.floor(Date.now() / 1000);
     await db.query("insert into users(id,name) values ($1,$1) on conflict do nothing", [who]);
     const invA: StripeObject = {
-      id: "in_inc_A", billing_reason: "subscription_create", subscription: sub, customer: "cus_inc",
+      id: "in_inc_A", payment_intent: "pi_inc_A", billing_reason: "subscription_create", subscription: sub, customer: "cus_inc",
       amount_paid: 999,
       parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
       lines: { data: [{ pricing: { price_details: { price: prices.price.plan } }, amount: 999, period: { start: now - 10_000, end: now + 5_000 } }] },
     };
     const invB: StripeObject = {
-      id: "in_inc_B", billing_reason: "subscription_cycle", subscription: sub, customer: "cus_inc",
+      id: "in_inc_B", payment_intent: "pi_inc_B", billing_reason: "subscription_cycle", subscription: sub, customer: "cus_inc",
       amount_paid: 1999,
       parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
       lines: { data: [{ pricing: { price_details: { price: prices.price.pro! } }, amount: 1999, period: { start: now + 5_000, end: now + 45_000 } }] },
@@ -674,6 +693,468 @@ describe("Stripe checkout in Postgres", () => {
       return { who, sub, now, start, end, invoice, send, refund, disputed, ops, cancels, refundsFor, state, check };
     }
 
+    async function deliver(e: StripeEvent) {
+      const raw = JSON.stringify(e);
+      return stripe.receiveWebhook(new Request(site + "/webhooks/stripe", {
+        method: "POST", body: raw, headers: { "Stripe-Signature": signature(raw) },
+      }));
+    }
+
+    it("cancels before an automatic refund fails and accepts an already-refunded charge on retry", async () => {
+      const a = await account("refund_retry"), paid = a.invoice("first");
+      await db.query("insert into credit_purchases(entitlement,owner,sku,product,type) values ($1,$2,'sku','pro',8)", [a.who, a.who]);
+      const key = "camel-refund:" + paid.id;
+      stripeErrors.set(key, { status: 403, code: "permission_denied" });
+      await assert.rejects(a.send("invoice.paid", paid), /403/);
+      // A replay leaves the failed refund on its own retry schedule.
+      await a.send("invoice.paid", paid);
+      assert.equal(a.cancels().length, 1);
+      assert.ok(requests.indexOf(a.cancels()[0]) < requests.indexOf(a.refundsFor(paid)[0]));
+      assert.ok((await a.state()).cancel_requested_at);
+      assert.deepEqual(await a.ops("stripe_action_failed"), [{ action: "refund", subscription: a.sub, invoice: paid.id,
+        status: 403, code: "permission_denied" }]);
+      await db.query("update stripe_invoices set refund_next_at=now() where invoice=$1", [paid.id]);
+      stripeErrors.set(key, { status: 400, code: "charge_already_refunded" });
+      await a.send("invoice.paid", paid);
+      stripeErrors.delete(key);
+      await a.send("invoice.paid", paid);
+      // Only the original request and the due retry reached Stripe.
+      assert.equal(a.refundsFor(paid).length, 2);
+      assert.deepEqual((await a.ops("stripe_paid_inactive_refunded")).map(e => e.refunded), [true]);
+
+      for (const outOfBand of [true, false]) {
+        const empty = { ...a.invoice("empty_" + outOfBand), payment_intent: null, paid_out_of_band: outOfBand };
+        offers.set("invoices/" + empty.id, empty);
+        await a.send("invoice.paid", empty);
+        await a.send("invoice.paid", empty);
+        assert.equal(a.refundsFor(empty).length, 0);
+        assert.ok((await db.query("select refund_sent_at from stripe_invoices where invoice=$1", [empty.id])).rows[0].refund_sent_at);
+        assert.deepEqual((await a.ops("stripe_paid_inactive_refunded")).filter(e => e.invoice === empty.id).map(e => [e.refunded, e.why]),
+          [[false, "nothing_to_refund"]]);
+      }
+    });
+
+    it("retries a due refund after Stripe returns 503 without replaying its webhook", async () => {
+      const a = await account("refund_503"), paid = a.invoice("late");
+      await a.send("customer.subscription.deleted", { id: a.sub, metadata: { app: "camel-bots", owner: a.who }, ended_at: 100 });
+      const key = "camel-refund:" + paid.id;
+      stripeErrors.set(key, { status: 503, code: "unavailable" });
+      try {
+        await assert.rejects(a.send("invoice.paid", paid, 110), /503/);
+        const { rows: [row] } = await db.query(`select refund_attempts,refund_sent_at,extract(epoch from refund_next_at-now()) as delay
+          from stripe_invoices where invoice=$1`, [paid.id]);
+        assert.equal(row.refund_attempts, 1);
+        assert.equal(row.refund_sent_at, null);
+        assert.ok(Number(row.delay) > 110 && Number(row.delay) <= 120);
+        await stripe.reconcileRecent();
+        assert.equal(a.refundsFor(paid).length, 1);
+      } finally {
+        stripeErrors.delete(key);
+      }
+      await db.query("update stripe_invoices set refund_next_at=now() where invoice=$1", [paid.id]);
+      await stripe.reconcileRecent();
+      await stripe.reconcileRecent();
+      assert.deepEqual(a.refundsFor(paid).map(r => r.key), [key, key]);
+      assert.equal((await a.ops("stripe_paid_inactive_refunded")).length, 1);
+      await a.check("free", 0);
+    });
+
+    it("keeps failed and canceled refund answers due and alerts once per invoice", async t => {
+      const create = t.mock.method(client, "createRefund");
+      for (const status of ["failed", "canceled"]) {
+        const a = await account("refund_answer_" + status), paid = a.invoice("late");
+        await a.send("customer.subscription.deleted", { id: a.sub, metadata: { app: "camel-bots", owner: a.who }, ended_at: 100 });
+        for (let n = 0; n < 2; n++) {
+          create.mock.mockImplementationOnce(async () => ({ id: "re_" + status + n, status, failure_reason: status === "failed" ? "declined" : null }));
+          await assert.rejects(a.send("invoice.paid", paid, 110), /Stripe refund/);
+          const { rows: [row] } = await db.query("select refund_attempts,refund_sent_at,refund_next_at>now() as deferred from stripe_invoices where invoice=$1", [paid.id]);
+          assert.deepEqual(row, { refund_attempts: n + 1, refund_sent_at: null, deferred: true });
+          await db.query("update stripe_invoices set refund_next_at=now() where invoice=$1", [paid.id]);
+        }
+        assert.deepEqual(await a.ops("stripe_action_failed"), [{
+          action: "refund", subscription: a.sub, invoice: paid.id, code: status === "failed" ? "declined" : status,
+        }]);
+        await stripe.reconcileRecent();
+        assert.equal(a.refundsFor(paid)[0].key, "camel-refund:" + paid.id + ":re_" + status + "1");
+      }
+    });
+
+    it("reopens a failed automatic refund once and ignores its failure after a successful retry", async () => {
+      const a = await account("refund_updated"), paid = a.invoice("late");
+      await a.send("customer.subscription.deleted", { id: a.sub, metadata: { app: "camel-bots", owner: a.who }, ended_at: 100 });
+      await a.send("invoice.paid", paid, 110);
+      await a.refund(paid, 999);
+      const read = async () => (await db.query(`select refund_id,refund_sent_at,refund_next_at,extract(epoch from refund_next_at-now()) as delay
+        from stripe_invoices where invoice=$1`, [paid.id])).rows[0];
+      const sent = await read();
+      const failed = { id: sent.refund_id, status: "failed", failure_reason: "lost_or_stolen_card", metadata: { app: "camel-bots", invoice: paid.id } };
+      const foreign: Record<string, string>[] = [{ app: "other", invoice: paid.id }, { app: "camel-bots" }];
+      for (const metadata of foreign) {
+        assert.equal(await stripe.belongsToCamelBots(event("charge.refund.updated", { ...failed, metadata })), false);
+      }
+      assert.equal((await deliver(event("charge.refund.updated", failed))).status, 200);
+      const due = await read();
+      assert.equal(due.refund_sent_at, null);
+      assert.ok(Number(due.delay) > 3590 && Number(due.delay) <= 3600);
+      await a.send("charge.refund.updated", failed);
+      assert.deepEqual((await read()).refund_next_at, due.refund_next_at);
+      await db.query("update stripe_invoices set refund_next_at=now() where invoice=$1", [paid.id]);
+      await stripe.reconcileRecent();
+      await a.send("charge.refund.updated", failed);
+      assert.ok((await read()).refund_sent_at);
+      assert.deepEqual(a.refundsFor(paid).map(r => r.key), ["camel-refund:" + paid.id, "camel-refund:" + paid.id + ":" + sent.refund_id]);
+      assert.deepEqual(await a.ops("stripe_action_failed"), [{ action: "refund", subscription: a.sub, invoice: paid.id, code: failed.failure_reason }]);
+    });
+
+    it("cancels a legacy locally deleted subscription until Stripe reports its end", async () => {
+      const a = await account("legacy_cancel");
+      await a.send("invoice.paid", a.invoice("first"));
+      await db.query(`update credit_subscriptions set stripe_deleted=true,cancel_requested_at=now(),cancel_reason='refund'
+        where subscription=$1`, [a.sub]);
+      await stripe.reconcileRecent();
+      await stripe.reconcileRecent();
+      assert.equal(a.cancels().length, 1);
+      assert.ok((await a.state()).stripe_ended_at);
+      await a.send("customer.subscription.updated", { id: a.sub, status: "active" }, a.now + 10);
+      assert.equal((await a.state()).stripe_status, "canceled");
+    });
+
+    it("blocks checkout on an open Stripe plan and refunds the older plan's successful retry", async () => {
+      const a = await account("retry_duplicate");
+      const snapshot = { id: a.sub, metadata: { owner: a.who }, items: { data: [{ price: prices.price.plan }] } };
+      for (const status of ["incomplete", "past_due", "unpaid"]) {
+        await a.send("customer.subscription.updated", { ...snapshot, status });
+        await assert.rejects(stripe.createCheckout(a.who, { product: "pro" }), e => deny(409, "already_subscribed")(e) &&
+          (e as Error).message === "Your camelBot Plus payment didn't go through. Update your card or cancel the plan in Manage billing.");
+      }
+      await a.send("customer.subscription.updated", { ...snapshot, status: "active" }, a.now + 1);
+      await db.query("update credit_subscriptions set cancel_requested_at=now() where subscription=$1", [a.sub]);
+      await assert.rejects(stripe.createCheckout(a.who, { product: "pro" }), e => deny(409, "already_subscribed")(e) &&
+        (e as Error).message === "Your earlier camelBot Plus subscription is still closing. Try again in a few minutes.");
+      const newer = { ...a.invoice("newer", "pro"), subscription: a.sub + "_new" };
+      await a.send("invoice.paid", newer);
+      const retry = a.invoice("retry", "plan", "subscription_cycle");
+      await a.send("invoice.paid", retry);
+      await a.send("invoice.paid", retry);
+      assert.equal(a.cancels().length, 1);
+      assert.equal(a.refundsFor(retry).length, 1);
+      assert.equal((await a.ops("stripe_paid_inactive_refunded"))[0].reason, "duplicate");
+      await a.check("pro", 2200);
+    });
+
+    it("reverses only the prorated upgrade lot and restores only the disputed part on a win", async () => {
+      for (const dispute of [false, true]) {
+        const a = await account("reverse_upgrade_" + dispute), plus = a.invoice("first");
+        await a.send("invoice.paid", plus, a.now - 100);
+        await credits.spend(a.who, { amount: microOfCredits(200), key: "use-plus-" + a.sub, reference: "Use Plus" });
+        const start = a.end - 2500;
+        const up = a.invoice("upgrade", "pro", "subscription_update", 1000, start, a.end);
+        const extra = Math.round((2200 - 1000) * (a.end - start) / (a.end - a.start));
+        await a.send("invoice.paid", up);
+        await a.send("invoice.paid", { ...up, id: up.id + "_duplicate", payment_intent: "pi_duplicate_" + a.sub, amount_paid: 0 });
+        await a.refund(up, 250);
+        // The quarter refund takes a quarter of the upgrade alone.
+        await a.check("pro", 800 + extra * 0.75);
+        for (let n = 0; n < 2; n++) {
+          if (dispute) await a.disputed(up, "open");
+          else await a.refund(up, 1000);
+        }
+        await a.check("plus", 800);
+        assert.equal((await a.state()).paid_through.getTime(), a.end * 1000);
+        // The 800 credits are still in the original Plus lot.
+        const { rows: [lot] } = await db.query(`select remaining,expires_at from end_user_lots l join stripe_invoices i
+          on l.key='entry:'||i.lot_key where l.end_user=$1 and i.invoice=$2`, [a.who, plus.id]);
+        assert.equal(Number(lot.remaining), microOfCredits(800));
+        assert.equal(Number(lot.expires_at), a.end * 1000);
+        if (dispute) {
+          await credits.spend(a.who, { amount: microOfCredits(300), key: "use-plus-after-dispute", reference: "Use Plus" });
+          await a.disputed(up, "won");
+          await a.disputed(up, "won");
+          // Winning restores the disputed three quarters, alongside the 500 Plus credits left.
+          await a.check("pro", 500 + extra * 0.75);
+          await a.refund(up, 1000);
+          await a.check("plus", 500);
+        }
+        assert.equal(a.cancels().length, 0);
+        const next = a.invoice("next", "plan", "subscription_cycle", 999, a.end, a.end + 5000);
+        await a.send("invoice.paid", next);
+        await a.check("plus", 1000);
+      }
+    });
+
+    it("revokes the current cycle and expires its separate upgrade lot", async () => {
+      const a = await account("cycle_under_upgrade"), cycle = a.invoice("cycle", "plan", "subscription_cycle");
+      await a.send("invoice.paid", cycle);
+      await a.send("invoice.paid", a.invoice("upgrade", "pro", "subscription_update", 1000, a.start + 1));
+      await a.refund(cycle, 999);
+      await a.check("free", 0);
+      assert.equal(a.cancels().length, 1);
+      assert.equal((await a.ops("stripe_plan_canceled"))[0].current, true);
+    });
+
+    it("retries missing payment references and fills invoice details on replay", async () => {
+      const a = await account("payment_details"), paid = a.invoice("first");
+      const thin = { ...paid, payment_intent: null };
+      const e = event("invoice.paid", thin);
+      assert.equal((await deliver(e)).status, 500);
+      await a.check("free", 0);
+      offers.set("invoices/" + paid.id, paid);
+      assert.equal((await deliver(e)).status, 200);
+      await db.query("update stripe_invoices set payment_intent=null where invoice=$1", [paid.id]);
+      const charge = { id: "ch_details", balance_transaction: { fee: 40 }, payment_method_details: { type: "card" } };
+      await a.send("invoice.paid", { ...paid, charge });
+      await a.send("invoice.paid", { ...paid, payment_intent: "pi_conflicting_replay", charge: {
+        id: "ch_conflicting_replay", balance_transaction: { fee: 70 }, payment_method_details: { type: "link" },
+      } });
+      const { rows: [row] } = await db.query("select payment_intent,charge,fee_cents,payment_method from stripe_invoices where invoice=$1", [paid.id]);
+      assert.deepEqual(row, { payment_intent: paid.payment_intent, charge: charge.id, fee_cents: 40, payment_method: "card" });
+      await a.check("plus", 1000);
+    });
+
+    it("finds a dispute before its paid webhook by charge or payment intent", async () => {
+      for (const byIntent of [false, true]) {
+        const a = await account("lookup_dispute_" + byIntent), paid = a.invoice("first");
+        const charge = { id: "ch_" + a.sub, invoice: paid.id, amount: 999, payment_intent: paid.payment_intent };
+        const dispute = event("charge.dispute.created", { id: "dp_" + a.sub, payment_intent: paid.payment_intent,
+          charge: byIntent ? undefined : charge.id, status: "needs_response" });
+        assert.equal((await deliver(dispute)).status, 500);
+        offers.set("payment_intents/" + paid.payment_intent, { id: String(paid.payment_intent), latest_charge: charge.id });
+        offers.set("charges/" + charge.id, charge);
+        offers.set("invoices/" + paid.id, paid);
+        assert.equal((await deliver(dispute)).status, 200);
+        await a.send("invoice.paid", paid);
+        await a.check("free", 0);
+        assert.equal(a.cancels().length, 1);
+        assert.equal((await a.ops("stripe_dispute_clawback")).length, 1);
+      }
+    });
+
+    it("orders mixed backfilled and legacy invoice dates by their paid periods", async () => {
+      const a = await account("mixed_dates"), first = a.invoice("first");
+      await a.send("invoice.paid", first);
+      const next = a.invoice("next", "plan", "subscription_cycle", 999, a.end, a.end + 10000);
+      await a.send("invoice.paid", next);
+      await db.query("update stripe_invoices set period_start=null,period_end=null where invoice=$1", [next.id]);
+      await a.send("customer.subscription.updated", { id: a.sub, status: "active", cancel_at_period_end: true });
+      // Use a Plus renewal so a later paid upgrade has its own dated lot.
+      await a.check("plus", 1000);
+      assert.equal((await a.state()).ends_at.getTime(), (a.end + 10000) * 1000);
+      await db.query("update stripe_invoices set period_start=to_timestamp($2),period_end=to_timestamp($3) where invoice=$1",
+        [next.id, a.end, a.end + 10000]);
+      const up = a.invoice("up", "pro", "subscription_update", 500, a.end + 5000, a.end + 10000);
+      await a.send("invoice.paid", up, a.now - 20);
+      await db.query("update stripe_invoices set period_start=null where invoice=$1", [up.id]);
+      await a.send("customer.subscription.updated", { id: a.sub, status: "active", cancel_at_period_end: true });
+      // Its legacy month supplies the missing date and the upgrade covers half of this period.
+      await a.check("pro", 1000 + Math.round((2200 - 1000) * 5000 / 10000));
+    });
+
+    it("keeps a renewal paid before revocation when its webhook arrives after the refund", async () => {
+      const a = await account("paid_before_revoke"), first = a.invoice("first");
+      await a.send("invoice.paid", first, a.now - 100);
+      const next = { ...a.invoice("next", "plan", "subscription_cycle", 999, a.end, a.end + 5000),
+        status_transitions: { paid_at: a.now - 20 } };
+      await a.refund(first, 999);
+      assert.equal(Number((await a.state()).revoked_time), a.now);
+      await a.send("invoice.paid", next, a.now + 10);
+      await a.refund(first, 999);
+      await a.send("invoice.paid", next, a.now + 20);
+      const state = await a.state();
+      assert.equal(state.deleted, false);
+      assert.equal(state.revoked_time, null);
+      assert.equal(state.stripe_status, "canceled");
+      assert.equal(state.ends_at.getTime(), (a.end + 5000) * 1000);
+      assert.equal(a.refundsFor(next).length, 0);
+      await a.check("plus", 1000);
+    });
+
+    it("backs off a refused cancel while due plans and other pending cancels still finish", async () => {
+      const a = await account("cancel_backoff"), paid = a.invoice("first");
+      const b = await account("cancel_behind"), c = await account("end_behind");
+      await a.send("invoice.paid", paid);
+      await b.send("invoice.paid", b.invoice("first"));
+      await c.send("invoice.paid", c.invoice("first"));
+      const key = "camel-cancel:" + a.sub;
+      stripeErrors.set(key, { status: 403, code: "permission_denied" });
+      await assert.rejects(a.refund(paid, 999), /403/);
+      assert.equal((await a.state()).cancel_attempts, 1);
+      const replay = event("charge.refunded", { id: "ch_" + paid.id, invoice: paid.id, amount: 999, amount_refunded: 999 });
+      assert.equal((await deliver(replay)).status, 500);
+      const { rows: [deferred] } = await db.query("select tries,next_at from credit_events where key=$1", ["stripe:" + replay.id]);
+      assert.equal(deferred.tries, 0);
+      assert.equal(deferred.next_at.getTime(), (await a.state()).cancel_next_at.getTime());
+      assert.equal(a.cancels().length, 1);
+      const delay = async () => Number((await db.query(
+        "select extract(epoch from cancel_next_at-now()) as seconds from credit_subscriptions where subscription=$1", [a.sub])).rows[0].seconds);
+      assert.ok(await delay() > 110 && await delay() <= 120);
+      await db.query("update credit_subscriptions set cancel_next_at=now()-interval '1 minute' where subscription=$1", [a.sub]);
+      await db.query("update credit_subscriptions set cancel_requested_at=now(),cancel_reason='duplicate' where subscription=$1", [b.sub]);
+      await db.query("update credit_purchases set ends_at=now()-interval '1 second' where subscription=$1", [c.sub]);
+      stripeErrors.set("GET events", { status: 503, code: "unavailable" });
+      try {
+        await stripe.reconcileRecent();
+        assert.equal((await a.state()).cancel_attempts, 2);
+        assert.ok(await delay() > 230 && await delay() <= 240);
+        assert.equal(b.cancels().length, 1);
+        assert.ok((await c.state()).ended_at);
+        await stripe.reconcileRecent();
+        assert.equal(a.cancels().length, 2);
+        assert.deepEqual(await a.ops("stripe_action_failed"), [{ action: "cancel", subscription: a.sub, status: 403, code: "permission_denied" }]);
+        await db.query("update credit_subscriptions set cancel_attempts=12,cancel_next_at=now() where subscription=$1", [a.sub]);
+        await stripe.reconcileRecent();
+        assert.ok(await delay() > 21590 && await delay() <= 21600);
+      } finally {
+        stripeErrors.delete(key);
+        stripeErrors.delete("GET events");
+      }
+      await db.query("update credit_subscriptions set cancel_next_at=now() where subscription=$1", [a.sub]);
+      await stripe.reconcileRecent();
+      const done = await a.state();
+      assert.equal(done.cancel_attempts, 0);
+      assert.equal(done.cancel_next_at, null);
+      assert.equal(done.cancel_alerted_at, null);
+      assert.ok(done.stripe_ended_at);
+    });
+
+    it("keeps waiting past thirty tries, alerts once after a day and abandons after a week", async t => {
+      const grant = t.mock.method(credits, "grant");
+      for (const pendingGrant of [false, true]) {
+        const a = await account("wait_" + pendingGrant), paid = a.invoice("first");
+        if (pendingGrant) {
+          grant.mock.mockImplementationOnce(async () => { throw new Error("grant interrupted"); });
+          await assert.rejects(a.send("invoice.paid", paid), /grant interrupted/);
+        }
+        const e = event("charge.refunded", { id: "ch_wait_" + a.sub, payment_intent: paid.payment_intent,
+          amount: 999, amount_refunded: 333, metadata: { app: "camel-bots", product: "pack500", owner: a.who } });
+        const key = "stripe:" + e.id;
+        await db.query(`insert into credit_events(key,type,data,tries,received_at) values($1,$2,$3,29,now()-interval '2 days')`,
+          [key, e.type, JSON.stringify(e)]);
+        for (let i = 0; i < 2; i++) assert.equal((await deliver(e)).status, 500);
+        const { rows: [row] } = await db.query(`select tries,error,done_at,received_at,extract(epoch from next_at-now()) as delay
+          from credit_events where key=$1`, [key]);
+        assert.equal(row.tries, 31);
+        assert.equal(row.done_at, null);
+        assert.ok(Number(row.delay) > 3590 && Number(row.delay) <= 3600);
+        assert.equal(row.error, pendingGrant ? "Its credits are still being granted" : "Original Stripe payment has not been recorded");
+        const notices = async (kind: string) => (await db.query("select detail from ops_events where kind=$1 and detail->>'event'=$2", [kind, e.id])).rows;
+        assert.deepEqual(await notices("stripe_event_waiting"), [{ detail: { event: e.id, type: e.type, error: row.error, since: row.received_at.toISOString() } }]);
+        if (pendingGrant) {
+          await a.send("invoice.paid", paid);
+          assert.equal((await deliver(e)).status, 200);
+          assert.deepEqual(await notices("stripe_event_abandoned"), []);
+        } else {
+          await db.query("update credit_events set received_at=now()-interval '8 days' where key=$1", [key]);
+          assert.equal((await deliver(e)).status, 500);
+          assert.equal((await deliver(e)).status, 200);
+          assert.equal((await notices("stripe_event_abandoned")).length, 1);
+          assert.equal((await notices("stripe_event_waiting")).length, 1);
+        }
+      }
+    });
+
+    it("records inquiries without a clawback and handles an escalation exactly once", async () => {
+      for (const type of ["charge.dispute.created", "charge.dispute.updated"]) {
+        const a = await account("inquiry_" + type.split(".").at(-1)), paid = a.invoice("first");
+        await a.send("invoice.paid", paid);
+        const dispute = { id: "dp_" + a.sub, charge: { id: "ch_" + a.sub, invoice: paid.id, amount: 999 } };
+        const warnings = ["warning_needs_response", "warning_under_review"];
+        if (type === "charge.dispute.created") warnings.push("warning_closed", "warning_closed", "warning_needs_response");
+        for (const status of warnings) {
+          await a.send(status === "warning_closed" ? "charge.dispute.closed" : type, { ...dispute, status });
+        }
+        await a.check("plus", 1000);
+        assert.equal(a.cancels().length, 0);
+        assert.deepEqual(await a.ops("stripe_dispute_closed"), []);
+        assert.equal((await db.query("select status from stripe_disputes where dispute=$1", [dispute.id])).rows[0].status,
+          warnings.includes("warning_closed") ? "inquiry_closed" : "inquiry");
+        assert.deepEqual((await a.ops("stripe_inquiry")).map(e => e.status), [...new Set(warnings)]);
+        for (let n = 0; n < 2; n++) await a.send(type, { ...dispute, status: "needs_response" });
+        await a.send("charge.dispute.closed", { ...dispute, status: "warning_closed" });
+        await a.check("free", 0);
+        assert.equal(a.cancels().length, 1);
+        assert.equal((await a.ops("stripe_dispute_clawback")).length, 1);
+        await a.send("charge.dispute.closed", { ...dispute, status: "won" });
+        await a.check("plus", 1000);
+      }
+    });
+
+    it("keeps the higher ranked status at the same Stripe second in either order", async () => {
+      for (const reversed of [false, true]) {
+        const a = await account("status_tie_" + reversed);
+        await a.send("invoice.paid", a.invoice("first"), a.now - 1);
+        for (const pair of [["active", "incomplete"], ["incomplete", "past_due"], ["past_due", "unpaid"], ["unpaid", reversed ? "incomplete_expired" : "canceled"]]) {
+          for (const status of reversed ? [...pair].reverse() : pair) {
+            await a.send("customer.subscription.updated", { id: a.sub, status });
+          }
+          assert.equal((await a.state()).stripe_status, pair[1]);
+        }
+        await a.check("plus", 1000);
+        assert.equal((await a.state()).ends_at.getTime(), a.end * 1000);
+      }
+    });
+
+    it("caps coverage at cancel_at and applies only the latest cancellation settings", async () => {
+      const a = await account("cancel_at");
+      await a.send("invoice.paid", a.invoice("first"), a.now - 100);
+      const sub = { id: a.sub, status: "active", cancel_at_period_end: false };
+      await a.send("customer.subscription.updated", { ...sub, cancel_at: a.end - 400 }, a.now);
+      await a.send("customer.subscription.updated", { ...sub, cancel_at: null }, a.now - 10);
+      await a.send("invoice.paid", a.invoice("first"), a.now + 1);
+      const state = await a.state();
+      assert.equal(state.status, 2);
+      assert.equal(state.stripe_cancel_at.getTime(), (a.end - 400) * 1000);
+      assert.equal(state.ends_at.getTime(), state.stripe_cancel_at.getTime());
+      assert.equal(state.paid_through.getTime(), a.end * 1000);
+      await a.send("customer.subscription.updated", { ...sub, cancel_at: a.end + 1000 }, a.now + 2);
+      assert.equal((await a.state()).ends_at.getTime(), a.end * 1000);
+      await a.send("customer.subscription.updated", { ...sub, cancel_at: null }, a.now + 3);
+      assert.equal((await a.state()).ends_at, null);
+      assert.equal((await a.state()).status, 0);
+    });
+
+    it("keeps a paid renewal through a delayed rescission and a replay of the old cancellation", async () => {
+      for (const atEnd of [true, false]) {
+        const a = await account("rescinded_" + atEnd), boundary = a.now - 10;
+        await a.send("invoice.paid", a.invoice("first", "plan", "subscription_create", 999, a.start, boundary), a.now - 200);
+        const cancel = { id: a.sub, status: "active", current_period_end: boundary,
+          cancel_at_period_end: atEnd, cancel_at: atEnd ? null : boundary };
+        await a.send("customer.subscription.updated", cancel, a.now - 30);
+        const renewal = a.invoice("renewal", "plan", "subscription_cycle", 999, boundary, a.end);
+        await a.send("invoice.paid", renewal, a.now);
+        await a.send("customer.subscription.updated", cancel, a.now - 30);
+        const state = await a.state();
+        assert.equal(state.status, 0);
+        assert.equal(state.stripe_cancel_at, null);
+        assert.equal(state.cancel_at_period_end, false);
+        await a.check("plus", 1000);
+        await a.send("customer.subscription.updated", { ...cancel, current_period_end: a.end, cancel_at_period_end: false, cancel_at: null }, a.now + 1);
+        await a.send("customer.subscription.updated", { ...cancel, current_period_end: a.end, cancel_at: a.end }, a.now + 2);
+        await a.send("invoice.paid", renewal, a.now);
+        assert.equal((await a.state()).ends_at.getTime(), a.end * 1000);
+        await a.check("plus", 1000);
+      }
+    });
+
+    it("reuses the customer key for matching details and changes it when checkout details change", async t => {
+      const a = await account("customer_key");
+      const create = client.createCustomer.bind(client);
+      const customer = t.mock.method(client, "createCustomer");
+      const lost = async (input: Parameters<typeof create>[0]) => {
+        await create(input);
+        throw new Error("customer response lost");
+      };
+      const checkout = (name: string, email: string) => stripe.createCheckout(a.who, { product: "plan", name, email });
+      for (let i = 0; i < 2; i++) {
+        customer.mock.mockImplementationOnce(lost);
+        await assert.rejects(checkout("Ada", "ada@example.test"), /customer response lost/);
+      }
+      const session = await checkout("Ada B", "ada.b@example.test");
+      await a.send("checkout.session.completed", { id: session.sessionId, mode: "subscription", subscription: a.sub });
+      const key = (details: string) => "stripe-customer:" + a.who + ":" + createHash("sha256").update(details).digest("hex").slice(0, 16);
+      const keys = requests.filter(r => r.path === "customers" && r.form.get("metadata[owner]") === a.who).map(r => r.key);
+      assert.deepEqual(keys, [key("Ada\nada@example.test"), key("Ada\nada@example.test"), key("Ada B\nada.b@example.test")]);
+    });
+
     it("revokes a fully refunded month and refunds a later payment once", async () => {
       const a = await account("full"), first = a.invoice("first");
       await a.send("invoice.paid", first);
@@ -695,7 +1176,8 @@ describe("Stripe checkout in Postgres", () => {
       await a.refund(later, 999);
       assert.equal(a.cancels().length, 1);
       assert.equal((await a.ops("stripe_plan_canceled")).length, 1);
-      assert.deepEqual(await a.ops("stripe_paid_inactive_refunded"), [{ subscription: a.sub, invoice: later.id, reason: "inactive", amount_cents: 999 }]);
+      // The audit records whether Stripe returned money.
+      assert.deepEqual(await a.ops("stripe_paid_inactive_refunded"), [{ subscription: a.sub, invoice: later.id, reason: "inactive", amount_cents: 999, refunded: true }]);
       await a.check("free", 0);
     });
 
@@ -715,6 +1197,41 @@ describe("Stripe checkout in Postgres", () => {
       await a.disputed(first, "won");
       assert.deepEqual((await db.query("select clawback::int,clawed_back::int,unrecovered::int from credit_purchases where subscription=$1",
         [a.sub])).rows[0], { clawback: taken, clawed_back: taken, unrecovered: 0 });
+    });
+
+    it("takes a partial Pro dispute proportionally and stops renewal at the paid period end", async () => {
+      const a = await account("partial_dispute"), paid = a.invoice("first", "pro");
+      await a.send("invoice.paid", paid);
+      const dispute = { id: "dp_partial_pro", amount: 100, charge: { id: "ch_partial_pro", invoice: paid.id, amount: 1999 } };
+      await a.send("charge.dispute.created", dispute);
+      await a.send("charge.dispute.updated", dispute);
+      const taken = Math.round(microOfCredits(2200) * 100 / 1999);
+      await a.check("pro", 2200 - taken / microOfCredits(1));
+      assert.equal(a.cancels().length, 1);
+      const state = await a.state();
+      assert.equal(state.deleted, false);
+      assert.equal(state.status, 2);
+      assert.equal(state.ends_at.getTime(), a.end * 1000);
+      assert.equal((await a.ops("stripe_dispute_clawback")).length, 1);
+      await a.send("charge.dispute.closed", { ...dispute, status: "won" });
+      await a.check("pro", 2200);
+    });
+
+    it("combines an earlier cash refund and a partial dispute in either delivery order", async () => {
+      for (const cashFirst of [true, false]) {
+        const a = await account("partial_cash_" + cashFirst), paid = a.invoice("first", "pro");
+        await a.send("invoice.paid", paid);
+        const dispute = { id: "dp_" + a.sub, amount: 100, charge: { id: "ch_" + a.sub, invoice: paid.id, amount: 1999 } };
+        if (cashFirst) await a.refund(paid, 250);
+        await a.send("charge.dispute.created", dispute);
+        if (!cashFirst) await a.refund(paid, 250);
+        await a.send("charge.dispute.updated", dispute);
+        const left = (cents: number) => 2200 - Math.round(microOfCredits(2200) * cents / 1999) / microOfCredits(1);
+        await a.check("pro", left(350));
+        assert.equal(a.cancels().length, 1);
+        await a.send("charge.dispute.closed", { ...dispute, status: "won" });
+        await a.check("pro", left(250));
+      }
     });
 
     it("restores a won dispute once and ignores an opening delivered after a win", async () => {
@@ -738,7 +1255,8 @@ describe("Stripe checkout in Postgres", () => {
 
       const b = await account("won_first"), paid = b.invoice("first");
       await b.send("invoice.paid", paid);
-      await b.disputed(paid, "warning_closed");
+      // Only a won dispute makes an opening delivered later harmless.
+      await b.disputed(paid, "won");
       await b.disputed(paid, "open");
       await b.check("plus", 1000);
       assert.equal(b.cancels().length, 0);
@@ -787,7 +1305,8 @@ describe("Stripe checkout in Postgres", () => {
       }]);
       await a.send("invoice.paid", pro);
       await a.send("invoice.payment_failed", pro, a.now + 10);
-      await a.check("pro", 2200);
+      // The retry grants the tier difference for the remaining part of this Plus month.
+      await a.check("pro", 1000 + Math.round((2200 - 1000) * (a.end - (a.now - 50)) / (a.end - a.start)));
       assert.equal((await a.state()).ends_at, null);
       assert.equal(a.cancels().length, 0);
       assert.equal((await a.ops("stripe_payment_failed")).length, 1);
@@ -923,6 +1442,9 @@ describe("Stripe checkout in Postgres", () => {
           await assert.rejects(stripe.createCheckout(a.who, { product: "pro" }), deny(409, "already_subscribed"));
           await db.query("update stripe_invoices set period_end=now()-interval '1 second' where entitlement=$1", ["stripe:" + a.sub]);
           await a.send("invoice.payment_failed", a.invoice("renewal", "plan", "subscription_cycle", 999, a.end, a.end + 10000));
+          // A failed renewal still has an open subscription at Stripe.
+          await assert.rejects(stripe.createCheckout(a.who, { product: "pro" }), deny(409, "already_subscribed"));
+          await a.send("customer.subscription.deleted", { id: a.sub, ended_at: a.now });
         } else if (until === "deleted") {
           await a.send("customer.subscription.deleted", { id: a.sub, ended_at: a.now,
             metadata: { app: "camel-bots", owner: a.who } });
@@ -944,7 +1466,8 @@ describe("Stripe checkout in Postgres", () => {
       await a.check("pro", 0);
       assert.equal(a.refundsFor(paid).length, 1);
       assert.equal(a.cancels().length, 1);
-      assert.deepEqual(await a.ops("stripe_paid_inactive_refunded"), [{ subscription: a.sub, invoice: paid.id, reason: "duplicate", amount_cents: 999 }]);
+      // The audit records whether Stripe returned money.
+      assert.deepEqual(await a.ops("stripe_paid_inactive_refunded"), [{ subscription: a.sub, invoice: paid.id, reason: "duplicate", amount_cents: 999, refunded: true }]);
 
       const b = await account("stripe_first");
       await b.send("invoice.paid", b.invoice("first"));
@@ -964,43 +1487,100 @@ describe("Stripe checkout in Postgres", () => {
       await b.send("invoice.paid", b.invoice("renew", "plan", "subscription_cycle", 999, b.end, b.end + 9000));
       await b.check("plus", 2000);
       assert.equal((await db.query("select expired_at from credit_plan_months where subscription=$1", [discordSub])).rows[0].expired_at, null);
-      assert.equal(b.cancels().length, 0);
+      // The live Discord entitlement makes this Stripe renewal a duplicate.
+      assert.equal(b.cancels().length, 1);
     });
 
-    it("serializes a Discord entitlement with an in-flight Stripe invoice for the same owner", async t => {
+    it("waits for the owner lock with the only pooled connection in use by Stripe", async t => {
       const a = await account("both_at_once");
-      const contender = new pg.Pool({ connectionString: db.options.connectionString, lock_timeout: 250 });
+      const pool = new pg.Pool({ connectionString: db.options.connectionString, max: 1, lock_timeout: 250, connectionTimeoutMillis: 3000 });
       try {
-        const store = new Purchases({ ...discord["options"], db: contender, rest: { get: async () => [] } as never });
+        const billing = new StripePurchases({ ...stripe["options"], db: pool });
+        const store = new Purchases({ ...discord["options"], db: pool, rest: { get: async () => [] } as never });
         store["confirmed"].add("plan");
         const entitlement = { id: "discord-both-at-once", sku_id: store.skus.sku.plan, type: 8, user_id: a.who };
         const grant = credits.grant.bind(credits);
         t.mock.method(credits, "grant").mock.mockImplementationOnce(async (...args: Parameters<typeof grant>) => {
+          // Discord can reach the database lock while Stripe holds the sole pooled connection.
           await assert.rejects(store.entitlement(entitlement), { code: "55P03" });
           return grant(...args);
         });
-        await a.send("invoice.paid", a.invoice("first"));
+        await billing.processEvent(event("invoice.paid", a.invoice("first")));
         await store.entitlement(entitlement);
         assert.deepEqual(await a.ops("plan_both_providers"), [{ entitlement: entitlement.id, stripe_entitlement: "stripe:" + a.sub }]);
         assert.equal(await balance(a.who), microOfCredits(1000));
       } finally {
-        await contender.end();
+        await pool.end();
       }
     });
 
-    it("compares Stripe's cancellation time with payment time in either delivery order", async () => {
-      for (const before of [true, false]) {
-        const a = await account(before ? "paid_before" : "paid_after"), inv = a.invoice("first");
+    it("refunds only payments strictly after Stripe's recorded end time", async () => {
+      for (const offset of [-20, 0, 20]) {
+        const a = await account("paid_at_end_" + offset), inv = a.invoice("first");
         await a.send("customer.subscription.deleted", { id: a.sub, ended_at: a.now, metadata: { owner: a.who },
           items: { data: [{ price: prices.price.plan }] } });
-        const paid = { ...inv, status_transitions: { paid_at: before ? a.now - 20 : a.now + 20 } };
+        const paid = { ...inv, status_transitions: { paid_at: a.now + offset } };
         await a.send("invoice.paid", paid, a.now + 80);
         await a.send("invoice.paid", paid, a.now + 90);
-        await a.check(before ? "plus" : "free", before ? 1000 : 0);
-        assert.equal(a.refundsFor(inv).length, before ? 0 : 1);
+        // A payment in the same Stripe second as the end retains its paid coverage.
+        const kept = offset <= 0;
+        await a.check(kept ? "plus" : "free", kept ? 1000 : 0);
+        assert.equal(a.refundsFor(inv).length, kept ? 0 : 1);
         assert.equal(a.cancels().length, 0);
-        assert.equal((await a.ops("stripe_paid_inactive_refunded")).length, before ? 0 : 1);
-        if (before) assert.equal((await a.state()).ends_at.getTime(), a.end * 1000);
+        assert.equal((await a.ops("stripe_paid_inactive_refunded")).length, kept ? 0 : 1);
+        if (kept) assert.equal((await a.state()).ends_at.getTime(), a.end * 1000);
+      }
+    });
+
+    it("refunds a granted invoice when a later delivery proves Stripe ended before payment", async t => {
+      for (const terminal of ["deleted", "canceled", "incomplete_expired", "cancel_answer"]) {
+        const a = await account("end_after_payment_" + terminal);
+        const paid = { ...a.invoice("late"), status_transitions: { paid_at: 110 } };
+        await a.send("invoice.paid", paid, 115);
+        await a.check("plus", 1000);
+        const ended = { id: a.sub, ended_at: 100, status: terminal === "incomplete_expired" ? terminal : "canceled" };
+        if (terminal === "cancel_answer") {
+          t.mock.method(client, "cancelSubscription").mock.mockImplementationOnce(async () => ended);
+          await db.query("update credit_subscriptions set cancel_requested_at=now(),cancel_reason='duplicate' where subscription=$1", [a.sub]);
+          await stripe.reconcileRecent();
+        } else {
+          const type = "customer.subscription." + (terminal === "deleted" ? "deleted" : "updated");
+          await a.send(type, ended, 101);
+          await a.send(type, ended, 101);
+        }
+        await a.send("invoice.paid", paid);
+        assert.equal(a.refundsFor(paid).length, 1);
+        // Stripe's refund webhook takes back the original lot, even in multiple installments.
+        await a.refund(paid, 333);
+        const taken = Math.round(microOfCredits(1000) / 3);
+        assert.equal(await balance(a.who), microOfCredits(1000) - taken);
+        await a.refund(paid, 999);
+        await a.refund(paid, 999);
+        await a.check("free", 0);
+        const { rows: [row] } = await db.query(`select i.outcome,i.credits,m.clawed_back from stripe_invoices i
+          join credit_plan_months m using(lot_key) where i.invoice=$1`, [paid.id]);
+        assert.deepEqual(row, { outcome: "refunded_inactive", credits: 1000, clawed_back: true });
+        assert.deepEqual(await a.ops("stripe_paid_inactive_refunded"), [{ subscription: a.sub, invoice: paid.id, reason: "inactive", amount_cents: 999, refunded: true }]);
+      }
+    });
+
+    it("prorates an upgrade in the last tenth of a spent month, including a delayed base invoice", async () => {
+      for (const delayed of [false, true]) {
+        const a = await account("last_tenth_" + delayed);
+        const start = a.end - 10000, upgradeStart = a.end - 1000;
+        const up = a.invoice("upgrade", "pro", "subscription_update", 100, upgradeStart, a.end);
+        up.lines!.data[0].proration = true;
+        const e = event("invoice.paid", up);
+        if (delayed) assert.equal((await deliver(e)).status, 500);
+        await a.send("invoice.paid", a.invoice("first", "plan", "subscription_create", 999, start, a.end));
+        await credits.spend(a.who, { amount: microOfCredits(1000), key: "use-plus-month-" + a.sub, reference: "Use Plus" });
+        assert.equal((await deliver(e)).status, 200);
+        await a.send("invoice.paid", up);
+        const extra = Math.round((2200 - 1000) * (a.end - upgradeStart) / (a.end - start));
+        await a.check("pro", extra);
+        const { rows } = await db.query(`select i.credits as granted,m.credits as tier,m.expired_at from credit_plan_months m
+          join stripe_invoices i using(lot_key) where m.subscription=$1 order by m.period_start`, [a.sub]);
+        assert.deepEqual(rows, [{ granted: 1000, tier: 1000, expired_at: null }, { granted: extra, tier: 2200, expired_at: null }]);
       }
     });
 
@@ -1108,6 +1688,39 @@ describe("Stripe checkout in Postgres", () => {
       await a.check("plus", 1000);
     });
 
+    it("recognizes a first invoice with a retired price from Camel metadata", async () => {
+      for (const field of ["parent", "subscription_details", "metadata"]) {
+        const a = await account("unknown_first_" + field), paid = a.invoice("first");
+        const metadata = { app: "camel-bots", owner: a.who };
+        paid.metadata = undefined;
+        if (field === "parent") paid.parent = { subscription_details: { metadata } };
+        else if (field === "subscription_details") paid.subscription_details = { metadata };
+        else paid.metadata = metadata;
+        paid.lines!.data[0].price = "price_retired";
+        assert.equal((await deliver(event("invoice.paid", paid))).status, 200);
+        await a.send("invoice.paid", paid);
+        assert.deepEqual(await a.ops("stripe_invoice_no_credits"), [{ subscription: a.sub, invoice: paid.id, why: "unknown_price", amount_cents: 999 }]);
+        assert.equal(await a.state(), undefined);
+        await a.check("free", 0);
+        assert.equal((await deliver(event("invoice.payment_failed", paid))).status, 200);
+        assert.equal((await a.ops("stripe_payment_failed")).length, 1);
+      }
+    });
+
+    it("counts only the cash collected on a renewal partly covered by a downgrade credit", async () => {
+      const a = await account("partly_paid");
+      await a.send("invoice.paid", a.invoice("pro", "pro"));
+      await a.send("invoice.paid", a.invoice("downgrade", "plan", "subscription_update", -400, a.start + 1));
+      const before = (await moneyReport(db, [], 1)).summary.by_provider.stripe.gross_usd;
+      const renewal = { ...a.invoice("next", "plan", "subscription_cycle", 999, a.end, a.end + 5000), subtotal: 999, amount_paid: 599 };
+      await a.send("invoice.paid", renewal);
+      await a.send("invoice.paid", renewal);
+      assert.equal((await db.query("select amount_cents from stripe_invoices where invoice=$1", [renewal.id])).rows[0].amount_cents, 599);
+      const after = (await moneyReport(db, [], 1)).summary.by_provider.stripe.gross_usd;
+      assert.equal(Math.round((after - before) * 100), 599);
+      await a.check("plus", 1000);
+    });
+
     it("retries a pending cancellation without repeating the clawback", async t => {
       const a = await account("pending_cancel"), paid = a.invoice("first");
       await a.send("invoice.paid", paid);
@@ -1118,7 +1731,7 @@ describe("Stripe checkout in Postgres", () => {
       assert.equal((await a.state()).cancel_reason, "refund");
       assert.equal((await a.state()).stripe_deleted, false);
       await a.check("free", 0);
-      await db.query("update credit_subscriptions set cancel_requested_at=now()-interval '2 minutes' where subscription=$1", [a.sub]);
+      await db.query("update credit_subscriptions set cancel_next_at=now()-interval '1 second' where subscription=$1", [a.sub]);
       await stripe.reconcileRecent();
       await a.refund(paid, 999);
       await a.check("free", 0);

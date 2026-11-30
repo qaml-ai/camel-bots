@@ -2380,6 +2380,7 @@
   "Or ask the owner to upgrade their plan.": "O pide al propietario que mejore su plan.",
   "Free plan": "plan gratuito",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro for up to {pro}.": "Mejora a camelBot Plus para tener hasta {plus}, o a camelBot Pro para tener hasta {pro}.",
+  "Upgrade to camelBot Plus for 1, or camelBot Pro for up to {pro}.": "Mejora a camelBot Plus para tener 1, o a camelBot Pro para tener hasta {pro}.",
   "Upgrade to camelBot Plus or camelBot Pro for up to {limit}.": "Mejora a camelBot Plus o camelBot Pro para tener hasta {limit}.",
   "Upgrade to camelBot Plus or camelBot Pro to remove the limit.": "Mejora a camelBot Plus o camelBot Pro para quitar el límite.",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro to remove the limit.": "Mejora a camelBot Plus para tener hasta {plus}, o a camelBot Pro para quitar el límite.",
@@ -4668,5 +4669,14 @@
   "A DM from camelBot when your credits are about to run out.": "Un mensaje privado de camelBot cuando tus créditos estén a punto de acabarse.",
   "Monthly plan credits. Renews {date}.": "Créditos mensuales del plan. Se renuevan el {date}.",
   "Free AI this month: {spent} of {limit} used": "IA gratis este mes: {spent} de {limit} usados",
-  "AI today: {spent} of {limit} used": "IA hoy: {spent} de {limit} usados"
+  "AI today: {spent} of {limit} used": "IA hoy: {spent} de {limit} usados",
+  "Free and ready now.": "Gratis y lista ya.",
+  "Comes with {plan}": "Viene con {plan}",
+  "Another app comes with {plan}": "Con {plan}, puedes tener otra app",
+  "No room for another app": "No queda espacio para otra app",
+  "Start free on Camel's app. You can switch later.": "Empieza gratis con la app de Camel. Puedes cambiarla luego.",
+  "Unlimited AI and no plan limits.": "IA ilimitada y sin límites de plan.",
+  "Off on all your bots. Your account has no limits.": "Desactivado en todos tus bots. Tu cuenta no tiene límites.",
+  "AI this month: {spent} credits": "IA este mes: {spent} créditos",
+  "No limits on bots, servers or AI.": "Sin límites de bots, servidores ni IA."
 }

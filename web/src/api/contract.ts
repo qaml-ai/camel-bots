@@ -1,6 +1,6 @@
 import type { BotConfigView, ConfigPatch, TestSetting } from "@shared/bot-config";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PagePicture, PagePictureList, PageScope } from "./pages";
-import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
+import type { CreditProduct, PaywallAction, PaywallPlacement, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
@@ -80,7 +80,7 @@ export interface Api {
   communityCard(action: CommunityCardAction): Promise<void>;
   /** Record an announcement action once. A window opens only when its shown claim returns recorded: true. */
   announcement(announcement: Announcement, action: AnnouncementAction): Promise<{ recorded: boolean }>;
-  paywallEvent(body: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }): Promise<void>;
+  paywallEvent(body: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct; placement?: PaywallPlacement }): Promise<void>;
   /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
   requestEmailCode(address: string): Promise<EmailCodeSent>;
   /** Confirm the latest code: its address becomes their email (`email.source` "added"). */

@@ -37,13 +37,27 @@ export function mockEmailOf(state: MockState, search: string): MeEmail | null {
  * The signed-in person as the server answers /api/me (the address in `email`, where it came from in `emailSource`),
  * with their email as the mock has it.
  */
+/** `?mockUnlimited`: a founder's account (the server's src/app/founders.ts), with no plan limits and no AI limit. */
+const mockUnlimited = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("mockUnlimited");
+
 export function mockMeResponse(state: MockState, extra: Partial<MeResponse> = {}): MeResponse {
   const email = state.email === undefined ? DISCORD_EMAIL : state.email;
   const earned = (state.redeemedCodes?.length ?? 0) * REWARDS.code.credits + (state.creatorReferred ? REFERRAL_CREDITS : 0);
   const credits = mockCredits(earned);
   const tier = credits?.plan?.tier ?? "free";
   const creator = mockCreatorMe(state);
-  return { ...structuredClone(ME), tier, tierLimits: TIER_LIMITS[tier], ...(creator.status === "locked" ? {} : { creator: creator.status }), rewards: (state.rewardsMode ?? "off") !== "off", credits, ...(state.referralsMode && state.referralsMode !== "off" ? { referrals: true } : {}), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, termsChanged: !(state.termsAgreed ?? true) && !!state.termsChanged, communityCard: mockCommunityCard(state), announcements: mockAnnouncements(state), ...extra };
+  return { ...structuredClone(ME), tier, tierLimits: TIER_LIMITS[tier], ...(creator.status === "locked" ? {} : { creator: creator.status }), rewards: (state.rewardsMode ?? "off") !== "off", credits, ...(state.referralsMode && state.referralsMode !== "off" ? { referrals: true } : {}), email: email?.address ?? null, emailSource: email?.source ?? null, termsAgreed: state.termsAgreed ?? true, termsChanged: !(state.termsAgreed ?? true) && !!state.termsChanged, communityCard: mockCommunityCard(state), announcements: mockAnnouncements(state), ownApps: mockOwnApps(state, credits && !mockUnlimited ? tier : null), ...(mockUnlimited ? { unlimited: true } : {}), ...extra };
+}
+/**
+ * Their own apps as /api/me counts them. Plan limits apply only while paid credits are on here (`?mockCredits=0` for
+ * Free, `plan` for Plus, `pro`), as plans exist only then; otherwise the limit is null, as when TIER_GATES is off or
+ * for a founder (`?mockUnlimited`).
+ */
+function mockOwnApps(state: MockState, tier: keyof typeof TIER_LIMITS | null): MeResponse["ownApps"] {
+  const apps = state.apps.filter((entry) => entry.app.status !== "deleted");
+  const used = new Set(state.bots.flatMap((entry) => (entry.bot.app ? [entry.bot.app.id] : [])));
+  const unused = apps.filter((entry) => entry.app.status === "ready" && !entry.app.botId && !used.has(entry.app.id)).length;
+  return { counted: apps.length, unused, limit: tier ? TIER_LIMITS[tier].maxByobApps : null };
 }
 /** The announcements as the server says them: the one the address asked for, until it's closed or ends. */
 function mockAnnouncements(state: MockState): string[] {

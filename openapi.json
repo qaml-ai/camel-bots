@@ -615,7 +615,7 @@
     },
     "/api/me": {
       "get": {
-        "summary": "The signed-in user and whether Camel's shared app has Discord Activities on",
+        "summary": "The signed-in user, their own Discord app usage and limit, and whether Camel's shared app has Discord Activities on",
         "operationId": "getApiMe",
         "responses": {
           "200": {
@@ -910,7 +910,7 @@
     },
     "/api/me/paywall": {
       "post": {
-        "summary": "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product",
+        "summary": "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product and placement",
         "operationId": "postApiMePaywall",
         "requestBody": {
           "required": true,
@@ -7923,6 +7923,36 @@
               }
             ]
           },
+          "ownApps": {
+            "description": "Their own Discord apps, so the create flow can show the plan an own app needs before any setup: connecting another is refused (402 tier_limit, resource byob) when limit is not null and counted >= limit. Absent while own apps are off on this server",
+            "type": "object",
+            "properties": {
+              "counted": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Their own Discord apps that count toward their plan: all but those deleted on Discord"
+              },
+              "unused": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Of those, ready and running no bot: a bot can move onto one without connecting another"
+              },
+              "limit": {
+                "nullable": true,
+                "description": "How many their plan allows them to connect (Free 0, Plus 1, Pro 5); null when plan limits don't apply to them (TIER_GATES off, or not covered)",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "counted",
+              "unused",
+              "limit"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -8004,6 +8034,10 @@
           "ops": {
             "type": "boolean",
             "description": "Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"
+          },
+          "unlimited": {
+            "description": "true for the three founders' accounts (src/app/founders.ts): no plan limits and no AI limit, so the web app shows no free AI amounts or plan limits. Absent for everyone else",
+            "type": "boolean"
           },
           "termsAgreed": {
             "type": "boolean",
@@ -8337,6 +8371,18 @@
               "pack2500",
               "plan",
               "pro"
+            ]
+          },
+          "placement": {
+            "description": "Where it opened, when the page says (src/shared/paywall.ts PAYWALL_PLACEMENTS)",
+            "type": "string",
+            "enum": [
+              "refusal",
+              "create_flow",
+              "quick_start",
+              "switch_app",
+              "token_request",
+              "own_app_page"
             ]
           }
         },

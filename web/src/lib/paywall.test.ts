@@ -239,7 +239,18 @@ describe("automatic opening", () => {
     const body = shape === "nested" ? { error: { code: "tier_limit", ...detail } } : { error: "tier_limit", ...detail };
     vi.stubGlobal("fetch", async () => Response.json(body, { status: 402 }));
     await expect(realApi.updateBot("my-bot", { paused: false })).rejects.toMatchObject({ code: "tier_limit", tierLimit: detail });
-    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "shown", trigger: "bot_limit" });
+    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "shown", trigger: "bot_limit", placement: "refusal" });
+  });
+  it("says where it opened on shown and on a buy while it's open, and nothing after it closes", async () => {
+    const wall = await import("./paywall");
+    const limit = tierLimitCounts("byob", "free", 0)!;
+    wall.openPaywall("byob_limit", null, limit, "create_flow");
+    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "shown", trigger: "byob_limit", placement: "create_flow" });
+    await wall.startCheckout("plan", "byob_limit", credits);
+    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "buy", trigger: "byob_limit", product: "plan", placement: "create_flow" });
+    wall.closePaywall();
+    wall.tellPaywall("buy", "byob_limit", "plan");
+    expect(api.paywallEvent).toHaveBeenLastCalledWith({ action: "buy", trigger: "byob_limit", product: "plan" });
   });
   it("does not replace an open dialog; a click can always open it", async () => {
     const wall = await import("./paywall");

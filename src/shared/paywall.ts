@@ -59,6 +59,14 @@ export type PaywallTrigger = (typeof PAYWALL_TRIGGERS)[number];
 export const PAYWALL_ACTIONS = ["shown", "buy", "invite"] as const;
 export type PaywallAction = (typeof PAYWALL_ACTIONS)[number];
 
+/**
+ * Where the web app opened the paywall, when it says: `refusal`, a 402 tier_limit answer (the token step's, say);
+ * `create_flow`, `quick_start`, `switch_app`, `token_request` and `own_app_page`, choosing your own Discord app there
+ * while the plan has no room for one (before any setup). Absent from other ways in and from pages older than it.
+ */
+export const PAYWALL_PLACEMENTS = ["refusal", "create_flow", "quick_start", "switch_app", "token_request", "own_app_page"] as const;
+export type PaywallPlacement = (typeof PAYWALL_PLACEMENTS)[number];
+
 export const TIER_RESOURCES = ["bot", "byob", "server", "schedule", "page", "collaborator", "public_link", "capacity"] as const;
 export type TierResource = (typeof TIER_RESOURCES)[number];
 export const TIER_RESOURCE_TRIGGERS: Readonly<Record<TierResource, PaywallTrigger>> = {

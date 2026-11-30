@@ -7,6 +7,7 @@ import { compilePages, customPagePaths } from "../src/api/pages.ts";
 import { PublicLinks } from "../src/api/public-links.ts";
 import { Sharing } from "../src/api/sharing.ts";
 import { parseCreditSkus, type PaidCredits } from "../src/app/credit-skus.ts";
+import { FOUNDER_IDS } from "../src/app/founders.ts";
 import { productOptionsFromEnv } from "../src/app/product-env.ts";
 import { Schedules } from "../src/app/schedules.ts";
 import { resolveDbPlanTier, TierGates, TierLimitError } from "../src/app/tier-gates.ts";
@@ -45,7 +46,7 @@ async function denied(call: () => Promise<unknown>, detail: TierLimitDetail) {
   assert.deepEqual(takeLimitHits().map(hit => [hit.limit, hit.n]), [[`tier_${detail.resource}`, 1]]);
 }
 
-test("rollout uses TIER_GATES and gates the team and pw_ accounts only in team mode", async () => {
+test("rollout uses TIER_GATES and gates only pw_ accounts in team mode and exempts founders in every mode", async () => {
   assert.equal(productOptionsFromEnv({}).tierGates, "off");
   assert.equal(productOptionsFromEnv({ TIER_GATES: "on" }).tierCapacity, "off");
   for (const mode of ["off", "team", "on"] as const) {
@@ -53,9 +54,9 @@ test("rollout uses TIER_GATES and gates the team and pw_ accounts only in team m
     assert.equal(capacity.tierCapacity, mode);
     assert.equal(capacity.tierGates, "off");
     const gates = new TierGates({ db: {} as Db, mode: productOptionsFromEnv({ TIER_GATES: mode }).tierGates,
-      team: ["teammate"], resolveTier: async () => "free" });
-    for (const owner of ["teammate", "pw_test", "regular"]) {
-      const gated = mode === "on" || (mode === "team" && owner !== "regular");
+      resolveTier: async () => "free" });
+    for (const owner of ["teammate", "pw_test", "regular", ...FOUNDER_IDS]) {
+      const gated = !FOUNDER_IDS.includes(owner) && (mode === "on" || (mode === "team" && owner === "pw_test"));
       assert.equal(gates.covered(owner), gated);
       const invite = () => gates.assertCanInviteCollaborator(owner, bot, 0);
       if (gated) await assert.rejects(invite, isTierRefusal);
@@ -117,8 +118,8 @@ test("unpausing one more bot on Free with 12 live bots explains both ways to mak
   });
 });
 
-const api = (config: Partial<ApiConfig>) => createApi({
-  auth: { session: async () => ({ user: { id: user, name: "Ana", avatarUrl: null } }),
+const api = (config: Partial<ApiConfig>, owner = user) => createApi({
+  auth: { session: async () => ({ user: { id: owner, name: "Ana", avatarUrl: null } }),
     account: async () => ({ email: null, notifyOffline: true, notifyTips: true, notifyReferrals: true,
       notifyCreditsLow: false, termsAgreed: true, termsChanged: false, communityCard: null, announcements: [] }) },
   bots: {}, directory: {}, ideas: {}, publicUrl, discord: { clientId: "1", clientSecret: "test" }, ...config,
@@ -133,9 +134,43 @@ test("/api/me exposes effective limits, paid tier and provider, and only configu
     const res = await handle(new Request(publicUrl + "/api/me"));
     assert.equal(res?.status, 200);
     const body = await res!.json();
+    assert.equal("unlimited" in body, false);
     assert.deepEqual([body.tier, body.tierLimits, body.credits.plan], [tier, tierLimits(tier), (await paidCredits.wallet(user)).plan]);
     assert.equal("pro" in body.credits.products, tier === "pro");
     if (tier === "pro") assert.ok(body.credits.products.pro.endsWith("/" + proSku));
+  }
+});
+
+test("/api/me says how many own apps count and the plan's limit on another", async t => {
+  const getMe = async (config: Partial<ApiConfig>) => {
+    const response = await api(config)(new Request(publicUrl + "/api/me"));
+    assert.equal(response?.status, 200);
+    return response!.json();
+  };
+  const apps = { usage: async (owner: string) => { assert.equal(owner, user); return { counted: 1, unused: 0 }; } } as DiscordApps;
+  for (const [mode, tier, limit] of [["on", "free", 0], ["on", "plus", 1], ["off", "free", null], ["team", "free", null]] as const) {
+    const tierGates = new TierGates({ mode, db: {} as Db, resolveTier: async () => tier });
+    assert.deepEqual((await getMe({ apps, tierGates })).ownApps, { counted: 1, unused: 0, limit });
+  }
+  // A founder's own apps have no plan limit, so the web shows no plan badge on them.
+  const founderApps = { usage: async () => ({ counted: 30, unused: 0 }) } as unknown as DiscordApps;
+  const gatesOn = new TierGates({ mode: "on", db: {} as Db, resolveTier: async () => "free" });
+  const founder = await api({ apps: founderApps, tierGates: gatesOn }, FOUNDER_IDS[0])(new Request(publicUrl + "/api/me"));
+  assert.deepEqual((await founder!.json()).ownApps, { counted: 30, unused: 0, limit: null });
+  assert.equal("ownApps" in await getMe({}), false);
+  const log = t.mock.method(console, "error", () => {});
+  const failed = { usage: async () => { throw new Error("offline"); } } as unknown as DiscordApps;
+  assert.equal("ownApps" in await getMe({ apps: failed }), false);
+  assert.deepEqual(log.mock.calls.map(call => JSON.parse(call.arguments[0])), [{ type: "own_apps_read_failed", user, error: "offline" }]);
+});
+
+test("/api/me gives each founder the unlimited flag on their actual tier", async () => {
+  for (const owner of FOUNDER_IDS) {
+    const res = await api({}, owner)(new Request(publicUrl + "/api/me"));
+    assert.equal(res?.status, 200);
+    const body = await res!.json();
+    assert.equal(body.unlimited, true);
+    assert.equal(body.tier, "free");
   }
 });
 
@@ -376,4 +411,58 @@ test("database gates grandfather existing resources through the service entry po
     await db.query("update credit_purchases set deleted = true where entitlement = 'plus'");
     assert.equal(await resolveDbPlanTier(db, user), "free");
   });
+});
+
+test("a founder can add resources past the plan limits through the services", async t => {
+  const owner = FOUNDER_IDS[0];
+  const db = (await testDatabase()).pool();
+  let tier: PlanTier = "plus";
+  const gates = new TierGates({ db, mode: "on", resolveTier: async () => tier });
+  const directory = new PgBotDirectory(db);
+  const versions = new Versions(db);
+  const bots = new Bots({ db, tierGates: gates, versions, admin: { directory, registrar: { syncGuild: async () => ({}) } },
+    rest: { get: async () => [{ id: channel, name: "general", type: 0 }] },
+  } as unknown as BotsDeps);
+  t.mock.method(bots, "get", async () => ({ id: bot }));
+  await db.query("insert into users(id, name) values ($1, 'Founder')", [owner]);
+  await db.query("insert into app_bots(bot, owner) select 'active-' || i, $1 from generate_series(1, 3) i", [owner]);
+  await bots.create(owner, { name: "fourth", description: "Keeps notes." });
+  await db.query("insert into app_bots(bot, owner, paused) values ($1, $2, true)", [bot, owner]);
+  await directory.createBot({ id: bot, name: "notes" });
+  await bots.update(owner, bot, { paused: false });
+  assert.equal((await db.query("select count(*)::int as n from app_bots where owner=$1 and not paused", [owner])).rows[0].n, 5);
+
+  const apps = new DiscordApps({ db, publicUrl, sharedApplicationId: "shared", tierGates: gates,
+    vault: { seal: async () => "sealed", open: async () => "test" } });
+  for (const id of ["100000000000000003", "100000000000000004"]) {
+    t.mock.method(apps, "inspect", async () => ({ applicationId: id, botUserId: id, name: "notes", publicKey: "a".repeat(64),
+      avatar: null, banner: null, description: "", flags: 0, interactionsEndpointUrl: apps.interactionsUrl(id) }));
+    await apps.connect(owner, ["a".repeat(20), "bbbb", "c".repeat(24)].join("."));
+  }
+
+  tier = "free";
+  for (let i = 1; i <= 10; i++) await directory.bind(bot, `guild-${i}`, [oldChannel]);
+  await bots.bind(bot, "guild-11", channel);
+  assert.deepEqual((await directory.binding(bot, "guild-11"))?.channels, [channel]);
+  tier = "plus";
+
+  const schedules = new Schedules(db, { tierGates: gates });
+  const manifest = { storage: "server" as const, schedules: Array.from({ length: 26 }, (_, i) => ({ name: `clock-${i}`, every: 60_000 })) };
+  await schedules.sync(bot, manifest);
+  await schedules.every(bot, "extra", 60_000);
+  // Free allows 2 pages; Plus and Pro allow 10, which is also every bot's own most (PAGE_LIMITS.pages), a platform limit.
+  tier = "free";
+  const files = { ...filesOf(3), "bot.ts": 'export const manifest = {storage:"server"}; export default {message() {}};' };
+  assert.ok((await bots.saveDraft(bot, files, { id: "head" })).saved);
+  const bundle = await bots.bundle(bot, files);
+  assert.ok(bundle.ok);
+  assert.equal(bundle.pages.length, 3);
+  const version = await versions.create(bot, bundle.script, manifest, { pages: bundle.pages });
+  await versions.release(bot, version.version);
+  tier = "plus";
+
+  const sharing = new Sharing({ db, publicUrl, tierGates: gates });
+  for (const username of ["first", "second"]) await sharing.invite(owner, bot, { username });
+  const links = new PublicLinks({ db, bots, publicUrl, tierGates: gates });
+  assert.equal((await links.turnOn(bot, owner)).on, true);
 });

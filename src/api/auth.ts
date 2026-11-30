@@ -14,7 +14,7 @@ import { ApiError, cookies } from "./http.ts";
 import { checkPassword } from "./passwords.ts";
 import { recordActiveDay } from "../ops/activity.ts";
 import { browserOf, type BrowserKind } from "../ops/browser.ts";
-import type { CreditProduct, PaywallAction, PaywallTrigger } from "../shared/paywall.ts";
+import type { CreditProduct, PaywallAction, PaywallPlacement, PaywallTrigger } from "../shared/paywall.ts";
 import { clip, opsEvent, scrub } from "../ops/events.ts";
 import type { AppPage } from "../shared/app-start.ts";
 import type { CreateFlowStep } from "../shared/create-flow-steps.ts";
@@ -638,8 +638,8 @@ export class Auth {
   }
 
   /** What happened in the signed-in person's paywall, with the kind of browser. */
-  async paywall(user: string, event: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }, request: Request): Promise<void> {
-    await opsEvent(this.config.db, `paywall_${event.action}`, user, { trigger: event.trigger, product: event.product, ...browserOf(request.headers.get("user-agent")) });
+  async paywall(user: string, event: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct; placement?: PaywallPlacement }, request: Request): Promise<void> {
+    await opsEvent(this.config.db, `paywall_${event.action}`, user, { trigger: event.trigger, product: event.product, placement: event.placement, ...browserOf(request.headers.get("user-agent")) });
   }
 
   signinFailed(failure: SigninError) {

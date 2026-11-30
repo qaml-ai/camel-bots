@@ -33,6 +33,14 @@ export function nextUtcMonthStart(now = Date.now()): number {
 /** A day as people read it, in UTC: "December 1". */
 export const utcDate = (ms: number) => new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(ms));
 
+/** Hours until the next midnight UTC, as people read them for a daily budget. */
+export function resetsIn(now = Date.now()): string {
+  const midnight = new Date(now);
+  midnight.setUTCHours(24, 0, 0, 0);
+  const hours = Math.ceil((midnight.getTime() - now) / 3_600_000);
+  return hours <= 1 ? "in about an hour" : `in ${hours} hours`;
+}
+
 /**
  * When `owner`'s AI comes back. `monthly`: whether the monthly free tier covers them (EndUserCredits.isMonthlyCovered).
  * `plan`: their plan from a wallet already read (null: none); left out, their tier is read from our purchase records,
@@ -65,6 +73,15 @@ export async function botAiRefusalFor(db: Db | Sql, subject: string, credits?: E
   const now = Date.now();
   const back = await aiBack(db, subject, credits?.isMonthlyCovered?.(subject) === true, now);
   return botAiRefusal(back, now);
+}
+
+/** A preview's AI refused because the person building has no AI left. */
+export function previewAiUsed(back: AiBack, now = Date.now()): string {
+  if (back.period === "day") return `camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
+  if (back.period === "month") return `Your free AI for this month is used up, so AI in previews is paused. It comes back on ${utcDate(back.at)}, or as soon as you buy credits.`;
+  return back.at !== null
+    ? `You've used all your AI credits, so AI in previews is paused. It comes back on ${utcDate(back.at)}, or as soon as you buy credits.`
+    : "You've used all your AI credits, so AI in previews is paused. It comes back as soon as you have more.";
 }
 
 /** The same, for a bot asked to listen in a voice call. */

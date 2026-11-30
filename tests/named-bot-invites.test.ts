@@ -12,7 +12,13 @@ const migration = readFileSync(new URL("../migrations/202611091738_named_bot_inv
 const tokenOf = (url: string) => new URL(url).pathname.slice("/join/".length);
 async function fixture(t: TestContext, legacy = false) {
   const pg = new PGlite();
-  t.after(() => pg.close());
+  // A view that fails leaves the rest of its Promise.all queued, and PGlite's close() then waits behind them forever:
+  // one failing test hung the whole file. Let the queued queries finish first.
+  const inFlight = new Set<Promise<unknown>>();
+  t.after(async () => {
+    while (inFlight.size) await Promise.allSettled([...inFlight]);
+    await pg.close();
+  });
   await pg.exec(`create table users (id text primary key, name text, username text, avatar_url text);
     create table app_bots (bot text primary key, owner text not null references users(id), avatar_emoji text, avatar_color text, picture_hash text);
     create table discord_bots (bot text primary key references app_bots(bot), name text);
@@ -45,9 +51,13 @@ async function fixture(t: TestContext, legacy = false) {
   await pg.exec(readFileSync(new URL("../migrations/140_bot_secrets.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/122_bot_installs.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/202611282219_bot_transfers.sql", import.meta.url), "utf8"));
+  // A pending transfer's summary counts the credits charged in the last 7 days from the credit ledger.
+  await pg.exec(readFileSync(new URL("../migrations/202611211800_local_end_user_credits.sql", import.meta.url), "utf8"));
   let inTransaction = false;
   const query = async (sql: string, params?: unknown[]) => {
-    const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;
+    const running = params ? pg.query(sql, params) : pg.exec(sql).then(results => results.at(-1)!);
+    inFlight.add(running);
+    const result = await running.finally(() => inFlight.delete(running));
     if (sql === "begin") inTransaction = true;
     if (sql === "commit" || sql === "rollback") inTransaction = false;
     return { rows: result.rows, rowCount: result.rows.length || result.affectedRows };

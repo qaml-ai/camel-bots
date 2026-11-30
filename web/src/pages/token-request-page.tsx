@@ -5,18 +5,21 @@ import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp } from "@/api/queries";
+import { errorText, keys, storeApp, useApps, useMe } from "@/api/queries";
+import { OwnAppPlanNote } from "@/components/discord/own-app-plan";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { setupFailed } from "@/lib/app-setup";
+import { ownAppLimit } from "@/lib/own-app-room";
 
 import { T } from "@/i18n";
 
 /**
  * A bot token camel-builder asked for (request_bot_token), on a page of its own (`/connect/<request id>`): where a link
  * from a Discord DM goes (Discord is no place to paste one). The same as the chat's token card; the server answers
- * camel-builder, and when it can't, the chat's card offers Tell camel-builder.
+ * camel-builder, and when it can't, the chat's card offers Tell camel-builder. A new app with no room for it on their plan:
+ * the plan it comes with, and See plans, instead of the steps.
  */
 export function TokenRequestPage({ requestId }: { requestId: string }) {
   const { t: translateMessage } = useMessageTranslation();
@@ -25,6 +28,9 @@ export function TokenRequestPage({ requestId }: { requestId: string }) {
   const [connected, setConnected] = useState<{ app: DiscordApp; codeGrant: boolean; answered: boolean } | null>(null);
   const asked = request.data;
   const replace = asked?.purpose === "replace";
+  const me = useMe().data;
+  const apps = useApps(false).data;
+  const planFull = asked?.purpose === "connect" ? ownAppLimit(me, apps) : null;
   const title = replace ? translateText("New token for {value1}", { value1: String(asked.app?.name ?? "your Discord app") }) : asked?.bot ? translateText("Connect {value1}'s Discord app", { value1: String(asked.bot.name) }) : "Connect your Discord app";
   return (
     <main className="grid min-h-dvh place-items-center bg-background p-4">
@@ -48,6 +54,8 @@ export function TokenRequestPage({ requestId }: { requestId: string }) {
           <p role="status" className="text-sm text-muted-foreground"><T source={"A token was added for this already. You can go back to Discord."} /></p>
         ) : asked?.state === "expired" ? (
           <p role="alert" className="text-sm text-muted-foreground"><T source={"This request expired. Ask camel-builder again."} /></p>
+        ) : asked && planFull ? (
+          <OwnAppPlanNote limit={planFull} placement="token_request" />
         ) : asked ? (
           <>
             {!replace ? <NewAppSteps /> : null}

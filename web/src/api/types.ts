@@ -82,6 +82,11 @@ export const meSchema = z
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),
     /**
+     * One of the three founders' accounts (the server's src/app/founders.ts): no plan limits and no AI limit, so the
+     * app shows no free AI amounts, rings or plan limits for them. Absent for everyone else.
+     */
+    unlimited: z.boolean().optional(),
+    /**
      * Agreed to the Terms and Privacy Policy as they are now: while false, a dialog asks (TermsDialog). A node from
      * before it sends none: agreed, so a page newer than its server never asks what that server can't record.
      */
@@ -101,6 +106,12 @@ export const meSchema = z
      * doesn't know (a later node's) are left out; a node from before them sends none.
      */
     announcements: z.array(z.string()).optional().catch([]),
+    /**
+     * Their own Discord apps (lib/own-app-room.ts): how many count toward the plan, how many run no bot, and how many
+     * the plan allows them to connect (null: plan limits don't apply to them). Absent while own apps are off, and from a
+     * server from before it: then nothing is said about room, and the token step's refusal still opens the paywall.
+     */
+    ownApps: z.object({ counted: z.number(), unused: z.number(), limit: z.number().nullable() }).optional().catch(undefined),
     /**
      * Paid AI credits (the server's docs/paid-credits.md), for the account menu and what the chat says when camel-builder's
      * free AI is used up: whole credits held (null: not read just now), the monthly plan, and the store's link. Absent

@@ -94,12 +94,12 @@ export interface StripeObject {
   amount?: number; amount_subtotal?: number; amount_total?: number; subtotal?: number; amount_paid?: number; amount_refunded?: number; refunded?: boolean;
   payment_intent?: Ref; charge?: Ref; latest_charge?: Ref; invoice?: Ref; latest_invoice?: Ref; subscription?: Ref; paid?: boolean;
   payment_method_details?: { type?: string; card?: { wallet?: { type?: string } | null } };
-  payment_method?: Ref; type?: string; card?: { wallet?: { type?: string } | null }; payment_method_types?: string[];
+  failure_reason?: string | null; payment_method?: Ref; type?: string; card?: { wallet?: { type?: string } | null }; payment_method_types?: string[];
   balance_transaction?: string | { fee?: number } | null; charges?: { data: StripeObject[] };
   payments?: { data: { status?: string; payment?: { payment_intent?: Ref; charge?: Ref } }[] };
   ended_at?: number | null; canceled_at?: number | null; expires_at?: number;
   status_transitions?: { paid_at?: number | null }; pending_update?: { subscription_items?: StripeLine[] | null } | null;
-  cancel_at_period_end?: boolean; next_payment_attempt?: number | null; billing_reason?: string;
+  cancel_at_period_end?: boolean; cancel_at?: number | null; next_payment_attempt?: number | null; billing_reason?: string; paid_out_of_band?: boolean;
   subscription_details?: Details; parent?: { subscription_details?: Details; subscription_item_details?: Details };
   current_period_start?: number; current_period_end?: number; period_start?: number; period_end?: number;
   items?: { data: StripeLine[] }; lines?: { data: StripeLine[] }; line_items?: { data: StripeLine[] };
@@ -200,7 +200,7 @@ export function extractInvoiceProductAndPeriod(invoice: Partial<StripeObject>, p
     if (!priceId || (product !== "plan" && product !== "pro")) return [];
     const amount = line.amount ?? 0;
     const proration = line.parent?.subscription_item_details?.proration ?? line.proration;
-    return [{ product, priceId, amount, periodStart: line.period?.start, periodEnd: line.period?.end,
+    return [{ product, priceId, amount, proration, periodStart: line.period?.start, periodEnd: line.period?.end,
       rank: Math.sign(amount) * 2 + Number(!proration) }];
   });
   return matches.sort((a, b) => b.rank - a.rank)[0];

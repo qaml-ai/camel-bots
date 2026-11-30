@@ -2380,6 +2380,7 @@
   "Or ask the owner to upgrade their plan.": "Ou demandez au propriétaire de passer à une offre supérieure.",
   "Free plan": "offre gratuite",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro for up to {pro}.": "Passez à camelBot Plus pour en avoir jusqu’à {plus}, ou à camelBot Pro pour en avoir jusqu’à {pro}.",
+  "Upgrade to camelBot Plus for 1, or camelBot Pro for up to {pro}.": "Passez à camelBot Plus pour en avoir 1, ou à camelBot Pro pour en avoir jusqu’à {pro}.",
   "Upgrade to camelBot Plus or camelBot Pro for up to {limit}.": "Passez à camelBot Plus ou camelBot Pro pour en avoir jusqu’à {limit}.",
   "Upgrade to camelBot Plus or camelBot Pro to remove the limit.": "Passez à camelBot Plus ou camelBot Pro pour supprimer la limite.",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro to remove the limit.": "Passez à camelBot Plus pour en avoir jusqu’à {plus}, ou à camelBot Pro pour supprimer la limite.",
@@ -4668,5 +4669,14 @@
   "A DM from camelBot when your credits are about to run out.": "Un DM de camelBot quand vos crédits sont sur le point de s’épuiser.",
   "Monthly plan credits. Renews {date}.": "Crédits mensuels du forfait. Renouvelés le {date}.",
   "Free AI this month: {spent} of {limit} used": "IA gratuite ce mois-ci : {spent} sur {limit} utilisés",
-  "AI today: {spent} of {limit} used": "IA aujourd’hui : {spent} sur {limit} utilisés"
+  "AI today: {spent} of {limit} used": "IA aujourd’hui : {spent} sur {limit} utilisés",
+  "Free and ready now.": "Gratuite et déjà prête.",
+  "Comes with {plan}": "Disponible avec {plan}",
+  "Another app comes with {plan}": "Avec {plan}, vous pouvez ajouter une autre application",
+  "No room for another app": "Plus de place pour une autre application",
+  "Start free on Camel's app. You can switch later.": "Commencez gratuitement avec l’application de Camel. Vous pourrez changer plus tard.",
+  "Unlimited AI and no plan limits.": "IA illimitée et aucune limite de forfait.",
+  "Off on all your bots. Your account has no limits.": "Désactivé sur tous vos bots. Votre compte n'a aucune limite.",
+  "AI this month: {spent} credits": "IA ce mois-ci : {spent} crédits",
+  "No limits on bots, servers or AI.": "Aucune limite de bots, de serveurs ni d’IA."
 }

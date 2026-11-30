@@ -32,6 +32,10 @@ describe("AI as credits, never money", () => {
     expect(aiTodayLine({ spentUsd: 35 / 175, dailyUsd: 100 / 175 }, "en", "month")).toBe("Free AI this month: 35 of 100 used");
     expect(aiTodayLine({ spentUsd: 100 / 175, dailyUsd: 100 / 175 }, "en", "month")).toBe("Free AI this month: 100 of 100 used");
   });
+  it("for an account without limits, says what the day or the month has used and no limit", () => {
+    expect(aiTodayLine({ spentUsd: 1.08, dailyUsd: 1_000_000 }, "en-US", "day", true)).toBe("AI today: 189 credits");
+    expect(aiTodayLine({ spentUsd: 1.08, dailyUsd: 1_000_000 }, "en-US", "month", true)).toBe("AI this month: 189 credits");
+  });
   it("words a run's cost", () => {
     expect([0, 0.0031, 0.006, 0.02].map((usd) => costInCredits(usd))).toEqual(["0 credits", "under 1 credit", "1 credit", "4 credits"]);
   });

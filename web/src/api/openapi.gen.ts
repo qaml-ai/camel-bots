@@ -234,7 +234,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user and whether Camel's shared app has Discord Activities on */
+        /** The signed-in user, their own Discord app usage and limit, and whether Camel's shared app has Discord Activities on */
         get: operations["getApiMe"];
         put?: never;
         post?: never;
@@ -373,7 +373,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product */
+        /** Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product and placement */
         post: operations["postApiMePaywall"];
         delete?: never;
         options?: never;
@@ -2655,6 +2655,15 @@ export interface components {
             /** @enum {string} */
             tier?: "free" | "plus" | "pro";
             tierLimits?: components["schemas"]["TierLimits"];
+            /** @description Their own Discord apps, so the create flow can show the plan an own app needs before any setup: connecting another is refused (402 tier_limit, resource byob) when limit is not null and counted >= limit. Absent while own apps are off on this server */
+            ownApps?: {
+                /** @description Their own Discord apps that count toward their plan: all but those deleted on Discord */
+                counted: number;
+                /** @description Of those, ready and running no bot: a bot can move onto one without connecting another */
+                unused: number;
+                /** @description How many their plan allows them to connect (Free 0, Plus 1, Pro 5); null when plan limits don't apply to them (TIER_GATES off, or not covered) */
+                limit: number | null;
+            };
             id: string;
             name: string;
             avatarUrl: string | null;
@@ -2691,6 +2700,8 @@ export interface components {
             notifyTips: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;
+            /** @description true for the three founders' accounts (src/app/founders.ts): no plan limits and no AI limit, so the web app shows no free AI amounts or plan limits. Absent for everyone else */
+            unlimited?: boolean;
             /** @description Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree */
             termsAgreed: boolean;
             /** @description Whether they agreed to an earlier version of the Terms and not to them as they are now (src/api/terms.ts termsChanged): the web app's dialog then says what changed (src/shared/legal.ts TERMS_CHANGES). False for someone who never agreed */
@@ -2803,6 +2814,11 @@ export interface components {
             trigger: "out" | "low" | "menu" | "gift" | "made_with" | "referrals" | "bot_limit" | "byob_limit" | "server_limit" | "schedule_limit" | "page_limit" | "collaborator_limit" | "public_link_limit" | "capacity_limit";
             /** @enum {string} */
             product?: "pack500" | "pack1000" | "pack2500" | "plan" | "pro";
+            /**
+             * @description Where it opened, when the page says (src/shared/paywall.ts PAYWALL_PLACEMENTS)
+             * @enum {string}
+             */
+            placement?: "refusal" | "create_flow" | "quick_start" | "switch_app" | "token_request" | "own_app_page";
         };
         AnnouncementEvent: {
             /**

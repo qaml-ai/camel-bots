@@ -11,6 +11,7 @@ import {
   TIER_RESOURCE_TRIGGERS,
   type CreditProduct,
   type PaywallAction,
+  type PaywallPlacement,
   type PaywallTrigger,
 } from "@shared/paywall";
 import { TIER_LIMITS, type PaidTier, type PlanTier } from "@shared/tiers";
@@ -27,8 +28,10 @@ import { closedForPeriod } from "./usage";
 interface PaywallState {
   /** Why it's open now; null while closed. */
   trigger: PaywallTrigger | null;
-  /** Structured tier-limit details when opened from a 402 `tier_limit` refusal. */
+  /** Structured tier-limit details when opened from a 402 `tier_limit` refusal, or before one (an own app with no room). */
   tierLimit: TierLimitInfo | null;
+  /** Where it opened, when that's worth telling apart in the ops events (@shared/paywall PAYWALL_PLACEMENTS). */
+  placement: PaywallPlacement | null;
   /** The UTC day camel-builder last turned this person away, here. */
   outOn: string | null;
   /** The UTC day they closed the "most of it used" bar. */
@@ -71,6 +74,7 @@ function mockInitialTrigger(): PaywallTrigger | null {
 let state: PaywallState = {
   trigger: mockInitialTrigger(),
   tierLimit: null,
+  placement: null,
   outOn: null,
   lowClosedOn: typeof window === "undefined" ? null : read(LOW_KEY),
   retry: null,
@@ -91,25 +95,32 @@ export const usePaywall = () => useSyncExternalStore(subscribe, () => state);
 /** A UTC day as the store keeps it: 2026-10-30. */
 export const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 
-/** What happened in the paywall, for the ops events. Failing to tell changes nothing for the person. */
+/**
+ * What happened in the paywall, for the ops events, with where the open one opened. Failing to tell changes nothing for
+ * the person.
+ */
 export function tellPaywall(action: PaywallAction, trigger: PaywallTrigger, product?: CreditProduct) {
-  void api.paywallEvent({ action, trigger, ...(product ? { product } : {}) }).catch(() => {});
+  const placement = state.trigger === trigger ? state.placement : null;
+  void api.paywallEvent({ action, trigger, ...(product ? { product } : {}), ...(placement ? { placement } : {}) }).catch(() => {});
 }
 
 let returnTo: HTMLElement | null = null;
 
-/** Opens the paywall, from a click or a tier-limit refusal. `returnFocus`: where focus returns once closed. */
-export function openPaywall(trigger: PaywallTrigger, returnFocus?: HTMLElement | null, tierLimit?: TierLimitInfo | null) {
+/**
+ * Opens the paywall, from a click or a tier-limit refusal. `returnFocus`: where focus returns once closed. `placement`:
+ * where it opened, for the ops events.
+ */
+export function openPaywall(trigger: PaywallTrigger, returnFocus?: HTMLElement | null, tierLimit?: TierLimitInfo | null, placement?: PaywallPlacement) {
   returnTo = returnFocus ?? (globalThis.document?.activeElement as HTMLElement | null | undefined) ?? null;
-  set({ trigger, tierLimit: tierLimit ?? null });
+  set({ trigger, tierLimit: tierLimit ?? null, placement: placement ?? null });
   tellPaywall("shown", trigger);
 }
 
-export const closePaywall = () => set({ trigger: null, tierLimit: null });
+export const closePaywall = () => set({ trigger: null, tierLimit: null, placement: null });
 
 // Any 402 tier_limit returned by the real API opens the paywall on the matching resource trigger automatically.
 onTierLimitError((detail) => {
-  openPaywall(TIER_RESOURCE_TRIGGERS[detail.resource], undefined, detail);
+  openPaywall(TIER_RESOURCE_TRIGGERS[detail.resource], undefined, detail, "refusal");
 });
 
 /** Where the focus goes as the dialog closes: nothing opens it as its trigger, so it's kept here. Null once that's gone. */

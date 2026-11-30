@@ -2380,6 +2380,7 @@
   "Or ask the owner to upgrade their plan.": "Ou peça ao dono para fazer upgrade do plano.",
   "Free plan": "plano gratuito",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro for up to {pro}.": "Faça upgrade para o camelBot Plus para ter até {plus}, ou para o camelBot Pro para ter até {pro}.",
+  "Upgrade to camelBot Plus for 1, or camelBot Pro for up to {pro}.": "Faça upgrade para o camelBot Plus para ter 1, ou para o camelBot Pro para ter até {pro}.",
   "Upgrade to camelBot Plus or camelBot Pro for up to {limit}.": "Faça upgrade para o camelBot Plus ou o camelBot Pro para ter até {limit}.",
   "Upgrade to camelBot Plus or camelBot Pro to remove the limit.": "Faça upgrade para o camelBot Plus ou o camelBot Pro para tirar o limite.",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro to remove the limit.": "Faça upgrade para o camelBot Plus para ter até {plus}, ou para o camelBot Pro para tirar o limite.",
@@ -4668,5 +4669,14 @@
   "A DM from camelBot when your credits are about to run out.": "Uma DM do camelBot quando seus créditos estiverem quase acabando.",
   "Monthly plan credits. Renews {date}.": "Créditos mensais do plano. Renovam em {date}.",
   "Free AI this month: {spent} of {limit} used": "IA grátis neste mês: {spent} de {limit} usados",
-  "AI today: {spent} of {limit} used": "IA hoje: {spent} de {limit} usados"
+  "AI today: {spent} of {limit} used": "IA hoje: {spent} de {limit} usados",
+  "Free and ready now.": "Grátis e pronto agora.",
+  "Comes with {plan}": "Vem com o {plan}",
+  "Another app comes with {plan}": "Com o {plan}, você pode ter outro app",
+  "No room for another app": "Não há espaço para outro app",
+  "Start free on Camel's app. You can switch later.": "Comece grátis com o app da Camel. Dá pra trocar depois.",
+  "Unlimited AI and no plan limits.": "IA ilimitada e sem limites de plano.",
+  "Off on all your bots. Your account has no limits.": "Desligado em todos os seus bots. Sua conta não tem limites.",
+  "AI this month: {spent} credits": "IA este mês: {spent} créditos",
+  "No limits on bots, servers or AI.": "Sem limites de bots, servidores ou IA."
 }

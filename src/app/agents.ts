@@ -5,7 +5,7 @@ import type pg from "pg";
 import { transaction } from "../db.ts";
 import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifest, Snowflake, Transcript } from "../types.ts";
 import { HostError, sendDepth } from "../discord/index.ts";
-import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
+import { aiFiles, botDailyUsd, maskModel, modelIgnored, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
 import { BuilderV2, V2_COMPACT_ON_IDLE, type BuilderV2Tenant, type V2AgentUpsert } from "./builder-v2.ts";
 import { BUILDER_BUCKET, botBucket, botCreditNow, botSubject, creditError, creditRefused, noteCreditRefusal, type EndUserCredits } from "./credits.ts";
@@ -13,7 +13,7 @@ import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { DAILY_BACK, botAiRefusalFor, botAiUsed } from "./ai-back.ts";
+import { DAILY_BACK, aiBack, botAiRefusalFor, botAiUsed, previewAiUsed } from "./ai-back.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
@@ -212,6 +212,12 @@ export class BotAgents {
   private readonly env: string;
   /** The bots' model as bot_agent_definitions records it: "" for camelRun's default. */
   private readonly model: string;
+
+  /** A preview's refusal: the person building's own words, read only once a turn is refused (no backAt). */
+  private async previewRefusal(owner: string): Promise<HostError> {
+    const back = await aiBack(this.options.db, owner, this.options.credits?.isMonthlyCovered?.(owner) === true);
+    return new HostError(previewAiUsed(back), "day");
+  }
 
   constructor(options: AgentsOptions) {
     this.options = options;
@@ -717,7 +723,7 @@ export class BotAgents {
       const rem = await this.options.credits.remaining(preview.owner, BUILDER_BUCKET);
       if (!rem.allowed) {
         limitHit("builder_budget", bot, null);
-        throw new HostError(previewBudgetUsed(daily), "day");
+        throw await this.previewRefusal(preview.owner);
       }
       if (rem.enabled) previewCreditCap = this.options.credits.gptSpendLimitUsd(rem.rawUsd);
     }
@@ -731,11 +737,10 @@ export class BotAgents {
     // The answer's run: shown at once, as the agent working.
     const run = await runs.start({ bot, owner: preview.owner, actor: preview.actor, code: preview.code, request: { kind: "agent", agent: name, key } });
     try {
-      const used = previewBudgetUsed(daily);
       const turn = await this.start({
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
-        credit: { bucket: BUILDER_BUCKET, refusal: () => new HostError(used, "day") }, working: toolWorking(manifest, config),
+        credit: { bucket: BUILDER_BUCKET, refusal: () => this.previewRefusal(preview.owner) }, working: toolWorking(manifest, config),
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);

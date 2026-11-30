@@ -2380,6 +2380,7 @@
   "Or ask the owner to upgrade their plan.": "または、オーナーにプランのアップグレードを頼んでください。",
   "Free plan": "無料プラン",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro for up to {pro}.": "camelBot Plusにアップグレードすると最大{plus}、camelBot Proなら最大{pro}まで使えます。",
+  "Upgrade to camelBot Plus for 1, or camelBot Pro for up to {pro}.": "camelBot Plusにアップグレードすると1つ、camelBot Proなら最大{pro}まで使えます。",
   "Upgrade to camelBot Plus or camelBot Pro for up to {limit}.": "camelBot PlusかcamelBot Proにアップグレードすると、最大{limit}まで使えます。",
   "Upgrade to camelBot Plus or camelBot Pro to remove the limit.": "camelBot PlusかcamelBot Proにアップグレードすると、上限がなくなります。",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro to remove the limit.": "camelBot Plusにアップグレードすると最大{plus}、camelBot Proなら上限がなくなります。",
@@ -4668,5 +4669,14 @@
   "A DM from camelBot when your credits are about to run out.": "クレジットがもうすぐなくなるときにcamelBotからDMが届きます。",
   "Monthly plan credits. Renews {date}.": "月間プランのクレジット。{date}に更新されます。",
   "Free AI this month: {spent} of {limit} used": "今月の無料AI：{limit}のうち{spent}使用",
-  "AI today: {spent} of {limit} used": "本日のAI：{limit}のうち{spent}使用"
+  "AI today: {spent} of {limit} used": "本日のAI：{limit}のうち{spent}使用",
+  "Free and ready now.": "無料で、すぐ使えます。",
+  "Comes with {plan}": "{plan}で使えます",
+  "Another app comes with {plan}": "{plan}ならアプリをもう1つ使えます",
+  "No room for another app": "これ以上アプリを追加できません",
+  "Start free on Camel's app. You can switch later.": "まずはCamelのアプリで無料で始められます。あとで切り替えられます。",
+  "Unlimited AI and no plan limits.": "AIは無制限で、プランの制限もありません。",
+  "Off on all your bots. Your account has no limits.": "すべてのボットでオフです。このアカウントには制限がありません。",
+  "AI this month: {spent} credits": "今月のAI：{spent}クレジット",
+  "No limits on bots, servers or AI.": "ボット、サーバー、AIに制限はありません。"
 }

@@ -1,3 +1,4 @@
+import { isFounder } from "../app/founders.ts";
 import type { TierGates } from "../app/tier-gates.ts";
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, createPageGuardState, pageKit, pageScope, publicPageScope, refusePublicPreview, type PageGuardState } from "./page-routes.ts";
@@ -1235,16 +1236,24 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       clearTimeout(timer);
     }
   };
-  /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
+  /** /api/me reads the account, credits and own apps together. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
-    const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    const [account, credits, usage] = await Promise.all([
+      auth.account(user.id, change), creditsOf(user.id),
+      config.apps?.usage(user.id).catch(error => {
+        console.error(JSON.stringify({ type: "own_apps_read_failed", user: user.id, error: error instanceof Error ? error.message : String(error) }));
+      }),
+    ]);
     const tier: PlanTier = credits?.plan?.tier ?? (config.tierGates ? await config.tierGates.tierOf(user.id, { wallet: credits }) : "free");
+    const limits = tierLimits(tier);
     const sharedActivity = config.sharedActivity?.() ?? false;
     if (!config.creators?.covered(user.id)) {
       delete account.creator;
       account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);
     }
-    return ok(S.Me, { ...user, ...account, tier, tierLimits: tierLimits(tier), sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
+    return ok(S.Me, { ...user, ...account, tier, tierLimits: limits, ...(isFounder(user.id) ? { unlimited: true } : {}),
+      ...(usage ? { ownApps: { ...usage, limit: config.tierGates?.covered(user.id) ? limits.maxByobApps : null } } : {}),
+      sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
@@ -2459,7 +2468,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/credits", summary: "The signed-in user's credit ledger, read from camelRun: paid balance and its lots, today's free pools, spend per pool and resource, the last 30 days, and the history of entries (newest first, paged)", query: { range: "day (default: per hour, the last 24 hours) or week (per day, the last 7)", before: "The previous page's history.next" }, response: S.CreditLedger },
   { method: "GET", path: "/api/referrals", summary: "The signed-in user's referral link, counts and display names", response: S.Referrals },
   { method: "GET", path: "/api/referrals/invite/{code}", summary: "Public invite lookup; 404 for an unknown, disabled or inactive link; 429 past 30 requests per client per minute", response: S.ReferralInvite },
-  { method: "GET", path: "/api/me", summary: "The signed-in user and whether Camel's shared app has Discord Activities on", response: S.Me },
+  { method: "GET", path: "/api/me", summary: "The signed-in user, their own Discord app usage and limit, and whether Camel's shared app has Discord Activities on", response: S.Me },
   { method: "PATCH", path: "/api/me", summary: "Change the signed-in user's settings: notifyOffline, notifyTips, notifyReferrals, notifyCreditsLow and preferredLocale (each only when given)", body: S.UpdateMe, response: S.Me },
   {
     method: "POST", path: "/api/me/terms", body: S.AgreeToTerms, response: S.Me,
@@ -2480,7 +2489,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     method: "POST", path: "/api/me/announcement", body: S.AnnouncementEvent, response: S.AnnouncementRecorded,
     summary: "What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. Returns recorded: whether this action was recorded now. A window opens only after shown returns recorded: true",
   },
-  { method: "POST", path: "/api/me/paywall", body: S.PaywallEvent, response: S.Ok, summary: "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product" },
+  { method: "POST", path: "/api/me/paywall", body: S.PaywallEvent, response: S.Ok, summary: "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product and placement" },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },
   {
     method: "POST", path: "/api/me/email/code", body: S.EmailCodeRequest, response: S.EmailCodeSent,

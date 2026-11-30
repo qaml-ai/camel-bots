@@ -553,7 +553,7 @@ class ManagedCallWorker {
       if (this.closed || this.leavingLocally || !this.connected) return;
       if (this.hasHumanInChannel()) return;
       log("voice_v2_empty", { session: this.session, app: this.app, guild: this.guild, channel: this.channelId });
-      this.leaveLocally("idle");
+      this.leaveLocally("empty");
     }, this.emptyCallMs);
     this.emptyTimer.unref?.();
   }
