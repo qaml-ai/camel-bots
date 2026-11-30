@@ -10,6 +10,7 @@
  * leave one channel alone).
  */
 
+import { tierLimitMessage } from "../../app/tier-gates.ts";
 import type { Snowflake } from "../../types.ts";
 import { ComponentType, OptionType, Permissions } from "../api.ts";
 import { ALL_CHANNELS } from "../directory.ts";
@@ -117,7 +118,7 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
       if (code === "invalid_request") return `${bot.name} can't live here: bots go in text and announcement channels it can see.`;
       if (code === "draft_invalid") return `${bot.name} isn't ready to go live yet. ${message}`;
       // Our own refusals are for people; anything else is logged by the caller.
-      if (status !== null && status < 500) return message;
+      if (status !== null && status < 500) return tierLimitMessage(error, bots.publicUrl);
       throw error;
     }
     const added = all

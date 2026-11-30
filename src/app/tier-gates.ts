@@ -16,6 +16,20 @@ export class TierLimitError extends ApiError {
   }
 }
 
+/** Discord and MCP show the upgrade link only to someone who can use it. */
+export function tierLimitMessage(error: unknown, publicUrl: string): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return error instanceof TierLimitError && !error.tierLimit.editor && error.tierLimit.upgradeTier
+    ? `${message} See plans at ${publicUrl.replace(/\/+$/, "")}/credits.`
+    : message;
+}
+
+export const LIVE_BOT_SQL = "not b.paused and exists (select 1 from bot_releases r where r.bot = b.bot)";
+
+export async function lockLiveBots(sql: Sql, owner: string) {
+  await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`live-bots:${owner}`]);
+}
+
 export async function resolveDbPlanTier(db: Db | Sql, owner: string): Promise<PlanTier> {
   const plan = await activeDiscordPlan(db, owner);
   return plan ? tierOfProduct(plan.product) : "free";
@@ -57,38 +71,56 @@ export class TierGates {
     return resolveDbPlanTier(sql, owner);
   }
 
-  private check(resource: CountedResource, owner: string, bot: string | null, tier: PlanTier, current: number, adding = 1) {
-    const detail = tierLimitCounts(resource, tier, current, adding);
-    if (!detail) return;
-    limitHit(`tier_${resource}`, bot, owner, detail.limit);
+  // An omitted actor is a system operation. A null actor is an unidentified public installer.
+  private async refuse(detail: TierLimitDetail, owner: string, bot: string | null, sql: Db | Sql, actor?: string | null): Promise<never> {
+    limitHit(`tier_${detail.resource}`, bot, owner, detail.limit);
+    if (actor !== undefined && actor !== owner) {
+      const editor = actor && bot && (await sql.query("select 1 from bot_collaborators where bot = $1 and person = $2", [bot, actor])).rowCount;
+      if (!editor) throw new ApiError(409, "bot_at_limit", detail.resource === "server" ? "This bot can't join more servers right now." : "This bot can't take on more right now.");
+      detail.editor = true;
+    }
     throw new TierLimitError(detail, tierLimitWords(detail)!);
   }
 
-  async assertCanCreateBot(owner: string, sql: Db | Sql = this.options.db) {
-    if (!this.covered(owner)) return;
-    const { rows: [row] } = await sql.query("select count(*)::int as n from app_bots where owner = $1 and not paused", [owner]);
-    this.check("bot", owner, null, await this.tierOf(owner, { sql }), row.n);
+  async check(resource: CountedResource, owner: string, bot: string | null, tier: PlanTier, current: number, adding = 1, sql: Db | Sql = this.options.db, actor?: string | null) {
+    const detail = tierLimitCounts(resource, tier, current, adding);
+    if (detail) await this.refuse(detail, owner, bot, sql, actor);
   }
 
-  async assertCanUnpauseBot(owner: string, bot: string, sql: Db | Sql = this.options.db) {
-    if (!this.covered(owner)) return;
-    const { rows: [row] } = await sql.query("select count(*)::int as n from app_bots where owner = $1 and not paused and bot <> $2", [owner, bot]);
-    this.check("bot", owner, bot, await this.tierOf(owner, { sql }), row.n);
+  private async checkLiveBots(owner: string, bot: string, sql: Db | Sql, actor?: string) {
+    const { rows: [row] } = await sql.query(`select count(*)::int as n from app_bots b where b.owner = $1 and b.bot <> $2 and ${LIVE_BOT_SQL}`, [owner, bot]);
+    await this.check("bot", owner, bot, await this.tierOf(owner, { sql }), row.n, 1, sql, actor);
+  }
+
+  /** In the release transaction, serialize with transfers and resumes before checking the first release. */
+  async assertCanGoLive(bot: string, transaction?: Sql, actor?: string) {
+    if (!this.enabled) return;
+    const sql = transaction ?? this.options.db;
+    const { rows: [b] } = await sql.query(`select owner, paused from app_bots where bot = $1${transaction ? " for no key update" : ""}`, [bot]);
+    if (!b || b.paused || !this.covered(b.owner)) return;
+    if ((await sql.query("select 1 from bot_releases where bot = $1", [bot])).rowCount) return;
+    if (transaction) await lockLiveBots(transaction, b.owner);
+    await this.checkLiveBots(b.owner, bot, sql, actor);
+  }
+
+  async assertCanUnpauseBot(owner: string, bot: string, sql: Db | Sql = this.options.db, actor?: string) {
+    if (!this.covered(owner) || !(await sql.query("select 1 from bot_releases where bot = $1", [bot])).rowCount) return;
+    await this.checkLiveBots(owner, bot, sql, actor);
   }
 
   async assertCanConnectByobApp(owner: string, currentCount: number, sql: Db | Sql = this.options.db) {
-    if (this.covered(owner)) this.check("byob", owner, null, await this.tierOf(owner, { sql }), currentCount);
+    if (this.covered(owner)) await this.check("byob", owner, null, await this.tierOf(owner, { sql }), currentCount);
   }
 
-  async assertCanBindNewServer(owner: string, bot: string, guild: string, sql: Db | Sql = this.options.db) {
+  async assertCanBindNewServer(owner: string, bot: string, guild: string, sql: Db | Sql = this.options.db, actor?: string | null) {
     if (!this.covered(owner)) return;
     const tier = await this.tierOf(owner, { sql });
     if (tierLimits(tier).maxServersPerBot === null) return;
     const { rows: [row] } = await sql.query("select count(distinct guild)::int as n from discord_bindings where bot = $1 and guild <> $2", [bot, guild]);
-    this.check("server", owner, bot, tier, row.n);
+    await this.check("server", owner, bot, tier, row.n, 1, sql, actor);
   }
 
-  async assertCanEnablePublicLink(owner: string, bot: string, sql: Db | Sql = this.options.db) {
+  async assertCanEnablePublicLink(owner: string, bot: string, sql: Db | Sql = this.options.db, actor?: string) {
     if (!this.covered(owner)) return;
     const tier = await this.tierOf(owner, { sql });
     if (tierLimits(tier).publicLinksAllowed) return;
@@ -96,16 +128,15 @@ export class TierGates {
       resource: "public_link", tier, requiredTier: "pro", limit: 0, current: 0,
       adding: 1, needed: 1, upgradeTier: "pro", upgradeNeeded: 0,
     };
-    limitHit("tier_public_link", bot, owner, detail.limit);
-    throw new TierLimitError(detail, tierLimitWords(detail)!);
+    await this.refuse(detail, owner, bot, sql, actor);
   }
 
-  async assertCanAddSchedule(owner: string, bot: string, currentCount: number, adding = 1, sql: Db | Sql = this.options.db) {
-    if (adding > 0 && this.covered(owner)) this.check("schedule", owner, bot, await this.tierOf(owner, { sql }), currentCount, adding);
+  async assertCanAddSchedule(owner: string, bot: string, currentCount: number, adding = 1, sql: Db | Sql = this.options.db, actor?: string) {
+    if (adding > 0 && this.covered(owner)) await this.check("schedule", owner, bot, await this.tierOf(owner, { sql }), currentCount, adding, sql, actor);
   }
 
   /** Check the final repeating schedules. A manifest can also take over a dynamic schedule's name. */
-  async assertManifestSchedules(bot: string, names: readonly string[], sql: Db | Sql = this.options.db) {
+  async assertManifestSchedules(bot: string, names: readonly string[], sql: Db | Sql = this.options.db, actor?: string) {
     const wanted = [...new Set(names)].filter(name => name !== "core:sweep");
     if (!this.enabled || !wanted.length) return;
     const { rows: [row] } = await sql.query(`select b.owner,
@@ -113,17 +144,17 @@ export class TierGates {
       count(*) filter (where s.source = 'dynamic' and (s.guild is not null or s.name <> all($2::text[])))::int as dynamic
       from app_bots b left join bot_schedules s on s.bot = b.bot and s.name <> 'core:sweep' and s.source in ('manifest', 'dynamic')
       where b.bot = $1 group by b.owner`, [bot, wanted]);
-    if (row && wanted.length > row.staying) await this.assertCanAddSchedule(row.owner, bot, row.dynamic + row.staying, wanted.length - row.staying, sql);
+    if (row && wanted.length > row.staying) await this.assertCanAddSchedule(row.owner, bot, row.dynamic + row.staying, wanted.length - row.staying, sql, actor);
   }
 
-  async assertCanAddCustomPages(owner: string, bot: string, nextPaths: readonly string[], existingPaths: ReadonlySet<string>) {
+  async assertCanAddCustomPages(owner: string, bot: string, nextPaths: readonly string[], existingPaths: ReadonlySet<string>, actor?: string) {
     if (!this.covered(owner)) return;
     const tier = await this.tierOf(owner);
     const { exceeded, current, added } = exceedsCustomPageLimit(nextPaths, existingPaths, tierLimits(tier).maxPagesPerBot);
-    if (exceeded) this.check("page", owner, bot, tier, current, added.length);
+    if (exceeded) await this.check("page", owner, bot, tier, current, added.length, this.options.db, actor);
   }
 
   async assertCanInviteCollaborator(owner: string, bot: string, currentCount: number, sql: Db | Sql = this.options.db) {
-    if (this.covered(owner)) this.check("collaborator", owner, bot, await this.tierOf(owner, { sql }), currentCount);
+    if (this.covered(owner)) await this.check("collaborator", owner, bot, await this.tierOf(owner, { sql }), currentCount);
   }
 }

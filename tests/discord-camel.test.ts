@@ -1,5 +1,7 @@
 // `/camel` (src/discord/camel): the command's sync, its handler (answers, deferral, autocomplete), and `/camel add` and
 // `/camel remove`'s checks, against a fake camel bots and Discord faked at its HTTP boundary.
+import { TierLimitError } from "../src/app/tier-gates.ts";
+import { tierLimitCounts, tierLimitWords } from "../src/shared/tier-limit-words.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -160,6 +162,20 @@ test("/camel create still passes the user, channel and idea to the builder besid
   assert.deepEqual(calls, [[BO, CHANNEL, "A trivia bot", GUILD, "es-419"]]);
   await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "create", [], { user: BO, guild: false }));
   assert.deepEqual(calls.at(-1), [BO, CHANNEL, undefined, null, undefined]);
+});
+
+test("/camel add links the owner to plans only when an upgrade helps", async () => {
+  const { bots } = fakeBots();
+  bots.publicUrl = "https://bots.test/";
+  for (const [tier, editor] of [["free", false], ["free", true], ["pro", false]] as const) {
+    const detail = tierLimitCounts("bot", tier, tier === "pro" ? 10 : 1)!;
+    if (editor) detail.editor = true;
+    const message = tierLimitWords(detail)!;
+    bots.add = async () => { throw new TierLimitError(detail, message); };
+    const handle = createCamelHandler({ subcommands: [addCommand(bots)], rest });
+    const reply = await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value: "mochi1" }]));
+    assert.equal(reply.data.content, tier === "free" && !editor ? message + " See plans at https://bots.test/credits." : message);
+  }
 });
 
 test("/camel add: the invoker's own bots only, in a server, with Manage Server, Manage Channels or Administrator", async () => {

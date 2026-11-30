@@ -27,6 +27,7 @@ export const ApiErrorBody = z.object({
   error: z.object({
     code: z.string().describe("Transfer send and accept return 409 discord_unavailable when Discord cannot verify the app team."), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
     resource: z.enum(TIER_RESOURCES).optional(), tier: z.enum(PLAN_TIERS).optional(),
+    editor: z.boolean().optional().describe("tier_limit: an editor's change, refused on the bot owner's plan; only the owner can upgrade"),
     requiredTier: z.enum(["plus", "pro"]).nullable().optional(), current: z.number().int().optional(),
     adding: z.number().int().optional().describe("How many the refused change adds."),
     needed: z.number().int().optional().describe("How many to pause or remove to make room on the current plan."),
@@ -261,10 +262,11 @@ export const NewWebhook = z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,
 
 const TransferPerson = z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable() });
 const TransferDirection = z.enum(["outgoing", "incoming"]);
-export const TransferProblem = z.object({ code: z.enum(["name_taken", "over_feeds", "over_twitch", "over_webhooks", "not_on_app_team", "voice_live", "made_with_renewing", "over_apps", "too_soon"]),
-  count: z.number().int().optional(), limit: z.number().int().optional(),
+export const TransferProblem = z.object({ code: z.enum(["name_taken", "over_feeds", "over_twitch", "over_webhooks", "not_on_app_team", "voice_live", "made_with_renewing", "over_apps", "too_soon", "plan_live_bots", "plan_apps"]),
+  tier: z.enum(PLAN_TIERS).optional().describe("Incoming plan problems only. The recipient's tier."),
+  count: z.number().int().optional().describe("For plan problems, the recipient's current count before the transfer. For other caps, the total including this bot."), limit: z.number().int().optional(),
   scope: z.enum(["all", "others"]).optional().describe("Incoming over_feeds and over_twitch only. The account-wide cap or the cap for other people's servers and DMs."),
-  adds: z.number().int().optional().describe("Incoming cap problems only. This bot’s contribution to count under the applicable limit."),
+  adds: z.number().int().optional().describe("Incoming cap problems only. How many the transfer adds under the applicable limit."),
 }).meta({ id: "TransferProblem" });
 export const BotTransfer = z.object({
   id: z.string(), direction: TransferDirection, from: TransferPerson, to: TransferPerson,
@@ -278,7 +280,7 @@ export const BotTransfer = z.object({
     madeWithReturns: z.boolean().optional().describe("Incoming only. A hidden Made with camelAI line would show again if the recipient accepted now."),
   }).describe("Current facts about the transfer, visible to its sender and recipient."),
 }).meta({ id: "BotTransfer" });
-export const TransferCheck = z.object({ problems: z.array(z.object({ code: z.enum(["name_taken", "not_on_app_team", "too_soon", "voice_live", "made_with_renewing"]) })) }).meta({ id: "TransferCheck" });
+export const TransferCheck = z.object({ problems: z.array(z.object({ code: z.enum(["name_taken", "not_on_app_team", "too_soon", "voice_live", "made_with_renewing", "plan_live_bots", "plan_apps"]) })) }).meta({ id: "TransferCheck" });
 export const SendTransfer = z.object({ to: z.string().min(1), confirm: z.string() }).meta({ id: "SendTransfer" });
 export const AnswerTransfer = z.object({ id: z.string().min(1) }).meta({ id: "AnswerTransfer" });
 export const SentTransfer = z.object({ transfer: BotTransfer }).meta({ id: "SentTransfer" });

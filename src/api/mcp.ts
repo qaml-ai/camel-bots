@@ -12,6 +12,7 @@ import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, led, type Bu
 import { creditRefused, creditStopped, refusedAtStart } from "../app/credits.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
+import { tierLimitMessage } from "../app/tier-gates.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
 import type { Brief } from "./bot-managers.ts";
@@ -1034,7 +1035,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     } catch (error) {
       if (error instanceof ToolError || error instanceof ApiError) {
         logged("tool_error", { code: error.code });
-        return { content: [{ type: "text", text: error.message }], isError: true };
+        return { content: [{ type: "text", text: tierLimitMessage(error, publicUrl) }], isError: true };
       }
       logged("failed");
       console.error(JSON.stringify({ type: "mcp_tool_failed", tool: name, owner: owner.id, error: (error as Error).message }));

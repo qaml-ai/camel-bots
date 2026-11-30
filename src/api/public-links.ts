@@ -224,7 +224,7 @@ export class PublicLinks {
       if (reset && row.app) throw new ApiError(409, "link_fixed", `${row.name}'s own app gives this link to Discord, so it can't change.`);
       if (why && !reset) throw refusal(why, row.name);
       if (!reset && row.on !== true && camelLinkRefused(row)) throw new ApiError(409, "name_reserved", OWN_APP_PUBLIC_NAME_RESERVED);
-      if (!reset && row.on !== true) await this.options.tierGates?.assertCanEnablePublicLink(row.owner, bot, sql);
+      if (!reset && row.on !== true) await this.options.tierGates?.assertCanEnablePublicLink(row.owner, bot, sql, user);
       for (;;) {
         await sql.query("savepoint public_code");
         try {
@@ -382,7 +382,10 @@ export class PublicLinks {
   }
   async bind(code: string, guild: string, channel: string, auto = false, grant?: { expires: number; permissions: bigint }) {
     const row = await this.live(code);
-    const added = await this.options.bots.bind(row.bot, guild, channel, { auto, public: true, save: locked => this.locked(row.bot, async sql => {
+    // The verified installer is on the pending grant, including when they return on the channel picker's second page.
+    const installer = grant && (await this.db.query<{ added_by: string | null }>(`select added_by from bot_public_adds
+      where code = $1 and guild = $2 and expires = $3 and expires > $4`, [code, guild, grant.expires, Date.now()])).rows[0]?.added_by;
+    const added = await this.options.bots.bind(row.bot, guild, channel, { auto, public: true, by: installer ?? undefined, save: locked => this.locked(row.bot, async sql => {
       await this.allowed(code, guild, sql);
       const { rows: [pending] } = await sql.query(`delete from bot_public_adds where code = $1 and guild = $2 and expires = $3
         and expires > $4 returning added_by, added_by_name, permissions, capabilities`, [code, guild, grant?.expires ?? 0, Date.now()]);
