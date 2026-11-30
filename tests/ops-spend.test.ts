@@ -2,7 +2,7 @@
 // camelRun at its HTTP API. camel-builder's spend is read from camelRun's end-user credits (the person's "builder"
 // bucket) as messages come and by the watcher while the day lasts; camelRun's meter is kept per day; the days before are rebuilt from
 // camel-builder's history; and the tool splits each day's total by what it went to, each dollar once, the rest "other".
-import { test, after } from "node:test";
+import { test, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -39,7 +39,11 @@ discord.handler = async req => {
   return undefined;
 };
 
-const { pool } = await testDatabase();
+// Yesterday's spend can close once the watcher's grace period after midnight has elapsed.
+const fixtureNow = new Date("2026-11-15T12:00:00Z");
+const { pool } = await testDatabase({ now: fixtureNow });
+mock.timers.enable({ apis: ["Date"], now: fixtureNow });
+after(() => mock.timers.reset());
 const db = pool();
 const node: BotsNode = await createNode({
   node: "ops-spend-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
@@ -84,8 +88,8 @@ const eveAgent = () => camelRun.agent(userAgentKey(publicUrl, EVE.id))!;
 
 /** Resolve once `predicate` holds, asking again every 20 ms (fails after `timeoutMs`). */
 const eventually = async (predicate: () => Promise<boolean>, timeoutMs = 5000) => {
-  for (const deadline = Date.now() + timeoutMs; !(await predicate()); await new Promise(resolve => setTimeout(resolve, 20))) {
-    if (Date.now() > deadline) throw new Error("timed out");
+  for (const deadline = performance.now() + timeoutMs; !(await predicate()); await new Promise(resolve => setTimeout(resolve, 20))) {
+    if (performance.now() > deadline) throw new Error("timed out");
   }
 };
 /** The UTC day `n` days back (YYYY-MM-DD), and the same in SQL. */

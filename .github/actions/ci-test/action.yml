@@ -30,8 +30,14 @@ runs:
           gcc -O2 -Wall -Wextra -Werror -static -o /tmp/launcher sandbox/launcher.c -lseccomp && rm -f /tmp/launcher
         fi
     - if: inputs.shard == 1
+      name: Verify workerd and run its required E2E suite
       shell: bash
-      run: WORKERD_BIN="$(pwd)/node_modules/.bin/workerd" npm --prefix workerd run verify
+      env:
+        WORKERD_E2E: required
+        WORKERD_BIN: ${{ github.workspace }}/node_modules/.bin/workerd
+      run: |
+        npm --prefix workerd run verify
+        node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/workerd-e2e.test.ts
     - if: inputs.shard == 1
       shell: bash
       run: node --test scripts/ci-reuse.test.cjs
