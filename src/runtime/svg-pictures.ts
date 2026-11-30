@@ -2,9 +2,10 @@ import type { BotImageAssets } from "../api/image-assets.ts";
 import type { PagePictures } from "../api/page-pictures.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import type { BotHost, SvgPicture } from "../types.ts";
-import { IMAGE_RENDER_LIMITS, checkSvgBytes, decodeXmlEntities } from "./image-render.ts";
+import { IMAGE_RENDER_LIMITS, checkSvgBytes } from "./image-render.ts";
 import { imageInfo } from "./image-info.ts";
 import { pictureType } from "./picture.ts";
+import { decodeXmlEntities, svgHrefs } from "./svg-scan.ts";
 
 export const SVG_PICTURE_LIMITS = Object.freeze({ refs: 16, bytes: 8 * 1024 * 1024, avatarBytes: 1024 * 1024, avatarMs: 3_000 });
 
@@ -68,54 +69,6 @@ export async function fetchDiscordPicture(url: string, fetchImpl: typeof fetch):
 // One opaque gray pixel when Discord can't serve either avatar.
 const GRAY_PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaOkDAAMaAZMGJ77KAAAAAElFTkSuQmCC";
 
-function afterMarkup(svg: string, pos: number, declaration: boolean): number {
-  let brackets = 0;
-  while (pos < svg.length) {
-    const ch = svg[pos++];
-    if (ch === '"' || ch === "'") {
-      const end = svg.indexOf(ch, pos);
-      if (end < 0) break;
-      pos = end + 1;
-    } else if (declaration && ch === "[") brackets++;
-    else if (declaration && ch === "]" && brackets) brackets--;
-    else if (ch === ">" && !brackets) return pos;
-  }
-  return svg.length;
-}
-
-/** Quoted href values, with offsets into the original SVG. sanitizeSvg checks the markup itself. */
-export function* svgHrefs(svg: string) {
-  const tagName = /<([A-Za-z0-9_.:-]+)/y;
-  const attribute = /\s+([^\s=/>"'<]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|[^\s"'<>]+))?/y;
-  let pos = 0;
-  while ((pos = svg.indexOf("<", pos)) !== -1) {
-    const terminator = svg.startsWith("<!--", pos) ? "-->" : svg.startsWith("<![CDATA[", pos) ? "]]>" : svg.startsWith("<?", pos) ? "?>" : null;
-    if (terminator) {
-      const end = svg.indexOf(terminator, pos + (terminator === "-->" ? 4 : 2));
-      if (end < 0) return;
-      pos = end + terminator.length;
-      continue;
-    }
-    tagName.lastIndex = pos;
-    const tag = tagName.exec(svg)?.[1];
-    if (!tag) {
-      pos = afterMarkup(svg, pos + 1, svg[pos + 1] === "!");
-      continue;
-    }
-    pos = tagName.lastIndex;
-    attribute.lastIndex = pos;
-    let attr: RegExpExecArray | null;
-    while ((attr = attribute.exec(svg)) !== null) {
-      pos = attribute.lastIndex;
-      const value = attr[2] ?? attr[3];
-      if (value !== undefined && /(?:^|:)href$/.test(attr[1])) {
-        yield { tag, value, start: pos - 1 - value.length, end: pos - 1 };
-      }
-    }
-    pos = afterMarkup(svg, pos, false);
-  }
-}
-
 function pictureRef(value: string): { key: string; fallback?: string } | null {
   if (value.startsWith("asset:")) {
     const name = value.slice(6);
@@ -151,7 +104,8 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
   const originalBytes = checkSvgBytes(svg);
   const refs = new Map<string, { uses: number; fallback?: string; uri: string }>();
   const replacements: Array<{ start: number; end: number; key: string }> = [];
-  for (const { tag, value, start, end } of svgHrefs(svg)) {
+  for (const { tag, value, start, end, quoted, spaced } of svgHrefs(svg)) {
+    if (!quoted || !spaced) continue;
     const ref = pictureRef(decodeXmlEntities(value).trim());
     if (!ref) continue;
     if (tag.split(":").pop() !== "image") throw new TypeError(`asset:, pic_ ids and Discord links work only in <image href>, not in <${tag}>.`);

@@ -17,6 +17,7 @@ import {
   type CodeExecutor,
 } from "../src/runtime/index.ts";
 import type { Guest } from "../src/runtime/codemode.ts";
+import { checkRenderOptions } from "../src/runtime/image-render.ts";
 import type { WireMessage } from "../src/runtime/rpc.ts";
 import { PRELUDE } from "../src/runtime/run.ts";
 import type { BotEvent, BotHost, BotVersion, OutgoingFile } from "../src/types.ts";
@@ -40,6 +41,104 @@ test("sanitizeSvg measures its byte limit in UTF-8 and accepts a host allowance"
   assert.throws(() => sanitizeSvg(svg, { maxBytes: bytes - 1 }), RangeError);
   assert.equal(sanitizeSvg(svg, { maxBytes: bytes }).toString(), svg);
   assert.throws(() => sanitizeSvg("<svg/>", { maxBytes: 0 }), RangeError);
+});
+
+test("sanitizeSvg refuses elements inside style and checks the CSS across comments and CDATA", () => {
+  const error = { name: "TypeError", message: "svg <style> must hold only CSS text: no elements inside it" };
+  for (const markup of ["<a>\\\\\\", "<a>&#1;", "<a>xxx", "<a/>x", "</g>", "<script/>", "<svg:style/>"]) {
+    const end = "</style></svg>";
+    const svg = `<svg><style>${markup}`.padEnd(IMAGE_RENDER_LIMITS.svgBytes - end.length) + end;
+    const start = performance.now();
+    assert.throws(() => sanitizeSvg(svg), error);
+    assert.ok(performance.now() - start < 2_000);
+  }
+  const css = "<svg><style>p{fill:u<!-- removed --><![CDATA[rl(#a)]]>}</style></svg>";
+  assert.equal(sanitizeSvg(css).toString(), css.replace("<!-- removed -->", ""));
+  assert.throws(() => sanitizeSvg("<svg><style>@im<!-- removed --><![CDATA[port 'x']]></style></svg>"), /@import/);
+  assert.throws(() => sanitizeSvg("<svg><style>@import 'x'"), /@import/);
+});
+
+test("sanitizeSvg counts style text across elements and CDATA", () => {
+  const half = "é".repeat(32_768);
+  const over = { name: "RangeError", message: "svg <style> text is 65537 characters; at most 65536 (64 KiB) in one SVG" };
+  const one = `<svg><style>${half}${half}</style></svg>`;
+  assert.equal(sanitizeSvg(one).toString(), one);
+  assert.throws(() => sanitizeSvg(one.replace("</style>", "x</style>")), over);
+
+  const two = `<svg><style>${half}</style><style><!--skip--><![CDATA[${half}]]></style></svg>`;
+  assert.equal(sanitizeSvg(two).toString(), two.replace("<!--skip-->", ""));
+  assert.throws(() => sanitizeSvg(two.replace("]]>", "x]]>")), over);
+});
+
+test("style text, style attributes and presentation attributes use the same CSS URL rules", () => {
+  const contexts = [
+    (css: string) => `<svg><style>${css}</style></svg>`,
+    (css: string) => `<svg style="${css.replaceAll('"', "&quot;")}"/>`,
+    (css: string) => `<svg fill="${css.replaceAll('"', "&quot;")}"/>`,
+  ];
+  for (const context of contexts) {
+    for (const css of ["url(#a)", 'url("#a")', "URL ( '#a' )", "url(#a", "curl(x) _url(x)", "/* url(x) */ url(#a)"]) {
+      const svg = context(css);
+      assert.equal(sanitizeSvg(svg).toString(), svg);
+    }
+    for (const css of ['url("#a" x)', 'url("#a)', "url(", "url(https://evil.example/x", "/* unclosed url(x)", "url(#a) url(x)"]) {
+      assert.throws(() => sanitizeSvg(context(css)), /must not reference external resources/);
+    }
+  }
+});
+
+test("sanitizeSvg checks long CSS text and attributes within two seconds", () => {
+  const limit = IMAGE_RENDER_LIMITS.styleCharacters;
+  const urls = "url(#a) ";
+  const longUrls = urls.repeat(200_000 / urls.length);
+  const inputs = [
+    `<svg><style>${"/*x*/".repeat(Math.floor(limit / 5))}</style></svg>`,
+    `<svg><style>${"\\".repeat(limit)}</style></svg>`,
+    `<svg><style>${urls.repeat(limit / urls.length)}</style></svg>`,
+    `<svg style="${longUrls}"/>`,
+    `<svg fill="${longUrls}"/>`,
+  ];
+  for (const svg of inputs) {
+    const start = performance.now();
+    assert.equal(sanitizeSvg(svg).toString(), svg);
+    assert.ok(performance.now() - start < 2_000);
+  }
+  for (const open of ["url(", 'url("']) {
+    const svg = `<svg><style>${open.padEnd(limit, "x")}</style></svg>`;
+    const start = performance.now();
+    assert.throws(() => sanitizeSvg(svg), /must not reference external resources/);
+    assert.ok(performance.now() - start < 2_000);
+  }
+});
+
+test("sanitizeSvg accepts listed picture keys only as image hrefs", () => {
+  const imageKeys = new Set(["img_0"]);
+  for (const image of ['<image href="img_0"/>', '<image xlink:href="img_0"/>', '<svg:image href="img_0"/>', '<IMAGE X:HREF=" img&#95;0 "/>']) {
+    const svg = `<svg>${image}</svg>`;
+    assert.throws(() => sanitizeSvg(svg), /must only reference/);
+    assert.equal(sanitizeSvg(svg, { imageKeys }).toString(), svg);
+  }
+  for (const element of ['<image href="img_1"/>', '<use href="img_0"/>', '<feImage href="img_0"/>', '<a href="img_0"/>', '<image src="img_0"/>']) {
+    assert.throws(() => sanitizeSvg(`<svg>${element}</svg>`, { imageKeys }), /must only reference/);
+  }
+  for (const element of ['<image style="fill:url(img_0)"/>', '<image fill="url(img_0)"/>', '<style>p{fill:url(img_0)}</style>']) {
+    assert.throws(() => sanitizeSvg(`<svg>${element}</svg>`, { imageKeys }), /must not reference external resources/);
+  }
+});
+
+test("checkRenderOptions validates dimensions and trims background", () => {
+  assert.deepEqual(checkRenderOptions({}), {});
+  assert.deepEqual(checkRenderOptions({ width: 1, background: " red " }), { width: 1, background: "red" });
+  assert.deepEqual(checkRenderOptions({ width: 2048, height: 2048 }), { width: 2048, height: 2048 });
+  assert.deepEqual(checkRenderOptions({ height: 1, background: "a".repeat(64) }), { height: 1, background: "a".repeat(64) });
+  for (const field of ["width", "height"]) {
+    for (const value of [0, -1, 2049, 1.5, NaN, Infinity, null, "1"]) {
+      assert.throws(() => checkRenderOptions({ [field]: value }), { name: "RangeError", message: `${field} must be an integer from 1 to 2048` });
+    }
+  }
+  for (const background of ["", "   ", " ".repeat(64) + "x", 0, null]) {
+    assert.throws(() => checkRenderOptions({ background }), { name: "TypeError", message: "background must be a CSS color string (up to 64 characters)" });
+  }
 });
 
 test("renderSvgToPng renders crisp PNGs with text, gradients, clipPaths, inline data URIs, resizing, and background flattening", async () => {

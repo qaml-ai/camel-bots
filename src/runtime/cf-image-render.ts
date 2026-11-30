@@ -10,9 +10,9 @@
  */
 
 import { imageInfo } from "./image-info.ts";
-import { svgHrefs } from "./svg-pictures.ts";
+import { decodeXmlEntities, svgHrefs } from "./svg-scan.ts";
 import {
-  decodeXmlEntities,
+  checkRenderOptions,
   IMAGE_RENDER_LIMITS,
   normalizePngName,
   sanitizeSvg,
@@ -272,33 +272,14 @@ interface PreparedSvg {
 }
 
 function prepareSvgRender(svg: string, options: RenderSvgOptions, maxBytes?: number): PreparedSvg {
-  const width = options.width === undefined ? undefined : checkDimension(options.width, "width");
-  const height = options.height === undefined ? undefined : checkDimension(options.height, "height");
-  if (width !== undefined && height !== undefined && width * height > IMAGE_RENDER_LIMITS.maxPixels) {
-    throw new RangeError(
-      `Rendered image ${width}x${height} exceeds the ${IMAGE_RENDER_LIMITS.maxDimension}x${IMAGE_RENDER_LIMITS.maxDimension} limit`,
-    );
-  }
-  let background: string | undefined;
-  if (options.background !== undefined) {
-    if (
-      typeof options.background !== "string" ||
-      !options.background.trim() ||
-      options.background.length > IMAGE_RENDER_LIMITS.maxBackgroundChars
-    ) {
-      throw new TypeError(
-        `background must be a CSS color string (up to ${IMAGE_RENDER_LIMITS.maxBackgroundChars} characters)`,
-      );
-    }
-    background = options.background.trim();
-  }
+  const checked = checkRenderOptions(options);
   if (options.name !== undefined) {
     normalizePngName(options.name, "render.png");
   }
 
   const sanitizedBytes = sanitizeSvg(svg, { maxBytes });
   const sanitizedSvg = new TextDecoder().decode(sanitizedBytes);
-  return { sanitizedSvg, width, height, background };
+  return { sanitizedSvg, ...checked };
 }
 
 function validateRenderedPng(pngBytes: Uint8Array): RenderedPng {
@@ -406,8 +387,8 @@ function adaptSvgForServiceBinding(prepared: PreparedSvg): {
   const keys = new Map<string, string>();
   const parts: string[] = [];
   let pos = 0;
-  for (const { tag, value, start, end } of svgHrefs(svg)) {
-    if (tag.split(":").pop() !== "image") continue;
+  for (const { tag, value, start, end, quoted } of svgHrefs(svg)) {
+    if (!quoted || tag.split(":").pop() !== "image") continue;
     // As sanitizeSvg read it: entities decoded, trimmed.
     const raw = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i.exec(decodeXmlEntities(value).trim())?.[1];
     if (!raw) continue;

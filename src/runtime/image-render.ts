@@ -1,10 +1,16 @@
 import type sharp from "sharp";
 import { FILE_LIMITS } from "../discord/files.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { decodeXmlEntities, scanSvg, type SvgAttribute } from "./svg-scan.ts";
+
+export { decodeXmlEntities } from "./svg-scan.ts";
 
 /** Limits for deterministic local image rendering (`ctx.images.renderSvg` and `ctx.images.encodePng`). */
 export const IMAGE_RENDER_LIMITS = Object.freeze({
   /** Maximum UTF-8 byte length of an SVG input string (256 KiB). */
   svgBytes: 256 * 1024,
+  /** Maximum total characters of text in all <style> elements. */
+  styleCharacters: 64 * 1024,
   /** Maximum width or height in pixels for rendered/encoded PNGs. */
   maxDimension: 2048,
   /** Maximum pixel count (2048 * 2048). */
@@ -79,30 +85,20 @@ export function normalizePngName(name: unknown, fallback: string): string {
   return withExt;
 }
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
-  colon: ":", tab: "\t", newline: "\n", nbsp: " ",
-};
-
-/** Decode XML numeric and common named character references (used to prevent entity-obfuscated URLs). */
-export function decodeXmlEntities(value: string): string {
-  return value.replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));/g, (whole, hex?: string, dec?: string, named?: string) => {
-    if (hex !== undefined) {
-      const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
-    }
-    if (dec !== undefined) {
-      const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
-    }
-    return named && Object.hasOwn(NAMED_ENTITIES, named.toLowerCase()) ? NAMED_ENTITIES[named.toLowerCase()]! : whole;
-  });
-}
-
 /** Strip CSS comments and decode CSS backslash escapes so `u\72l(...)` or `@\69mport` cannot bypass checks. */
 function normalizeCss(css: string): string {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  return withoutComments
+  const parts: string[] = [];
+  let pos = 0;
+  for (;;) {
+    const start = css.indexOf("/*", pos);
+    if (start < 0) break;
+    const end = css.indexOf("*/", start + 2);
+    if (end < 0) break;
+    parts.push(css.slice(pos, start));
+    pos = end + 2;
+  }
+  parts.push(css.slice(pos));
+  return parts.join("")
     .replace(/\\(?:\r\n|[\r\n\f])/g, "")
     .replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?|\\([\s\S])/g, (_whole, hex?: string, literal?: string) => {
       if (hex !== undefined) {
@@ -138,17 +134,46 @@ function checkCssBlock(rawCss: string, where: string): void {
   if (/@import\b/i.test(css)) {
     throw new TypeError(`${where} must not use @import`);
   }
-  const urlRe = /\burl\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = urlRe.exec(css)) !== null) {
-    const target = match[1] ?? match[2] ?? match[3] ?? "";
-    if (!isSafeSvgRef(target)) {
+  checkCssUrls(css, where);
+}
+
+function checkCssUrls(css: string, where: string): void {
+  const url = /\burl\s*\(\s*/gi;
+  const next = new Map<string, number>();
+  // A quoted target can contain ')'. Keep each lookahead until the cursor passes it.
+  function findNext(ch: string, from: number): number {
+    const cached = next.get(ch);
+    if (cached !== undefined && cached >= from) return cached;
+    const found = css.indexOf(ch, from);
+    const end = found < 0 ? css.length : found;
+    next.set(ch, end);
+    return end;
+  }
+
+  while (url.exec(css)) {
+    let start = url.lastIndex;
+    let end = findNext(")", start);
+    let close = end;
+    const quote = css[start];
+    if (quote === '"' || quote === "'") {
+      const quoteEnd = findNext(quote, start + 1);
+      let afterQuote = quoteEnd + 1;
+      while (afterQuote < css.length && /\s/.test(css[afterQuote]!)) afterQuote++;
+      if (css[afterQuote] === ")") {
+        start++;
+        end = quoteEnd;
+        close = afterQuote;
+      }
+    }
+    if (!isSafeSvgRef(css.slice(start, end))) {
       throw new TypeError(`${where} must not reference external resources: only #fragment and inline data:image/(png|jpeg|webp|gif);base64,... are allowed`);
     }
+    url.lastIndex = close + 1;
   }
 }
 
-function checkAttribute(rawName: string, rawValue: string): void {
+function checkAttribute(attr: SvgAttribute, imageKeys?: ReadonlySet<string>): void {
+  const { name: rawName, value: rawValue } = attr;
   const lower = rawName.toLowerCase();
   const colon = lower.lastIndexOf(":");
   const local = colon >= 0 ? lower.slice(colon + 1) : lower;
@@ -161,6 +186,7 @@ function checkAttribute(rawName: string, rawValue: string): void {
   }
 
   if (local === "href" || local === "src") {
+    if (local === "href" && attr.local === "image" && imageKeys?.has(decodeXmlEntities(rawValue).trim())) return;
     if (!isSafeSvgRef(rawValue)) {
       const hint = local === "href" ? " (asset:NAME, pic_ ids and Discord avatar links work in <image href>)" : "";
       throw new TypeError(`svg ${rawName} must only reference #fragment or inline data:image/(png|jpeg|webp|gif);base64,... data URIs${hint}`);
@@ -176,14 +202,7 @@ function checkAttribute(rawName: string, rawValue: string): void {
   // Presentation attributes like fill="url(#grad)", clip-path="url(#c)", filter="url(#f)".
   if (rawValue.includes("(") || rawValue.includes("\\") || rawValue.includes("&#")) {
     const normalized = normalizeCss(decodeXmlEntities(rawValue));
-    const urlRe = /\burl\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
-    let match: RegExpExecArray | null;
-    while ((match = urlRe.exec(normalized)) !== null) {
-      const target = match[1] ?? match[2] ?? match[3] ?? "";
-      if (!isSafeSvgRef(target)) {
-        throw new TypeError(`svg ${rawName} must not reference external resources: only #fragment and inline data:image/(png|jpeg|webp|gif);base64,... are allowed`);
-      }
-    }
+    checkCssUrls(normalized, `svg ${rawName}`);
   }
 }
 
@@ -201,153 +220,69 @@ export function checkSvgBytes(svg: string, maxBytes: number = IMAGE_RENDER_LIMIT
  * Uses a quote-aware scanner (no naive regex tag matching) to prevent SSRF, LFI, XXE, and DoS.
  * Returns UTF-8 bytes with XML comments stripped.
  */
-export function sanitizeSvg(svg: string, options: { maxBytes?: number } = {}): Buffer {
+export function sanitizeSvg(svg: string, options: { maxBytes?: number; imageKeys?: ReadonlySet<string> } = {}): Buffer {
   if (typeof svg !== "string") throw new TypeError("svg must be a string");
   if (svg.includes("\0")) throw new TypeError("svg must not contain null bytes");
   if (!svg.trim()) throw new TypeError("svg must not be empty");
   checkSvgBytes(svg, options.maxBytes ?? IMAGE_RENDER_LIMITS.svgBytes);
 
   const out: string[] = [];
-  const len = svg.length;
-  let i = 0;
+  let copyFrom = 0;
   let hasSvgRoot = false;
-  let inStyle = false;
-  let styleBuf = "";
+  let style: string[] | undefined;
+  let styleCharacters = 0;
+  const nestedStyleError = "svg <style> must hold only CSS text: no elements inside it";
 
-  const push = (chunk: string) => {
-    out.push(chunk);
-    if (inStyle) styleBuf += chunk;
-  };
-
-  while (i < len) {
-    const lt = svg.indexOf("<", i);
-    if (lt === -1) {
-      push(svg.slice(i));
-      break;
-    }
-    if (lt > i) push(svg.slice(i, lt));
-    i = lt;
-
-    // Comment: <!-- ... -->
-    if (svg.startsWith("<!--", i)) {
-      const end = svg.indexOf("-->", i + 4);
-      if (end === -1) throw new TypeError("svg contains an unclosed XML comment");
-      i = end + 3;
-      continue;
-    }
-
-    // CDATA: <![CDATA[ ... ]]>
-    if (svg.startsWith("<![CDATA[", i)) {
-      const end = svg.indexOf("]]>", i + 9);
-      if (end === -1) throw new TypeError("svg contains an unclosed CDATA section");
-      const content = svg.slice(i + 9, end);
-      out.push(svg.slice(i, end + 3));
-      if (inStyle) styleBuf += content;
-      i = end + 3;
-      continue;
-    }
-
-    // DTD / ENTITY / other `<!...` declarations: always refused (prevents XXE & billion-laughs).
-    if (svg.startsWith("<!", i)) {
-      throw new TypeError("svg must not contain DOCTYPE, ENTITY, or DTD declarations");
-    }
-
-    // Processing instructions: only `<?xml ...?>` is permitted (reject `<?xml-stylesheet ...?>` etc.).
-    if (svg.startsWith("<?", i)) {
-      const end = svg.indexOf("?>", i + 2);
-      if (end === -1) throw new TypeError("svg contains an unclosed processing instruction");
-      const body = svg.slice(i + 2, end);
-      if (!/^xml(?:\s|$)/i.test(body)) {
-        throw new TypeError("svg must not contain XML processing instructions (such as xml-stylesheet)");
-      }
-      out.push(svg.slice(i, end + 2));
-      i = end + 2;
-      continue;
-    }
-
-    // Closing tag: </name>
-    if (svg.startsWith("</", i)) {
-      const end = svg.indexOf(">", i + 2);
-      if (end === -1) throw new TypeError("svg contains an unclosed closing tag");
-      const closeName = svg.slice(i + 2, end).trim().toLowerCase();
-      const colon = closeName.lastIndexOf(":");
-      const local = colon >= 0 ? closeName.slice(colon + 1) : closeName;
-      if (inStyle && local === "style") {
-        checkCssBlock(styleBuf, "svg <style>");
-        inStyle = false;
-        styleBuf = "";
-      }
-      out.push(svg.slice(i, end + 1));
-      i = end + 1;
-      continue;
-    }
-
-    // Opening or self-closing tag: scan quote-aware to its closing `>`.
-    let cursor = i + 1;
-    while (cursor < len && /[\s]/.test(svg[cursor]!)) cursor++;
-    const nameStart = cursor;
-    while (cursor < len && /[A-Za-z0-9_.:-]/.test(svg[cursor]!)) cursor++;
-    const tagName = svg.slice(nameStart, cursor);
-    if (!tagName) throw new TypeError("svg contains malformed tag markup");
-
-    const lowerTag = tagName.toLowerCase();
-    const colon = lowerTag.lastIndexOf(":");
-    const localTag = colon >= 0 ? lowerTag.slice(colon + 1) : lowerTag;
-    if (FORBIDDEN_ELEMENTS.has(localTag)) {
-      throw new TypeError(`svg element <${tagName}> is not allowed`);
-    }
-    if (localTag === "svg") hasSvgRoot = true;
-
-    let selfClosing = false;
-    while (cursor < len) {
-      while (cursor < len && /\s/.test(svg[cursor]!)) cursor++;
-      if (cursor >= len) throw new TypeError(`svg tag <${tagName}> is not closed`);
-      if (svg[cursor] === ">") { cursor++; break; }
-      if (svg[cursor] === "/" && svg[cursor + 1] === ">") { selfClosing = true; cursor += 2; break; }
-
-      // Attribute name
-      const attrStart = cursor;
-      while (cursor < len && /[^\s=/>"'<]/.test(svg[cursor]!)) cursor++;
-      const attrName = svg.slice(attrStart, cursor);
-      if (!attrName) throw new TypeError(`svg tag <${tagName}> has malformed attributes`);
-
-      while (cursor < len && /\s/.test(svg[cursor]!)) cursor++;
-      let attrValue = "";
-      if (svg[cursor] === "=") {
-        cursor++;
-        while (cursor < len && /\s/.test(svg[cursor]!)) cursor++;
-        if (cursor >= len) throw new TypeError(`svg attribute ${attrName} is missing a value`);
-        const quote = svg[cursor];
-        if (quote === '"' || quote === "'") {
-          cursor++;
-          const valStart = cursor;
-          const valEnd = svg.indexOf(quote, cursor);
-          if (valEnd === -1) throw new TypeError(`svg attribute ${attrName} has an unclosed quote`);
-          attrValue = svg.slice(valStart, valEnd);
-          cursor = valEnd + 1;
-        } else {
-          const valStart = cursor;
-          while (cursor < len && /[^\s/>]/.test(svg[cursor]!)) cursor++;
-          attrValue = svg.slice(valStart, cursor);
+  for (const token of scanSvg(svg)) {
+    switch (token.kind) {
+      case "error":
+        throw new TypeError(token.message);
+      case "declaration":
+        throw new TypeError("svg must not contain DOCTYPE, ENTITY, or DTD declarations");
+      case "instruction":
+        if (!/^xml(?:\s|$)/i.test(svg.slice(token.start, token.end))) {
+          throw new TypeError("svg must not contain XML processing instructions (such as xml-stylesheet)");
         }
-      }
-      checkAttribute(attrName, attrValue);
+        break;
+      case "comment":
+        out.push(svg.slice(copyFrom, token.start));
+        copyFrom = token.end;
+        break;
+      case "text":
+      case "cdata":
+        if (style) {
+          styleCharacters += token.end - token.start;
+          if (styleCharacters > IMAGE_RENDER_LIMITS.styleCharacters) {
+            limitHit("svg_style_characters", null, null, IMAGE_RENDER_LIMITS.styleCharacters);
+            throw new RangeError(`svg <style> text is ${styleCharacters} characters; at most ${IMAGE_RENDER_LIMITS.styleCharacters} (64 KiB) in one SVG`);
+          }
+          style.push(svg.slice(token.start, token.end));
+        }
+        break;
+      case "open":
+        if (style) throw new TypeError(nestedStyleError);
+        if (FORBIDDEN_ELEMENTS.has(token.local)) throw new TypeError(`svg element <${token.tag}> is not allowed`);
+        if (token.local === "svg") hasSvgRoot = true;
+        break;
+      case "attribute":
+        checkAttribute(token.attribute, options.imageKeys);
+        break;
+      case "endOpen":
+        if (token.local === "style" && !token.selfClosing) style = [];
+        break;
+      case "close":
+        if (style) {
+          if (token.local !== "style") throw new TypeError(nestedStyleError);
+          checkCssBlock(style.join(""), "svg <style>");
+          style = undefined;
+        }
+        break;
     }
-
-    if (inStyle) {
-      // Nested tag inside <style> shouldn't happen in valid SVG; check any accumulated CSS.
-      checkCssBlock(styleBuf, "svg <style>");
-    }
-    if (localTag === "style" && !selfClosing) {
-      inStyle = true;
-      styleBuf = "";
-    }
-    out.push(svg.slice(i, cursor));
-    i = cursor;
   }
 
-  if (inStyle) checkCssBlock(styleBuf, "svg <style>");
+  if (style) checkCssBlock(style.join(""), "svg <style>");
   if (!hasSvgRoot) throw new TypeError("svg must contain an <svg> root element");
+  out.push(svg.slice(copyFrom));
   return Buffer.from(out.join(""), "utf8");
 }
 
@@ -358,10 +293,14 @@ function checkDimension(value: unknown, name: string): number {
   return value;
 }
 
-/** Render a sanitized SVG string to a PNG buffer with strict size, pixel, and security bounds. */
-export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}, internal: { maxSvgBytes?: number } = {}): Promise<RenderedPng> {
+/** renderSvg's width, height and background, checked as both renderers check them: before any picture is read. */
+export function checkRenderOptions(options: { width?: unknown; height?: unknown; background?: unknown }):
+  { width?: number; height?: number; background?: string } {
   const width = options.width === undefined ? undefined : checkDimension(options.width, "width");
   const height = options.height === undefined ? undefined : checkDimension(options.height, "height");
+  if (width !== undefined && height !== undefined && width * height > IMAGE_RENDER_LIMITS.maxPixels) {
+    throw new RangeError(`Rendered image ${width}x${height} exceeds the ${IMAGE_RENDER_LIMITS.maxDimension}x${IMAGE_RENDER_LIMITS.maxDimension} limit`);
+  }
   let background: string | undefined;
   if (options.background !== undefined) {
     if (typeof options.background !== "string" || !options.background.trim() || options.background.length > IMAGE_RENDER_LIMITS.maxBackgroundChars) {
@@ -370,15 +309,24 @@ export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}
     background = options.background.trim();
   }
 
+  return {
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(background !== undefined ? { background } : {}),
+  };
+}
+
+/** Render a sanitized SVG string to a PNG buffer with strict size, pixel, and security bounds. */
+export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}, internal: { maxSvgBytes?: number } = {}): Promise<RenderedPng> {
+  const checked = checkRenderOptions(options);
   // The override sanitizes the SVG itself (createCfSvgRenderer does): once is enough for an SVG of inlined pictures.
   if (imageRenderOverride?.renderSvgToPng) {
     return imageRenderOverride.renderSvgToPng(svg, {
-      ...(width !== undefined ? { width } : {}),
-      ...(height !== undefined ? { height } : {}),
-      ...(background !== undefined ? { background } : {}),
+      ...checked,
       ...(options.name !== undefined ? { name: options.name } : {}),
     }, internal);
   }
+  const { width, height, background } = checked;
   const sanitized = sanitizeSvg(svg, { maxBytes: internal.maxSvgBytes });
   const s = await getSharp();
 
