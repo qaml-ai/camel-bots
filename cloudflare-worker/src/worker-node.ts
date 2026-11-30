@@ -2266,10 +2266,11 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ? new MadeWithOff({ db, paidCredits, ownership, ...(apps ? { apps } : {}) })
       : undefined;
     if (purchases && madeWithOff) {
+      const madeWith = madeWithOff;
       const creditsRef = credits;
       purchases.onPlan = (owner) => {
         const work = Promise.allSettled([
-          madeWithOff.refreshOwner(owner).catch((error) => {
+          madeWith.refreshOwner(owner).catch((error) => {
             console.error(JSON.stringify({ type: "made_with_off_refresh_owner_failed", owner, error: error instanceof Error ? error.message : String(error) }));
           }),
           creditsRef.applyAllowances(owner).catch(() => {}),

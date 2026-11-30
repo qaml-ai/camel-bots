@@ -1,4 +1,3 @@
-import { reportCapsObserved } from "../storage/cap-observed.ts";
 import type { CodeExecutor, Guest } from "./codemode.ts";
 import type { WireMessage } from "./rpc.ts";
 import { reportCapsObserved, type CapObservation } from "../storage/cap-observed.ts";

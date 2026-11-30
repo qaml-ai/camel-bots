@@ -41,6 +41,7 @@ async function fixture(t: TestContext, legacy = false) {
   await pg.exec(readFileSync(new URL("../migrations/202611171744_bans.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/006_discord_apps.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/135_made_with_off.sql", import.meta.url), "utf8"));
+  await pg.exec("alter table made_with_owners add column if not exists tier text;");
   await pg.exec(readFileSync(new URL("../migrations/140_bot_secrets.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/122_bot_installs.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/202611282219_bot_transfers.sql", import.meta.url), "utf8"));
