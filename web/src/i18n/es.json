@@ -4375,5 +4375,18 @@
   "Free AI this month": "IA gratis este mes",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Las cuentas gratis incluyen {monthly} créditos de IA al mes compartidos entre camel-builder y tus bots (las cuentas nuevas empiezan con {welcome} créditos de bienvenida). Después, usan tus créditos.",
   "Monthly plan credits. Ends {date}.": "Créditos mensuales del plan. Vencen el {date}.",
-  "Monthly plan credits.": "Créditos mensuales del plan."
+  "Monthly plan credits.": "Créditos mensuales del plan.",
+  "Your existing bots keep running": "Tus bots actuales siguen funcionando",
+  "Updated camelBot plans": "Planes actualizados de camelBot",
+  "Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.": "Todo lo que ya creaste — bots activos, bots propios en Discord e instalaciones en servidores — sigue siendo gratis y funcionando como siempre.",
+  "$0": "$0",
+  "100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers": "100 créditos de IA gratis/mes (reemplaza el límite diario) · 1 bot activo · 10 servidores",
+  "$9.99/mo": "$9.99/mes",
+  "1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic": "1,000 créditos/mes · 3 bots activos · 1 bot propio en Discord · Servidores ilimitados · 5× más datos y tráfico",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "$19.99/mes",
+  "2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic": "2,200 créditos/mes · 10 bots activos · 5 bots propios en Discord · Servidores ilimitados · 25× más datos y tráfico",
+  "Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.": "Los paquetes de recarga de créditos siguen sin caducar, y puedes pagar directamente en el sitio con tarjeta, Apple Pay, Google Pay o USDC.",
+  "See plans": "Ver planes",
+  "Got it": "Entendido"
 }

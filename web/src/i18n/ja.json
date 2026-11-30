@@ -4375,5 +4375,18 @@
   "Free AI this month": "今月の無料AI",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "無料アカウントにはcamel-builderとすべてのボットで共有できる月{monthly}のAIクレジットが含まれます（新規アカウントはウェルカムクレジット{welcome}付き）。使い切ると保有クレジットが使われます。",
   "Monthly plan credits. Ends {date}.": "月間プランのクレジット。期限：{date}。",
-  "Monthly plan credits.": "月間プランのクレジット。"
+  "Monthly plan credits.": "月間プランのクレジット。",
+  "Your existing bots keep running": "既存のボットはそのまま動作します",
+  "Updated camelBot plans": "camelBot プラン改定のお知らせ",
+  "Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.": "作成済みの公開ボット、カスタムDiscordボット、サーバー導入分はすべて引き続き無料で、これまで通り動き続けます。",
+  "$0": "$0",
+  "100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers": "毎月100無料AIクレジット（日次リセットから移行） · 公開ボット1体 · 10サーバー",
+  "$9.99/mo": "$9.99/月",
+  "1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic": "1,000クレジット/月 · 公開ボット3体 · カスタムDiscordボット1体 · サーバー無制限 · ボットデータ・通信量5倍",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "$19.99/月",
+  "2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic": "2,200クレジット/月 · 公開ボット10体 · カスタムDiscordボット5体 · サーバー無制限 · ボットデータ・通信量25倍",
+  "Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.": "追加クレジットパックは引き続き無期限で、サイト上からカード、Apple Pay、Google Pay、またはUSDCで直接お支払いいただけます。",
+  "See plans": "プランを見る",
+  "Got it": "わかりました"
 }

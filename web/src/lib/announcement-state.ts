@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { api, type Me } from "@/api";
 import { keys } from "@/api/queries";
-import type { Announcement, AnnouncementAction } from "@shared/announcements";
+import type { Announcement, AnnouncementAction, WindowAnnouncement } from "@shared/announcements";
 
 /** Closed in this tab: gone even if /api/me is read before the server hears. */
 export const closedHere = new Set<string>();
@@ -26,7 +26,7 @@ export function closeAnnouncement(client: QueryClient, announcement: Announcemen
 }
 
 // The page load owns this, not the chat mount. A shown window stays open through /api/me updates and remounts.
-let windowState: { decision: "pending" | "waiting" | "declined" | "shown"; shown: boolean; open: boolean } = { decision: "pending", shown: false, open: false };
+let windowState: { decision: "pending" | "waiting" | "declined" | "shown"; shown: boolean; open: boolean; id: WindowAnnouncement | null } = { decision: "pending", shown: false, open: false, id: null };
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -53,7 +53,12 @@ async function withinTenSeconds<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** The first settled chat owns the decision, even when ineligible or busy. No later mount or refetch retries it. */
-export async function considerAnnouncementWindow(calm: () => boolean, prepare: () => Promise<unknown>, claim: () => Promise<{ recorded: boolean }>) {
+export async function considerAnnouncementWindow(
+  calm: () => boolean,
+  prepare: () => Promise<unknown>,
+  claim: () => Promise<{ recorded: boolean }>,
+  id?: WindowAnnouncement,
+) {
   if (windowState.decision !== "pending") return;
   setAnnouncementWindow({ decision: "waiting" });
   try {
@@ -63,7 +68,7 @@ export async function considerAnnouncementWindow(calm: () => boolean, prepare: (
         const result = await withinTenSeconds(claim);
         // The server counted this showing. Keep it even if the chat got busy or unmounted during the claim.
         if (result?.recorded === true) {
-          setAnnouncementWindow({ decision: "shown", shown: true, open: true });
+          setAnnouncementWindow({ decision: "shown", shown: true, open: true, ...(id ? { id } : {}) });
           return;
         }
       }

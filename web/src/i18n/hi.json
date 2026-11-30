@@ -4375,5 +4375,18 @@
   "Free AI this month": "इस महीने का मुफ़्त AI",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "मुफ़्त खातों में camel-builder और आपके सभी बॉट्स के लिए महीने के {monthly} AI क्रेडिट मिलते हैं (नए खातों को {welcome} वेलकम क्रेडिट से शुरुआत मिलती है)। उसके बाद आपके क्रेडिट इस्तेमाल होते हैं।",
   "Monthly plan credits. Ends {date}.": "मासिक प्लान क्रेडिट। {date} को समाप्त।",
-  "Monthly plan credits.": "मासिक प्लान क्रेडिट।"
+  "Monthly plan credits.": "मासिक प्लान क्रेडिट।",
+  "Your existing bots keep running": "आपके मौजूदा बॉट चलते रहेंगे",
+  "Updated camelBot plans": "अपडेट किए गए camelBot प्लान",
+  "Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.": "आपने जो कुछ पहले बना लिया है — लाइव बॉट, कस्टम Discord बॉट और सर्वर इंस्टॉल — वह मुफ़्त रहेगा और पहले की तरह चलता रहेगा।",
+  "$0": "$0",
+  "100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers": "100 मुफ़्त AI क्रेडिट/माह (दैनिक रीसेट की जगह) · 1 लाइव बॉट · 10 सर्वर",
+  "$9.99/mo": "$9.99/माह",
+  "1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic": "1,000 क्रेडिट/माह · 3 लाइव बॉट · 1 कस्टम Discord बॉट · असीमित सर्वर · 5× बॉट डेटा और ट्रैफ़िक",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "$19.99/माह",
+  "2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic": "2,200 क्रेडिट/माह · 10 लाइव बॉट · 5 कस्टम Discord बॉट · असीमित सर्वर · 25× बॉट डेटा और ट्रैफ़िक",
+  "Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.": "टॉप-अप क्रेडिट पैक अभी भी कभी एक्सपायर नहीं होते, और आप साइट पर सीधे कार्ड, Apple Pay, Google Pay या USDC से भुगतान कर सकते हैं।",
+  "See plans": "प्लान देखें",
+  "Got it": "समझ गया"
 }

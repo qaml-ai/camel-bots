@@ -4375,5 +4375,18 @@
   "Free AI this month": "Free AI this month",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.",
   "Monthly plan credits. Ends {date}.": "Monthly plan credits. Ends {date}.",
-  "Monthly plan credits.": "Monthly plan credits."
+  "Monthly plan credits.": "Monthly plan credits.",
+  "Your existing bots keep running": "Your existing bots keep running",
+  "Updated camelBot plans": "Updated camelBot plans",
+  "Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.": "Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.",
+  "$0": "$0",
+  "100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers": "100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers",
+  "$9.99/mo": "$9.99/mo",
+  "1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic": "1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "$19.99/mo",
+  "2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic": "2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic",
+  "Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.": "Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.",
+  "See plans": "See plans",
+  "Got it": "Got it"
 }
