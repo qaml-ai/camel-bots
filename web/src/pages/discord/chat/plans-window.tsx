@@ -1,4 +1,4 @@
-import { Fragment, type JSX } from "react";
+import type { JSX } from "react";
 import { CheckCircle2, Gauge, Sparkles, X, Zap } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { Button } from "@/components/ui/button";
@@ -22,27 +22,34 @@ const RING = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visib
 
 /** Centered over the chat from 640px; under that, a bottom sheet that slides up and back down. */
 const WINDOW = cn(
-  "fixed top-[50%] left-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col overflow-x-hidden overflow-y-auto rounded-[12px] border border-input bg-popover shadow-[0_16px_48px_rgb(0_0_0/0.6)] outline-none [scrollbar-width:none] sm:max-w-[540px]",
+  "fixed top-[50%] left-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col overflow-x-hidden overflow-y-auto rounded-[12px] border border-input bg-popover shadow-[0_16px_48px_rgb(0_0_0/0.6)] outline-none [scrollbar-width:none] sm:max-w-[560px]",
   "duration-200 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
   "max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[calc(100dvh-24px)] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:rounded-t-[16px] max-sm:border-x-0 max-sm:border-b-0",
   "max-sm:duration-300 max-sm:ease-out max-sm:data-[state=open]:zoom-in-100 max-sm:data-[state=closed]:zoom-out-100 max-sm:data-[state=open]:slide-in-from-bottom max-sm:data-[state=closed]:slide-out-to-bottom",
 );
 
-/** Keeps each `·`-delimited perk phrase together on a line when it fits, while wrapping safely on narrow viewports. */
+/**
+ * Renders `·`-delimited perks with clipped CSS leading dots: the first item on every wrapped line sits flush left
+ * with its `::before` dot hidden in the `-ml-3` gutter, preventing dangling leading or trailing separators.
+ */
 function PerkLine({ text }: { text: string }): JSX.Element {
   const parts = text.split(" · ");
   return (
-    <p className="mt-1 text-[13px] leading-[18px] text-dc-subtle">
-      {parts.map((part, index) => (
-        <Fragment key={index}>
-          <span className="inline-block max-w-full">
+    <div className="mt-1 overflow-hidden">
+      <ul className="-ml-3 flex flex-wrap items-baseline gap-y-0.5 text-[13px] leading-[18px] text-dc-subtle">
+        {parts.map((part, index) => (
+          <li
+            key={index}
+            className={cn(
+              "relative max-w-full pl-3 before:pointer-events-none before:absolute before:left-[4.5px] before:text-muted-foreground/70 before:content-['·']",
+              index === 0 && /[()（）]/.test(part) ? "whitespace-normal" : "whitespace-nowrap",
+            )}
+          >
             {part}
-            {index < parts.length - 1 ? <span aria-hidden className="text-dc-faint">{"\u00a0·"}</span> : null}
-          </span>
-          {index < parts.length - 1 ? " " : null}
-        </Fragment>
-      ))}
-    </p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -81,7 +88,7 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                 {t("Updated camelBot plans")}
               </DialogTitle>
               <DialogDescription className="mt-1.5 text-[14.5px] leading-[21px] text-dc-subtle [word-break:auto-phrase] max-sm:text-[14px] max-sm:leading-5">
-                {t("Everything you already built — live bots, custom apps, and server installs — is grandfathered in and keeps running as usual.")}
+                {t("Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.")}
               </DialogDescription>
             </div>
 
@@ -94,7 +101,7 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                   </span>
                   <span className="shrink-0 text-[13px] leading-5 font-semibold text-dc-subtle tabular-nums">{t("$0")}</span>
                 </div>
-                <PerkLine text={t("100 free AI credits/mo (replaces daily resets) · 1 new live bot · 2 servers")} />
+                <PerkLine text={t("100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers")} />
               </div>
 
               <div className="px-3.5 py-3 max-sm:px-3 max-sm:py-2.5">
@@ -105,7 +112,7 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                   </span>
                   <span className="shrink-0 text-[13px] leading-5 font-semibold text-dc-blurple-text tabular-nums">{t("$9.99/mo")}</span>
                 </div>
-                <PerkLine text={t("1,000 credits/mo · 3 live bots · 1 custom app · 10 servers/bot · High (5×) capacity")} />
+                <PerkLine text={t("1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic")} />
               </div>
 
               <div className="px-3.5 py-3 max-sm:px-3 max-sm:py-2.5">
@@ -116,12 +123,12 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                   </span>
                   <span className="shrink-0 text-[13px] leading-5 font-semibold text-gold tabular-nums">{t("$19.99/mo")}</span>
                 </div>
-                <PerkLine text={t("2,200 credits/mo · 10 live bots · 5 custom apps · unlimited servers · Scale (25×) capacity")} />
+                <PerkLine text={t("2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic")} />
               </div>
             </div>
 
             <p className="mt-3 text-[12.5px] leading-[18px] text-muted-foreground">
-              {t("Top-up credit packs still never expire, and web checkout (card or USDC) is live.")}
+              {t("Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.")}
             </p>
 
             <div className="mt-5 flex items-center justify-end gap-2.5 max-sm:mt-4 max-sm:flex-col-reverse max-sm:items-stretch">

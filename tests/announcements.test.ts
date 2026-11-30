@@ -308,7 +308,7 @@ test("plans: pre-rollout builders with a live bot covered by monthly rollout, pr
   assert.equal(announcementsFor(facts, PLANS_ANNOUNCEMENT_ENDS).includes(PLANS_ANNOUNCEMENT), false);
 });
 
-test("plans window: enforces created_at cutoff, live bot, rollout coverage, and once-only shown/tried/dismissed", async t => {
+test("plans window: enforces pre-launch account + pre-launch bot_releases cutoff, rollout coverage, and once-only shown/tried/dismissed", async t => {
   t.mock.method(Date, "now", () => Date.parse("2026-12-02T12:00:00Z"));
   const covered = new Set<string>();
   const auth = new Auth({
@@ -325,32 +325,49 @@ test("plans window: enforces created_at cutoff, live bot, rollout coverage, and 
   const seedUser = async (id: string, createdAt: string) => {
     await db.query("insert into users (id, name, created_at) values ($1, $1, $2::timestamptz)", [id, createdAt]);
   };
-  const seedLiveBot = async (owner: string, botId: string) => {
+  const seedLiveBot = async (owner: string, botId: string, releasedAt: string) => {
     await db.query("insert into app_bots (bot, owner) values ($1, $2)", [botId, owner]);
-    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [botId]);
-    await db.query("insert into bot_releases (bot, version) values ($1, 1)", [botId]);
+    await db.query("insert into bot_versions (bot, version, script, manifest, created_at) values ($1, 1, '', '{}', $2::timestamptz)", [botId, releasedAt]);
+    await db.query("insert into bot_releases (bot, version, released_at) values ($1, 1, $2::timestamptz)", [botId, releasedAt]);
   };
 
-  // Pre-rollout user with no live bot (draft only) -> never gets plans announcement.
+  // Pre-launch user with no live bot (draft only) -> never gets plans announcement.
   const draftUser = "300000000000000071";
-  await seedUser(draftUser, "2026-11-30T23:59:59Z");
+  await seedUser(draftUser, "2026-11-30T02:29:59Z");
   await db.query("insert into app_bots (bot, owner) values ('bot_plans_draft', $1)", [draftUser]);
   covered.add(draftUser);
   assert.equal((await auth.account(draftUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
   assert.equal(await auth.announcement(draftUser, PLANS_ANNOUNCEMENT, "shown"), false);
 
-  // Brand-new account created at/after cutoff with a live bot -> never gets plans announcement.
+  // Pre-launch user with ONLY an unpublished bot_versions row (no bot_releases) -> never gets plans announcement.
+  const unpublishedUser = "300000000000000075";
+  await seedUser(unpublishedUser, "2026-11-29T18:00:00Z");
+  await db.query("insert into app_bots (bot, owner) values ('bot_plans_unpub', $1)", [unpublishedUser]);
+  await db.query("insert into bot_versions (bot, version, script, manifest, created_at) values ('bot_plans_unpub', 1, '', '{}', '2026-11-29T19:00:00Z'::timestamptz)");
+  covered.add(unpublishedUser);
+  assert.equal((await auth.account(unpublishedUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
+  assert.equal(await auth.announcement(unpublishedUser, PLANS_ANNOUNCEMENT, "shown"), false);
+
+  // Pre-launch user who publishes their first bot AT/AFTER 2026-11-30T02:30:00Z -> never gets plans announcement.
+  const postPublishUser = "300000000000000076";
+  await seedUser(postPublishUser, "2026-11-28T12:00:00Z");
+  await seedLiveBot(postPublishUser, "bot_plans_late_release", PLANS_ANNOUNCEMENT_BEFORE);
+  covered.add(postPublishUser);
+  assert.equal((await auth.account(postPublishUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
+  assert.equal(await auth.announcement(postPublishUser, PLANS_ANNOUNCEMENT, "shown"), false);
+
+  // Post-launch account created AT/AFTER cutoff with a live bot -> never gets plans announcement.
   const newUser = "300000000000000072";
   await seedUser(newUser, PLANS_ANNOUNCEMENT_BEFORE);
-  await seedLiveBot(newUser, "bot_plans_new");
+  await seedLiveBot(newUser, "bot_plans_new", "2026-11-30T03:00:00Z");
   covered.add(newUser);
   assert.equal((await auth.account(newUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
   assert.equal(await auth.announcement(newUser, PLANS_ANNOUNCEMENT, "shown"), false);
 
-  // Pre-rollout user with a live bot, NOT covered by rollout -> hidden until covered.
+  // Pre-launch user with a pre-launch bot_releases row, NOT covered by rollout -> hidden until covered.
   const existingUser = "300000000000000073";
   await seedUser(existingUser, "2026-11-25T10:00:00Z");
-  await seedLiveBot(existingUser, "bot_plans_existing");
+  await seedLiveBot(existingUser, "bot_plans_existing", "2026-11-30T02:29:59Z");
   assert.equal((await auth.account(existingUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
   assert.equal(await auth.announcement(existingUser, PLANS_ANNOUNCEMENT, "shown"), false);
 
@@ -373,10 +390,10 @@ test("plans window: enforces created_at cutoff, live bot, rollout coverage, and 
   );
   assert.deepEqual(triedRows, [{ announcement: PLANS_ANNOUNCEMENT, shown: true, closed: "tried", closed_at: true }]);
 
-  // Another eligible pre-rollout builder dismissing directly after shown.
+  // Another eligible pre-launch builder dismissing directly after shown.
   const dismissUser = "300000000000000074";
   await seedUser(dismissUser, "2026-11-15T08:00:00Z");
-  await seedLiveBot(dismissUser, "bot_plans_dismiss");
+  await seedLiveBot(dismissUser, "bot_plans_dismiss", "2026-11-20T09:00:00Z");
   assert.equal(await recordAnnouncement(db, dismissUser, PLANS_ANNOUNCEMENT, "shown", { plansLive: true }), true);
   assert.equal(await recordAnnouncement(db, dismissUser, PLANS_ANNOUNCEMENT, "dismissed", { plansLive: true }), true);
   assert.equal(await recordAnnouncement(db, dismissUser, PLANS_ANNOUNCEMENT, "dismissed", { plansLive: true }), false);

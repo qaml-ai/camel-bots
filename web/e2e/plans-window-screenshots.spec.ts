@@ -42,6 +42,10 @@ async function assertNoOverflow(page: Page) {
   const dialog = page.getByRole("dialog");
   const box = (await dialog.boundingBox())!;
   const viewport = page.viewportSize()!;
+  if (viewport.width >= 1000) {
+    expect(box.width).toBeGreaterThanOrEqual(540);
+    expect(box.width).toBeLessThanOrEqual(562);
+  }
   expect(box.x).toBeGreaterThanOrEqual(-0.5);
   expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 0.5);
   expect(box.y).toBeGreaterThanOrEqual(0);

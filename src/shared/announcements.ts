@@ -24,7 +24,7 @@ export const DASHBOARDS_ANNOUNCEMENT_ENDS = Date.parse("2026-12-03T00:00:00Z");
 /** Updated camelBot plans (December 2026): shown once to pre-rollout builders who already published a bot. */
 export const PLANS_ANNOUNCEMENT = "plans-2026-12";
 export const PLANS_ANNOUNCEMENT_ENDS = Date.parse("2027-01-15T00:00:00Z");
-export const PLANS_ANNOUNCEMENT_BEFORE = "2026-12-01T00:00:00Z";
+export const PLANS_ANNOUNCEMENT_BEFORE = "2026-11-30T02:30:00Z";
 
 export const ANNOUNCEMENTS = [PLANS_ANNOUNCEMENT, DASHBOARDS_ANNOUNCEMENT, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] as const;
 export type Announcement = (typeof ANNOUNCEMENTS)[number];

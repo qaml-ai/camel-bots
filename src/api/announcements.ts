@@ -23,7 +23,8 @@ export const PAGES_BACKFILL_DONE_KEY = "bot_pages_backfill_done";
  */
 export const ANNOUNCEMENT_SQL = (transfers: boolean) => `
   ${CREATOR_OFFER_SQL(transfers)} as announcement_creator_offer,
-  users.created_at < '${PLANS_ANNOUNCEMENT_BEFORE}'::timestamptz as announcement_existing_account,
+  (users.created_at < '${PLANS_ANNOUNCEMENT_BEFORE}'::timestamptz
+    and exists (select 1 from app_bots b join bot_releases r using (bot) where b.owner = users.id and r.released_at < '${PLANS_ANNOUNCEMENT_BEFORE}'::timestamptz)) as announcement_existing_account,
   exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = users.id) as announcement_live_bot,
   exists (select 1 from app_bots b join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
     where b.owner = users.id and v.manifest @> '{"listen": true}') as announcement_voice_bot,
