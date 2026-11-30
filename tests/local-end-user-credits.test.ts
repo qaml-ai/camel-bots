@@ -536,7 +536,7 @@ test("sweepV2Runs retains & rotates >24h active running runs until terminal, set
   await credits.configure();
   const owner = "local-sweep-rotate";
   await credits.grant(owner, { amount: microUsd(2.0), key: "grant:sweep-rotate" });
-  const baseNow = Date.parse("2026-11-29T12:00:00Z");
+  const baseNow = Date.parse("2026-11-30T12:00:00Z");
 
   // Clean any leftover rows from earlier tests in this file.
   await db.query("delete from end_user_v2_runs");

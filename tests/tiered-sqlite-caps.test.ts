@@ -363,14 +363,16 @@ test("native execution returns crossings on successful writes, guest errors and 
       (name = "runtime", worker = (compatibilityDate = "2026-04-01", modules = [
         (name = "worker.js", esModule = embed "worker.js"), (name = "quickjs.wasm", wasm = embed "quickjs.wasm")],
         durableObjectNamespaces = [(className = "BotShardDO", uniqueKey = "capacity-test", enableSql = true)],
-        durableObjectStorage = (localDisk = "disk"), bindings = [(name = "BOT_SHARD_DO", durableObjectNamespace = "BotShardDO")])),
+        durableObjectStorage = (localDisk = "disk"), bindings = [
+          (name = "BOT_SHARD_DO", durableObjectNamespace = "BotShardDO"),
+          (name = "WORKERD_AUTH_TOKEN", text = "test-token")])),
       (name = "disk", disk = (path = "storage", writable = true))]);`);
   await writeFile(join(dir, "test.js"), `
     export default { async test(_ctrl, env) {
       function check(ok, result) { if (!ok) throw new Error(JSON.stringify(result)); }
       async function execute(shard, params, code) {
         const query = new URLSearchParams({ nativeSql: "1", shard, ...params });
-        const res = await env.RUNTIME.fetch("https://runtime/v1/exec?" + query, { headers: { Upgrade: "websocket" } });
+        const res = await env.RUNTIME.fetch("https://runtime/v1/exec?" + query, { headers: { Upgrade: "websocket", Authorization: "Bearer test-token" } });
         const ws = res.webSocket;
         if (!ws) throw new Error(await res.text());
         ws.accept();
