@@ -139,6 +139,24 @@ test("/api/me exposes effective limits, paid tier and provider, and only configu
   }
 });
 
+test("/api/me says how many own apps count and the plan's limit on another", async t => {
+  const getMe = async (config: Partial<ApiConfig>) => {
+    const response = await api(config)(new Request(publicUrl + "/api/me"));
+    assert.equal(response?.status, 200);
+    return response!.json();
+  };
+  const apps = { usage: async (owner: string) => { assert.equal(owner, user); return { counted: 1, unused: 0 }; } } as DiscordApps;
+  for (const [mode, tier, limit] of [["on", "free", 0], ["on", "plus", 1], ["off", "free", null], ["team", "free", null]] as const) {
+    const tierGates = new TierGates({ mode, db: {} as Db, resolveTier: async () => tier });
+    assert.deepEqual((await getMe({ apps, tierGates })).ownApps, { counted: 1, unused: 0, limit });
+  }
+  assert.equal("ownApps" in await getMe({}), false);
+  const log = t.mock.method(console, "error", () => {});
+  const failed = { usage: async () => { throw new Error("offline"); } } as unknown as DiscordApps;
+  assert.equal("ownApps" in await getMe({ apps: failed }), false);
+  assert.deepEqual(log.mock.calls.map(call => JSON.parse(call.arguments[0])), [{ type: "own_apps_read_failed", user, error: "offline" }]);
+});
+
 test("the API returns structured 402 tier limits", async () => {
   const gates = new TierGates({ mode: "on", db: {} as Db, resolveTier: async () => "free" });
   const handle = api({ bots: { create: () => gates.assertCanConnectByobApp(user, 0) } as unknown as Bots });

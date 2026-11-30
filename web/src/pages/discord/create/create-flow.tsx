@@ -37,6 +37,7 @@ import {
 import { emojiPicture } from "@/lib/image";
 import { KICKOFF_KEY, sessionStore } from "@/lib/kickoff";
 import { camelLook, ownLookChanges } from "@/lib/look";
+import { ownAppLimit } from "@/lib/own-app-room";
 import { screenKind, startScreen, startWords } from "@/lib/start-screens";
 import { startInChat } from "../chat/chat-store";
 import { shortDescription, slugName } from "@/lib/naming";
@@ -94,6 +95,13 @@ export function CreateFlow({ me }: { me: Me }) {
   const ownApp = draft.app === "own" ? appConnected : undefined;
   const found: FoundApp | null = appConnected ? { app: appConnected, before: !!draft.appBefore, codeGrant: !!draft.codeGrant } : null;
   const clearApp = { appId: undefined, appBefore: undefined, codeGrant: undefined, appName: undefined, appPicture: undefined, appBanner: undefined, appAbout: undefined };
+  // No room on their plan for another own app (and none of theirs free to use): that choice opens the paywall instead,
+  // and the flow is on Camel's app (lib/own-app-room.ts).
+  const ownLimit = ownAppLimit(me, apps.data, { reuse: true });
+  const noOwnRoom = !!ownLimit;
+  useEffect(() => {
+    if (noOwnRoom && draft.app === "own" && !draft.appId) setDraft((current) => ({ ...current, app: "camel" }));
+  }, [noOwnRoom, draft.app, draft.appId]);
 
   const step = reachableStep(search.step, draft, !!ownApp);
   const steps = flowSteps(draft.app);
@@ -319,7 +327,7 @@ export function CreateFlow({ me }: { me: Me }) {
             />
           ) : null}
           {step === "app" ? (
-            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName.trim() || discordName} look={ownLook} emoji={emoji} connected={appConnected?.name ?? null} kind={kind} me={me} nav={nav} />
+            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName.trim() || discordName} look={ownLook} emoji={emoji} connected={appConnected?.name ?? null} kind={kind} me={me} nav={nav} limit={ownLimit} />
           ) : null}
           {step === "connect" ? (
             <ConnectStep

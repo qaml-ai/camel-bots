@@ -102,6 +102,12 @@ export const meSchema = z
      */
     announcements: z.array(z.string()).optional().catch([]),
     /**
+     * Their own Discord apps (lib/own-app-room.ts): how many count toward the plan, how many run no bot, and how many
+     * the plan allows them to connect (null: plan limits don't apply to them). Absent while own apps are off, and from a
+     * server from before it: then nothing is said about room, and the token step's refusal still opens the paywall.
+     */
+    ownApps: z.object({ counted: z.number(), unused: z.number(), limit: z.number().nullable() }).optional().catch(undefined),
+    /**
      * Paid AI credits (the server's docs/paid-credits.md), for the account menu and what the chat says when camel-builder's
      * free AI is used up: whole credits held (null: not read just now), the monthly plan, and the store's link. Absent
      * while paid credits are off (and from a server from before them): null.

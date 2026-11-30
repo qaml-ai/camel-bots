@@ -297,7 +297,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     return { status: response.status, body: type.includes("json") ? await response.json() : type.includes("sqlite") ? new Uint8Array(await response.arrayBuffer()) : await response.text() };
   };
 
-  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], tier: "free", tierLimits: TIER_LIMITS.free });
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body, { id: USERS.ana.id, name: "Ana", avatarUrl: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png`, email: null, emailSource: null, notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false, preferredLocale: null, rewards: true, ops: false, sharedActivity: false, termsAgreed: false, termsChanged: false, communityCard: null, announcements: [], tier: "free", tierLimits: TIER_LIMITS.free, ownApps: { counted: 0, unused: 0, limit: null } });
   assert.deepEqual((await call(null, "GET", "/api/me")).body, { error: { code: "unauthenticated", message: "Sign in first" } });
   assert.equal((await call(`${ana}x`, "GET", "/api/me")).status, 401);
 
@@ -1530,6 +1530,7 @@ test("an app deleted on Discord: found when the owner is at the limit, not count
   await node.directory.setManifest(bot, { commands: [{ name: "ping", description: "Ping" }] });
   assert.equal((await call(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
   for (let i = 1; i < MAX_APPS_PER_OWNER; i++) assert.equal((await call(ana, "POST", "/api/apps", { token: apps.add({ username: `Spare ${i}` }).token })).status, 200);
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body.ownApps, { counted: MAX_APPS_PER_OWNER, unused: MAX_APPS_PER_OWNER - 1, limit: null });
   assert.deepEqual(code(await call(ana, "POST", "/api/apps", { token: apps.add({ username: "One more" }).token })), [409, "limit"]);
 
   // Deleted in the developer portal. Nothing has noticed yet, but connecting another app at the limit asks Discord
@@ -1539,6 +1540,7 @@ test("an app deleted on Discord: found when the owner is at the limit, not count
   assert.equal((await call(ana, "POST", "/api/apps", { token: extra.token })).status, 200);
   const listed = (await call(ana, "GET", "/api/apps")).body as Array<{ id: string; status: string; botId: string | null }>;
   assert.deepEqual([listed.length, listed.filter(app => app.status !== "deleted").length], [MAX_APPS_PER_OWNER + 1, MAX_APPS_PER_OWNER]);
+  assert.deepEqual((await call(ana, "GET", "/api/me")).body.ownApps, { counted: MAX_APPS_PER_OWNER, unused: MAX_APPS_PER_OWNER, limit: null });
   assert.deepEqual(listed.find(app => app.id === gone.id), { ...listed.find(app => app.id === gone.id)!, status: "deleted", botId: bot });
   // Its bot's page says so, with what to do.
   const before = (await call(ana, "GET", `/api/bots/${bot}`)).body;
