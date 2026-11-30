@@ -89,6 +89,37 @@ test("renderSvg refuses other links before reading a picture or fetching a URL",
   assert.equal(calls, 0);
 });
 
+test("nested <use> targets are refused after resolving a saved image", async () => {
+  // The security review's input: 10^8 copies of one counted placement once expanded.
+  let defs = '<image id="l0" href="asset:a" width="2048" height="2048"/>';
+  for (let level = 1; level <= 8; level++) defs += `<g id="l${level}">${`<use href="#l${level - 1}"/>`.repeat(10)}</g>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><defs>${defs}</defs><use href="#l8"/></svg>`;
+  const result = await resolveSvgPictures(svg, { asset: async name => { assert.equal(name, "a"); return png; } });
+  assert.equal(result.pictures.size, 1);
+  const [key] = result.pictures.keys();
+  assert.equal(result.svg, svg.replace("asset:a", key));
+  assert.throws(() => sanitizeSvg(result.svg as string, { imageKeys: new Set(result.pictures.keys()) }), {
+    name: "TypeError", message: `svg <use href="#l1"> copies an element that holds a <use>: a <use> can't copy another <use>. Point it at the shapes themselves.`,
+  });
+});
+
+test("resolveSvgPictures stops at malformed markup and declarations before any picture I/O", async t => {
+  const asset = t.mock.fn(async () => png);
+  const fetch = t.mock.fn(async () => new Response());
+  const malformed = "svg contains malformed tag markup";
+  const declaration = "svg must not contain DOCTYPE, ENTITY, or DTD declarations";
+  for (const [svg, message] of [
+    ['<<image href="asset:a"/>', malformed],
+    [`<!DOCTYPE svg>${card("asset:a", avatar)}`, declaration],
+    [card("asset:a", avatar) + "<!", declaration],
+    [card("asset:a", avatar) + "<<g/>", malformed],
+  ]) {
+    await assert.rejects(resolveSvgPictures(svg, { asset }, { fetch }), { name: "TypeError", message });
+    assert.equal(asset.mock.callCount(), 0);
+    assert.equal(fetch.mock.callCount(), 0);
+  }
+});
+
 test("only image elements can load pictures; other hrefs and skipped markup go to sanitizeSvg unchanged", async () => {
   for (const tag of ["use", "feImage", "a"]) {
     for (const ref of ["asset:card", pic, avatar]) {
@@ -97,7 +128,7 @@ test("only image elements can load pictures; other hrefs and skipped markup go t
       });
     }
   }
-  const svg = `<?pi <image href="asset:pi"/>?><!DOCTYPE svg [<!ENTITY x '<image href="asset:dtd"/>'>]>`
+  const svg = `<?pi <image href="asset:pi"/>?>`
     + `<svg><!-- ${image("asset:comment")} --><![CDATA[${image("asset:cdata")}]]><image href=unquoted />`
     + `<use href='#x'/><image href='${uri(png)}'/><a href='other'/></svg>`;
   assert.deepEqual(await resolveSvgPictures(svg, {}), { svg, addedBytes: 0, pictures: new Map(), server: false });

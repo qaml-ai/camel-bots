@@ -1,5 +1,7 @@
 import type { SvgPicture } from "../types.ts";
 
+export const SVG_DECLARATION_ERROR = "svg must not contain DOCTYPE, ENTITY, or DTD declarations";
+
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
   colon: ":", tab: "\t", newline: "\n", nbsp: " ",
@@ -40,10 +42,10 @@ export interface SvgAttribute {
 type SvgToken =
   | { kind: "text" | "cdata" | "comment" | "instruction"; start: number; end: number }
   | { kind: "declaration" }
-  | { kind: "open"; tag: string; local: string }
+  | { kind: "open"; tag: string; local: string; start: number }
   | { kind: "attribute"; attribute: SvgAttribute }
-  | { kind: "endOpen"; local: string; selfClosing: boolean }
-  | { kind: "close"; local: string }
+  | { kind: "endOpen"; local: string; selfClosing: boolean; end: number }
+  | { kind: "close"; local: string; end: number }
   | { kind: "error"; message: string };
 
 function afterSpace(svg: string, pos: number): number {
@@ -66,7 +68,7 @@ function afterMarkup(svg: string, pos: number, declaration: boolean): number {
   return svg.length;
 }
 
-function localName(name: string): string {
+export function localName(name: string): string {
   return name.slice(name.lastIndexOf(":") + 1).toLowerCase();
 }
 
@@ -123,7 +125,7 @@ export function* scanSvg(svg: string): Generator<SvgToken> {
         yield { kind: "error", message: "svg contains an unclosed closing tag" };
         return;
       }
-      yield { kind: "close", local: localName(svg.slice(pos + 2, end).trim()) };
+      yield { kind: "close", local: localName(svg.slice(pos + 2, end).trim()), end: end + 1 };
       pos = end + 1;
       continue;
     }
@@ -137,7 +139,7 @@ export function* scanSvg(svg: string): Generator<SvgToken> {
     }
     const tag = svg.slice(tagStart, pos);
     const local = localName(tag);
-    yield { kind: "open", tag, local };
+    yield { kind: "open", tag, local, start: lt };
     let selfClosing = false;
     let previousEnd = pos;
     while (pos < svg.length) {
@@ -187,7 +189,7 @@ export function* scanSvg(svg: string): Generator<SvgToken> {
       previousEnd = quoted ? end + 1 : end;
       yield { kind: "attribute", attribute: { tag, local, name, value: svg.slice(start, end), start, end, quoted, spaced } };
     }
-    yield { kind: "endOpen", local, selfClosing };
+    yield { kind: "endOpen", local, selfClosing, end: pos };
   }
 }
 
@@ -195,6 +197,8 @@ export function* scanSvg(svg: string): Generator<SvgToken> {
 export function* svgAttributes(svg: string): Generator<SvgAttribute> {
   let styleDepth = 0;
   for (const token of scanSvg(svg)) {
+    if (token.kind === "error") throw new TypeError(token.message);
+    if (token.kind === "declaration") throw new TypeError(SVG_DECLARATION_ERROR);
     if (token.kind === "endOpen" && token.local === "style" && !token.selfClosing) styleDepth++;
     if (token.kind === "close" && token.local === "style" && styleDepth > 0) styleDepth--;
     if (token.kind === "attribute" && styleDepth === 0) yield token.attribute;

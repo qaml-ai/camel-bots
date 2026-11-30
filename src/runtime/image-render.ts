@@ -2,7 +2,7 @@ import type sharp from "sharp";
 import type { SvgPicture } from "../types.ts";
 import { FILE_LIMITS } from "../discord/files.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { decodeXmlEntities, inlineSvgPictures, scanSvg, type SvgAttribute } from "./svg-scan.ts";
+import { decodeXmlEntities, inlineSvgPictures, localName, scanSvg, SVG_DECLARATION_ERROR, type SvgAttribute } from "./svg-scan.ts";
 
 export { decodeXmlEntities } from "./svg-scan.ts";
 
@@ -10,6 +10,8 @@ export { decodeXmlEntities } from "./svg-scan.ts";
 export const IMAGE_RENDER_LIMITS = Object.freeze({
   /** Maximum UTF-8 byte length of an SVG input string (256 KiB). */
   svgBytes: 256 * 1024,
+  /** Maximum number of <use> elements in one SVG. */
+  useElements: 256,
   /** Maximum total characters of text in all <style> elements. */
   styleCharacters: 64 * 1024,
   /** Maximum width or height in pixels for rendered/encoded PNGs. */
@@ -152,7 +154,11 @@ const SAFE_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-
  * Everything else (`http:`, `https:`, `file:`, `ftp:`, `//`, relative paths, `data:image/svg+xml`, etc.) is rejected.
  */
 export function isSafeSvgRef(raw: string): boolean {
-  const decoded = decodeXmlEntities(raw).trim();
+  return isSafeDecodedSvgRef(decodeXmlEntities(raw));
+}
+
+function isSafeDecodedSvgRef(value: string): boolean {
+  const decoded = value.trim();
   if (!decoded || /[\x00-\x1f\x7f]/.test(decoded)) return false;
   if (SAFE_FRAGMENT.test(decoded)) return true;
   if (SAFE_DATA_IMAGE.test(decoded)) return true;
@@ -163,8 +169,8 @@ const FORBIDDEN_ELEMENTS = new Set([
   "script", "foreignobject", "iframe", "embed", "object", "audio", "video", "include",
 ]);
 
-function checkCssBlock(rawCss: string, where: string): void {
-  const css = normalizeCss(decodeXmlEntities(rawCss));
+function checkCssBlock(value: string, where: string): void {
+  const css = normalizeCss(value);
   if (/@import\b/i.test(css)) {
     throw new TypeError(`${where} must not use @import`);
   }
@@ -199,18 +205,16 @@ function checkCssUrls(css: string, where: string): void {
         close = afterQuote;
       }
     }
-    if (!isSafeSvgRef(css.slice(start, end))) {
+    if (!isSafeDecodedSvgRef(css.slice(start, end))) {
       throw new TypeError(`${where} must not reference external resources: only #fragment and inline data:image/(png|jpeg|webp|gif);base64,... are allowed`);
     }
     url.lastIndex = close + 1;
   }
 }
 
-function checkAttribute(attr: SvgAttribute, imageKeys?: ReadonlySet<string>): void {
+function checkAttribute(attr: SvgAttribute, local: string, imageKeys?: ReadonlySet<string>): void {
   const { name: rawName, value: rawValue } = attr;
   const lower = rawName.toLowerCase();
-  const colon = lower.lastIndexOf(":");
-  const local = colon >= 0 ? lower.slice(colon + 1) : lower;
 
   // XML namespace declarations (`xmlns` / `xmlns:*`) are identifiers, never fetched.
   if (lower === "xmlns" || lower.startsWith("xmlns:")) return;
@@ -229,7 +233,7 @@ function checkAttribute(attr: SvgAttribute, imageKeys?: ReadonlySet<string>): vo
   }
 
   if (local === "style") {
-    checkCssBlock(rawValue, "svg style attribute");
+    checkCssBlock(decodeXmlEntities(rawValue), "svg style attribute");
     return;
   }
 
@@ -249,6 +253,49 @@ export function checkSvgBytes(svg: string | number, maxBytes: number = IMAGE_REN
   return bytes;
 }
 
+interface SvgElementSpan {
+  local: string;
+  start: number;
+  end: number;
+  firstUse: number;
+  afterUse: number;
+}
+
+interface SvgId {
+  elements: SvgElementSpan[];
+  uses: number[];
+}
+
+function checkUseCopies(ids: Map<string, SvgId>, useCount: number): void {
+  const lengths = new Array<number>(useCount).fill(0);
+  let nestedId: string | undefined;
+  for (const [id, { elements, uses }] of ids) {
+    if (!uses.length) continue;
+    let longest = 0;
+    let ref = 0;
+    for (const element of elements) {
+      // Scanner offsets measure UTF-16 string length, including the closing tag.
+      longest = Math.max(longest, element.end - element.start);
+      if (element.firstUse === element.afterUse) continue;
+      nestedId ??= id;
+      // Both lists are in opening order, even when several elements have this id.
+      while (ref < uses.length && uses[ref] < element.firstUse) ref++;
+      if (ref < uses.length && uses[ref] < element.afterUse) {
+        throw new TypeError(`svg <use href="#${id}"> copies an element that holds it: a <use> can't copy itself.`);
+      }
+    }
+    // Each <use> copies one target. Count the longest match across its hrefs.
+    for (const use of uses) lengths[use] = Math.max(lengths[use], longest);
+  }
+  if (nestedId !== undefined) {
+    throw new TypeError(`svg <use href="#${nestedId}"> copies an element that holds a <use>: a <use> can't copy another <use>. Point it at the shapes themselves.`);
+  }
+  if (lengths.reduce((total, length) => total + length, 0) > IMAGE_RENDER_LIMITS.svgBytes) {
+    limitHit("svg_use_copies", null, null, IMAGE_RENDER_LIMITS.svgBytes);
+    throw new RangeError("svg <use> elements copy more than 256 KiB of SVG in all; copy smaller parts, or fewer.");
+  }
+}
+
 /**
  * Validate and sanitize an SVG string before handing it to sharp/librsvg.
  * Uses a quote-aware scanner (no naive regex tag matching) to prevent SSRF, LFI, XXE, and DoS.
@@ -265,23 +312,43 @@ export function sanitizeSvg(svg: string, options: { maxBytes?: number; imageKeys
   let hasSvgRoot = false;
   let style: string[] | undefined;
   let styleCharacters = 0;
-  const nestedStyleError = "svg <style> must hold only CSS text: no elements inside it";
+  const stack: SvgElementSpan[] = [];
+  const ids = new Map<string, SvgId>();
+  let useCount = 0;
+
+  function idEntry(id: string): SvgId {
+    let entry = ids.get(id);
+    if (!entry) {
+      entry = { elements: [], uses: [] };
+      ids.set(id, entry);
+    }
+    return entry;
+  }
+
+  function closeElement(end: number) {
+    const element = stack.pop()!;
+    element.end = end;
+    element.afterUse = useCount;
+  }
 
   for (const token of scanSvg(svg)) {
     switch (token.kind) {
       case "error":
         throw new TypeError(token.message);
       case "declaration":
-        throw new TypeError("svg must not contain DOCTYPE, ENTITY, or DTD declarations");
+        throw new TypeError(SVG_DECLARATION_ERROR);
       case "instruction":
         if (!/^xml(?:\s|$)/i.test(svg.slice(token.start, token.end))) {
           throw new TypeError("svg must not contain XML processing instructions (such as xml-stylesheet)");
         }
         break;
-      case "comment":
-        out.push(svg.slice(copyFrom, token.start));
+      case "comment": {
+        const before = svg.slice(copyFrom, token.start);
+        // Removing a comment must not finish an XML entity across two CSS text tokens.
+        out.push(style ? before.replace(/&(#x[\da-f]*|#\d*|[a-z]*)$/i, "&amp;$1") : before);
         copyFrom = token.end;
         break;
+      }
       case "text":
       case "cdata":
         if (style) {
@@ -290,32 +357,57 @@ export function sanitizeSvg(svg: string, options: { maxBytes?: number; imageKeys
             limitHit("svg_style_characters", null, null, IMAGE_RENDER_LIMITS.styleCharacters);
             throw new RangeError(`svg <style> text is ${styleCharacters} characters; at most ${IMAGE_RENDER_LIMITS.styleCharacters} (64 KiB) in one SVG`);
           }
-          style.push(svg.slice(token.start, token.end));
+          const value = svg.slice(token.start, token.end);
+          style.push(token.kind === "text" ? decodeXmlEntities(value) : value);
         }
         break;
       case "open":
-        if (style) throw new TypeError(nestedStyleError);
+        if (style) throw new TypeError("svg <style> must hold only CSS text: no elements inside it");
         if (FORBIDDEN_ELEMENTS.has(token.local)) throw new TypeError(`svg element <${token.tag}> is not allowed`);
         if (token.local === "svg") hasSvgRoot = true;
+        stack.push({ local: token.local, start: token.start, end: 0, firstUse: useCount, afterUse: 0 });
+        if (token.local === "use") {
+          useCount++;
+          if (useCount > IMAGE_RENDER_LIMITS.useElements) {
+            limitHit("svg_use_elements", null, null, IMAGE_RENDER_LIMITS.useElements);
+            throw new RangeError(`svg has more than ${IMAGE_RENDER_LIMITS.useElements} <use> elements; draw repeated parts directly, or fewer of them.`);
+          }
+        }
         break;
-      case "attribute":
-        checkAttribute(token.attribute, options.imageKeys);
+      case "attribute": {
+        const attr = token.attribute;
+        const local = localName(attr.name);
+        checkAttribute(attr, local, options.imageKeys);
+        if (local === "id") {
+          idEntry(decodeXmlEntities(attr.value).trim()).elements.push(stack[stack.length - 1]);
+        } else if (attr.local === "use" && local === "href") {
+          const ref = decodeXmlEntities(attr.value).trim();
+          if (ref.startsWith("#")) idEntry(ref.slice(1)).uses.push(useCount - 1);
+        }
         break;
+      }
       case "endOpen":
-        if (token.local === "style" && !token.selfClosing) style = [];
+        if (token.selfClosing) closeElement(token.end);
+        else if (token.local === "style") style = [];
         break;
-      case "close":
+      case "close": {
+        const element = stack[stack.length - 1];
+        if (!element) throw new TypeError("svg contains malformed tag markup");
+        if (token.local !== element.local) throw new TypeError(`svg closes <${token.local}> while <${element.local}> is open`);
+        closeElement(token.end);
         if (style) {
-          if (token.local !== "style") throw new TypeError(nestedStyleError);
           checkCssBlock(style.join(""), "svg <style>");
           style = undefined;
         }
         break;
+      }
     }
   }
 
   if (style) checkCssBlock(style.join(""), "svg <style>");
   if (!hasSvgRoot) throw new TypeError("svg must contain an <svg> root element");
+  while (stack.length) closeElement(svg.length);
+  checkUseCopies(ids, useCount);
   out.push(svg.slice(copyFrom));
   return Buffer.from(out.join(""), "utf8");
 }

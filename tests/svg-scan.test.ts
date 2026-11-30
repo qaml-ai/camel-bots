@@ -1,6 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { svgAttributes, svgHrefs } from "../src/runtime/svg-scan.ts";
+import { scanSvg, svgAttributes, svgHrefs } from "../src/runtime/svg-scan.ts";
+
+test("scanSvg reports the source offsets of opening and closing tags", () => {
+  const svg = '<svg title=">">雪😀<g /></svg>';
+  const offsets = [];
+  for (const token of scanSvg(svg)) {
+    if (token.kind === "open") offsets.push([token.kind, token.start]);
+    if (token.kind === "endOpen" || token.kind === "close") offsets.push([token.kind, token.end]);
+  }
+  assert.deepEqual(offsets, [
+    ["open", 0], ["endOpen", svg.indexOf("雪")], ["open", svg.indexOf("<g")],
+    ["endOpen", svg.indexOf("</svg>")], ["close", svg.length],
+  ]);
+});
 
 test("svgAttributes preserves names, values, whitespace and offsets", () => {
   const svg = `< SVG:image flag   empty="" x="0"href="a>b" xlink:href = 'a&amp;b'
@@ -31,9 +44,9 @@ test("svgAttributes preserves names, values, whitespace and offsets", () => {
   assert.deepEqual([unquoted[0].value, unquoted[0].quoted], ["asset:card", false]);
 });
 
-test("svgHrefs skips comments, CDATA, processing instructions, declarations, closing tags and style content", () => {
+test("svgHrefs skips comments, CDATA, processing instructions, closing tags and style content", () => {
   const decoy = `<image href='ignored'/>`;
-  const svg = `<?pi ${decoy}?> <!DOCTYPE svg [<!ENTITY x "${decoy}">]>
+  const svg = `<?pi ${decoy}?>
     <svg>href='text'<!-- ${decoy} --><![CDATA[${decoy}]]>
       <style title="sheet"><style></style>${decoy} <![CDATA[${decoy}]]></style>
       <style/>< image href='first' title="${decoy}"/>
@@ -43,24 +56,34 @@ test("svgHrefs skips comments, CDATA, processing instructions, declarations, clo
   assert.deepEqual([...svgAttributes(svg)].map(a => a.name), ["title", "href", "title", "href"]);
 });
 
-test("svgAttributes resumes after malformed markup and stops at unclosed markup", () => {
+test("svgAttributes throws at the first markup error or declaration", () => {
   const image = '<image href="ok"/>';
-  assert.deepEqual([...svgHrefs("< " + image)].map(a => a.value), ["ok"]);
-  assert.deepEqual([...svgHrefs('<g = ">" href="ignored"/>' + image)].map(a => a.value), ["ok"]);
-  for (const unfinished of ["<!--" + image, "<![CDATA[" + image, "<?pi" + image, "<!DOCTYPE svg [" + image,
-    "</tag", "<image href='" + image, "<image href="]) {
-    assert.deepEqual([...svgAttributes(image + unfinished)].map(a => a.value), ["ok"]);
+  for (const [markup, message] of [
+    ["< " + image, "svg contains malformed tag markup"],
+    ['<g = ">" href="ignored"/>' + image, "svg tag <g> has malformed attributes"],
+    ["<!--", "svg contains an unclosed XML comment"],
+    ["<![CDATA[", "svg contains an unclosed CDATA section"],
+    ["<?pi", "svg contains an unclosed processing instruction"],
+    ["<!DOCTYPE svg [" + image, "svg must not contain DOCTYPE, ENTITY, or DTD declarations"],
+    ["</tag", "svg contains an unclosed closing tag"],
+    ["<image href='" + image, "svg attribute href has an unclosed quote"],
+    ["<image href=", "svg attribute href is missing a value"],
+  ]) {
+    const attrs = svgAttributes(image + markup);
+    assert.equal(attrs.next().value.value, "ok");
+    assert.throws(() => attrs.next(), { name: "TypeError", message });
   }
 });
 
 test("svgAttributes scans a long unclosed value and 50,000 small tags within 500 ms each", () => {
   const unclosed = '<a b="'.padEnd(256 * 1024, "x");
   const tags = "<a b/>".repeat(50_000);
-  for (const [svg, expected] of [[unclosed, 0], [tags, 50_000]] as const) {
-    const start = performance.now();
-    let count = 0;
-    for (const _attr of svgAttributes(svg)) count++;
-    assert.equal(count, expected);
-    assert.ok(performance.now() - start < 500);
-  }
+  const start = performance.now();
+  assert.throws(() => svgAttributes(unclosed).next(), /unclosed quote/);
+  assert.ok(performance.now() - start < 500);
+  const tagsStart = performance.now();
+  let count = 0;
+  for (const _attr of svgAttributes(tags)) count++;
+  assert.equal(count, 50_000);
+  assert.ok(performance.now() - tagsStart < 500);
 });

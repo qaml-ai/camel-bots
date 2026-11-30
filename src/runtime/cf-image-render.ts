@@ -486,7 +486,7 @@ async function renderViaServiceBinding(
     return validateRenderedPng(pngBytes);
   } catch (error) {
     prepared.signal?.throwIfAborted();
-    if (timeout.aborted) throw new RenderPlatformError("renderSvg's renderer didn't answer in 15 seconds. Try again.");
+    if (timeout.aborted) throw new RenderPlatformError(`renderSvg's renderer didn't answer in ${+(timeoutMs / 1000).toFixed(1)} seconds. Try again.`);
     throw error;
   }
 }

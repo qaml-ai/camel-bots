@@ -731,19 +731,19 @@ test("the binding refuses 17 files, counting resolved pictures and data URIs tog
   await assert.rejects(renderer(svg, {}, { pictures }), { name: "RangeError", message: /at most 16 different pictures.*this one has 17/ });
 });
 
-test("the binding deadline covers a stalled fetch, PNG body, and HTTP error body", { timeout: 3_000 }, async t => {
+test("the binding reports its configured timeout for a stalled fetch, PNG body, and HTTP error body", { timeout: 3_000 }, async t => {
   // AbortSignal.timeout alone does not keep Node's event loop alive.
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
   for (const status of [0, 200, 503]) {
-    let signal: AbortSignal | undefined;
-    const renderer = createCfSvgRenderer({ timeoutMs: 10, serviceBinding: { async fetch(req) {
-      signal = req.signal;
+    let request: Request | undefined;
+    const renderer = createCfSvgRenderer({ timeoutMs: 120, serviceBinding: { async fetch(req) {
+      request = req;
       return status ? new Response(new ReadableStream(), { status }) : new Promise<Response>(() => {});
     } } });
     await assert.rejects(renderer("<svg/>"), error =>
-      error instanceof RenderPlatformError && error.message === "renderSvg's renderer didn't answer in 15 seconds. Try again.");
-    assert.ok(signal?.aborted);
+      error instanceof RenderPlatformError && error.message === "renderSvg's renderer didn't answer in 0.1 seconds. Try again.");
+    assert.ok(request?.signal.aborted);
   }
 });
 
