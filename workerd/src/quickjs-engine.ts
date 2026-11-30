@@ -250,48 +250,68 @@ const GUEST_SETUP_JS = `(function __setup__(
 
   // Guard large buffer/string allocations before Emscripten WASM grows past memoryLimitBytes
   // (QuickJS-NG WASM's js_def_malloc_usable_size == 0 misses ArrayBuffer/repeat accounting).
+  // Capture all trusted intrinsics up front so guest code cannot monkey-patch Reflect.construct,
+  // Function.prototype.call/.apply, Number, Math, Object, or Symbol to capture native constructors
+  // or bypass hostCheckMem.
   const MEM_CHECK_THRESHOLD = 65536;
+  const origReflectConstruct = Reflect.construct;
+  const fnCall = Function.prototype.call.bind(Function.prototype.call);
+  const fnApply = Function.prototype.call.bind(Function.prototype.apply);
+  const objectDefineProperty = Object.defineProperty;
+  const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const objectGetPrototypeOf = Object.getPrototypeOf;
+  const objectCreate = Object.create;
+  const origNumber = Number;
+  const origString = String;
+  const origTypeError = TypeError;
+  const mathTrunc = Math.trunc;
+  const mathMax = Math.max;
+  const mathMin = Math.min;
+  const isArray = Array.isArray;
+  const symIterator = Symbol.iterator;
+  const symSpecies = Symbol.species;
+
   const OrigArrayBuffer = globalThis.ArrayBuffer;
-  const origAbByteLength = Object.getOwnPropertyDescriptor(OrigArrayBuffer.prototype, "byteLength")?.get;
+  const origAbByteLength = objectGetOwnPropertyDescriptor(OrigArrayBuffer.prototype, "byteLength")?.get;
   const isNativeArrayBuffer = (value) => {
     if (value == null || typeof value !== "object") return false;
     if (!origAbByteLength) return value instanceof OrigArrayBuffer;
-    try { origAbByteLength.call(value); return true; } catch { return false; }
+    try { fnCall(origAbByteLength, value); return true; } catch { return false; }
   };
   function GuardedArrayBuffer(byteLength, options) {
-    if (!new.target) throw new TypeError("Constructor ArrayBuffer requires 'new'");
-    const len = Number(byteLength);
+    if (!new.target) throw new origTypeError("Constructor ArrayBuffer requires 'new'");
+    const len = origNumber(byteLength);
     if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
     const hasOptions = options !== undefined && options !== null && (typeof options === "object" || typeof options === "function");
     const rawMax = hasOptions ? options.maxByteLength : undefined;
     const target = new.target === GuardedArrayBuffer ? OrigArrayBuffer : new.target;
     if (rawMax !== undefined) {
-      const maxLen = Number(rawMax);
+      const maxLen = origNumber(rawMax);
       if (maxLen >= MEM_CHECK_THRESHOLD) hostCheckMem(maxLen);
-      return Reflect.construct(OrigArrayBuffer, [len, { maxByteLength: maxLen }], target);
+      return origReflectConstruct(OrigArrayBuffer, [len, { __proto__: null, maxByteLength: maxLen }], target);
     }
-    return Reflect.construct(OrigArrayBuffer, [len], target);
+    return origReflectConstruct(OrigArrayBuffer, [len], target);
   }
   GuardedArrayBuffer.prototype = OrigArrayBuffer.prototype;
-  Object.defineProperty(OrigArrayBuffer.prototype, "constructor", {
+  objectDefineProperty(OrigArrayBuffer.prototype, "constructor", {
     value: GuardedArrayBuffer,
     writable: false,
     enumerable: false,
     configurable: false,
   });
-  Object.defineProperty(GuardedArrayBuffer, "name", { value: "ArrayBuffer", configurable: true });
-  Object.defineProperty(GuardedArrayBuffer, "length", { value: 1, configurable: true });
-  Object.defineProperty(GuardedArrayBuffer, Symbol.species, { get() { return this; }, configurable: true });
+  objectDefineProperty(GuardedArrayBuffer, "name", { value: "ArrayBuffer", configurable: true });
+  objectDefineProperty(GuardedArrayBuffer, "length", { value: 1, configurable: true });
+  objectDefineProperty(GuardedArrayBuffer, symSpecies, { get() { return this; }, configurable: true });
   GuardedArrayBuffer.isView = OrigArrayBuffer.isView.bind(OrigArrayBuffer);
-  Object.defineProperty(globalThis, "ArrayBuffer", { value: GuardedArrayBuffer, writable: true, configurable: true });
+  objectDefineProperty(globalThis, "ArrayBuffer", { value: GuardedArrayBuffer, writable: true, configurable: true });
 
   const origAbResize = OrigArrayBuffer.prototype.resize;
   if (typeof origAbResize === "function") {
-    Object.defineProperty(OrigArrayBuffer.prototype, "resize", {
+    objectDefineProperty(OrigArrayBuffer.prototype, "resize", {
       value: function resize(newLength) {
-        const len = Number(newLength);
+        const len = origNumber(newLength);
         if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
-        return origAbResize.call(this, len);
+        return fnCall(origAbResize, this, len);
       },
       writable: true,
       configurable: true,
@@ -300,16 +320,16 @@ const GUEST_SETUP_JS = `(function __setup__(
 
   const origAbSlice = OrigArrayBuffer.prototype.slice;
   if (typeof origAbSlice === "function") {
-    Object.defineProperty(OrigArrayBuffer.prototype, "slice", {
+    objectDefineProperty(OrigArrayBuffer.prototype, "slice", {
       value: function slice(begin, end) {
-        const byteLen = origAbByteLength ? origAbByteLength.call(this) : 0;
-        const relStart = begin === undefined ? 0 : (Math.trunc(Number(begin)) || 0);
-        const relEnd = end === undefined ? byteLen : (Math.trunc(Number(end)) || 0);
-        const first = relStart < 0 ? Math.max(byteLen + relStart, 0) : Math.min(relStart, byteLen);
-        const final = relEnd < 0 ? Math.max(byteLen + relEnd, 0) : Math.min(relEnd, byteLen);
-        const newLen = Math.max(final - first, 0);
+        const byteLen = origAbByteLength ? fnCall(origAbByteLength, this) : 0;
+        const relStart = begin === undefined ? 0 : (mathTrunc(origNumber(begin)) || 0);
+        const relEnd = end === undefined ? byteLen : (mathTrunc(origNumber(end)) || 0);
+        const first = relStart < 0 ? mathMax(byteLen + relStart, 0) : mathMin(relStart, byteLen);
+        const final = relEnd < 0 ? mathMax(byteLen + relEnd, 0) : mathMin(relEnd, byteLen);
+        const newLen = mathMax(final - first, 0);
         if (newLen >= MEM_CHECK_THRESHOLD) hostCheckMem(newLen);
-        return origAbSlice.call(this, first, final);
+        return fnCall(origAbSlice, this, first, final);
       },
       writable: true,
       configurable: true,
@@ -319,30 +339,58 @@ const GUEST_SETUP_JS = `(function __setup__(
   for (const transferMethod of ["transfer", "transferToFixedLength"]) {
     const origTransfer = OrigArrayBuffer.prototype[transferMethod];
     if (typeof origTransfer !== "function") continue;
-    Object.defineProperty(OrigArrayBuffer.prototype, transferMethod, {
+    objectDefineProperty(OrigArrayBuffer.prototype, transferMethod, {
       value: function (newLength) {
         if (newLength === undefined) {
-          const byteLen = origAbByteLength ? origAbByteLength.call(this) : 0;
+          const byteLen = origAbByteLength ? fnCall(origAbByteLength, this) : 0;
           if (byteLen >= MEM_CHECK_THRESHOLD) hostCheckMem(byteLen);
-          return origTransfer.call(this);
+          return fnCall(origTransfer, this);
         }
-        const len = Number(newLength);
+        const len = origNumber(newLength);
         if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
-        return origTransfer.call(this, len);
+        return fnCall(origTransfer, this, len);
       },
       writable: true,
       configurable: true,
     });
-    Object.defineProperty(OrigArrayBuffer.prototype[transferMethod], "name", { value: transferMethod, configurable: true });
+    objectDefineProperty(OrigArrayBuffer.prototype[transferMethod], "name", { value: transferMethod, configurable: true });
   }
 
-  const TypedArrayProto = typeof globalThis.Uint8Array === "function" ? Object.getPrototypeOf(globalThis.Uint8Array.prototype) : null;
+  const TypedArrayProto = typeof globalThis.Uint8Array === "function" ? objectGetPrototypeOf(globalThis.Uint8Array.prototype) : null;
   const TypedArrayCtor = TypedArrayProto?.constructor;
-  const origTaLength = TypedArrayProto ? Object.getOwnPropertyDescriptor(TypedArrayProto, "length")?.get : undefined;
-  const origTaByteLength = TypedArrayProto ? Object.getOwnPropertyDescriptor(TypedArrayProto, "byteLength")?.get : undefined;
+  const origTaLength = TypedArrayProto ? objectGetOwnPropertyDescriptor(TypedArrayProto, "length")?.get : undefined;
+  const origTaByteLength = TypedArrayProto ? objectGetOwnPropertyDescriptor(TypedArrayProto, "byteLength")?.get : undefined;
   const isNativeTypedArray = (value) => {
     if (value == null || typeof value !== "object" || !origTaLength) return false;
-    try { origTaLength.call(value); return true; } catch { return false; }
+    try { fnCall(origTaLength, value); return true; } catch { return false; }
+  };
+  const guardTypedArraySource = (source, bpe) => {
+    if (isNativeTypedArray(source)) {
+      const len = fnCall(origTaLength, source);
+      if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
+      return source;
+    }
+    if (isArray(source)) {
+      if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
+      return source;
+    }
+    const iter = source[symIterator];
+    if (iter == null) {
+      const len = origNumber(source.length);
+      if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
+      return objectCreate(source, {
+        __proto__: null,
+        length: { __proto__: null, value: len, enumerable: false },
+        [symIterator]: { __proto__: null, value: undefined, enumerable: false },
+      });
+    }
+    const len = origNumber(source.length);
+    if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
+    const pinnedIter = typeof iter === "function" ? function () { return fnCall(iter, source); } : iter;
+    return objectCreate(source, {
+      __proto__: null,
+      [symIterator]: { __proto__: null, value: pinnedIter, enumerable: false },
+    });
   };
 
   for (const taName of [
@@ -359,63 +407,39 @@ const GUEST_SETUP_JS = `(function __setup__(
         if (args.length > 0) {
           const first = args[0];
           if (first == null || typeof first !== "object") {
-            const len = Number(first);
+            const len = origNumber(first);
             if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
             constructArgs = [len];
           } else if (!isNativeArrayBuffer(first)) {
-            if (isNativeTypedArray(first)) {
-              const len = origTaLength.call(first);
-              if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-            } else if (Array.isArray(first)) {
-              if (first.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(first.length * bpe);
-            } else if (first[Symbol.iterator] == null) {
-              const len = Number(first.length);
-              if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-              constructArgs = [Object.create(first, { length: { value: len, enumerable: false } })];
-            } else {
-              const len = Number(first.length);
-              if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-            }
+            constructArgs = [guardTypedArraySource(first, bpe)];
           }
         }
-        return Reflect.construct(target, constructArgs, newTarget === GuardedTA ? target : newTarget);
+        return origReflectConstruct(target, constructArgs, newTarget === GuardedTA ? target : newTarget);
       }
     });
-    Object.defineProperty(OrigTA.prototype, "constructor", {
+    objectDefineProperty(OrigTA.prototype, "constructor", {
       value: GuardedTA,
       writable: false,
       enumerable: false,
       configurable: false,
     });
-    Object.defineProperty(globalThis, taName, { value: GuardedTA, writable: true, configurable: true });
+    objectDefineProperty(globalThis, taName, { value: GuardedTA, writable: true, configurable: true });
   }
 
   const origTaFrom = TypedArrayCtor?.from;
   if (typeof origTaFrom === "function") {
-    Object.defineProperty(TypedArrayCtor, "from", {
+    objectDefineProperty(TypedArrayCtor, "from", {
       value: function from(source, mapfn, thisArg) {
-        const bpe = Number(this?.BYTES_PER_ELEMENT) || 1;
+        const bpe = origNumber(this?.BYTES_PER_ELEMENT) || 1;
         let guardedSource = source;
         if (typeof source === "string") {
           if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
         } else if (source != null && typeof source === "object") {
-          if (isNativeTypedArray(source)) {
-            const len = origTaLength.call(source);
-            if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-          } else if (Array.isArray(source)) {
-            if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
-          } else if (source[Symbol.iterator] == null) {
-            const len = Number(source.length);
-            if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-            guardedSource = Object.create(source, { length: { value: len, enumerable: false } });
-          } else {
-            const len = Number(source.length);
-            if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-          }
+          guardedSource = guardTypedArraySource(source, bpe);
         }
-        return arguments.length > 2 ? origTaFrom.call(this, guardedSource, mapfn, thisArg)
-          : arguments.length > 1 ? origTaFrom.call(this, guardedSource, mapfn)
-          : origTaFrom.call(this, guardedSource);
+        return arguments.length > 2 ? fnCall(origTaFrom, this, guardedSource, mapfn, thisArg)
+          : arguments.length > 1 ? fnCall(origTaFrom, this, guardedSource, mapfn)
+          : fnCall(origTaFrom, this, guardedSource);
       },
       writable: true,
       configurable: true,
@@ -424,35 +448,73 @@ const GUEST_SETUP_JS = `(function __setup__(
 
   const origTaSlice = TypedArrayProto?.slice;
   if (typeof origTaSlice === "function") {
-    Object.defineProperty(TypedArrayProto, "slice", {
+    objectDefineProperty(TypedArrayProto, "slice", {
       value: function slice(start, end) {
-        const len = origTaLength ? origTaLength.call(this) : (Number(this?.length) || 0);
-        const byteLen = origTaByteLength ? origTaByteLength.call(this) : 0;
-        const bpe = len > 0 ? (byteLen / len) : (Number(this?.BYTES_PER_ELEMENT) || 1);
-        const relStart = start === undefined ? 0 : (Math.trunc(Number(start)) || 0);
-        const relEnd = end === undefined ? len : (Math.trunc(Number(end)) || 0);
-        const k = relStart < 0 ? Math.max(len + relStart, 0) : Math.min(relStart, len);
-        const final = relEnd < 0 ? Math.max(len + relEnd, 0) : Math.min(relEnd, len);
-        const count = Math.max(final - k, 0);
+        const len = origTaLength ? fnCall(origTaLength, this) : (origNumber(this?.length) || 0);
+        const byteLen = origTaByteLength ? fnCall(origTaByteLength, this) : 0;
+        const bpe = len > 0 ? (byteLen / len) : (origNumber(this?.BYTES_PER_ELEMENT) || 1);
+        const relStart = start === undefined ? 0 : (mathTrunc(origNumber(start)) || 0);
+        const relEnd = end === undefined ? len : (mathTrunc(origNumber(end)) || 0);
+        const k = relStart < 0 ? mathMax(len + relStart, 0) : mathMin(relStart, len);
+        const final = relEnd < 0 ? mathMax(len + relEnd, 0) : mathMin(relEnd, len);
+        const count = mathMax(final - k, 0);
         if (count * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(count * bpe);
-        return origTaSlice.call(this, k, final);
+        return fnCall(origTaSlice, this, k, final);
       },
       writable: true,
       configurable: true,
     });
   }
 
+  for (const taCopyMethod of ["toReversed", "toSorted", "with"]) {
+    const origTaCopy = TypedArrayProto?.[taCopyMethod];
+    if (typeof origTaCopy !== "function") continue;
+    objectDefineProperty(TypedArrayProto, taCopyMethod, {
+      value: function () {
+        const byteLen = origTaByteLength ? fnCall(origTaByteLength, this) : 0;
+        if (byteLen >= MEM_CHECK_THRESHOLD) hostCheckMem(byteLen);
+        return fnApply(origTaCopy, this, arguments);
+      },
+      writable: true,
+      configurable: true,
+    });
+    objectDefineProperty(TypedArrayProto[taCopyMethod], "name", { value: taCopyMethod, configurable: true });
+    objectDefineProperty(TypedArrayProto[taCopyMethod], "length", { value: origTaCopy.length, configurable: true });
+  }
+
   const origRepeat = String.prototype.repeat;
-  Object.defineProperty(String.prototype, "repeat", {
+  objectDefineProperty(String.prototype, "repeat", {
     value: function repeat(count) {
-      const s = String(this);
-      const n = Number(count);
+      if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
+      const s = origString(this);
+      const n = origNumber(count);
       if (s.length * n >= MEM_CHECK_THRESHOLD) hostCheckMem(s.length * n);
-      return origRepeat.call(s, n);
+      return fnCall(origRepeat, s, n);
     },
     writable: true,
     configurable: true,
   });
+
+  for (const padMethod of ["padStart", "padEnd"]) {
+    const origPad = String.prototype[padMethod];
+    if (typeof origPad !== "function") continue;
+    objectDefineProperty(String.prototype, padMethod, {
+      value: function (maxLength, fillString = undefined) {
+        if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
+        const s = origString(this);
+        const rawLen = origNumber(maxLength);
+        const targetLen = rawLen > 0 ? (rawLen === Infinity ? 0x1fffffffffffff : mathTrunc(rawLen)) : 0;
+        const pad = fillString === undefined ? " " : origString(fillString);
+        if (pad.length > 0 && targetLen > s.length && targetLen >= MEM_CHECK_THRESHOLD) {
+          hostCheckMem(targetLen * 2);
+        }
+        return fnCall(origPad, s, targetLen, pad);
+      },
+      writable: true,
+      configurable: true,
+    });
+    objectDefineProperty(String.prototype[padMethod], "name", { value: padMethod, configurable: true });
+  }
 
   // --------------------------------------------------------------------------
   // 1. Remove ambient / dangerous / timing-oracle globals

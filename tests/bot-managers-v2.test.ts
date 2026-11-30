@@ -831,3 +831,53 @@ test("BotManagers.openBriefIds() bounds per-bot backlog so one noisy bot cannot 
   assert.ok(ids.includes("mb_other_p"), "other bot pending brief must not be starved");
   assert.ok(ids.includes("mb_ended_e"), "other bot ended notice must not be starved");
 });
+
+test("BotManagers.openBriefIds() rotates failing ended notices behind newer recoverable notices", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const bot = "b_rotate";
+
+  await db.query("insert into users (id, name) values ($1, 'Rotate Owner')", [OWNER]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'RotateBot')", [bot]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, $1)", [bot, OWNER]);
+  await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, 'agt_rotate', 'agt_rotate')", [bot]);
+
+  for (let i = 1; i <= 6; i++) {
+    const id = `mb_rot_${i}`;
+    await db.query(
+      `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, status, output, created_at, ended_at)
+       values ($1, $2, 'agt_rotate', $3, 'agt_b', $1, $1 || '_a', 't', 'p', 'ended', 'done', '{"status":"done"}'::jsonb, now() - interval '10 minutes' + ($4 * interval '1 second'), now())`,
+      [id, bot, OWNER, i],
+    );
+  }
+
+  const delivered: string[] = [];
+  const managers = new BotManagers({
+    db,
+    publicUrl: PUBLIC_URL,
+    v2ApiKey: "k",
+    ensureRepo: async () => "repo",
+    sendNotice: async notice => {
+      if (notice.requestId !== "mb_rot_6_a") {
+        throw Object.assign(new Error("transient 503"), { status: 503 });
+      }
+      delivered.push(notice.requestId);
+    },
+  });
+
+  // First pass picks the oldest 5 ended notices; all 5 fail delivery transiently.
+  const first = await managers.openBriefIds(60);
+  assert.deepEqual(first, ["mb_rot_1", "mb_rot_2", "mb_rot_3", "mb_rot_4", "mb_rot_5"]);
+  for (const id of first) {
+    assert.equal(await managers.step(id), false);
+  }
+
+  // Second pass rotates the 5 failing notices behind mb_rot_6 so the 6th recoverable notice gets delivered.
+  const second = await managers.openBriefIds(60);
+  assert.equal(second[0], "mb_rot_6", "recoverable 6th ended notice must rotate to the front");
+  assert.equal(await managers.step("mb_rot_6"), true);
+  assert.deepEqual(delivered, ["mb_rot_6_a"]);
+
+  const { rows: [row6] } = await db.query<{ state: string }>("select state from manager_briefs where id = 'mb_rot_6'");
+  assert.equal(row6?.state, "delivered");
+});
