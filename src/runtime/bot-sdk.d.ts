@@ -646,8 +646,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
   /** A picture id from this bot and server goes wherever an embed image URL goes.
-   * Uploads are flattened onto #2b2d31 and saved as JPEG. Pictures only attach in their own server (DMs use the
-   * event's server). An event reads at most 10 pictures; extras are left out with an activity warning. */
+   * Uploads are flattened onto #2b2d31 and saved as JPEG. Pictures only attach in their own server, or in a DM to one
+   * of its members. An event reads at most 10 pictures; extras are left out with an activity warning. */
   export interface Embed {
     title?: string;
     description?: string;
@@ -1070,20 +1070,23 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        * `<image href>` takes `#fragment` refs, inline `data:image/png` or `image/jpeg` base64 URIs, and:
        * - `asset:NAME`: a picture saved for this bot (camel-builder's `save_image_asset`), like a card's template;
        * - a `pic_` id: a picture this server's admins picked in a `type: "picture"` setting, in that server's events
-       *   (a test run's own pictures in a test run). A card drawn with one stays in that server, like the picture: it
-       *   posts there, or in a DM sent from that server's events, and anywhere else it is left out with a warning in
-       *   the logs. `ctx.files.read`, image edits and emoji or sticker images refuse it;
+       *   (a test run's own pictures in a test run). A card drawn with one can only be posted in that server, or DMed
+       *   to one of its members through it; anywhere else it is left out with a warning in the logs. Its bytes can't
+       *   be read directly: `ctx.files.read`, image edits, emoji or sticker images and `ctx.agent().send` refuse it
+       *   (`ctx.ai` and `ctx.decide` take it). Once posted, it is a Discord message like any other;
        * - a Discord avatar or server icon link as the platform gives it (`event.user.avatar`): drawn at 256 px, or as
-       *   a default avatar when it can't be fetched.
+       *   a default avatar when it can't be fetched. Each new download counts toward `ctx.fetch`'s 60 requests a
+       *   minute; past that, or while Discord's CDN asks us to wait, the default avatar is drawn.
        * Put attribute values in quotes, with a space between attributes: SVG is XML.
        *
        * In one SVG: at most 16 different references, and at most 16 different pictures counting your own `data:`
        * images. What the references load: at most 4 MB, each different picture counted once however often it is drawn,
-       * and at most 4,194,304 pixels, counted each time a picture is drawn. In one event: at most 16 different avatar or
-       * icon links, each fetched once, and renders run one at a time. Any other link (`http:`, `https:`, `file:`) and XML
-       * `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in), 64 KiB of CSS in `<style>`
-       * (text only, no elements inside), 2048x2048 pixels (4,194,304 total), 8 MiB PNG output, and 16 renders per
-       * event (shared with `encodePng`).
+       * and at most 4,194,304 pixels, counted each time a picture is drawn. At most 256 `<use>` elements: a `<use>`
+       * can't copy one that holds a `<use>`, and what they copy is 256 KiB of SVG at most in all. In one event: at most
+       * 16 different avatar or icon links, each fetched once, and renders run one at a time. Any other link (`http:`,
+       * `https:`, `file:`) and XML `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in),
+       * 64 KiB of CSS in `<style>` (text only, no elements inside), 2048x2048 pixels (4,194,304 total), 8 MiB PNG
+       * output, and 16 renders per event (shared with `encodePng`).
        * ```ts
        * const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
        *   .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
