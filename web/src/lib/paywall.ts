@@ -16,6 +16,7 @@ import {
 import { TIER_LIMITS, type PaidTier, type PlanTier } from "@shared/tiers";
 import { capacityTimes } from "@shared/capacity";
 import { tierLimitWords } from "@shared/tier-limit-words";
+import { closedForPeriod } from "./usage";
 
 /**
  * The paywall (components/discord/paywall-dialog.tsx): one dialog for the whole app, opened from anywhere with
@@ -131,7 +132,7 @@ export function outOfFreeAi(now = Date.now()): boolean {
   return true;
 }
 
-/** Closes the "most of it used" bar until the next UTC day. */
+/** Record the UTC day the bar was closed. It stays closed until the free AI period ends. */
 export function closeLowBar(now = Date.now()) {
   const today = utcDay(now);
   write(LOW_KEY, today);
@@ -141,6 +142,7 @@ export function closeLowBar(now = Date.now()) {
 /**
  * What the bar above the box says about camel-builder's free AI: `out`, `low` (80% used) or nothing. Nothing for anyone
  * with credits, who go on past the free AI without noticing, nor while the balance can't be read.
+ * A low-bar dismissal lasts for the current UTC day or month, according to the free AI period.
  */
 export function usageLevel(
   input: { budget: BuilderBudget | undefined; budgetDay?: string | null; credits: MeCredits; outOn: string | null; lowClosedOn: string | null },
@@ -155,7 +157,7 @@ export function usageLevel(
   if (!budget || budget.dailyUsd <= 0) return null;
   const used = budget.spentUsd / budget.dailyUsd;
   if (used >= 0.99) return "out";
-  return used >= 0.8 && lowClosedOn !== today ? "low" : null;
+  return used >= 0.8 && !closedForPeriod(lowClosedOn, today, credits.freePeriod) ? "low" : null;
 }
 
 /**

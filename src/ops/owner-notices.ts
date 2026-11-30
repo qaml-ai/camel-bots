@@ -1,7 +1,7 @@
 import { lockOwnerNotice } from "../app/transfer-schema.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
-import { LOCAL_CREDIT_TENANT, TEAM_DAILY_USD } from "../app/local-end-user-credits.ts";
+import { LOCAL_CREDIT_TENANT, TEAM_DAILY_USD, utcMonthStart } from "../app/local-end-user-credits.ts";
 import { OPS_MCP_USERS } from "./mcp.ts";
 import { activeOwnerTier, dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql, monthlyCoveredSql } from "../app/creator-sql.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
@@ -9,7 +9,7 @@ import { notAddedChannel } from "../discord/manage.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { pauseFailingSchedules } from "./schedule-pauses.ts";
 import { failureSignature } from "./failure-signature.ts";
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
 import type { Mailer } from "../api/issue-reports.ts";
 import { appHealth } from "../api/apps.ts";
@@ -46,14 +46,18 @@ export const NOTICES_ACTOR = "ops:owner-notices";
  */
 export const ownerNoticesFromEnv = (env: Record<string, string | undefined>) => ({ send: env.OWNER_NOTICES !== "off", tips: env.OWNER_TIPS !== "off", winBack: env.MCP_WIN_BACK === "on" });
 
-/** Time left, in the same rounded hours or rounded-up minutes as the usage rings. */
+/** Time left: rounded-up minutes, then rounded hours, then (from 48 hours) rounded days. */
 function creditTime(ms: number): string {
   const minutes = Math.max(1, Math.ceil(ms / 60_000));
   if (minutes < 60) {
     return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
   }
-  const hours = Math.round(ms / 3_600_000);
-  return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  if (ms < 48 * 3_600_000) {
+    const hours = Math.round(ms / 3_600_000);
+    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+  const days = Math.round(ms / 86_400_000);
+  return `${days} ${days === 1 ? "day" : "days"}`;
 }
 
 export function formatUtcDate(ms: number): string {
@@ -65,10 +69,22 @@ export function nextUtcMonthStartMs(now: number): number {
   return Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1);
 }
 
-export function creditsLowNotice(balance: number, runsOutAt: string, resetsAt: string, now = Date.now(), options?: { monthly?: boolean }): string {
-  const reset = Date.parse(resetsAt);
-  const when = options?.monthly && reset - now >= 48 * 3_600_000 ? `on ${formatUtcDate(reset)}` : `in ${creditTime(reset - now)}`;
-  return `Your credits are running low. You have ${balance.toLocaleString("en-US")} left, and at today's pace they run out in about ${creditTime(Date.parse(runsOutAt) - now)}. Free AI resets ${when}.\nTurn these DMs off in Settings > Notifications.`;
+export function creditsLowNotice(balance: number, runsOutAt: string, resetsAt: string, now = Date.now(),
+  { monthly = false, freeAi = true, planRenewsAt }: { monthly?: boolean; freeAi?: boolean; planRenewsAt?: string | null } = {}): string {
+  let text = `Your credits are running low. You have ${balance.toLocaleString("en-US")} left, and at this pace they run out in about ${creditTime(Date.parse(runsOutAt) - now)}.`;
+  if (!monthly || freeAi) {
+    const reset = Date.parse(resetsAt);
+    const when = monthly && reset - now >= 86_400_000 ? `on ${formatUtcDate(reset)}` : `in ${creditTime(reset - now)}`;
+    text += ` Free AI resets ${when}.`;
+  } else if (planRenewsAt) {
+    text += ` Your plan renews on ${formatUtcDate(Date.parse(planRenewsAt))}.`;
+  }
+  return `${text}\nTurn these DMs off in Settings > Notifications.`;
+}
+
+function lastCreditLowNotice(sql: Db | Sql, owner: string) {
+  return sql.query<{ at: Date; cleared_at: Date | null }>(`select n.at, c.cleared_at from credit_low_notices n
+    left join credit_low_checks c using (user_id) where n.user_id = $1 order by n.at desc limit 1`, [owner]).then(result => result.rows[0]);
 }
 
 export const NOTICE_LIMITS = Object.freeze({
@@ -1379,12 +1395,13 @@ export class OwnerNotices {
     return sent;
   }
 
-  /** An opt-in DM, once a day and only after a grant since the last attempt. No owner quiet period. */
+  /** One attempt per UTC day. Daily owners need a new grant, monthly owners a recovery or a new month. */
   async deliverCreditsLow(now = Date.now()): Promise<number> {
     const { db, paidCredits, creditLedger } = this.options;
     if (!this.options.send || !paidCredits || !creditLedger) return 0;
     const at = new Date(now);
     const day = at.toISOString().slice(0, 10);
+    const monthStart = Date.parse(utcMonthStart(day));
     const { rows: candidates } = await db.query<{ id: string }>(`
       select u.id from users u left join credit_holders h on h.owner = u.id
       left join credit_low_checks c on c.user_id = u.id
@@ -1401,27 +1418,35 @@ export class OwnerNotices {
         returning user_id`, [owner, at]);
       if (!checked.rowCount) continue;
       const view = await creditLedger.today(owner, now);
-      if (!view.low || view.balance === null || view.balance <= 0 || !view.forecast?.runsOutAt || view.day !== day) continue;
+      if (view.day !== day || view.balance === null || !view.forecast) continue;
+      const monthly = view.period === "month";
+      if (!view.low) {
+        // Monthly: a readable check with credits left that last is the end of a stretch of running low.
+        if (monthly && view.balance > 0) await db.query("update credit_low_checks set cleared_at = greatest(cleared_at, $2) where user_id = $1", [owner, at]);
+        continue;
+      }
+      if (view.balance <= 0 || !view.forecast.runsOutAt) continue;
       const balance = view.balance;
-      const { rows: [last] } = await db.query<{ at: Date }>("select at from credit_low_notices where user_id = $1 order by at desc limit 1", [owner]);
-      // Only low owners already told need a ledger read. An unread ledger waits until the next check.
-      const grantAt = last ? await creditLedger.latestGrantAt(owner).catch(() => null) : null;
-      if (last && (grantAt === null || grantAt <= last.at.getTime())) continue;
+      const last = await lastCreditLowNotice(db, owner);
+      const grantAt = last && !monthly ? await creditLedger.latestGrantAt(owner).catch(() => null) : null;
+      const rearmed = (notice: typeof last) => monthly
+        ? notice.at.getTime() < monthStart || (notice.cleared_at !== null && notice.cleared_at > notice.at)
+        : grantAt !== null && grantAt > notice.at.getTime();
+      if (last && !rearmed(last)) continue;
       const claimed = await transaction(db, async sql => {
         const { rows: [user] } = await sql.query("select notify_credits_low from users where id = $1 for update", [owner]);
         if (!user?.notify_credits_low) return false;
         // Recheck under the lock without holding it during the remote read: another round may have sent since.
-        const { rows: [latest] } = await sql.query<{ at: Date }>("select at from credit_low_notices where user_id = $1 order by at desc limit 1", [owner]);
-        if (latest && (grantAt === null || grantAt <= latest.at.getTime())) return false;
+        const latest = await lastCreditLowNotice(sql, owner);
+        if (latest && !rearmed(latest)) return false;
         const claim = await sql.query(`insert into credit_low_notices (user_id, day, balance, via, result, at)
           values ($1, $2, $3, 'dm', 'pending', $4) on conflict do nothing returning user_id`, [owner, day, balance, at]);
         return !!claim.rowCount;
       });
       if (!claimed) continue;
-      const mode = this.monthlyMode;
-      const monthly = mode === "on" || (mode === "team" && (owner.startsWith("pw_") || this.options.team?.includes(owner) === true));
-      const resetsAt = monthly ? new Date(nextUtcMonthStartMs(now)).toISOString() : view.resetsAt;
-      const text = creditsLowNotice(balance, view.forecast.runsOutAt, resetsAt, now, { monthly });
+      const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now, {
+        monthly, freeAi: (view.botsPool?.freeCredits ?? 0) > 0, planRenewsAt: view.plan?.renewsAt,
+      });
       let result = "sent", detail: string | null = null;
       try {
         await this.dm(owner, "credits_low", text, [await ownerBuyRow(db, owner, paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);

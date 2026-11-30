@@ -345,6 +345,7 @@ test("capacity events, metrics and deliveries share incident identity across bot
   await addBot("Oak");
   const observed = { cap: "daily_write", limit: 100, value: 101, day };
   reportCapsObserved("Oak", [observed], [], ctx);
+  await written();
   assert.deepEqual((await db.query("select detail from ops_events where kind='sqlite_cap_observed' and subject='Oak'")).rows,
     [{ detail: { ...observed, level: "limit" } }]);
   await addBot("Quiet", true);

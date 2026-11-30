@@ -284,8 +284,7 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     const cut = !message.streaming && message.stopReason === "stop" && last?.type === "tool" && !isWorkerCall(last) && !steps.some((part) => part.type === "tool" && cardKind(part));
     // The model provider's safety filter declined it: said plainly, not in the provider's words (nor not at all).
     if (message.stopReason === "error" && providerRefusal(message.error)) builder().blocks.push({ kind: "text", key: `${message.id}-refused`, text: REFUSAL_MESSAGE, streaming: false });
-    // The person's camel-builder day ran out mid-turn (camelRun's end-user credit): said as the daily limit (with paid
-    // credits on, that its AI for today is used up), not in camelRun's words.
+    // camelRun's end-user credit ran out mid-turn: say when the AI comes back (freeAiUsedMessage).
     else if (message.stopReason === "error" && creditStopped(message.error))
       builder().blocks.push({ kind: "text", key: `${message.id}-limit`, text: credits ? freeAiUsedMessage(credits, locale) : DAILY_LIMIT_MESSAGE, streaming: false, ...(credits && index === messages.length - 1 && (credits.balance === null || credits.balance <= 0) ? { paywall: true as const } : {}) });
     // Any other failure (the provider's, after camelRun's retries): said, not in its words, never a blank.

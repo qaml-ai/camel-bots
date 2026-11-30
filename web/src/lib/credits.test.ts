@@ -22,11 +22,15 @@ describe("the account menu's credits", () => {
 
 describe("AI as credits, never money", () => {
   it("reads raw cost at what the same AI takes from a balance: $1 of free AI is 175 credits", () => {
-    expect(aiTodayLine({ spentUsd: 0, dailyUsd: 1 })).toBe("AI today: 0 of 175 credits");
-    expect(aiTodayLine({ spentUsd: 0.42, dailyUsd: 50 })).toBe("AI today: 74 of 8,750 credits");
+    expect(aiTodayLine({ spentUsd: 0, dailyUsd: 1 })).toBe("AI today: 0 of 175 used");
+    expect(aiTodayLine({ spentUsd: 0.42, dailyUsd: 50 })).toBe("AI today: 74 of 8,750 used");
   });
   it("past the free amount, says what the day has used", () => {
     expect(aiTodayLine({ spentUsd: 2, dailyUsd: 1 })).toBe("AI today: 350 credits");
+  });
+  it("shows the shared monthly spend and limit, including when all free AI is used", () => {
+    expect(aiTodayLine({ spentUsd: 35 / 175, dailyUsd: 100 / 175 }, "en", "month")).toBe("Free AI this month: 35 of 100 used");
+    expect(aiTodayLine({ spentUsd: 100 / 175, dailyUsd: 100 / 175 }, "en", "month")).toBe("Free AI this month: 100 of 100 used");
   });
   it("words a run's cost", () => {
     expect([0, 0.0031, 0.006, 0.02].map((usd) => costInCredits(usd))).toEqual(["0 credits", "under 1 credit", "1 credit", "4 credits"]);

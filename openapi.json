@@ -17328,6 +17328,29 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "plan": {
+            "type": "object",
+            "properties": {
+              "credits": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "renewsAt": {
+                "nullable": true,
+                "type": "string"
+              },
+              "endsAt": {
+                "nullable": true,
+                "type": "string"
+              }
+            },
+            "required": [
+              "credits",
+              "renewsAt",
+              "endsAt"
+            ]
+          },
           "pools": {
             "type": "array",
             "items": {
@@ -17570,6 +17593,29 @@
                 "enum": [
                   "day",
                   "month"
+                ]
+              },
+              "plan": {
+                "type": "object",
+                "properties": {
+                  "credits": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "renewsAt": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "endsAt": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "credits",
+                  "renewsAt",
+                  "endsAt"
                 ]
               },
               "pools": {

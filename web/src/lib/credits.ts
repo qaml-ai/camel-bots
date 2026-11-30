@@ -40,9 +40,10 @@ export function costInCredits(usd: number, locale = "en-US"): string {
   return Math.round(credits) === 1 ? translate("1 credit") : translate("{count} credits", { count: whole(credits, locale) });
 }
 
-/** The test channel's line: "AI today: 12 of 60 credits"; past the free amount, what the day has used. */
-export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }, locale = "en-US"): string {
-  return budget.spentUsd > budget.dailyUsd
-    ? translate("AI today: {spent} credits", { spent: whole(creditsOfCostUsd(budget.spentUsd), locale) })
-    : translate("AI today: {spent} of {limit} credits", { spent: whole(creditsOfCostUsd(budget.spentUsd), locale), limit: whole(creditsOfCostUsd(budget.dailyUsd), locale) });
+/** The test channel's line: what is used of the free AI ("AI today: 12 of 60 used"); past the free amount, what the day has used. */
+export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }, locale = "en-US", period: "day" | "month" = "day"): string {
+  const spent = whole(creditsOfCostUsd(budget.spentUsd), locale);
+  if (period === "day" && budget.spentUsd > budget.dailyUsd) return translate("AI today: {spent} credits", { spent });
+  return translate(period === "month" ? "Free AI this month: {spent} of {limit} used" : "AI today: {spent} of {limit} used",
+    { spent, limit: whole(creditsOfCostUsd(budget.dailyUsd), locale) });
 }

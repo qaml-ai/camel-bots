@@ -63,7 +63,7 @@ export type HelpSent = z.infer<typeof HelpSentSchema>;
 export interface HelpConfig {
   db: Db;
   bots: Pick<Bots, "get">;
-  /** For today's AI usage; absent, it's shown as unknown. */
+  /** The owner's AI budget for the current period. */
   builder?: Pick<Builder, "budget">;
   /** Absent (or no `from`): requests are only stored. */
   mailer?: Mailer;
@@ -307,7 +307,7 @@ export class Help {
       part("reports", () => this.reports(owner)),
       builder ? part("usage", async () => {
         const budget = await within(builder.budget(owner), USAGE_WAIT_MS);
-        return { spentUsd: budget.spentUsd, dailyUsd: budget.dailyUsd };
+        return { spentUsd: budget.spentUsd, dailyUsd: budget.dailyUsd, period: budget.period };
       }) : null,
     ]);
     return {
