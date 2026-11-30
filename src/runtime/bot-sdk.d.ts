@@ -1073,7 +1073,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        *   (a test run's own pictures in a test run). A card drawn with one can only be posted in that server, or DMed
        *   to one of its members through it; anywhere else it is left out with a warning in the logs. Its bytes can't
        *   be read directly: `ctx.files.read`, image edits, emoji or sticker images and `ctx.agent().send` refuse it
-       *   (`ctx.ai` and `ctx.decide` take it). Once posted, it is a Discord message like any other;
+       *   (`ctx.ai` takes it). Once posted, it is a Discord message like any other: a bot with `history` or `pins` can
+       *   read its attachment back;
        * - a Discord avatar or server icon link as the platform gives it (`event.user.avatar`): drawn at 256 px, or as
        *   a default avatar when it can't be fetched. Each new download counts toward `ctx.fetch`'s 60 requests a
        *   minute; past that, or while Discord's CDN asks us to wait, the default avatar is drawn.
@@ -1081,12 +1082,15 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        *
        * In one SVG: at most 16 different references, and at most 16 different pictures counting your own `data:`
        * images. What the references load: at most 4 MB, each different picture counted once however often it is drawn,
-       * and at most 4,194,304 pixels, counted each time a picture is drawn. At most 256 `<use>` elements: a `<use>`
-       * can't copy one that holds a `<use>`, and what they copy is 256 KiB of SVG at most in all. In one event: at most
-       * 16 different avatar or icon links, each fetched once, and renders run one at a time. Any other link (`http:`,
-       * `https:`, `file:`) and XML `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in),
-       * 64 KiB of CSS in `<style>` (text only, no elements inside), 2048x2048 pixels (4,194,304 total), 8 MiB PNG
-       * output, and 16 renders per event (shared with `encodePng`).
+       * and at most 4,194,304 pixels, counted each time a picture is drawn. At most 256 `<use>` elements, and what they
+       * copy, counting copies inside copies, is at most 10,000 elements and 256 KiB of SVG in all. Place each `<image>`
+       * directly: a `<use>` can't copy one, and none can be inside a `<pattern>`, `<mask>` or `<symbol>`. Patterns,
+       * masks and clip paths don't nest: none can use one inside it, and `<style>` can point at one only when the SVG
+       * has just one. `<marker>`, the `marker` properties and `<tref>` are refused. In one event: at most 16 different
+       * avatar or icon links, each fetched once, and renders run one at a time. Any other link (`http:`, `https:`,
+       * `file:`) and XML `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in), 64 KiB of
+       * CSS in `<style>` (text only, no elements inside), 2048x2048 pixels (4,194,304 total), 8 MiB PNG output, and 16
+       * renders per event (shared with `encodePng`).
        * ```ts
        * const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
        *   .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
