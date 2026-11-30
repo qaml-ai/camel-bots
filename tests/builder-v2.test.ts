@@ -1612,6 +1612,10 @@ test("v2 publish_bot hides owner webhooks from collaborators and waits while man
       const [, agentId, runId] = runMatch;
       return Response.json({ id: runId, idempotencyKey: runId, agentId, status: "running" });
     }
+    const agentMatch = /^\/v2\/agents\/([^/]+)$/.exec(url.pathname);
+    if (agentMatch && (init?.method ?? "GET") === "GET") {
+      return Response.json({ id: agentMatch[1], status: "idle", activeRunId: null });
+    }
     throw new Error(`Unexpected fetch ${init?.method ?? "GET"} ${url.pathname}`);
   };
 
