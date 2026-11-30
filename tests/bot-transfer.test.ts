@@ -1103,3 +1103,17 @@ test("Discord's team lookup skips an unready token and attributes a ready check 
   assert.equal(await check(), undefined);
   assert.equal(lookup.mock.callCount(), 3);
 });
+
+test("accepting a transfer rotates all existing bot_webhooks tokens so outgoing owner's URLs are invalidated", async () => {
+  const { transfers } = await world();
+  await db.query("insert into bot_webhooks(bot, name, token, source) values ('bot', 'github', 'old-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'dynamic'), ('bot', 'stripe', 'old-token-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'manifest')");
+  const offer = await transfers.send("a", "bot", "b", "bo");
+  await transfers.respond("b", "bot", offer.id, true);
+  const { rows } = await db.query<{ name: string; token: string }>("select name, token from bot_webhooks where bot = 'bot' order by name");
+  assert.equal(rows.length, 2);
+  assert.notEqual(rows[0]!.token, "old-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  assert.notEqual(rows[1]!.token, "old-token-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+  assert.match(rows[0]!.token, /^[\w-]{43}$/);
+  assert.match(rows[1]!.token, /^[\w-]{43}$/);
+  assert.notEqual(rows[0]!.token, rows[1]!.token);
+});

@@ -1337,4 +1337,21 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
   assert.equal(legacy.kind, "tool");
   assert.equal(legacy.guild, "100000000000000001");
   assert.equal(legacy.call.turn, "turn_first");
+
+  // 6) While a running bot_agent_turns row exists, an unresolvable requestId must STILL fail closed
+  // even if a live voice_calls row exists for the same agent (never fall back from a text turn to voice).
+  await db.query("insert into voice_calls (app, guild, bot, channel, state, node, agent_id) values ($1, $2, $3, $4, 'live', 'node', 'overlap')", [APP, GUILD, BOT, CHANNEL]);
+  await callRefused("run_v2_500", "5xx lookup with live voice call and running text turn");
+  await callRefused("run_v2_unknown", "404 lookup with live voice call and running text turn");
+
+  // 7) Live voice tool call WITH a signed requestId and NO running bot_agent_turns row SUCCEEDS via voice_calls.
+  await db.query("delete from bot_agent_turns where agent_id = 'overlap'");
+  const voiceCall = await call("run_voice_live_1");
+  assert.equal(voiceCall.kind, "tool");
+  assert.equal(voiceCall.guild, GUILD);
+  assert.equal(voiceCall.call.turn, null);
+
+  // 8) Non-voice call (voice call ended) with an unresolvable requestId and 0 running turns STILL fails closed.
+  await db.query("delete from voice_calls where agent_id = 'overlap'");
+  await callRefused("run_voice_live_1", "unresolvable requestId after voice call ended");
 });

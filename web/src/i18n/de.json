@@ -4375,5 +4375,18 @@
   "Free AI this month": "Kostenlose KI diesen Monat",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Kostenlose Konten enthalten {monthly} KI-Credits pro Monat für camel-builder und alle deine Bots zusammen (neue Konten starten mit {welcome} Willkommens-Credits). Danach werden deine Credits verwendet.",
   "Monthly plan credits. Ends {date}.": "Monatliche Abo-Credits. Enden am {date}.",
-  "Monthly plan credits.": "Monatliche Abo-Credits."
+  "Monthly plan credits.": "Monatliche Abo-Credits.",
+  "Your existing bots keep running": "Deine bestehenden Bots laufen weiter",
+  "Updated camelBot plans": "Aktualisierte camelBot-Pläne",
+  "Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.": "Alles, was du bereits gebaut hast — aktive Bots, eigene Discord-Bots und Server-Installationen — bleibt kostenlos und läuft wie gewohnt weiter.",
+  "$0": "0 $",
+  "100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers": "100 kostenlose KI-Credits/Monat (ersetzt Tageslimits) · 1 aktiver Bot · 10 Server",
+  "$9.99/mo": "9,99 $/Monat",
+  "1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic": "1.000 Credits/Monat · 3 aktive Bots · 1 eigener Discord-Bot · Unbegrenzte Server · 5× mehr Daten & Traffic",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "19,99 $/Monat",
+  "2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic": "2.200 Credits/Monat · 10 aktive Bots · 5 eigene Discord-Bots · Unbegrenzte Server · 25× mehr Daten & Traffic",
+  "Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.": "Zusätzliche Credit-Pakete verfallen weiterhin nicht, und du kannst direkt auf der Website mit Karte, Apple Pay, Google Pay oder USDC bezahlen.",
+  "See plans": "Pläne ansehen",
+  "Got it": "Verstanden"
 }

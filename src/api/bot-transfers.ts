@@ -7,7 +7,7 @@ import { lockAppOwner, MAX_APPS_PER_OWNER, type DiscordApps } from "../discord/a
 import { FEED_LIMITS } from "../app/feed-parser.ts";
 import { lockFeedAdmission } from "../app/feeds.ts";
 import { lockTwitchOwner, TWITCH_LIMITS } from "../app/twitch.ts";
-import { WEBHOOK_LIMITS } from "../app/webhooks.ts";
+import { WEBHOOK_LIMITS, webhookToken } from "../app/webhooks.ts";
 import { LINE_OFF_SQL } from "../discord/made-with-off.ts";
 import { staleVoiceJoin } from "../app/voice-v2/join-claim.ts";
 import { lockMadeWithOwner, transferMadeWith, transferMadeWithReturns, tryLockMadeWithOwner } from "../app/made-with-off.ts";
@@ -400,6 +400,11 @@ export class BotTransfers {
       const { rows: invites } = await sql.query(`update bot_invites set revoked_at = now() where bot = $1 and created_by = $2
         and revoked_at is null and used_at is null returning id`, [bot, b.owner]);
       for (const invite of invites) await change(sql, bot, b.owner, "invite_cancelled", { invite: invite.id, transfer: id });
+      // Rotate every webhook token so the outgoing owner's retained webhook URLs stop working immediately.
+      const { rows: hooks } = await sql.query<{ name: string }>("select name from bot_webhooks where bot = $1 for update", [bot]);
+      for (const hook of hooks) {
+        await sql.query("update bot_webhooks set token = $3 where bot = $1 and name = $2", [bot, hook.name, webhookToken()]);
+      }
       await sql.query("delete from bot_credit_out where bot = $1", [bot]);
       // A live turn already in flight may settle against the new owner.
       await sql.query("update bot_lifetimes set owner = $2 where bot = $1", [bot, person]);

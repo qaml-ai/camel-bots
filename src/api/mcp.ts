@@ -153,7 +153,17 @@ interface ToolDef<S extends z.ZodType> {
  */
 class ToolError extends Error {
   readonly code: string;
-  constructor(message: string, code: string) { super(message); this.code = code; }
+  /** True when the failure occurred before CamelRun could have accepted a run (safe to delete a newly created draft bot). */
+  readonly preAccept: boolean;
+  constructor(message: string, code: string, preAccept = false) { super(message); this.code = code; this.preAccept = preAccept; }
+}
+
+/** Whether a send failure is a definitive pre-accept rejection (not an ambiguous 5xx/408/network/timeout error). */
+function isDefinitivePreAcceptRejection(error: unknown): boolean {
+  if (error instanceof ToolError) return error.preAccept;
+  if (error instanceof ApiError) return error.status >= 400 && error.status < 500 && error.status !== 408;
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" && status >= 400 && status < 500 && status !== 408;
 }
 
 const botArg = z.string().trim().min(1).max(64).describe("The bot's name (as list_bots shows it, with or without @) or id");
@@ -573,11 +583,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */
   const send = async (owner: Owner, raw: string, botName?: string) => {
     // A bot token never goes to the model (it keeps what it's sent).
-    if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
+    if (containsToken(raw)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message", true);
     let agent = await builder.ensureAgent(owner.id);
     const refused = await builder.admit(owner.id, agent, "mcp");
     // Builder.admit's two refusals: its rate ("That's N messages in M minutes"), else the day's credits.
-    if (refused) throw new ToolError(refused.credit ? withStore(refused.text) : refused.text, refused.credit ? "credits" : "rate");
+    if (refused) throw new ToolError(refused.credit ? withStore(refused.text) : refused.text, refused.credit ? "credits" : "rate", true);
     // Other keys are hidden, and the message goes on without them; the person is told (the conversation still has them).
     const masked = maskSecrets(raw, { discordTokens: false });
     const text = masked.text;
@@ -611,13 +621,14 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       await releaseTeamMessages(db, lead.team);
       const status = (error as { status?: number }).status;
       if (error instanceof ApiError && error.code === "builder_moved") {
-        throw new ToolError(error.message, error.code);
+        throw new ToolError(error.message, error.code, true);
       }
       console.error(JSON.stringify({ type: "mcp_builder_send_failed", owner: owner.id, status, error: (error as Error).message }));
       // camelRun's end-user credit (src/app/credits.ts): the person's camel-builder day is used.
-      if (creditRefused(error)) throw new ToolError(dayUsed(), "credits");
+      if (creditRefused(error)) throw new ToolError(dayUsed(), "credits", true);
+      const preAccept = typeof status === "number" && status >= 400 && status < 500 && status !== 408;
       throw new ToolError(status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
-        : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.", status === 402 ? "service_limit" : status === 429 ? "busy" : "unreachable");
+        : status === 429 ? "camel-builder is busy; try again in a moment." : "camel-builder couldn't be reached. Try again in a minute.", status === 402 ? "service_limit" : status === 429 ? "busy" : "unreachable", preAccept);
     }
     return { agent, requestId, team: lead.team, secrets };
   };
@@ -673,10 +684,12 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
 
   /** A new bot made from what it should do (its name from `name`, else from the description), not built yet. */
   const makeBot = async (owner: Owner, description: string, name?: string, emoji?: string) => {
-    if (containsToken(description)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
+    if (containsToken(description)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message", true);
     const existing = await bots.list(owner.id);
-    if (existing.length >= MAX_MCP_BOTS) {
-      throw new ToolError(`You already have ${MAX_MCP_BOTS} bots, the most an account can hold. Delete one before creating another.`, "bot_limit");
+    // Count only bots owned by this account; shared collaborations do not consume the owner's 100-bot cap.
+    const ownedCount = existing.filter(bot => bot.sharing?.role !== "collaborator").length;
+    if (ownedCount >= MAX_MCP_BOTS) {
+      throw new ToolError(`You already have ${MAX_MCP_BOTS} bots, the most an account can hold. Delete one before creating another.`, "bot_limit", true);
     }
     const taken = existing.map(bot => bot.name);
     // Asked for, a name may be refused (a popular bot's); made up from what it does, it never is.
@@ -796,10 +809,13 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       try {
         sent = await send(owner, buildIt(created, args.description));
       } catch (error) {
-        // Turn never reached camel-builder: remove the newly created draft bot so failed attempts don't leak drafts.
-        await bots.remove(owner.id, created.id, "builder").catch(cleanup =>
-          console.error(JSON.stringify({ type: "mcp_bot_create_cleanup_failed", owner: owner.id, bot: created.id, error: (cleanup as Error).message })),
-        );
+        // Delete the newly created draft bot only on definitive pre-accept rejection (4xx / admission / quota refusal).
+        // On ambiguous network/timeout/5xx failures CamelRun may already have accepted the run, so keep the draft bot.
+        if (isDefinitivePreAcceptRejection(error)) {
+          await bots.remove(owner.id, created.id, "builder").catch(cleanup =>
+            console.error(JSON.stringify({ type: "mcp_bot_create_cleanup_failed", owner: owner.id, bot: created.id, error: (cleanup as Error).message })),
+          );
+        }
         throw error;
       }
       return { structured: { bot: view(created), builder: await runSentTurn(owner, sent) } };

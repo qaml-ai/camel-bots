@@ -267,7 +267,6 @@ const GUEST_SETUP_JS = `(function __setup__(
   const mathTrunc = Math.trunc;
   const mathMax = Math.max;
   const mathMin = Math.min;
-  const isArray = Array.isArray;
   const symIterator = Symbol.iterator;
   const symSpecies = Symbol.species;
 
@@ -370,10 +369,6 @@ const GUEST_SETUP_JS = `(function __setup__(
       if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
       return source;
     }
-    if (isArray(source)) {
-      if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
-      return source;
-    }
     const iter = source[symIterator];
     if (iter == null) {
       const len = origNumber(source.length);
@@ -386,7 +381,38 @@ const GUEST_SETUP_JS = `(function __setup__(
     }
     const len = origNumber(source.length);
     if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-    const pinnedIter = typeof iter === "function" ? function () { return fnCall(iter, source); } : iter;
+    const pinnedIter = typeof iter === "function" ? function () {
+      const inner = fnCall(iter, source);
+      if (inner == null || (typeof inner !== "object" && typeof inner !== "function")) return inner;
+      const innerNext = inner.next;
+      if (typeof innerNext !== "function") return inner;
+      const innerReturn = inner.return;
+      const innerThrow = inner.throw;
+      let seen = 0;
+      let nextCheck = mathMax(1, mathTrunc((MEM_CHECK_THRESHOLD + bpe - 1) / bpe));
+      const wrapped = {
+        __proto__: null,
+        next() {
+          const step = fnCall(innerNext, inner);
+          if (step == null || (typeof step !== "object" && typeof step !== "function")) return step;
+          const done = !!step.done;
+          if (done) return { __proto__: null, done: true, value: undefined };
+          seen++;
+          if (seen >= nextCheck) {
+            hostCheckMem(seen * bpe);
+            nextCheck = seen + 4096;
+          }
+          return { __proto__: null, done: false, value: step.value };
+        },
+      };
+      if (typeof innerReturn === "function") {
+        wrapped.return = function () { return fnApply(innerReturn, inner, arguments); };
+      }
+      if (typeof innerThrow === "function") {
+        wrapped.throw = function () { return fnApply(innerThrow, inner, arguments); };
+      }
+      return wrapped;
+    } : iter;
     return objectCreate(source, {
       __proto__: null,
       [symIterator]: { __proto__: null, value: pinnedIter, enumerable: false },
@@ -434,7 +460,7 @@ const GUEST_SETUP_JS = `(function __setup__(
         let guardedSource = source;
         if (typeof source === "string") {
           if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
-        } else if (source != null && typeof source === "object") {
+        } else if (source != null && (typeof source === "object" || typeof source === "function")) {
           guardedSource = guardTypedArraySource(source, bpe);
         }
         return arguments.length > 2 ? fnCall(origTaFrom, this, guardedSource, mapfn, thisArg)
@@ -488,7 +514,8 @@ const GUEST_SETUP_JS = `(function __setup__(
       if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
       const s = origString(this);
       const n = origNumber(count);
-      if (s.length * n >= MEM_CHECK_THRESHOLD) hostCheckMem(s.length * n);
+      const bytes = s.length * n * 2;
+      if (bytes >= MEM_CHECK_THRESHOLD) hostCheckMem(bytes);
       return fnCall(origRepeat, s, n);
     },
     writable: true,
@@ -503,10 +530,13 @@ const GUEST_SETUP_JS = `(function __setup__(
         if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
         const s = origString(this);
         const rawLen = origNumber(maxLength);
-        const targetLen = rawLen > 0 ? (rawLen === Infinity ? 0x1fffffffffffff : mathTrunc(rawLen)) : 0;
+        const targetLen = rawLen > 0 ? (rawLen >= 0x1fffffffffffff ? 0x1fffffffffffff : mathTrunc(rawLen)) : 0;
+        if (targetLen <= s.length) return s;
         const pad = fillString === undefined ? " " : origString(fillString);
-        if (pad.length > 0 && targetLen > s.length && targetLen >= MEM_CHECK_THRESHOLD) {
-          hostCheckMem(targetLen * 2);
+        if (pad.length === 0) return s;
+        const bytes = targetLen * 2;
+        if (bytes >= MEM_CHECK_THRESHOLD) {
+          hostCheckMem(bytes);
         }
         return fnCall(origPad, s, targetLen, pad);
       },

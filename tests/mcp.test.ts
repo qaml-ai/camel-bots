@@ -637,22 +637,57 @@ test("MCP guards: body size cap, batch limit & sequential execution, create_bot 
   assert.match(refusedJson.result.content[0].text, /Rate limit reached/);
   assert.equal(createdBots.length, 0, "must not create a permanent draft bot when builder.admit refuses");
 
-  // 5) create_bot cleans up newly created draft bot if send() fails before camel-builder accepts.
-  admitBudget = 1;
-  promptFailure = Object.assign(new Error("upstream 503"), { status: 503 });
-  const failedSendCreate = await post(JSON.stringify({
-    jsonrpc: "2.0", id: 11, method: "tools/call",
-    params: { name: "create_bot", arguments: { description: "A bot whose send fails" } },
-  }));
-  const failedSendJson = await failedSendCreate.json();
-  assert.equal(failedSendJson.result.isError, true);
-  assert.deepEqual(createdBots, ["b_1"]);
-  assert.deepEqual(removedBots, ["b_1"], "draft bot must be removed when send() fails before camelRun accepts");
+  // 5a) create_bot cleans up newly created draft bot on definitive pre-accept rejections (4xx / quota / builder_moved).
+  for (const [label, err] of [
+    ["429 busy", Object.assign(new Error("busy"), { status: 429 })],
+    ["402 service_limit", Object.assign(new Error("service limit"), { status: 402 })],
+    ["400 bad request", Object.assign(new Error("bad request"), { status: 400 })],
+  ] as const) {
+    admitBudget = 1;
+    const beforeCreated: number = createdBots.length;
+    const beforeRemoved: number = removedBots.length;
+    promptFailure = err;
+    const res = await post(JSON.stringify({
+      jsonrpc: "2.0", id: 11, method: "tools/call",
+      params: { name: "create_bot", arguments: { description: `A bot rejected by ${label}` } },
+    }));
+    const json = await res.json();
+    assert.equal(json.result.isError, true, `${label}: expected tool error`);
+    assert.equal(createdBots.length, beforeCreated + 1, `${label}: draft bot was created`);
+    assert.equal(removedBots.length, beforeRemoved + 1, `${label}: draft bot must be removed on definitive pre-accept rejection`);
+    assert.equal(removedBots.at(-1), createdBots.at(-1), `${label}: removed the newly created draft bot`);
+  }
+
+  // 5b) create_bot KEEPS newly created draft bot on ambiguous failures (5xx / 408 / network error) where CamelRun may have accepted.
+  for (const [label, err] of [
+    ["503 upstream", Object.assign(new Error("upstream 503"), { status: 503 })],
+    ["408 timeout", Object.assign(new Error("request timeout"), { status: 408 })],
+    ["network ECONNRESET", new Error("ECONNRESET")],
+  ] as const) {
+    admitBudget = 1;
+    const beforeCreated: number = createdBots.length;
+    const beforeRemoved: number = removedBots.length;
+    promptFailure = err;
+    const res = await post(JSON.stringify({
+      jsonrpc: "2.0", id: 110, method: "tools/call",
+      params: { name: "create_bot", arguments: { description: `A bot with ambiguous ${label}` } },
+    }));
+    const json = await res.json();
+    assert.equal(json.result.isError, true, `${label}: expected tool error`);
+    assert.equal(createdBots.length, beforeCreated + 1, `${label}: draft bot was created`);
+    assert.equal(removedBots.length, beforeRemoved, `${label}: must NOT delete draft bot on ambiguous failure`);
+  }
   promptFailure = null;
 
-  // 6) create_bot enforces per-owner cap of 100 bots.
+  // 6a) create_bot enforces per-owner cap of 100 owned bots (including bots shared as owner).
   admitBudget = 1;
-  botList = Array.from({ length: 100 }, (_, i) => ({ id: `existing_${i}`, name: `bot-${i}`, bindings: [] }));
+  const createdBeforeCap = createdBots.length;
+  botList = Array.from({ length: 100 }, (_, i) => ({
+    id: `existing_${i}`,
+    name: `bot-${i}`,
+    bindings: [],
+    ...(i === 0 ? { sharing: { role: "owner", owner: "u1", ownerName: "Ada", transfer: null } } : {}),
+  }));
   const cappedCreate = await post(JSON.stringify({
     jsonrpc: "2.0", id: 12, method: "tools/call",
     params: { name: "create_bot", arguments: { description: "One bot too many" } },
@@ -660,7 +695,26 @@ test("MCP guards: body size cap, batch limit & sequential execution, create_bot 
   const cappedJson = await cappedCreate.json();
   assert.equal(cappedJson.result.isError, true);
   assert.match(cappedJson.result.content[0].text, /100 bots/);
-  assert.equal(createdBots.length, 1, "must not call bots.create once cap is reached");
+  assert.equal(createdBots.length, createdBeforeCap, "must not call bots.create once owned cap is reached");
+
+  // 6b) Shared collaborations (sharing.role === "collaborator") do NOT count toward the owner's 100-bot cap.
+  admitBudget = 1;
+  botList = [
+    ...Array.from({ length: 99 }, (_, i) => ({ id: `owned_${i}`, name: `owned-${i}`, bindings: [] })),
+    ...Array.from({ length: 5 }, (_, i) => ({
+      id: `collab_${i}`,
+      name: `collab-${i}`,
+      bindings: [],
+      sharing: { role: "collaborator", owner: "u_other", ownerName: "Other", transfer: null },
+    })),
+  ];
+  const underOwnedCapCreate = await post(JSON.stringify({
+    jsonrpc: "2.0", id: 120, method: "tools/call",
+    params: { name: "create_bot", arguments: { description: "My 100th owned bot despite collaborations" } },
+  }));
+  const underOwnedCapJson = await underOwnedCapCreate.json();
+  assert.equal(underOwnedCapJson.result.isError, undefined, "99 owned + 5 collaborations must be allowed to create the 100th owned bot");
+  assert.equal(createdBots.length, createdBeforeCap + 1, "bots.create must succeed when owned count < 100");
 
   // 7) publish_bot refuses while manager agent is busy without calling bots.release.
   botList = [{ id: "b_busy", name: "busy-bot", bindings: [] }];

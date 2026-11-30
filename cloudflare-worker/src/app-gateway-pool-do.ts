@@ -435,6 +435,7 @@ export class AppGatewayPoolController {
 
   #poolIndex: number;
   #poolCount: number;
+  readonly #explicitPoolCount: boolean;
   #loaded = false;
   #loadPromise: Promise<void> | null = null;
   #configPersisted = false;
@@ -483,6 +484,7 @@ export class AppGatewayPoolController {
 
     this.#poolIndex = options.poolIndex ?? 0;
     this.#poolCount = options.poolCount ?? DEFAULT_POOL_COUNT;
+    this.#explicitPoolCount = options.poolCount !== undefined;
     this.#reconcileIntervalMs = options.reconcileIntervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
     this.#handshakeTimeoutMs = options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
     this.#reconnectBaseMs = options.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS;
@@ -548,8 +550,10 @@ export class AppGatewayPoolController {
         if (saved) {
           this.#configPersisted = true;
           if (this.#poolIndex === 0 && saved.poolIndex !== 0) this.#poolIndex = saved.poolIndex;
-          if (this.#poolCount === DEFAULT_POOL_COUNT && saved.poolCount !== DEFAULT_POOL_COUNT) {
+          if (!this.#explicitPoolCount && this.#poolCount === DEFAULT_POOL_COUNT && saved.poolCount !== DEFAULT_POOL_COUNT) {
             this.#poolCount = saved.poolCount;
+          } else if (this.#explicitPoolCount && saved.poolCount !== this.#poolCount) {
+            await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
           }
         }
         this.#loaded = true;
@@ -619,6 +623,11 @@ export class AppGatewayPoolController {
         await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
         this.#configPersisted = true;
       }
+    }
+
+    if (this.#poolIndex >= this.#poolCount) {
+      await this.stop();
+      return emptyResult(true);
     }
 
     const owned = new Map<string, PoolAppSpec>();
@@ -787,6 +796,10 @@ export class AppGatewayPoolController {
    */
   async onAlarm(): Promise<void> {
     await this.load();
+    if (this.#poolIndex >= this.#poolCount) {
+      await this.stop();
+      return;
+    }
     if (this.#stopped) {
       this.#alarmScheduledAt = null;
       return;
@@ -1837,6 +1850,7 @@ export class AppGatewayPoolController {
 }
 
 export interface AppGatewayPoolEnv {
+  APP_GATEWAY_POOLS?: string;
   APP_POOL_COUNT?: string;
   INTERNAL_SECRET?: string;
   WORKER_ORIGIN?: string;
@@ -1940,15 +1954,16 @@ export class AppGatewayPoolDO {
     this.#ctx = ctx;
     this.#env = env;
 
-    const parsedCount = env.APP_POOL_COUNT ? Number(env.APP_POOL_COUNT) : DEFAULT_POOL_COUNT;
-    const poolCount = Number.isInteger(parsedCount) && parsedCount >= 1 ? parsedCount : DEFAULT_POOL_COUNT;
+    const rawCount = env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT;
+    const parsedCount = rawCount ? Number(rawCount) : NaN;
+    const envPoolCount = Number.isInteger(parsedCount) && parsedCount >= 1 ? parsedCount : undefined;
+    const explicitCount = options?.poolCount ?? envPoolCount;
     const reportStatus = createAppStatusReporter(env);
 
     this.controller = new AppGatewayPoolController({
       storage: ctx.storage,
       waitUntil: (p) => ctx.waitUntil(p),
       poolIndex: options?.poolIndex ?? parsePoolIndexFromName(ctx.id?.name),
-      poolCount: options?.poolCount ?? poolCount,
       fetchApps: options?.fetchApps ?? createAppsFetcher(env),
       onDispatch: options?.onDispatch ?? createDispatchForwarder(env),
       onNeedsToken:
@@ -1967,6 +1982,7 @@ export class AppGatewayPoolDO {
           await reportStatus({ event: "gateway", ...event });
         }),
       ...options,
+      ...(explicitCount !== undefined ? { poolCount: explicitCount } : {}),
     });
   }
 

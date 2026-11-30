@@ -4375,5 +4375,18 @@
   "Free AI this month": "IA gratuite ce mois-ci",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Les comptes gratuits incluent {monthly} crédits d'IA par mois partagés entre camel-builder et vos bots (les nouveaux comptes commencent avec {welcome} crédits de bienvenue). Ensuite, ils utilisent vos crédits.",
   "Monthly plan credits. Ends {date}.": "Crédits mensuels de l'abonnement. Expirent le {date}.",
-  "Monthly plan credits.": "Crédits mensuels de l'abonnement."
+  "Monthly plan credits.": "Crédits mensuels de l'abonnement.",
+  "Your existing bots keep running": "Vos bots existants continuent de fonctionner",
+  "Updated camelBot plans": "Nouveaux forfaits camelBot",
+  "Everything you already built — live bots, custom Discord bots, and server installs — stays free and keeps running as usual.": "Tout ce que vous avez déjà créé — bots actifs, bots Discord personnalisés et serveurs installés — reste gratuit et continue de fonctionner comme d'habitude.",
+  "$0": "0 $",
+  "100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers": "100 crédits IA gratuits/mois (remplace le quota quotidien) · 1 bot actif · 10 serveurs",
+  "$9.99/mo": "9,99 $/mois",
+  "1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic": "1 000 crédits/mois · 3 bots actifs · 1 bot Discord personnalisé · Serveurs illimités · 5× plus de données et trafic",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "19,99 $/mois",
+  "2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic": "2 200 crédits/mois · 10 bots actifs · 5 bots Discord personnalisés · Serveurs illimités · 25× plus de données et trafic",
+  "Top-up credit packs still never expire, and you can pay directly on the site with card, Apple Pay, Google Pay, or USDC.": "Les packs de recharge de crédits n'expirent toujours pas, et vous pouvez payer directement sur le site par carte, Apple Pay, Google Pay ou USDC.",
+  "See plans": "Voir les forfaits",
+  "Got it": "Compris"
 }

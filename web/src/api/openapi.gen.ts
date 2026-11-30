@@ -2692,8 +2692,8 @@ export interface components {
                  */
                 bucket: "shown" | "holdout";
             } | null;
-            /** @description The announcements in their chat with camel-builder now (src/shared/announcements.ts), until each ends, a bar is tried or dismissed, or a window first shows. dashboards-2026-11: a window shown once, for returning web visitors with a live bot and no page of their own; creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
-            announcements: ("dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10")[];
+            /** @description The announcements in their chat with camel-builder now (src/shared/announcements.ts), until each ends, a bar is tried or dismissed, or a window first shows. plans-2026-12: a window shown once, for pre-rollout builders with a live bot when the updated plans rollout covers them; dashboards-2026-11: a window shown once, for returning web visitors with a live bot and no page of their own; creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
+            announcements: ("plans-2026-12" | "dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10")[];
             /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
             credits?: {
                 /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
@@ -2796,7 +2796,7 @@ export interface components {
              * @description Which announcement (eligible now, or a shown window still running)
              * @enum {string}
              */
-            announcement: "dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
+            announcement: "plans-2026-12" | "dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
             /**
              * @description shown: the bar showed, or claims the one showing of a window; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed
              * @enum {string}

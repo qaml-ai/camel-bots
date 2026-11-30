@@ -267,6 +267,90 @@ test("QuickJS memory guard blocks Symbol.iterator TOCTOU, padStart/padEnd, and T
   assert.equal(vm.runInContext('"a".padEnd(4, "y")', ctx), "ayyy");
   assert.equal(vm.runInContext('"a".padStart(1e9, "")', ctx), "a");
 
+  // ECMA-262: padStart/padEnd must NOT coerce fillString when targetLen <= s.length
+  const padUnusedFiller = vm.runInContext(`(() => {
+    const throwing = { toString() { throw new Error("unused filler evaluated"); } };
+    return {
+      startLess: "abc".padStart(2, throwing),
+      startEq: "abc".padStart(3, throwing),
+      endLess: "abc".padEnd(2, throwing),
+      endEq: "abc".padEnd(3, throwing),
+      startNeg: "abc".padStart(-1, throwing),
+      startNaN: "abc".padStart(NaN, throwing),
+    };
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(padUnusedFiller)), {
+    startLess: "abc",
+    startEq: "abc",
+    endLess: "abc",
+    endEq: "abc",
+    startNeg: "abc",
+    startNaN: "abc",
+  });
+  assert.throws(
+    () => vm.runInContext('"abc".padStart(4, { toString() { throw new Error("filler used"); } })', ctx),
+    /filler used/,
+  );
+
+  // String.prototype.repeat accounts for 2 bytes per UTF-16 code unit (200_000 * 2 = 400_000 > 256 KiB limit)
+  assert.throws(
+    () => vm.runInContext('"a".repeat(200_000)', ctx),
+    /Codemode memory limit exceeded/,
+  );
+  assert.equal(vm.runInContext('"ab".repeat(3)', ctx), "ababab");
+
+  // guardTypedArraySource must NOT bypass hostCheckMem via Array.isArray() fast path
+  // 1) Plain array with Symbol.iterator getter that mutates length to 64 MiB
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const a = [];
+      Object.defineProperty(a, Symbol.iterator, {
+        get() { a.length = 64 * 1024 * 1024; return undefined; },
+      });
+      return new Uint8Array(a);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const a = [];
+      Object.defineProperty(a, Symbol.iterator, {
+        get() { a.length = 64 * 1024 * 1024; return undefined; },
+      });
+      return Uint8Array.from(a);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+  // 2) Proxy([], ...) where Array.isArray(proxy) === true and length changes between reads
+  const proxyArrResult = vm.runInContext(`(() => {
+    let n1 = 0;
+    const p1 = new Proxy([], {
+      get(t, k) {
+        if (k === Symbol.iterator) return undefined;
+        if (k === "length") return n1++ === 0 ? 0 : 64 * 1024 * 1024;
+        return 0;
+      },
+    });
+    let n2 = 0;
+    const p2 = new Proxy([], {
+      get(t, k) {
+        if (k === Symbol.iterator) return undefined;
+        if (k === "length") return n2++ === 0 ? 0 : 64 * 1024 * 1024;
+        return 0;
+      },
+    });
+    return {
+      isArr: Array.isArray(p1),
+      ctorLen: new Uint8Array(p1).length,
+      fromLen: Uint8Array.from(p2).length,
+    };
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(proxyArrResult)), {
+    isArr: true,
+    ctorLen: 0,
+    fromLen: 0,
+  });
+
   // TypedArray.prototype.{toReversed, toSorted, with} invoke hostCheckMem
   for (const expr of [
     "new Uint8Array(100_000).toReversed()",
@@ -290,4 +374,177 @@ test("QuickJS memory guard blocks Symbol.iterator TOCTOU, padStart/padEnd, and T
     sorted: [1, 2, 3],
     replaced: [3, 9, 2],
   });
+});
+
+test("QuickJS memory guard blocks iterable-path OOM growth and checks padStart/padEnd UTF-16 byte threshold", () => {
+  const { ctx, checks } = createGuardedContext(256 * 1024);
+
+  // Array whose getter mutates length mid-iteration: new Float64Array(a) and Float64Array.from(a)
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const a = [];
+      Object.defineProperty(a, 0, {
+        get() { a.length = 64 * 1024 * 1024; return 0; },
+        enumerable: true,
+        configurable: true,
+      });
+      return new Float64Array(a);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const a = [];
+      Object.defineProperty(a, 0, {
+        get() { a.length = 64 * 1024 * 1024; return 0; },
+        enumerable: true,
+        configurable: true,
+      });
+      return Float64Array.from(a);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Unbounded generator iterable with no .length property
+  assert.throws(
+    () => vm.runInContext(`new Uint32Array((function* () { while (true) yield 1; })())`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Iterator result .done TOCTOU getter cannot trick the wrapper into skipping accounting
+  const doneToctou = vm.runInContext(`(() => {
+    const evil = {
+      [Symbol.iterator]() {
+        return {
+          next() {
+            let reads = 0;
+            return { get done() { return reads++ === 0; }, value: 7 };
+          },
+        };
+      },
+    };
+    return new Uint8Array(evil).length;
+  })()`, ctx);
+  assert.equal(doneToctou, 0, "done getter must be read once so wrapper and engine see the same result");
+
+  // Legitimate finite iterables with mapfn continue to work through the wrapped iterator
+  const mapped = vm.runInContext(`(() => {
+    function* gen() { yield 1; yield 2; yield 3; }
+    return Array.from(Uint8Array.from(gen(), x => x * 2));
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(mapped)), [2, 4, 6]);
+
+  // padStart / padEnd check UTF-16 bytes (targetLen * 2 >= 65536), so targetLen = 40_000 (80_000 bytes) invokes hostCheckMem
+  checks.length = 0;
+  vm.runInContext('"a".padStart(40_000, "x")', ctx);
+  assert.ok(checks.includes(80_000), "padStart must check hostCheckMem(targetLen * 2) when targetLen * 2 >= 65536");
+
+  checks.length = 0;
+  vm.runInContext('"a".padEnd(40_000, "x")', ctx);
+  assert.ok(checks.includes(80_000), "padEnd must check hostCheckMem(targetLen * 2) when targetLen * 2 >= 65536");
+
+  const tight = createGuardedContext(70_000);
+  assert.throws(
+    () => vm.runInContext('"a".padStart(40_000, "x")', tight.ctx),
+    /Codemode memory limit exceeded/,
+  );
+  assert.throws(
+    () => vm.runInContext('"a".padEnd(40_000, "x")', tight.ctx),
+    /Codemode memory limit exceeded/,
+  );
+});
+
+test("QuickJS memory guard blocks callable IteratorResult and callable iterable bypasses", () => {
+  const { ctx } = createGuardedContext(256 * 1024);
+
+  // Callable IteratorResult (typeof step === "function") in new Float64Array(...) cannot bypass seen/hostCheckMem
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const iterable = {
+        [Symbol.iterator]() {
+          return {
+            next() {
+              const step = () => {};
+              step.done = false;
+              step.value = 1;
+              return step;
+            },
+          };
+        },
+      };
+      return new Float64Array(iterable);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Callable IteratorResult .done TOCTOU getter is coerced once, and finite callable IteratorResults still work
+  const callableStepSanity = vm.runInContext(`(() => {
+    const toctou = {
+      [Symbol.iterator]() {
+        return {
+          next() {
+            let reads = 0;
+            const step = () => {};
+            Object.defineProperty(step, "done", { get() { return reads++ === 0; } });
+            step.value = 42;
+            return step;
+          },
+        };
+      },
+    };
+    const finite = {
+      [Symbol.iterator]() {
+        let i = 0;
+        return {
+          next() {
+            const step = () => {};
+            if (i < 3) {
+              step.done = false;
+              step.value = ++i * 1.5;
+            } else {
+              step.done = true;
+            }
+            return step;
+          },
+        };
+      },
+    };
+    return {
+      toctouLen: new Float64Array(toctou).length,
+      finiteVals: Array.from(new Float64Array(finite)),
+    };
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(callableStepSanity)), {
+    toctouLen: 0,
+    finiteVals: [1.5, 3, 4.5],
+  });
+
+  // Callable iterable (typeof source === "function") in Uint8Array.from(...) must go through guardTypedArraySource
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const fn = () => {};
+      fn[Symbol.iterator] = function* () { while (true) yield 1; };
+      return Uint8Array.from(fn);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Callable array-like (function with huge length and no Symbol.iterator) in Uint8Array.from(...)
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const fn = () => {};
+      Object.defineProperty(fn, "length", { value: 1e9 });
+      return Uint8Array.from(fn);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Legitimate finite callable iterable in Uint8Array.from(...) continues to work
+  const callableFrom = vm.runInContext(`(() => {
+    const fn = () => {};
+    fn[Symbol.iterator] = function* () { yield 10; yield 20; yield 30; };
+    return Array.from(Uint8Array.from(fn));
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(callableFrom)), [10, 20, 30]);
 });

@@ -857,7 +857,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }) : undefined;
   // ER:LC's logs as events (src/app/erlc-feed.ts): with camel's PRC application key and bots' secrets (their server keys).
   const erlcFeed = roblox?.erlc.authenticated && secrets ? new ErlcFeed({
-    db, erlc: roblox.erlc, secret: async (bot, name) => (await secrets.values(bot, [name]))[name], deliver: (key, events) => inbox.accept(key, events),
+    db, erlc: roblox.erlc, secret: (bot, name) => secrets.valueForHost(bot, name, "api.erlc.gg").catch(() => undefined), deliver: (key, events) => inbox.accept(key, events),
   }) : undefined;
   const copies = new PgServerCopies({ db, directory, rest, ...(apps ? { apps } : {}), sharedAppId: config.discord.applicationId, server: new PreviewServer(db) });
   const dispatcher = new Dispatcher({

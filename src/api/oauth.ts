@@ -311,7 +311,12 @@ export class OAuth {
       const decoded = Buffer.from(basic, "base64").toString("utf8");
       const colon = decoded.indexOf(":");
       if (colon < 0) throw new OAuthError("invalid_client", "Malformed Basic credentials", 401);
-      clientId = decodeURIComponent(decoded.slice(0, colon)); secret = decodeURIComponent(decoded.slice(colon + 1));
+      try {
+        clientId = decodeURIComponent(decoded.slice(0, colon));
+        secret = decodeURIComponent(decoded.slice(colon + 1));
+      } catch {
+        throw new OAuthError("invalid_client", "Malformed Basic credentials", 401);
+      }
     }
     const client = this.client(clientId);
     if (!client) throw new OAuthError("invalid_client", "Unknown client", 401);

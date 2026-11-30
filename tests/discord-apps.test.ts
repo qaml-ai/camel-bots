@@ -810,3 +810,81 @@ test("checkDue: a ready app that runs no bot loses the commands a bot that left 
   assert.equal(await d.checkDue({ everyMs: 60_000, limit: 10 }), 1);
   assert.deepEqual(rest.requests.filter(request => request.path.endsWith("/commands")).map(request => request.method), ["GET"]);
 });
+
+test("setClientSecret refuses mid-flight ownership transfer and failed connect cleanup does not delete a newer generation", { skip }, async () => {
+  const d = apps();
+  const app = fakes.add({ owner: ANA });
+  await d.connect(ANA, app.token);
+
+  // 1) Mid-flight transfer during setClientSecret: transfer ownership while Discord validates the secret.
+  const prevHandler = rest.handler;
+  rest.handler = req => {
+    if (req.method === "POST" && req.path === "/oauth2/token") {
+      // Simulate ownership changing to BO before the final DB UPDATE runs.
+      void pg!.db.query("update discord_apps set owner = $2, client_secret = 'new-owners-secret' where application_id = $1", [app.id, BO]);
+      return { status: 200, body: { access_token: "tok", token_type: "Bearer", expires_in: 3600 } };
+    }
+    return prevHandler(req);
+  };
+  try {
+    // Wait a tick inside a custom vault.seal so the ownership update above has committed before setClientSecret's UPDATE.
+    const raced = new DiscordApps({
+      db: pg!.db,
+      publicUrl: "https://bots.example",
+      sharedApplicationId: SHARED,
+      apiBase: rest.url,
+      vault: {
+        open: async (_ctx, v) => v,
+        seal: async (_ctx, v) => {
+          await pg!.db.query("update discord_apps set owner = $2, client_secret = 'new-owners-secret' where application_id = $1", [app.id, BO]);
+          return `sealed:${v}`;
+        },
+      },
+    });
+    await assert.rejects(
+      raced.setClientSecret(ANA, app.id, "ValidClientSecret123456"),
+      (error: AppError) => error.code === "not_found" && error.status === 404,
+    );
+    const { rows: [row] } = await pg!.db.query("select owner, client_secret from discord_apps where application_id = $1", [app.id]);
+    assert.equal(row.owner, BO);
+    assert.equal(row.client_secret, "new-owners-secret", "outgoing owner must not overwrite new owner's client_secret");
+  } finally {
+    rest.handler = prevHandler;
+  }
+
+  // 2) Concurrent connect cleanup: if first connect's PATCH /applications/@me fails AFTER a second connect bumped token_generation,
+  //    the failed connect MUST NOT delete the newer row.
+  const app2 = fakes.add({ owner: ANA });
+  let patchCount = 0;
+  let releaseFirstPatch!: () => void;
+  const firstPatchGate = new Promise<void>(resolve => { releaseFirstPatch = resolve; });
+  rest.handler = async req => {
+    if (req.method === "PATCH" && req.path === "/applications/@me") {
+      patchCount++;
+      if (patchCount === 1) {
+        await firstPatchGate;
+        return { status: 400, body: { message: "endpoint check failed" } };
+      }
+      app2.endpoint = `https://bots.example.com/interactions/${app2.id}`;
+      return { status: 200, body: { id: app2.id, interactions_endpoint_url: app2.endpoint } };
+    }
+    return prevHandler(req);
+  };
+  try {
+    const firstAttempt = d.connect(ANA, app2.token);
+    // Wait until the first connect has inserted generation 1 and reached PATCH.
+    while (patchCount < 1) await new Promise(r => setTimeout(r, 5));
+    // Second concurrent connect succeeds and bumps token_generation to 2.
+    const secondResult = await d.connect(ANA, app2.token);
+    assert.equal(secondResult.generation, 2);
+    // Now release the first connect's failing PATCH.
+    releaseFirstPatch();
+    await assert.rejects(firstAttempt, (error: AppError) => error.code === "endpoint");
+    // The newer generation-2 row must still exist!
+    const kept = await d.get(ANA, app2.id);
+    assert.ok(kept, "failed first connect must not delete newer concurrent successful connect");
+    assert.equal(kept.generation, 2);
+  } finally {
+    rest.handler = prevHandler;
+  }
+});
