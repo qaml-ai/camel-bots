@@ -125,9 +125,9 @@ node-wide cap to match.
 
 ### Budget (the founder's decision)
 
-The standard free bot amount is now **45 credits a UTC day** ($0.257143 raw), from
-`src/shared/free-tier.ts`, plus the separate $0.25 raw `ctx.decide` allowance. This design's earlier $5 assumption
-was superseded on 2026-11-10. Pre-screening removes the turn limit; it does not remove the daily allowance.
+The standard free bot amount is **100 credits a UTC month** shared with camel-builder since 2026-11-29 (45 credits a
+UTC day, $0.257143 raw, outside the monthly free tier), from `src/shared/free-tier.ts`, plus the separate $0.25 raw
+`ctx.decide` allowance. This design's earlier $5 assumption was superseded on 2026-11-10. Pre-screening removes the turn limit; it does not remove the daily allowance.
 A large server can use that allowance quickly. Bought or earned credits cover later bot AI, and the team can set
 an owner's bot budget with `scripts/ops.ts budget`.
 
