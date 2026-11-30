@@ -269,23 +269,25 @@ test("/api/me: no credits while paid credits are off; on, the balance, the plan 
   } finally { console.error = errors; }
 });
 
-test("DM invites are appended only with referrals and paid credits on, keeping the buy buttons", () => {
+test("DM invites are appended only with referrals and paid credits on, keeping the buy buttons", async () => {
   const invite = REFERRAL_COPY.dayUsed;
   const on = paid(async () => ({ credits: 0, plan: null }));
   type Said = { text: string; components?: unknown[] };
-  const said = (dm: BuilderDm, words?: string) => (dm as unknown as { dayUsed(words?: string): Said }).dayUsed(words);
-  const dm = (referrals: boolean) => new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals, paidCredits: on, publicUrl: "https://bots.example" } as never);
+  // dayUsed reads the owner's plan for the buy row (ownerBuyRow): no plan here.
+  const db = { query: async () => ({ rows: [], rowCount: 0 }) };
+  const said = (dm: BuilderDm, words?: string) => (dm as unknown as { dayUsed(owner: string, words?: string): Promise<Said> }).dayUsed("u1", words);
+  const dm = (referrals: boolean) => new BuilderDm({ db, builder: { limits: { dailyUsd: 1 } }, referrals, paidCredits: on, publicUrl: "https://bots.example" } as never);
   const ledger = "Your credits and what used them: <https://bots.example/credits>";
-  const told = said(dm(true));
+  const told = await said(dm(true));
   assert.ok(told.text.endsWith(`${invite}\n\n${ledger}`));
   assert.equal(told.components?.length, 1);
   // The usual way there: a refusal, with camel-builder's own words for it.
-  const refused = said(dm(true), "camel-builder's free AI for today is used up.");
+  const refused = await said(dm(true), "camel-builder's free AI for today is used up.");
   assert.equal(refused.text, `camel-builder's free AI for today is used up.\n\n${invite}\n\n${ledger}`);
   assert.equal(refused.components?.length, 1);
-  assert.ok(!said(dm(false)).text.includes(invite));
-  const off = new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals: true } as never);
-  assert.ok(!said(off).text.includes(invite));
+  assert.ok(!(await said(dm(false))).text.includes(invite));
+  const off = new BuilderDm({ db, builder: { limits: { dailyUsd: 1 } }, referrals: true } as never);
+  assert.ok(!(await said(off)).text.includes(invite));
   const notice = freeAiNotice(40, STORE, "https://bots.example", true, at19);
   // Before the line about stopping these messages, and in the buttonless DM too.
   for (const text of [notice.dm, notice.plainDm]) {
