@@ -394,7 +394,7 @@ export type OpsMoneyDay = z.infer<typeof opsMoneyDaySchema>;
 export const opsMoneySchema = z.object({
   rows: z.array(opsMoneyDaySchema),
   summary: z.object({
-    days: z.number(), keep_share: z.number(), markup_bps: z.number(), first_sale_at: z.string().nullable(), gross_usd: z.number(), kept_usd: z.number(),
+    days: z.number(), keep_share: z.number(), markup_bps: z.number(), gpt_multiplier: z.number().optional(), first_sale_at: z.string().nullable(), gross_usd: z.number(), kept_usd: z.number(),
     sales: z.object({ pack500: z.number(), pack1000: z.number(), pack2500: z.number(), plan_new: z.number(), plan_renewed: z.number() }),
     refunds: z.number(), refunds_usd: z.number(), credits_clawed_back: z.number(), credits_unrecovered: z.number(),
     buyers: z.number(), first_buyers: z.number(), active_builders: z.number(), active_buyers: z.number(), buyer_share: z.number().nullable(),

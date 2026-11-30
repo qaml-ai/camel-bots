@@ -59,6 +59,7 @@ test("with nothing sold, every day is there with zeros; what hasn't been read ye
   assert.deepEqual(summary.made_with, { plan_people: 0, plan_bots: 0, paid_bots: 0 });
   assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [], by_device: [], by_product: [] } });
   assert.equal(summary.keep_share, KEEP_SHARE);
+  assert.equal(summary.gpt_multiplier, 1);
 });
 
 test("a team account's real purchase is no sale: Discord gives the team its products at $0, so it is counted apart", async () => {
@@ -247,6 +248,27 @@ test("the watcher copies camelRun's balances and paid spend: only balances that 
   assert.equal(summary.ai_bill.unpaid_usd, 69.21);
   assert.deepEqual(summary.held && { credits: summary.held.credits, people: summary.held.people, owed: summary.held.owed_credits, cost: summary.held.cost_usd }, { credits: 200, people: 1, owed: 0, cost: 1.14 });
   assert.equal(today.held_credits, 200);
+});
+
+test("the GPT multiplier changes the estimated cost of paid and held credits", async () => {
+  const now = new Date("2026-11-29T12:00:00Z");
+  const db = (await testDatabase({ now })).pool();
+  const day = now.toISOString().slice(0, 10);
+  await db.query("insert into credit_days(owner,day,paid_charged) values ($1,$2,1225000)", [ANA, day]);
+  await db.query("insert into credit_balance_days(day,held,holders,owed,owing) values ($1,2450000,1,0,0)", [day]);
+  await db.query(`insert into camelrun_usage_daily(day,model,kind,responses,input,output,cache_read,cache_write,cost,platform_cost)
+    values ($1,'model','text',1,0,0,0,0,3,0)`, [day]);
+  await db.query("insert into ops_state(key,value) values ($1,$2)", [USAGE_KEY, JSON.stringify({ from: day })]);
+  for (const [multiplier, paidCost, heldCost, unpaid] of [[1, 0.7, 1.4, 2.3], [0.7, 1, 2, 2]]) {
+    const { rows, summary } = await moneyReport(db, team, 1, now, { gptCostMultiplier: multiplier });
+    assert.equal(summary.gpt_multiplier, multiplier);
+    assert.equal(rows[0].paid_credits, 122.5);
+    assert.equal(rows[0].paid_cost_usd, paidCost);
+    assert.equal(summary.paid.cost_usd, paidCost);
+    assert.equal(summary.paid.margin_usd, -paidCost);
+    assert.equal(summary.held?.cost_usd, heldCost);
+    assert.equal(summary.ai_bill.unpaid_usd, unpaid);
+  }
 });
 
 test("invite spend can exceed sales kept: margin uses money, and grants count each side without team pairs", async () => {

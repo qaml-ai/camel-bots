@@ -97,6 +97,8 @@ export interface StripeObject {
   payment_method?: Ref; type?: string; card?: { wallet?: { type?: string } | null }; payment_method_types?: string[];
   balance_transaction?: string | { fee?: number } | null; charges?: { data: StripeObject[] };
   payments?: { data: { status?: string; payment?: { payment_intent?: Ref; charge?: Ref } }[] };
+  ended_at?: number | null; canceled_at?: number | null; expires_at?: number;
+  status_transitions?: { paid_at?: number | null }; pending_update?: { subscription_items?: StripeLine[] | null } | null;
   cancel_at_period_end?: boolean; next_payment_attempt?: number | null; billing_reason?: string;
   subscription_details?: Details; parent?: { subscription_details?: Details; subscription_item_details?: Details };
   current_period_start?: number; current_period_end?: number; period_start?: number; period_end?: number;
@@ -122,9 +124,10 @@ export class StripeClient {
     const form = encodeStripeForm(params);
     const headers = new Headers({ authorization: `Bearer ${this.options.secretKey}` });
     if (key) headers.set("Idempotency-Key", key);
-    if (method === "GET") url.search = form;
+    const query = method === "GET" || method === "DELETE";
+    if (query) url.search = form;
     else headers.set("content-type", "application/x-www-form-urlencoded");
-    const response = await (this.options.fetch ?? fetch)(url, { method, headers, redirect: "manual", body: method === "GET" ? undefined : form });
+    const response = await (this.options.fetch ?? fetch)(url, { method, headers, redirect: "manual", body: query ? undefined : form });
     if (!response.ok) throw new StripeApiError(response.status, (await response.json().catch(() => ({})) as { error?: { message?: string } }).error);
     return await response.json() as T;
   }
@@ -142,6 +145,13 @@ export class StripeClient {
     }, input.idempotencyKey);
   }
   getCheckoutSession(id: string, expand?: string[]) { return this.request("GET", `checkout/sessions/${encodeURIComponent(id)}`, { expand }); }
+  expireCheckoutSession(id: string) { return this.request("POST", `checkout/sessions/${encodeURIComponent(id)}/expire`, {}); }
+  cancelSubscription(id: string, input?: { idempotencyKey?: string }) {
+    return this.request("DELETE", `subscriptions/${encodeURIComponent(id)}`, { prorate: false, invoice_now: false }, input?.idempotencyKey);
+  }
+  createRefund(input: { paymentIntent?: string; charge?: string; metadata?: Record<string, string>; idempotencyKey?: string }) {
+    return this.request("POST", "refunds", { payment_intent: input.paymentIntent, charge: input.charge, metadata: input.metadata }, input.idempotencyKey);
+  }
   createBillingPortalSession(input: { customer: string; returnUrl: string; configuration?: string }) {
     return this.request("POST", "billing_portal/sessions", {
       customer: input.customer,

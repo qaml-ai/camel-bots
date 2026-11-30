@@ -1198,7 +1198,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (config.web.scanLogin) scanLogin = createScanLogin(db, auth, config.web.scanLogin, team, config.node);
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
-    opsMcp = createOpsMcp({ db, oauth, team, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
+    opsMcp = createOpsMcp({ db, oauth, team, gptCostMultiplier: credits.gptCostMultiplier, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
@@ -1265,6 +1265,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   if (config.triage && config.web) {
     try {
       triage = new Triage({
+        gptCostMultiplier: credits.gptCostMultiplier,
         db, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, camelRun: opsCamelRun, github: new GitHubApp(config.triage.github),
         v2Tenant,
         runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },

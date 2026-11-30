@@ -12,6 +12,7 @@ import { botDailyUsd } from "../src/app/ai.ts";
 import { Referrals } from "../src/app/referrals.ts";
 import { CREATORS, CREATOR_COPY, CREATOR_NOTE_MAX, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorVideoKey, discordProfileUrl } from "../src/shared/creators.ts";
 import { REFERRAL_CREDITS } from "../src/shared/referral-copy.ts";
+import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { CREATOR_ANNOUNCEMENT, announcementsFor } from "../src/shared/announcements.ts";
 import { announcements } from "../src/api/announcements.ts";
 import { Auth } from "../src/api/auth.ts";
@@ -658,6 +659,43 @@ test("operator budgets retain creator allowances, higher personal budgets and re
   }
   await f.service.remove(f.user, { author: "Miguel" });
   assert.deepEqual((await endUser(f.user)).allowances, {});
+});
+
+test("the operator budget reports the monthly pool for free accounts, creators and paid plans", async () => {
+  const monthly = new EndUserCredits({ ...credits.options, monthlyFreeTier: "on" });
+  const f = await fixture({ credits: monthly });
+  const handle = opsHandler({ db, token: "test-token", credits: monthly, aiDailyUsd: 1 });
+  const budget = async (usd?: number | null) => {
+    const headers = { authorization: "Bearer test-token" };
+    const response = usd === undefined
+      ? await handle(new Request(`https://test/ops/budget/${f.user}`, { headers }))
+      : await handle(new Request("https://test/ops/budget", { method: "POST", headers, body: JSON.stringify({ user: f.user, usd, author: "test" }) }));
+    assert.equal(response?.status, 200);
+    const body = await response!.json();
+    assert.equal(body.period, "month");
+    assert.equal(body.defaultUsd, FREE_TIER.monthlyUsd);
+    assert.equal(body.dailyUsd, body.allowanceUsd);
+    return body;
+  };
+  await db.query(`insert into end_user_days(tenant,end_user,day,bucket,allowance_spent)
+    select $1, b.owner, (now() at time zone 'utc')::date + days, 'bot:' || b.bot, raw
+    from app_bots b cross join (values (-1, 300000), (0, 50000)) spend(days,raw) where b.owner = $2`, [monthly.local.tenant, f.user]);
+  const base = await budget();
+  assert.deepEqual([base.ownUsd, base.plan, base.allowanceUsd, base.bots[0].spentTodayUsd], [null, null, FREE_TIER.monthlyUsd, 0.05]);
+  const own = await budget(4);
+  assert.deepEqual([own.ownUsd, own.allowanceUsd, own.credit.ownUsd], [4, 4, 4]);
+  await f.approve();
+  assert.equal((await budget()).allowanceUsd, 4);
+  assert.equal((await budget(null)).allowanceUsd, FREE_TIER.monthlyUsd * FREE_TIER.creatorMultiplier);
+
+  await db.query("insert into credit_purchases(entitlement,owner,sku,product,type) values ('budget-plan',$1,'sku','plan',8)", [f.user]);
+  const paid = await budget(4);
+  assert.deepEqual([paid.plan, paid.ownUsd, paid.allowanceUsd, paid.credit.ownUsd], ["plus", 4, 0, 0]);
+  await db.query("update credit_purchases set product='pro' where entitlement='budget-plan'");
+  assert.equal((await budget()).plan, "pro");
+  await db.query("update credit_purchases set ended_at=now() where entitlement='budget-plan'");
+  const ended = await budget();
+  assert.deepEqual([ended.plan, ended.allowanceUsd], [null, 4]);
 });
 
 test("operator budget reset records creator limits after a failed post, and a failed budget write rolls back", async t => {

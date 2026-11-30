@@ -1,6 +1,8 @@
 import { LIVE_BOT_SQL, lockLiveBots, type TierGates } from "../app/tier-gates.ts";
 import { tierLimits, type PlanTier } from "../shared/tiers.ts";
 import { creditsOfCostUsd } from "../shared/paywall.ts";
+import { botBucket, decideBucket } from "../app/credits.ts";
+import { LOCAL_CREDIT_TENANT } from "../app/local-end-user-credits.ts";
 import { VerdictCache } from "../discord/verdict-cache.ts";
 import { hasTransferSchema, lockOwnerNotice } from "../app/transfer-schema.ts";
 import { randomUUID } from "node:crypto";
@@ -218,9 +220,11 @@ export class BotTransfers {
   }
 
   private async pending(sql: Db | Sql, bot: string, person: string) {
+    const utcMidnightMs = "(extract(epoch from date_trunc('day', now(), 'UTC')) * 1000)::bigint";
     const { rows: [row] } = await sql.query(`select t.id, t.created_at, t.expires_at, b.bot, b.owner, b.banned_at, d.app, d.name, ${appReady} as app_ready,
-      (select coalesce(sum(usd), 0) from bot_ai_spend s where s.bot = t.bot
-        and s.day between (now() at time zone 'utc')::date - 6 and (now() at time zone 'utc')::date) as usd,
+      (select coalesce(sum(l.raw), 0) / 1e6 from end_user_ledger l
+        where l.tenant = $3 and l.kind = 'usage' and l.end_user in (b.owner, 'bot:' || b.bot) and l.bucket in ($4, $5)
+          and l.created_at >= ${utcMidnightMs} - 6 * 86400000 and l.created_at < ${utcMidnightMs} + 86400000) as charged_usd,
       counts.secrets, counts.sender_secrets,
       (select a.name from discord_apps a where a.application_id = d.app) as app_name,
       case when $2 = b.owner then ${LINE_OFF_SQL("t.bot", "b.owner")}
@@ -231,12 +235,12 @@ export class BotTransfers {
       join users f on f.id = t.from_owner join users p on p.id = t.to_person
       cross join lateral (select count(*)::int as secrets, (count(*) filter (where s.set_by = t.from_owner))::int as sender_secrets
         from bot_secrets s where s.bot = t.bot) counts
-      where t.bot = $1 and $2 in (t.from_owner, t.to_person) and ${liveTransfer}`, [bot, person]);
+      where t.bot = $1 and $2 in (t.from_owner, t.to_person) and ${liveTransfer}`, [bot, person, LOCAL_CREDIT_TENANT, botBucket(bot), decideBucket(bot)]);
     if (!row) return null;
     const b: Bot = { bot, owner: row.owner, name: row.name, app: row.app, app_ready: row.app_ready, banned_at: row.banned_at };
     const transfer: Transfer = { id: row.id, direction: person === row.owner ? "outgoing" : "incoming",
       from: row.sender, to: row.recipient, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), problems: [],
-      facts: { credits7d: Math.round(creditsOfCostUsd(Number(row.usd))), secrets: row.secrets, senderSecrets: row.sender_secrets,
+      facts: { credits7d: Math.round(creditsOfCostUsd(Number(row.charged_usd))), secrets: row.secrets, senderSecrets: row.sender_secrets,
         appName: row.app_name, ...(person === row.owner ? { madeWithHidden: row.made_with } : { madeWithReturns: row.made_with }) } };
     return { b, transfer };
   }

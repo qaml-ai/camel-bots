@@ -3190,6 +3190,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     opsMcp = (request: Request) => {
       opsMcpImpl ??= createOpsMcp({
         db,
+        gptCostMultiplier,
         oauth: oauth!,
         team,
         runtime,
@@ -3410,6 +3411,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       try {
         triageImpl = new Triage({
           db,
+          gptCostMultiplier,
           team,
           publicUrl,
           camelRun: opsCamelRun,

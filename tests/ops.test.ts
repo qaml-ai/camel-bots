@@ -242,6 +242,8 @@ test("budget: a person's daily AI budget for each bot, everyone's or their own, 
   const post = (body: unknown) => ops("budget", TOKEN, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const read = async () => (await ops(`budget/${ANA.id}`)).json();
   let body = await read();
+  assert.equal(body.period, "day");
+  assert.equal(body.allowanceUsd, body.dailyUsd);
   assert.deepEqual({ ownUsd: body.ownUsd, defaultUsd: body.defaultUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, defaultUsd: FREE_TIER.botDailyUsd, dailyUsd: FREE_TIER.botDailyUsd });
   assert.deepEqual(body.bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0 }]);
 

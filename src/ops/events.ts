@@ -109,6 +109,13 @@ export type OpsEventKind =
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
   | "credit_skus_wrong" | "purchase_event_abandoned" | "stripe_event_abandoned" | "stripe_dispute_clawback"
+  | "stripe_plan_canceled" // A refund or dispute stopped future plan payments.
+  | "stripe_partial_refund" // Part of a payment and its credits were returned.
+  | "stripe_dispute_closed" // The dispute result and the credits and debt restored.
+  | "stripe_paid_inactive_refunded" // A payment for an ended or duplicate subscription was refunded.
+  | "stripe_invoice_no_credits" // A paid invoice granted no credits.
+  | "stripe_payment_failed" // A plan payment failed, with its retry status.
+  | "plan_both_providers" // Discord recorded a plan for someone with a live Stripe plan.
   | "referral_refused" | "reward_blocked" | "reward_unblocked"
   | "creator_approved" | "creator_declined" | "creator_removed" | "creator_extended"
   // The plan-lots migration applied (2026-11-03, since removed): who, and how many months marked or failed.

@@ -19,6 +19,7 @@ import { Bans } from "../src/app/bans.ts";
 import { BotSecrets } from "../src/app/bot-secrets.ts";
 import { MADE_WITH_PLAN_BOTS, MADE_WITH_OFF_CREDITS, microOfCredits } from "../src/app/credit-skus.ts";
 import { botCreditNow, noteCreditRefusal } from "../src/app/credits.ts";
+import { LOCAL_CREDIT_TENANT } from "../src/app/local-end-user-credits.ts";
 import { MadeWithOff } from "../src/app/made-with-off.ts";
 import { TierGates, TierLimitError } from "../src/app/tier-gates.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
@@ -32,7 +33,7 @@ const db = (await testDatabase()).pool();
 
 async function world() {
   await db.query(`truncate users, app_bots, discord_bots, bot_changes, voice_calls, feeds, twitch_follows, bans, template_updates,
-    app_incidents, permission_notices, bot_credit_out, bot_ai_spend, bot_versions, discord_apps, bot_agents, bot_agent_definitions cascade`);
+    app_incidents, permission_notices, bot_credit_out, bot_ai_spend, end_user_ledger, bot_versions, discord_apps, bot_agents, bot_agent_definitions cascade`);
   await db.query(`insert into users(id, name, username) values ('a','Ada','ada'), ('b','Bo','bo'), ('c','Cy','cy'), ('d','Dee','dee');
     insert into app_bots(bot, owner) values ('bot','a'), ('other','b');
     insert into discord_bots(bot, name) values ('bot','tea'), ('other','coffee');
@@ -487,15 +488,23 @@ test("the HTTP routes require CSRF headers, return a full bot on accept, and rep
   assert.ok(error.message.length > 0);
 });
 
-test("confirmation falls back to the bot name and spending counts the last seven UTC days", async () => {
+test("confirmation falls back to the bot name and spending counts debited usage in the last seven UTC days", async () => {
   const { db, transfers } = await world();
   await db.query(`update users set username=null where id='b';
-    insert into bot_ai_spend(bot,day,usd) values ('bot',(now() at time zone 'UTC')::date,0.02), ('bot',(now() at time zone 'UTC')::date - 6,0.06),
-      ('bot',(now() at time zone 'UTC')::date - 7,7), ('other',(now() at time zone 'UTC')::date,10)`);
+    insert into bot_ai_spend(bot,day,usd) values ('bot',(now() at time zone 'UTC')::date,0.08)`);
+  await db.query(`insert into end_user_ledger(tenant,end_user,bucket,kind,raw,created_at,idempotency_key,amount,balance_after)
+    select tenant, payer, bucket, kind, raw, extract(epoch from ((now() at time zone 'utc')::date + days)::timestamp at time zone 'utc')::bigint * 1000,
+      row_number() over ()::text, 0, 0
+    from (values
+      ($1, 'a', 'bot:bot', 'usage', 14000, 0), ($1, 'bot:bot', 'decide:bot', 'usage', 42000, -6),
+      ($1, 'a', 'bot:bot', 'usage', 100000, -7), ($1, 'a', 'bot:bot', 'usage', 100000, 1),
+      ($1, 'b', 'bot:bot', 'usage', 100000, 0), ($1, 'a', 'bot:other', 'usage', 100000, 0),
+      ($1, 'a', 'bot:bot', 'adjustment', 100000, 0), ('other', 'a', 'bot:bot', 'usage', 100000, 0)
+    ) entries(tenant, payer, bucket, kind, raw, days)`, [LOCAL_CREDIT_TENANT]);
   await assert.rejects(transfers.send("a", "bot", "b", "Bo"), { code: "confirm_mismatch" });
   await assert.rejects(transfers.send("a", "bot", "b", "@@Tea"), { code: "confirm_mismatch" });
   const transfer = await transfers.send("a", "bot", "b", " @tEa ");
-  assert.equal(transfer.facts.credits7d, Math.round(creditsOfCostUsd(0.08)));
+  assert.equal(transfer.facts.credits7d, Math.round(creditsOfCostUsd(0.056)));
 });
 
 test("banning an account includes bots transferred away within 30 days", async () => {

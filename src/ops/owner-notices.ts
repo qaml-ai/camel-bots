@@ -21,7 +21,7 @@ import { DiscordApiError, finalDmRefusal, type DiscordRest } from "../discord/re
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
 import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
-import { buyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import { ownerBuyRow, premiumRefused, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { readChangelog, type ChangelogEntry } from "../templates/changelog.ts";
 import type { UpdateRow } from "../templates/update.ts";
 import { creditsPageUrl, type CreditLedger } from "../app/credit-ledger.ts";
@@ -1424,7 +1424,7 @@ export class OwnerNotices {
       const text = creditsLowNotice(balance, view.forecast.runsOutAt, resetsAt, now, { monthly });
       let result = "sent", detail: string | null = null;
       try {
-        await this.dm(owner, "credits_low", text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
+        await this.dm(owner, "credits_low", text, [await ownerBuyRow(db, owner, paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, kind: "credits_low", channel: "dm" }));
       } catch (error) {
@@ -1495,7 +1495,7 @@ export class OwnerNotices {
       due.push({
         bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)),
         firstAt: new Date(`${row.day}${row.monthly_at ? "-01" : ""}T00:00:00Z`), channels: [], permission: null, incident: row.day, credits,
-        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.plainDm },
+        notice, dm: { text: notice.dm, components: [await ownerBuyRow(db, row.owner, paidCredits.skus)], plain: notice.plainDm },
       });
     }
     return due;

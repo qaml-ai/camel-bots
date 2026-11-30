@@ -21,10 +21,10 @@
 //   scripts/ops.ts builder <user> [--content --reason "<why>"] [--turns 15] [--messages 60]   recent camel-builder turns (messages only
 //                                              with --content, which is recorded); --turns shows more (latest first), --messages reads
 //                                              more history (10-300 entries) for them to come from
-//   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' shared daily AI pool ( src/shared/free-tier.ts
-//                                              unless we gave them their own) and today's spend; with <usd>, give them
-//                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
-//                                              camelRun's count, their balance and ledger
+//   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their free AI and today's bot spend, balance and ledger.
+//                                              On monthly free AI, camel-builder and their bots share it each month.
+//                                              Otherwise their bots share it each day. Set their own ($50 at most)
+//                                              from their next AI call, or use default to restore everyone's.
 //   scripts/ops.ts rewards [--days 30] [--user <id|name>]     earned credits, budget and waiting rewards
 //   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
@@ -90,6 +90,8 @@ import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/he
 import { compactCreatorsReport } from "../src/ops/creators-report.ts";
 import { templateUpdatesReport } from "../src/ops/template-updates-report.ts";
 import { DECLINE_REASONS, VIDEO_REASONS } from "../src/shared/creators.ts";
+import { creditsOfCostUsd } from "../src/shared/paywall.ts";
+import { TIER_LIMITS, type PaidTier } from "../src/shared/tiers.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
 const SECRET_ID = "camel-bots/OPS_TOKEN";
@@ -613,30 +615,35 @@ const commands: Record<string, () => Promise<void> | void> = {
   },
   async budget() {
     const [user, amount] = rest;
-    if (!user) die("usage: scripts/ops.ts budget <user id|name> [<usd a day shared by their bots>|default] [--as <name>]");
+    if (!user) die("usage: scripts/ops.ts budget <user id|name> [<usd>|default] [--as <name>]  (<usd>: their own free AI in dollars, a month on monthly free AI, else a day)");
     let usd: number | null | undefined;
     if (amount === "default") usd = null;
     else if (amount !== undefined) {
       usd = Number(amount.replace(/^\$/, ""));
-      if (!Number.isFinite(usd) || usd <= 0) die(`${amount}: dollars a day, like 2 or 2.50, or default`);
+      if (!Number.isFinite(usd) || usd <= 0) die(`${amount}: dollars, like 2 or 2.50, or default`);
     }
     const body = usd === undefined
       ? await get(`budget/${encodeURIComponent(user)}`)
       : await get("budget", { method: "POST", body: { user, usd, author: author() } });
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
-    const dollars = (value: number | null) => value === null ? "-" : `$${value}`;
+    const monthly = body.period === "month";
+    const allowance = body.allowanceUsd ?? body.dailyUsd;
+    const dollars = (value: number | null) => value === null ? "-" : `$${Number(value.toFixed(2))}`;
+    const sharedBy = monthly ? "camel-builder and their bots" : "their bots";
+    const source = body.ownUsd !== null && allowance === body.ownUsd ? `their own; everyone's is ${dollars(body.defaultUsd)}`
+      : allowance === body.defaultUsd ? "everyone's" : `a creator's; everyone's is ${dollars(body.defaultUsd)}`;
+    const plan = body.plan as PaidTier | null | undefined;
     kv({
       user: `${body.user.name} (${body.user.id})`,
-      // A creator's amount is raised above both while their limits run: not everyone's, and not their own.
-      "AI a day": `${dollars(body.dailyUsd)} shared by their bots (${body.ownUsd !== null && body.dailyUsd === body.ownUsd ? `their own; everyone's is ${dollars(body.defaultUsd)}`
-        : body.dailyUsd === body.defaultUsd ? "everyone's" : `a creator's; everyone's is ${dollars(body.defaultUsd)}`})`,
+      [monthly ? "AI a month" : "AI a day"]: monthly && plan ? `$0: their ${TIER_LIMITS[plan].name} credits replace it`
+        : `${dollars(allowance)}${monthly ? ` (${Math.round(creditsOfCostUsd(allowance))} credits)` : ""} shared by ${sharedBy} (${source})`,
     });
     // The day is camelRun's (its end-user credits); this app's records when camelRun could not be read.
-    if (body.credit) kv({ "camelRun credit": `balance $${body.credit.balanceUsd}, own allowance ${dollars(body.credit.ownUsd)} shared by their bots, day ${body.credit.day}` });
+    if (body.credit) kv({ "camelRun credit": `balance $${body.credit.balanceUsd}, own allowance ${dollars(body.credit.ownUsd)} shared by ${sharedBy}, day ${body.credit.day}` });
     if (body.creditError) kv({ "camelRun credit": `not read: ${body.creditError}` });
     table(`bots: AI spent today (UTC${body.source === "camelRun" ? ", camelRun's count" : ""})`, body.bots.map((bot: any) => ({ bot: bot.name ?? bot.id, id: bot.id, spent: `$${bot.spentTodayUsd}` })));
     if (body.ledger?.length) table("camelRun ledger (latest)", body.ledger.map((entry: any) => ({ at: entry.at, kind: entry.kind, call: entry.call ?? "", bucket: entry.bucket ?? "", raw: `$${entry.rawUsd}`, allowance: `$${entry.allowanceUsd}`, paid: `$${entry.amountUsd}` })));
-    if (usd !== undefined) console.log(`\nSet. Their bots' next AI calls use it, today's spend included. See it with: scripts/ops.ts budget ${body.user.id}`);
+    if (usd !== undefined) console.log(`\nSet. It applies from their next AI call. See it with: scripts/ops.ts budget ${body.user.id}`);
   },
   async inbox() {
     const body = await get("inbox");
