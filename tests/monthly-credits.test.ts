@@ -4,7 +4,8 @@ import { EndUserCredits, microUsd, welcomeGrantKey, type CreditsOptions } from "
 import { activeOwnerTier } from "../src/app/creator-sql.ts";
 import { microOfCredits, parseCreditSkus } from "../src/app/credit-skus.ts";
 import { FreeTierAllowances } from "../src/app/free-tier.ts";
-import { MONTHLY_FREE_ALLOWANCE_MICROS, TEAM_ALLOWANCE_MICROS } from "../src/app/local-end-user-credits.ts";
+import { FOUNDER_IDS } from "../src/app/founders.ts";
+import { MONTHLY_FREE_ALLOWANCE_MICROS, FOUNDERS_AI_MICROS } from "../src/app/local-end-user-credits.ts";
 import { readOnlyDb } from "../src/app/money-tick.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { creditsLowNotice, freeAiNotice, OwnerNotices } from "../src/ops/owner-notices.ts";
@@ -71,7 +72,7 @@ test("off preserves the first two UTC builder days, standard daily pools and no 
 test("team rollout covers explicit team and the literal pw_ prefix", async () => {
   const c = service({ monthlyFreeTier: "team", team: ["operator"] });
   await c.configure();
-  for (const [id, monthly, amount] of [["operator", true, TEAM_ALLOWANCE_MICROS], ["pw_test", true, FREE],
+  for (const [id, monthly, amount] of [["operator", true, FREE], [FOUNDER_IDS[0], false, FOUNDERS_AI_MICROS], ["pw_test", true, FREE],
     ["pwXtest", false, 342_857], ["ordinary", false, 342_857]] as const) {
     await person(id, now - 30 * DAY);
     assert.equal(c.isMonthlyCovered(id), monthly);
@@ -79,6 +80,33 @@ test("team rollout covers explicit team and the literal pw_ prefix", async () =>
     assert.equal((await bucket(c, id)).allowance, amount);
     assert.equal((await bucket(c, id)).pool?.key ?? null, monthly ? "monthly" : null);
   }
+});
+
+for (const mode of ["off", "on"] as const) test(`founders spend past $1,000 from the allowance with monthly mode ${mode}`, async () => {
+  const c = service({ monthlyFreeTier: mode, team: ["operator"] });
+  const owner = await person(FOUNDER_IDS[0], now - 30 * DAY);
+  await subscribe(owner, "plan");
+  await c.configure();
+  const round = new FreeTierAllowances(c, undefined, () => new Date(now));
+  assert.equal((await round.preview(db)).due, 0);
+  await c.grant(owner, { key: "paid-pack", amount: microUsd(5) });
+  for (const name of ["builder", "bot:a", "decide:a"]) {
+    for (const i of [1, 2]) {
+      assert.deepEqual(await c.remaining(owner, name, now), { enabled: true, allowed: true, rawUsd: 1_000 });
+      await c.debit(owner, name, 650, `${name}-${i}`, {}, now);
+    }
+    assert.equal(await c.refusal(owner, name, now), undefined);
+    assert.equal((await c.remaining(owner, name, now)).rawUsd, 1_000);
+    const used = await bucket(c, owner, name);
+    assert.equal(used.allowance, FOUNDERS_AI_MICROS);
+    assert.equal(used.allowanceSpent, microUsd(1_300));
+  }
+  const { entries } = await c.local.ledger(owner, { kinds: ["usage"] });
+  assert.equal(entries.length, 6);
+  for (const entry of entries) {
+    assert.deepEqual([entry.raw, entry.allowance, entry.amount, entry.writtenOff], [microUsd(650), microUsd(650), 0, 0]);
+  }
+  assert.equal((await c.get(owner, [], now)).balance, microUsd(5));
 });
 
 test("signup and concurrent first AI checks across workers post exactly one 14-day welcome lot per owner", async t => {
@@ -301,10 +329,11 @@ test("monthly notices name the UTC reset, use one incident per month, and exclud
   assert.match(creditsLowNotice(5, runsOut, reset, december - 2 * DAY, { monthly: true }), /Free AI resets on December 1\./);
   assert.match(creditsLowNotice(5, runsOut, reset, december - DAY, { monthly: true }), /Free AI resets in 24 hours\./);
 
-  const c = service({ monthlyFreeTier: "team" });
+  const team = ["notice-operator", FOUNDER_IDS[0]];
+  const c = service({ monthlyFreeTier: "team", team });
   await c.configure();
-  const owner = "pw_notice", paid = "pw_subscriber", external = "pw_external", daily = "ordinary";
-  for (const id of [owner, paid, external, daily]) {
+  const owner = "notice-operator", paid = "pw_subscriber", external = "pw_external", daily = "ordinary";
+  for (const id of [owner, paid, external, daily, FOUNDER_IDS[0], FOUNDER_IDS[1]]) {
     await person(id, now - 30 * DAY);
     await db.query("insert into discord_bots(bot,name) values($1,$1)", [`bot-${id}`]);
     await db.query("insert into app_bots(bot,owner) values($1,$2)", [`bot-${id}`, id]);
@@ -320,7 +349,7 @@ test("monthly notices name the UTC reset, use one incident per month, and exclud
     return { id: path.endsWith("channels") ? "channel" : "message" };
   });
   const notices = new OwnerNotices({
-    db, publicUrl, ownership: new Ownership(db, { node: "notices" }), rest, send: true, monthlyFreeTier: "team",
+    db, publicUrl, ownership: new Ownership(db, { node: "notices" }), rest, send: true, monthlyFreeTier: "team", team,
     resolvePlanTier: async id => id === external ? "plus" : "free",
     paidCredits: { skus: parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!,
       applicationId: "app", wallet: async () => ({ credits: 0, plan: null }), spend: async () => false },
@@ -331,7 +360,7 @@ test("monthly notices name the UTC reset, use one incident per month, and exclud
   assert.ok(messages.some(m => m.includes("Your bots used today's free AI.")));
   const incidents = () => db.query("select user_id, incident from permission_notices where kind='free_ai_used' order by user_id, incident");
   assert.deepEqual((await incidents()).rows, [
-    { user_id: daily, incident: "2026-11-10" }, { user_id: owner, incident: "2026-11" },
+    { user_id: owner, incident: "2026-11" }, { user_id: daily, incident: "2026-11-10" },
   ]);
   await db.query("update permission_notices set at=at-interval '2 days'");
   assert.equal(await notices.deliverFreeAi(), 0, "the month incident still holds after the quiet period");
@@ -341,5 +370,5 @@ test("monthly notices name the UTC reset, use one incident per month, and exclud
   await c.debit(owner, "builder", FREE / 1e6, "december", {}, december);
   assert.equal(await notices.deliverFreeAi(), 1);
   assert.match(messages.at(-1)!, /monthly allowance resets on January 1/);
-  assert.deepEqual((await incidents()).rows.at(-1), { user_id: owner, incident: "2026-12" });
+  assert.ok((await incidents()).rows.some(row => row.user_id === owner && row.incident === "2026-12"));
 });

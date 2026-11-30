@@ -453,7 +453,7 @@ export class ServerProfiles {
   async #serverBots(sql: Sql | Db, guild: Snowflake): Promise<Array<ServerBot & { owner: string; emoji: string; pictureHash: string | null; profile: Record<string, any> | null; lineOff: boolean }>> {
     const { rows } = await sql.query(`
       select g.bot, d.name, case when g.added_known then g.created_at end as created_at, a.created_at as made_at, a.owner, a.avatar_emoji, a.picture_hash, p.display_name, p.bio, p.avatar_hash, p.banner_hash, p.bot is not null as has_profile,
-        ${this.#madeWithOff ? LINE_OFF_SQL("g.bot", "a.owner") : "false"} as line_off
+        ${LINE_OFF_SQL("g.bot", "a.owner", this.#madeWithOff)} as line_off
       from discord_bindings g join discord_bots d using (bot) join app_bots a using (bot) left join bot_profiles p using (bot)
       where g.guild = $1 and d.app is null`, [guild]);
     return rows.map(row => ({
@@ -543,7 +543,7 @@ export class ServerProfiles {
     for (const row of long) await this.#db.query("update bot_profiles set bio = $2 where bot = $1 and bio = $3", [row.bot, fitAboutMe(row.bio, "camelApp"), row.bio]);
     if (long.length) console.log(JSON.stringify({ type: "server_profiles_bios_fitted", bios: long.length }));
     const { rows } = await this.#db.query<{ guild: string; applied: MemberProfile | null; line_off: boolean }>(`
-      select g.guild, (array_agg(q.applied))[1] as applied, ${this.#madeWithOff ? `bool_or(${LINE_OFF_SQL("g.bot", "a.owner")})` : "false"} as line_off
+      select g.guild, (array_agg(q.applied))[1] as applied, bool_or(${LINE_OFF_SQL("g.bot", "a.owner", this.#madeWithOff)}) as line_off
       from discord_bindings g join discord_bots d using (bot) left join app_bots a using (bot) join bot_profiles p using (bot) join discord_guilds gu on gu.guild = g.guild and gu.installed
         left join guild_bot_profiles q on q.guild = g.guild
       where d.app is null and q.due_at is null and q.error is null

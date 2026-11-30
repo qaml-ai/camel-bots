@@ -1,5 +1,6 @@
 import { dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql, monthlyCoveredSql } from "./creator-sql.ts";
-import { TEAM_DAILY_USD, type EndUserCredits } from "./credits.ts";
+import { FOUNDER_IDS, isFounder } from "./founders.ts";
+import { FOUNDERS_AI_USD, type EndUserCredits } from "./credits.ts";
 import type { Db } from "../db.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "../ops/events.ts";
@@ -29,8 +30,8 @@ export class FreeTierAllowances {
   /** Whose allowances differ from what we last wrote (or were never written), oldest write first: the people a round sets again. */
   private readonly dailyDueSql = `with desired as (
         select u.id,
-          round((case when u.id = any($5::text[]) then greatest(${dailyAllowanceSql("u", "$1", "builder", "$3")}, ${TEAM_DAILY_USD}) else ${dailyAllowanceSql("u", "$1", "builder", "$3")} end) * 1000000)::bigint as builder,
-          round((case when u.id = any($5::text[]) then greatest(${dailyAllowanceSql("u", "$2", "bot", "$3")}, ${TEAM_DAILY_USD}) else ${dailyAllowanceSql("u", "$2", "bot", "$3")} end) * 1000000)::bigint as bot,
+          round((case when u.id = any($5::text[]) then ${FOUNDERS_AI_USD} else ${dailyAllowanceSql("u", "$1", "builder", "$3")} end) * 1000000)::bigint as builder,
+          round((case when u.id = any($5::text[]) then ${FOUNDERS_AI_USD} else ${dailyAllowanceSql("u", "$2", "bot", "$3")} end) * 1000000)::bigint as bot,
           a.builder as old_builder, a.bot as old_bot, a.dirty, a.applied_at, a.pool_version,
           exists(select 1 from creators c where c.user_id=u.id) as creator
         from users u left join credit_allowances a on a.user_id=u.id
@@ -39,16 +40,14 @@ export class FreeTierAllowances {
 
   private async dueQuery(db: Db, now: Date) {
     const { builderDailyUsd, botDailyUsd } = this.credits.options;
-    const team = [...this.credits.team];
     const mode = this.credits.monthlyFreeTier;
-    const params = (limit: number) => [builderDailyUsd, botDailyUsd, now, limit, team, ...(mode === "off" ? [] : [mode])];
+    const params = (limit: number) => [builderDailyUsd, botDailyUsd, now, limit, FOUNDER_IDS, ...(mode === "off" ? [] : [mode, [...this.credits.team]])];
     if (mode === "off") return { text: this.dailyDueSql, params };
 
     const monthly = monthlyAllowanceSql("u", "$3", await hasPurchasesSchema(db));
-    const covered = monthlyCoveredSql("u.id", "$6", "$5");
+    const covered = monthlyCoveredSql("u.id", "$6", "$7");
     const daily = (bucket: "builder" | "bot") => dailyAllowanceSql("u", bucket === "builder" ? "$1" : "$2", bucket, "$3");
-    const desired = (bucket: "builder" | "bot") => `round(greatest(coalesce(u.monthly, ${daily(bucket)}),
-      case when u.id = any($5::text[]) then ${TEAM_DAILY_USD} end) * 1000000)::bigint`;
+    const desired = (bucket: "builder" | "bot") => `round((case when u.id = any($5::text[]) then ${FOUNDERS_AI_USD} else coalesce(u.monthly, ${daily(bucket)}) end) * 1000000)::bigint`;
     const text = `with budgets as materialized (
       select u.id, u.created_at, u.ai_daily_usd, case when ${covered} then ${monthly} end as monthly from users u
     ), desired as (
@@ -65,7 +64,7 @@ export class FreeTierAllowances {
 
   /** The old ordinary override is cleared once by everyone, creators outside the current rollout aside. */
   private skips(row: { id: string; creator: boolean; pool_version: number | null; want_pool_version?: number }): boolean {
-    return row.pool_version === (row.want_pool_version ?? 1) && row.creator && this.credits.options.creatorCovered?.(row.id) === false && !this.credits.team.has(row.id);
+    return row.pool_version === (row.want_pool_version ?? 1) && row.creator && this.credits.options.creatorCovered?.(row.id) === false && !isFounder(row.id);
   }
 
   /**

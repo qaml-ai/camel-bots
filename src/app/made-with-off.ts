@@ -1,7 +1,7 @@
 /**
  * No "Made with camelAI" line on a bot's About me, for people who pay (docs/paid-credits.md; the line is
  * src/shared/made-with.ts). Only while paid credits are on (CREDIT_SKUS: node.ts makes this with the node's
- * PaidCredits); without them every bot has the line, as before.
+ * PaidCredits). Founders' bots always go without the line.
  *
  * - **Who goes without it.** Plus covers up to three bots and Pro covers all bots. A covered bot keeps its
  *   place in `plan_at`. Switching off another bot costs MADE_WITH_OFF_CREDITS (100) for each
@@ -36,6 +36,7 @@
 import { tierLimits, type PaidTier } from "../shared/tiers.ts";
 import { hasTransferSchema } from "./transfer-schema.ts";
 import { LOCAL_CREDIT_TENANT } from "./local-end-user-credits.ts";
+import { FOUNDER_IDS, FOUNDERS_SQL, isFounder } from "./founders.ts";
 import { LINE_OFF_SQL } from "../discord/made-with-off.ts";
 import { ApiError } from "../api/http.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -173,8 +174,8 @@ const transferPlanHasPlace = (bot: string, recipient: string) => `exists (select
 
 /** SQL for a currently hidden line that will show again if this recipient accepts. */
 export const transferMadeWithReturns = (bot: string, recipient: string) =>
-  `(${LINE_OFF_SQL(bot, `(select owner from app_bots where bot = ${bot})`)} and not ${transferPlanHasPlace(bot, recipient)}
-    and not exists (select 1 from made_with_off paid where paid.bot = ${bot} and paid.paid_through > now()))`;
+  `(${recipient} <> all(${FOUNDERS_SQL}) and ${LINE_OFF_SQL(bot, `(select owner from app_bots where bot = ${bot})`)} and not ${transferPlanHasPlace(bot, recipient)}
+    and not exists (select 1 from made_with_off paid where paid.bot = ${bot} and paid.off and paid.paid_through > now()))`;
 
 /** Called before the ownership swap, with both owners' plan locks held. A new payer must explicitly turn the line off before credits can renew it. */
 export async function transferMadeWith(sql: Sql, bot: string, owner: string) {
@@ -257,11 +258,11 @@ export class MadeWithOff {
         where m.owner is null or m.checked_at < now() - make_interval(hours => $2)
           or (m.plan and (m.plan_through is null or m.plan_through < now() + make_interval(secs => $3)) and m.checked_at < now() - make_interval(mins => $4))
         order by m.checked_at nulls first, o.owner limit $1`;
-  /** Renewals due ($1 batch, $2 lead seconds). A received bot renews from credits only once its new owner opts in. */
+  /** Renewals due ($1 batch, $2 lead seconds, $5 founders). A received bot renews from credits only once its new owner opts in. */
   #renewalsDueSql(transfers: boolean): string {
     return `
         select m.bot, b.owner from made_with_off m join app_bots b using (bot)
-        where m.off ${transfers ? "and m.renew_from_credits" : ""} and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
+        where b.owner <> all($5::text[]) and m.off ${transfers ? "and m.renew_from_credits" : ""} and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
           and not (m.plan_at is not null and exists (select 1 from made_with_owners o where o.owner = b.owner and o.plan))
         order by m.paid_through nulls first limit $1`;
   }
@@ -283,7 +284,7 @@ export class MadeWithOff {
           from end_users u where u.tenant = $4 and u.id = d.owner), 0) / ${CREDIT_MICRO_USD})::int as credits
       from (${this.#renewalsDueSql(await hasTransferSchema(db))}) d
       join made_with_off m on m.bot = d.bot
-      left join made_with_owners o on o.owner = d.owner`, [batch, RENEW_LEAD_MS / 1000, Date.now(), LOCAL_CREDIT_TENANT]);
+      left join made_with_owners o on o.owner = d.owner`, [batch, RENEW_LEAD_MS / 1000, Date.now(), LOCAL_CREDIT_TENANT, FOUNDER_IDS]);
     const preview: MadeWithPreview = { ownersToCheck: owners.length, renewalsDue: due.length, plan: 0, wouldCharge: 0, wouldChargeCredits: 0, wouldRevert: 0, appsDue: 0 };
     for (const row of due) {
       const limit = madeWithLimitForTier(row.tier ?? "free");
@@ -328,9 +329,9 @@ export class MadeWithOff {
       ({ rows: due } = await this.#db.query<(typeof due)[number]>(`
         select m.bot, b.owner, m.renewing_from from made_with_off m join app_bots b using (bot)
         where (m.renewing_from is not null and m.updated_at <= now() - make_interval(secs => $3))
-          or (m.renewing_from is null and m.off ${transfers ? "and m.renew_from_credits" : ""} and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
+          or (m.renewing_from is null and b.owner <> all($4::text[]) and m.off ${transfers ? "and m.renew_from_credits" : ""} and (m.paid_through is null or m.paid_through < now() + make_interval(secs => $2))
             and not (m.plan_at is not null and exists (select 1 from made_with_owners o where o.owner = b.owner and o.plan)))
-        order by m.updated_at limit $1`, [batch, RENEW_LEAD_MS / 1000, SPEND_UNDER_WAY_MS / 1000]));
+        order by m.updated_at limit $1`, [batch, RENEW_LEAD_MS / 1000, SPEND_UNDER_WAY_MS / 1000, FOUNDER_IDS]));
       for (const row of due) {
         try {
           if (row.renewing_from) {
@@ -398,6 +399,9 @@ export class MadeWithOff {
   /** Several bots' views, sharing one bounded wallet read and the count of plan places. */
   async views(owner: string, bots: readonly string[]): Promise<Map<string, MadeWithView>> {
     if (!bots.length) return new Map();
+    if (isFounder(owner)) return new Map(bots.map(bot => [bot, {
+      shown: false, why: "plan", until: null, plan: { used: 0, of: null }, price: 0, storeUrl: this.#store,
+    }]));
     let tier: PaidTier | null;
     try {
       tier = (await Promise.race([
@@ -427,6 +431,11 @@ export class MadeWithOff {
    * (a plan found starting or ending changes other bots too).
    */
   async set(owner: string, bot: string, shown: boolean, expect?: MadeWithPrice): Promise<void> {
+    // A founder's bots never show the line (src/discord/made-with-off.ts): nothing to charge or switch, only re-send.
+    if (isFounder(owner)) {
+      if (shown) throw new ApiError(409, "made_with_founder", "The founders' bots never show “Made with camelAI”.");
+      return this.apply([bot]);
+    }
     if (shown) {
       await this.#asOwner(owner, bot, sql => sql.query(`update made_with_off set off = false, plan_at = null, off_at = null, short_at = null, updated_at = now() where bot = $1`, [bot]));
       await this.apply([bot]);

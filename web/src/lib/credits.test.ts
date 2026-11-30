@@ -27,6 +27,9 @@ describe("AI as credits, never money", () => {
   it("past the free amount, says what the day has used", () => {
     expect(aiTodayLine({ spentUsd: 2, dailyUsd: 1 })).toBe("AI today: 350 credits");
   });
+  it("for an account without limits, says what the day has used and no limit", () => {
+    expect(aiTodayLine({ spentUsd: 1.08, dailyUsd: 1_000_000 }, "en-US", true)).toBe("AI today: 189 credits");
+  });
   it("words a run's cost", () => {
     expect([0, 0.0031, 0.006, 0.02].map((usd) => costInCredits(usd))).toEqual(["0 credits", "under 1 credit", "1 credit", "4 credits"]);
   });

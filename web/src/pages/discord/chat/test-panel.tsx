@@ -333,7 +333,7 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span tabIndex={0} className="ml-2 min-w-0 truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-[900px]:ml-1 @max-[48px]/room:hidden">
-                      {aiTodayLine(budget.data, locale)}
+                      {aiTodayLine(budget.data, locale, me.unlimited === true)}
                     </span>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-[260px]">

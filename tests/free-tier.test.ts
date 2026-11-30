@@ -7,7 +7,8 @@ import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { creditsOfCostUsd } from "../src/shared/paywall.ts";
 import { readOnlyDb } from "../src/app/money-tick.ts";
 import { activeOwnerTier, dailyAllowanceSql, hasPurchasesSchema } from "../src/app/creator-sql.ts";
-import { EndUserCredits, microUsd } from "../src/app/credits.ts";
+import { FOUNDER_IDS } from "../src/app/founders.ts";
+import { EndUserCredits, FOUNDERS_AI_MICROS, microUsd } from "../src/app/credits.ts";
 import { CamelRunError } from "../src/app/camelrun.ts";
 import { FreeTierAllowances, FREE_TIER_ROUND_MS, FREE_TIER_WRITES } from "../src/app/free-tier.ts";
 import { Auth } from "../src/api/auth.ts";
@@ -134,7 +135,7 @@ test("round re-applies creator starts and ends, startup re-applies creators and 
   await query("update creators set active_until=now()+interval '7 days', limits_on=true");
   await person("team", new Date("2026-11-01Z")); await query("update users set ai_daily_usd=8 where id='team'");
   await f.credits.configure();
-  assert.equal(f.writes.at(-1)?.owner, "team"); assert.equal(f.writes.at(-1)?.sharedAllowances["bot:*"], 8000000);
+  assert.equal(f.writes.find(write => write.owner === "team")?.sharedAllowances["bot:*"], 8000000);
 });
 
 test("round caps writes at 200 and stops on 429/503 with Retry-After honored", async () => {
@@ -268,27 +269,17 @@ test("the one-time pool migration includes uncovered creators, then respects the
   assert.equal(f.writes.length, 1);
 });
 
-test("team accounts receive $1,000/day allowances on configure and round without repeated writes", async () => {
+test("configure and daily rounds agree on the founder allowance", async () => {
   const f = fixture();
-  const teamId = "770463394590490624";
-  const credits = new EndUserCredits({ ...f.credits.options, team: [teamId] });
-  const writes: { owner: string; allowances: Record<string, number | null>; sharedAllowances: Record<string, number | null> }[] = [];
-  const origUpdate = credits.local.update.bind(credits.local);
-  credits.local.update = async (owner, body, sql) => {
-    writes.push({ owner, allowances: (body.allowances ?? {}) as Record<string, number | null>, sharedAllowances: (body.sharedAllowances ?? {}) as Record<string, number | null> });
-    return origUpdate(owner, body, sql);
-  };
-  const round = new FreeTierAllowances(credits, undefined, () => third);
-  await person(teamId, new Date("2026-11-01Z"));
-  await credits.configure();
-  assert.deepEqual(writes.at(-1), {
-    owner: teamId,
-    allowances: { builder: microUsd(1_000), "bot:*": null, "decide:*": microUsd(1_000) },
-    sharedAllowances: { "bot:*": microUsd(1_000) },
+  const owner = await person(FOUNDER_IDS[0], new Date("2026-11-01Z"));
+  await f.credits.configure();
+  assert.deepEqual(f.writes.find(write => write.owner === owner), {
+    owner, allowances: { builder: FOUNDERS_AI_MICROS, "bot:*": null, "decide:*": FOUNDERS_AI_MICROS },
+    sharedAllowances: { "bot:*": FOUNDERS_AI_MICROS },
   });
-  const countAfterConfigure = writes.length;
-  await round.round();
-  assert.equal(writes.length, countAfterConfigure, "team allowances stay converged across free-tier rounds");
+  const count = f.writes.length;
+  await f.round.round();
+  assert.equal(f.writes.length, count);
 });
 
 test("monthly rollout also previews and applies on a schema without purchases", async () => {

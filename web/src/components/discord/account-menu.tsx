@@ -71,8 +71,10 @@ export function AccountMenu({ me }: { me: Me }) {
         {credits ? (
           <>
             {usage ? <UsageBlock today={usage} bots={bots ?? []} /> : null}
-            {held || plan ? (
+            {held || plan || me.unlimited ? (
               <DropdownMenuLabel className="grid py-1.5 pr-2 pl-[34px] font-normal">
+                {/* A founder's account: no free AI amount to show (useCreditsToday reads none for it). */}
+                {me.unlimited ? <span className="text-dc-strong">{translateMessage("Unlimited AI and no plan limits.")}</span> : null}
                 {held ? <span className="text-dc-strong">{held}</span> : null}
                 {plan ? <span className="text-xs text-muted-foreground">{plan}</span> : null}
               </DropdownMenuLabel>

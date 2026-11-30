@@ -2089,7 +2089,6 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const tierGates = new TierGates({
       db,
       mode: tierGatesMode,
-      team,
       get paidCredits() { return paidCreditsRef; },
     });
 

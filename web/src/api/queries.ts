@@ -294,14 +294,18 @@ export function useCredits(range: import("./types").CreditRange, before?: number
  * Today's free AI per pool and the shared balance (GET /api/credits/today), for the rail, the account menu, the chat's
  * bars and a bot's page: one light read shared by all of them. Fresh for 30 seconds, and read again when the tab comes
  * back. `enabled`: while paid credits are on (/api/me's `credits`). `poll`: read it each minute while the page is in
- * front. Only the rail asks, since it is on every page: one timer per tab, not one per screen that shows it.
+ * front. Only the rail asks, since it is on every page: one timer per tab, not one per screen that shows it. Never
+ * for an account without limits (/api/me's `unlimited`): it has no free AI amount to show, so none of those appear.
  */
 export function useCreditsToday(enabled = true, poll = false) {
   const me = useMe();
+  const unlimited = me.data?.unlimited === true;
   return useQuery({
     queryKey: [...keys.creditsToday, me.data?.id],
     queryFn: () => api.creditsToday(),
-    enabled: !!me.data && enabled,
+    enabled: !!me.data && !unlimited && enabled,
+    // A purchase's refresh (refreshCreditsToday) fills the cache all the same: none of it shows.
+    select: (today) => (unlimited ? undefined : today),
     staleTime: 30_000,
     refetchInterval: poll ? 60_000 : false,
     refetchIntervalInBackground: false,
