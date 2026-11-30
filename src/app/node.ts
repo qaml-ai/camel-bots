@@ -767,7 +767,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     started.push(() => { void worker.close(); });
     pagePictures = new PagePictures({ db, objects, host: await objects.host(), camelRun: new CamelRun(camelRunConfig),
       sign: (key, type, seconds) => objects.signedGet(key, type, seconds), redraw: bytes => worker.redraw(bytes) });
-    imageAssets = new BotImageAssets({ db, objects, redraw: bytes => worker.redraw(bytes), camelRun: new CamelRun(camelRunConfig) });
+    imageAssets = new BotImageAssets({ db, objects, redraw: bytes => worker.redrawAsset(bytes), camelRun: new CamelRun(camelRunConfig) });
     pictureCleanup = new PictureCleanup(pagePictures, ownership);
     pictureCleanup.start();
     const cleanup = pictureCleanup;

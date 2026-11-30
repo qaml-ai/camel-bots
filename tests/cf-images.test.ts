@@ -12,13 +12,14 @@ import {
   type ResvgConstructorLike,
 } from "../src/runtime/cf-image-render.ts";
 import {
+  createCloudflareImagesAssetRedraw,
   createCloudflareImagesRedraw,
   type CloudflareImagesBinding,
 } from "../src/runtime/cf-pictures.ts";
 import { RenderPlatformError } from "../src/runtime/image-render.ts";
 import { imageInfo } from "../src/runtime/image-info.ts";
 import { resolveSvgPictures } from "../src/runtime/svg-pictures.ts";
-import { PICTURE_LIMITS, PictureError } from "../src/runtime/picture.ts";
+import { ASSET_PICTURE, PICTURE_LIMITS, PictureError } from "../src/runtime/picture.ts";
 
 const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -360,31 +361,6 @@ test("createCloudflareImagesRedraw supports image() ReadableStream output and en
     (err: unknown) => err instanceof PictureError && err.code === "pixels",
   );
 
-  // Rejects output exceeding PICTURE_LIMITS.outputBytes with PictureError("output")
-  const hugeOutputBinding: CloudflareImagesBinding = {
-    async info(stream) {
-      await consumeStream(stream);
-      return { width: 100, height: 100, format: "image/png" };
-    },
-    input(stream) {
-      return {
-        transform() {
-          return this;
-        },
-        async output() {
-          await consumeStream(stream);
-          const big = new Uint8Array(PICTURE_LIMITS.outputBytes + 1);
-          big.set(validOutJpeg, 0);
-          return { response: () => new Response(big) };
-        },
-      };
-    },
-  };
-  await assert.rejects(
-    () => createCloudflareImagesRedraw(hugeOutputBinding)(validPng),
-    (err: unknown) => err instanceof PictureError && err.code === "output",
-  );
-
   // Rejects non-JPEG output bytes with PictureError("worker")
   const badMagicBinding: CloudflareImagesBinding = {
     async info(stream) {
@@ -421,6 +397,83 @@ test("createCloudflareImagesRedraw supports image() ReadableStream output and en
     () => createCloudflareImagesRedraw(corruptBinding)(validPng),
     (err: unknown) => err instanceof PictureError && err.code === "corrupt",
   );
+});
+
+function imagesReturning(input: Uint8Array, outputAt: (side: number) => Uint8Array) {
+  const transforms: Array<{ width?: number; height?: number; background?: string }> = [];
+  const outputs: Array<{ format: string; quality?: number }> = [];
+  const binding: CloudflareImagesBinding = {
+    async info(stream) {
+      assert.deepEqual(await consumeStream(stream), new Uint8Array(input));
+      return imageInfo(input)!;
+    },
+    input(stream) {
+      let side: number;
+      return {
+        transform(options) {
+          transforms.push(options);
+          side = options.width!;
+          return this;
+        },
+        async output(options) {
+          outputs.push(options);
+          assert.deepEqual(await consumeStream(stream), new Uint8Array(input));
+          return outputAt(side);
+        },
+      };
+    },
+  };
+  return { binding, transforms, outputs };
+}
+
+function oversizedJpeg(limit: number) {
+  const bytes = new Uint8Array(limit + 1);
+  const jpeg = makeMinimalJpeg(2048, 1);
+  bytes.set(jpeg.subarray(0, -2));
+  bytes.set(jpeg.subarray(-2), bytes.length - 2);
+  return bytes;
+}
+
+test("page pictures retry oversized JPEGs at 1600 and 1280 with the same quality", async () => {
+  const input = makeMinimalJpeg(2048, 1), big = oversizedJpeg(PICTURE_LIMITS.outputBytes);
+  for (const fits of [true, false]) {
+    const { binding, transforms, outputs } = imagesReturning(input, side => fits && side === 1600 ? makeMinimalJpeg(side, 1) : big);
+    const result = createCloudflareImagesRedraw(binding)(input);
+    if (fits) assert.equal((await result).width, 1600);
+    else await assert.rejects(result, { code: "output" });
+    const sides = fits ? [2048, 1600] : [2048, 1600, 1280];
+    assert.deepEqual(transforms, sides.map(side => ({ fit: "scale-down", width: side, height: side })));
+    assert.deepEqual(outputs, sides.map(() => ({ format: "image/jpeg", quality: 85 })));
+  }
+});
+
+test("saved images request transparent PNG without palette conversion and log a dropped alpha channel", async t => {
+  const input = (await encodeRgbaToPng({ width: 1, height: 1, rgba: [1, 2, 3, 128] })).data;
+  const rgb = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC", "base64");
+  const log = t.mock.method(console, "log", () => {});
+  for (const png of [input, rgb]) {
+    const { binding, transforms, outputs } = imagesReturning(input, () => png);
+    assert.deepEqual(await createCloudflareImagesAssetRedraw(binding)(input), { bytes: png, format: "png", width: 1, height: 1 });
+    assert.deepEqual(transforms, [{ fit: "scale-down", width: 2048, height: 2048, background: "rgba(0,0,0,0)" }]);
+    assert.deepEqual(outputs, [{ format: "image/png" }]);
+  }
+  assert.deepEqual(log.mock.calls.map(call => JSON.parse(call.arguments[0])), [{ type: "image_asset_alpha_dropped", width: 1, height: 1 }]);
+  const { binding } = imagesReturning(input, () => input.subarray(0, -12));
+  await assert.rejects(createCloudflareImagesAssetRedraw(binding)(input), { code: "worker" });
+  await assert.rejects(createCloudflareImagesAssetRedraw(binding)(Buffer.from("GIF89a")), { code: "type" });
+});
+
+test("JPEG assets retry down to 1024 at quality 90 and validate the actual output dimensions", async () => {
+  const input = makeMinimalJpeg(2048, 1), big = oversizedJpeg(ASSET_PICTURE.outputBytes);
+  for (const finalSide of [1024, 1025, 0]) {
+    const { binding, transforms, outputs } = imagesReturning(input, side =>
+      side === 1024 && finalSide ? makeMinimalJpeg(finalSide, 1) : big);
+    const result = createCloudflareImagesAssetRedraw(binding)(input);
+    if (finalSide === 1024) assert.deepEqual(await result, { bytes: makeMinimalJpeg(1024, 1), width: 1024, height: 1, format: "jpg" });
+    else await assert.rejects(result, { code: finalSide ? "worker" : "output" });
+    assert.deepEqual(transforms, [2048, 1600, 1280, 1024].map(side => ({ fit: "scale-down", width: side, height: side })));
+    assert.deepEqual(outputs, transforms.map(() => ({ format: "image/jpeg", quality: 90 })));
+  }
 });
 
 test("createCfSvgRenderer calls service binding with sanitized SVG and rejects unsafe SVGs before fetch", async () => {

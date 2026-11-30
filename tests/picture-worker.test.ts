@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
 import { PictureWorker } from "../src/runtime/pictures.ts";
-import { PICTURE_WORDS, PICTURE_LIMITS } from "../src/runtime/picture.ts";
+import { PICTURE_WORDS, PICTURE_LIMITS, pngHasAlpha } from "../src/runtime/picture.ts";
 
 const png = (width = 8, height = 4) => sharp({ create: { width, height, channels: 3,
   background: { r: 240, g: 10, b: 20 } } }).png().toBuffer();
@@ -65,6 +65,22 @@ test("animated GIF retains only its first frame", async t => {
   const { data } = await sharp(result.bytes).raw().toBuffer({ resolveWithObject: true });
   assert.ok(data[0] > 230 && data[1] < 25 && data[2] < 25, "first frame remains red");
   assert.equal((await sharp(result.bytes).metadata()).pages, undefined);
+});
+
+test("asset jobs keep PNG transparency and redraw opaque pictures as 4:4:4 JPEG", async t => {
+  const worker = new PictureWorker(); t.after(() => worker.close());
+  const transparent = await sharp({ create: { width: 8, height: 4, channels: 4, background: "#1238" } }).png().toBuffer();
+  const result = await worker.redrawAsset(transparent);
+  assert.equal(result.format, "png");
+  assert.ok(pngHasAlpha(result.bytes));
+  assert.deepEqual(await sharp(result.bytes).raw().toBuffer(), await sharp(transparent).raw().toBuffer());
+  const opaque = await png();
+  for (const input of [opaque, await sharp(opaque).jpeg().toBuffer()]) {
+    const jpg = await worker.redrawAsset(input);
+    assert.equal(jpg.format, "jpg");
+    assert.deepEqual([jpg.width, jpg.height], [8, 4]);
+    assert.equal((await sharp(jpg.bytes).metadata()).chromaSubsampling, "4:4:4");
+  }
 });
 
 test("corrupt file and decompression bomb fail without preventing a later job", async t => {

@@ -126,3 +126,15 @@ test("only redrawn JPEG bytes are sent to moderation", async () => {
   }
   assert.equal(calls, 0);
 });
+
+test("a saved-image scanner sends PNG and JPEG with their content type", async () => {
+  const sent: Array<[unknown, string | null]> = [];
+  const check = new PictureScanner(client(async (_url, init) => {
+    sent.push([init?.body, new Headers(init?.headers).get("content-type")]);
+    return Response.json(pictureModeration());
+  }), undefined, ["image/jpeg", "image/png"]);
+  assert.equal(await check.checkPicture(png), "ok");
+  assert.equal(await check.checkPicture(jpg), "ok");
+  assert.equal(await check.checkPicture(Buffer.from("GIF89a")), "unavailable");
+  assert.deepEqual(sent, [[png, "image/png"], [jpg, "image/jpeg"]]);
+});

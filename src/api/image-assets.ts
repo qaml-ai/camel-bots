@@ -1,17 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
+import { assertBotNotBanned } from "../app/bans.ts";
 import type { CamelRun } from "../app/camelrun.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { imageInfo } from "../runtime/image-info.ts";
-import { PICTURE_WORDS, pictureType, type RedrawnPicture } from "../runtime/picture.ts";
+import { ASSET_PICTURE, PICTURE_WORDS, PictureError, pictureType, redrawnPictureInfo, type RedrawnAsset } from "../runtime/picture.ts";
 import { PictureScanner } from "../runtime/picture-scan.ts";
 import type { ObjectStore } from "../storage/object-store.ts";
 import { recordChange } from "./bot-changes.ts";
 import { ApiError, notFound } from "./http.ts";
-import { pictureFailure, scanPicture } from "./page-pictures.ts";
+import { logPictureRefusal, pictureFailure, scanPicture, takePictureAttempt } from "./page-pictures.ts";
 
 export const IMAGE_ASSET_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-export const IMAGE_ASSET_LIMITS = Object.freeze({ bytes: 5 * 1024 * 1024, side: 2048, pixels: 3_000_000, count: 50, totalBytes: 100 * 1024 * 1024 });
+export const IMAGE_ASSET_LIMITS = Object.freeze({ bytes: 5 * 1024 * 1024, storedBytes: ASSET_PICTURE.outputBytes,
+  side: 2048, pixels: 3_000_000, count: 50, totalBytes: 100 * 1024 * 1024 });
 
 const validName = (name: unknown): name is string => typeof name === "string" && IMAGE_ASSET_NAME.test(name);
 
@@ -28,7 +30,7 @@ export const imageAssetKey = (bot: string, id: string, contentType: ImageAsset["
   `image-assets/${bot}/${id}.${contentType === "image/png" ? "png" : "jpg"}`;
 
 type ImageAssetOptions = {
-  db: Db; objects: ObjectStore; redraw: (bytes: Uint8Array) => Promise<RedrawnPicture>;
+  db: Db; objects: ObjectStore; redraw: (bytes: Uint8Array) => Promise<RedrawnAsset>;
   camelRun?: Pick<CamelRun, "moderateImage">; scanTimeoutMs?: number;
 };
 
@@ -41,7 +43,7 @@ export class BotImageAssets {
 
   constructor(options: ImageAssetOptions) {
     this.options = options;
-    this.scanner = new PictureScanner(options.camelRun, options.scanTimeoutMs);
+    this.scanner = new PictureScanner(options.camelRun, options.scanTimeoutMs, ["image/jpeg", "image/png"]);
   }
 
   private async quota(sql: Pick<Sql, "query">, bot: string, user: string, name: string, sizeBytes: number) {
@@ -52,49 +54,71 @@ export class BotImageAssets {
       limitHit("image_assets_count", bot, user, IMAGE_ASSET_LIMITS.count);
       throw new ApiError(429, "image_assets_limit", `${usage.name} has 50 saved images. Remove one first (remove_image_asset).`);
     }
-    if (usage.bytes + sizeBytes > IMAGE_ASSET_LIMITS.totalBytes) {
+    if (sizeBytes > 0 && usage.bytes + sizeBytes > IMAGE_ASSET_LIMITS.totalBytes) {
       limitHit("image_assets_bytes", bot, user, IMAGE_ASSET_LIMITS.totalBytes);
       throw new ApiError(429, "image_assets_limit", `${usage.name}'s saved images use 100 MB. Remove one first (remove_image_asset).`);
     }
   }
 
   /** `authorize` runs again after the scan, which takes seconds: an editor removed meanwhile saves nothing. */
-  async save(bot: string, user: string, name: string, bytes: Uint8Array, authorize: () => Promise<void> = async () => {}): Promise<ImageAsset & { replaced: boolean }> {
+  async save(bot: string, user: string, name: string, bytes: Uint8Array, authorize: () => Promise<void> = async () => {}):
+    Promise<ImageAsset & { replaced: boolean; from?: { width: number; height: number } }> {
+    try { return await this.store(bot, user, name, bytes, authorize); }
+    catch (error) {
+      logPictureRefusal({ bot, asset: validName(name) ? name : null }, user, error);
+      throw error;
+    }
+  }
+
+  private async store(bot: string, user: string, name: string, bytes: Uint8Array, authorize: () => Promise<void>) {
     const { db, objects } = this.options;
     if (!validName(name)) {
       throw new ApiError(400, "image_asset_name", "A saved image's name is lowercase letters, digits, - and _ (up to 40 characters, starting with a letter or digit), like card or badge-gold.");
     }
-    const contentType = pictureType(bytes);
-    if (contentType !== "image/png" && contentType !== "image/jpeg") throw new ApiError(400, "image_asset_type", "Save a PNG or JPEG picture. Convert this one first.");
-    const sizeBytes = bytes.byteLength;
-    if (sizeBytes > IMAGE_ASSET_LIMITS.bytes) {
+    const type = pictureType(bytes);
+    if (type !== "image/png" && type !== "image/jpeg") throw new ApiError(400, "image_asset_type", "Save a PNG or JPEG picture. Convert this one first.");
+    if (bytes.byteLength > IMAGE_ASSET_LIMITS.bytes) {
       limitHit("image_asset_bytes", bot, user, IMAGE_ASSET_LIMITS.bytes);
       throw new ApiError(413, "image_asset_bytes", "That picture is over 5 MB. Use a smaller one.");
     }
     const info = imageInfo(bytes);
     if (!info) throw new ApiError(400, "image_asset_corrupt", PICTURE_WORDS.corrupt);
-    const { width, height } = info;
-    const overSide = Math.max(width, height) > IMAGE_ASSET_LIMITS.side;
-    if (overSide || width * height > IMAGE_ASSET_LIMITS.pixels) {
+    const overSide = Math.max(info.width, info.height) > IMAGE_ASSET_LIMITS.side;
+    if (overSide || info.width * info.height > IMAGE_ASSET_LIMITS.pixels) {
       limitHit(overSide ? "image_asset_side" : "image_asset_pixels", bot, user, overSide ? IMAGE_ASSET_LIMITS.side : IMAGE_ASSET_LIMITS.pixels);
-      throw new ApiError(400, "image_asset_pixels", `That picture is ${width} by ${height} pixels. A saved image is at most 2048 pixels a side and 3,000,000 pixels in all (2000 by 1500 fits): use a smaller one.`);
+      throw new ApiError(400, "image_asset_pixels", `That picture is ${info.width} by ${info.height} pixels. A saved image is at most 2048 pixels a side and 3,000,000 pixels in all (2000 by 1500 fits): use a smaller one.`);
     }
-    await this.quota(db, bot, user, name, sizeBytes);
-    let redrawn: RedrawnPicture;
-    try { redrawn = await this.options.redraw(bytes); }
-    catch (error) { return pictureFailure(error, bot, user); }
+    await this.quota(db, bot, user, name, 0);
+    await assertBotNotBanned(db, bot);
+    await takePictureAttempt(db, user);
+    let redrawn: RedrawnAsset;
+    try {
+      redrawn = await this.options.redraw(bytes);
+      if (!(redrawn?.bytes instanceof Uint8Array) || redrawn.bytes.byteLength > IMAGE_ASSET_LIMITS.storedBytes) throw new PictureError("worker");
+      const size = redrawnPictureInfo(redrawn.bytes, redrawn.format, IMAGE_ASSET_LIMITS.side);
+      if (!size || size.width !== redrawn.width || size.height !== redrawn.height || size.width * size.height > IMAGE_ASSET_LIMITS.pixels) throw new PictureError("worker");
+    } catch (error) {
+      if (error instanceof PictureError && error.code === "output") {
+        limitHit("image_asset_output", bot, user, IMAGE_ASSET_LIMITS.storedBytes);
+        throw new ApiError(400, "image_asset_output", "That picture is still over 3 MB at 1024 pixels a side. Use a simpler one.");
+      }
+      return pictureFailure(error, bot, user);
+    }
+    // Store the same picture that passes moderation and that the bot will draw.
     const moderation = await scanPicture(redrawn.bytes, this.scanner, { bot, user });
     await authorize();
 
-    // Keep the original so cards retain their detail and transparency.
+    const { width, height } = redrawn, sizeBytes = redrawn.bytes.byteLength;
+    const contentType: ImageAsset["contentType"] = redrawn.format === "png" ? "image/png" : "image/jpeg";
     const id = newImageAssetId(), key = imageAssetKey(bot, id, contentType);
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const sha256 = createHash("sha256").update(redrawn.bytes).digest("hex");
     let oldKey: string | undefined;
     let createdAt: Date;
     try {
-      await objects.put(key, bytes);
+      await objects.put(key, redrawn.bytes);
       createdAt = await transaction(db, async sql => {
         await lockAssets(sql, bot);
+        await assertBotNotBanned(sql, bot);
         // A delete may already have emptied this bot's objects while the scan was running.
         if (!(await sql.query("select 1 from app_bots where bot = $1 and deleting_at is null for key share", [bot])).rowCount) throw notFound("No such bot");
         await this.quota(sql, bot, user, name, sizeBytes);
@@ -126,7 +150,11 @@ export class BotImageAssets {
     }
     const replaced = oldKey !== undefined;
     await recordChange(db, bot, user, "image_asset_saved", { name, replaced });
-    return { name, contentType, width, height, sizeBytes, createdAt: createdAt.toISOString(), replaced };
+    // The upload's size, turned as the stored picture is (a JPEG's EXIF orientation can swap its sides).
+    const turned = info.width !== info.height && (width > height) !== (info.width > info.height);
+    const from = turned ? { width: info.height, height: info.width } : { width: info.width, height: info.height };
+    return { name, contentType, width, height, sizeBytes, createdAt: createdAt.toISOString(), replaced,
+      ...(width * height < from.width * from.height ? { from } : {}) };
   }
 
   async list(bot: string): Promise<{ assets: ImageAsset[]; used: number; max: number; bytes: number; maxBytes: number }> {
@@ -158,20 +186,25 @@ export class BotImageAssets {
     return again ? this.read(bot, name, false) : null;
   }
 
-  async remove(bot: string, name: string, user: string): Promise<void> {
+  async remove(bot: string, name: string, user: string, options: { reason?: string | null; team?: boolean } = {}): Promise<void> {
     const { db, objects } = this.options;
-    await transaction(db, async sql => {
+    const key = await transaction(db, async sql => {
       await lockAssets(sql, bot);
+      if (!options.team) await assertBotNotBanned(sql, bot);
       const { rows: [row] } = await sql.query<{ object_key: string }>(
-        "select object_key from bot_image_assets where bot_id = $1 and name = $2 for update", [bot, validName(name) ? name : null]);
+        "delete from bot_image_assets where bot_id = $1 and name = $2 returning object_key", [bot, validName(name) ? name : null]);
       if (!row) {
         const { rows: [found] } = await sql.query<{ name: string }>(`select ${botName} as name`, [bot]);
         throw notFound(`${found.name} has no saved image named ${name}.`);
       }
-      await objects.delete(row.object_key);
-      await sql.query("delete from bot_image_assets where bot_id = $1 and name = $2", [bot, name]);
+      return row.object_key;
     });
-    await recordChange(db, bot, user, "image_asset_removed", { name });
+    try { await objects.delete(key); }
+    catch (error) {
+      console.error(JSON.stringify({ type: "image_asset_object_delete_failed", bot, key,
+        error: error instanceof Error ? error.message : String(error) }));
+    }
+    await recordChange(db, bot, user, "image_asset_removed", { name, ...(options.reason ? { reason: options.reason } : {}), ...(options.team ? { team: true } : {}) });
   }
 
   async removeAll(bot: string): Promise<number> {
@@ -179,6 +212,8 @@ export class BotImageAssets {
     return transaction(db, async sql => {
       await lockAssets(sql, bot);
       const { rows } = await sql.query<{ object_key: string }>("select object_key from bot_image_assets where bot_id = $1 for update", [bot]);
+      // Bots.erase has removed the releases and versions, so nothing can draw these pictures.
+      // Keep the keys until every delete succeeds so erase can retry. Nothing sweeps the bucket on Workers.
       for (const row of rows) await objects.delete(row.object_key);
       await sql.query("delete from bot_image_assets where bot_id = $1", [bot]);
       return rows.length;

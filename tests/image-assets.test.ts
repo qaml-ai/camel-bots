@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import type { ToolContext } from "@camelai/run";
 import sharp from "sharp";
 import { botHistory } from "../src/api/bot-changes.ts";
@@ -10,7 +10,7 @@ import { Builder, type BuilderConfig } from "../src/api/builder.ts";
 import { BotImageAssets, IMAGE_ASSET_LIMITS, imageAssetKey, newImageAssetId } from "../src/api/image-assets.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
-import { PictureError } from "../src/runtime/picture.ts";
+import { PictureError, pictureType, pngHasAlpha, type RedrawnAsset } from "../src/runtime/picture.ts";
 import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import { pictureModeration } from "./fixtures/picture-moderation.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -20,7 +20,11 @@ const db = (await testDatabase()).pool();
 await db.query("insert into users (id, name) select person, person from unnest($1::text[]) person", [[OWNER, EDITOR, OTHER]]);
 const png = await sharp({ create: { width: 2, height: 3, channels: 4, background: "#abcd" } }).png().toBuffer();
 const jpeg = await sharp({ create: { width: 3, height: 2, channels: 3, background: "#abc" } }).jpeg().toBuffer();
-const scanJpeg = await sharp({ create: { width: 1, height: 1, channels: 3, background: "#123" } }).jpeg().toBuffer();
+const storedPng = await sharp(png).resize(1, 2, { fit: "fill" }).png().toBuffer();
+const storedJpeg = await sharp(jpeg).jpeg({ quality: 90, chromaSubsampling: "4:4:4" }).toBuffer();
+
+// The tests share these three people. Give each test its own attempt window.
+beforeEach(async () => { await db.query("delete from page_picture_attempts"); });
 
 async function makeBot(bot: string) {
   await db.query("insert into discord_bots (bot, name) values ($1, $2)", [bot, bot + "-bot"]);
@@ -30,9 +34,12 @@ async function makeBot(bot: string) {
 async function fixture(bot: string) {
   await makeBot(bot);
   const objects = new MemoryObjectStore();
-  const redraw = async () => ({ bytes: scanJpeg, width: 1, height: 1, format: "jpg" as const });
-  const scanner = { moderateImage: async (bytes: Uint8Array) => {
-    assert.deepEqual(bytes, scanJpeg);
+  const redraw = async (bytes: Uint8Array): Promise<RedrawnAsset> => pngHasAlpha(bytes)
+    ? { bytes: storedPng, width: 1, height: 2, format: "png" }
+    : { bytes: storedJpeg, width: 3, height: 2, format: "jpg" };
+  const scanner = { moderateImage: async (bytes: Uint8Array, type: "image/png" | "image/jpeg") => {
+    assert.equal(type, pictureType(bytes));
+    assert.deepEqual(bytes, type === "image/png" ? storedPng : storedJpeg);
     return pictureModeration();
   } };
   const assets = new BotImageAssets({ db, objects, redraw, camelRun: scanner });
@@ -47,36 +54,40 @@ async function seed(bot: string, count: number, sizeBytes: number) {
     from unnest($1::text[]) with ordinality as seeds(id, n)`, [ids, bot, sizeBytes, OWNER]);
 }
 
-test("saved images keep the original, replace by name, and record who saved and removed them", async () => {
+test("saved images keep the scanned redraw, replace by name, and record who saved and removed them", async () => {
   const bot = "cards", { assets, objects } = await fixture(bot);
   await makeBot("second");
   const first = await assets.save(bot, OWNER, "card", png);
-  assert.deepEqual(first, { name: "card", contentType: "image/png", width: 2, height: 3, sizeBytes: png.length,
+  assert.deepEqual(first, { name: "card", contentType: "image/png", width: 1, height: 2, sizeBytes: storedPng.length, from: { width: 2, height: 3 },
     createdAt: new Date(first.createdAt).toISOString(), replaced: false });
   const { rows: [row] } = await db.query("select * from bot_image_assets where bot_id = $1", [bot]);
   assert.match(row.id, /^ast_[a-z2-7]{26}$/);
   assert.equal(row.object_key, `image-assets/cards/${row.id}.png`);
   assert.deepEqual([row.sha256, row.moderation_id, Number(row.moderation_sexual), row.created_by],
-    [createHash("sha256").update(png).digest("hex"), pictureModeration().id, 0.01, OWNER]);
-  assert.deepEqual(await assets.read(bot, "card"), { bytes: new Uint8Array(png), contentType: "image/png", width: 2, height: 3 });
+    [createHash("sha256").update(storedPng).digest("hex"), pictureModeration().id, 0.01, OWNER]);
+  assert.deepEqual(await assets.read(bot, "card"), { bytes: new Uint8Array(storedPng), contentType: "image/png", width: 1, height: 2 });
   assert.equal(await assets.read("second", "card"), null);
   for (const name of [null, {}, "", "BAD", "../card"]) assert.equal(await assets.read(bot, name), null);
 
-  const { replaced, ...card } = await assets.save(bot, EDITOR, "card", jpeg);
+  const opaquePng = await sharp(jpeg).png().toBuffer();
+  const { replaced, ...card } = await assets.save(bot, EDITOR, "card", opaquePng);
+  assert.equal("from" in card, false);
   assert.equal(replaced, true);
   assert.equal(await objects.get(row.object_key), undefined);
   assert.equal(objects.objects.size, 1);
-  const { rows: [updated], rowCount } = await db.query("select id, object_key from bot_image_assets where bot_id = $1", [bot]);
+  const { rows: [updated], rowCount } = await db.query("select id, object_key, sha256 from bot_image_assets where bot_id = $1", [bot]);
   assert.equal(rowCount, 1);
   assert.notEqual(updated.id, row.id);
+  assert.equal(updated.sha256, createHash("sha256").update(storedJpeg).digest("hex"));
   assert.equal(updated.object_key, imageAssetKey(bot, updated.id, "image/jpeg"));
   assert.match(updated.object_key, /\.jpg$/);
-  assert.deepEqual(await assets.read(bot, "card"), { bytes: new Uint8Array(jpeg), contentType: "image/jpeg", width: 3, height: 2 });
+  assert.deepEqual(await assets.read(bot, "card"), { bytes: new Uint8Array(storedJpeg), contentType: "image/jpeg", width: 3, height: 2 });
 
-  const { replaced: badgeReplaced, ...badge } = await assets.save(bot, OWNER, "badge-gold", png);
+  const { replaced: badgeReplaced, from, ...badge } = await assets.save(bot, OWNER, "badge-gold", png);
   assert.equal(badgeReplaced, false);
+  assert.deepEqual(from, { width: 2, height: 3 });
   assert.deepEqual(await assets.names(bot), ["badge-gold", "card"]);
-  assert.deepEqual(await assets.list(bot), { assets: [badge, card], used: 2, max: 50, bytes: png.length + jpeg.length, maxBytes: 100 * 1024 * 1024 });
+  assert.deepEqual(await assets.list(bot), { assets: [badge, card], used: 2, max: 50, bytes: storedPng.length + storedJpeg.length, maxBytes: 100 * 1024 * 1024 });
   await assets.remove(bot, "card", EDITOR);
   assert.deepEqual(await assets.names(bot), ["badge-gold"]);
   assert.equal(await assets.read(bot, "card"), null);
@@ -122,6 +133,83 @@ test("invalid files and failed scans leave no saved image", async t => {
   assert.equal(objects.objects.size, 0);
 });
 
+test("an oversized redraw is refused and logged, and malformed worker output never reaches moderation", async t => {
+  const bot = "redraw-errors", { assets, objects, scanner } = await fixture(bot);
+  const log = t.mock.method(console, "log", () => {});
+  const scan = t.mock.method(scanner, "moderateImage");
+  const tooBig = new BotImageAssets({ db, objects, camelRun: scanner, redraw: async () => { throw new PictureError("output"); } });
+  await assert.rejects(tooBig.save(bot, OWNER, "card", png), { status: 400, code: "image_asset_output",
+    message: "That picture is still over 3 MB at 1024 pixels a side. Use a simpler one." });
+  assert.deepEqual(takeLimitHits().filter(hit => hit.bot === bot),
+    [{ limit: "image_asset_output", bot, owner: OWNER, value: IMAGE_ASSET_LIMITS.storedBytes, n: 1 }]);
+  assert.deepEqual(log.mock.calls.map(call => JSON.parse(call.arguments[0])).filter(line => line.type === "picture_refused"),
+    [{ type: "picture_refused", bot, asset: "card", user: OWNER, reason: "image_asset_output" }]);
+  const picture: RedrawnAsset = { bytes: storedPng, width: 1, height: 2, format: "png" };
+  for (const patch of [{ format: "gif" }, { format: "jpg" }, { width: 2 }, { bytes: Buffer.alloc(IMAGE_ASSET_LIMITS.storedBytes + 1) }]) {
+    const broken = new BotImageAssets({ db, objects, camelRun: scanner, redraw: async () => ({ ...picture, ...patch } as RedrawnAsset) });
+    await assert.rejects(broken.save(bot, EDITOR, "card", png), { status: 503, code: "picture_worker" });
+  }
+  assert.equal(scan.mock.callCount(), 0);
+  assert.equal(objects.objects.size, 0);
+  assert.deepEqual(await assets.names(bot), []);
+});
+
+test("five saves per person in a minute across bots, and a bad name costs no attempt", async t => {
+  const bot = "attempts", { assets, scanner } = await fixture(bot);
+  await makeBot("other-attempts");
+  const scan = t.mock.method(scanner, "moderateImage");
+  const log = t.mock.method(console, "log", () => {});
+  await assert.rejects(assets.save(bot, OWNER, "BAD", png), { code: "image_asset_name" });
+  for (let i = 0; i < 5; i++) await assets.save(bot, OWNER, "card", png);
+  await assert.rejects(assets.save("other-attempts", OWNER, "card", png), { status: 429, code: "pictures_minute_limit" });
+  assert.equal(scan.mock.callCount(), 5);
+  assert.equal((await db.query("select 1 from page_picture_attempts where uploader = $1", [OWNER])).rowCount, 5);
+  assert.deepEqual(log.mock.calls.map(call => JSON.parse(call.arguments[0])).filter(line => line.type === "picture_refused"), [
+    { type: "picture_refused", bot, asset: null, user: OWNER, reason: "image_asset_name" },
+    { type: "picture_refused", bot: "other-attempts", asset: "card", user: OWNER, reason: "pictures_minute_limit" },
+  ]);
+});
+
+test("bans stop saves before the redraw and after the scan, and only the team can remove a banned bot's picture", async t => {
+  const bot = "banned-cards", { assets, objects, scanner } = await fixture(bot);
+  const ban = () => db.query("update app_bots set banned_at = now() where bot = $1", [bot]);
+  const banned = { status: 403, code: "bot_banned" };
+  const scan = t.mock.method(scanner, "moderateImage");
+  await ban();
+  await assert.rejects(assets.save(bot, OWNER, "card", png), banned);
+  assert.equal(scan.mock.callCount(), 0);
+  assert.equal((await db.query("select 1 from page_picture_attempts")).rowCount, 0);
+  assert.equal(objects.objects.size, 0);
+
+  await db.query("update app_bots set banned_at = null where bot = $1", [bot]);
+  await assets.save(bot, OWNER, "card", jpeg);
+  const [key] = objects.objects.keys();
+  await assert.rejects(assets.save(bot, OWNER, "card", png, async () => { await ban(); }), banned);
+  await assert.rejects(assets.remove(bot, "card", OWNER), banned);
+  assert.deepEqual([...objects.objects.keys()], [key]);
+  assert.equal((await assets.read(bot, "card"))?.contentType, "image/jpeg");
+  await assets.remove(bot, "card", OTHER, { team: true, reason: "team review" });
+  assert.deepEqual(await assets.names(bot), []);
+  assert.equal(objects.objects.size, 0);
+  const { rows } = await db.query("select person, detail from bot_changes where bot = $1 and kind = 'image_asset_removed'", [bot]);
+  assert.deepEqual(rows, [{ person: OTHER, detail: { name: "card", team: true, reason: "team review" } }]);
+});
+
+test("removal commits before deleting the object and logs an object delete failure", async t => {
+  const bot = "remove-offline", { assets, objects } = await fixture(bot);
+  await assets.save(bot, OWNER, "card", png);
+  const [key] = objects.objects.keys();
+  const errors = t.mock.method(console, "error", () => {});
+  t.mock.method(objects, "delete", async () => {
+    assert.deepEqual(await assets.names(bot), []);
+    throw new Error("offline");
+  });
+  await assets.remove(bot, "card", OWNER);
+  assert.equal(await assets.read(bot, "card"), null);
+  assert.deepEqual(errors.mock.calls.map(call => JSON.parse(call.arguments[0])),
+    [{ type: "image_asset_object_delete_failed", bot, key, error: "offline" }]);
+});
+
 test("count and byte quotas exclude the asset being replaced and count limit hits", async () => {
   const bot = "full", { assets, objects } = await fixture(bot);
   await seed(bot, 50, png.length);
@@ -134,11 +222,13 @@ test("count and byte quotas exclude the asset being replaced and count limit hit
   const large = "large";
   await makeBot(large);
   await seed(large, 20, IMAGE_ASSET_LIMITS.bytes);
-  await db.query("update bot_image_assets set size_bytes = size_bytes - $2 where bot_id = $1 and name = 'seed-1'", [large, png.length - 1]);
+  await db.query("update bot_image_assets set size_bytes = size_bytes - $2 where bot_id = $1 and name = 'seed-1'", [large, storedPng.length - 1]);
   await assert.rejects(assets.save(large, EDITOR, "card", png), { status: 429, code: "image_assets_limit",
     message: "large-bot's saved images use 100 MB. Remove one first (remove_image_asset)." });
   await db.query("update bot_image_assets set size_bytes = size_bytes - 1 where bot_id = $1 and name = 'seed-1'", [large]);
-  await assets.save(large, OWNER, "card", png);
+  const upload = await sharp(png).withMetadata().png().toBuffer();
+  assert.ok(upload.length > storedPng.length);
+  await assets.save(large, OWNER, "card", upload);
   assert.equal((await assets.save(large, OWNER, "card", png)).replaced, true);
   assert.equal((await assets.list(large)).bytes, IMAGE_ASSET_LIMITS.totalBytes);
   assert.deepEqual(takeLimitHits().filter(hit => hit.bot === bot || hit.bot === large), [
@@ -158,7 +248,7 @@ test("a save that loses the last slot after its scan removes the new object", as
   await assert.rejects(assets.save(bot, OWNER, "card", png), { status: 429, code: "image_assets_limit" });
   assert.equal((await assets.names(bot)).length, 50);
   assert.equal(objects.objects.size, 1);
-  assert.deepEqual((await assets.read(bot, "winner"))?.bytes, new Uint8Array(jpeg));
+  assert.deepEqual((await assets.read(bot, "winner"))?.bytes, new Uint8Array(storedJpeg));
   assert.equal(await assets.read(bot, "card"), null);
 });
 
@@ -169,7 +259,7 @@ test("a failed old-object cleanup leaves the replacement live", async t => {
   t.mock.method(objects, "delete", async () => { throw new Error("offline"); });
   const errors = t.mock.method(console, "error", () => {});
   assert.equal((await assets.save(bot, OWNER, "card", jpeg)).replaced, true);
-  assert.deepEqual((await assets.read(bot, "card"))?.bytes, new Uint8Array(jpeg));
+  assert.deepEqual((await assets.read(bot, "card"))?.bytes, new Uint8Array(storedJpeg));
   assert.deepEqual(errors.mock.calls.map(call => JSON.parse(String(call.arguments[0]))),
     [{ type: "image_asset_old_object_delete_failed", bot, key: oldKey, error: "offline" }]);
 });
@@ -275,15 +365,15 @@ test("owners and editors manage images from their own workspaces, and managers c
   await assert.rejects(save(owner, { ...input, path: "/workspace/huge.png" }), { message: "That picture is over 5 MB. Use a smaller one, or draw_picture a new one." });
   await assert.rejects(save(owner, { ...input, name: "BAD" }), { code: "image_asset_name", message: "A saved image's name is lowercase letters, digits, - and _ (up to 40 characters, starting with a letter or digit), like card or badge-gold." });
 
-  assert.deepEqual(await save(owner), { bot: found, ...saved(png, 2, 3) });
-  assert.deepEqual(await list(editor), { bot: found, assets: [saved(png, 2, 3)], used: 1, max: 50 });
-  assert.deepEqual(await save(editor), { bot: found, ...saved(jpeg, 3, 2), replaced: true });
+  assert.deepEqual(await save(owner), { bot: found, ...saved(storedPng, 1, 2) });
+  assert.deepEqual(await list(editor), { bot: found, assets: [saved(storedPng, 1, 2)], used: 1, max: 50 });
+  assert.deepEqual(await save(editor), { bot: found, ...saved(storedJpeg, 3, 2), replaced: true });
   assert.deepEqual(reads, [OWNER, OWNER, OWNER, EDITOR]);
-  const expected = { bot: found, assets: [saved(jpeg, 3, 2)], used: 1, max: 50 };
+  const expected = { bot: found, assets: [saved(storedJpeg, 3, 2)], used: 1, max: 50 };
   assert.deepEqual(await list(owner), expected);
   await assert.rejects(list(outsider), /No bot .* among this person's bots/);
   await assert.rejects(remove(outsider), /No bot .* among this person's bots/);
-  assert.deepEqual(await assets.read(bot, "card"), { bytes: new Uint8Array(jpeg), contentType: "image/jpeg", width: 3, height: 2 });
+  assert.deepEqual(await assets.read(bot, "card"), { bytes: new Uint8Array(storedJpeg), contentType: "image/jpeg", width: 3, height: 2 });
 
   await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, 'manager', 'manager')", [bot]);
   await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state)
@@ -308,9 +398,16 @@ test("owners and editors manage images from their own workspaces, and managers c
 });
 
 test("access is checked again after the scan, and a read follows a replacement that swapped the object", async t => {
-  const bot = "rechecked", { assets, objects } = await fixture(bot);
-  const removed = Object.assign(new Error("The person no longer works on it"), {});
-  await assert.rejects(assets.save(bot, EDITOR, "card", png, async () => { throw removed; }), removed);
+  const bot = "rechecked", { assets, objects, scanner } = await fixture(bot);
+  const order: string[] = [];
+  const moderate = scanner.moderateImage;
+  t.mock.method(scanner, "moderateImage", async (...args: Parameters<typeof moderate>) => {
+    order.push("scan");
+    return moderate(...args);
+  });
+  const removed = new Error("The person no longer works on it");
+  await assert.rejects(assets.save(bot, EDITOR, "card", png, async () => { order.push("authorize"); throw removed; }), removed);
+  assert.deepEqual(order, ["scan", "authorize"]);
   assert.deepEqual(await assets.names(bot), []);
   assert.equal(objects.objects.size, 0);
 
@@ -328,5 +425,16 @@ test("access is checked again after the scan, and a read follows a replacement t
   });
   const read = await assets.read(bot, "card");
   assert.equal(read?.contentType, "image/jpeg");
-  assert.deepEqual(Buffer.from(read!.bytes), jpeg);
+  assert.deepEqual(Buffer.from(read!.bytes), storedJpeg);
+});
+
+test("from is the upload's size turned the way the stored picture is (EXIF orientation)", async () => {
+  const bot = "turned", { objects } = await fixture(bot);
+  // A 2 by 3 upload stored turned and smaller, 2 by 1: the canvas to keep measuring in is 3 by 2.
+  const turned = await sharp({ create: { width: 2, height: 1, channels: 4, background: "#abcd" } }).png().toBuffer();
+  const scanner = { moderateImage: async () => pictureModeration() };
+  const assets = new BotImageAssets({ db, objects, camelRun: scanner,
+    redraw: async () => ({ bytes: turned, width: 2, height: 1, format: "png" }) });
+  const saved = await assets.save(bot, OWNER, "card", png);
+  assert.deepEqual([saved.width, saved.height, saved.from], [2, 1, { width: 3, height: 2 }]);
 });

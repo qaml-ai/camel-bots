@@ -345,8 +345,9 @@ test("stored images are isolated by bot and page pictures by bot, server and liv
   const preview = await pictures.upload({ ...scope, preview: true }, "owner", jpeg.bytes, async () => {});
   const host = (bot: string, server: string, preview: boolean) => svgPictureHost(bot, server, preview, assets, pictures);
   const liveHost = host("cards", guild, false), previewHost = host("cards", guild, true), otherBot = host("other", guild, false);
-  assert.deepEqual([...(await resolveSvgPictures(card("asset:card", live.id), liveHost)).pictures.values()].map(uri), [uri(png), uri(jpeg)]);
-  assert.deepEqual([...(await resolveSvgPictures(card("asset:card", preview.id), previewHost)).pictures.values()].map(uri), [uri(png), uri(jpeg)]);
+  // A saved image draws the stored redraw (the store's redraw answers jpeg), each distinct picture once.
+  assert.deepEqual([...(await resolveSvgPictures(card("asset:card", live.id), liveHost)).pictures.values()].map(uri), [uri(jpeg), uri(jpeg)]);
+  assert.deepEqual([...(await resolveSvgPictures(card("asset:card", preview.id), previewHost)).pictures.values()].map(uri), [uri(jpeg), uri(jpeg)]);
   await assert.rejects(resolveSvgPictures(card("asset:card"), otherBot), /No saved image named card: this bot has no saved images yet/);
   const wrongScope = /isn't a picture of this server for this bot/;
   await assert.rejects(resolveSvgPictures(card(live.id), otherBot), wrongScope);

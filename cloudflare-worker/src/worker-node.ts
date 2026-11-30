@@ -36,7 +36,7 @@ import { Ownership, WorkerdBotStore, type BotStoreLike } from "../../src/storage
 import { CfWorkerdClient, CfWorkerdExec, type ServiceBindingFetcher } from "../../src/runtime/cf-workerd-client.ts";
 import { WorkerBuilds, codeOf } from "../../src/runtime/cf-build.ts";
 import { registerDefaultBuilds } from "../../src/runtime/build.ts";
-import { createCloudflareImagesRedraw, type CloudflareImagesBinding } from "../../src/runtime/cf-pictures.ts";
+import { createCloudflareImagesAssetRedraw, createCloudflareImagesRedraw, type CloudflareImagesBinding } from "../../src/runtime/cf-pictures.ts";
 import {
   createCfSvgRenderer,
   encodeRgbaToPng as encodeRgbaToPngPure,
@@ -1723,6 +1723,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       : undefined;
 
   const builds = options.builds ?? sharedBuilds;
+  const redrawAsset = env.IMAGES ? createCloudflareImagesAssetRedraw(env.IMAGES) : undefined;
   const redrawPicture = env.IMAGES ? createCloudflareImagesRedraw(env.IMAGES) : undefined;
   const vault = env.TOKEN_ENCRYPTION_KEY?.trim() ? new WorkerAesTokenVault(env.TOKEN_ENCRYPTION_KEY) : undefined;
   const mailer = createWorkerMailer(env, options.fetch);
@@ -2393,7 +2394,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     const runs = new PreviewRuns(db);
 
-    if (picturesStore && redrawPicture) {
+    if (picturesStore && redrawPicture && redrawAsset) {
       pagePictures = new PagePictures({
         db,
         objects: picturesStore,
@@ -2405,7 +2406,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       imageAssets = new BotImageAssets({
         db,
         objects: picturesStore,
-        redraw: redrawPicture,
+        redraw: redrawAsset,
         camelRun: new CamelRun(camelRunConfig),
       });
     }
