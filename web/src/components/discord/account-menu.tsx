@@ -17,6 +17,7 @@ import { focusSignInNext } from "@/pages/discord/signed-out";
 import { settingsLink } from "@/pages/settings/settings-page";
 import { CamelMark } from "./camel-mark";
 import { UsageRing } from "./usage-ring";
+import { useResetLine } from "./usage-card";
 
 import { T, useI18n } from "@/i18n";
 
@@ -125,31 +126,47 @@ export function AccountMenu({ me }: { me: Me }) {
 }
 
 /**
- * Free AI for the current day or month, shown in two tiles above the credits card.
+ * Free AI for the day, as two tiles of what's left; or for the month, one shared pool said once in the header and each
+ * tile's own use. A plan in place of free AI (monthly): its credits left in the header, and when it renews.
  */
 function UsageBlock({ today, bots }: { today: CreditsToday; bots: readonly Bot[] }) {
   const { t, locale } = useI18n();
+  const resetLine = useResetLine();
   const now = Date.now();
   const builder = poolUsage(today, "builder", now, locale);
   const pool = botsUsage(today, now, locale);
   const balance = today.balance ?? 0;
-  const heading = t(today.period === "month" ? "Free AI this month" : "Free AI today");
+  const monthly = today.period === "month", plan = today.plan ?? null;
+  const heading = plan ? t("Plan credits") : t(monthly ? "Free AI this month" : "Free AI today");
   const n = (value: number) => whole(value, locale);
+  const shared = today.botsPool ?? today.pools.find(row => row.pool === "builder") ?? null;
+  // Monthly: the one pool, once. Each tile then says what it used.
+  const amount = plan ? t("{n} left", { n: n(plan.credits) }) : monthly && shared ? t("{left} of {total} left", { left: n(shared.leftCredits), total: n(shared.freeCredits) }) : null;
+  const used = monthly ? {
+    builder: builder ? builder.row.usedCredits + builder.row.paidCredits : 0,
+    bots: today.bots.reduce((sum, bot) => sum + bot.freeCredits + bot.paidCredits, 0),
+  } : null;
+  const reset = plan ? (builder ? resetLine(builder) : null) : t("Resets in {time}", { time: resetsIn(today.resetsAt, now, locale) });
   const line = balance < 0
     ? t("You owe {count} credits from a refund. Your next purchase pays them first.", { count: n(-balance) })
-    : balance === 0 ? t("No credits left.") : t("Shared by camel-builder and your bots. Used only after their free AI runs out.");
+    : balance === 0 ? t("No credits left.") : plan ? t("Shared by camel-builder and your bots. Plan credits are used first.") : t("Shared by camel-builder and your bots. Used only after their free AI runs out.");
   return (
     <DropdownMenuGroup aria-label={heading} className="flex flex-col gap-2 px-0.5 pt-1.5 pb-1">
-      <div className="flex items-center justify-between gap-2 px-1.5">
-        <span className="text-xs font-semibold tracking-[0.02em] text-muted-foreground uppercase">{heading}</span>
-        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Clock aria-hidden className="size-3" />
-          {t("Resets in {time}", { time: resetsIn(today.resetsAt, now, locale) })}
-        </span>
+      <div className="flex flex-col gap-0.5 px-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-xs font-semibold tracking-[0.02em] text-muted-foreground uppercase">{heading}</span>
+          {reset ? (
+            <span className="flex flex-none items-center gap-1 text-xs text-muted-foreground">
+              <Clock aria-hidden className="size-3" />
+              {reset}
+            </span>
+          ) : null}
+        </div>
+        {amount ? <span className="text-[13px] leading-[18px] font-semibold text-dc-strong tabular-nums">{amount}</span> : null}
       </div>
       <ul className="flex gap-1.5">
-        {builder ? <Tile name="camel-builder" usage={builder} picture={<span className="grid size-10 place-items-center rounded-full bg-secondary text-white"><CamelMark className="size-6" /></span>} /> : null}
-        {bots.length > 0 ? <Tile name={t("Your bots")} usage={pool} picture={<span className="grid size-10 place-items-center rounded-full bg-secondary"><Zap className="size-6" /></span>} /> : null}
+        {builder ? <Tile name="camel-builder" usage={builder} used={used?.builder} picture={<span className="grid size-10 place-items-center rounded-full bg-secondary text-white"><CamelMark className="size-6" /></span>} /> : null}
+        {bots.length > 0 ? <Tile name={t("Your bots")} usage={pool} used={used?.bots} picture={<span className="grid size-10 place-items-center rounded-full bg-secondary"><Zap className="size-6" /></span>} /> : null}
       </ul>
       <div className={cn("mx-0.5 flex flex-col gap-1.5 rounded-lg border px-3 py-2.5", balance === 0 ? "border-dc-red-soft bg-destructive/10" : "border-gold-line bg-gold-soft")}>
         <div className="flex items-center gap-2">
@@ -163,10 +180,11 @@ function UsageBlock({ today, bots }: { today: CreditsToday; bots: readonly Bot[]
   );
 }
 
-/** One pool's tile: its ring (space kept so tiles line up), its name, and what's left. */
-function Tile({ name, usage, picture }: { name: string; usage: Usage | null; picture: ReactNode }) {
+/** One pool's tile: its ring (space kept so tiles line up), its name, and what's left; or (`used`, monthly) what it used. */
+function Tile({ name, usage, used, picture }: { name: string; usage: Usage | null; used?: number | undefined; picture: ReactNode }) {
   const { t, locale } = useI18n();
-  const text = !usage ? null : usage.state === "free" ? t("{left} of {total} left", { left: whole(usage.row.leftCredits, locale), total: whole(usage.row.freeCredits, locale) }) : usage.state === "credits" ? t("On your credits") : t("Out of credits");
+  const text = !usage ? null : used !== undefined ? t("{n} used", { n: whole(used, locale) })
+    : usage.state === "free" ? t("{left} of {total} left", { left: whole(usage.row.leftCredits, locale), total: whole(usage.row.freeCredits, locale) }) : usage.state === "credits" ? t("On your credits") : t("Out of credits");
   return (
     <li className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-lg bg-dc-tile px-0.5 pt-2 pb-[9px]">
       <UsageRing usage={usage} avatar={40} gap={2} thickness={3} reserve pill pillBorder="border-dc-tile">
@@ -175,7 +193,7 @@ function Tile({ name, usage, picture }: { name: string; usage: Usage | null; pic
       <span className="mt-px max-w-full truncate text-xs text-dc-subtle">{name}</span>
       {text ? (
         // On a phone's narrow menu, "On your credits" takes two lines rather than being cut off.
-        <span className={cn("flex h-8 max-w-full items-center text-center text-xs leading-4 font-semibold text-balance tabular-nums", usage?.state === "credits" ? "text-gold" : usage?.state === "out" ? "text-dc-red-soft" : "text-dc-strong")}>
+        <span className={cn("flex h-8 max-w-full items-center text-center text-xs leading-4 font-semibold text-balance tabular-nums", usage?.state === "credits" && !usage.plan ? "text-gold" : usage?.state === "out" ? "text-dc-red-soft" : "text-dc-strong")}>
           {text}
         </span>
       ) : null}

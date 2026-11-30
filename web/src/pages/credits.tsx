@@ -11,7 +11,7 @@ import { keys, refreshCreditsToday, useBots, useCredits, useCreditsToday, useMe,
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { UsageRing } from "@/components/discord/usage-ring";
-import { BotsPoolSubtitle, useBotsCopy } from "@/components/discord/usage-card";
+import { BotsPoolSubtitle, useBotsCopy, useLastsLine, useResetLine } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
 import { translate, useI18n } from "@/i18n";
 import {
@@ -141,7 +141,11 @@ export function CreditsView({
         </div>
       ) : null}
       <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">
-        {monthly ? (
+        {monthly && tier !== "free" ? (
+          t("{plan} includes {credits} AI credits a month for camel-builder and your bots. After that, they use your other credits.", {
+            plan: TIER_LIMITS[tier].name, credits: number(TIER_LIMITS[tier].monthlyCredits),
+          })
+        ) : monthly ? (
           t("Free accounts include {monthly} AI credits a month, shared by camel-builder and your bots. After that, they use your credits. New accounts also get {welcome} welcome credits that last {days} days.", {
             monthly: number(FREE_TIER.monthlyCredits),
             welcome: number(FREE_TIER.welcomeCredits),
@@ -157,7 +161,7 @@ export function CreditsView({
           </>
         )}
       </p>
-      <Balance ledger={ledger} tier={tier} monthly={monthly} offerFree={offerFree} />
+      <Balance ledger={ledger} tier={tier} monthly={monthly} offerFree={offerFree} renewsAt={credits?.plan?.renewsAt ?? null} />
       <PlanAndPricing tier={tier} credits={credits} />
       <Today ledger={ledger} today={today} faces={faces} now={now} monthly={monthly} />
       <LastSevenDays ledger={ledger} faces={faces} now={now} />
@@ -185,7 +189,7 @@ function Card({ labelId, children, className }: { labelId: string; children: Rea
 /** The colour of each part of the balance's bar: plan light gold, other credits that end between, the rest deep. */
 const LOT_COLOR = { plan: "bg-gold-plan", expiring: "bg-gold-other", kept: "bg-gold-kept" } as const;
 
-function Balance({ ledger, tier, monthly, offerFree }: { ledger: CreditLedger; tier: PlanTier; monthly: boolean; offerFree: boolean }) {
+function Balance({ ledger, tier, monthly, offerFree, renewsAt = null }: { ledger: CreditLedger; tier: PlanTier; monthly: boolean; offerFree: boolean; renewsAt?: string | null }) {
   const { t, locale } = useI18n();
   const id = useId();
   const buy = useRef<HTMLButtonElement>(null);
@@ -195,8 +199,10 @@ function Balance({ ledger, tier, monthly, offerFree }: { ledger: CreditLedger; t
   const legend = (part: (typeof parts)[number]) => {
     const amount = whole(part.credits, locale);
     if (part.kind === "plan") {
+      // A plan that renews gets its next month's credits then; one that ends, none.
       const line = monthly
-        ? (part.endsAt ? t("Monthly plan credits. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Monthly plan credits."))
+        ? (renewsAt ? t("Monthly plan credits. Renews {date}.", { date: shortDate(renewsAt, locale) })
+          : part.endsAt ? t("Monthly plan credits. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Monthly plan credits."))
         : (part.endsAt ? t("Used after free AI. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Used after free AI."));
       return { name: planLotName, amount, line };
     }
@@ -395,7 +401,7 @@ function LowCreditsSwitch() {
   return (
     <SwitchRow
       title={t("DM me when my credits run low")}
-      hint={t("A DM from camelBot when your credits won't last until free AI resets.")}
+      hint={t("A DM from camelBot when your credits are about to run out.")}
       checked={me?.notifyCreditsLow ?? false}
       disabled={!me || update.isPending}
       onChange={checked => update.mutate({ notifyCreditsLow: checked }, { onError: () => toast.error(translate("Couldn't change that. Try again.")) })}
@@ -415,23 +421,33 @@ function Face({ pool, size, faces }: { pool: string; size: keyof typeof FACE; fa
 
 function Today({ ledger, today, faces, now, monthly }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number; monthly: boolean }) {
   const { t, locale } = useI18n();
+  const resetLine = useResetLine();
   const id = useId();
   const day = ledger.today;
+  const plan = day?.plan ?? today?.plan ?? null;
   // Who used the most comes first. A deleted bot only when it used something today.
   const rows = (day?.pools ?? [])
-    .map(row => ({ row, name: poolName(ledger, row.pool), usage: day ? usageOf(row, { balance: ledger.balance, forecast: today?.forecast ?? null, resetsAt: day.resetsAt, period: day.period }, now, locale) : null, used: Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits) }))
+    .map(row => ({ row, name: poolName(ledger, row.pool), usage: day ? usageOf(row, { balance: ledger.balance, forecast: today?.forecast ?? null, resetsAt: day.resetsAt, period: day.period, plan: plan ?? undefined }, now, locale) : null, used: Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits) }))
     .filter(entry => entry.row.pool === "builder")
     .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name));
   const [opened, setOpened] = useState<string | null | undefined>(undefined);
   const open = opened === undefined ? "bot:*" : opened;
+  const n = (value: number) => whole(value, locale);
+  // Monthly: the one shared pool, said once here; each row then says what it used.
+  const shared = monthly && !plan ? today?.botsPool ?? day?.pools.find(row => row.pool === "builder") ?? null : null;
+  const builder = rows[0]?.usage ?? null;
+  const reset = !day ? null : plan ? (builder ? resetLine(builder) : null) : t("Resets in {time}", { time: resetsIn(day.resetsAt, now, locale) });
   return (
     <Card labelId={id} className="px-3.5 pt-3.5 pb-1.5">
-      <div className="flex items-center justify-between gap-3 px-1.5 pb-1.5">
-        <Label id={id}>{monthly ? t("Free AI this month") : t("AI today")}</Label>
-        {day ? (
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1.5 pb-1.5">
+        <Label id={id}>
+          {plan ? t("AI this month") : monthly ? t("Free AI this month") : t("AI today")}
+          {shared ? <span className="font-semibold text-dc-strong normal-case tabular-nums"> · {t("{left} of {total} left", { left: n(shared.leftCredits), total: n(shared.freeCredits) })}</span> : null}
+        </Label>
+        {reset ? (
           <span className="flex items-center gap-1.5 text-[13px] text-dc-subtle">
             <Clock aria-hidden className="size-3.5 text-muted-foreground" />
-            {t("Resets in {time}", { time: resetsIn(day.resetsAt, now, locale) })}
+            {reset}
           </span>
         ) : null}
       </div>
@@ -464,18 +480,20 @@ function BotsPoolRow({ today, bots, ledger, now, open, onToggle }: { today: Cred
       {open ? <ChevronDown className="size-4 text-muted-foreground max-md:row-span-2" /> : <ChevronRight className="size-4 text-muted-foreground max-md:row-span-2" />}
       <span className="max-md:row-span-2"><UsageRing usage={usage} avatar={26} gap={1.5} thickness={2.5} reserve><span className="grid size-[26px] place-items-center rounded-full bg-secondary"><Zap className={cn("size-3.5", usage.state === "credits" ? "text-gold" : usage.state === "out" ? "text-dc-red-soft" : "text-dc-blurple-text")} /></span></UsageRing></span>
       <span className="min-w-0 truncate text-sm font-medium text-dc-strong">{t("Your bots")}</span>
-      <span data-slot="usage-middle" className="text-[13px] text-dc-subtle max-md:col-start-3 max-md:row-start-2">{t("{left} of {total} left", { left: n(usage.row.leftCredits), total: n(usage.row.freeCredits) })}. {usage.state === "free" ? <BotsPoolSubtitle period={usage.period} count={names.length} /> : <span className={usage.state === "credits" ? "text-gold" : "text-dc-red-soft"}>{usage.state === "credits" ? t("On your credits") : t("Out of credits")}</span>}</span>
+      <span data-slot="usage-middle" className="text-[13px] text-dc-subtle max-md:col-start-3 max-md:row-start-2">{usage.period === "month"
+        ? <MonthMiddle usage={usage} free={today.bots.reduce((sum, bot) => sum + bot.freeCredits, 0)} paid={today.bots.reduce((sum, bot) => sum + bot.paidCredits, 0)} />
+        : <>{t("{left} of {total} left", { left: n(usage.row.leftCredits), total: n(usage.row.freeCredits) })}. {usage.state === "free" ? <BotsPoolSubtitle period={usage.period} count={names.length} /> : <span className={usage.state === "credits" ? "text-gold" : "text-dc-red-soft"}>{usage.state === "credits" ? t("On your credits") : t("Out of credits")}</span>}</>}</span>
       <span className="text-right text-[13px] whitespace-nowrap text-dc-subtle tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used.reduce((sum, entry) => sum + entry.used, 0)) })}</span>
     </button>
     {open ? <div id={id} className="col-span-full grid grid-cols-subgrid gap-y-2 px-1.5">
       {used.filter(entry => entry.used > 0).map(({ bot, row, used }) => <div key={bot.id} className="col-span-full grid min-h-[30px] grid-cols-subgrid items-center text-[13px]">
         <span className="col-start-2 justify-self-center max-md:row-span-2"><Face pool={`bot:${bot.id}`} faces={{ bots }} size={22} /></span>
         <span className="min-w-0 truncate text-dc-text">{bot.name}</span>
-        <span data-slot="usage-middle" className="text-dc-subtle max-md:col-start-3 max-md:row-start-2">{row.paidCredits > 0 ? t("{free} free, then {paid} from your credits.", { free: n(row.freeCredits), paid: n(row.paidCredits) }) : t("All free")}</span>
+        <span data-slot="usage-middle" className="text-dc-subtle max-md:col-start-3 max-md:row-start-2">{usage.plan ? null : row.paidCredits > 0 ? t("{free} free, then {paid} from your credits.", { free: n(row.freeCredits), paid: n(row.paidCredits) }) : t("All free")}</span>
         <b className="text-right font-semibold whitespace-nowrap text-dc-strong tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used) })}</b>
       </div>)}
       {used.filter(entry => entry.used === 0).length ? <p className="col-start-2 -col-end-1 text-xs text-muted-foreground">{t(usage.period === "month" ? "{names} used none this month." : "{names} used none today.", { names: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(used.filter(entry => entry.used === 0).map(entry => entry.bot.name)) })}</p> : null}
-      {willStop || usage.state !== "free" ? <div className="col-start-2 -col-end-1 flex flex-wrap items-center gap-2">
+      {willStop || (usage.plan ? usage.state === "out" || usage.lasts === false : usage.state !== "free") ? <div className="col-start-2 -col-end-1 flex flex-wrap items-center gap-2">
         <div className="min-w-40 flex-1 text-xs leading-[17px]">
           {willStop ? <p className="text-gold">{t("AI replies stop in about {time}.", { time: usage.runsOutIn! })}</p> : null}
           {copy?.lines.map(line => <p key={line} className="text-muted-foreground">{line}</p>)}
@@ -488,14 +506,28 @@ function BotsPoolRow({ today, bots, ledger, now, open, onToggle }: { today: Cred
 
 type TodayRow = NonNullable<CreditLedger["today"]>["pools"][number];
 
+/**
+ * A monthly row's middle: the pool's left is in the card's header, so a row says how its own use was paid. With a plan
+ * in place of free AI, it all came from the credits.
+ */
+function MonthMiddle({ usage, free, paid }: { usage: Usage; free: number; paid: number }) {
+  const { t, locale } = useI18n();
+  const n = (value: number) => whole(value, locale);
+  if (usage.state === "out") return <span className="text-dc-red-soft">{t("Out of credits.")}</span>;
+  // With a plan everything came from the credits: nothing to add to the row's "N used".
+  if (usage.plan) return null;
+  if (paid > 0) return <span className={usage.state === "credits" ? "text-gold" : undefined}>{t("{free} free, then {paid} from your credits.", { free: n(free), paid: n(paid) })}</span>;
+  return t("All free");
+}
+
 function PoolRow({ ledger, entry, faces, open, onToggle }: { ledger: CreditLedger; entry: { row: TodayRow; name: string; usage: Usage | null; used: number }; faces: { bots: readonly Bot[]; ledger: CreditLedger }; open: boolean; onToggle(): void }) {
   const { t, locale } = useI18n();
   const id = useId();
   const { row, name, usage, used } = entry;
   const n = (value: number) => whole(value, locale);
   const freeTotal = n(row.freeCredits);
-  const middle =
-    usage?.state === "credits" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-gold">{t("{paid} from your credits.", { paid: n(row.paidCredits) })}</span></>
+  const middle = usage?.period === "month" ? <MonthMiddle usage={usage} free={row.usedCredits} paid={row.paidCredits} />
+    : usage?.state === "credits" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-gold">{t("{paid} from your credits.", { paid: n(row.paidCredits) })}</span></>
     : usage?.state === "out" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-dc-red-soft">{t("Out of credits.")}</span></>
     : t("{left} of {free} left", { left: n(row.leftCredits), free: freeTotal });
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -534,8 +566,9 @@ export function PoolDetail({ id, ledger, row, usage, used }: { id: string; ledge
       : "{total} in all. The first {free} were free. Then {paid} came from your credits.",
       { total: n(used), free: n(row.usedCredits), paid: n(row.paidCredits) })
     : t(monthly ? "{total} in all this month." : "{total} in all.", { total: n(used) });
+  const lasts = useLastsLine();
   const pace = usage?.state !== "credits" || usage.lasts === null ? null
-    : usage.lasts || !usage.runsOutIn ? t("At this pace, your credits should last until the reset.")
+    : usage.lasts || !usage.runsOutIn ? lasts(usage)
     : t("At this pace, your credits run out in about {time}.", { time: usage.runsOutIn });
   return (
     <div id={id} className="col-span-full flex flex-col gap-[9px] pr-5 pl-[66px] max-md:pr-3 max-md:pl-9">
@@ -575,7 +608,7 @@ function LastSevenDays({ ledger, faces, now }: { ledger: CreditLedger; faces: { 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <Label id={id}>{t("Last 7 days")}</Label>
         <ul aria-label={t("Legend")} className="flex gap-3.5 text-xs text-dc-subtle">
-          <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-[3px] bg-brand" />{t("Free")}</li>
+          {rows.some(row => row.free > 0) ? <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-[3px] bg-brand" />{t("Free")}</li> : null}
           <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-[3px] bg-gold" />{t("From your credits")}</li>
         </ul>
       </div>

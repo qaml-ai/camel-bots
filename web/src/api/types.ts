@@ -1724,13 +1724,19 @@ export const rewardsSchema = z.object({
 export type Rewards = z.infer<typeof rewardsSchema>;
 
 /** GET /api/credits (the server's src/app/credit-ledger.ts): credits throughout, read from camelRun each time. */
+/**
+ * Monthly mode, when a plan (camelBot Plus or Pro) replaces free AI: its credits left, and when its month renews or
+ * (cancelled) ends. `resetsAt` is then that date. Absent for everyone else.
+ */
+export const planCreditsSchema = z.object({ credits: z.number(), renewsAt: z.string().nullable(), endsAt: z.string().nullable() });
+
 export const creditLedgerSchema = z.object({
   balance: z.number().int().nullable(),
   lots: z.array(z.object({ credits: z.number().int(), expiresAt: z.string().nullable(), plan: z.boolean() })).nullable(),
   expiring: z.object({ credits: z.number().int(), at: z.string() }).nullable(),
   pools: z.array(z.object({ id: z.string(), kind: z.enum(["builder", "bot"]), name: z.string(), deleted: z.boolean() })),
   today: z.object({
-    day: z.string(), resetsAt: z.string(), period: z.enum(["day", "month"]).optional(),
+    day: z.string(), resetsAt: z.string(), period: z.enum(["day", "month"]).optional(), plan: planCreditsSchema.optional(),
     pools: z.array(z.object({
       pool: z.string(), freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), paidCredits: z.number(),
       decide: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number() }).nullable(),
@@ -1760,6 +1766,7 @@ export const creditsTodaySchema = z.object({
   day: z.string(),
   resetsAt: z.string(),
   period: z.enum(["day", "month"]).optional(),
+  plan: planCreditsSchema.optional(),
   balance: z.number().int().nullable(),
   pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
   botsPool: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), heldCredits: z.number() }).nullable().default(null),

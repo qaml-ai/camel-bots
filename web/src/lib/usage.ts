@@ -18,6 +18,8 @@ export function usageState(row: Pick<UsageRow, "leftCredits"> | null | undefined
 
 export interface Usage {
   period: "day" | "month";
+  /** A plan that replaces free AI (monthly mode): its credits left and when it renews or ends. Null: free AI applies. */
+  plan: NonNullable<CreditsToday["plan"]> | null;
   state: UsageState;
   row: UsageRow;
   balance: number;
@@ -38,13 +40,14 @@ export interface Usage {
 }
 
 /** A pool's usage from its row and the account's day; null when either isn't known. */
-export function usageOf(row: UsageRow | null | undefined, day: Pick<CreditsToday, "balance" | "forecast" | "resetsAt" | "period">, now = Date.now(), locale = "en"): Usage | null {
+export function usageOf(row: UsageRow | null | undefined, day: Pick<CreditsToday, "balance" | "forecast" | "resetsAt" | "period" | "plan">, now = Date.now(), locale = "en"): Usage | null {
   const state = usageState(row, day.balance);
   if (!row || !state || day.balance === null) return null;
   const forecast = day.forecast;
   const runsOut = forecast?.runsOutAt && !forecast.lastsUntilReset ? Date.parse(forecast.runsOutAt) : null;
   return {
     period: day.period ?? "day",
+    plan: day.plan ?? null,
     state,
     row,
     balance: day.balance,
@@ -78,12 +81,15 @@ export function botsUsage(today: CreditsToday | null | undefined, now = Date.now
   if (!today?.botsPool) return null;
   const forecast = today.botsForecast;
   return usageOf({ ...today.botsPool, paidCredits: today.bots.reduce((sum, bot) => sum + bot.paidCredits, 0) }, {
-    period: today.period, balance: today.balance, resetsAt: today.resetsAt,
+    period: today.period, plan: today.plan, balance: today.balance, resetsAt: today.resetsAt,
     forecast: forecast ? { fraction: 1, lastsUntilReset: forecast.lastsUntilReset, runsOutAt: forecast.repliesStopAt } : null,
   }, now, locale);
 }
 
-export const showUsageRing = (usage: Usage | null): usage is Usage => !!usage && (usage.state !== "free" || usage.free <= 0.25);
+/** A plan's people have no free AI to drain: their ring shows only when they're out, or will be soon. */
+export const showUsageRing = (usage: Usage | null): usage is Usage => !!usage && (usage.plan
+  ? usage.state === "out" || (usage.lasts === false && usage.soon)
+  : usage.state !== "free" || usage.free <= 0.25);
 export const showTimeWarning = (usage: Usage | null) => !!usage && showUsageRing(usage) && usage.state !== "out" && usage.lasts === false && !!usage.runsOutIn && usage.soon;
 
 export function mostUsedBots<B extends { id: string; name: string }>(today: Pick<CreditsToday, "bots">, bots: readonly B[]) {

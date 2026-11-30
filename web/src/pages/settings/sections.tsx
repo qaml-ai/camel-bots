@@ -203,7 +203,7 @@ export function NotificationsSection({ me }: { me: Me }) {
       {me.credits ? (
         <SwitchRow
           title={t("Credits running low")}
-          hint={t("A DM from camelBot when your credits won't last until free AI resets.")}
+          hint={t("A DM from camelBot when your credits are about to run out.")}
           checked={me.notifyCreditsLow ?? false}
           disabled={update.isPending}
           onChange={(checked) => save({ notifyCreditsLow: checked })}

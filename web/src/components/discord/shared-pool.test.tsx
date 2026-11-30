@@ -194,3 +194,26 @@ test("the pool scene uses its builder budget; ordinary mock previews retain thei
   expect(mockBuilderBudget("?mock=seeded")).toBeNull();
   expect(mockBuilderBudget("?mockUsage=unknown")).toBeNull();
 });
+
+test("a plan in place of free AI shows its credits and renewal, never free AI", () => {
+  const plus = mockCreditsToday(state, "?mockMonth=plus", undefined, NOW);
+  const builder = poolUsage(plus, "builder", NOW)!;
+  const card = text(renderToStaticMarkup(<UsageCard name="camel-builder" usage={builder} onBuy={() => {}} />));
+  for (const line of ["600 plan credits left. Your plan renews on Nov 26.", "140 from your credits so far this month.",
+    "At this pace, your credits should last until your plan renews.", "Plan renews in 14d", "Your credits600"]) expect(card).toContain(line);
+  expect(card).not.toMatch(/free AI|Free AI/);
+  const pool = text(renderToStaticMarkup(<BotsUsageCard today={plus} bots={bots} usage={botsUsage(plus, NOW)!} onBuy={() => {}} />));
+  for (const line of ["Uses your credits", "Your bots are using your credits.", "Plan renews in 14d", "Used most this month"]) expect(pool).toContain(line);
+  expect(pool).not.toMatch(/free AI|Free AI/);
+  const bot = text(renderToStaticMarkup(<BotUsageCard bot={bots[0]!} sub="" today={plus} />));
+  expect(bot).toContain("Used 110 of your credits this month.");
+  expect(bot).not.toContain("free, then");
+  const tile = text(renderToStaticMarkup(<BotUsageTile bot={bots[0]!} today={plus} />));
+  expect(tile).toContain("Plan renews in 14d");
+  expect(tile).not.toMatch(/free AI|Free AI|Other bots|All free/);
+  // No gold ring while the plan's credits last; red when they're out, with the time to the renewal.
+  expect(renderToStaticMarkup(<UsageRing usage={builder} avatar={32} gap={1.5} thickness={3} pill><span /></UsageRing>)).not.toContain("<svg");
+  const out = { ...plus, balance: 0, forecast: { fraction: 0, lastsUntilReset: false, runsOutAt: new Date(NOW).toISOString() } };
+  expect(text(renderToStaticMarkup(<UsageRing usage={poolUsage(out, "builder", NOW)} avatar={32} gap={1.5} thickness={3} pill><span /></UsageRing>))).toContain("14d");
+  expect(text(renderToStaticMarkup(<UsageCard name="camel-builder" usage={poolUsage(out, "builder", NOW)!} onBuy={() => {}} />))).toContain("Your credits are used up.It can't reply until your plan renews.");
+});

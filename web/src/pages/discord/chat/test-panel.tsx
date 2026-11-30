@@ -330,7 +330,8 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
               margin takes back the gap before it, which an empty room would only waste, and the line keeps the gap.
             */}
             <span className="@container/room -ml-2 flex min-w-0 flex-1 justify-end max-[900px]:-ml-1">
-              {budget.data ? (
+              {/* A plan in place of free AI (monthly, none of it): no free AI line. */}
+              {budget.data && !(period === "month" && budget.data.dailyUsd <= 0) ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span tabIndex={0} className="ml-2 min-w-0 truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-[900px]:ml-1 @max-[48px]/room:hidden">

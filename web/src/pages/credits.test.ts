@@ -59,7 +59,7 @@ test("the balance by lot, each pool's free AI today (the one on credits open), t
   for (const text of [
     "The standard free AI is 60 credits a day for camel-builder and 45 shared by all your bots. After that, they use your credits.",
     "1,588", "Shared by all your bots", "camelBot Plus", "940", "Used after free AI. Ends Dec 1.", "Bought", "648", "Used last. Never expire.",
-    "DM me when my credits run low", "A DM from camelBot when your credits won't last until free AI resets.",
+    "DM me when my credits run low", "A DM from camelBot when your credits are about to run out.",
     "AI today", "Resets in 5h", "camel-builder", "96 of 175 left", "79 used", "0 of 175 left", "175 free, then 42 from your credits.", "217 used", "Your bots",
     "Last 7 days", "From your credits", "660", "310 from your credits",
     "Nov 2", "AI past your credits, not charged", " · camelBot Plus: 1250 credits", "+1,250", "Expired", " · Plan credits expired", "−212", "Spent", "−100", "Show older",
@@ -109,7 +109,9 @@ test("the monthly pool names camel-builder and shows which bots used none this m
   const html = render({ ...ledger, today: { ...ledger.today!, period: day.period, resetsAt: day.resetsAt, pools: [
     { pool: "builder", freeCredits: 100, leftCredits: 80, usedCredits: 20, paidCredits: 0, decide: null },
   ] } }, day);
-  for (const line of ["Shared with camel-builder", "80 of 100 left", "dice used none this month."]) expect(html).toContain(line);
+  // The shared pool is said once, in the card's header; each row says how its own use was paid.
+  for (const line of ["Free AI this month", " · 80 of 100 left", "All free", "dice used none this month."]) expect(html).toContain(line);
+  expect(html.match(/80 of 100 left/g)).toHaveLength(1);
   expect(render({ ...ledger, today: null }, day)).toContain("This month's free AI couldn't be read just now.");
 });
 
@@ -179,7 +181,16 @@ test("renders compact plan summary with progressive disclosure, keeping AI usage
       now: Date.parse("2026-11-13T00:00:00Z"),
     })))
     .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
-  for (const text of ["Free AI this month", "Resets in 18d", "Free accounts include 100 AI credits a month", "New accounts also get 125 welcome credits that last 14 days.", "Monthly plan credits. Ends Dec 1."]) {
+  // A plan in place of free AI: its own words, and no free AI anywhere on the page's usage.
+  for (const text of ["camelBot Plus includes 1,000 AI credits a month for camel-builder and your bots.", "Monthly plan credits. Ends Dec 1."]) {
     expect(monthlyHtml).toContain(text);
+  }
+  const freeHtml2 = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, {
+      ledger: { ...ledger, today: { ...ledger.today!, resetsAt: "2026-12-01T00:00:00.000Z", period: "month" } },
+      today: null, tier: "free", older: [], onOlder: () => {}, now: Date.parse("2026-11-13T00:00:00Z"),
+    }))).replace(/&#x27;|&#39;/g, "'").replace(/<!-- -->/g, "");
+  for (const text of ["Free AI this month", "Resets in 18d", "Free accounts include 100 AI credits a month", "New accounts also get 125 welcome credits that last 14 days."]) {
+    expect(freeHtml2).toContain(text);
   }
 });

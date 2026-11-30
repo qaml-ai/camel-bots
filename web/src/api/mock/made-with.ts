@@ -1,4 +1,4 @@
-import { poolWalletMode } from "./usage";
+import { mockRenewsAt, monthScenario, poolWalletMode } from "./usage";
 import { CREDIT_PRODUCTS } from "@shared/paywall";
 import { ApiError, type MadeWith, type MeResponse } from "../types";
 
@@ -11,11 +11,12 @@ import { ApiError, type MadeWith, type MeResponse } from "../types";
  * switch, 503 credits_unavailable).
  */
 const mode = typeof window === "undefined" ? null : poolWalletMode(window.location.search);
+const month = typeof window === "undefined" ? null : monthScenario(window.location.search);
 const STORE = "https://discord.com/application-directory/1000000000000000001/store";
 const COST = 100;
 const DAYS = 30;
 const PLAN_BOTS = 3;
-let credits = mode === "pro" ? 2200 : mode === "plan" ? 1000 : mode ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
+let credits = month === "plus" ? 600 : mode === "pro" ? 2200 : mode === "plan" ? 1000 : mode ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
 const bots = new Map<string, { off: boolean; until: number; plan?: boolean }>();
 const planned = () => [...bots.values()].filter((entry) => entry.off && entry.plan).length;
 
@@ -28,14 +29,15 @@ export function mockPurchaseArrives(gives: number) {
 export function mockCredits(earned = 0): MeResponse["credits"] {
   if (mode === null && !earned) return undefined;
   const now = new Date();
-  const renewsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+  const renewsAt = month ? mockRenewsAt(now.getTime()) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
   return {
     balance: credits + earned,
     plan: mode === "pro"
       ? { tier: "pro", provider: "discord", left: 2200, renewsAt, endsAt: null }
       : mode === "plan"
-        ? { tier: "plus", provider: "discord", left: 1000, renewsAt, endsAt: null }
+        ? { tier: "plus", provider: "discord", left: month === "plus" ? 600 : 1000, renewsAt, endsAt: null }
         : null,
+    ...(month ? { freePeriod: "month" as const } : {}),
     store: STORE,
     products: Object.fromEntries(CREDIT_PRODUCTS.map((product, index) => [product, `${STORE}/100000000000000050${index + 1}`])) as Record<(typeof CREDIT_PRODUCTS)[number], string>,
   };
