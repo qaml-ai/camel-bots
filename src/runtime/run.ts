@@ -918,7 +918,12 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
         throw new Error(secrets.hide(errorText(error)));
       }
       // A value an API echoes back never reaches the bot.
-      if (secrets?.opened) response = { ...response, body: secrets.hide(response.body), headers: Object.fromEntries(Object.entries(response.headers).map(([key, value]) => [key, secrets.hide(value)])) };
+      if (secrets?.opened) response = {
+        ...response,
+        body: secrets.hide(response.body),
+        headers: Object.fromEntries(Object.entries(response.headers).map(([key, value]) => [key, secrets.hide(value)])),
+        ...(response.bytes ? { bytes: secrets.hideBytes(response.bytes) } : {}),
+      };
       // ctx.files reads an attachment as a file, even text.
       if (!response.bytes && args.file !== true) return { status: response.status, headers: response.headers, body: response.body };
       // A picture or other file stays here, as a file of the event: the bot sends it, or gives it to ctx.ai, by handle.

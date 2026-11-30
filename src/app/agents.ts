@@ -359,11 +359,17 @@ export class BotAgents {
     }
   }
 
+  private async deleteRemoteAgent(agentId: string): Promise<void> {
+    await this.camelRun.deleteAgent(agentId).catch(error => {
+      if ((error as CamelRunError | undefined)?.status !== 404) throw error;
+    });
+  }
+
   private async removeAgentsNamed(bot: string, name: string) {
     const { db } = this.options;
     for (const { agent_id } of (await db.query("select agent_id from bot_agents where bot = $1 and name = $2", [bot, name])).rows) {
       console.log(JSON.stringify({ type: "agent_deleted", bot, agent: agent_id, why: "not_in_manifest" }));
-      await this.camelRun.deleteAgent(agent_id).catch(error => { if ((error as CamelRunError).status !== 404) throw error; });
+      await this.deleteRemoteAgent(agent_id);
       await db.query("delete from bot_agents where agent_id = $1", [agent_id]);
     }
   }
@@ -805,7 +811,7 @@ export class BotAgents {
     for (const { agent_id } of rows) {
       try {
         console.log(JSON.stringify({ type: "agent_deleted", bot, agent: agent_id, why: "preview_data_reset" }));
-        await this.camelRun.deleteAgent(agent_id);
+        await this.deleteRemoteAgent(agent_id);
         await db.query("delete from preview_agents where agent_id = $1", [agent_id]);
       } catch (error) {
         console.error(JSON.stringify({ type: "preview_agent_delete_failed", bot, error: (error as Error).message }));
@@ -828,7 +834,7 @@ export class BotAgents {
     const { rows } = await this.options.db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, resolved, key]);
     if (!rows[0]) return;
     console.log(JSON.stringify({ type: "agent_deleted", bot, agent: rows[0].agent_id, why: "reset" }));
-    await this.camelRun.deleteAgent(rows[0].agent_id);
+    await this.deleteRemoteAgent(rows[0].agent_id);
     await this.options.db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, resolved, key]);
   }
 
@@ -839,7 +845,7 @@ export class BotAgents {
     await this.removePreview(bot);
     for (const { agent_id } of (await db.query("select agent_id from bot_agents where bot = $1", [bot])).rows) {
       try {
-        await this.camelRun.deleteAgent(agent_id);
+        await this.deleteRemoteAgent(agent_id);
         await db.query("delete from bot_agents where agent_id = $1", [agent_id]);
       } catch (error) { failures.push(error); }
     }
@@ -850,33 +856,42 @@ export class BotAgents {
 
   /** Delete agents unused for `idleDays` (none with a turn not yet delivered): their history and files go with them. */
   async sweepIdle(idleDays: number, limit = 50): Promise<number> {
+    const { db } = this.options;
     let deleted = 0;
-    await transaction(this.options.db, async sql => {
-      const { rows } = await sql.query(`
-        select bot, name, key, agent_id from bot_agents a
-        where last_used_at < now() - $1 * interval '1 day'
-          and not exists (select 1 from bot_agent_turns t where t.agent_id = a.agent_id and t.state <> 'delivered')
-        order by last_used_at limit $2 for update skip locked`, [idleDays, limit]);
-      for (const row of rows) {
-        try {
-          await this.camelRun.deleteAgent(row.agent_id);
-          await sql.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [row.bot, row.name, row.key]);
-          deleted++;
-        } catch (error) {
-          console.error(JSON.stringify({ type: "agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
-        }
+    const { rows } = await db.query<{ bot: string; name: string; key: string; agent_id: string }>(`
+      select bot, name, key, agent_id from bot_agents a
+      where last_used_at < now() - $1 * interval '1 day'
+        and not exists (select 1 from bot_agent_turns t where t.agent_id = a.agent_id and t.state <> 'delivered')
+      order by last_used_at limit $2`, [idleDays, limit]);
+    for (const row of rows) {
+      try {
+        await this.deleteRemoteAgent(row.agent_id);
+        const res = await db.query(`
+          delete from bot_agents
+          where bot = $1 and name = $2 and key = $3 and agent_id = $4
+            and last_used_at < now() - $5 * interval '1 day'
+            and not exists (select 1 from bot_agent_turns t where t.agent_id = bot_agents.agent_id and t.state <> 'delivered')`,
+          [row.bot, row.name, row.key, row.agent_id, idleDays]);
+        if (res.rowCount !== 0 && res.rowCount !== null) deleted++;
+      } catch (error) {
+        console.error(JSON.stringify({ type: "agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
       }
-    });
+    }
     // Previews' agents go sooner: a week unused.
-    const { rows: idle } = await this.options.db.query(`
+    const { rows: idle } = await db.query<{ agent_id: string; bot: string }>(`
       select agent_id, bot from preview_agents a where last_used_at < now() - interval '7 days'
         and not exists (select 1 from bot_agent_turns t where t.agent_id = a.agent_id and t.state <> 'delivered')
       order by last_used_at limit $1`, [limit]);
     for (const row of idle) {
       try {
-        await this.camelRun.deleteAgent(row.agent_id);
-        await this.options.db.query("delete from preview_agents where agent_id = $1", [row.agent_id]);
-        deleted++;
+        await this.deleteRemoteAgent(row.agent_id);
+        const res = await db.query(`
+          delete from preview_agents
+          where agent_id = $1
+            and last_used_at < now() - interval '7 days'
+            and not exists (select 1 from bot_agent_turns t where t.agent_id = preview_agents.agent_id and t.state <> 'delivered')`,
+          [row.agent_id]);
+        if (res.rowCount !== 0 && res.rowCount !== null) deleted++;
       } catch (error) {
         console.error(JSON.stringify({ type: "preview_agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
       }
