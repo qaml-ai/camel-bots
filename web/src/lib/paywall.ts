@@ -14,6 +14,7 @@ import {
   type PaywallTrigger,
 } from "@shared/paywall";
 import { TIER_LIMITS, type PaidTier, type PlanTier } from "@shared/tiers";
+import { tierLimitWords } from "@shared/tier-limit-words";
 
 /**
  * The paywall (components/discord/paywall-dialog.tsx): one dialog for the whole app, opened from anywhere with
@@ -277,7 +278,17 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
 };
 
-/** Resolve the headline and copy for a trigger, preferring the server's exact tier-limit message when available. */
+function hasTierLimitCounts(info: TierLimitInfo | null | undefined): info is TierLimitInfo & { adding: number; needed: number } {
+  return typeof info?.adding === "number" && typeof info.needed === "number";
+}
+
+/** The localized refusal when the server sent the counts and the resource has words. */
+export function tierLimitLine(info: TierLimitInfo | null | undefined): string | null {
+  if (!hasTierLimitCounts(info)) return null;
+  return tierLimitWords({ ...info, upgradeTier: info.upgradeTier ?? null, upgradeNeeded: info.upgradeNeeded ?? null }, translateText);
+}
+
+/** Resolve the headline and copy for a trigger, using the server's message as a fallback for tier limits. */
 export function paywallWords(
   trigger: Exclude<PaywallTrigger, "gift" | "referrals">,
   tierLimit?: TierLimitInfo | null,
@@ -303,7 +314,7 @@ export function paywallWords(
   const base = PAYWALL_WORDS[trigger];
   return {
     title: base.title,
-    line: tierLimit?.message?.trim() ? tierLimit.message : base.line(now),
+    line: tierLimitLine(tierLimit) ?? (tierLimit?.message?.trim() ? tierLimit.message : base.line(now)),
   };
 }
 
@@ -458,10 +469,10 @@ function pack(product: "pack500" | "pack1000" | "pack2500"): PackOffer {
 
 export const PACK_OFFERS: readonly PackOffer[] = [pack("pack500"), pack("pack1000"), pack("pack2500")];
 
-/** Which paid tier should be visually highlighted for this trigger and the user's current plan. */
+/** Highlight the upgrade that helps with this refusal, or the required plan on older refusals. Without a refusal, use the trigger. */
 export function recommendedTierFor(trigger: PaywallTrigger, currentTier: PlanTier, tierLimit?: TierLimitInfo | null): PaidTier | null {
   if (currentTier === "pro") return null;
-  if (tierLimit?.requiredTier) return tierLimit.requiredTier;
+  if (tierLimit) return hasTierLimitCounts(tierLimit) ? tierLimit.upgradeTier ?? null : tierLimit.requiredTier ?? null;
   if (trigger === "public_link_limit" || currentTier === "plus") return "pro";
   return "plus";
 }

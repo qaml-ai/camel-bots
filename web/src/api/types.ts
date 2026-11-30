@@ -1628,6 +1628,10 @@ export interface TierLimitInfo {
   requiredTier: PaidTier | null;
   limit: number;
   current: number;
+  adding?: number;
+  needed?: number;
+  upgradeTier?: PaidTier | null;
+  upgradeNeeded?: number | null;
   message?: string;
 }
 
@@ -1685,6 +1689,10 @@ export class ApiError extends Error {
           requiredTier,
           limit: said.limit,
           current: said.current,
+          ...number("adding"),
+          ...number("needed"),
+          ...(said.upgradeTier === "plus" || said.upgradeTier === "pro" || said.upgradeTier === null ? { upgradeTier: said.upgradeTier } : {}),
+          ...(said.upgradeNeeded === null ? { upgradeNeeded: null } : number("upgradeNeeded")),
           message,
         };
       }

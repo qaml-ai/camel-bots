@@ -7673,6 +7673,34 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "adding": {
+                "description": "How many the refused change adds.",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "needed": {
+                "description": "How many to pause or remove to make room on the current plan.",
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "upgradeTier": {
+                "description": "The requiredTier when a plan fits, otherwise the cheapest plan with the highest limit. Null when no plan raises the limit.",
+                "nullable": true,
+                "type": "string",
+                "enum": [
+                  "plus",
+                  "pro"
+                ]
+              },
+              "upgradeNeeded": {
+                "description": "How many to pause or remove after upgrading to upgradeTier. Zero when the change fits there, null without an upgrade.",
+                "nullable": true,
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
               "count": {
                 "description": "Transfer accept only. The recipient’s total including this bot.",
                 "type": "integer",

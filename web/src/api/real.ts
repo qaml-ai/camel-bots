@@ -1,4 +1,4 @@
-import { managerBriefStateSchema } from "./types";
+import { managerBriefStateSchema, type TierLimitInfo } from "./types";
 import { botConfigSchema, testSettingsSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, configThreadsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, pagePictureListSchema, pagePictureSchema, viewedAs, type PagePicture, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
@@ -41,20 +41,14 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
   const response = await fetch(apiPath(path), { method, headers, credentials: auth.credentials, body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
   if (!response.ok) {
     if (response.status === 401) apiUnauthorized();
-    const value = (await response.json().catch(() => ({}))) as {
-      error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown; resource?: string; tier?: string; requiredTier?: string | null; limit?: number; current?: number };
-      message?: string;
-      resource?: string;
-      tier?: string;
-      requiredTier?: string | null;
-      limit?: number;
-      current?: number;
-    };
-    const error: { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown; resource?: string; tier?: string; requiredTier?: string | null; limit?: number; current?: number } =
+    type ResponseError = Partial<TierLimitInfo> & { code?: string; retryAfter?: number; profile?: unknown; field?: unknown };
+    const value = (await response.json().catch(() => ({}))) as Partial<TierLimitInfo> & { error?: string | ResponseError };
+    const error: ResponseError =
       typeof value.error === "object" && value.error !== null
         ? value.error
         : value.error === "tier_limit"
-          ? { code: "tier_limit", message: value.message, resource: value.resource, tier: value.tier, requiredTier: value.requiredTier, limit: value.limit, current: value.current }
+          ? { code: "tier_limit", message: value.message, resource: value.resource, tier: value.tier, requiredTier: value.requiredTier,
+            limit: value.limit, current: value.current, adding: value.adding, needed: value.needed, upgradeTier: value.upgradeTier, upgradeNeeded: value.upgradeNeeded }
           : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;

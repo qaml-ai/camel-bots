@@ -2590,6 +2590,17 @@ export interface components {
                 /** @enum {string|null} */
                 requiredTier?: "plus" | "pro" | null;
                 current?: number;
+                /** @description How many the refused change adds. */
+                adding?: number;
+                /** @description How many to pause or remove to make room on the current plan. */
+                needed?: number;
+                /**
+                 * @description The requiredTier when a plan fits, otherwise the cheapest plan with the highest limit. Null when no plan raises the limit.
+                 * @enum {string|null}
+                 */
+                upgradeTier?: "plus" | "pro" | null;
+                /** @description How many to pause or remove after upgrading to upgradeTier. Zero when the change fits there, null without an upgrade. */
+                upgradeNeeded?: number | null;
                 /** @description Transfer accept only. The recipient’s total including this bot. */
                 count?: number;
                 /** @description The applicable cap. */

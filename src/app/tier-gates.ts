@@ -3,7 +3,8 @@ import { exceedsCustomPageLimit } from "../api/pages.ts";
 import type { Db, Sql } from "../db.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { tierOfProduct } from "../shared/paywall.ts";
-import { PLAN_TIERS, tierLimits, type PlanTier, type TierLimits, type TierRolloutMode } from "../shared/tiers.ts";
+import { tierLimitCounts, tierLimitWords, type CountedResource } from "../shared/tier-limit-words.ts";
+import { tierLimits, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import type { PaidCredits, Wallet } from "./credit-skus.ts";
 import { activeDiscordPlan } from "./discord-plan.ts";
 
@@ -26,79 +27,6 @@ interface Options {
   team?: readonly string[];
   paidCredits?: PaidCredits;
   resolveTier?: (owner: string) => Promise<PlanTier>;
-}
-
-const resources = {
-  bot: {
-    key: "maxLiveBots",
-    singular: "live bot",
-    plural: "live bots",
-    stayLine: "Existing bots stay online",
-    makeRoom: "pause a bot",
-  },
-  byob: {
-    key: "maxByobApps",
-    singular: "custom Discord app",
-    plural: "custom Discord apps",
-    stayLine: "Existing apps stay online",
-    makeRoom: "remove an unused app",
-  },
-  server: {
-    key: "maxServersPerBot",
-    singular: "server per bot",
-    plural: "servers per bot",
-    stayLine: "Existing servers stay connected",
-    makeRoom: "remove a server",
-  },
-  schedule: {
-    key: "maxSchedulesPerBot",
-    singular: "repeating schedule per bot",
-    plural: "repeating schedules per bot",
-    stayLine: "Existing schedules keep running",
-    makeRoom: "remove a repeating schedule",
-  },
-  page: {
-    key: "maxPagesPerBot",
-    singular: "custom page per bot",
-    plural: "custom pages per bot",
-    stayLine: "Existing pages stay editable",
-    makeRoom: "combine or remove a page",
-  },
-  collaborator: {
-    key: "maxCollaboratorsPerBot",
-    singular: "collaborator per bot",
-    plural: "collaborators per bot",
-    stayLine: "Existing collaborators keep access",
-    makeRoom: "remove an editor or cancel a pending invite",
-  },
-} as const;
-type Counted = keyof typeof resources;
-const fits = (limits: TierLimits, resource: Counted, next: number) => {
-  const limit = limits[resources[resource].key];
-  return limit === null || next <= limit;
-};
-
-function tierLimitMessage(resource: Counted, tier: PlanTier, requiredTier: "plus" | "pro" | null, limit: number): string {
-  const spec = resources[resource];
-  const currentPlan = tier === "free" ? "Free plan" : tierLimits(tier).name;
-  const plusLimit = tierLimits("plus")[spec.key];
-  const proLimit = tierLimits("pro")[spec.key];
-  const formatCap = (cap: number | null) => (cap === null ? "unlimited" : `up to ${cap}`);
-  const unit = limit === 1 ? spec.singular : spec.plural;
-  if (limit === 0) {
-    if (requiredTier === "plus") {
-      return `${spec.plural[0]!.toUpperCase()}${spec.plural.slice(1)} aren't included on the ${currentPlan}. Upgrade to camelBot Plus for ${formatCap(plusLimit)}, or camelBot Pro for ${formatCap(proLimit)}.`;
-    }
-    return `${spec.plural[0]!.toUpperCase()}${spec.plural.slice(1)} require camelBot Pro. Upgrade to Pro for ${formatCap(proLimit)}.`;
-  }
-  if (requiredTier === "plus") {
-    const proPart = proLimit !== plusLimit ? `, or camelBot Pro for ${formatCap(proLimit)}` : "";
-    return `You've reached your ${currentPlan} limit of ${limit} ${unit}. ${spec.stayLine} — upgrade to camelBot Plus for ${formatCap(plusLimit)}${proPart}.`;
-  }
-  if (requiredTier === "pro") {
-    return `You've reached your ${currentPlan} limit of ${limit} ${unit}. ${spec.stayLine} — upgrade to camelBot Pro for ${formatCap(proLimit)}.`;
-  }
-  return `You've reached your ${currentPlan} limit of ${limit} ${unit}. ${spec.stayLine} — ${spec.makeRoom} to make room.`;
 }
 
 export class TierGates {
@@ -129,14 +57,11 @@ export class TierGates {
     return resolveDbPlanTier(sql, owner);
   }
 
-  private check(resource: Counted, owner: string, bot: string | null, tier: PlanTier, current: number, adding = 1) {
-    const limits = tierLimits(tier);
-    if (fits(limits, resource, current + adding)) return;
-    const limit = limits[resources[resource].key]!;
-    const requiredTier = PLAN_TIERS.filter(t => t !== "free").find(t => fits(tierLimits(t), resource, current + adding)) ?? null;
-    limitHit(`tier_${resource}`, bot, owner, limit);
-    throw new TierLimitError({ resource, tier, requiredTier, limit, current },
-      tierLimitMessage(resource, tier, requiredTier, limit));
+  private check(resource: CountedResource, owner: string, bot: string | null, tier: PlanTier, current: number, adding = 1) {
+    const detail = tierLimitCounts(resource, tier, current, adding);
+    if (!detail) return;
+    limitHit(`tier_${resource}`, bot, owner, detail.limit);
+    throw new TierLimitError(detail, tierLimitWords(detail)!);
   }
 
   async assertCanCreateBot(owner: string, sql: Db | Sql = this.options.db) {
@@ -167,9 +92,12 @@ export class TierGates {
     if (!this.covered(owner)) return;
     const tier = await this.tierOf(owner, { sql });
     if (tierLimits(tier).publicLinksAllowed) return;
-    limitHit("tier_public_link", bot, owner, 0);
-    throw new TierLimitError({ resource: "public_link", tier, requiredTier: "pro", limit: 0, current: 0 },
-      "Public install links are included with camelBot Pro. Existing active links stay on — upgrade to camelBot Pro to enable a new public link.");
+    const detail: TierLimitDetail = {
+      resource: "public_link", tier, requiredTier: "pro", limit: 0, current: 0,
+      adding: 1, needed: 1, upgradeTier: "pro", upgradeNeeded: 0,
+    };
+    limitHit("tier_public_link", bot, owner, detail.limit);
+    throw new TierLimitError(detail, tierLimitWords(detail)!);
   }
 
   async assertCanAddSchedule(owner: string, bot: string, currentCount: number, adding = 1, sql: Db | Sql = this.options.db) {

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { TIER_LIMITS } from "@shared/tiers";
+import { tierLimitCounts } from "@shared/tier-limit-words";
 import type { Me } from "@/api/types";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -143,6 +144,28 @@ describe("PaywallBody", () => {
     expect(pubHtml).toContain("Current plan");
     expect(pubHtml).toContain("Upgrade to Pro");
     expect(pubHtml).not.toContain("Top-up credits");
+  });
+
+  it("shows a Free owner with 12 live bots how many to pause and recommends the Pro card", () => {
+    const detail = tierLimitCounts("bot", "free", 12, 1)!;
+    const html = renderBody(makeMe("free"), "bot_limit", { ...detail, message: "Older server message." });
+    expect(html).toContain("You have 12 live bots, over your Free plan limit of 1. Existing bots stay online. Pause 12 bots to make room, or upgrade to camelBot Pro and pause 3.");
+    expect(html.match(/>Recommended</g)).toHaveLength(1);
+    const pro = html.match(/<article data-plan="pro"[^>]*>[\s\S]*?<\/article>/)?.[0];
+    expect(pro).toContain(">Recommended<");
+  });
+
+  it("shows no recommendation or enabled plan button for a Pro owner at the limit", () => {
+    const html = renderBody(makeMe("pro"), "bot_limit", tierLimitCounts("bot", "pro", 10, 1)!);
+    expect(html).toContain("Pause a bot to make room.");
+    expect(html).not.toContain("Recommended");
+    const cards = html.match(/<article data-plan="(?:plus|pro)"[^>]*>[\s\S]*?<\/article>/g) ?? [];
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      const buttons = card.match(/<button\b[^>]*>/g) ?? [];
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0]).toContain('disabled=""');
+    }
   });
 
   it("defaults Pro subscribers to Top-up credits on usage/menu triggers and shows all 3 packs", () => {
