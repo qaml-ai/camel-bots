@@ -2394,7 +2394,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     const runs = new PreviewRuns(db);
 
-    if (picturesStore && redrawPicture && redrawAsset) {
+    if (picturesStore && redrawPicture) {
       pagePictures = new PagePictures({
         db,
         objects: picturesStore,
@@ -2403,6 +2403,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         sign: (key, type, seconds) => picturesStore.signedGet(key, type, seconds),
         redraw: redrawPicture,
       });
+    }
+    if (picturesStore) {
       imageAssets = new BotImageAssets({
         db,
         objects: picturesStore,

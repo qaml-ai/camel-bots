@@ -107,16 +107,19 @@ test("the Worker dispatcher's picture stores use its bindings", async t => {
   // Import here: loading the Worker registers its SVG renderer. The Node test above uses sharp.
   const { createWorkerNode } = await import("../cloudflare-worker/src/worker-node.ts");
   const unused = () => assert.fail("constructing the dispatcher should not read pictures");
-  const node = createWorkerNode({
-    WORKERD: { fetch: async () => new Response("{}") },
-    PICTURES: { get: unused, put: unused, delete: unused, list: unused },
-    IMAGES: { input: unused, info: unused },
-  }, { db: { query: async () => ({ rows: [], rowCount: 0 }) } as unknown as Db });
-  t.after(() => node.close());
-  assert.ok(node.dispatcher);
-  const options = node.dispatcher["options"];
-  assert.ok(options.imageAssets instanceof BotImageAssets);
-  assert.ok(options.discord.pictures instanceof PagePictures);
+  for (const images of [undefined, { input: unused, info: unused }]) {
+    const node = createWorkerNode({
+      WORKERD: { fetch: async () => new Response("{}") },
+      PICTURES: { get: unused, put: unused, delete: unused, list: unused },
+      IMAGES: images,
+    }, { db: { query: async () => ({ rows: [], rowCount: 0 }) } as unknown as Db });
+    t.after(() => node.close());
+    assert.ok(node.dispatcher);
+    const options = node.dispatcher["options"];
+    assert.ok(options.imageAssets instanceof BotImageAssets);
+    assert.equal(node.bots?.["deps"].imageAssets, options.imageAssets);
+    assert.equal(options.discord.pictures instanceof PagePictures, !!images);
+  }
 });
 
 test("every Dispatcher constructor wires both picture stores, including the Worker's no-store fallback", () => {

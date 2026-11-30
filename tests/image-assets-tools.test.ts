@@ -56,16 +56,20 @@ test("save_image_asset gives the manager's brief in the workspace picture's coor
     signal: new AbortController().signal, idempotencyKey: "key", callId: "call", progress: () => {},
     confirm: unexpected, ask: unexpected, requireUrl: unexpected,
   };
-  const tool = builder.toolset().save_image_asset;
-  const save = () => tool.execute({ bot, name: "card", path }, context);
+  const tools = builder.toolset();
+  const save = () => tools.save_image_asset.execute({ bot, name: "card", path }, context);
+  const list = () => tools.list_image_assets.execute({ bot }, context);
   const expected = {
-    bot: { id: bot, name: bot + "-bot" }, name: "card", reference: "asset:card",
+    bot: { id: bot, name: bot + "-bot" }, name: "card", reference: "asset:card", width: 8, height: 6,
     next: "The bot's manager can't see this picture. For a card template, view_image /workspace/uploads/template.png and put in the work_on_bot brief: asset:card, its size (8 by 6: draw it at that size), and each field's box in those pixels: x, y, width, height, align (start, middle or end) and font-size; an avatar's circle as cx, cy and r. When the manager answers, preview, view_image the card and send fixes the same way.",
   };
-  assert.deepEqual(await save(), { ...expected, width: 8, height: 6, sizeBytes: png.length });
+  const listed = (sizeBytes: number) => ({ bot: expected.bot, assets: [{ name: "card", reference: "asset:card", width: 8, height: 6, sizeBytes }], used: 1, max: 50 });
+  assert.deepEqual(await save(), { ...expected, sizeBytes: png.length });
+  assert.deepEqual(await list(), listed(png.length));
   resize = true;
-  assert.deepEqual(await save(), { ...expected, width: 4, height: 3, sizeBytes: resized.length, replaced: true,
-    note: "Saved at 4 by 3 (from 8 by 6) to stay under 3 MB. Cards still draw it at 8 by 6." });
+  assert.deepEqual(await save(), { ...expected, sizeBytes: resized.length, replaced: true,
+    note: "Stored at 4 by 3 to stay under 3 MB. Cards still draw it at 8 by 6." });
+  assert.deepEqual(await list(), listed(resized.length));
 });
 
 test("only operators can list saved-image metadata and take down a banned bot's image", async () => {

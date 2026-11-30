@@ -4595,6 +4595,7 @@ export class Builder {
           const found = await this.botFor(caller.owner, args.bot);
           await this.accessTo(caller.owner, found);
           const assets = imageAssets();
+          assets.requireRedraw();
           if (!args.path.startsWith(`${WORKSPACE}/`) || !agentFilePath(args.path) || args.path.includes("\\")) {
             throw new Error("Pass a file under /workspace: the person's attachment or a drawing.");
           }
@@ -4607,24 +4608,24 @@ export class Builder {
             logPictureRefusal({ bot: found.id, asset: IMAGE_ASSET_NAME.test(args.name) ? args.name : null }, caller.owner, refused);
             throw refused;
           }
-          const { name, width, height, sizeBytes, replaced, from } = await assets.save(found.id, caller.owner, args.name, data,
+          const stored = await assets.save(found.id, caller.owner, args.name, data,
             async () => { await this.accessTo(caller.owner, found); });
-          const original = from ?? { width, height };
-          const size = `${original.width} by ${original.height}`;
+          const { name, drawWidth: width, drawHeight: height, sizeBytes, replaced } = stored;
+          const size = `${width} by ${height}`;
           return { bot: found, name, width, height, sizeBytes, reference: "asset:" + name, ...(replaced ? { replaced: true } : {}),
             next: `The bot's manager can't see this picture. For a card template, view_image ${args.path} and put in the work_on_bot brief: asset:${name}, its size (${size}: draw it at that size), and each field's box in those pixels: x, y, width, height, align (start, middle or end) and font-size; an avatar's circle as cx, cy and r. When the manager answers, preview, view_image the card and send fixes the same way.`,
-            ...(from ? { note: `Saved at ${width} by ${height} (from ${size}) to stay under 3 MB. Cards still draw it at ${size}.` } : {}),
+            ...(stored.width * stored.height < width * height ? { note: `Stored at ${stored.width} by ${stored.height} to stay under 3 MB. Cards still draw it at ${size}.` } : {}),
           };
         },
       }),
       list_image_assets: tool({
-        description: "The pictures a bot has saved for its cards (save_image_asset): each one's name, size in pixels and reference (asset:NAME). Reads only.",
+        description: "The pictures a bot has saved for its cards (save_image_asset): each one's name, the size to draw it at in pixels (the template's own size, which its boxes are measured in) and reference (asset:NAME). Reads only.",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
           const { assets, used, max } = await imageAssets().list(found.id);
-          return { bot: found, assets: assets.map(({ name, width, height, sizeBytes }) => ({ name, width, height, sizeBytes, reference: "asset:" + name })), used, max };
+          return { bot: found, assets: assets.map(({ name, drawWidth: width, drawHeight: height, sizeBytes }) => ({ name, width, height, sizeBytes, reference: "asset:" + name })), used, max };
         },
       }),
       remove_image_asset: tool({

@@ -23,7 +23,8 @@ export const IMAGE_ASSET_LIMITS = Object.freeze({ uploadBytes: 5 * 1024 * 1024, 
 const validName = (name: unknown): name is string => typeof name === "string" && IMAGE_ASSET_NAME.test(name);
 
 export type ImageAsset = {
-  name: string; contentType: "image/png" | "image/jpeg"; width: number; height: number; sizeBytes: number; createdAt: string;
+  name: string; contentType: "image/png" | "image/jpeg"; width: number; height: number; drawWidth: number; drawHeight: number;
+  sizeBytes: number; createdAt: string;
 };
 
 export function newImageAssetId(): string {
@@ -35,7 +36,7 @@ export const imageAssetKey = (bot: string, id: string, contentType: ImageAsset["
   `image-assets/${bot}/${id}.${contentType === "image/png" ? "png" : "jpg"}`;
 
 type ImageAssetOptions = {
-  db: Db; objects: ObjectStore; redraw: (bytes: Uint8Array) => Promise<RedrawnAsset>;
+  db: Db; objects: ObjectStore; redraw?: (bytes: Uint8Array) => Promise<RedrawnAsset>;
   camelRun?: Pick<CamelRun, "moderateImage">; scanTimeoutMs?: number;
 };
 
@@ -65,9 +66,15 @@ export class BotImageAssets {
     }
   }
 
+  /** The builder checks this before fetching the upload from its workspace. */
+  requireRedraw() {
+    if (!this.options.redraw) throw new ApiError(503, "image_assets_off", "Saving card pictures isn't available right now.");
+    return this.options.redraw;
+  }
+
   /** `authorize` runs again after the scan, which takes seconds: an editor removed meanwhile saves nothing. */
   async save(bot: string, user: string, name: string, bytes: Uint8Array, authorize: () => Promise<void> = async () => {}):
-    Promise<ImageAsset & { replaced: boolean; from?: { width: number; height: number } }> {
+    Promise<ImageAsset & { replaced: boolean }> {
     try { return await this.store(bot, user, name, bytes, authorize); }
     catch (error) {
       logPictureRefusal({ bot, asset: validName(name) ? name : null }, user, error);
@@ -76,6 +83,7 @@ export class BotImageAssets {
   }
 
   private async store(bot: string, user: string, name: string, bytes: Uint8Array, authorize: () => Promise<void>) {
+    const redraw = this.requireRedraw();
     const { db, objects } = this.options;
     if (!validName(name)) {
       throw new ApiError(400, "image_asset_name", "A saved image's name is lowercase letters, digits, - and _ (up to 40 characters, starting with a letter or digit), like card or badge-gold.");
@@ -98,7 +106,7 @@ export class BotImageAssets {
     await takePictureAttempt(db, user);
     let redrawn: RedrawnAsset;
     try {
-      redrawn = await this.options.redraw(bytes);
+      redrawn = await redraw(bytes);
       if (!(redrawn?.bytes instanceof Uint8Array) || redrawn.bytes.byteLength > IMAGE_ASSET_LIMITS.storedBytes) throw new PictureError("worker");
       const size = redrawnPictureInfo(redrawn.bytes, redrawn.format, IMAGE_ASSET_LIMITS.side);
       if (!size || size.width !== redrawn.width || size.height !== redrawn.height || size.width * size.height > IMAGE_ASSET_LIMITS.pixels) throw new PictureError("worker");
@@ -114,6 +122,9 @@ export class BotImageAssets {
     await authorize();
 
     const { width, height } = redrawn, sizeBytes = redrawn.bytes.byteLength;
+    // The size cards draw it at: the upload's, turned as the stored picture is (a JPEG's EXIF orientation can swap its sides).
+    const turned = info.width !== info.height && (width > height) !== (info.width > info.height);
+    const drawWidth = turned ? info.height : info.width, drawHeight = turned ? info.width : info.height;
     const contentType: ImageAsset["contentType"] = redrawn.format === "png" ? "image/png" : "image/jpeg";
     const id = newImageAssetId(), key = imageAssetKey(bot, id, contentType);
     const sha256 = createHash("sha256").update(redrawn.bytes).digest("hex");
@@ -132,9 +143,9 @@ export class BotImageAssets {
         oldKey = old?.object_key;
         if (old) await sql.query("delete from bot_image_assets where bot_id = $1 and name = $2", [bot, name]);
         const { rows: [row] } = await sql.query<{ created_at: Date }>(`insert into bot_image_assets
-          (id, bot_id, name, content_type, width, height, size_bytes, sha256, object_key, moderation_id, moderation_sexual, created_by)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning created_at`,
-          [id, bot, name, contentType, width, height, sizeBytes, sha256, key, moderation.id, moderation.category_scores.sexual, user]);
+          (id, bot_id, name, content_type, width, height, draw_width, draw_height, size_bytes, sha256, object_key, moderation_id, moderation_sexual, created_by)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning created_at`,
+          [id, bot, name, contentType, width, height, drawWidth, drawHeight, sizeBytes, sha256, key, moderation.id, moderation.category_scores.sexual, user]);
         return row.created_at;
       });
     } catch (error) {
@@ -155,16 +166,12 @@ export class BotImageAssets {
     }
     const replaced = oldKey !== undefined;
     await recordChange(db, bot, user, "image_asset_saved", { name, replaced });
-    // The upload's size, turned as the stored picture is (a JPEG's EXIF orientation can swap its sides).
-    const turned = info.width !== info.height && (width > height) !== (info.width > info.height);
-    const from = turned ? { width: info.height, height: info.width } : { width: info.width, height: info.height };
-    return { name, contentType, width, height, sizeBytes, createdAt: createdAt.toISOString(), replaced,
-      ...(width * height < from.width * from.height ? { from } : {}) };
+    return { name, contentType, width, height, drawWidth, drawHeight, sizeBytes, createdAt: createdAt.toISOString(), replaced };
   }
 
   async list(bot: string): Promise<{ assets: ImageAsset[]; used: number; max: number; bytes: number; maxBytes: number }> {
     const { rows } = await this.options.db.query<Omit<ImageAsset, "createdAt"> & { created_at: Date }>(`
-      select name, content_type as "contentType", width, height, size_bytes as "sizeBytes", created_at
+      select name, content_type as "contentType", width, height, draw_width as "drawWidth", draw_height as "drawHeight", size_bytes as "sizeBytes", created_at
       from bot_image_assets where bot_id = $1 order by name`, [bot]);
     const assets = rows.map(({ created_at, ...asset }) => ({ ...asset, createdAt: created_at.toISOString() }));
     return { assets, used: assets.length, max: IMAGE_ASSET_LIMITS.count,
