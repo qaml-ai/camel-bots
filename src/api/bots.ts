@@ -2759,7 +2759,7 @@ export class Bots {
    */
   async previewAgentEvent(event: AgentEvent, preview: PreviewTurn, costUsd: number): Promise<Dispatched> {
     const { bot } = event;
-    const { rows } = await this.deps.db.query("select preview_generation from app_bots where bot = $1 and owner = $2", [bot, preview.owner]);
+    const { rows } = await this.deps.db.query(`select b.preview_generation from app_bots b where b.bot = $1 and ${workedBy("b", "$2")}`, [bot, preview.owner]);
     const streamed = (await this.runs.get(bot, preview.run))?.actions ?? [];
     const end = (outcome: EventOutcome, actions: PreviewAction[] = [], cost = 0) => this.runs.finish(bot, preview.run, outcome, [...streamed, ...actions], costUsd + cost);
     const failed = async (reason: string, error: string): Promise<Dispatched> => {
@@ -2791,7 +2791,7 @@ export class Bots {
    */
   async previewTool(input: { bot: string; preview: Omit<PreviewTurn, "run">; name: string; args: Record<string, unknown>; call: ToolEvent["call"] }): Promise<PreviewRun> {
     const { bot, preview } = input;
-    const { rows } = await this.deps.db.query("select b.preview_generation, u.id, u.name from app_bots b join users u on u.id = b.owner where b.bot = $1 and b.owner = $2", [bot, preview.owner]);
+    const { rows } = await this.deps.db.query(`select b.preview_generation, u.id, u.name from app_bots b join users u on u.id = $2 where b.bot = $1 and ${workedBy("b", "$2")}`, [bot, preview.owner]);
     if (!rows[0]) throw notFound("No such bot");
     if (rows[0].preview_generation !== preview.generation) throw new ApiError(409, "preview_reset", "The test data was reset since this agent started");
     const draft = preview.code === "draft" ? await this.deps.drafts.read(bot) : undefined;
@@ -3074,6 +3074,19 @@ export class Bots {
     if (taken) throw labelTaken(label, taken.version);
   }
 
+  /** Collaborators may not add, remove, or change manifest webhook declarations (webhooks are owner-only). */
+  private async assertCollaboratorWebhookPolicy(bot: string, nextManifest: BotManifest, user?: string) {
+    if (!user) return;
+    const access = await botAccess(this.deps.db, user, bot);
+    if (access?.role !== "collaborator") return;
+    const live = await this.deps.versions.releasedManifest(bot);
+    const normalize = (manifest?: BotManifest | null) =>
+      [...(manifest?.webhooks ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    if (!isDeepStrictEqual(normalize(live?.manifest), normalize(nextManifest))) {
+      throw ownerOnly("add, remove, or change webhooks");
+    }
+  }
+
   /**
    * Release saved code once it checks clean, or an existing version, with `label` when given (checked first: a bad or
    * taken one releases nothing). A heal also checks its scope and live base.
@@ -3091,12 +3104,16 @@ export class Bots {
         const reason = await this.checkHealPublish(bot, healBase, saved.files);
         if (reason) throw new Error(reason);
       }
-      const prepared = await this.prepareRelease(bot, saved.files, { user, label, snapshot: saved.snapshot });
+      const prepared = await this.prepareRelease(bot, saved.files, {
+        user, label, snapshot: saved.snapshot,
+        beforePin: manifest => this.assertCollaboratorWebhookPolicy(bot, manifest, user),
+      });
       number = prepared.version;
       warnings = prepared.warnings;
     } else {
       const found = await this.deps.versions.get(bot, number);
       if (!found) throw notFound(`No version ${number}`);
+      await this.assertCollaboratorWebhookPolicy(bot, found.manifest, user);
       await this.checkPageTier(bot, (found.pages ?? []).filter(page => !isGeneratedPage(page)).map(page => `ui/${page.id}.tsx`));
       await this.deps.tierGates?.assertManifestSchedules(bot, (found.manifest.schedules ?? []).map(s => s.name));
       if (label !== undefined) await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
@@ -3115,7 +3132,7 @@ export class Bots {
   /** The checks and pinned sources shared by a saved release and a template update. */
   private async prepareRelease(bot: string, files: Record<string, string>, options: {
     user?: string; label?: string; snapshot?: string | null | { baseSnapshot: string; removed?: readonly string[]; deferFastForward?: boolean }; sizes?: boolean;
-    beforePin?: (manifest: BotManifest) => void;
+    beforePin?: (manifest: BotManifest) => void | Promise<void>;
   }) {
     const sources = codeOf(files);
     const sizes = options.sizes ? sizeProblems(files).map(message => ({ message })) : [];
@@ -3130,7 +3147,7 @@ export class Bots {
     }
     const storageProblem = await publicStorageProblem(this.deps.db, bot, bundled.manifest);
     if (storageProblem) throw new ApiError(422, "needs_server_storage", storageProblem);
-    options.beforePin?.(bundled.manifest);
+    await options.beforePin?.(bundled.manifest);
     let pinnedRef: string | undefined;
     const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
       labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => {
@@ -3174,7 +3191,8 @@ export class Bots {
     if (!base?.source_ref) throw new ApiError(503, "source_unavailable", "The live version's source snapshot was not recorded.");
     let changes!: ReturnType<typeof manifestChanges>;
     const prepared = await this.prepareRelease(bot, files, { ...options, sizes: true, snapshot: { baseSnapshot: base.source_ref, ...(options.removed ? { removed: options.removed } : {}), deferFastForward: true },
-      beforePin: manifest => {
+      beforePin: async manifest => {
+        await this.assertCollaboratorWebhookPolicy(bot, manifest, options.user);
         changes = manifestChanges(base.manifest, manifest);
         if (options.unchangedManifest && changes.changed) {
           throw new ApiError(409, "manifest_changed", "The update changes the bot's manifest and needs the owner's request.");
@@ -3311,6 +3329,7 @@ export class Bots {
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
     // Before a copy is made: going back to a version without the steps the databases ran fails every event.
+    await this.assertCollaboratorWebhookPolicy(bot, target.manifest, user);
     const steps = await this.stepsProblem(bot, target.manifest, `Version ${version}`);
     if (steps) throw new ApiError(422, "database_steps_dropped", steps);
     const copy = await this.deps.versions.create(bot, target.script, target.manifest, {

@@ -12,7 +12,8 @@ export const WEBHOOK_LIMITS = Object.freeze({ perBot: 10, perOwner: 100, bodyByt
   headerBytes: 16 * 1024, headers: 64, queryBytes: 8192, hookMinute: 30, botMinute: 60, ownerMinute: 120,
   botDaily: 2000, ownerDaily: 5000, pendingBot: 20, pendingOwner: 100, perClientMinute: 120 });
 const NAME = /^[a-z][a-z0-9_-]{0,63}$/;
-const token = () => randomBytes(32).toString("base64url");
+export const webhookToken = () => randomBytes(32).toString("base64url");
+const token = webhookToken;
 export function webhookName(name: unknown): asserts name is string {
   if (typeof name !== "string" || !NAME.test(name)) throw new ApiError(400, "invalid_webhook_name", "A webhook name is 1–64 lowercase letters, digits, - or _, starting with a letter");
 }

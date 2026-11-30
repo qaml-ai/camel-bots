@@ -9,10 +9,11 @@
  */
 
 import { transaction, type Db, type Sql } from "../db.ts";
+import { HostError } from "../discord/index.ts";
 import type { TokenVault } from "../discord/vault.ts";
 import type { BotHost } from "../types.ts";
 import { hasTransferSchema } from "./transfer-schema.ts";
-import { normalizeSecretHosts } from "../shared/secret-hosts.ts";
+import { normalizeSecretHosts, secretHostMatches } from "../shared/secret-hosts.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
 export const SECRET_LIMITS = Object.freeze({
@@ -107,6 +108,22 @@ export class BotSecrets {
     const { rows } = await this.#db.query("select name, sealed from bot_secrets where bot = $1 and name = any($2)", [bot, names]);
     const opened = await Promise.all(rows.map(async row => [row.name as string, await this.#vault.open(sealKey(bot, row.name), row.sealed)] as const));
     return Object.fromEntries(opened);
+  }
+
+  /**
+   * Open one secret for a platform API call to `host` (e.g. `api.erlc.gg`, `apis.roblox.com`).
+   * Empty hosts (`[]`, platform/HMAC-only) and legacy null hosts are permitted; non-empty `hosts` must allow `host`.
+   */
+  async valueForHost(bot: string, name: string, host: string): Promise<string | undefined> {
+    const { rows: [row] } = await this.#db.query<{ sealed: string; hosts: string[] | null }>(
+      "select sealed, hosts from bot_secrets where bot = $1 and name = $2",
+      [bot, name],
+    );
+    if (!row) return undefined;
+    if (row.hosts && row.hosts.length > 0 && !row.hosts.some(rule => secretHostMatches(host, rule))) {
+      throw new HostError(`secret ${name} is only for ${row.hosts.join(", ")}`);
+    }
+    return this.#vault.open(sealKey(bot, name), row.sealed);
   }
 
   private asOwner<T>(bot: string, actor: string | undefined, write: (sql: Sql, owner: string) => Promise<T>): Promise<T> {

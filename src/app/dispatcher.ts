@@ -796,12 +796,17 @@ export class Dispatcher {
   }
 
   /**
-   * One of a bot's secrets' values, for the host's own use (ctx.roblox's keys), opened only when a call needs it;
-   * never given to the bot's code. Nothing where bots have no secrets.
+   * One of a bot's secrets' values, for the host's own use (ctx.roblox's keys), opened only when a call needs it
+   * and permitted by the secret's `hosts` allowlist; never given to the bot's code. Nothing where bots have no secrets.
    */
-  private secretOf(bot: string): { secret?: (name: string) => Promise<string | undefined> } {
+  private secretOf(bot: string): { secret?: (name: string, host: string) => Promise<string | undefined> } {
     const secrets = this.options.secrets;
-    return secrets ? { secret: async name => (await secrets.values(bot, [name]))[name] } : {};
+    if (!secrets) return {};
+    return {
+      secret: async (name, host) => typeof secrets.valueForHost === "function"
+        ? secrets.valueForHost(bot, name, host)
+        : (await secrets.values(bot, [name]))[name],
+    };
   }
 
   /** A live event's ctx.roblox: each call that answers counts as work done (bot_events.worked), as ctx.fetch does. */
@@ -1070,16 +1075,20 @@ export class Dispatcher {
             and not exists (select 1 from bot_collaborators c where c.bot = $1 and c.person = $2) as others`, [event.bot, dmUser])
       ).then(({ rows: [row] }) => row!.others === true).catch(error => { probing = undefined; throw error; });
     };
+    const assertUnsharedWebhooks = async () => {
+      const { rowCount } = await this.options.db.query("select 1 from bot_collaborators where bot = $1 limit 1", [event.bot]);
+      if (rowCount) throw new HostError("ctx.webhooks is not available on shared bots: only the bot's owner can manage webhooks from the bot's page");
+    };
     const host: BotHost = {
       config: () => new BotConfig(this.options.db).snapshot(event.bot, "live", version.manifest.config, event.guild, true),
       commandPrefix: () => discord.commandPrefix(),
       othersServer: async () => othersServer ?? false,
       discord,
       ...(this.options.webhooks ? { webhooks: {
-        create: name => working(this.options.webhooks!.create(event.bot, name)),
-        list: () => this.options.webhooks!.list(event.bot),
-        rotate: name => working(this.options.webhooks!.rotate(event.bot, name)),
-        remove: name => working(this.options.webhooks!.remove(event.bot, name)),
+        create: async name => { await assertUnsharedWebhooks(); return working(this.options.webhooks!.create(event.bot, name)); },
+        list: async () => { await assertUnsharedWebhooks(); return this.options.webhooks!.list(event.bot); },
+        rotate: async name => { await assertUnsharedWebhooks(); return working(this.options.webhooks!.rotate(event.bot, name)); },
+        remove: async name => { await assertUnsharedWebhooks(); return working(this.options.webhooks!.remove(event.bot, name)); },
       } } : {}),
       sql: database.sql,
       shared: { sql: stores.sharedSql(database) },

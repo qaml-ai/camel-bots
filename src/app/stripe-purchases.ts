@@ -506,26 +506,49 @@ export class StripePurchases {
       );
       if (existingInv) {
         if (existingInv.lot_key && existingInv.credits > 0) {
-          const { rows: [m] } = await this.db.query<{ granted_at: Date | null; period_start: Date; period_end: Date }>(
-            "select granted_at, period_start, period_end from credit_plan_months where lot_key=$1",
+          const { rows: [m] } = await this.db.query<{
+            granted_at: Date | null;
+            expired_at: Date | null;
+            clawed_back: boolean;
+            period_start: Date;
+            period_end: Date;
+          }>(
+            "select granted_at, expired_at, clawed_back, period_start, period_end from credit_plan_months where lot_key=$1",
             [existingInv.lot_key],
           );
-          if (m && !m.granted_at) {
-            await this.expireMonths(who, subId, m.period_start);
-            const reference = `${offer.name}: ${existingInv.credits} credits for the month`;
-            await this.options.credits.grant(who, {
-              amount: microOfCredits(existingInv.credits),
-              key: existingInv.lot_key,
-              reference,
-              description: reference,
-              expiresAt: Math.min(m.period_end.getTime(), Date.now() + 399 * DAY_MS),
-              metadata: { provider: "stripe", subscription: subId, product, periodStart: m.period_start.toISOString(), test },
-            });
-            await this.db.query("update credit_plan_months set granted_at=now(),lot=true where lot_key=$1 and granted_at is null", [existingInv.lot_key]);
-            await this.db.query("update credit_purchases set granted_at=coalesce(granted_at,now()),credits=$2 where entitlement=$1", [
-              entitlement,
-              existingInv.credits,
-            ]);
+          if (m && !m.granted_at && !m.expired_at && !m.clawed_back && m.period_end.getTime() > Date.now()) {
+            const { rows: [previous] } = await this.db.query<{ deleted: boolean | null; status: number | null; stripe_deleted: boolean | null }>(
+              `select p.deleted, s.status, s.stripe_deleted from credit_subscriptions s
+               left join credit_purchases p on p.entitlement=$1 where s.subscription=$2`,
+              [entitlement, subId],
+            );
+            const { rows: [latest] } = await this.db.query<{ period_start: Date; period_end: Date }>(
+              `select period_start, period_end from credit_plan_months
+               where subscription=$1 and granted_at is not null order by period_end desc, period_start desc limit 1`,
+              [subId],
+            );
+            const stale =
+              latest != null &&
+              (latest.period_end > m.period_end ||
+                (latest.period_end.getTime() === m.period_end.getTime() && latest.period_start > m.period_start));
+            const inactive = Boolean(previous?.deleted || previous?.stripe_deleted || previous?.status === 1);
+            if (!stale && !inactive) {
+              await this.expireMonths(who, subId, m.period_start);
+              const reference = `${offer.name}: ${existingInv.credits} credits for the month`;
+              await this.options.credits.grant(who, {
+                amount: microOfCredits(existingInv.credits),
+                key: existingInv.lot_key,
+                reference,
+                description: reference,
+                expiresAt: Math.min(m.period_end.getTime(), Date.now() + 399 * DAY_MS),
+                metadata: { provider: "stripe", subscription: subId, product, periodStart: m.period_start.toISOString(), test },
+              });
+              await this.db.query("update credit_plan_months set granted_at=now(),lot=true where lot_key=$1 and granted_at is null", [existingInv.lot_key]);
+              await this.db.query("update credit_purchases set granted_at=coalesce(granted_at,now()),credits=$2 where entitlement=$1", [
+                entitlement,
+                existingInv.credits,
+              ]);
+            }
           }
         }
         return;
@@ -811,21 +834,48 @@ export class StripePurchases {
       if (attempt === 2 && amount > 0) throw new Error("Refund balance changed three times");
     }
     if (owed) await this.options.credits.adjust(owner, { amount: -owed, key: "stripe-refund-debt:" + suffix, reference });
-    if (row.full_refund && subscription) await this.expireMonths(owner, subscription, undefined, row.lot_key);
+    let isCurrentPeriodRefund = !subscription;
+    if (row.full_refund && subscription) {
+      if (row.lot_key) {
+        const { rows: [latest] } = await this.db.query<{ lot_key: string | null }>(
+          `select lot_key from credit_plan_months
+           where subscription=$1 and granted_at is not null
+           order by period_end desc, period_start desc limit 1`,
+          [subscription],
+        );
+        // Full refund of a historical invoice after a newer period has paid must only recover that historical lot
+        // and must not expire newer credits or permanently delete the active subscription.
+        isCurrentPeriodRefund = !latest || latest.lot_key === row.lot_key;
+      } else {
+        const { rows: [active] } = await this.db.query<{ lot_key: string | null }>(
+          `select lot_key from credit_plan_months
+           where subscription=$1 and granted_at is not null and expired_at is null and period_end > now()
+           limit 1`,
+          [subscription],
+        );
+        isCurrentPeriodRefund = !active;
+      }
+    }
+    const endEntitlement = row.full_refund && isCurrentPeriodRefund;
+    if (endEntitlement && subscription) await this.expireMonths(owner, subscription, undefined, row.lot_key);
     await transaction(this.db, async sql => {
       await sql.query(
         `update credit_purchases set clawback=coalesce(clawback,0)+$2::bigint+$3::bigint,
          clawed_back=coalesce(clawed_back,0)+$2,unrecovered=coalesce(unrecovered,0)+$3,clawed_back_at=now(), deleted=deleted or $4,
          deleted_at=case when $4 then coalesce(deleted_at,now()) else deleted_at end,
          ended_at=case when $4 and subscription is not null then coalesce(ended_at,now()) else ended_at end where entitlement=$1`,
-        [row.entitlement, amount, owed, row.full_refund],
+        [row.entitlement, amount, owed, endEntitlement],
       );
       if (row.full_refund && subscription) {
-        await sql.query("update credit_subscriptions set status=1,stripe_deleted=true,updated_at=now() where subscription=$1", [subscription]);
-        await sql.query("update credit_plan_months set clawed_back=true,expired_at=coalesce(expired_at,now()) where subscription=$1 and lot_key=$2", [
-          subscription,
-          row.lot_key,
-        ]);
+        if (endEntitlement) {
+          await sql.query("update credit_subscriptions set status=1,stripe_deleted=true,updated_at=now() where subscription=$1", [subscription]);
+        }
+        if (row.lot_key) {
+          await sql.query("update credit_plan_months set clawed_back=true,expired_at=coalesce(expired_at,now()) where subscription=$1 and lot_key=$2", [
+            subscription,
+            row.lot_key,
+          ]);
+        }
       }
       await sql.query("update stripe_refunds set done_at=now() where payment=$1 and cumulative_cents=$2", [row.payment, row.cumulative_cents]);
     });

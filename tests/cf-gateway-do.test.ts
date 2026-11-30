@@ -3356,4 +3356,56 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
       200,
     );
   });
+
+  it("honors downsized APP_POOL_COUNT (32 -> 16) instead of restoring persisted 32 and stops obsolete pools >= count", async () => {
+    // 1) Obsolete pool app-pool-20 previously ran with poolCount=32.
+    const obsoleteStorage = new MockDurableObjectStorage();
+    await obsoleteStorage.put("pool_config", { poolIndex: 20, poolCount: 32 });
+    await obsoleteStorage.setAlarm(Date.now() + 60_000);
+
+    let obsoleteFetchCalls = 0;
+    const obsoleteCtx = new MockDurableObjectState(undefined, obsoleteStorage);
+    const obsoleteDo = new AppGatewayPoolDO(
+      obsoleteCtx,
+      { APP_POOL_COUNT: "16" },
+      {
+        useInternalTimers: false,
+        jitter: false,
+        fetchApps: async () => {
+          obsoleteFetchCalls++;
+          return { apps: [], complete: true };
+        },
+      },
+    );
+
+    await obsoleteDo.alarm();
+    assert.equal(obsoleteFetchCalls, 0, "obsolete pool >= deployed poolCount must NOT fetch or reconnect old partition");
+    assert.equal(obsoleteDo.controller.status().poolIndex, 20);
+    assert.equal(obsoleteDo.controller.status().poolCount, 16);
+    assert.equal(await obsoleteStorage.getAlarm(), null, "obsolete pool alarm must be deleted");
+
+    // 2) Surviving pool app-pool-5 previously ran with poolCount=32; after downsizing to 16 (DEFAULT_POOL_COUNT),
+    //    it must fetch with poolCount=16 (not persisted 32) and update storage to 16.
+    const survivingStorage = new MockDurableObjectStorage();
+    await survivingStorage.put("pool_config", { poolIndex: 5, poolCount: 32 });
+
+    const fetched: Array<[number, number]> = [];
+    const survivingCtx = new MockDurableObjectState(undefined, survivingStorage);
+    const survivingDo = new AppGatewayPoolDO(
+      survivingCtx,
+      { APP_POOL_COUNT: "16" },
+      {
+        useInternalTimers: false,
+        jitter: false,
+        fetchApps: async (poolIndex, poolCount) => {
+          fetched.push([poolIndex, poolCount]);
+          return { apps: [], complete: true };
+        },
+      },
+    );
+
+    await survivingDo.alarm();
+    assert.deepEqual(fetched, [[5, 16]], "surviving pool must use deployed poolCount=16, not stale persisted 32");
+    assert.deepEqual(await survivingStorage.get("pool_config"), { poolIndex: 5, poolCount: 16 });
+  });
 });
