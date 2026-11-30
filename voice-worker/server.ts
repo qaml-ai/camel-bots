@@ -370,6 +370,7 @@ class ManagedCallWorker {
   private readonly observedUsers = new Set<string>();
   private readonly leftUsers = new Set<string>();
   private occupantsComplete: boolean;
+  private loggedIncompleteOccupancy = false;
   private lastPeopleKey = "";
   private emptyTimer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
@@ -539,8 +540,16 @@ class ManagedCallWorker {
   }
 
   private scheduleEmptyCheck(): void {
-    if (this.closed || this.leavingLocally || !this.connected || !this.channelId || !this.occupantsComplete) {
+    if (this.closed || this.leavingLocally || !this.connected || !this.channelId) {
       this.clearEmptyTimer();
+      return;
+    }
+    if (!this.occupantsComplete) {
+      this.clearEmptyTimer();
+      if (!this.loggedIncompleteOccupancy) {
+        this.loggedIncompleteOccupancy = true;
+        log("voice_v2_empty_check_skipped", { session: this.session, guild: this.guild, snapshotComplete: false });
+      }
       return;
     }
     if (this.hasHumanInChannel()) {

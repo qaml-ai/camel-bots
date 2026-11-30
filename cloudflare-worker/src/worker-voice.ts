@@ -1225,6 +1225,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         // Reconcile every join AFTER both `voice_calls` is committed AND the voice-worker session exists,
         // so any user who joined during pre-insert awaits is included and every subsequent VOICE_STATE_UPDATE
         // is already forwarded to `voice-worker`. Only mark `occupantsComplete: true` once reconciled.
+        let snapshotComplete = false;
         const freshOccupants = await fetchGatewayVoiceOccupants(env, sharedAppId, app, guild, channel);
         if (freshOccupants) {
           initialSpeakers = buildPeople(freshOccupants).speakers;
@@ -1233,6 +1234,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             app,
             guild,
             command: { op: "sync_occupants", occupants: freshOccupants, occupantsComplete: true },
+          }).then(() => {
+            snapshotComplete = true;
           }).catch((error) => {
             console.error(
               JSON.stringify({
@@ -1335,6 +1338,14 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         );
         if (!live.rowCount) throw new HostError("The voice call was cancelled");
         await db.query("delete from voice_idle_holds where bot = $1 and guild = $2", [bot, guild]);
+        // Count known humans even when the snapshot is partial; completeness means the container received
+        // an authoritative snapshot. Never log the occupants themselves (IDs or names).
+        const humanCount = new Set((freshOccupants ?? initialOccupants ?? [])
+          .filter((occupant) => occupant && typeof occupant.userId === "string" && occupant.userId &&
+            occupant.userId !== botUserId && !occupant.bot &&
+            (!occupant.channelId || occupant.channelId === channel))
+          .map((occupant) => occupant.userId)).size;
+        console.log(JSON.stringify({ type: "voice_v2_join_occupants", bot, guild, session: activeSession, snapshotComplete, humanCount }));
         return { channel, guild };
       } catch (error) {
         if (creditRefused(error)) {

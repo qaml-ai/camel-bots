@@ -1188,7 +1188,12 @@ test("voice-worker/server.ts tracks speaker names, ignores other Discord bots, a
   }
 });
 
-test("voice-worker/server.ts never falsely disconnects on partial occupant lists (occupantsComplete: false/omitted), and only disconnects once all humans leave a complete snapshot", async () => {
+test("voice-worker/server.ts never falsely disconnects on partial occupant lists (occupantsComplete: false/omitted), and only disconnects once all humans leave a complete snapshot", async (t) => {
+  const logLines: string[] = [];
+  t.mock.method(console, "log", (line: string) => { logLines.push(line); });
+  const skippedChecks = () => logLines
+    .filter((line) => line.includes('"voice_v2_empty_check_skipped"'))
+    .map((line) => JSON.parse(line));
   const createdWorkers: FakeCallWorker[] = [];
   const emittedEvents: Array<{ type: string; session: string; payload: any }> = [];
   const handle = createVoiceServer({
@@ -1259,7 +1264,15 @@ test("voice-worker/server.ts never falsely disconnects on partial occupant lists
       }),
     });
     assert.equal(startPartial.status, 200);
+    assert.deepEqual(skippedChecks(), [], "an unconnected call must not log a skipped empty check");
     await connectSession("vc_partial_1", "app_a", guildPartial, channelPartial);
+    const expectedSkip = {
+      type: "voice_v2_empty_check_skipped",
+      session: "vc_partial_1",
+      guild: guildPartial,
+      snapshotComplete: false,
+    };
+    assert.deepEqual(skippedChecks(), [expectedSkip], "connection logs only the safe fields for the skipped check");
 
     // Another bot joins (still tracked in ignore) and Bob leaves.
     await fetch(`${base}/voice/v2/gateway-event`, {
@@ -1291,6 +1304,7 @@ test("voice-worker/server.ts never falsely disconnects on partial occupant lists
     await new Promise((r) => setTimeout(r, 120));
     assert.equal(handle.activeCalls(), 1, "Partial occupant list (occupantsComplete: false) must never falsely disconnect after emptyCallMs");
     assert.equal(emittedEvents.filter((e) => e.type === "lost" && e.session === "vc_partial_1").length, 0);
+    assert.deepEqual(skippedChecks(), [expectedSkip], "subsequent voice updates must not repeat the skipped check log");
     const partialPeople = createdWorkers[0]!.receivedCommands
       .filter((m) => m.command?.op === "people")
       .map((m) => m.command)
@@ -1356,6 +1370,7 @@ test("voice-worker/server.ts never falsely disconnects on partial occupant lists
     const completeLost = emittedEvents.find((e) => e.type === "lost" && e.session === "vc_complete_1");
     assert.ok(completeLost);
     assert.equal(completeLost.payload.reason, "empty");
+    assert.deepEqual(skippedChecks(), [expectedSkip], "a complete snapshot must not produce a skipped check log");
   } finally {
     await handle.close();
   }

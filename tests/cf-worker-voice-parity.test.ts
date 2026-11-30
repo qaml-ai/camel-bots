@@ -1078,6 +1078,59 @@ test("plain voice.join distinguishes a complete empty channel from an unknown oc
   }
 });
 
+test("join occupancy diagnostics report only counts and the successfully synchronized snapshot", async (t) => {
+  const cases = [
+    { name: "complete", complete: true, empty: false, syncFails: false, humans: 2 },
+    { name: "empty", complete: true, empty: true, syncFails: false, humans: 0 },
+    { name: "partial", complete: false, empty: false, syncFails: false, humans: 1 },
+    { name: "sync failure", complete: true, empty: false, syncFails: true, humans: 2 },
+  ];
+  for (const [index, scenario] of cases.entries()) {
+    await t.test(scenario.name, async (t) => {
+      const suffix = String(27 + index).padStart(3, "0");
+      const bot = `parity-occupancy-diagnostic-${suffix}`;
+      const guild = `810000000000000${suffix}`;
+      const channel = `820000000000000${suffix}`;
+      const alice = "830000000000000027";
+      const occupants = scenario.empty ? [] : [
+        { userId: alice, channelId: channel, name: "Private human name", bot: false },
+        { userId: alice, channelId: channel, name: "Private human name", bot: false },
+        { userId: "830000000000000028", channelId: channel }, // unnamed humans still count
+        { userId: "999999999999999999", channelId: channel }, // this bot, even without bot: true
+        { userId: "830000000000000029", channelId: channel, bot: true },
+        { userId: "830000000000000030", channelId: "820000000000000031", bot: false },
+      ];
+      const logs: Record<string, unknown>[] = [];
+      t.mock.method(console, "log", (message: string) => {
+        const parsed = JSON.parse(message);
+        if (parsed.type === "voice_v2_join_occupants") logs.push(parsed);
+      });
+      const errors = t.mock.method(console, "error", () => {});
+      await seedBot({ id: bot, name: "Occupancy diagnostic", guild, manifest: { listen: true } });
+      const { controller, voiceOps } = makeHarness({
+        guildChannelMap: { [channel]: { guild_id: guild } },
+        onGatewayOccupants: () => scenario.complete ? { complete: true, occupants } : null,
+        onVoiceRpc: (op) => scenario.syncFails && op === "sync_occupants"
+          ? Response.json({ error: "sync rejected" }, { status: 503 })
+          : undefined,
+      });
+
+      await controller.join(bot, channel, { occupants: [null, { userId: alice, channelId: channel }] } as never);
+
+      const session = voiceOps.find((op) => op.body?.command?.op === "identify")!.body.command.session;
+      assert.deepEqual(logs, [{
+        type: "voice_v2_join_occupants", bot, guild, session,
+        snapshotComplete: scenario.complete && !scenario.syncFails,
+        humanCount: scenario.humans,
+      }], "one log identifies the real call without exposing occupant IDs or names");
+      assert.equal(errors.mock.calls.length, scenario.syncFails ? 1 : 0);
+      if (scenario.syncFails) {
+        assert.equal(JSON.parse(errors.mock.calls[0]!.arguments[0] as string).type, "voice_v2_sync_occupants_failed");
+      }
+    });
+  }
+});
+
 test("empty and idle callbacks preserve their end reason through CamelRun, gateway leave and rejoin holds", async (t) => {
   for (const reason of ["empty", "idle"]) {
     await t.test(reason, async () => {
