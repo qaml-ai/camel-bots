@@ -1204,16 +1204,16 @@ export class WorkerInbox {
       `update event_inbox e
        set node = $2,
            session = $3,
-           attempts = case when $6::int is not null and e.attempts = $6::int then e.attempts + 1 else e.attempts end,
+           attempts = case when ($6::int is not null and e.attempts = $6::int) or ($6::int is null and e.session is null)
+                           then e.attempts + 1 else e.attempts end,
            due_at = now() + $4 * interval '1 millisecond'
        where e.key = $1 and e.done_at is null
          and ($5::boolean or e.session is null or not exists (
            select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
-         and ($6::int is null or (
-           e.attempts in ($6::int, $6::int + 1)
-           and (case when e.attempts = $6::int then e.attempts + 1 else e.attempts end) <= $7::int
-           and e.created_at > now() - $8 * interval '1 millisecond'
-         ))
+         and (case when ($6::int is not null and e.attempts = $6::int) or ($6::int is null and e.session is null)
+                   then e.attempts + 1 else e.attempts end) <= $7::int
+         and e.created_at > now() - $8 * interval '1 millisecond'
+         and ($6::int is null or e.attempts in ($6::int, $6::int + 1))
        returning e.events, e.attempts`,
       [
         key,
@@ -5344,16 +5344,31 @@ export async function claimScheduleWave(
 export async function claimInboxSweep(
   db: Pick<import("pg").Pool, "query">,
   session: string,
-  options: { limit?: number; perBot?: number } = {},
+  options: { limit?: number; perBot?: number; botCounts?: ReadonlyMap<string, number> } = {},
 ): Promise<Array<{ key: string; events: BotEvent[] }>> {
   const limit = Math.max(1, Math.min(500, options.limit ?? INBOX_SWEEP_BATCH));
   const perBot = Math.max(1, Math.min(limit, options.perBot ?? INBOX_SWEEP_PER_BOT));
+  const priorBots: string[] = [];
+  const priorCounts: number[] = [];
+  if (options.botCounts) {
+    for (const [bot, count] of options.botCounts) {
+      if (count > 0) {
+        priorBots.push(bot);
+        priorCounts.push(Math.floor(count));
+      }
+    }
+  }
   const { rows } = await db.query<{ key: string; events: BotEvent[] }>(
-    `with eligible as (
+    `with prior(bot, claimed) as (
+       select * from unnest($8::text[], $9::int[])
+     ),
+     eligible as (
        select e.key, e.attempts,
-         row_number() over (partition by coalesce(e.events->0->>'bot', e.key) order by e.due_at asc, e.key asc) as bot_rank
+         coalesce(p.claimed, 0) + row_number() over (partition by coalesce(e.events->0->>'bot', e.key) order by e.due_at asc, e.key asc) as bot_rank
        from event_inbox e
+       left join prior p on p.bot = coalesce(e.events->0->>'bot', e.key)
        where e.done_at is null
+         and coalesce(p.claimed, 0) < $6
          and e.attempts < $4
          and e.created_at > now() - $5 * interval '1 millisecond'
          and (
@@ -5370,13 +5385,21 @@ export async function claimInboxSweep(
        join eligible r on r.key = e.key and r.attempts = e.attempts
        where r.bot_rank <= $6
          and e.done_at is null
-       order by e.due_at asc, e.key asc
+         and e.attempts < $4
+         and e.created_at > now() - $5 * interval '1 millisecond'
+         and (
+           (e.session is null and e.due_at <= now())
+           or (e.session is not null
+             and (e.node is distinct from $1 or e.due_at <= now())
+             and not exists (select 1 from nodes n where n.node = e.node and n.session = e.session and n.expires_at > now()))
+         )
+       order by r.bot_rank asc, e.due_at asc, e.key asc
        limit $7
        for update of e skip locked
      ) due
      where i.key = due.key
      returning i.key, i.events`,
-    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, perBot, limit],
+    [WORKER_NODE_NAME, session, WORKER_INBOX_LIMITS.leaseMs, WORKER_INBOX_LIMITS.attempts, WORKER_INBOX_LIMITS.maxAgeMs, perBot, limit, priorBots, priorCounts],
   );
   return rows;
 }
@@ -5488,7 +5511,7 @@ export async function runWorkerScheduled(
   // Safe staging guard: while GATEWAY_CRON_ENABLED="false" (pre-cutover), skip opening duplicate
   // Discord Gateway connections or firing bot_schedules until AWS gateway tasks are drained.
   if (env.GATEWAY_CRON_ENABLED === "false") {
-    await scope.close(ctx);
+    await scope.close();
     return summary;
   }
 
@@ -5854,9 +5877,15 @@ export async function runWorkerScheduled(
       try {
         const sweepStarted = Date.now();
         let totalSwept = 0;
+        const botCounts = new Map<string, number>();
         for (let wave = 0; wave < INBOX_SWEEP_MAX_BATCHES; wave++) {
           if (wave > 0 && Date.now() - sweepStarted >= INBOX_SWEEP_BUDGET_MS) break;
-          const rows = await claimInboxSweep(node.db, node.sessionId);
+          const rows = await claimInboxSweep(node.db, node.sessionId, { botCounts });
+          for (const r of rows) {
+            const first = Array.isArray(r.events) ? r.events[0] : undefined;
+            const bot = first && typeof first.bot === "string" ? first.bot : r.key;
+            botCounts.set(bot, (botCounts.get(bot) ?? 0) + 1);
+          }
           const valid: ScheduleDispatchItem[] = rows
             .filter((r) => Array.isArray(r.events) && r.events.length > 0)
             .map((r) => ({ key: r.key, events: r.events, alreadyInInbox: true }));
@@ -5955,7 +5984,8 @@ export async function runWorkerScheduled(
 
     return summary;
   } finally {
-    await scope.close(ctx);
+    // Scheduled handlers have no waiting HTTP client; drain inside the handler's own budget instead of the 30s waitUntil cutoff.
+    await scope.close();
   }
   });
 }
@@ -6265,7 +6295,8 @@ export async function handleWorkerQueue(
       }
       return summary;
     } finally {
-      await scope.close(ctx);
+      // Queue handlers have no waiting HTTP client; drain inside the handler's own budget instead of the 30s waitUntil cutoff.
+      await scope.close();
     }
   });
 }
