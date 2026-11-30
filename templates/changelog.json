@@ -863,6 +863,48 @@
       ],
       "data": false,
       "summary": "Streams bots now count a YouTube channel added in the owner's own server as the owner's, Shorts included, and once a day let go of the channels of servers the bot has left, so other people's servers can't hold the room new channels need."
+    },
+    {
+      "version": 35,
+      "kind": "normal",
+      "files": [
+        "lib/applications/copy.ts",
+        "lib/character/README.md",
+        "lib/character/commands.ts",
+        "lib/character/converse.ts",
+        "lib/character/copy.ts",
+        "lib/character/dashboard.ts",
+        "lib/character/index.ts",
+        "lib/character/say.ts",
+        "lib/helpdesk/README.md",
+        "lib/helpdesk/agent.ts",
+        "lib/helpdesk/config.ts",
+        "lib/helpdesk/dashboard.ts",
+        "lib/helpdesk/store.ts",
+        "lib/moderation/README.md",
+        "lib/moderation/ai.ts",
+        "lib/moderation/automod.ts",
+        "lib/moderation/copy.ts",
+        "lib/moderation/server.ts",
+        "lib/moderation/status.ts",
+        "lib/tickets/README.md",
+        "lib/tickets/ai.ts",
+        "lib/tickets/cards.ts",
+        "lib/tickets/config.ts",
+        "lib/tickets/open.ts",
+        "lib/tickets/transcript.ts",
+        "lib/trivia/README.md",
+        "lib/trivia/copy.ts",
+        "lib/trivia/rounds.ts",
+        "lib/voice/README.md",
+        "lib/voice/calls.ts",
+        "lib/voice/chat.ts",
+        "lib/voice/copy.ts",
+        "lib/voice/notes.ts",
+        "ui/voice.tsx"
+      ],
+      "data": false,
+      "summary": "Bots that run out of AI now say when it really comes back, not \"tomorrow\" or \"at midnight\", and moderation, help desk and ticket bots try their AI again every hour instead of waiting until midnight."
     }
   ]
 }
