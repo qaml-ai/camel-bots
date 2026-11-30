@@ -28,6 +28,7 @@ export type OpsEventKind =
   | "http_5xx" | "gateway_closed" | "gateway_stalled" | "gateway_fatal" | "node_started" | "drain" | "app_gateway"
   | "builder_send" | "builder_budget" | "builder_tool_error" | "builder_turn_error" | "bot_bound" | "ops_content_read" | "team_reply"
   | "ai_budget_set" | "builder_backfill" | "builder_spend_backfill" | "bot_insight" | "signin_failed" | "signin_completed"
+  | "scan_login" | "scan_login_minted" | "scan_login_revoked" | "scan_account"
   // A sign-in with Discord that came back to another browser than it started in, held there until the person finishes
   // it (src/api/auth.ts Auth.signinHeld): who, and how it went.
   | "signin_held"
@@ -237,6 +238,13 @@ function safeOpsJsonb(detail: Record<string, unknown>): string {
   return JSON.stringify(detail)
     .replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1")
     .replace(/(?<!\\)((?:\\\\)*)\\ud[89a-f][0-9a-f]{2}/gi, "$1\\ufffd");
+}
+
+/** Write a required audit event on the caller's transaction, propagating any failure. */
+export async function writeOpsEvent(sql: Pick<Db, "query">, kind: OpsEventKind, subject: string | null,
+  detail: Record<string, unknown> | null, node: string | null): Promise<void> {
+  await sql.query("insert into ops_events (kind, subject, detail, node) values ($1, $2, $3, $4)",
+    [kind, subject === null ? null : subject.replaceAll("\0", ""), detail && safeOpsJsonb(detail), node]);
 }
 
 /** Record one event; returns once written (or dropped), and never throws. */
