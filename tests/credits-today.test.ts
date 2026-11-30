@@ -223,3 +223,28 @@ test("the shared snapshot is counted once; bot spend is its own, the recent-AI f
   assert.deepEqual(today.bots, [{ bot: "a", freeCredits: 8.75, paidCredits: 1, usesAi: true }, { bot: "b", freeCredits: 8.75, paidCredits: 0, usesAi: false }]);
   assert.deepEqual(today.botsForecast, { poolRunsOutAt: new Date(NOW + HOUR).toISOString(), repliesStopAt: new Date(NOW + 3 * HOUR).toISOString(), lastsUntilReset: false });
 });
+
+test("monthly-covered owners get period='month', resetsAt on the 1st of next UTC month, and the monthly shared pool", async () => {
+  const db = { query: async (sql: string) => ({ rows: sql.includes("bot_ai_spend") ? [{ bot: "a" }] : [{ bot: "a", name: "A" }] }) } as unknown as CreditLedger["db"];
+  const monthlyPool = { key: "monthly", allowance: 571_429, allowanceSpent: 100_000, held: 0, allowanceLeft: 471_429 };
+  const credits = {
+    isMonthlyCovered: () => true,
+    get: async () => ({
+      balance: 0,
+      available: 0,
+      today: {
+        day: "2026-11-04",
+        pools: [monthlyPool],
+        buckets: [
+          { bucket: "builder", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 0, allowanceLeft: monthlyPool.allowanceLeft },
+          { bucket: "bot:a", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 0, allowanceLeft: monthlyPool.allowanceLeft },
+        ],
+      },
+    }),
+    usage: async () => ({ rows: [] }),
+  } as unknown as EndUserCredits;
+  const today = await new CreditLedger({ db, credits }).today("owner", NOW);
+  assert.equal(today.period, "month");
+  assert.equal(today.resetsAt, "2026-12-01T00:00:00.000Z");
+  assert.equal(today.botsPool?.freeCredits, 100);
+});

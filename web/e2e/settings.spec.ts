@@ -277,9 +277,9 @@ test("Buy credits in Credits and usage opens the paywall inside Settings", async
   await page.goto("/settings/credits?mock=seeded&fast&mockCredits=1240");
   const buy = settings(page).getByRole("button", { name: "Buy credits", exact: true }).first();
   await buy.click();
-  const paywall = page.getByRole("dialog", { name: "Get more AI" });
+  const paywall = page.getByRole("dialog", { name: "Plans & credits" });
   await expect(paywall).toBeVisible();
-  await expect(paywall.getByRole("link", { name: "Buy 500 credits", exact: true })).toBeVisible();
+  await expect(paywall.getByRole("button", { name: "Get Plus", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(paywall).toBeHidden();
   await expect(title(page, "Credits and usage")).toBeVisible();

@@ -10,7 +10,8 @@ import { modelWarnings } from "../src/api/bots.ts";
 import { nextCron, parseCron } from "../src/app/cron.ts";
 import { Outbound, textBody } from "../src/app/outbound.ts";
 import { migrate } from "../src/db.ts";
-import { alarmTime, SCHEDULE_LIMITS, scheduleData, Scheduler, Schedules } from "../src/app/schedules.ts";
+import { alarmTime, SCHEDULE_LIMITS, scheduleData, Scheduler, Schedules, spec } from "../src/app/schedules.ts";
+import { HostError } from "../src/discord/index.ts";
 import type { ScheduleEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -28,6 +29,21 @@ test("cron: fields, lists, ranges, steps and the either-day rule, in UTC", () =>
   assert.equal(next("0 0 * * 7", "2026-10-07T00:00:00Z"), "2026-10-11T00:00:00.000Z");
   for (const bad of ["* * * *", "60 * * * *", "* * 0 * *", "a * * * *", "5-1 * * * *", "*/0 * * * *"]) assert.throws(() => parseCron(bad), /cron/i);
   assert.throws(() => nextCron(parseCron("0 0 31 2 *"), at("2026-01-01T00:00:00Z")), /never runs/);
+  // */n on a day field follows Vixie cron's star semantics (AND, never turning */1 into every day).
+  // 2026-10-07 is Wednesday; next Monday is 2026-10-12.
+  assert.equal(next("0 9 */1 * 1", "2026-10-07T00:00:00Z"), "2026-10-12T09:00:00.000Z");
+  assert.equal(next("0 9 15 * */1", "2026-10-07T00:00:00Z"), "2026-10-15T09:00:00.000Z");
+  // */2 with weekday 1: odd day of month AND Monday (2026-10-12 is even, 2026-10-19 is odd Monday).
+  assert.equal(next("0 9 */2 * 1", "2026-10-07T00:00:00Z"), "2026-10-19T09:00:00.000Z");
+  // */2 with wildcard weekday still steps every 2nd day (1, 3, 5, 7, 9, ...).
+  assert.equal(next("0 9 */2 * *", "2026-10-07T10:00:00Z"), "2026-10-09T09:00:00.000Z");
+  // Sparse valid schedules >4 years out (e.g. Feb 1 on a Sunday, or Feb 29 across a century non-leap year) resolve cleanly.
+  assert.equal(next("0 0 */31 2 0", "2026-11-30T00:00:00Z"), "2032-02-01T00:00:00.000Z");
+  assert.equal(next("0 0 29 2 *", "2096-03-01T00:00:00Z"), "2104-02-29T00:00:00.000Z");
+  // Impossible calendar dates still fail in nextCron() and spec() as a HostError.
+  assert.throws(() => nextCron(parseCron("0 0 30 2 *"), at("2026-11-30T00:00:00Z")), /never runs/);
+  assert.throws(() => spec("0 0 30 2 *"), (err: unknown) => err instanceof HostError && /never runs/.test(err.message));
+  assert.throws(() => spec("0 0 31 4 *"), (err: unknown) => err instanceof HostError && /never runs/.test(err.message));
 });
 
 async function serve(handler: Parameters<typeof createServer>[1]) {

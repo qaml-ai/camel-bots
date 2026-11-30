@@ -56,6 +56,8 @@ export type OpsEventKind =
   // A node could not configure camelRun's end-user credits as it started (still trying), and its
   // success after (src/app/node.ts startCredits): the watcher's end_user_credits.
   | "end_user_credits_unconfigured" | "end_user_credits_configured"
+  // A tracked CamelRun v2 run remained unreadable (`unknown`) or stuck `running` past the max retention age and was cleared by sweepV2Runs.
+  | "v2_run_abandoned"
   // A voice call's cost could not be charged to its owner's credit (step debit) or its voice_sessions_ended row could
   // not be written (step record) as it ended (src/app/voice-v2/spend.ts): the bot, the session and the error's words.
   // `/ops/voice` lists them; before this they were a swallowed catch on the Workers deploy.
@@ -106,7 +108,7 @@ export type OpsEventKind =
   | "alarms_repaired"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
-  | "credit_skus_wrong" | "purchase_event_abandoned"
+  | "credit_skus_wrong" | "purchase_event_abandoned" | "stripe_event_abandoned" | "stripe_dispute_clawback"
   | "referral_refused" | "reward_blocked" | "reward_unblocked"
   | "creator_approved" | "creator_declined" | "creator_removed" | "creator_extended"
   // The plan-lots migration applied (2026-11-03, since removed): who, and how many months marked or failed.

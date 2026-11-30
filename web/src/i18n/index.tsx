@@ -143,6 +143,12 @@ export function useI18n(): I18n {
   return context;
 }
 
+/** Read i18n context when mounted inside I18nProvider, or fall back cleanly in isolated renders/tests. */
+export function useOptionalI18n(): Pick<I18n, "locale" | "t"> {
+  const context = useContext(I18nContext);
+  return context ?? { locale: activeLocale, t: (source, values = {}) => translate(source, values) };
+}
+
 /** Translate static UI copy while leaving names, user content, and runtime data outside the catalog. */
 export function T({ source }: { source: string }) {
   const { t } = useI18n();

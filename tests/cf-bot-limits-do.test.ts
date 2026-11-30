@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   BOT_LIMITS_MAX_KEYS,
+  BOT_LIMITS_MAX_PER_KEY,
+  BOT_LIMITS_MAX_VALUE_BYTES,
   BOT_LIMITS_KEEP_MS,
   BOT_LIMITS_LOG_INTERVAL_MS,
   BOT_LIMITS_SYNC_TIMEOUT_MS,
@@ -14,6 +16,7 @@ import {
   BotLimitsDO,
   createBotLimitsSync,
   createBotLimitsSyncState,
+  limiterStorageKey,
   mergeWindows,
   type BotLimitWindows,
 } from "../cloudflare-worker/src/bot-limits-do.ts";
@@ -36,6 +39,14 @@ class MockStorage implements DurableObjectStorageLike {
     this.data.set(key, structuredClone(value));
   }
   async delete(key: string | string[]): Promise<boolean | number> { return Array.isArray(key) ? key.filter((k) => this.data.delete(k)).length : this.data.delete(key); }
+  async list<T = unknown>(options?: { prefix?: string }): Promise<Map<string, T>> {
+    const out = new Map<string, T>();
+    const prefix = options?.prefix ?? "";
+    for (const [k, v] of this.data) {
+      if (k.startsWith(prefix)) out.set(k, structuredClone(v) as T);
+    }
+    return out;
+  }
   async setAlarm(): Promise<void> { this.alarms++; }
   async deleteAlarm(): Promise<void> {}
 }
@@ -43,11 +54,12 @@ class MockStorage implements DurableObjectStorageLike {
 const state = (storage = new MockStorage()): DurableObjectStateLike & { storage: MockStorage } => ({ storage, waitUntil() {} });
 
 /** A namespace of real BotLimitsDOs, one per name, sharing nothing but the fake network. */
-function namespace(secret?: string) {
+function namespace(secret = "test-internal-secret") {
   const objects = new Map<string, BotLimitsDO>();
   const storages = new Map<string, MockStorage>();
   let calls = 0;
   return {
+    secret,
     calls: () => calls,
     storages,
     ns: {
@@ -104,11 +116,74 @@ describe("BotLimitsDO", () => {
     assert.deepEqual(await second.json(), { windows: { actions: { b1: [now - 100, now - 50] }, fetch: { b1: [now - 10] } } });
     assert.equal(ctx.storage.puts, 0, "nothing is written until the alarm");
     await object.alarm();
-    assert.deepEqual(ctx.storage.data.get("windows"), { actions: { b1: [now - 100, now - 50] }, fetch: { b1: [now - 10] } });
+    assert.deepEqual(ctx.storage.data.get("windows:actions"), { b1: [now - 100, now - 50] });
+    assert.deepEqual(ctx.storage.data.get("windows:fetch"), { b1: [now - 10] });
+    assert.equal(ctx.storage.data.get("windows"), undefined, "legacy single-key blob is not written");
     // A new instance over the same storage (an eviction) holds the same windows.
     const again = new BotLimitsController(ctx.storage);
     assert.deepEqual(await again.status(), { limiters: 2, keys: 2, timestamps: 3 });
     assert.equal((await object.fetch(new Request("https://do/sync", { method: "POST", headers, body: "[]" }))).status, 400);
+  });
+
+  it("fails closed with 503 when INTERNAL_SECRET is unset and rejects wrong secret with 403", async () => {
+    const unconfigured = new BotLimitsDO(state(), {});
+    const res503 = await unconfigured.fetch(new Request("https://do/status"));
+    assert.equal(res503.status, 503);
+
+    const configured = new BotLimitsDO(state(), { INTERNAL_SECRET: "expected-secret" });
+    assert.equal((await configured.fetch(new Request("https://do/status"))).status, 403);
+    assert.equal(
+      (await configured.fetch(new Request("https://do/status", { headers: { "x-internal-secret": "wrong" } }))).status,
+      403,
+    );
+    assert.equal(
+      (await configured.fetch(new Request("https://do/status", { headers: { "x-internal-secret": "expected-secret" } }))).status,
+      200,
+    );
+  });
+
+  it("migrates legacy single 'windows' storage key to per-limiter keys, prunes per limiter window, deletes empty keys, and stays below 128 KiB per value", async () => {
+    const storage = new MockStorage();
+    let now = 1_700_000_000_000;
+    // Seed legacy single-key blob before constructing controller.
+    storage.data.set("windows", {
+      actions: { b1: [now - 2_000] },
+      fetch: { b1: [now - 20_000] },
+      pings: { "b1:ch": [now - 120_000] },
+    });
+    const controller = new BotLimitsController(storage, () => now);
+    const loaded = await controller.sync({});
+    assert.deepEqual(loaded, {
+      actions: { b1: [now - 2_000] },
+      fetch: { b1: [now - 20_000] },
+      pings: { "b1:ch": [now - 120_000] },
+    });
+    await controller.flush();
+    assert.equal(storage.data.has("windows"), false, "legacy 'windows' key deleted after migration");
+    assert.deepEqual(storage.data.get(limiterStorageKey("actions")), { b1: [now - 2_000] });
+    assert.deepEqual(storage.data.get(limiterStorageKey("fetch")), { b1: [now - 20_000] });
+    assert.deepEqual(storage.data.get(limiterStorageKey("pings")), { "b1:ch": [now - 120_000] });
+
+    // Advance 15s: 10s 'actions' window expires while 60s 'fetch' and 1h 'pings' remain; flush deletes empty key.
+    now += 15_000;
+    const after15s = await controller.sync({});
+    assert.equal(after15s.actions, undefined, "10s actions window pruned after 15s");
+    assert.deepEqual(after15s.fetch, { b1: [1_700_000_000_000 - 20_000] });
+    assert.deepEqual(after15s.pings, { "b1:ch": [1_700_000_000_000 - 120_000] });
+    await controller.flush();
+    assert.equal(storage.data.has(limiterStorageKey("actions")), false, "empty windows:actions key deleted on flush");
+    assert.ok(storage.data.has(limiterStorageKey("fetch")));
+    assert.ok(storage.data.has(limiterStorageKey("pings")));
+
+    // Pathological single limiter with 200 keys x 200 timestamps stays safely below Cloudflare's 128 KiB cap.
+    const huge: Record<string, number[]> = { b1: Array.from({ length: BOT_LIMITS_MAX_PER_KEY }, (_, i) => now - i) };
+    for (let k = 0; k < BOT_LIMITS_MAX_KEYS; k++) {
+      huge[`b1:viewer:${String(k).padStart(6, "0")}`] = Array.from({ length: BOT_LIMITS_MAX_PER_KEY }, (_, i) => now - k - i);
+    }
+    const capped = mergeWindows({}, { actions: huge }, now);
+    const bytes = new TextEncoder().encode(JSON.stringify(capped.actions)).byteLength;
+    assert.ok(bytes <= BOT_LIMITS_MAX_VALUE_BYTES, `expected <= ${BOT_LIMITS_MAX_VALUE_BYTES} bytes, got ${bytes}`);
+    assert.ok(capped.actions?.b1, "root bot key preserved under byte cap");
   });
 
   it("two isolates share one bot's cap: what one took counts against the other, and the DM, ping and fetch windows ride along", async () => {
@@ -154,12 +229,12 @@ describe("BotLimitsDO", () => {
 
   it("the fetch cap's minute is shared the same way, and a failing DO leaves the isolate's own windows in force", async (t) => {
     const errors = t.mock.method(console, "error", () => {});
-    const { ns } = namespace();
+    const { ns, secret } = namespace();
     const a = new Outbound({ perMinute: 2 }), b = new Outbound({ perMinute: 2 });
     const now = Date.now();
     a.merge({ bot1: [now - 10, now - 5] });
     assert.deepEqual(Object.keys(a.windows("bot1")), ["bot1"]);
-    const syncA = createBotLimitsSync(ns, { fetch: a }), syncB = createBotLimitsSync(ns, { fetch: b });
+    const syncA = createBotLimitsSync(ns, { fetch: a }, { secret }), syncB = createBotLimitsSync(ns, { fetch: b }, { secret });
     await syncA.sync("bot1");
     await syncB.sync("bot1");
     assert.equal(b.windows("bot1").bot1!.length, 2, "B sees A's two requests");
@@ -179,9 +254,10 @@ describe("BotLimitsDO", () => {
 describe("BotLimitsDO write volume", () => {
   it("writes a row only on an alarm after a change, and not at all for syncs that change nothing", async () => {
     const storage = new MockStorage();
-    const object = new BotLimitsDO(state(storage), {});
+    const object = new BotLimitsDO(state(storage), { INTERNAL_SECRET: "s" });
     const now = Date.now();
-    const post = (windows: BotLimitWindows) => object.fetch(new Request("https://do/sync", { method: "POST", body: JSON.stringify({ windows }) }));
+    const post = (windows: BotLimitWindows) =>
+      object.fetch(new Request("https://do/sync", { method: "POST", headers: { "x-internal-secret": "s" }, body: JSON.stringify({ windows }) }));
     await post({ actions: { b1: [now - 100] } });
     await post({ actions: { b1: [now - 100] } });
     await post({});
@@ -237,11 +313,11 @@ describe("BotLimitsDO write volume", () => {
     releasePut();
     await flushing;
     // The first put persisted only the snapshot before the concurrent sync.
-    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100] } });
+    assert.deepEqual(storage.data.get("windows:actions"), { b1: [now - 100] });
     // The next alarm sees #dirty is still true and persists the concurrent mutation.
     await controller.flush();
     assert.equal(storage.puts, 2);
-    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100, now - 50] } });
+    assert.deepEqual(storage.data.get("windows:actions"), { b1: [now - 100, now - 50] });
   });
 
   it("does not permanently wedge #alarmArmed when setAlarm() throws", async () => {
@@ -262,7 +338,7 @@ describe("BotLimitsDO write volume", () => {
     assert.equal(storage.alarms, 1);
     await controller.flush();
     assert.equal(storage.puts, 1);
-    assert.deepEqual(storage.data.get("windows"), { actions: { b1: [now - 100] } });
+    assert.deepEqual(storage.data.get("windows:actions"), { b1: [now - 100] });
   });
 
   it("persists @everyone pings immediately so an idle DO eviction before the 5-minute alarm never leaks the hourly ping limit", async () => {
@@ -312,7 +388,7 @@ describe("BotLimitsDO write volume", () => {
     releasePut();
     await Promise.all([flushing, pingSync]);
     assert.equal(storage.puts, 2);
-    assert.deepEqual((storage.data.get("windows") as BotLimitWindows).pings, { "b1:ch1": [now] });
+    assert.deepEqual(storage.data.get("windows:pings"), { "b1:ch1": [now] });
   });
 
   it("fails open and arms the retry alarm when immediate pings persistence fails", async (t) => {
@@ -328,14 +404,14 @@ describe("BotLimitsDO write volume", () => {
     storage.failPuts = false;
     await controller.flush();
     assert.equal(storage.puts, 1);
-    assert.deepEqual((storage.data.get("windows") as BotLimitWindows).pings, { "b1:ch1": [now] });
+    assert.deepEqual(storage.data.get("windows:pings"), { "b1:ch1": [now] });
   });
 
   it("the invocation skips the after-sync when nothing was taken, and the before-sync for a bot with no windows that synced lately", async () => {
-    const { ns, calls } = namespace();
+    const { ns, calls, secret } = namespace();
     let at = 1_700_000_000_000;
     const limiter = new SendLimiter({ limit: 5, windowMs: 10_000, what: "actions" });
-    const sync = createBotLimitsSync(ns, { actions: limiter }, { now: () => at });
+    const sync = createBotLimitsSync(ns, { actions: limiter }, { secret, now: () => at });
     await sync.sync("bot1", "before");
     assert.equal(calls(), 1);
     await sync.sync("bot1", "after");
@@ -393,11 +469,11 @@ describe("BotLimitsDO request lifetimes", () => {
 
   it("shares only data across fresh request wrappers, including empty freshness and fetch windows", async () => {
     const state = createBotLimitsSyncState();
-    const { ns, calls } = namespace();
-    const first = createBotLimitsSync(ns, { fetch: new Outbound() }, { state });
+    const { ns, calls, secret } = namespace();
+    const first = createBotLimitsSync(ns, { fetch: new Outbound() }, { state, secret });
     await first.sync("bot1");
     const fetch = new Outbound();
-    const next = createBotLimitsSync(ns, { fetch }, { state });
+    const next = createBotLimitsSync(ns, { fetch }, { state, secret });
     await next.sync("bot1");
     assert.equal(calls(), 1, "the second request keeps the first request's freshness");
     const at = Date.now();
@@ -408,7 +484,7 @@ describe("BotLimitsDO request lifetimes", () => {
     const third = createBotLimitsSync({
       ...ns,
       get: id => ({ fetch: async (input, init) => { currentRequestCalls++; return ns.get(id).fetch(input, init); } }),
-    }, { fetch: current }, { state });
+    }, { fetch: current }, { state, secret });
     await third.sync("bot1");
     assert.equal(currentRequestCalls, 1, "I/O belongs to the new request's namespace");
     assert.deepEqual(current.windows("bot1"), { bot1: [at] }, "a new Outbound inherits the previous request's windows");
@@ -506,8 +582,8 @@ describe("BotLimitsDO request lifetimes", () => {
   it("forgets inactive cached bots when their longest possible window expires", async () => {
     const state = createBotLimitsSyncState();
     let now = Date.now();
-    const { ns } = namespace();
-    const sync = createBotLimitsSync(ns, {}, { state, now: () => now });
+    const { ns, secret } = namespace();
+    const sync = createBotLimitsSync(ns, {}, { state, secret, now: () => now });
     await sync.sync("bot1");
     assert.equal(state.bots.has("bot1"), true);
     now += BOT_LIMITS_KEEP_MS;

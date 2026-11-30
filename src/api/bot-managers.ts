@@ -400,7 +400,7 @@ export class BotManagers {
       }, false);
       if (claimed === null || claimed === "busy" || claimed === "idle") return;
       if (claimed.kind === "ended") { this.follow(claimed.id); continue; }
-      await this.give(claimed.brief);
+      if ((await this.give(claimed.brief)) === "ended") continue;
       return;
     }
   }
@@ -409,7 +409,7 @@ export class BotManagers {
    * Give a claimed brief to the bot's CamelRun v2 manager agent (`POST /v2/agents/:id/runs`).
    * Enforces `LocalEndUserCredits` (`spendLimitUsd` + `trackV2Run`, always `whileRunning: "queue"`).
    */
-  private async give(brief: any, resend = false): Promise<void> {
+  private async give(brief: any, resend = false): Promise<"ended" | "sent"> {
     const { db } = this.config;
     try {
       let spendLimitUsd: number | undefined;
@@ -422,7 +422,7 @@ export class BotManagers {
             [brief.id, message, JSON.stringify({ status: "failed", error: message })],
           );
           this.follow(brief.id);
-          return;
+          return "ended";
         }
         if (rem.enabled) spendLimitUsd = this.config.credits.gptSpendLimitUsd(rem.rawUsd);
       }
@@ -449,9 +449,11 @@ export class BotManagers {
       if (run?.id) {
         await db.query("update manager_briefs set v2_run_id = $2 where id = $1", [brief.id, run.id]).catch(() => {});
         if (this.config.credits && typeof this.config.credits.trackV2Run === "function") {
-          void this.config.credits.trackV2Run(run.id, brief.agent, brief.person, BUILDER_BUCKET).catch(error => {
+          try {
+            await this.config.credits.trackV2Run(run.id, brief.agent, brief.person, BUILDER_BUCKET);
+          } catch (error) {
             console.error(JSON.stringify({ type: "local_credit_manager_track_failed", brief: brief.id, run: run.id, error: (error as Error).message }));
-          });
+          }
         }
       }
       console.log(JSON.stringify({ type: resend ? "manager_brief_resent" : "manager_brief_sent", brief: brief.id, bot: brief.bot, agent: brief.agent, run: run?.id ?? null, person: brief.person }));
@@ -463,7 +465,7 @@ export class BotManagers {
         const message = (status === 402 && (code === "END_USER_CREDIT" || code === "insufficient_credits") ? this.config.dayUsed?.() : undefined) ?? (error as Error).message.slice(0, 500);
         await db.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'", [brief.id, message, JSON.stringify({ status: "failed", error: message })]);
         this.follow(brief.id);
-        return;
+        return "ended";
       }
       console.error(JSON.stringify({ type: "manager_brief_send_failed", brief: brief.id, error: (error as Error).message.slice(0, 300) }));
     }
@@ -471,6 +473,7 @@ export class BotManagers {
     const { rows: [current] } = await db.query("select error from manager_briefs where id = $1", [brief.id]);
     if (current?.error === MANAGER_STOP_REQUESTED) await this.undo(brief, "requested");
     else if (allowed !== "ok") await this.undo(brief, allowed);
+    return "sent";
   }
 
   private async undo(brief: { id: string; bot: string; agent: string; request: string }, why: "removed" | "requested") {
@@ -541,11 +544,11 @@ export class BotManagers {
         }
         if (row.resends < NEVER_TAKEN.resends) {
           const { rowCount } = await db.query("update manager_briefs set resends = resends + 1, sent_at = now() where id = $1 and state = 'sent' and resends = $2", [id, row.resends]);
-          if (rowCount) await this.give(row, true);
-          return false;
+          if (!rowCount || (await this.give(row, true)) !== "ended") return false;
+        } else {
+          await db.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'",
+            [id, NEVER_TAKEN.error, JSON.stringify({ status: "failed", error: NEVER_TAKEN.error })]);
         }
-        await db.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'",
-          [id, NEVER_TAKEN.error, JSON.stringify({ status: "failed", error: NEVER_TAKEN.error })]);
       } else if (record.state !== "completed") {
         const began = record.began ?? record.startedAt ?? new Date(row.sent_at ?? row.created_at).getTime();
         if (row.error === MANAGER_STOP_REQUESTED || (Number.isFinite(began) && Date.now() - began > MANAGER_OVERDUE_MS)) {
@@ -615,18 +618,30 @@ export class BotManagers {
         await db.query("update manager_briefs set state = 'undelivered' where id = $1 and state = 'ended'", [id]);
         return true;
       }
+      // Bump resends on transient delivery failure so openBriefIds rotates failing ended notices behind newer ones.
+      await db.query("update manager_briefs set resends = resends + 1 where id = $1 and state = 'ended'", [id]);
       return false;
     }
     await db.query("update manager_briefs set state = 'delivered', delivered_at = now() where id = $1 and state = 'ended'", [id]);
     return true;
   }
 
-  /** List open brief IDs prioritized so active (`sent`/`pending`) briefs are never starved by `ended` delivery retries. */
+  /** List open brief IDs bounded per bot so one bot's backlog cannot starve other bots' briefs or `ended` notices. */
   async openBriefIds(limit = 60): Promise<string[]> {
     const { rows } = await this.config.db.query<{ id: string }>(
-      `select id from manager_briefs
-       where state in ('pending', 'sent', 'ended')
-       order by case state when 'sent' then 0 when 'pending' then 1 else 2 end, created_at asc
+      `with ranked as (
+         select id, state, created_at, resends,
+           row_number() over (
+             partition by bot, state
+             order by case when state = 'ended' then resends else 0 end asc, created_at asc, id asc
+           ) as rn
+         from manager_briefs
+         where state in ('pending', 'sent', 'ended')
+       )
+       select id from ranked
+       where (state = 'pending' and rn = 1) or (state <> 'pending' and rn <= 5)
+       order by rn asc, case state when 'sent' then 0 when 'pending' then 1 else 2 end,
+         case when state = 'ended' then resends else 0 end asc, created_at asc, id asc
        limit $1`,
       [Math.max(1, Math.min(200, limit))],
     );

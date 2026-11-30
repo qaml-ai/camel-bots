@@ -332,3 +332,51 @@ test("weekly reward DM includes timely-paid rewards earned > 2 days before the d
   const { rows: allNotified } = await db.query("select key, notified_at is not null as notified from credit_rewards where user_id = $1", [maker]);
   assert.ok(allNotified.every(r => r.notified));
 });
+
+test("Rewards.sendNotices respects the notices cap on both immediate and weekly digest queries without starving due users", async () => {
+  await db.query("insert into credit_rewards_cursor(singleton, event_id) values (true, 0)");
+  const now = new Date("2026-11-29T12:00:00Z");
+  const sent: Array<{ user: string; kind?: string }> = [];
+  const boundedRewards = new Rewards({
+    db, credits, team: [], ...DEFAULT_REWARDS, now: () => now,
+    notices: { publicUrl: "https://bots.example", dm: async (user, _text, kind) => { sent.push({ user, kind }); } },
+  });
+
+  // 3 users with immediate (maker) rewards already granted and unnotified.
+  const immUsers = [await person(), await person(), await person()];
+  for (const [i, u] of immUsers.entries()) {
+    await db.query(
+      "insert into credit_rewards(key,user_id,kind,subject,credits,earned_at,granted_at) values($1,$2,'maker',$3,50,$4,$4)",
+      [`maker:s${i}`, u, `s${i}`, new Date(now.getTime() - (3 - i) * 60_000)],
+    );
+  }
+
+  // 2 users who are NOT due for a weekly digest yet (notified 1 day ago) + 3 users who ARE due (never notified).
+  const notDue = [await person(), await person()];
+  for (const [i, u] of notDue.entries()) {
+    await db.query("update users set rewards_notified_at = $2 where id = $1", [u, new Date(now.getTime() - 1 * DAY)]);
+    await db.query(
+      "insert into credit_rewards(key,user_id,kind,subject,credits,earned_at,granted_at) values($1,$2,'person',$3,10,$4,$4)",
+      [`person:${u}:nd${i}`, u, `nd${i}`, now],
+    );
+  }
+  const dueUsers = [await person(), await person(), await person()];
+  for (const [i, u] of dueUsers.entries()) {
+    await db.query(
+      "insert into credit_rewards(key,user_id,kind,subject,credits,earned_at,granted_at) values($1,$2,'person',$3,10,$4,$4)",
+      [`person:${u}:d${i}`, u, `d${i}`, now],
+    );
+  }
+
+  // Round 1 with notices: 2 sends at most 2 immediate + 2 due digest DMs (not starved by notDue users).
+  await boundedRewards.round({ notices: 2 });
+  assert.equal(sent.filter(d => d.kind === "reward_maker").length, 2);
+  assert.equal(sent.filter(d => d.kind === "reward_first").length, 2);
+  assert.ok(sent.every(d => !notDue.includes(d.user)));
+
+  // Round 2 with notices: 2 finishes the remaining 1 immediate + 1 due digest DM.
+  await boundedRewards.round({ notices: 2 });
+  assert.equal(sent.filter(d => d.kind === "reward_maker").length, 3);
+  assert.equal(sent.filter(d => d.kind === "reward_first").length, 3);
+  assert.equal(MONEY_CAPS.rewardNotices, 40);
+});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Db } from "../src/db.ts";
+import { limitHit } from "../src/ops/limit-hits.ts";
 import type { BotEvent, CommandEvent, ScheduleEvent } from "../src/types.ts";
 import { INBOX_ABANDON_BATCH, INBOX_SWEEP_BATCH, INBOX_SWEEP_MAX_BATCHES, WORKER_INBOX_LIMITS, handleWorkerQueue, runWorkerScheduled, scheduleDispatchItem, type WorkerEnv } from "../cloudflare-worker/src/index.ts";
 import type { WorkerQueueJob } from "../cloudflare-worker/src/request-scope.ts";
@@ -198,5 +199,138 @@ describe("event_inbox rows on Workers", () => {
     assert.match(capturedSql, /e\.attempts in \(\$6::int, \$6::int \+ 1\)/);
     assert.match(capturedSql, /e\.created_at > now\(\) - \$8 \* interval '1 millisecond'/);
     assert.equal(capturedParams?.[5], 2);
+  });
+
+  it("claimInboxSweep re-checks eligibility inside FOR UPDATE SKIP LOCKED, orders by bot_rank, and receives cross-wave botCounts", async () => {
+    const { queue } = makeQueue();
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const db = makeMockDb((sql, params) => {
+      if (sql.includes("row_number() over (partition by coalesce(e.events->0->>'bot', e.key)")) {
+        calls.push({ sql, params: params ?? [] });
+        if (calls.length === 1) {
+          return {
+            rows: Array.from({ length: INBOX_SWEEP_BATCH }, (_, i) => ({
+              key: `feed:noisy:${i}`,
+              events: [{ ...scheduleEvent(1), bot: i < 20 ? "bot-noisy" : `bot-${i}` }],
+            })),
+          };
+        }
+        return { rows: [] };
+      }
+      return { rows: [] };
+    });
+    const summary = await runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: NOW },
+      { INTERNAL_SECRET: "s", JOBS_QUEUE: queue },
+      undefined,
+      { db, now: () => NOW },
+    );
+    assert.deepEqual(summary.errors, []);
+    assert.equal(calls.length, 2);
+
+    // SQL checks: round-robin ordering and full eligibility re-check inside FOR UPDATE OF e SKIP LOCKED subquery.
+    const sweepSql = calls[0]!.sql;
+    assert.match(sweepSql, /order by r\.bot_rank asc, e\.due_at asc, e\.key asc/);
+    const lockSubquery = sweepSql.slice(sweepSql.indexOf("from ("));
+    assert.match(lockSubquery, /\(e\.session is null and e\.due_at <= now\(\)\)/);
+    assert.match(lockSubquery, /not exists \(select 1 from nodes n where n\.node = e\.node and n\.session = e\.session and n\.expires_at > now\(\)\)/);
+    assert.match(lockSubquery, /for update of e skip locked/);
+
+    // Wave 1 starts with empty prior counts; wave 2 carries wave 1's per-bot counts.
+    assert.deepEqual(calls[0]!.params[7], []);
+    assert.deepEqual(calls[0]!.params[8], []);
+    const priorBots = calls[1]!.params[7] as string[];
+    const priorCounts = calls[1]!.params[8] as number[];
+    const noisyIdx = priorBots.indexOf("bot-noisy");
+    assert.ok(noisyIdx >= 0, "wave 2 must receive bot-noisy count from wave 1");
+    assert.equal(priorCounts[noisyIdx], 20);
+  });
+
+  it("runWorkerScheduled and handleWorkerQueue drain scope.close() inline instead of pushing cleanup to ctx.waitUntil", async () => {
+    const makeGatedFlushDb = () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let started!: () => void;
+      const flushEntered = new Promise<void>((resolve) => { started = resolve; });
+      const db = {
+        async query(sql: string, params?: unknown[]) {
+          if (sql.includes("insert into ops_events") && params?.[0] === "limit_hits") {
+            started();
+            await gate;
+            return { rows: [{ id: 1, at: new Date(NOW) }], rowCount: 1 };
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        async connect() { return { query: async () => ({ rows: [], rowCount: 0 }), release() {} }; },
+        async end() {},
+      } as unknown as Db;
+      return { db, flushEntered, release };
+    };
+
+    // 1. runWorkerScheduled early return (GATEWAY_CRON_ENABLED="false") awaits scope.close() inline.
+    const disabledWaited: Promise<unknown>[] = [];
+    const disabledCtx = { waitUntil(p: Promise<unknown>) { disabledWaited.push(p); } };
+    const disabledGate = makeGatedFlushDb();
+    limitHit("rate:scheduled-disabled", "bot-wait", null, 1);
+    let disabledDone = false;
+    const disabledRun = runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: NOW },
+      { INTERNAL_SECRET: "s", GATEWAY_CRON_ENABLED: "false" },
+      disabledCtx,
+      { db: disabledGate.db, now: () => NOW },
+    ).then((s) => { disabledDone = true; return s; });
+    await disabledGate.flushEntered;
+    assert.equal(disabledDone, false, "early-return scheduled handler must await scope.close() inline");
+    assert.equal(disabledWaited.length, 0, "early-return scheduled handler must not call ctx.waitUntil");
+    disabledGate.release();
+    assert.deepEqual((await disabledRun).errors, []);
+    assert.equal(disabledDone, true);
+    assert.equal(disabledWaited.length, 0);
+
+    // 2. runWorkerScheduled main path awaits scope.close() inline even when ctx is provided.
+    const schedWaited: Promise<unknown>[] = [];
+    const schedCtx = { waitUntil(p: Promise<unknown>) { schedWaited.push(p); } };
+    const schedGate = makeGatedFlushDb();
+    limitHit("rate:scheduled-main", "bot-wait", null, 1);
+    let schedDone = false;
+    const schedRun = runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: NOW },
+      { INTERNAL_SECRET: "s", JOBS_QUEUE: makeQueue().queue },
+      schedCtx,
+      { db: schedGate.db, now: () => NOW },
+    ).then((s) => { schedDone = true; return s; });
+    await schedGate.flushEntered;
+    assert.equal(schedDone, false, "runWorkerScheduled must not resolve before scope.close() finishes");
+    assert.equal(schedWaited.length, 0, "runWorkerScheduled must not push scope.close() to ctx.waitUntil");
+    schedGate.release();
+    assert.deepEqual((await schedRun).errors, []);
+    assert.equal(schedDone, true);
+    assert.equal(schedWaited.length, 0);
+
+    // 3. handleWorkerQueue awaits scope.close() inline even when ctx is provided.
+    const queueWaited: Promise<unknown>[] = [];
+    const queueCtx = { waitUntil(p: Promise<unknown>) { queueWaited.push(p); } };
+    const queueGate = makeGatedFlushDb();
+    limitHit("rate:queue-main", "bot-wait", null, 1);
+    let queueDone = false;
+    const queueRun = handleWorkerQueue(
+      {
+        queue: "camel-bots-jobs",
+        messages: [{ id: "q-close", timestamp: new Date(NOW), body: { kind: "feeds_tick" }, attempts: 1, ack() {}, retry() {} }],
+        ackAll() {},
+        retryAll() {},
+      },
+      { INTERNAL_SECRET: "s" },
+      queueCtx,
+      { db: queueGate.db },
+    ).then((res) => { queueDone = true; return res; });
+    await queueGate.flushEntered;
+    assert.equal(queueDone, false, "handleWorkerQueue must not resolve before scope.close() finishes");
+    assert.equal(queueWaited.length, 0, "handleWorkerQueue must not push scope.close() to ctx.waitUntil");
+    queueGate.release();
+    const queueRes = await queueRun;
+    assert.equal(queueDone, true);
+    assert.equal(queueRes.acked, 1);
+    assert.equal(queueWaited.length, 0);
   });
 });

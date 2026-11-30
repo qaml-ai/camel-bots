@@ -22,7 +22,7 @@
 //   POST   /v1/shards/:id/import
 
 import { DurableObject } from "cloudflare:workers";
-import { parsePositiveInt, ShardQuotaTracker } from "./shard-quota.ts";
+import { checkStorageCeiling, DEFAULT_MAX_STORAGE_BYTES, parsePositiveInt, ShardQuotaTracker, SQLITE_CAP_ENFORCEMENT, type QuotaCheckOptions } from "./shard-quota.ts";
 import { attachExecWebSocket, type ExecuteResult } from "./quickjs-engine.ts";
 
 export interface BotShardEnv {
@@ -41,7 +41,7 @@ export interface BotShardEnv {
   WORKERD_EVENT_MAX_ROWS_READ?: string;
 }
 
-export const DEFAULT_MAX_STORAGE_BYTES = 400 * 1024 * 1024; // 400 MiB (matches LocalDatabase.DEFAULT_LIMITS.maxBytes)
+export { DEFAULT_MAX_STORAGE_BYTES };
 const MAX_TRANSACTIONS = 16;
 const MAX_ROWS = 10_000;
 const MAX_RESULT_BYTES = 4 * 1024 * 1024;
@@ -433,13 +433,20 @@ function isNameToken(t: SqlToken | undefined): t is SqlToken {
   return !!t && (t.kind === "word" || t.kind === "ident");
 }
 
+// SQLite accepts single-quoted string literals in table/schema/object-name positions
+// (e.g. `DELETE FROM '_camel_deliveries'`, `CREATE TABLE 'temp'.t ...`), so qualified-name
+// checks MUST unquote and inspect `string` tokens too.
+function isObjectNameToken(t: SqlToken | undefined): t is SqlToken {
+  return !!t && (t.kind === "word" || t.kind === "ident" || t.kind === "string");
+}
+
 function readQualifiedName(
   tokens: SqlToken[],
   idx: number,
 ): { schema: string | null; name: string; nextIdx: number } | null {
   const first = tokens[idx];
-  if (!isNameToken(first)) return null;
-  if (tokens[idx + 1]?.kind === "punct" && tokens[idx + 1]?.raw === "." && isNameToken(tokens[idx + 2])) {
+  if (!isObjectNameToken(first)) return null;
+  if (tokens[idx + 1]?.kind === "punct" && tokens[idx + 1]?.raw === "." && isObjectNameToken(tokens[idx + 2])) {
     return { schema: first.raw, name: tokens[idx + 2]!.raw, nextIdx: idx + 3 };
   }
   return { schema: null, name: first.raw, nextIdx: idx + 1 };
@@ -803,13 +810,51 @@ export function checkSqlStatement(
   while (tokens.at(-1)?.kind === "punct" && tokens.at(-1)?.raw === ";") tokens.pop();
   if (tokens.length === 0) throw new Error("Empty SQL");
 
-  // Refuse multiple statements in one call (allowing BEGIN...END inside triggers / CASE...END).
-  let depth = 0;
-  for (const tok of tokens) {
-    if (tok.kind === "word" && (tok.upper === "BEGIN" || tok.upper === "CASE")) depth++;
-    else if (tok.kind === "word" && tok.upper === "END") depth = Math.max(0, depth - 1);
-    else if (tok.kind === "punct" && tok.raw === ";" && depth === 0) {
-      throw new Error("Run one statement per call");
+  // Refuse multiple statements in one call.
+  // Only `CREATE [TEMP|TEMPORARY] TRIGGER` (optionally prefixed with `EXPLAIN [QUERY PLAN]`)
+  // can legally contain inner `;` tokens inside its single top-level `BEGIN ... END` body.
+  const headIdx = effectiveStatementHeadIdx(tokens, 0);
+  const isCreateTrigger =
+    tokens[headIdx]?.kind === "word" &&
+    tokens[headIdx]!.upper === "CREATE" &&
+    ((tokens[headIdx + 1]?.kind === "word" && tokens[headIdx + 1]!.upper === "TRIGGER") ||
+      (tokens[headIdx + 1]?.kind === "word" &&
+        (tokens[headIdx + 1]!.upper === "TEMP" || tokens[headIdx + 1]!.upper === "TEMPORARY") &&
+        tokens[headIdx + 2]?.kind === "word" &&
+        tokens[headIdx + 2]!.upper === "TRIGGER"));
+  if (!isCreateTrigger) {
+    for (const tok of tokens) {
+      if (tok.kind === "punct" && tok.raw === ";") {
+        throw new Error("Run one statement per call");
+      }
+    }
+  } else {
+    let inTriggerBody = false;
+    let triggerBodyClosed = false;
+    let caseDepth = 0;
+    let parenDepth = 0;
+    for (const tok of tokens) {
+      if (!inTriggerBody) {
+        if (tok.kind === "punct" && tok.raw === "(") parenDepth++;
+        else if (tok.kind === "punct" && tok.raw === ")") parenDepth = Math.max(0, parenDepth - 1);
+        else if (!triggerBodyClosed && parenDepth === 0 && tok.kind === "word" && tok.upper === "BEGIN") {
+          inTriggerBody = true;
+        } else if (tok.kind === "punct" && tok.raw === ";") {
+          throw new Error("Run one statement per call");
+        }
+      } else {
+        if (tok.kind === "word" && tok.upper === "CASE") {
+          caseDepth++;
+        } else if (tok.kind === "word" && tok.upper === "END") {
+          if (caseDepth > 0) caseDepth--;
+          else {
+            inTriggerBody = false;
+            triggerBodyClosed = true;
+          }
+        } else if (tok.kind === "punct" && tok.raw === ";" && caseDepth > 0) {
+          throw new Error("Run one statement per call");
+        }
+      }
     }
   }
 
@@ -1153,6 +1198,7 @@ const DELIVERIES_PRUNE_SQL =
 interface StagedOp {
   sql: string;
   params: SqlParamValue[];
+  rowsWritten: number;
 }
 
 export class NativeSqlSession {
@@ -1162,6 +1208,7 @@ export class NativeSqlSession {
   private readonly maxStorageBytes: number;
   private readonly directWrites: boolean;
   private readonly quota: ShardQuotaTracker | undefined;
+  private readonly quotaLimits?: QuotaCheckOptions;
   private readonly pendingOps: StagedOp[] = [];
   private readonly savepoints: number[] = [];
   private brokenError: Error | null = null;
@@ -1169,6 +1216,7 @@ export class NativeSqlSession {
   private stmts = 0;
   private rowsRead = 0;
   private rowsWritten = 0;
+  private stagedRowsWritten = 0;
   private dryRowsWritten = 0;
   private deliveryRowsWritten = 0;
 
@@ -1180,14 +1228,16 @@ export class NativeSqlSession {
       maxStorageBytes?: number;
       directWrites?: boolean;
       quota?: ShardQuotaTracker;
+      quotaLimits?: QuotaCheckOptions;
     } = {},
   ) {
     this.storage = storage;
     this.readOnly = opts.readOnly === true;
     this.trusted = opts.trusted === true;
-    this.maxStorageBytes = opts.maxStorageBytes ?? DEFAULT_MAX_STORAGE_BYTES;
+    this.maxStorageBytes = Math.min(opts.maxStorageBytes ?? DEFAULT_MAX_STORAGE_BYTES, DEFAULT_MAX_STORAGE_BYTES);
     this.directWrites = opts.directWrites === true;
     this.quota = opts.quota;
+    this.quotaLimits = opts.quotaLimits;
   }
 
   stats(): {
@@ -1213,22 +1263,37 @@ export class NativeSqlSession {
   ): void {
     const read = cursor.rowsRead;
     const written = cursor.rowsWritten;
-    if (Number.isFinite(read) && read > 0) {
-      this.rowsRead += read;
-      if (checkReadQuota) this.quota?.checkAfterRead(this.rowsRead);
-    }
     if (Number.isFinite(written) && written > 0) {
       if (writeBucket === "committed") this.rowsWritten += written;
       else if (writeBucket === "dry") this.dryRowsWritten += written;
       else this.deliveryRowsWritten += written;
     }
+    if (Number.isFinite(read) && read > 0) {
+      this.rowsRead += read;
+      if (checkReadQuota) this.quota?.checkAfterRead(this.rowsRead, this.quotaLimits);
+    }
   }
 
-  private checkStorageCap(): void {
-    const currentBytes = this.storage.sql.databaseSize;
-    if (currentBytes >= this.maxStorageBytes) {
-      throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
+  private recomputeStagedRowsWritten(): void {
+    let total = 0;
+    for (const op of this.pendingOps) total += op.rowsWritten;
+    this.stagedRowsWritten = total;
+  }
+
+  private checkStorageCap(afterWrite = false): void {
+    const bytes = this.storage.sql.databaseSize;
+    const tieredStorage = Boolean(
+      this.quota &&
+      this.quotaLimits &&
+      (this.quotaLimits.capacityLabel !== undefined || this.quotaLimits.enforceCaps !== undefined),
+    );
+    const hardLimit = tieredStorage ? DEFAULT_MAX_STORAGE_BYTES : this.maxStorageBytes;
+    // At Scale a write may finish exactly at the hard ceiling. Its final size is reported after commit.
+    if (this.maxStorageBytes < DEFAULT_MAX_STORAGE_BYTES || bytes > DEFAULT_MAX_STORAGE_BYTES
+      || (!afterWrite && bytes === DEFAULT_MAX_STORAGE_BYTES)) {
+      this.quota?.checkStorageBytes(bytes, this.maxStorageBytes, this.quotaLimits);
     }
+    checkStorageCeiling(bytes, hardLimit, afterWrite, this.quotaLimits);
   }
 
   private execStatementInternal(
@@ -1342,12 +1407,13 @@ export class NativeSqlSession {
       return { changes: 0, lastInsertRowid: null };
     }
 
-    this.quota?.checkBeforeWrite(this.rowsWritten);
+    this.quota?.checkBeforeWrite(this.rowsWritten + this.stagedRowsWritten, this.quotaLimits);
 
     // Direct-write fast path (used on Cloudflare DOs when outside an explicit ctx.sql.transaction()):
     // executes 1x directly against DO SQLite with zero O(N^2) runDry() replay amplification.
     if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length === 0) {
-      return this.storage.transactionSync(() => {
+      let wroteInTx = false;
+      const res = this.storage.transactionSync(() => {
         this.checkStorageCap();
         const cursor = this.execStatementInternal(sql, params);
         try {
@@ -1355,10 +1421,8 @@ export class NativeSqlSession {
         } finally {
           this.recordCursor(cursor, "committed", true);
         }
-        if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-          throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-        }
-        if (cursor.rowsWritten > 0) this.directWrote = true;
+        this.checkStorageCap(true);
+        if (cursor.rowsWritten > 0) wroteInTx = true;
         const metaCursor = this.storage.sql.exec(
           "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
         );
@@ -1372,8 +1436,11 @@ export class NativeSqlSession {
         const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
         return { changes, lastInsertRowid };
       });
+      if (wroteInTx) this.directWrote = true;
+      return res;
     }
 
+    let stagedWritten = 0;
     const res = this.runDry(() => {
       this.replayPending();
       this.checkStorageCap();
@@ -1382,10 +1449,11 @@ export class NativeSqlSession {
         cursor.toArray();
       } finally {
         this.recordCursor(cursor, "dry", true);
+        if (Number.isFinite(cursor.rowsWritten) && cursor.rowsWritten > 0) {
+          stagedWritten = cursor.rowsWritten;
+        }
       }
-      if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-        throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-      }
+      this.checkStorageCap(true);
       const metaCursor = this.storage.sql.exec(
         "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
       );
@@ -1400,7 +1468,8 @@ export class NativeSqlSession {
       return { changes, lastInsertRowid };
     });
 
-    this.pendingOps.push({ sql, params });
+    this.pendingOps.push({ sql, params, rowsWritten: stagedWritten });
+    this.stagedRowsWritten += stagedWritten;
     return res;
   }
 
@@ -1424,9 +1493,10 @@ export class NativeSqlSession {
     }
 
     if (isWrite) {
-      this.quota?.checkBeforeWrite(this.rowsWritten);
+      this.quota?.checkBeforeWrite(this.rowsWritten + this.stagedRowsWritten, this.quotaLimits);
       if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length === 0) {
-        return this.storage.transactionSync(() => {
+        let wroteInTx = false;
+        const res = this.storage.transactionSync(() => {
           this.checkStorageCap();
           const cursor = this.execStatementInternal(sql, params);
           let collected: Record<string, unknown>[];
@@ -1435,15 +1505,16 @@ export class NativeSqlSession {
           } finally {
             this.recordCursor(cursor, "committed", true);
           }
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
-          if (cursor.rowsWritten > 0) this.directWrote = true;
+          this.checkStorageCap(true);
+          if (cursor.rowsWritten > 0) wroteInTx = true;
           return collected;
         });
+        if (wroteInTx) this.directWrote = true;
+        return res;
       }
     }
 
+    let stagedWritten = 0;
     const rows = this.runDry(() => {
       this.replayPending();
       if (isWrite) this.checkStorageCap();
@@ -1453,15 +1524,17 @@ export class NativeSqlSession {
         collected = this.collectRows(cursor);
       } finally {
         this.recordCursor(cursor, "dry", true);
+        if (isWrite && Number.isFinite(cursor.rowsWritten) && cursor.rowsWritten > 0) {
+          stagedWritten = cursor.rowsWritten;
+        }
       }
-      if (isWrite && this.storage.sql.databaseSize > this.maxStorageBytes) {
-        throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-      }
+      if (isWrite) this.checkStorageCap(true);
       return collected;
     });
 
     if (isWrite) {
-      this.pendingOps.push({ sql, params });
+      this.pendingOps.push({ sql, params, rowsWritten: stagedWritten });
+      this.stagedRowsWritten += stagedWritten;
     }
     return rows;
   }
@@ -1477,7 +1550,8 @@ export class NativeSqlSession {
 
     // Direct atomic batch path (1x execution inside a single transactionSync, zero runDry replays).
     if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length === 0) {
-      return this.storage.transactionSync(() => {
+      let wroteInTx = false;
+      const res = this.storage.transactionSync(() => {
         const out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }> = [];
         for (const item of statements) {
           const { isWrite, readOnlyNoop } = checkSqlStatement(item.sql, this.readOnly, {
@@ -1491,7 +1565,7 @@ export class NativeSqlSession {
           const params = decodeSqlParams(item.params ?? []);
           this.stmts++;
           if (isWrite) {
-            this.quota?.checkBeforeWrite(this.rowsWritten);
+            this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
             this.checkStorageCap();
           }
           const cursor = this.execStatementInternal(item.sql, params);
@@ -1502,10 +1576,8 @@ export class NativeSqlSession {
             this.recordCursor(cursor, isWrite ? "committed" : "dry", true);
           }
           if (isWrite) {
-            if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-              throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-            }
-            if (cursor.rowsWritten > 0) this.directWrote = true;
+            this.checkStorageCap(true);
+            if (cursor.rowsWritten > 0) wroteInTx = true;
             const metaCursor = this.storage.sql.exec(
               "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
             );
@@ -1524,6 +1596,8 @@ export class NativeSqlSession {
         }
         return out;
       });
+      if (wroteInTx) this.directWrote = true;
+      return res;
     }
 
     const runAll = (): {
@@ -1532,6 +1606,7 @@ export class NativeSqlSession {
     } => {
       const out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }> = [];
       const newWrites: StagedOp[] = [];
+      let batchStagedWrites = 0;
       for (const item of statements) {
         const { isWrite, readOnlyNoop } = checkSqlStatement(item.sql, this.readOnly, {
           trusted: this.trusted,
@@ -1543,18 +1618,22 @@ export class NativeSqlSession {
         }
         const params = decodeSqlParams(item.params ?? []);
         this.stmts++;
-        if (isWrite) this.checkStorageCap();
+        if (isWrite) {
+          this.quota?.checkBeforeWrite(this.rowsWritten + this.stagedRowsWritten + batchStagedWrites, this.quotaLimits);
+          this.checkStorageCap();
+        }
         const cursor = this.execStatementInternal(item.sql, params);
         let rows: Record<string, unknown>[];
         try {
           rows = this.collectRows(cursor);
         } finally {
-          this.recordCursor(cursor, "dry");
+          this.recordCursor(cursor, "dry", true);
         }
         if (isWrite) {
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
+          this.checkStorageCap(true);
+          const opRowsWritten =
+            Number.isFinite(cursor.rowsWritten) && cursor.rowsWritten > 0 ? cursor.rowsWritten : 0;
+          batchStagedWrites += opRowsWritten;
           const metaCursor = this.storage.sql.exec(
             "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
           );
@@ -1566,7 +1645,7 @@ export class NativeSqlSession {
           }
           const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
           const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
-          newWrites.push({ sql: item.sql, params });
+          newWrites.push({ sql: item.sql, params, rowsWritten: opRowsWritten });
           out.push({ rows, changes, lastInsertRowid });
         } else {
           out.push({ rows, changes: 0, lastInsertRowid: null });
@@ -1581,6 +1660,7 @@ export class NativeSqlSession {
     });
     for (const op of newWrites) {
       this.pendingOps.push(op);
+      this.stagedRowsWritten += op.rowsWritten;
     }
     return out;
   }
@@ -1607,25 +1687,26 @@ export class NativeSqlSession {
     // In directWrites mode, flush the outermost explicit transaction immediately so subsequent
     // statements execute 1x directly without replaying committed transaction ops.
     if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length > 0) {
-      this.quota?.checkBeforeWrite(this.rowsWritten);
+      let wroteInTx = false;
       try {
         this.storage.transactionSync(() => {
           this.checkStorageCap();
           for (const op of this.pendingOps) {
+            this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
             const cursor = this.execStatementInternal(op.sql, op.params);
             try {
               cursor.toArray();
             } finally {
-              this.recordCursor(cursor, "committed");
+              this.recordCursor(cursor, "committed", true);
             }
-            if (cursor.rowsWritten > 0) this.directWrote = true;
+            if (cursor.rowsWritten > 0) wroteInTx = true;
           }
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
+          this.checkStorageCap(true);
         });
+        if (wroteInTx) this.directWrote = true;
       } finally {
         this.pendingOps.length = 0;
+        this.stagedRowsWritten = 0;
       }
     }
     return null;
@@ -1643,6 +1724,7 @@ export class NativeSqlSession {
     }
     this.pendingOps.length = this.savepoints[level - 1]!;
     this.savepoints.length = level - 1;
+    this.recomputeStagedRowsWritten();
     return null;
   }
 
@@ -1694,36 +1776,6 @@ export class NativeSqlSession {
   }
 
   /**
-   * Records a delivery key alone into `_camel_deliveries` after a failed handler's writes are rolled back,
-   * while still holding the DO execution lock so any queued replay skips immediately.
-   */
-  recordDelivery(
-    delivery: string,
-    options?: {
-      deliveriesReady?: boolean;
-      onDeliveriesReady?: () => void;
-      pruneDeliveries?: boolean;
-      onDeliveriesPruned?: (now: number) => void;
-    },
-  ): boolean {
-    if (this.readOnly) return false;
-    let initializedDeliveries = false;
-    let prunedDeliveriesAt: number | null = null;
-    this.storage.transactionSync(() => {
-      const res = this.persistDeliveryInTx(delivery, options);
-      initializedDeliveries = res.initializedDeliveries;
-      prunedDeliveriesAt = res.prunedDeliveriesAt;
-    });
-    if (initializedDeliveries) {
-      options?.onDeliveriesReady?.();
-    }
-    if (prunedDeliveriesAt !== null) {
-      options?.onDeliveriesPruned?.(prunedDeliveriesAt);
-    }
-    return true;
-  }
-
-  /**
    * Atomically commits all staged writes (and optional delivery key into `_camel_deliveries`) for this event
    * in a single synchronous SQLite transaction.
    * Any nested `ctx.sql.transaction()` left open by the handler is rolled back first (matching LocalDatabase).
@@ -1748,6 +1800,7 @@ export class NativeSqlSession {
     if (this.savepoints.length > 0) {
       this.pendingOps.length = this.savepoints[0]!;
       this.savepoints.length = 0;
+      this.recomputeStagedRowsWritten();
     }
     const delivery = options?.delivery;
     let wrote = this.directWrote;
@@ -1764,22 +1817,23 @@ export class NativeSqlSession {
         if (this.pendingOps.length > 0) {
           this.checkStorageCap();
           for (const op of this.pendingOps) {
+            this.quota?.checkBeforeWrite(this.rowsWritten, this.quotaLimits);
             const cursor = this.execStatementInternal(op.sql, op.params);
             try {
               cursor.toArray();
             } finally {
-              this.recordCursor(cursor, "committed");
+              this.recordCursor(cursor, "committed", true);
             }
             if (cursor.rowsWritten > 0) wrote = true;
           }
-          if (this.storage.sql.databaseSize > this.maxStorageBytes) {
-            throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
-          }
+          this.checkStorageCap(true);
         }
         if (delivery && (!this.directWrites || wrote)) {
           const res = this.persistDeliveryInTx(delivery, options);
           if (res.initializedDeliveries) initializedDeliveries = true;
           if (res.prunedDeliveriesAt !== null) prunedDeliveriesAt = res.prunedDeliveriesAt;
+          // Delivery bookkeeping protects already-committed writes from being replayed.
+          checkStorageCeiling(this.storage.sql.databaseSize, DEFAULT_MAX_STORAGE_BYTES, true, this.quotaLimits);
           deliveryRecorded = true;
         } else if (delivery) {
           deliveryRecorded = true;
@@ -1794,14 +1848,49 @@ export class NativeSqlSession {
     } finally {
       this.pendingOps.length = 0;
       this.savepoints.length = 0;
+      this.stagedRowsWritten = 0;
     }
     return { wrote, deliveryRecorded };
+  }
+
+  /** Whether any write has already committed directly to DO SQLite during this event and cannot be rolled back by `abortAll()`. */
+  hasCommittedWrites(): boolean {
+    return this.directWrote;
+  }
+
+  /**
+   * Persists a delivery receipt into `_camel_deliveries` without committing any staged writes.
+   * Used when an event fails after direct writes already committed so queued replays cannot repeat them.
+   */
+  recordDelivery(options: {
+    delivery: string;
+    deliveriesReady?: boolean;
+    onDeliveriesReady?: () => void;
+    pruneDeliveries?: boolean;
+    onDeliveriesPruned?: (now: number) => void;
+  }): boolean {
+    if (this.readOnly) return false;
+    let initializedDeliveries = false;
+    let prunedDeliveriesAt: number | null = null;
+    this.storage.transactionSync(() => {
+      const res = this.persistDeliveryInTx(options.delivery, options);
+      if (res.initializedDeliveries) initializedDeliveries = true;
+      if (res.prunedDeliveriesAt !== null) prunedDeliveriesAt = res.prunedDeliveriesAt;
+    });
+    if (initializedDeliveries) {
+      options.onDeliveriesReady?.();
+    }
+    if (prunedDeliveriesAt !== null) {
+      options.onDeliveriesPruned?.(prunedDeliveriesAt);
+    }
+    return true;
   }
 
   /** Discards all staged uncommitted writes and open savepoints. */
   abortAll(): void {
     this.pendingOps.length = 0;
     this.savepoints.length = 0;
+    this.stagedRowsWritten = 0;
   }
 }
 
@@ -2288,6 +2377,224 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     return work;
   }
 
+  private recordDeliveryUnderLock(sqlSession: NativeSqlSession, delivery: string): boolean {
+    const now = Date.now();
+    const shouldPrune =
+      this.lastDeliveryPruneAt === 0 ||
+      this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
+      now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
+    const recorded = sqlSession.recordDelivery({
+      delivery,
+      deliveriesReady: this.deliveriesReady,
+      onDeliveriesReady: () => {
+        this.deliveriesReady = true;
+      },
+      pruneDeliveries: shouldPrune,
+      onDeliveriesPruned: (prunedAt) => {
+        this.lastDeliveryPruneAt = prunedAt;
+        this.deliveryWritesSincePrune = 0;
+      },
+    });
+    if (recorded) {
+      this.rememberDelivery(delivery);
+      if (!shouldPrune) this.deliveryWritesSincePrune++;
+    }
+    return recorded;
+  }
+
+  /**
+   * Builds the per-event execution hooks (`onBeforeExecute`, `onAfterExecute`, `interceptTool`, `onCleanup`)
+   * passed to `attachExecWebSocket`. Extracted so unit tests can exercise the real DO turn lock and SQL
+   * session lifecycle directly under Node without mocking Cloudflare's `WebSocketPair`.
+   */
+  createExecSession(opts: {
+    nativeSql: boolean;
+    readOnly: boolean;
+    maxStorageBytes: number;
+    delivery?: string;
+    directWrites: boolean;
+    memoryLimitBytes?: number;
+    quotaLimits?: QuotaCheckOptions;
+  }): Parameters<typeof attachExecWebSocket>[1] {
+    const { nativeSql, readOnly, maxStorageBytes, delivery, directWrites, memoryLimitBytes, quotaLimits } = opts;
+    const sqlSession = nativeSql
+      ? new NativeSqlSession(this.ctx.storage, {
+          readOnly,
+          maxStorageBytes,
+          directWrites,
+          quota: this.quota.enabledFor(quotaLimits) ? this.quota : undefined,
+          quotaLimits,
+        })
+      : null;
+
+    let releaseTurn: (() => void) | null = null;
+    const needsWriteTurn = Boolean(sqlSession && !readOnly);
+
+    return {
+      memoryLimitBytes,
+      onBeforeExecute: needsWriteTurn
+        ? async (signal, notifyQueued) => {
+            if (this.turnDepth > 0) notifyQueued();
+            releaseTurn = await this.acquireTurn();
+            if (signal.aborted) return;
+            if (delivery && this.hasDelivery(delivery)) {
+              // Include a legacy-compatible no-op prelude result alongside `alreadyDelivered: true` so older
+              // control-plane callers during a rolling deploy (which ignore `alreadyDelivered` and parse
+              // `output[returned.index]`) treat the short-circuit as a clean no-op with `deliveryRecorded: true`
+              // instead of throwing "The sandbox returned no result".
+              return {
+                output: [JSON.stringify({ ok: true, handled: false })],
+                truncated: false,
+                returned: { index: 0, json: true, truncated: false },
+                cpuMs: 0,
+                deliveryRecorded: true,
+                alreadyDelivered: true,
+              };
+            }
+          }
+        : undefined,
+      onAfterExecute: sqlSession
+        ? (outcome) => {
+            try {
+              if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
+                sqlSession.abortAll();
+                // In directWrites mode, SQL writes executed outside an open transaction already committed to DO SQLite
+                // and cannot be rolled back by `abortAll()`. Record the delivery receipt atomically under the same DO
+                // lock BEFORE releasing the turn so a queued duplicate cannot acquire the lock and repeat the mutation.
+                if (!readOnly && delivery && sqlSession.hasCommittedWrites()) {
+                  try {
+                    const recorded = this.recordDeliveryUnderLock(sqlSession, delivery);
+                    if (recorded && outcome.ok) outcome.result.deliveryRecorded = true;
+                  } catch {
+                    // Keep original failure outcome intact; caller's fallback delivery path will still run.
+                  }
+                }
+              } else {
+                const now = Date.now();
+                const shouldPrune =
+                  this.lastDeliveryPruneAt === 0 ||
+                  this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
+                  now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
+                let wrote = false;
+                let deliveryRecorded = false;
+                try {
+                  ({ wrote, deliveryRecorded } = sqlSession.commitEvent(
+                    delivery
+                      ? {
+                          delivery,
+                          deliveriesReady: this.deliveriesReady,
+                          onDeliveriesReady: () => {
+                            this.deliveriesReady = true;
+                          },
+                          pruneDeliveries: shouldPrune,
+                          onDeliveriesPruned: (prunedAt) => {
+                            this.lastDeliveryPruneAt = prunedAt;
+                            this.deliveryWritesSincePrune = 0;
+                          },
+                        }
+                      : undefined,
+                  ));
+                } catch (commitErr) {
+                  if (delivery && sqlSession.hasCommittedWrites()) {
+                    try {
+                      this.recordDeliveryUnderLock(sqlSession, delivery);
+                    } catch {
+                      // Best-effort under lock before propagating the commit failure.
+                    }
+                  }
+                  throw commitErr;
+                }
+                if (delivery && deliveryRecorded) {
+                  this.rememberDelivery(delivery);
+                  if (!shouldPrune && wrote) this.deliveryWritesSincePrune++;
+                }
+                if (wrote) outcome.result.sqlWrote = true;
+                if (deliveryRecorded) outcome.result.deliveryRecorded = true;
+              }
+            } finally {
+              const stats = sqlSession.stats();
+              if (this.quota.enabledFor(quotaLimits)) {
+                this.quota.recordEvent(
+                  stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten,
+                  stats.rowsRead,
+                  quotaLimits,
+                );
+              }
+              const bytes = this.ctx.storage.sql.databaseSize;
+              if (this.quota.enabledFor(quotaLimits)) {
+                if (quotaLimits) {
+                  this.quota.checkStorageBytes(bytes, maxStorageBytes, { ...quotaLimits, enforceCaps: false });
+                }
+                const report = outcome.ok ? outcome.result : outcome.extras;
+                const caps = this.quota.drainObservations(quotaLimits);
+                const warnings = this.quota.drainWarnings(quotaLimits);
+                if (caps.length) report.capsObserved = caps;
+                if (warnings.length) report.warningObserved = warnings;
+              }
+              if (outcome.ok) {
+                outcome.result.databaseSizeBytes = bytes;
+                outcome.result.sqlStats = stats;
+              }
+            }
+          }
+        : undefined,
+      interceptTool: sqlSession
+        ? (name, rawArgs) => {
+            const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
+              string,
+              unknown
+            >;
+            if (args.shared !== true) {
+              if (name === "sql_exec") {
+                return sqlSession.exec(
+                  String(args.sql ?? ""),
+                  Array.isArray(args.params) ? args.params : [],
+                );
+              }
+              if (name === "sql_query") {
+                return sqlSession.query(
+                  String(args.sql ?? ""),
+                  Array.isArray(args.params) ? args.params : [],
+                );
+              }
+              if (name === "sql_batch") {
+                const stmts = Array.isArray(args.statements) ? args.statements : [];
+                return sqlSession.batch(
+                  stmts.map((s) => {
+                    const item = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
+                    return {
+                      sql: String(item.sql ?? ""),
+                      params: Array.isArray(item.params) ? item.params : [],
+                    };
+                  }),
+                );
+              }
+              if (name === "sql_begin") {
+                return sqlSession.begin();
+              }
+              if (name === "sql_commit") {
+                const depth = typeof args.depth === "number" ? args.depth : undefined;
+                return sqlSession.commit(depth);
+              }
+              if (name === "sql_rollback") {
+                const depth = typeof args.depth === "number" ? args.depth : undefined;
+                return sqlSession.rollback(depth);
+              }
+            }
+            return undefined;
+          }
+        : undefined,
+      onCleanup: () => {
+        sqlSession?.abortAll();
+        if (releaseTurn) {
+          const fn = releaseTurn;
+          releaseTurn = null;
+          fn();
+        }
+      },
+    };
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -2302,11 +2609,19 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         await this.ensureHydratedFromR2(shardParam);
       }
       const readOnly = url.searchParams.get("readOnly") === "1";
-      const maxStorageParam = Number(url.searchParams.get("maxStorageBytes") ?? "");
-      const maxStorageBytes =
-        Number.isFinite(maxStorageParam) && maxStorageParam > 0
-          ? Math.floor(maxStorageParam)
-          : DEFAULT_MAX_STORAGE_BYTES;
+      const limitParam = (key: string) => parsePositiveInt(url.searchParams.get(key) ?? undefined);
+      const maxStorageBytes = Math.min(limitParam("maxStorageBytes") || DEFAULT_MAX_STORAGE_BYTES, DEFAULT_MAX_STORAGE_BYTES);
+      const enforceParam = url.searchParams.get("enforceCaps");
+      const enforceCaps = enforceParam === "1" ? true : enforceParam === "0" ? false : SQLITE_CAP_ENFORCEMENT;
+      const quotaLimits: QuotaCheckOptions = {
+        maxDailyRowsWritten: limitParam("maxDailyRowsWritten"),
+        maxDailyRowsRead: limitParam("maxDailyRowsRead"),
+        maxEventRowsRead: limitParam("maxEventRowsRead"),
+        maxStorageBytes,
+        ...(enforceParam !== null ? { enforceCaps } : {}),
+        capacityLabel: url.searchParams.get("capacityLabel") || undefined,
+        observations: { limits: [], warnings: [] },
+      };
       const memParam = Number(url.searchParams.get("memoryLimitBytes") ?? "");
       const memoryLimitBytes =
         Number.isFinite(memParam) && memParam > 0 ? Math.floor(memParam) : undefined;
@@ -2320,174 +2635,22 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
             ? false
             : this.env.WORKERD_DIRECT_WRITES === "1";
 
-      const sqlSession = nativeSql
-        ? new NativeSqlSession(this.ctx.storage, {
-            readOnly,
-            maxStorageBytes,
-            directWrites,
-            quota: this.quota.enabled ? this.quota : undefined,
-          })
-        : null;
-
-      let releaseTurn: (() => void) | null = null;
-      const needsWriteTurn = Boolean(sqlSession && !readOnly);
-
       const pair = new WebSocketPair();
       const client = pair[0];
       const server = pair[1];
 
-      attachExecWebSocket(server, {
-        memoryLimitBytes,
-        onBeforeExecute: needsWriteTurn
-          ? async (signal, notifyQueued) => {
-              if (this.turnDepth > 0) notifyQueued();
-              releaseTurn = await this.acquireTurn();
-              if (signal.aborted) return;
-              if (delivery && this.hasDelivery(delivery)) {
-                return {
-                  output: [],
-                  truncated: false,
-                  cpuMs: 0,
-                  alreadyDelivered: true,
-                };
-              }
-            }
-          : undefined,
-        onAfterExecute: sqlSession
-          ? (outcome) => {
-              if (!outcome.ok || readOnly) {
-                sqlSession.abortAll();
-              } else if (shouldRollbackFromResult(outcome.result)) {
-                sqlSession.abortAll();
-                if (delivery) {
-                  const now = Date.now();
-                  const shouldPrune =
-                    this.lastDeliveryPruneAt === 0 ||
-                    this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
-                    now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
-                  try {
-                    const deliveryRecorded = sqlSession.recordDelivery(delivery, {
-                      deliveriesReady: this.deliveriesReady,
-                      onDeliveriesReady: () => {
-                        this.deliveriesReady = true;
-                      },
-                      pruneDeliveries: shouldPrune,
-                      onDeliveriesPruned: (prunedAt) => {
-                        this.lastDeliveryPruneAt = prunedAt;
-                        this.deliveryWritesSincePrune = 0;
-                      },
-                    });
-                    if (deliveryRecorded) {
-                      this.rememberDelivery(delivery);
-                      if (!shouldPrune) this.deliveryWritesSincePrune++;
-                      outcome.result.deliveryRecorded = true;
-                    }
-                  } catch {
-                    // Fall back to Dispatcher's delivery recording without masking the handler's own error.
-                  }
-                }
-              } else {
-                const now = Date.now();
-                const shouldPrune =
-                  this.lastDeliveryPruneAt === 0 ||
-                  this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
-                  now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
-                const { wrote, deliveryRecorded } = sqlSession.commitEvent(
-                  delivery
-                    ? {
-                        delivery,
-                        deliveriesReady: this.deliveriesReady,
-                        onDeliveriesReady: () => {
-                          this.deliveriesReady = true;
-                        },
-                        pruneDeliveries: shouldPrune,
-                        onDeliveriesPruned: (prunedAt) => {
-                          this.lastDeliveryPruneAt = prunedAt;
-                          this.deliveryWritesSincePrune = 0;
-                        },
-                      }
-                    : undefined,
-                );
-                if (delivery && deliveryRecorded) {
-                  this.rememberDelivery(delivery);
-                  if (!shouldPrune && wrote) this.deliveryWritesSincePrune++;
-                }
-                if (wrote) outcome.result.sqlWrote = true;
-                if (deliveryRecorded) outcome.result.deliveryRecorded = true;
-              }
-              const stats = sqlSession.stats();
-              if (this.quota.enabled) {
-                this.quota.recordEvent(
-                  stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten,
-                  stats.rowsRead,
-                );
-                // A failed event has no result to carry them; they stay queued for the shard's next event.
-                if (outcome.ok) {
-                  const capsObserved = this.quota.drainObservations();
-                  if (capsObserved.length > 0) outcome.result.capsObserved = capsObserved;
-                }
-              }
-              if (outcome.ok) {
-                outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
-                outcome.result.sqlStats = stats;
-              }
-            }
-          : undefined,
-        interceptTool: sqlSession
-          ? (name, rawArgs) => {
-              const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
-                string,
-                unknown
-              >;
-              if (args.shared !== true) {
-                if (name === "sql_exec") {
-                  return sqlSession.exec(
-                    String(args.sql ?? ""),
-                    Array.isArray(args.params) ? args.params : [],
-                  );
-                }
-                if (name === "sql_query") {
-                  return sqlSession.query(
-                    String(args.sql ?? ""),
-                    Array.isArray(args.params) ? args.params : [],
-                  );
-                }
-                if (name === "sql_batch") {
-                  const stmts = Array.isArray(args.statements) ? args.statements : [];
-                  return sqlSession.batch(
-                    stmts.map((s) => {
-                      const item = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
-                      return {
-                        sql: String(item.sql ?? ""),
-                        params: Array.isArray(item.params) ? item.params : [],
-                      };
-                    }),
-                  );
-                }
-                if (name === "sql_begin") {
-                  return sqlSession.begin();
-                }
-                if (name === "sql_commit") {
-                  const depth = typeof args.depth === "number" ? args.depth : undefined;
-                  return sqlSession.commit(depth);
-                }
-                if (name === "sql_rollback") {
-                  const depth = typeof args.depth === "number" ? args.depth : undefined;
-                  return sqlSession.rollback(depth);
-                }
-              }
-              return undefined;
-            }
-          : undefined,
-        onCleanup: () => {
-          sqlSession?.abortAll();
-          if (releaseTurn) {
-            const fn = releaseTurn;
-            releaseTurn = null;
-            fn();
-          }
-        },
-      });
+      attachExecWebSocket(
+        server,
+        this.createExecSession({
+          nativeSql,
+          readOnly,
+          maxStorageBytes,
+          delivery,
+          directWrites,
+          memoryLimitBytes,
+          quotaLimits,
+        }),
+      );
 
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -2552,10 +2715,30 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const dryRun = body.dryRun === true;
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
-          ? Math.floor(body.maxStorageBytes)
+          ? Math.min(Math.floor(body.maxStorageBytes), DEFAULT_MAX_STORAGE_BYTES)
           : DEFAULT_MAX_STORAGE_BYTES;
 
+      const quota = !trusted && this.quota.enabled ? this.quota : undefined;
+
       const executeSql = () => {
+        let rowsRead = 0;
+        let rowsWritten = 0;
+        const recordCursor = (
+          cursor: SqlStorageCursor<Record<string, SqlStorageValue>>,
+          checkReadQuota = false,
+        ): void => {
+          if (!quota) return;
+          const read = cursor.rowsRead;
+          const written = cursor.rowsWritten;
+          if (Number.isFinite(read) && read > 0) {
+            rowsRead += read;
+            if (checkReadQuota) quota.checkAfterRead(rowsRead);
+          }
+          if (Number.isFinite(written) && written > 0) {
+            rowsWritten += written;
+          }
+        };
+
         try {
           const runStatements = (): unknown[] => {
             const out: unknown[] = [];
@@ -2564,10 +2747,18 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               const rawParams = typeof item === "string" ? [] : (item.params ?? []);
               const checked = checkSqlStatement(sql, readOnly, {
                 trusted,
-                objectExists: (type, name) =>
-                  this.ctx.storage.sql
-                    .exec("SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1", type, name)
-                    .toArray().length > 0,
+                objectExists: (type, name) => {
+                  const existsCursor = this.ctx.storage.sql.exec(
+                    "SELECT 1 FROM sqlite_schema WHERE type = ? AND lower(name) = lower(?) LIMIT 1",
+                    type,
+                    name,
+                  );
+                  try {
+                    return existsCursor.toArray().length > 0;
+                  } finally {
+                    recordCursor(existsCursor);
+                  }
+                },
               });
               if (checked.readOnlyNoop) {
                 const kind = typeof item !== "string" ? item.kind : undefined;
@@ -2576,8 +2767,11 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 continue;
               }
               const params = decodeSqlParams(rawParams);
-              if (checked.isWrite && this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
-                throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+              if (checked.isWrite) {
+                quota?.checkBeforeWrite(rowsWritten);
+                if (this.ctx.storage.sql.databaseSize >= maxStorageBytes) {
+                  throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
+                }
               }
               const kind = typeof item !== "string" ? item.kind : undefined;
               const isBatch = kind === "batch";
@@ -2587,24 +2781,28 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               if (isBatch || isQuery) {
                 const rows: Record<string, unknown>[] = [];
                 let bytes = 0;
-                for (const row of cursor) {
-                  if (rows.length >= MAX_ROWS) {
-                    throw new Error(`The query returned more than ${MAX_ROWS} rows`);
-                  }
-                  for (const value of Object.values(row)) {
-                    bytes +=
-                      typeof value === "string"
-                        ? value.length
-                        : value instanceof ArrayBuffer
-                          ? value.byteLength
-                          : ArrayBuffer.isView(value)
+                try {
+                  for (const row of cursor) {
+                    if (rows.length >= MAX_ROWS) {
+                      throw new Error(`The query returned more than ${MAX_ROWS} rows`);
+                    }
+                    for (const value of Object.values(row)) {
+                      bytes +=
+                        typeof value === "string"
+                          ? value.length
+                          : value instanceof ArrayBuffer
                             ? value.byteLength
-                            : 8;
+                            : ArrayBuffer.isView(value)
+                              ? value.byteLength
+                              : 8;
+                    }
+                    if (bytes > MAX_RESULT_BYTES) {
+                      throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
+                    }
+                    rows.push(encodeSqlRow(row as Record<string, unknown>));
                   }
-                  if (bytes > MAX_RESULT_BYTES) {
-                    throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
-                  }
-                  rows.push(encodeSqlRow(row as Record<string, unknown>));
+                } finally {
+                  recordCursor(cursor, true);
                 }
                 if (checked.isWrite && this.ctx.storage.sql.databaseSize > maxStorageBytes) {
                   throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
@@ -2613,9 +2811,15 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                   if (!checked.isWrite) {
                     out.push({ rows, changes: 0, lastInsertRowid: null });
                   } else {
-                    const meta = this.ctx.storage.sql
-                      .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
-                      .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+                    const metaCursor = this.ctx.storage.sql.exec(
+                      "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
+                    );
+                    let meta: { changes?: number; lastInsertRowid?: number } | undefined;
+                    try {
+                      meta = metaCursor.toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+                    } finally {
+                      recordCursor(metaCursor);
+                    }
                     const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
                     const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
                     out.push({ rows, changes, lastInsertRowid });
@@ -2624,16 +2828,26 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                   out.push({ rows });
                 }
               } else {
-                cursor.toArray();
+                try {
+                  cursor.toArray();
+                } finally {
+                  recordCursor(cursor, true);
+                }
                 if (!checked.isWrite) {
                   out.push({ changes: 0, lastInsertRowid: null });
                 } else {
                   if (this.ctx.storage.sql.databaseSize > maxStorageBytes) {
                     throw new Error(`The database is full (${maxStorageBytes} bytes at most)`);
                   }
-                  const meta = this.ctx.storage.sql
-                    .exec("SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid")
-                    .toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+                  const metaCursor = this.ctx.storage.sql.exec(
+                    "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
+                  );
+                  let meta: { changes?: number; lastInsertRowid?: number } | undefined;
+                  try {
+                    meta = metaCursor.toArray()[0] as { changes?: number; lastInsertRowid?: number } | undefined;
+                  } finally {
+                    recordCursor(metaCursor);
+                  }
                   const changes = Number(meta?.changes ?? cursor.rowsWritten ?? 0);
                   const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
                   out.push({ changes, lastInsertRowid });
@@ -2643,22 +2857,28 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
             return out;
           };
           let results!: unknown[];
-          if (dryRun) {
-            try {
-              this.ctx.storage.transactionSync(() => {
-                results = runStatements();
-                throw DRY_RUN_SENTINEL;
-              });
-            } catch (err) {
-              if (err !== DRY_RUN_SENTINEL) throw err;
+          try {
+            if (dryRun) {
+              try {
+                this.ctx.storage.transactionSync(() => {
+                  results = runStatements();
+                  throw DRY_RUN_SENTINEL;
+                });
+              } catch (err) {
+                if (err !== DRY_RUN_SENTINEL) throw err;
+              }
+            } else {
+              results = this.ctx.storage.transactionSync(runStatements);
             }
-          } else {
-            results = this.ctx.storage.transactionSync(runStatements);
+          } finally {
+            quota?.recordEvent(rowsWritten, rowsRead);
           }
+          const capsObserved = quota ? quota.drainObservations() : [];
           return Response.json({
             ok: true,
             results,
             databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+            ...(capsObserved.length > 0 ? { capsObserved } : {}),
           });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -2667,7 +2887,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               ? 403
               : message.startsWith("The database is full")
                 ? 507
-                : 400;
+                : message.startsWith("SQLite ") && message.includes("limit reached")
+                  ? 429
+                  : 400;
           return Response.json({ ok: false, error: message }, { status });
         }
       };
@@ -2697,7 +2919,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       const sqls = body.sqls as string[];
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
-          ? Math.floor(body.maxStorageBytes)
+          ? Math.min(Math.floor(body.maxStorageBytes), DEFAULT_MAX_STORAGE_BYTES)
           : DEFAULT_MAX_STORAGE_BYTES;
 
       const hashes = sqls.map((s) => sha256Hex(s));
@@ -2981,7 +3203,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       }
       const maxStorageBytes =
         typeof body.maxStorageBytes === "number" && body.maxStorageBytes > 0
-          ? Math.floor(body.maxStorageBytes)
+          ? Math.min(Math.floor(body.maxStorageBytes), DEFAULT_MAX_STORAGE_BYTES)
           : DEFAULT_MAX_STORAGE_BYTES;
 
       return await this.withTurn(() => {

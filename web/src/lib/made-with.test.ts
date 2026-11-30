@@ -15,6 +15,11 @@ describe("the Made with camelAI switch's line", () => {
   it("with the plan and room: free, and how many are used", () => {
     expect(line({ shown: true, why: "shown", until: null, plan: { used: 1, of: 3 }, price: 0 })).toBe("Turning it off is free with camelBot Plus. You've used 1 of 3 bots.");
   });
+  it("with camelBot Pro: covers all bots without a cap", () => {
+    expect(line({ shown: false, why: "plan", until: null, plan: { used: 5, of: null }, price: 0 })).toBe("Included in camelBot Pro on all bots.");
+    expect(line({ shown: true, why: "shown", until: null, plan: { used: 5, of: null }, price: 0 })).toBe("Turning it off is free on all bots with camelBot Pro.");
+    expect(line({ shown: false, why: "paid", until: "2026-11-28T21:35:20.918Z", plan: { used: 5, of: null }, price: 0 })).toBe("Off until Nov 28. Then camelBot Pro covers it.");
+  });
   it("with the plan and no room: what this one costs", () => {
     expect(line({ shown: true, why: "shown", until: null, plan: { used: 3, of: 3 }, price: 100 })).toBe("camelBot Plus covers 3 bots, and all 3 are in use. This one costs 100 credits every 30 days.");
     expect(line({ shown: false, why: "paid", until: "2026-11-28T21:35:20.918Z", plan: { used: 3, of: 3 }, price: 0 })).toBe("Off until Nov 28. Renews from your credits.");

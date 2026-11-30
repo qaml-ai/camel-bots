@@ -50,11 +50,12 @@ test("the node records an ops_event sink call once per bot, cap and day", () => 
   assert.deepEqual(got, [["bot-a", "daily_read", 150], ["bot-b", "daily_read", 150]]);
 });
 
-// A test asserting the old throw ("SQLite daily read limit reached") would only apply with SQLITE_CAP_ENFORCEMENT = true.
-test("with enforcement switched on the old errors return", { skip: !SQLITE_CAP_ENFORCEMENT && "SQLITE_CAP_ENFORCEMENT is false (workerd/src/shard-quota.ts); Miguel turns it back on" }, () => {
+test("an explicit rollout enforces a daily limit without changing the default", () => {
   const t = new ShardQuotaTracker(storage, { maxDailyRowsWritten: 10, maxDailyRowsRead: 0, maxEventRowsRead: 0 });
-  t.recordEvent(10, 0);
-  assert.throws(() => t.checkBeforeWrite(1), /daily write limit reached/);
+  t.recordEvent(10, 0, { enforceCaps: true });
+  assert.deepEqual(t.drainObservations().map(o => [o.cap, o.enforced]), [["daily_write", true]]);
+  assert.throws(() => t.checkBeforeWrite(1, { enforceCaps: true }), /daily database activity capacity/);
+  assert.doesNotThrow(() => t.checkBeforeWrite(1));
 });
 
 /** Fake CF WebSocket Response returned by a Service Binding / fetch upgrade that answers execute with `capsObserved`. */
@@ -107,7 +108,7 @@ test("CfWorkerdExec reports capsObserved to its per-request onCapObserved sink",
   await reply;
   guest.end();
   exec.close();
-  assert.deepEqual(got, [["bot-cf-1", { cap: "daily_read", limit: 250_000, value: 300_000, day }]]);
+  assert.deepEqual(got, [["bot-cf-1", { cap: "daily_read", limit: 250_000, value: 300_000, day, level: "limit" }]]);
 });
 
 test("WorkerNode records sqlite_cap_observed into ops_events via RequestScope when workerd reports capsObserved", async () => {

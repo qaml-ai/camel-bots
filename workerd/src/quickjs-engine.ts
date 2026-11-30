@@ -109,13 +109,16 @@ export interface ExecuteResult {
   databaseSizeBytes?: number;
   /** Per-execution DO SQLite row metering reported by `BotShardDO` when native SQL ran. */
   sqlStats?: SqlExecStats;
-  /** First crossings of SQLite usage caps today (observe-only; see shard-quota.ts), for the node to record. */
-  capsObserved?: Array<{ cap: string; limit: number; value: number; day: string }>;
+  /** First crossings per cap and UTC day for the host to record. */
+  capsObserved?: Array<{ cap: string; limit: number; value: number; day: string; enforced?: boolean }>;
+  warningObserved?: Array<{ cap: string; limit: number; value: number; day: string }>;
 }
+
+type CapacityObservations = Pick<ExecuteResult, "capsObserved" | "warningObserved">;
 
 export type WireMessage =
   | { type: "request"; id: string; method: string; params: Record<string, unknown> }
-  | { type: "response"; id: string; result?: unknown; error?: string }
+  | ({ type: "response"; id: string; result?: unknown; error?: string } & CapacityObservations)
   | { type: "event"; event: { type: "output"; text: string } | { type: "queued" } | { type: "started" } };
 
 /**
@@ -247,50 +250,271 @@ const GUEST_SETUP_JS = `(function __setup__(
 
   // Guard large buffer/string allocations before Emscripten WASM grows past memoryLimitBytes
   // (QuickJS-NG WASM's js_def_malloc_usable_size == 0 misses ArrayBuffer/repeat accounting).
+  // Capture all trusted intrinsics up front so guest code cannot monkey-patch Reflect.construct,
+  // Function.prototype.call/.apply, Number, Math, Object, or Symbol to capture native constructors
+  // or bypass hostCheckMem.
   const MEM_CHECK_THRESHOLD = 65536;
+  const origReflectConstruct = Reflect.construct;
+  const fnCall = Function.prototype.call.bind(Function.prototype.call);
+  const fnApply = Function.prototype.call.bind(Function.prototype.apply);
+  const objectDefineProperty = Object.defineProperty;
+  const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  const objectGetPrototypeOf = Object.getPrototypeOf;
+  const objectCreate = Object.create;
+  const origNumber = Number;
+  const origString = String;
+  const origTypeError = TypeError;
+  const mathTrunc = Math.trunc;
+  const mathMax = Math.max;
+  const mathMin = Math.min;
+  const isArray = Array.isArray;
+  const symIterator = Symbol.iterator;
+  const symSpecies = Symbol.species;
+
   const OrigArrayBuffer = globalThis.ArrayBuffer;
+  const origAbByteLength = objectGetOwnPropertyDescriptor(OrigArrayBuffer.prototype, "byteLength")?.get;
+  const isNativeArrayBuffer = (value) => {
+    if (value == null || typeof value !== "object") return false;
+    if (!origAbByteLength) return value instanceof OrigArrayBuffer;
+    try { fnCall(origAbByteLength, value); return true; } catch { return false; }
+  };
   function GuardedArrayBuffer(byteLength, options) {
-    if (!new.target) throw new TypeError("Constructor ArrayBuffer requires 'new'");
-    const len = Number(byteLength) || 0;
+    if (!new.target) throw new origTypeError("Constructor ArrayBuffer requires 'new'");
+    const len = origNumber(byteLength);
     if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
-    return options !== undefined ? new OrigArrayBuffer(byteLength, options) : new OrigArrayBuffer(byteLength);
+    const hasOptions = options !== undefined && options !== null && (typeof options === "object" || typeof options === "function");
+    const rawMax = hasOptions ? options.maxByteLength : undefined;
+    const target = new.target === GuardedArrayBuffer ? OrigArrayBuffer : new.target;
+    if (rawMax !== undefined) {
+      const maxLen = origNumber(rawMax);
+      if (maxLen >= MEM_CHECK_THRESHOLD) hostCheckMem(maxLen);
+      return origReflectConstruct(OrigArrayBuffer, [len, { __proto__: null, maxByteLength: maxLen }], target);
+    }
+    return origReflectConstruct(OrigArrayBuffer, [len], target);
   }
   GuardedArrayBuffer.prototype = OrigArrayBuffer.prototype;
+  objectDefineProperty(OrigArrayBuffer.prototype, "constructor", {
+    value: GuardedArrayBuffer,
+    writable: false,
+    enumerable: false,
+    configurable: false,
+  });
+  objectDefineProperty(GuardedArrayBuffer, "name", { value: "ArrayBuffer", configurable: true });
+  objectDefineProperty(GuardedArrayBuffer, "length", { value: 1, configurable: true });
+  objectDefineProperty(GuardedArrayBuffer, symSpecies, { get() { return this; }, configurable: true });
   GuardedArrayBuffer.isView = OrigArrayBuffer.isView.bind(OrigArrayBuffer);
-  Object.defineProperty(globalThis, "ArrayBuffer", { value: GuardedArrayBuffer, writable: true, configurable: true });
+  objectDefineProperty(globalThis, "ArrayBuffer", { value: GuardedArrayBuffer, writable: true, configurable: true });
+
+  const origAbResize = OrigArrayBuffer.prototype.resize;
+  if (typeof origAbResize === "function") {
+    objectDefineProperty(OrigArrayBuffer.prototype, "resize", {
+      value: function resize(newLength) {
+        const len = origNumber(newLength);
+        if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
+        return fnCall(origAbResize, this, len);
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
+
+  const origAbSlice = OrigArrayBuffer.prototype.slice;
+  if (typeof origAbSlice === "function") {
+    objectDefineProperty(OrigArrayBuffer.prototype, "slice", {
+      value: function slice(begin, end) {
+        const byteLen = origAbByteLength ? fnCall(origAbByteLength, this) : 0;
+        const relStart = begin === undefined ? 0 : (mathTrunc(origNumber(begin)) || 0);
+        const relEnd = end === undefined ? byteLen : (mathTrunc(origNumber(end)) || 0);
+        const first = relStart < 0 ? mathMax(byteLen + relStart, 0) : mathMin(relStart, byteLen);
+        const final = relEnd < 0 ? mathMax(byteLen + relEnd, 0) : mathMin(relEnd, byteLen);
+        const newLen = mathMax(final - first, 0);
+        if (newLen >= MEM_CHECK_THRESHOLD) hostCheckMem(newLen);
+        return fnCall(origAbSlice, this, first, final);
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
+
+  for (const transferMethod of ["transfer", "transferToFixedLength"]) {
+    const origTransfer = OrigArrayBuffer.prototype[transferMethod];
+    if (typeof origTransfer !== "function") continue;
+    objectDefineProperty(OrigArrayBuffer.prototype, transferMethod, {
+      value: function (newLength) {
+        if (newLength === undefined) {
+          const byteLen = origAbByteLength ? fnCall(origAbByteLength, this) : 0;
+          if (byteLen >= MEM_CHECK_THRESHOLD) hostCheckMem(byteLen);
+          return fnCall(origTransfer, this);
+        }
+        const len = origNumber(newLength);
+        if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
+        return fnCall(origTransfer, this, len);
+      },
+      writable: true,
+      configurable: true,
+    });
+    objectDefineProperty(OrigArrayBuffer.prototype[transferMethod], "name", { value: transferMethod, configurable: true });
+  }
+
+  const TypedArrayProto = typeof globalThis.Uint8Array === "function" ? objectGetPrototypeOf(globalThis.Uint8Array.prototype) : null;
+  const TypedArrayCtor = TypedArrayProto?.constructor;
+  const origTaLength = TypedArrayProto ? objectGetOwnPropertyDescriptor(TypedArrayProto, "length")?.get : undefined;
+  const origTaByteLength = TypedArrayProto ? objectGetOwnPropertyDescriptor(TypedArrayProto, "byteLength")?.get : undefined;
+  const isNativeTypedArray = (value) => {
+    if (value == null || typeof value !== "object" || !origTaLength) return false;
+    try { fnCall(origTaLength, value); return true; } catch { return false; }
+  };
+  const guardTypedArraySource = (source, bpe) => {
+    if (isNativeTypedArray(source)) {
+      const len = fnCall(origTaLength, source);
+      if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
+      return source;
+    }
+    if (isArray(source)) {
+      if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
+      return source;
+    }
+    const iter = source[symIterator];
+    if (iter == null) {
+      const len = origNumber(source.length);
+      if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
+      return objectCreate(source, {
+        __proto__: null,
+        length: { __proto__: null, value: len, enumerable: false },
+        [symIterator]: { __proto__: null, value: undefined, enumerable: false },
+      });
+    }
+    const len = origNumber(source.length);
+    if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
+    const pinnedIter = typeof iter === "function" ? function () { return fnCall(iter, source); } : iter;
+    return objectCreate(source, {
+      __proto__: null,
+      [symIterator]: { __proto__: null, value: pinnedIter, enumerable: false },
+    });
+  };
 
   for (const taName of [
     "Uint8Array", "Int8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
-    "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"
+    "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array",
+    "BigInt64Array", "BigUint64Array"
   ]) {
     const OrigTA = globalThis[taName];
     if (typeof OrigTA !== "function") continue;
     const bpe = OrigTA.BYTES_PER_ELEMENT || 1;
     const GuardedTA = new Proxy(OrigTA, {
       construct(target, args, newTarget) {
-        const first = args[0];
-        if (typeof first === "number" && first * bpe >= MEM_CHECK_THRESHOLD) {
-          hostCheckMem(first * bpe);
-        } else if (Array.isArray(first) && first.length * bpe >= MEM_CHECK_THRESHOLD) {
-          hostCheckMem(first.length * bpe);
+        let constructArgs = args;
+        if (args.length > 0) {
+          const first = args[0];
+          if (first == null || typeof first !== "object") {
+            const len = origNumber(first);
+            if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
+            constructArgs = [len];
+          } else if (!isNativeArrayBuffer(first)) {
+            constructArgs = [guardTypedArraySource(first, bpe)];
+          }
         }
-        return Reflect.construct(target, args, newTarget === GuardedTA ? target : newTarget);
+        return origReflectConstruct(target, constructArgs, newTarget === GuardedTA ? target : newTarget);
       }
     });
-    Object.defineProperty(globalThis, taName, { value: GuardedTA, writable: true, configurable: true });
+    objectDefineProperty(OrigTA.prototype, "constructor", {
+      value: GuardedTA,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+    objectDefineProperty(globalThis, taName, { value: GuardedTA, writable: true, configurable: true });
+  }
+
+  const origTaFrom = TypedArrayCtor?.from;
+  if (typeof origTaFrom === "function") {
+    objectDefineProperty(TypedArrayCtor, "from", {
+      value: function from(source, mapfn, thisArg) {
+        const bpe = origNumber(this?.BYTES_PER_ELEMENT) || 1;
+        let guardedSource = source;
+        if (typeof source === "string") {
+          if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
+        } else if (source != null && typeof source === "object") {
+          guardedSource = guardTypedArraySource(source, bpe);
+        }
+        return arguments.length > 2 ? fnCall(origTaFrom, this, guardedSource, mapfn, thisArg)
+          : arguments.length > 1 ? fnCall(origTaFrom, this, guardedSource, mapfn)
+          : fnCall(origTaFrom, this, guardedSource);
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
+
+  const origTaSlice = TypedArrayProto?.slice;
+  if (typeof origTaSlice === "function") {
+    objectDefineProperty(TypedArrayProto, "slice", {
+      value: function slice(start, end) {
+        const len = origTaLength ? fnCall(origTaLength, this) : (origNumber(this?.length) || 0);
+        const byteLen = origTaByteLength ? fnCall(origTaByteLength, this) : 0;
+        const bpe = len > 0 ? (byteLen / len) : (origNumber(this?.BYTES_PER_ELEMENT) || 1);
+        const relStart = start === undefined ? 0 : (mathTrunc(origNumber(start)) || 0);
+        const relEnd = end === undefined ? len : (mathTrunc(origNumber(end)) || 0);
+        const k = relStart < 0 ? mathMax(len + relStart, 0) : mathMin(relStart, len);
+        const final = relEnd < 0 ? mathMax(len + relEnd, 0) : mathMin(relEnd, len);
+        const count = mathMax(final - k, 0);
+        if (count * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(count * bpe);
+        return fnCall(origTaSlice, this, k, final);
+      },
+      writable: true,
+      configurable: true,
+    });
+  }
+
+  for (const taCopyMethod of ["toReversed", "toSorted", "with"]) {
+    const origTaCopy = TypedArrayProto?.[taCopyMethod];
+    if (typeof origTaCopy !== "function") continue;
+    objectDefineProperty(TypedArrayProto, taCopyMethod, {
+      value: function () {
+        const byteLen = origTaByteLength ? fnCall(origTaByteLength, this) : 0;
+        if (byteLen >= MEM_CHECK_THRESHOLD) hostCheckMem(byteLen);
+        return fnApply(origTaCopy, this, arguments);
+      },
+      writable: true,
+      configurable: true,
+    });
+    objectDefineProperty(TypedArrayProto[taCopyMethod], "name", { value: taCopyMethod, configurable: true });
+    objectDefineProperty(TypedArrayProto[taCopyMethod], "length", { value: origTaCopy.length, configurable: true });
   }
 
   const origRepeat = String.prototype.repeat;
-  Object.defineProperty(String.prototype, "repeat", {
+  objectDefineProperty(String.prototype, "repeat", {
     value: function repeat(count) {
-      const s = String(this);
-      const n = Number(count) || 0;
+      if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
+      const s = origString(this);
+      const n = origNumber(count);
       if (s.length * n >= MEM_CHECK_THRESHOLD) hostCheckMem(s.length * n);
-      return origRepeat.call(s, count);
+      return fnCall(origRepeat, s, n);
     },
     writable: true,
     configurable: true,
   });
+
+  for (const padMethod of ["padStart", "padEnd"]) {
+    const origPad = String.prototype[padMethod];
+    if (typeof origPad !== "function") continue;
+    objectDefineProperty(String.prototype, padMethod, {
+      value: function (maxLength, fillString = undefined) {
+        if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
+        const s = origString(this);
+        const rawLen = origNumber(maxLength);
+        const targetLen = rawLen > 0 ? (rawLen === Infinity ? 0x1fffffffffffff : mathTrunc(rawLen)) : 0;
+        const pad = fillString === undefined ? " " : origString(fillString);
+        if (pad.length > 0 && targetLen > s.length && targetLen >= MEM_CHECK_THRESHOLD) {
+          hostCheckMem(targetLen * 2);
+        }
+        return fnCall(origPad, s, targetLen, pad);
+      },
+      writable: true,
+      configurable: true,
+    });
+    objectDefineProperty(String.prototype[padMethod], "name", { value: padMethod, configurable: true });
+  }
 
   // --------------------------------------------------------------------------
   // 1. Remove ambient / dangerous / timing-oracle globals
@@ -1973,7 +2197,7 @@ export function attachExecWebSocket(
       notifyQueued: () => void,
     ) => Promise<ExecuteResult | void> | ExecuteResult | void;
     onAfterExecute?: (
-      outcome: { ok: true; result: ExecuteResult } | { ok: false; error: unknown },
+      outcome: { ok: true; result: ExecuteResult } | { ok: false; error: unknown; extras: CapacityObservations },
     ) => Promise<void> | void;
     onCleanup?: () => Promise<void> | void;
     memoryLimitBytes?: number;
@@ -2128,7 +2352,7 @@ export function attachExecWebSocket(
           async (result) => {
             if (closed) {
               if (!shortCircuited) {
-                await options.onAfterExecute?.({ ok: false, error: new Error("WebSocket closed") });
+                await options.onAfterExecute?.({ ok: false, error: new Error("WebSocket closed"), extras: {} });
               }
               return;
             }
@@ -2139,19 +2363,20 @@ export function attachExecWebSocket(
               sendJson({ type: "response", id: execId, result });
             } catch (postErr) {
               const message = postErr instanceof Error ? postErr.message : String(postErr);
-              sendJson({ type: "response", id: execId, error: message.slice(0, 4096) });
+              sendJson({ type: "response", id: execId, error: message.slice(0, 4096), capsObserved: result.capsObserved, warningObserved: result.warningObserved });
             }
           },
           async (error) => {
+            const extras: CapacityObservations = {};
             try {
               if (!shortCircuited) {
-                await options.onAfterExecute?.({ ok: false, error });
+                await options.onAfterExecute?.({ ok: false, error, extras });
               }
             } catch {
               // ignore cleanup errors on failure path
             }
             const message = error instanceof Error ? error.message : String(error);
-            sendJson({ type: "response", id: execId, error: message.slice(0, 4096) });
+            sendJson({ type: "response", id: execId, error: message.slice(0, 4096), ...extras });
           },
         )
         .finally(async () => {

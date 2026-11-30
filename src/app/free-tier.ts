@@ -1,4 +1,4 @@
-import { dailyAllowanceSql } from "./creator-sql.ts";
+import { dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql, monthlyCoveredSql } from "./creator-sql.ts";
 import { TEAM_DAILY_USD, type EndUserCredits } from "./credits.ts";
 import type { Db } from "../db.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
@@ -27,7 +27,7 @@ export class FreeTierAllowances {
   lastRound?: { selected: number; applied: number; failed: number; backedOff: boolean };
 
   /** Whose allowances differ from what we last wrote (or were never written), oldest write first: the people a round sets again. */
-  private readonly dueSql = `with desired as (
+  private readonly dailyDueSql = `with desired as (
         select u.id,
           round((case when u.id = any($5::text[]) then greatest(${dailyAllowanceSql("u", "$1", "builder", "$3")}, ${TEAM_DAILY_USD}) else ${dailyAllowanceSql("u", "$1", "builder", "$3")} end) * 1000000)::bigint as builder,
           round((case when u.id = any($5::text[]) then greatest(${dailyAllowanceSql("u", "$2", "bot", "$3")}, ${TEAM_DAILY_USD}) else ${dailyAllowanceSql("u", "$2", "bot", "$3")} end) * 1000000)::bigint as bot,
@@ -36,9 +36,36 @@ export class FreeTierAllowances {
         from users u left join credit_allowances a on a.user_id=u.id
       ) select id, creator, pool_version from desired where pool_version is distinct from 1 or dirty or builder is distinct from old_builder or bot is distinct from old_bot
         order by applied_at nulls first, id limit $4`;
+
+  private async dueQuery(db: Db, now: Date) {
+    const { builderDailyUsd, botDailyUsd } = this.credits.options;
+    const team = [...this.credits.team];
+    const mode = this.credits.monthlyFreeTier;
+    const params = (limit: number) => [builderDailyUsd, botDailyUsd, now, limit, team, ...(mode === "off" ? [] : [mode])];
+    if (mode === "off") return { text: this.dailyDueSql, params };
+
+    const monthly = monthlyAllowanceSql("u", "$3", await hasPurchasesSchema(db));
+    const covered = monthlyCoveredSql("u.id", "$6", "$5");
+    const daily = (bucket: "builder" | "bot") => dailyAllowanceSql("u", bucket === "builder" ? "$1" : "$2", bucket, "$3");
+    const desired = (bucket: "builder" | "bot") => `round(greatest(coalesce(u.monthly, ${daily(bucket)}),
+      case when u.id = any($5::text[]) then ${TEAM_DAILY_USD} end) * 1000000)::bigint`;
+    const text = `with budgets as materialized (
+      select u.id, u.created_at, u.ai_daily_usd, case when ${covered} then ${monthly} end as monthly from users u
+    ), desired as (
+      select u.id, ${desired("builder")} as builder, ${desired("bot")} as bot,
+        a.builder as old_builder, a.bot as old_bot, a.dirty, a.applied_at, a.pool_version,
+        case when u.monthly is null then 1 else 2 end as want_pool_version,
+        exists(select 1 from creators c where c.user_id=u.id) as creator
+      from budgets u left join credit_allowances a on a.user_id=u.id
+    ) select id, creator, pool_version, want_pool_version from desired
+      where pool_version is distinct from want_pool_version or dirty or builder is distinct from old_builder or bot is distinct from old_bot
+      order by applied_at nulls first, id limit $4`;
+    return { text, params };
+  }
+
   /** The old ordinary override is cleared once by everyone, creators outside the current rollout aside. */
-  private skips(row: { id: string; creator: boolean; pool_version: number | null }): boolean {
-    return row.pool_version === 1 && row.creator && this.credits.options.creatorCovered?.(row.id) === false && !this.credits.team.has(row.id);
+  private skips(row: { id: string; creator: boolean; pool_version: number | null; want_pool_version?: number }): boolean {
+    return row.pool_version === (row.want_pool_version ?? 1) && row.creator && this.credits.options.creatorCovered?.(row.id) === false && !this.credits.team.has(row.id);
   }
 
   /**
@@ -46,24 +73,21 @@ export class FreeTierAllowances {
    * them, and the round's FREE_TIER_WRITES of them), those it would set, and those it skips.
    */
   async preview(db: Db, now = this.now()): Promise<{ due: number; selected: number; wouldApply: number; skipped: number }> {
-    const { builderDailyUsd, botDailyUsd } = this.credits.options;
-    const teamIds = [...this.credits.team];
-    const { rows } = await db.query<{ id: string; creator: boolean; pool_version: number | null }>(this.dueSql, [builderDailyUsd, botDailyUsd, now, FREE_TIER_WRITES, teamIds]);
-    // Everyone due, counted up to FREE_TIER_PREVIEW_COUNT (the same query, a wider limit).
-    const { rows: [{ n }] } = await db.query<{ n: number }>(`select count(*)::int as n from (${this.dueSql}) due`,
-      [builderDailyUsd, botDailyUsd, now, FREE_TIER_PREVIEW_COUNT, teamIds]);
+    const { text, params } = await this.dueQuery(db, now);
+    const { rows } = await db.query(text, params(FREE_TIER_WRITES));
+    const { rows: [{ n }] } = await db.query<{ n: number }>(`select count(*)::int as n from (${text}) due`, params(FREE_TIER_PREVIEW_COUNT));
     const skipped = rows.filter(row => this.skips(row)).length;
     return { due: n, selected: rows.length, wouldApply: rows.length - skipped, skipped };
   }
 
   async round(): Promise<void> {
-    const now = this.now(), { db, builderDailyUsd, botDailyUsd } = this.credits.options;
+    const now = this.now(), { db } = this.credits.options;
     const counts = { selected: 0, applied: 0, failed: 0, backedOff: now.getTime() < this.retryAt };
     this.lastRound = counts;
     try {
       if (this.stopping || counts.backedOff) return;
-      const teamIds = [...this.credits.team];
-      const { rows } = await db.query(this.dueSql, [builderDailyUsd, botDailyUsd, now, FREE_TIER_WRITES, teamIds]);
+      const { text, params } = await this.dueQuery(db, now);
+      const { rows } = await db.query(text, params(FREE_TIER_WRITES));
       counts.selected = rows.length;
       for (const row of rows) {
         if (this.stopping) break;

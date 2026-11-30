@@ -180,6 +180,27 @@ function httpEndpointUrl(baseUrl: string, path: string): string {
   return url.toString();
 }
 
+/** Keep connection options and credentials out of execution scopes. */
+export function defaultExecScope(options: WorkerdScopeOptions): WorkerdScopeOptions {
+  const { shard, nativeSql, readOnly, delivery, maxDailyRowsWritten, maxDailyRowsRead, maxEventRowsRead,
+    maxStorageBytes, enforceCaps, capacityLabel, capReport } = options;
+  return { shard, nativeSql, readOnly, delivery, maxDailyRowsWritten, maxDailyRowsRead, maxEventRowsRead,
+    maxStorageBytes, enforceCaps, capacityLabel, capReport };
+}
+
+/** Both transports send the same request parameters. capReport stays with the client. */
+export function applyExecScope(url: URL, scope?: WorkerdScopeOptions): void {
+  if (scope?.shard) url.searchParams.set("shard", scope.shard);
+  if (scope?.nativeSql) url.searchParams.set("nativeSql", "1");
+  if (scope?.readOnly) url.searchParams.set("readOnly", "1");
+  if (scope?.delivery) url.searchParams.set("delivery", scope.delivery);
+  for (const key of ["maxDailyRowsWritten", "maxDailyRowsRead", "maxEventRowsRead", "maxStorageBytes"] as const) {
+    if (scope?.[key] !== undefined) url.searchParams.set(key, String(scope[key]));
+  }
+  if (scope?.enforceCaps !== undefined) url.searchParams.set("enforceCaps", scope.enforceCaps ? "1" : "0");
+  if (scope?.capacityLabel) url.searchParams.set("capacityLabel", scope.capacityLabel);
+}
+
 function execHttpUrl(baseUrl: string, scope?: WorkerdScopeOptions): string {
   const url = parseBaseUrl(baseUrl);
   if (url.protocol === "ws:") url.protocol = "http:";
@@ -188,10 +209,7 @@ function execHttpUrl(baseUrl: string, scope?: WorkerdScopeOptions): string {
   url.pathname = `${basePath}/v1/exec`;
   url.search = "";
   url.hash = "";
-  if (scope?.shard) url.searchParams.set("shard", scope.shard);
-  if (scope?.nativeSql) url.searchParams.set("nativeSql", "1");
-  if (scope?.readOnly) url.searchParams.set("readOnly", "1");
-  if (scope?.delivery) url.searchParams.set("delivery", scope.delivery);
+  applyExecScope(url, scope);
   return url.toString();
 }
 
@@ -298,12 +316,7 @@ export class CfWorkerdExec implements CodeExecutor {
       this.transport = "fetch";
     }
 
-    this.defaultScope = {
-      ...(options.shard !== undefined ? { shard: options.shard } : {}),
-      ...(options.nativeSql !== undefined ? { nativeSql: options.nativeSql } : {}),
-      ...(options.readOnly !== undefined ? { readOnly: options.readOnly } : {}),
-      ...(options.delivery !== undefined ? { delivery: options.delivery } : {}),
-    };
+    this.defaultScope = defaultExecScope(options);
   }
 
   /** Number of executions currently waiting for a concurrency slot. */
@@ -549,9 +562,10 @@ export class CfWorkerdExec implements CodeExecutor {
           ) {
             logged = true;
             const ms = startPerf !== undefined ? Math.round(performance.now() - startPerf) : 0;
-            const res = (parsed as { result?: unknown }).result;
+            const msgObj = parsed as Record<string, unknown>;
+            const res = msgObj.result;
             const resObj = res && typeof res === "object" ? (res as Record<string, unknown>) : undefined;
-            reportCapsObserved(scope.shard, resObj?.capsObserved, this.onCapObserved);
+            reportCapsObserved(scope.shard, resObj?.capsObserved ?? msgObj.capsObserved, resObj?.warningObserved ?? msgObj.warningObserved, scope.capReport, this.onCapObserved);
             const cpuMs = typeof resObj?.cpuMs === "number" ? resObj.cpuMs : undefined;
             const dbBytes = typeof resObj?.databaseSizeBytes === "number" ? resObj.databaseSizeBytes : undefined;
             console.log(JSON.stringify({

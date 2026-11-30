@@ -1,3 +1,4 @@
+import { TierLimitError, type TierGates } from "./tier-gates.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { BotManifest, ScheduleEvent } from "../types.ts";
@@ -75,7 +76,10 @@ export type Spec = { cron: string; intervalMs: null } | { cron: null; intervalMs
 /** A schedule's spec, checked: a five-field cron string, or an interval of a minute to 31 days. */
 export function spec(every: unknown): Spec {
   if (typeof every === "string") {
-    try { parseCron(every); } catch (error) { throw new HostError((error as Error).message); }
+    try {
+      const cron = parseCron(every);
+      nextCron(cron, new Date());
+    } catch (error) { throw new HostError((error as Error).message); }
     return { cron: every.trim(), intervalMs: null };
   }
   if (typeof every === "number" && Number.isInteger(every) && every >= SCHEDULE_LIMITS.minIntervalMs && every <= SCHEDULE_LIMITS.maxIntervalMs) return { cron: null, intervalMs: every };
@@ -228,10 +232,19 @@ export class Schedules {
    * both; the Workers node for an alarm due soon (a `schedule_claim` job at its second), as its claim jobs run every 5 s.
    */
   onSet?: (at: Date, source: "every" | "alarm") => void;
-  constructor(db: pg.Pool) { this.db = db; }
+  private readonly tierGates?: TierGates;
+  constructor(db: pg.Pool, options?: { tierGates?: TierGates }) {
+    this.db = db;
+    this.tierGates = options?.tierGates;
+  }
 
   /** Make the bot's manifest schedules the release's: new ones start, changed ones restart, gone ones stop. */
-  async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db) {
+  async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db): Promise<void> {
+    if (this.tierGates?.enabled) {
+      if (!("release" in client)) return transaction(client, sql => this.sync(bot, manifest, sql));
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
+      await this.tierGates.assertManifestSchedules(bot, (manifest.schedules ?? []).map(s => s.name), client);
+    }
     await resumeSchedules(client, bot, null, "release");
     const wanted = new Map((manifest.schedules ?? []).map(entry => {
       const schedule = staggeredSpec(bot, entry.name, spec(entry.every));
@@ -272,11 +285,61 @@ export class Schedules {
     this.onSet?.(at, "alarm");
   }
 
+  /**
+   * Insert a one-time alarm only when no schedule or alarm of that name exists for `(bot, guild)`.
+   * Returns true if inserted, false if a row already existed (never overwrites a newer alarm).
+   */
+  async atIfAbsent(bot: string, name: unknown, when: unknown, data?: unknown, guild: string | null = null, server = guild !== null): Promise<boolean> {
+    checkName(name);
+    const at = alarmTime(when), json = scheduleData(data);
+    let limit: number = SCHEDULE_LIMITS.alarmsPerBot;
+    const result = await transaction(this.db, async client => {
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
+      const existing = await client.query(
+        "select 1 from bot_schedules where bot = $1 and name = $2 and guild is not distinct from $3",
+        [bot, name, guild],
+      );
+      if (existing.rowCount) return "exists" as const;
+      limit = await scheduleLimit(client, bot, SCHEDULE_LIMITS.alarmsPerBot, server, guild);
+      const { rows } = await client.query(`
+        insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at, guild)
+        select $1, $2, 'alarm', null, null, $3, $4, $5, $7
+        where (select count(*) from bot_schedules where bot = $1 and source = 'alarm') < $6
+        on conflict (bot, guild_key, name) do nothing
+        returning 1`, [bot, name, at, json, at, limit, guild]);
+      if (rows.length) {
+        await resumeSchedules(client, bot, name, "alarm", guild);
+        return "inserted" as const;
+      }
+      return "full" as const;
+    });
+    if (result === "inserted") {
+      this.onSet?.(at, "alarm");
+      return true;
+    }
+    if (result === "exists") return false;
+    limitHit("alarms", bot, null, limit);
+    throw new HostError(scheduleFull(limit, "alarm", server));
+  }
+
   /** Insert or replace a dynamic schedule or an alarm, within `limit` of its kind (not counting the one it replaces). */
   private async set(bot: string, name: string, source: "dynamic" | "alarm", values: [string | null, number | null, Date, string | null, Date | null], minimum: number, guild: string | null, server: boolean) {
     let limit = minimum;
     const rows = await transaction(this.db, async client => {
       await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
+      if (source === "dynamic" && name !== "core:sweep" && this.tierGates?.enabled) {
+        const existing = await client.query("select 1 from bot_schedules where bot = $1 and guild_key = coalesce($2, '') and name = $3 and source = 'dynamic'", [bot, guild, name]);
+        if (!existing.rowCount) {
+          const { rows: [row] } = await client.query(`select b.owner, count(s.bot)::int as n from app_bots b
+            left join bot_schedules s on s.bot = b.bot and s.source in ('manifest', 'dynamic') and s.name <> 'core:sweep'
+            where b.bot = $1 group by b.owner`, [bot]);
+          try { if (row) await this.tierGates.assertCanAddSchedule(row.owner, bot, row.n, 1, client); }
+          catch (err) {
+            if (err instanceof TierLimitError) throw Object.assign(new HostError(err.message), { status: err.status, code: err.code, tierLimit: err.tierLimit });
+            throw err;
+          }
+        }
+      }
       limit = await scheduleLimit(client, bot, minimum, server, guild);
       const { rows } = await client.query(`
       insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at, guild)

@@ -703,3 +703,181 @@ test("BotManagers.step() settlement race settles credits, logs, and dispatches o
   assert.equal(dispatchCalls, 1, "dispatch must run only on the winning node");
   assert.equal(deliverCalls, 1, "deliver must run only on the winning node");
 });
+
+test("BotManagers.give() awaits trackV2Run and advances queued pending briefs on sync failures", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const botId = "b_queue_adv";
+  const managerAgentId = "agt_queue_adv";
+  const builderAgentId = "agt_builder_queue_adv";
+  const userOut = "u_queue_out";
+  const user4xx = "u_queue_4xx";
+  const userOk = "u_queue_ok";
+
+  for (const [id, name] of [[userOut, "Out"], [user4xx, "BadReq"], [userOk, "Ok"]] as const) {
+    await db.query("insert into users (id, name) values ($1, $2)", [id, name]);
+  }
+  await db.query("insert into discord_bots (bot, name) values ($1, 'queuebot')", [botId]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, 'repo_queue')", [botId, userOk]);
+  await db.query("insert into bot_shares (bot) values ($1)", [botId]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2), ($1, $3)", [botId, userOut, user4xx]);
+  await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, $2, $2)", [botId, managerAgentId]);
+
+  // Queue 3 pending briefs on the same bot:
+  // 1) fails synchronously due to !rem.allowed
+  // 2) fails synchronously due to 400 from CamelRun v2
+  // 3) succeeds and must await trackV2Run before dispatch() resolves
+  await db.query(
+    `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, created_at) values
+      ('mb_q1', $1, $2, $3, $6, 'mb_q1', 'mb_q1_answer', 't1', 'p1', 'pending', now() - interval '3 seconds'),
+      ('mb_q2', $1, $2, $4, $6, 'mb_q2', 'mb_q2_answer', 't2', 'p2', 'pending', now() - interval '2 seconds'),
+      ('mb_q3', $1, $2, $5, $6, 'mb_q3', 'mb_q3_answer', 't3', 'p3', 'pending', now() - interval '1 seconds')`,
+    [botId, managerAgentId, userOut, user4xx, userOk, builderAgentId],
+  );
+
+  let trackFinished = false;
+  const followed: string[] = [];
+  const managers = new BotManagers({
+    db,
+    publicUrl: PUBLIC_URL,
+    v2ApiKey: "k",
+    followMs: 0,
+    onFollow: id => followed.push(id),
+    ensureRepo: async () => "repo_queue",
+    sendNotice: async () => {},
+    v2Fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (body.actor === user4xx) {
+        return Response.json({ error: { message: "bad brief payload" } }, { status: 400 });
+      }
+      return Response.json({ id: "run_q3", agentId: managerAgentId, actor: body.actor, status: "running" });
+    },
+    credits: {
+      isLocal: true,
+      remaining: async (person: string) => person === userOut
+        ? { allowed: false, enabled: true, rawUsd: 0, refusal: "out of credits" }
+        : { allowed: true, enabled: true, rawUsd: 10 },
+      gptSpendLimitUsd: (usd: number) => usd,
+      trackV2Run: async () => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        trackFinished = true;
+      },
+    } as never,
+  });
+
+  await managers.dispatch(botId);
+
+  assert.equal(trackFinished, true, "dispatch/give must await trackV2Run before returning");
+  const { rows } = await db.query<{ id: string; state: string; status: string; v2_run_id: string | null }>(
+    "select id, state, status, v2_run_id from manager_briefs where bot = $1 order by id",
+    [botId],
+  );
+  assert.deepEqual(rows, [
+    { id: "mb_q1", state: "ended", status: "failed", v2_run_id: null },
+    { id: "mb_q2", state: "ended", status: "failed", v2_run_id: null },
+    { id: "mb_q3", state: "sent", status: "queued", v2_run_id: "run_q3" },
+  ]);
+  assert.deepEqual(followed, ["mb_q1", "mb_q2"]);
+});
+
+test("BotManagers.openBriefIds() bounds per-bot backlog so one noisy bot cannot starve other bots", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const botNoisy = "b_noisy";
+  const botOther = "b_other";
+  const botEnded = "b_ended";
+
+  await db.query("insert into users (id, name) values ($1, 'Fair Owner')", [OWNER]);
+  for (const bot of [botNoisy, botOther, botEnded]) {
+    await db.query("insert into discord_bots (bot, name) values ($1, $1)", [bot]);
+    await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, $1)", [bot, OWNER]);
+    await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, $2, $2)", [bot, `agt_${bot}`]);
+  }
+
+  // Noisy bot has 1 sent + 65 older pending briefs.
+  await db.query(
+    `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, created_at)
+     values ('mb_noisy_sent', $1, $2, $3, 'agt_b', 'mb_noisy_sent', 'mb_noisy_sent_a', 't', 'p', 'sent', now() - interval '2 hours')`,
+    [botNoisy, `agt_${botNoisy}`, OWNER],
+  );
+  for (let i = 0; i < 65; i++) {
+    const id = `mb_noisy_p_${String(i).padStart(2, "0")}`;
+    await db.query(
+      `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, created_at)
+       values ($1, $2, $3, $4, 'agt_b', $1, $1 || '_a', 't', 'p', 'pending', now() - interval '1 hour' + ($5 * interval '1 second'))`,
+      [id, botNoisy, `agt_${botNoisy}`, OWNER, i],
+    );
+  }
+  // Other bots have newer pending and ended briefs.
+  await db.query(
+    `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, created_at) values
+      ('mb_other_p', $1, $2, $5, 'agt_b', 'mb_other_p', 'mb_other_p_a', 't', 'p', 'pending', now()),
+      ('mb_ended_e', $3, $4, $5, 'agt_b', 'mb_ended_e', 'mb_ended_e_a', 't', 'p', 'ended', now())`,
+    [botOther, `agt_${botOther}`, botEnded, `agt_${botEnded}`, OWNER],
+  );
+
+  const managers = new BotManagers({
+    db,
+    publicUrl: PUBLIC_URL,
+    v2ApiKey: "k",
+    ensureRepo: async () => "repo",
+    sendNotice: async () => {},
+  });
+
+  const ids = await managers.openBriefIds(60);
+  assert.ok(ids.includes("mb_noisy_sent"), "noisy bot sent brief included");
+  assert.ok(ids.includes("mb_noisy_p_00"), "noisy bot oldest pending brief included");
+  assert.equal(ids.filter(id => id.startsWith("mb_noisy_p_")).length, 1, "noisy bot capped to 1 pending brief");
+  assert.ok(ids.includes("mb_other_p"), "other bot pending brief must not be starved");
+  assert.ok(ids.includes("mb_ended_e"), "other bot ended notice must not be starved");
+});
+
+test("BotManagers.openBriefIds() rotates failing ended notices behind newer recoverable notices", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const bot = "b_rotate";
+
+  await db.query("insert into users (id, name) values ($1, 'Rotate Owner')", [OWNER]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'RotateBot')", [bot]);
+  await db.query("insert into app_bots (bot, owner, repo_id) values ($1, $2, $1)", [bot, OWNER]);
+  await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, 'agt_rotate', 'agt_rotate')", [bot]);
+
+  for (let i = 1; i <= 6; i++) {
+    const id = `mb_rot_${i}`;
+    await db.query(
+      `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state, status, output, created_at, ended_at)
+       values ($1, $2, 'agt_rotate', $3, 'agt_b', $1, $1 || '_a', 't', 'p', 'ended', 'done', '{"status":"done"}'::jsonb, now() - interval '10 minutes' + ($4 * interval '1 second'), now())`,
+      [id, bot, OWNER, i],
+    );
+  }
+
+  const delivered: string[] = [];
+  const managers = new BotManagers({
+    db,
+    publicUrl: PUBLIC_URL,
+    v2ApiKey: "k",
+    ensureRepo: async () => "repo",
+    sendNotice: async notice => {
+      if (notice.requestId !== "mb_rot_6_a") {
+        throw Object.assign(new Error("transient 503"), { status: 503 });
+      }
+      delivered.push(notice.requestId);
+    },
+  });
+
+  // First pass picks the oldest 5 ended notices; all 5 fail delivery transiently.
+  const first = await managers.openBriefIds(60);
+  assert.deepEqual(first, ["mb_rot_1", "mb_rot_2", "mb_rot_3", "mb_rot_4", "mb_rot_5"]);
+  for (const id of first) {
+    assert.equal(await managers.step(id), false);
+  }
+
+  // Second pass rotates the 5 failing notices behind mb_rot_6 so the 6th recoverable notice gets delivered.
+  const second = await managers.openBriefIds(60);
+  assert.equal(second[0], "mb_rot_6", "recoverable 6th ended notice must rotate to the front");
+  assert.equal(await managers.step("mb_rot_6"), true);
+  assert.deepEqual(delivered, ["mb_rot_6_a"]);
+
+  const { rows: [row6] } = await db.query<{ state: string }>("select state from manager_briefs where id = 'mb_rot_6'");
+  assert.equal(row6?.state, "delivered");
+});

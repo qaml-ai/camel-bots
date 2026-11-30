@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -86,7 +87,7 @@ async function allocateLoopbackPort(): Promise<number> {
   return port;
 }
 
-function renderLocalCapnp(port: number): string {
+function renderLocalCapnp(port: number, authToken: string): string {
   return `using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
@@ -111,7 +112,7 @@ const mainWorker :Workerd.Worker = (
   durableObjectStorage = (localDisk = "do-storage"),
   bindings = [
     (name = "BOT_SHARD_DO", durableObjectNamespace = "BotShardDO"),
-    (name = "WORKERD_AUTH_TOKEN", text = ""),
+    (name = "WORKERD_AUTH_TOKEN", text = "${authToken}"),
   ],
 );
 `;
@@ -135,6 +136,8 @@ export class LocalWorkerdExec implements CodeExecutor {
   private starting: Promise<WorkerdExec> | undefined;
   private child: ChildProcess | undefined;
   private tmpDir: string | undefined;
+  private remoteAuthToken: string | undefined;
+  private localAuthToken: string | undefined;
   private closed = false;
   private readonly pendingStart = new Set<(reason: string) => void>();
 
@@ -157,6 +160,7 @@ export class LocalWorkerdExec implements CodeExecutor {
     const remoteUrl = options.url?.trim() || settings.url;
     if (remoteUrl) {
       const authToken = options.authToken?.trim() || settings.authToken;
+      this.remoteAuthToken = authToken;
       this.inner = new WorkerdExec({
         url: remoteUrl,
         ...(authToken ? { authToken } : {}),
@@ -183,8 +187,7 @@ export class LocalWorkerdExec implements CodeExecutor {
   /** Ensure workerd is running and return a `WorkerdClient` pointing at it. */
   async client(): Promise<WorkerdClient> {
     const exec = await this.ensureStarted();
-    const settings = workerdSettings(this.env);
-    const authToken = this.env.WORKERD_URL?.trim() ? settings.authToken : undefined;
+    const authToken = this.remoteAuthToken ?? this.localAuthToken;
     return new WorkerdClient({ url: exec.url, ...(authToken ? { authToken } : {}) });
   }
 
@@ -309,8 +312,10 @@ export class LocalWorkerdExec implements CodeExecutor {
       for (const file of ["worker.js", "quickjs.wasm"]) {
         symlinkSync(join(this.distDir, file), join(dir, file));
       }
+      const localAuthToken = randomBytes(32).toString("hex");
+      this.localAuthToken = localAuthToken;
       const configPath = join(dir, "config.capnp");
-      writeFileSync(configPath, renderLocalCapnp(port), "utf8");
+      writeFileSync(configPath, renderLocalCapnp(port, localAuthToken), "utf8");
 
       const child = spawn(bin, ["serve", configPath, "config"], {
         cwd: dir,
@@ -368,6 +373,7 @@ export class LocalWorkerdExec implements CodeExecutor {
             (child.stderr as { unref?: () => void } | null)?.unref?.();
             const exec = new WorkerdExec({
               url: baseUrl,
+              authToken: localAuthToken,
               max: this.max,
               connectTimeoutMs: this.connectTimeoutMs,
             });

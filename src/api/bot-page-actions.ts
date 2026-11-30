@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 import { createHash } from "node:crypto";
 import { LocalTokenVault } from "../discord/vault.ts";
 import { unboundSecret } from "../shared/secret-hosts.ts";
@@ -14,7 +15,7 @@ type Target = { person: string; bot: { id: string; name: string } };
 
 export const EDITOR_INVITE_MESSAGE = "The card shows the link; don't repeat it.";
 
-export async function inviteEditor(deps: BotPageDeps, { person, bot, username }: Target & { username: string }) {
+export async function inviteEditor(deps: BotPageDeps & { tierGates?: TierGates }, { person, bot, username }: Target & { username: string }) {
   const made = await new Sharing(deps).invite(person, bot.id, { username });
   const handle = made.invite.username;
   // The invite is already made. If listing fails, still return it with the Secrets link.

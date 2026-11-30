@@ -168,8 +168,9 @@ test("real reward rounds enforce the smaller person, server and maker amounts an
   }
   await f.rewards.round();
   let summary = await f.rewards.summary("owner");
-  assert.equal(summary.people.thisMonth, 50); assert.equal(summary.people.earnedCredits, 50);
-  assert.equal(summary.servers.thisMonth, 5); assert.equal(summary.servers.earnedCredits, 25);
+  assert.equal(summary.people.thisMonth, 15); assert.equal(summary.people.earnedCredits, 15);
+  assert.equal(summary.servers.thisMonth, 5); assert.equal(summary.servers.earnedCredits, 10);
+  assert.equal(summary.people.earnedCredits + summary.servers.earnedCredits, 25);
   for (const id of ids.slice(0, REWARDS.maker.cap + 1)) await person(id, true);
   await f.rewards.round();
   summary = await f.rewards.summary("owner");

@@ -82,6 +82,7 @@ function makeHarness(opts: {
   guildChannelMap: Record<string, { guild_id: string; type?: number; name?: string }>;
   onVoiceRpc?: (op: string, body: any) => Response | Promise<Response> | undefined;
   onVoiceStart?: (body: any) => Response | Promise<Response> | undefined;
+  onGatewayOccupants?: (body: { guild: string; channel: string; applicationId?: string }) => { complete: boolean; occupants?: Array<{ userId: string; channelId?: string; name?: string; bot?: boolean }> } | null;
   onR2Put?: (key: string) => void;
   dbOverride?: typeof db;
 }) {
@@ -101,8 +102,16 @@ function makeHarness(opts: {
     SHARED_GATEWAY: {
       idFromName: (name: string) => ({ toString: () => name }),
       get: () => ({
-        async fetch(_input, init) {
-          gatewayCommands.push({ body: JSON.parse(String(init?.body ?? "{}")) });
+        async fetch(input, init) {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          const pathname = new URL(url).pathname;
+          const parsedBody = JSON.parse(String(init?.body ?? "{}"));
+          if (pathname === "/voice/occupants") {
+            const snap = opts.onGatewayOccupants?.(parsedBody);
+            if (!snap) return Response.json({ ok: true, complete: false });
+            return Response.json({ ok: true, ...snap });
+          }
+          gatewayCommands.push({ body: parsedBody });
           return Response.json({ ok: true });
         },
       }),
@@ -618,7 +627,7 @@ test("P1 #17: handleCallback('lost') and handleWebhook('voice.session.ended') do
   );
 });
 
-test("Finding 2: maybeAutoJoinVoice forwards complete DO VoiceStates snapshot with occupantsComplete=true and marks unseeded joins occupantsComplete=false", async () => {
+test("Finding 2: maybeAutoJoinVoice reconciles fresh DO VoiceStates snapshot AFTER voice_calls insert + session start, capturing mid-autojoin users before marking occupantsComplete=true", async () => {
   const guildSeeded = "810000000000000010";
   const chanSeeded = "820000000000000010";
   await seedBot({
@@ -642,13 +651,37 @@ test("Finding 2: maybeAutoJoinVoice forwards complete DO VoiceStates snapshot wi
     user_id: "830000000000000012",
     member: { nick: "Bob", user: { id: "830000000000000012", username: "bob", bot: false } },
   });
-  const complete = voiceStates.channelOccupants(guildSeeded, chanSeeded);
-  assert.ok(Array.isArray(complete));
-  assert.equal(complete.length, 2);
+  const preInsertSnapshot = voiceStates.channelOccupants(guildSeeded, chanSeeded);
+  assert.ok(Array.isArray(preInsertSnapshot));
+  assert.equal(preInsertSnapshot.length, 2);
+
+  let callRowExistedAtReconcile = false;
+  let sessionStartedAtReconcile = false;
 
   const { controller, voiceOps, camelRunCreates } = makeHarness({
     guildChannelMap: { [chanSeeded]: { guild_id: guildSeeded } },
+    onVoiceStart: () => {
+      // Simulate Charlie joining DURING autojoin (after T=0 snapshot, before post-insert reconciliation)!
+      voiceStates.observe("VOICE_STATE_UPDATE", {
+        guild_id: guildSeeded,
+        channel_id: chanSeeded,
+        user_id: "830000000000000013",
+        member: { nick: "Charlie", user: { id: "830000000000000013", username: "charlie", bot: false } },
+      });
+      return undefined;
+    },
+    onGatewayOccupants: ({ guild, channel }) => {
+      sessionStartedAtReconcile = voiceOps.some((op) => op.path === "/voice/v2/sessions");
+      const fresh = voiceStates.channelOccupants(guild, channel);
+      return fresh ? { complete: true, occupants: fresh } : { complete: false };
+    },
   });
+
+  // Also verify voice_calls row is already committed when /voice/occupants runs.
+  const origQuery = db.query.bind(db);
+  const { rows: beforeRows } = await origQuery("select 1 from voice_calls where app = $1 and guild = $2", [SHARED_APP, guildSeeded]);
+  assert.equal(beforeRows.length, 0);
+
   const joined = await controller.maybeAutoJoinVoice(
     SHARED_APP,
     {
@@ -657,24 +690,68 @@ test("Finding 2: maybeAutoJoinVoice forwards complete DO VoiceStates snapshot wi
       user_id: "830000000000000012",
       member: { nick: "Bob", user: { id: "830000000000000012", username: "bob", bot: false } },
     },
-    { occupants: complete, occupantsComplete: true },
+    { occupants: preInsertSnapshot, occupantsComplete: true },
   );
   assert.equal(joined, true);
+  callRowExistedAtReconcile = (
+    await db.query("select 1 from voice_calls where app = $1 and guild = $2", [SHARED_APP, guildSeeded])
+  ).rowCount === 1;
+  assert.equal(callRowExistedAtReconcile, true);
+  assert.equal(sessionStartedAtReconcile, true, "post-insert snapshot query must run AFTER /voice/v2/sessions registers the session");
 
   const startOp = voiceOps.find((op) => op.path === "/voice/v2/sessions");
   assert.ok(startOp);
-  assert.equal(startOp.body.occupantsComplete, true);
+  assert.equal(startOp.body.occupantsComplete, false, "pre-insert autojoin snapshot must NEVER be marked occupantsComplete=true at session start");
+
+  const syncOp = voiceOps.find((op) => op.path === "/voice/v2/rpc" && op.body?.command?.op === "sync_occupants");
+  assert.ok(syncOp, "autojoin must reconcile fresh post-insert occupants via sync_occupants RPC");
+  assert.equal(syncOp.body.command.occupantsComplete, true);
   assert.deepEqual(
-    startOp.body.occupants.map((o: { userId: string; name?: string }) => ({ userId: o.userId, name: o.name })),
+    syncOp.body.command.occupants.map((o: { userId: string; name?: string }) => ({ userId: o.userId, name: o.name })),
     [
       { userId: "830000000000000011", name: "Alice" },
       { userId: "830000000000000012", name: "Bob" },
+      { userId: "830000000000000013", name: "Charlie" },
     ],
+    "reconciled snapshot must include Charlie who joined during autojoin awaits",
   );
   assert.deepEqual(camelRunCreates[0]?.speakers, {
     "830000000000000011": "Alice",
     "830000000000000012": "Bob",
+    "830000000000000013": "Charlie",
   });
+
+  // Unseeded guild (DO returns complete: false) must keep occupantsComplete=false and skip sync_occupants even if
+  // caller passed pre-insert occupants!
+  const guildUnseeded = "810000000000000019";
+  const chanUnseeded = "820000000000000019";
+  await seedBot({
+    id: "parity-unseeded-occ-bot",
+    name: "Unseeded Occ Bot",
+    guild: guildUnseeded,
+    manifest: { listen: true, speak: true, autoJoin: true },
+  });
+  const unseeded = makeHarness({
+    guildChannelMap: { [chanUnseeded]: { guild_id: guildUnseeded } },
+    onGatewayOccupants: () => ({ complete: false }),
+  });
+  const joinedUnseeded = await unseeded.controller.maybeAutoJoinVoice(
+    SHARED_APP,
+    {
+      guild_id: guildUnseeded,
+      channel_id: chanUnseeded,
+      user_id: "830000000000000012",
+      member: { nick: "Bob", user: { id: "830000000000000012", username: "bob", bot: false } },
+    },
+    { occupants: preInsertSnapshot, occupantsComplete: true },
+  );
+  assert.equal(joinedUnseeded, true);
+  assert.equal(unseeded.voiceOps.find((op) => op.path === "/voice/v2/sessions")?.body.occupantsComplete, false);
+  assert.equal(
+    unseeded.voiceOps.find((op) => op.path === "/voice/v2/rpc" && op.body?.command?.op === "sync_occupants"),
+    undefined,
+    "unseeded gateway DO must not mark occupantsComplete=true",
+  );
 });
 
 test("Finding 3: failed recording upload sets durable expires_at before R2 writes so sweepRecordings cleans partial R2 objects", async () => {
@@ -853,4 +930,65 @@ test("Finding 4: delayed pending_* lost callback from an old join cannot delete 
   );
   assert.equal(liveRow?.state, "live");
   assert.match(String(liveRow?.session), /^vc_parity_/);
+});
+
+test("handleCallback('turn') ignores stale sessions so late turns are never attributed to a newer bot in the same guild", async () => {
+  const guild = "444000444000444006";
+  const channel = "555000555000555006";
+  await seedBot({
+    id: "parity-turn-bot-a",
+    name: "Turn Bot A",
+    guild,
+    manifest: { voice: { speak: true } },
+  });
+  await seedBot({
+    id: "parity-turn-bot-b",
+    name: "Turn Bot B",
+    guild,
+    manifest: { voice: { speak: true } },
+  });
+
+  const { controller } = makeHarness({
+    guildChannelMap: { [channel]: { guild_id: guild } },
+  });
+
+  // Bot B currently owns the live voice call on (SHARED_APP, guild).
+  await controller.join("parity-turn-bot-b", channel, { speak: true });
+  const { rows: [liveRow] } = await db.query<{ session: string }>(
+    "select session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  const currentSession = liveRow!.session;
+  const staleSession = "vc_stale_bot_a_session";
+  const staleTurnId = "turn-stale-from-bot-a";
+  const liveTurnId = "turn-live-from-bot-b";
+  const now = Date.now();
+
+  // 1) A late `turn` callback for an earlier session on the same (app, guild) must be ignored!
+  await controller.handleCallback({
+    type: "turn",
+    session: staleSession,
+    app: SHARED_APP,
+    guild,
+    payload: { id: staleTurnId, speechEndAt: now - 500, askedAt: now - 400, firstAudioAt: now - 100 },
+  });
+  const { rows: staleRows } = await db.query<{ id: string; bot: string }>(
+    "select id, bot from voice_turns where id = $1",
+    [staleTurnId],
+  );
+  assert.equal(staleRows.length, 0, "late turn callback for mismatched session must not be recorded under newer bot");
+
+  // 2) A matching `turn` callback for the current live session is recorded under Bot B.
+  await controller.handleCallback({
+    type: "turn",
+    session: currentSession,
+    app: SHARED_APP,
+    guild,
+    payload: { id: liveTurnId, speechEndAt: now - 300, askedAt: now - 200, firstAudioAt: now - 50 },
+  });
+  const { rows: liveRows } = await db.query<{ id: string; bot: string; session: string }>(
+    "select id, bot, session from voice_turns where id = $1",
+    [liveTurnId],
+  );
+  assert.deepEqual(liveRows, [{ id: liveTurnId, bot: "parity-turn-bot-b", session: currentSession }]);
 });

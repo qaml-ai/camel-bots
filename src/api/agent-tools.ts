@@ -56,6 +56,72 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
   };
   const asTool = (tool: BotToolSpec): McpTool => ({ name: tool.name, description: tool.description, inputSchema: tool.input });
 
+  // Bounded cache of native CamelRun v2 runId -> bot_agent_turns.id (idempotencyKey) so repeated tool calls
+  // within the same run resolve their exact turn origin without re-querying CamelRun v2.
+  const runToTurn = new Map<string, string>();
+  const rememberRunTurn = (cacheKey: string, turnId: string) => {
+    runToTurn.delete(cacheKey);
+    runToTurn.set(cacheKey, turnId);
+    if (runToTurn.size > 1024) {
+      const oldest = runToTurn.keys().next().value;
+      if (oldest !== undefined) runToTurn.delete(oldest);
+    }
+  };
+
+  /**
+   * Resolve the running `bot_agent_turns` row owning this tool call.
+   * When the signed identity token carries `requestId` (JWT `req` claim), bind strictly to that run
+   * (directly by `bot_agent_turns.id`, or by resolving a CamelRun v2 `run_*` ID to its `idempotencyKey`)
+   * so overlapping turns on the same agent never misattribute turn N+1's tool calls to turn N's origin.
+   */
+  const resolveRunningTurn = async <T extends pg.QueryResultRow>(
+    columns: string,
+    agentId: string,
+    requestId: string | undefined,
+  ): Promise<T | undefined> => {
+    if (!requestId) {
+      return (await db.query<T>(
+        `select ${columns} from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 1`,
+        [agentId],
+      )).rows[0];
+    }
+    const cacheKey = `${agentId}:${requestId}`;
+    const cachedTurnId = runToTurn.get(cacheKey);
+    const candidateId = cachedTurnId ?? requestId;
+    const direct = (await db.query<T>(
+      `select ${columns} from bot_agent_turns where agent_id = $1 and id = $2 and state = 'running' limit 1`,
+      [agentId, candidateId],
+    )).rows[0];
+    if (direct) return direct;
+
+    if (config.v2Tenant && cachedTurnId === undefined) {
+      const fetcher = config.fetch ?? fetch;
+      try {
+        const res = await fetcher(
+          `${v2RuntimeUrl(config.v2Tenant)}/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}`,
+          {
+            method: "GET",
+            headers: { authorization: `Bearer ${config.v2Tenant.apiKey}` },
+            signal: AbortSignal.timeout(5_000),
+          },
+        );
+        if (res.ok) {
+          const run = await res.json() as { idempotencyKey?: unknown };
+          if (typeof run?.idempotencyKey === "string" && run.idempotencyKey) {
+            rememberRunTurn(cacheKey, run.idempotencyKey);
+            return (await db.query<T>(
+              `select ${columns} from bot_agent_turns where agent_id = $1 and id = $2 and state = 'running' limit 1`,
+              [agentId, run.idempotencyKey],
+            )).rows[0];
+          }
+        }
+      } catch {
+        // Lookup failed: never fall back to another running turn or null origin when requestId is present.
+      }
+    }
+    return undefined;
+  };
+
   /**
    * A call by one of a preview's agents (its token's context names the test data's generation and the code): only
    * while its subject owns the bot, only its own tools, run on its test data (never the live bot's), and shown in the
@@ -70,7 +136,10 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     const tools = await previewTools(bot, identity.agent);
     if (!rows[0] || identity.subject !== rows[0].owner || !tools || !config.previewTool) return failure("This agent is not one of this bot's");
     if (!tools.some(tool => tool.name === name)) return failure(`This agent has no tool ${name}`);
-    const turn = (await db.query("select id, preview from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 1", [identity.agent])).rows[0];
+    const turn = await resolveRunningTurn<{ id: string; preview: PreviewTurn | null }>("id, preview", identity.agent, identity.requestId);
+    if (identity.requestId && !turn) {
+      return failure("Could not verify this tool call's run; please retry.");
+    }
     let run: PreviewRun;
     try {
       run = await config.previewTool({
@@ -109,9 +178,14 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       const version = await versions.releasedManifest(bot);
       const declared = version?.manifest.agents?.[agent];
       if (!version?.manifest.tools?.some(tool => tool.name === name) || (declared?.tools && !declared.tools.includes(name))) return failure(`This agent has no tool ${name}`);
-      const turn = await db.query(`
-        select id, guild, channel, user_id, user_name from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 1`, [identity.agent]);
-      const origin = turn.rows[0];
+      const origin = await resolveRunningTurn<{ id: string; guild: string | null; channel: string | null; user_id: string | null; user_name: string | null }>(
+        "id, guild, channel, user_id, user_name",
+        identity.agent,
+        identity.requestId,
+      );
+      if (identity.requestId && !origin) {
+        return failure("Could not verify this tool call's run; please retry.");
+      }
       // A running turn, including a DM or bot-wide turn, owns its origin. Only a voice call's recorded agent
       // may inherit that call's guild when there is no turn; bot-chosen keys carry no authority.
       const voice = origin ? undefined : (await db.query("select guild from voice_calls where bot = $1 and agent_id = $2 and state = 'live'", [bot, identity.agent])).rows[0];

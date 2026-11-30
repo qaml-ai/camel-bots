@@ -342,3 +342,148 @@ test("Purchases aborts immediately on lease loss so a stale holder cannot grant 
     await own2.close();
   }
 });
+
+test("pack and plan-month grants commit credits and granted_at atomically and serialize against concurrent refunds", async () => {
+  await db.query("delete from ops_state where key in ($1, $2)", [PURCHASES_RECONCILED_AT_KEY, PURCHASES_LEASE_KEY]);
+  await db.query("delete from bot_owners where bot = 'ops:purchases'");
+  await db.query("delete from credit_events");
+
+  const own = new Ownership(db, { node: "cf-worker-atomic-1" });
+  const p = new Purchases({
+    db, ownership: own, rest: new DiscordRest({ token: "t", baseUrl: discord.url, maxRetries: 0 }),
+    credits, skus: SKUS, applicationId: APP, node: "cf-worker-atomic-1",
+  });
+  await p.checkSkus(true);
+
+  const origPost = credits.local.post.bind(credits.local);
+  try {
+    // 1. Pack grant: pause inside grantPack's transaction AFTER local.post writes ledger, BEFORE commit/granted_at.
+    //    - Outside readers must see 0 balance until commit.
+    //    - A concurrent refund/clawback must block on `credit_purchases FOR UPDATE` and then claw back all 500 credits!
+    const packUser = "300000000000000906";
+    const pack = store.buy(IDS.pack500, packUser);
+    let enteredPackPost!: () => void;
+    const packPostEntered = new Promise<void>((resolve) => { enteredPackPost = resolve; });
+    let releasePackPost!: () => void;
+    const packPostGate = new Promise<void>((resolve) => { releasePackPost = resolve; });
+
+    credits.local.post = async (id, input, sql) => {
+      const posted = await origPost(id, input, sql);
+      if (input.key === `discord:${pack.id}`) {
+        enteredPackPost();
+        await packPostGate;
+      }
+      return posted;
+    };
+
+    const grantPromise = p.entitlement({ ...pack });
+    await packPostEntered;
+
+    // While paused mid-transaction, neither the credit balance nor granted_at is visible outside the transaction!
+    assert.equal(await balance(packUser), 0, "uncommitted pack grant credits must not be visible before granted_at commits");
+    const { rows: [midRow] } = await db.query<{ granted_at: Date | null }>(
+      "select granted_at from credit_purchases where entitlement = $1",
+      [pack.id],
+    );
+    assert.equal(midRow?.granted_at, null);
+
+    // Concurrent deletion + clawback must serialize on `credit_purchases FOR UPDATE` rather than recording 0 clawback!
+    let refundFinished = false;
+    const refundPromise = (async () => {
+      await p.entitlement({ ...pack, deleted: true });
+      refundFinished = true;
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(refundFinished, false, "concurrent clawback must wait for in-flight grant transaction lock");
+
+    releasePackPost();
+    await Promise.all([grantPromise, refundPromise]);
+
+    const { rows: [finalPack] } = await db.query<{
+      deleted: boolean;
+      granted_at: Date | null;
+      clawed_back_at: Date | null;
+      clawed_back: string | null;
+    }>(
+      "select deleted, granted_at, clawed_back_at, clawed_back from credit_purchases where entitlement = $1",
+      [pack.id],
+    );
+    assert.equal(finalPack?.deleted, true);
+    assert.ok(finalPack?.granted_at, "pack grant committed granted_at atomically with credits");
+    assert.ok(finalPack?.clawed_back_at, "serialized refund completed clawback");
+    assert.equal(Number(finalPack?.clawed_back), 500 * CREDIT_MICRO_USD, "serialized refund clawed back full 500 credits (never 0)");
+    assert.equal(await balance(packUser), 0, "balance returns to 0 after full clawback");
+
+    // 2. Plan month grant: pause inside grantMonth's transaction AFTER local.post writes ledger, BEFORE commit.
+    //    Verify uncommitted credits stay invisible AND a concurrent refund serializes and claws back all 1,250 credits!
+    const planUser = "300000000000000907";
+    const now = Date.now();
+    const { subscription, entitlement } = store.subscribe(
+      IDS.plan,
+      planUser,
+      new Date(now - 3_600_000),
+      new Date(now + 30 * 24 * 3600_000),
+    );
+    let enteredPlanPost!: () => void;
+    const planPostEntered = new Promise<void>((resolve) => { enteredPlanPost = resolve; });
+    let releasePlanPost!: () => void;
+    const planPostGate = new Promise<void>((resolve) => { releasePlanPost = resolve; });
+
+    credits.local.post = async (id, input, sql) => {
+      const posted = await origPost(id, input, sql);
+      if (input.key.startsWith(`discord-plan:${subscription.id}:`)) {
+        enteredPlanPost();
+        await planPostGate;
+      }
+      return posted;
+    };
+
+    const planGrantPromise = p.entitlement({ ...entitlement });
+    await planPostEntered;
+
+    assert.equal(await balance(planUser), 0, "uncommitted plan-month credits must not be visible before granted_at commits");
+    let planRefundFinished = false;
+    const planRefundPromise = (async () => {
+      await p.entitlement({ ...entitlement, deleted: true });
+      planRefundFinished = true;
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(planRefundFinished, false, "concurrent plan clawback must wait on credit_purchases FOR UPDATE");
+
+    releasePlanPost();
+    await Promise.all([planGrantPromise, planRefundPromise]);
+
+    const { rows: [finalPlan] } = await db.query<{
+      clawed_back_at: Date | null;
+      clawed_back: string | null;
+    }>(
+      "select clawed_back_at, clawed_back from credit_purchases where entitlement = $1",
+      [entitlement.id],
+    );
+    assert.ok(finalPlan?.clawed_back_at);
+    assert.equal(Number(finalPlan?.clawed_back), 1000 * CREDIT_MICRO_USD, "plan refund must claw back full 1,000 monthly credits");
+    assert.equal(await balance(planUser), 0);
+
+    // 3. Rollback atomicity: if an error happens inside grantPack's transaction after local.post, credits are rolled back too.
+    const rollbackUser = "300000000000000908";
+    const rollbackPack = store.buy(IDS.pack500, rollbackUser);
+    credits.local.post = async (id, input, sql) => {
+      const posted = await origPost(id, input, sql);
+      if (input.key === `discord:${rollbackPack.id}`) {
+        throw new Error("simulated failure before granted_at update");
+      }
+      return posted;
+    };
+    await assert.rejects(p.entitlement({ ...rollbackPack }), /simulated failure before granted_at update/);
+    assert.equal(await balance(rollbackUser), 0, "failed grant transaction must roll back credit ledger insert");
+    const { rows: [rbRow] } = await db.query<{ granted_at: Date | null }>(
+      "select granted_at from credit_purchases where entitlement = $1",
+      [rollbackPack.id],
+    );
+    assert.equal(rbRow?.granted_at, null, "failed grant transaction must leave granted_at null");
+  } finally {
+    credits.local.post = origPost;
+    await db.query("delete from ops_state where key = $1", [PURCHASES_LEASE_KEY]);
+    await own.close();
+  }
+});

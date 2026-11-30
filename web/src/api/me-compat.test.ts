@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TIER_LIMITS } from "@shared/tiers";
 import { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import { meSchema } from "./types";
 
@@ -44,7 +45,7 @@ describe("this node, production's page", () => {
 // termsAgreed: a node from before it (2026-10-19) sends none, and this page reads that as agreed. termsChanged: a node
 // from before it (2026-10-21) sends none, and nothing is said of a change. announcements: none sent (a node from before
 // them) is none. credits: none sent (paid credits off, or a node from before them) is null.
-const agreed = { termsAgreed: true, termsChanged: false, announcements: [], credits: null, sharedActivity: false };
+const agreed = { tier: "free" as const, tierLimits: TIER_LIMITS.free, termsAgreed: true, termsChanged: false, announcements: [], credits: null, sharedActivity: false };
 
 describe("this node, this page", () => {
   it("reads the address and where it came from as one email", () => {
@@ -68,9 +69,23 @@ describe("this node, this page", () => {
   it("reads paid credits: the balance, the plan and the store; a balance not read just now is null; a malformed one is none", () => {
     const store = "https://discord.com/application-directory/1/store";
     const plan = { left: 300, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null };
-    expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: 1240, plan, store } }).credits).toEqual({ balance: 1240, plan, store, products: null });
+    const parsed = meSchema.parse({ ...THIS_NODE.discord, credits: { balance: 1240, plan, store } });
+    expect(parsed.credits).toEqual({ balance: 1240, plan: { ...plan, tier: "plus", provider: "discord" }, store, products: null });
+    expect(parsed.tier).toBe("plus");
+    expect(parsed.tierLimits).toEqual(TIER_LIMITS.plus);
     expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: null, plan: null, store } }).credits).toEqual({ balance: null, plan: null, store, products: null });
     expect(meSchema.parse({ ...THIS_NODE.discord, credits: { balance: "lots" } }).credits).toBeNull();
+  });
+
+  it("reads Pro plan tier, Stripe provider, and optional pro product link", () => {
+    const store = "https://discord.com/application-directory/1/store";
+    const plan = { tier: "pro" as const, provider: "stripe" as const, left: 2200, renewsAt: "2026-12-28T00:00:00.000Z", endsAt: null };
+    const products = { pack500: "p500", pack1000: "p1000", pack2500: "p2500", plan: "plan", pro: "pro" };
+    const parsed = meSchema.parse({ ...THIS_NODE.discord, tier: "pro", tierLimits: TIER_LIMITS.pro, credits: { balance: 2200, plan, store, products } });
+    expect(parsed.tier).toBe("pro");
+    expect(parsed.tierLimits).toEqual(TIER_LIMITS.pro);
+    expect(parsed.credits?.plan).toEqual(plan);
+    expect(parsed.credits?.products).toEqual(products);
   });
 
   it("reads a source it doesn't know (a later node's) without failing, and doesn't call it Discord's", () => {

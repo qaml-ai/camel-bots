@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { TEMPLATE_STARTS, TEMPLATE_START_LIMITS, templateStartBlock, readTemplateStartBlock } from "../src/shared/template-starts.ts";
+import { TEMPLATE_STARTS, TEMPLATE_START_LIMITS, isEnglishLocale, templateStartNeedsBuilder, templateStartBlock, readTemplateStartBlock } from "../src/shared/template-starts.ts";
 import { START_SCREEN_SLUG } from "../src/shared/create-flow-steps.ts";
 import { TemplateStarts, templateStartArm, templateStartsMode } from "../src/api/template-starts.ts";
 import { firstUsersArm } from "../src/api/first-users.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { offeredCatalog } from "../src/templates/assemble.ts";
-import { PreviewRequest } from "../src/api/schemas.ts";
+import { PreviewRequest, StartTemplate } from "../src/api/schemas.ts";
 import type { Db } from "../src/db.ts";
 
 const noDb = { query() { throw new Error("No database calls while assigning an arm"); } } as unknown as Db;
@@ -79,4 +79,52 @@ test("the plain lead block records the exact opening card, and ownWords cannot f
   assert.equal(`${block}\n\n@clatter hello`.slice(read.length), "@clatter hello");
   assert.equal(readTemplateStartBlock(ownWords(block)), null);
   assert.match(ownWords(`hello\n${block}`), /‹template-start>/);
+});
+
+test("customization needs the builder on every template; only voice already speaks other languages", () => {
+  for (const locale of [undefined, null, "", "  ", "en", " En-gB ", "en-001"]) {
+    assert.ok(isEnglishLocale(locale));
+    assert.equal(templateStartNeedsBuilder("dnd", { locale, customization: " \t" }), false);
+  }
+  assert.equal(templateStartNeedsBuilder("dnd"), false);
+  for (const locale of ["es", " pt-BR ", "enough", "en-US-x"]) {
+    assert.equal(isEnglishLocale(locale), false);
+    assert.ok(templateStartNeedsBuilder("dnd", { locale }));
+    assert.equal(templateStartNeedsBuilder("voice", { locale, customization: null }), false);
+  }
+  for (const slug of ["dnd", "voice"]) for (const locale of ["en-US", "fr"]) {
+    assert.ok(templateStartNeedsBuilder(slug, { locale, customization: " Add a greeting " }));
+  }
+});
+
+test("translation guidance keeps the opening card readable and the user's message intact", () => {
+  for (const slug of ["dnd", "voice"]) {
+    const start = { id: "start1", bot: "bot1", slug, picks: [] };
+    const plain = templateStartBlock(start, "clatter", false);
+    for (const locale of [null, "", "  ", "en", " EN-us "]) {
+      assert.equal(templateStartBlock(start, "clatter", false, { locale }), plain);
+    }
+    const block = templateStartBlock(start, "clatter", false, { locale: " pt-BR " });
+    if (slug === "voice") assert.equal(block, plain);
+    else {
+      assert.match(block, /Bot: clatter\nLocale: pt-BR\nTitle:/);
+      assert.match(block, /Build on the copied template files—never remake the bot from scratch\./);
+      assert.match(block, /Translate all user-facing Discord strings \(slash command descriptions, embeds, replies, button labels, modal labels, and setup prompts\) into pt-BR while keeping internal ids, customIds, command option keys, and database schemas intact, and apply any customizations the user asked for\./);
+    }
+    const message = `${block}\n\n@clatter hello`;
+    const read = readTemplateStartBlock(message)!;
+    assert.deepEqual(read.card, readTemplateStartBlock(plain)!.card);
+    assert.equal(message.slice(read.length), "@clatter hello");
+  }
+});
+
+test("template starts accept the original payload or an app id and require exactly one identity", () => {
+  const original = { name: "clatter", description: "Dice", avatarEmoji: "🎲", avatarColor: "#5865f2", pickedMessage: "Cheer for crits." };
+  assert.deepEqual(StartTemplate.parse(original), original);
+  const own = { appId: "300000000000000001", description: "Dice", look: false, lookAvatar: "avatar", lookBio: "Rolls",
+    picture: "picture", customization: "Add a greeting", locale: "pt-BR" };
+  assert.deepEqual(StartTemplate.parse(own), own);
+  for (const input of [{ ...own, name: "clatter" }, { description: "Dice" }, { ...own, appId: "abc" }, { ...original, locale: "pt_BR" }]) {
+    assert.equal(StartTemplate.safeParse(input).success, false);
+  }
 });

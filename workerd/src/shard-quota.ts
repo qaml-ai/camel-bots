@@ -1,26 +1,59 @@
 /** The slice of DurableObjectStorage the tracker uses (structural, so Node tests can fake it). */
 export interface QuotaStorage {
-  sql: { exec(query: string, ...bindings: unknown[]): { toArray(): unknown[] } };
+  sql: { readonly databaseSize?: number; exec(query: string, ...bindings: unknown[]): { toArray(): unknown[] } };
   transactionSync<T>(fn: () => T): T;
 }
 
 const QUOTA_TABLE_SQL =
   "create table if not exists _camel_quota (day text primary key not null, rows_written integer not null, rows_read integer not null)";
 
-/**
- * SQLite usage caps are OBSERVE-ONLY while this is false (Miguel's call: nothing may block a bot for usage). A crossed
- * cap never throws or refuses a query; the first crossing per cap per UTC day is logged and handed to the node (result
- * `capsObserved`), which records an ops_event `sqlite_cap_observed`. The cap numbers stay as reference data
- * (wrangler.jsonc). Miguel turns enforcement back on by setting this to true.
- */
+/** A request without an explicit rollout decision only observes tier limits. */
 export const SQLITE_CAP_ENFORCEMENT = false;
+export const WARNING_THRESHOLD_RATIO = 0.8;
+export const DEFAULT_MAX_STORAGE_BYTES = 400 * 1024 * 1024;
 
-export type SqliteCapName = "daily_write" | "daily_read" | "event_read";
+export type SqliteCapName = "daily_write" | "daily_read" | "event_read" | "storage_bytes";
 export interface SqliteCapObservation {
   cap: SqliteCapName;
   limit: number;
   value: number;
   day: string;
+  enforced?: boolean;
+}
+
+export interface QuotaCheckOptions {
+  maxDailyRowsWritten?: number;
+  maxDailyRowsRead?: number;
+  maxEventRowsRead?: number;
+  maxStorageBytes?: number;
+  enforceCaps?: boolean;
+  capacityLabel?: string;
+  /** Read-only events can overlap. Each execution takes its own observations back to the host. */
+  observations?: { limits: SqliteCapObservation[]; warnings: SqliteCapObservation[] };
+}
+
+export function capacityErrorMessage(cap: SqliteCapName, capacityLabel?: string): string {
+  const tierNote = capacityLabel ? ` (${capacityLabel})` : "";
+  switch (cap) {
+    case "daily_write":
+    case "daily_read":
+      return `This bot reached its daily database activity capacity${tierNote}. It resets at midnight UTC, or the owner can upgrade for higher capacity.`;
+    case "event_read":
+      return `This action exceeded the bot's per-event database activity capacity${tierNote}. Ask camel-builder to lighten what this command checks, or upgrade for higher capacity.`;
+    case "storage_bytes":
+      return `This bot reached its database storage capacity${tierNote}. Ask camel-builder to clear old records, or upgrade for higher capacity.`;
+  }
+}
+
+/** A write can finish exactly at the platform ceiling. The next write needs room to start. */
+export function checkStorageCeiling(bytes: number, ceiling: number, afterWrite: boolean, options?: QuotaCheckOptions): void {
+  if (afterWrite ? bytes <= ceiling : bytes < ceiling) return;
+  const legacy = !options?.capacityLabel && options?.enforceCaps === undefined;
+  throw new Error(legacy ? `The database is full (${ceiling} bytes at most)` : capacityErrorMessage("storage_bytes", options?.capacityLabel));
+}
+
+function effectiveLimit(override: number | undefined, fallback: number): number {
+  return override !== undefined && override > 0 ? override : fallback;
 }
 
 export interface ShardQuotaSnapshot {
@@ -45,7 +78,7 @@ export function utcDayString(nowMs = Date.now()): string {
 /**
  * Per-shard daily SQLite rowsWritten/rowsRead quota tracker with lazy persistence.
  * Zero overhead when all caps are 0/unset; when enabled, loads once per DO cold start and flushes
- * every >= 250 writes or >= 500,000 reads (<0.4% write overhead).
+ * every 1,000 writes or 500,000 reads, and when a daily cap is reached.
  */
 export class ShardQuotaTracker {
   private readonly storage: QuotaStorage;
@@ -61,7 +94,9 @@ export class ShardQuotaTracker {
   private dirtyWrites = 0;
   private dirtyReads = 0;
   private readonly observedCaps = new Set<string>();
-  private pendingObservations: SqliteCapObservation[] = [];
+  private readonly pendingObservations: SqliteCapObservation[] = [];
+  private readonly observedWarnings = new Set<string>();
+  private readonly pendingWarnings: SqliteCapObservation[] = [];
 
   constructor(
     storage: QuotaStorage,
@@ -74,10 +109,21 @@ export class ShardQuotaTracker {
   }
 
   get enabled(): boolean {
-    return this.maxDailyRowsWritten > 0 || this.maxDailyRowsRead > 0 || this.maxEventRowsRead > 0;
+    return this.enabledFor();
+  }
+
+  enabledFor(override?: QuotaCheckOptions): boolean {
+    return effectiveLimit(override?.maxDailyRowsWritten, this.maxDailyRowsWritten) > 0
+      || effectiveLimit(override?.maxDailyRowsRead, this.maxDailyRowsRead) > 0
+      || effectiveLimit(override?.maxEventRowsRead, this.maxEventRowsRead) > 0
+      || (override?.maxStorageBytes ?? 0) > 0;
   }
 
   resetCache(): void {
+    this.observedCaps.clear();
+    this.observedWarnings.clear();
+    this.pendingObservations.length = 0;
+    this.pendingWarnings.length = 0;
     this.loaded = false;
     this.tableReady = false;
     this.dayPruned = "";
@@ -88,9 +134,9 @@ export class ShardQuotaTracker {
     this.dirtyReads = 0;
   }
 
-  private ensureCurrentDay(): void {
+  private ensureCurrentDay(needsDaily = false): void {
     const today = utcDayString();
-    if (!this.loaded && (this.maxDailyRowsWritten > 0 || this.maxDailyRowsRead > 0)) {
+    if (!this.loaded && (needsDaily || this.maxDailyRowsWritten > 0 || this.maxDailyRowsRead > 0)) {
       this.loaded = true;
       this.day = today;
       try {
@@ -120,71 +166,87 @@ export class ShardQuotaTracker {
     }
   }
 
-  /** Observe-only: first crossing per cap per UTC day is queued for the node and logged; never throws. */
-  private observeCap(cap: SqliteCapName, limit: number, value: number): void {
+  private observeOnce(cap: SqliteCapName, limit: number, value: number, warning: boolean, enforced: boolean, pending: SqliteCapObservation[]): void {
+    const seen = warning ? this.observedWarnings : this.observedCaps;
     const day = utcDayString();
     const key = `${day}:${cap}`;
-    if (this.observedCaps.has(key)) return;
-    for (const k of this.observedCaps) if (!k.startsWith(day)) this.observedCaps.delete(k);
-    this.observedCaps.add(key);
-    this.pendingObservations.push({ cap, limit, value, day });
-    console.log(JSON.stringify({ type: "sqlite_cap_observed", cap, limit, value, day }));
+    if (seen.has(key)) return;
+    for (const old of seen) if (!old.startsWith(day)) seen.delete(old);
+    seen.add(key);
+    const observation = { cap, limit, value, day, ...(enforced ? { enforced: true } : {}) };
+    pending.push(observation);
+    console.log(JSON.stringify({ type: warning ? "sqlite_cap_warning" : "sqlite_cap_observed", ...observation }));
   }
 
-  /** The observations made since the last call (each cap at most once a day). */
-  drainObservations(): SqliteCapObservation[] {
-    const out = this.pendingObservations;
-    this.pendingObservations = [];
-    return out;
+  private observeWarning(cap: SqliteCapName, limit: number, value: number, override?: QuotaCheckOptions): void {
+    this.observeOnce(cap, limit, value, true, false, override?.observations?.warnings ?? this.pendingWarnings);
   }
 
-  checkBeforeWrite(eventRowsWritten: number): void {
-    if (this.maxDailyRowsWritten <= 0) return;
-    this.ensureCurrentDay();
+  private observeCap(cap: SqliteCapName, limit: number, value: number, enforced = false, override?: QuotaCheckOptions): void {
+    this.observeOnce(cap, limit, value, false, enforced, override?.observations?.limits ?? this.pendingObservations);
+  }
+
+  drainObservations(override?: QuotaCheckOptions): SqliteCapObservation[] {
+    return (override?.observations?.limits ?? this.pendingObservations).splice(0);
+  }
+
+  drainWarnings(override?: QuotaCheckOptions): SqliteCapObservation[] {
+    return (override?.observations?.warnings ?? this.pendingWarnings).splice(0);
+  }
+
+  private check(cap: SqliteCapName, limit: number, value: number, over: boolean, override?: QuotaCheckOptions): void {
+    if (over) {
+      const enforce = override?.enforceCaps ?? SQLITE_CAP_ENFORCEMENT;
+      this.observeCap(cap, limit, value, enforce, override);
+      if (enforce) throw new Error(capacityErrorMessage(cap, override?.capacityLabel));
+    } else if (value >= limit * WARNING_THRESHOLD_RATIO) {
+      this.observeWarning(cap, limit, value, override);
+    }
+  }
+
+  checkBeforeWrite(eventRowsWritten: number, override?: QuotaCheckOptions): void {
+    const limit = effectiveLimit(override?.maxDailyRowsWritten, this.maxDailyRowsWritten);
+    if (limit <= 0) return;
+    this.ensureCurrentDay(true);
     const value = this.rowsWritten + eventRowsWritten;
-    if (value >= this.maxDailyRowsWritten) {
-      if (!SQLITE_CAP_ENFORCEMENT) return this.observeCap("daily_write", this.maxDailyRowsWritten, value);
-      throw new Error(
-        `SQLite daily write limit reached (${this.maxDailyRowsWritten.toLocaleString()} rows/day); resets at 00:00 UTC`,
-      );
-    }
+    this.check("daily_write", limit, value, value >= limit, override);
   }
 
-  checkAfterRead(eventRowsRead: number): void {
-    if (this.maxEventRowsRead > 0 && eventRowsRead > this.maxEventRowsRead) {
-      if (!SQLITE_CAP_ENFORCEMENT) this.observeCap("event_read", this.maxEventRowsRead, eventRowsRead);
-      else {
-        throw new Error(
-          `SQLite per-event read limit reached (${this.maxEventRowsRead.toLocaleString()} rows/event); add an index to reduce full-table scans`,
-        );
-      }
-    }
-    if (this.maxDailyRowsRead > 0) {
-      this.ensureCurrentDay();
-      const value = this.rowsRead + eventRowsRead;
-      if (value > this.maxDailyRowsRead) {
-        if (!SQLITE_CAP_ENFORCEMENT) return this.observeCap("daily_read", this.maxDailyRowsRead, value);
-        throw new Error(
-          `SQLite daily read limit reached (${this.maxDailyRowsRead.toLocaleString()} rows/day); resets at 00:00 UTC`,
-        );
-      }
-    }
+  checkAfterRead(eventRowsRead: number, override?: QuotaCheckOptions): void {
+    const perEvent = effectiveLimit(override?.maxEventRowsRead, this.maxEventRowsRead);
+    if (perEvent > 0) this.check("event_read", perEvent, eventRowsRead, eventRowsRead > perEvent, override);
+    const daily = effectiveLimit(override?.maxDailyRowsRead, this.maxDailyRowsRead);
+    if (daily <= 0) return;
+    this.ensureCurrentDay(true);
+    const value = this.rowsRead + eventRowsRead;
+    this.check("daily_read", daily, value, value > daily, override);
   }
 
-  recordEvent(eventRowsWritten: number, eventRowsRead: number): void {
-    if (this.maxDailyRowsWritten <= 0 && this.maxDailyRowsRead <= 0) return;
+  checkStorageBytes(currentBytes: number, maxStorageBytes: number, override?: QuotaCheckOptions): void {
+    if (maxStorageBytes > 0) this.check("storage_bytes", maxStorageBytes, currentBytes, currentBytes >= maxStorageBytes, override);
+  }
+
+  recordEvent(eventRowsWritten: number, eventRowsRead: number, override?: QuotaCheckOptions): void {
+    const write = effectiveLimit(override?.maxDailyRowsWritten, this.maxDailyRowsWritten);
+    const read = effectiveLimit(override?.maxDailyRowsRead, this.maxDailyRowsRead);
+    if (write <= 0 && read <= 0) return;
     if (eventRowsWritten <= 0 && eventRowsRead <= 0) return;
-    this.ensureCurrentDay();
+    this.ensureCurrentDay(true);
     this.rowsWritten += eventRowsWritten;
     this.rowsRead += eventRowsRead;
     this.dirtyWrites += eventRowsWritten;
     this.dirtyReads += eventRowsRead;
-    if (
-      this.dirtyWrites >= 1_000 ||
-      this.dirtyReads >= 500_000 ||
-      (this.maxDailyRowsWritten > 0 && this.rowsWritten >= this.maxDailyRowsWritten) ||
-      (this.maxDailyRowsRead > 0 && this.rowsRead >= this.maxDailyRowsRead)
-    ) {
+    const enforce = override?.enforceCaps ?? SQLITE_CAP_ENFORCEMENT;
+    if (write > 0 && eventRowsWritten > 0) {
+      if (this.rowsWritten >= write) this.observeCap("daily_write", write, this.rowsWritten, enforce, override);
+      else if (this.rowsWritten >= write * WARNING_THRESHOLD_RATIO) this.observeWarning("daily_write", write, this.rowsWritten, override);
+    }
+    if (read > 0 && eventRowsRead > 0) {
+      if (this.rowsRead >= read) this.observeCap("daily_read", read, this.rowsRead, enforce, override);
+      else if (this.rowsRead >= read * WARNING_THRESHOLD_RATIO) this.observeWarning("daily_read", read, this.rowsRead, override);
+    }
+    if (this.dirtyWrites >= 1_000 || this.dirtyReads >= 500_000
+      || (write > 0 && this.rowsWritten >= write) || (read > 0 && this.rowsRead >= read)) {
       this.flush();
     }
   }
@@ -194,7 +256,6 @@ export class ShardQuotaTracker {
       this.storage.transactionSync(() => {
         if (!this.tableReady) {
           this.storage.sql.exec(QUOTA_TABLE_SQL).toArray();
-          this.tableReady = true;
         }
         this.storage.sql
           .exec(
@@ -206,9 +267,12 @@ export class ShardQuotaTracker {
           .toArray();
         if (this.dayPruned !== this.day) {
           this.storage.sql.exec("delete from _camel_quota where day < ?", this.day).toArray();
-          this.dayPruned = this.day;
         }
+        const bytes = this.storage.sql.databaseSize;
+        if (bytes !== undefined) checkStorageCeiling(bytes, DEFAULT_MAX_STORAGE_BYTES, true);
       });
+      this.tableReady = true;
+      this.dayPruned = this.day;
       this.dirtyWrites = 0;
       this.dirtyReads = 0;
     } catch {

@@ -4,8 +4,8 @@ export interface RewardsSettings { mode: RewardsMode; monthlyCredits: number }
 export const DEFAULT_REWARDS: RewardsSettings = { mode: "on", monthlyCredits: 1_000_000 };
 export const FREE_CREDIT_DAYS = 30;
 export const REWARDS = {
-  person: { credits: 1, cap: 50 },
-  server: { credits: 5, cap: 5, minMembers: 10 },
+  person: { credits: 1, cap: 15 },
+  server: { credits: 2, cap: 5, minMembers: 10 },
   maker: { credits: 10, cap: 10 },
   friend_bot: { credits: 25 },
   code: { credits: 25, uses: 1000, days: 14 },

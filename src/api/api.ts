@@ -1,3 +1,4 @@
+import type { TierGates } from "../app/tier-gates.ts";
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, createPageGuardState, pageKit, pageScope, publicPageScope, refusePublicPreview, type PageGuardState } from "./page-routes.ts";
 import { Activities, ActivityBots, ActivityChooseInput, ActivityChosen, ActivityPages, ActivityPageView, ActivitySession, ActivitySessionInput, activityGuild, checkActivityGuild, createActivitiesState, type ActivitiesState, type ActivityConfig } from "./activity.ts";
@@ -31,22 +32,25 @@ import type { Bots } from "./bots.ts";
 import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import type { TemplateStarts } from "./template-starts.ts";
 import { TEMPLATE_STARTS } from "../shared/template-starts.ts";
-import { startPath } from "../shared/create-flow-steps.ts";
-import { CHAT_PATH, type Builder } from "./builder.ts";
+import { startLang, startPath } from "../shared/create-flow-steps.ts";
+import { CHAT_PATH, PICTURE_LIMITS, type Builder } from "./builder.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH } from "../app/builder-v2.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
+import { registerBillingRoutes } from "./billing.ts";
 import { ClientLimit, clientNetwork, createClientLimitState, type ClientLimitState } from "./client-limit.ts";
 import { routeOf } from "../ops/events.ts";
 import { PublicApiLimits, TELEMETRY_BODY_BYTES, type PublicRequestLimiter } from "./public-limits.ts";
 import type { Help } from "./help.ts";
-import { ApiError, badRequest, body, bodyLimited, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
+import { ApiError, badRequest, body, bodyLimited, errorResponse, json, matcher, notFound, readBodyBytes, type Params, type Route } from "./http.ts";
+import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
+import { DICTATION_LIMITS } from "../shared/dictation.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import { ConfigKeySchema } from "../runtime/config-schema.ts";
 import { selectedTestSettings, testSettingsHash } from "../app/bot-config.ts";
 import type { CopyChoice, CopySource, ServerCopies } from "../app/server-copy.ts";
-import { CREDIT_PRODUCTS, type CreditProduct } from "../shared/paywall.ts";
+import { tierLimits, type PlanTier } from "../shared/tiers.ts";
 import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import type { CreditLedger } from "../app/credit-ledger.ts";
 import type { CamelRun } from "../app/camelrun.ts";
@@ -73,6 +77,7 @@ const ActivityPageDataInput = PublicPageDataInput.partial({ guild: true }).meta(
 const ActivityPageCallInput = PublicPageCallInput.partial({ guild: true }).meta({ id: "ActivityPageCallInput" });
 
 export interface ApiConfig {
+  stripePurchases?: import("../app/stripe-purchases.ts").StripePurchases;
   /** The clock the per-minute client limits read (default Date.now): a test pins it, so a minute never rolls mid-test. */
   now?: () => number;
   /** Workers use durable counters shared across requests and colos. Node defaults to process-local limits. */
@@ -123,6 +128,7 @@ export interface ApiConfig {
    * the store's link (the account menu), and the MCP app says where credits are bought. Absent, /api/me has no credits.
    */
   paidCredits?: PaidCredits;
+  tierGates?: TierGates;
   /** The Credits page (GET /api/credits, src/app/credit-ledger.ts): absent, 503 credits_unavailable. */
   creditLedger?: CreditLedger;
   referrals?: Referrals;
@@ -141,8 +147,10 @@ export interface ApiConfig {
   pagesEnabled?: boolean;
   pageImageHost?: string;
   pagePictures?: PagePictures;
-  /** Optional isolate-persistent pure-data state for per-minute client limits, page guards, and Activities caches/holds. */
+  /** Optional isolate-persistent pure-data state for per-minute client limits, page guards, live stream caps, and Activities caches/holds. */
   state?: ApiState;
+  /** Optional overrides for `/api/bots/:id/live` polling, access re-check interval, max lifetime, and concurrent stream cap. */
+  live?: { pollMs?: number; maxMs?: number; accessCheckMs?: number; maxPerUser?: number };
 }
 
 /**
@@ -158,9 +166,11 @@ export interface ApiState {
   readonly rewardRedemptions: ClientLimitState;
   readonly appErrors: ClientLimitState;
   readonly reportLimit: ClientLimitState;
+  readonly dictations: ClientLimitState;
   readonly imageGuard: PageGuardState;
   readonly pageGuard: PageGuardState;
   readonly activities: ActivitiesState;
+  readonly liveStreams: Map<string, Array<{ token: symbol; expiresAt: number }>>;
 }
 
 export function createApiState(): ApiState {
@@ -173,9 +183,11 @@ export function createApiState(): ApiState {
     rewardRedemptions: createClientLimitState(),
     appErrors: createClientLimitState(),
     reportLimit: createClientLimitState(),
+    dictations: createClientLimitState(),
     imageGuard: createPageGuardState(),
     pageGuard: createPageGuardState(),
     activities: createActivitiesState(),
+    liveStreams: new Map(),
   };
 }
 
@@ -203,6 +215,8 @@ const installBindFailed = "Something went wrong adding it to that channel. Try a
 const INSTALL_PICK_PATH = "/auth/install/channel";
 const LIVE_POLL_MS = 1_000;
 const LIVE_MAX_MS = 10 * 60_000;
+const LIVE_ACCESS_CHECK_MS = 30_000;
+const LIVE_MAX_PER_USER = 5;
 /** When to ask again after a 503 because the database could not be reached (a failover takes seconds behind RDS Proxy). */
 const DATABASE_RETRY_AFTER_S = 5;
 
@@ -324,6 +338,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** Public invite lookups, per client per minute. */
   const clock = config.now ?? Date.now;
   const apiState = config.state;
+  const liveStreams = apiState?.liveStreams ?? new Map<string, Array<{ token: symbol; expiresAt: number }>>();
+  const livePollMs = config.live?.pollMs ?? LIVE_POLL_MS;
+  const liveMaxMs = config.live?.maxMs ?? LIVE_MAX_MS;
+  const liveAccessCheckMs = config.live?.accessCheckMs ?? LIVE_ACCESS_CHECK_MS;
+  const liveMaxPerUser = config.live?.maxPerUser ?? LIVE_MAX_PER_USER;
   const referralLookups = new ClientLimit(30, clock, apiState?.referralLookups);
   /** Code attempts, per signed-in user per minute. */
   const creatorApplications = new ClientLimit(10, clock, apiState?.creatorApplications);
@@ -331,6 +350,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE, clock, apiState?.testServerEvents);
   const creatorVideos = new ClientLimit(10, clock, apiState?.creatorVideos);
   const rewardRedemptions = new ClientLimit(10, clock, apiState?.rewardRedemptions);
+  const dictations = new ClientLimit(20, clock, apiState?.dictations);
+  const decodeFileNameHeader = (request: Request): string => {
+    const raw = request.headers.get("x-file-name") ?? "";
+    if (!raw) return "file";
+    try {
+      return decodeURIComponent(raw) || "file";
+    } catch {
+      throw badRequest("Invalid x-file-name header encoding");
+    }
+  };
   /**
    * POST /api/app-error and /activity/api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send
    * one). An Activity's client is its person when it has a session: everyone in Discord comes through its proxy's addresses.
@@ -359,6 +388,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   const routes: Route<Context>[] = [];
   const route = (method: string, path: string, handler: Handler) => routes.push({ method, path, handler });
+  registerBillingRoutes(route, { signedIn, stripePurchases: config.stripePurchases });
 
   /**
    * A sign-in with Discord starting: to Discord's page, with the cookie that marks this browser as the one it started
@@ -537,18 +567,27 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    */
   const templateLocation = async (owner: string, path: string, lang?: string | null): Promise<string> => {
     const url = new URL(path, origin);
+    const effectiveLang = startLang(lang ?? url.searchParams.get("lang"));
     const starts = config.templateStarts;
     const link = url.pathname === "/new" ? starts?.link(url.searchParams) : null;
     const arm = starts?.arm(owner);
     if (!starts || !link || !arm) return path;
-    const id = await starts.add(owner, link.slug, link.picks, arm);
-    return arm === "template" ? `/new?start=${id}${lang && /^[a-z]{2}(?:-[A-Z]{2})?$/.test(lang) ? `&lang=${lang}` : ""}` : path;
+    if (arm === "template") {
+      const existing = await starts.reusable(owner, link.slug);
+      const id = existing ?? await starts.add(owner, link.slug, link.picks, arm);
+      return `/new?start=${id}${effectiveLang ? `&lang=${effectiveLang}` : ""}`;
+    }
+    await starts.add(owner, link.slug, link.picks, arm);
+    return path;
   };
   /** A sign-in done (the callback's, or a held one finished): signed in, to the idea's new bot, its `next`, or home. */
   const signedInto = async (signed: SignedIn, status: 302 | 303, set: Array<string | null>) => {
     // Signed in from an idea's link (GET /new?prompt=): the web app makes its bot.
     const { user, idea } = signed;
-    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}` : await templateLocation(user.id, signed.next ?? "/");
+    const nextPath = signed.next ?? "/";
+    const nextLang = startLang(new URL(nextPath, origin).searchParams.get("lang"));
+    const location = idea ? `/new?idea=${await ideas.add(user.id, idea.prompt, idea.ref)}${nextLang ? `&lang=${nextLang}` : ""}`
+      : await templateLocation(user.id, nextPath, nextLang);
     auth.signinCompleted(user.id, signed.isNew, signed.ref, signed.path);
     return withCookies(new Response(null, { status, headers: { location, "set-cookie": signed.cookie } }), set);
   };
@@ -1057,7 +1096,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const prompt = cleanIdea(url.searchParams.get("prompt")), ref = cleanRef(url.searchParams.get("ref")), start = startPath(url.searchParams);
     console.log(JSON.stringify({ type: "idea_link", ref, prompt: prompt !== null, session: context.session ? "user" : "none", ...(start !== "/new" ? { start } : {}) }));
     if (!context.session) return signin(request, start, prompt || ref ? { prompt, ref } : undefined);
-    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}` : await templateLocation(context.session.user.id, start, url.searchParams.get("lang")));
+    const lang = startLang(url.searchParams.get("lang"));
+    return redirect(prompt ? `/new?idea=${await ideas.add(context.session.user.id, prompt, ref)}${lang ? `&lang=${lang}` : ""}`
+      : await templateLocation(context.session.user.id, start));
   });
   /**
    * A tip's email (src/ops/first-user-notices.ts): Stop these tips, by its signed link, with no sign-in. Its GET only
@@ -1135,10 +1176,24 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!config.templateStarts) throw notFound();
     const user = signedIn(context).user;
     const input = await body(request, S.StartTemplate);
+    if (input.locale) await auth.account(user.id, { preferredLocale: input.locale }).catch(error => {
+      console.error(JSON.stringify({ type: "template_start_locale_failed", user: user.id, error: (error as Error).message }));
+    });
     const started = await config.templateStarts.start(user.id, params.id, input.pickedMessage ?? null, async start => {
       const entry = TEMPLATE_STARTS[start.slug];
       if (!entry) throw notFound();
-      const bot = await bots.create(user.id, { ...input, name: await bots.freeName(user.id, input.name) });
+      const identity = input.appId ? { appId: input.appId }
+        : { name: await bots.freeName(user.id, input.name!), ...(input.picture ? { picture: input.picture } : {}) };
+      const bot = await bots.create(user.id, {
+        ...identity, description: input.description,
+        ...(input.avatarEmoji ? { avatarEmoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatarColor: input.avatarColor } : {}),
+      });
+      if (!bot.app && input.look !== false) {
+        const avatar = input.picture ?? input.lookAvatar;
+        const bio = input.lookBio || undefined;
+        try { await bots.saveServerProfile(user.id, bot.id, { ...(avatar ? { avatar } : {}), ...(bio ? { bio } : {}) }); }
+        catch (error) { console.error(JSON.stringify({ type: "template_start_profile_failed", bot: bot.id, error: (error as Error).message })); }
+      }
       const templated = config.builder ? await config.builder.startTemplate(bot, entry.templates) : false;
       if (templated && entry.demo) {
         try {
@@ -1162,17 +1217,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const paid = config.paidCredits;
     if (!paid) return null;
     const store = storeUrl(paid.applicationId);
-    const products = Object.fromEntries(CREDIT_PRODUCTS.map(product => [product, storeUrl(paid.applicationId, paid.skus.sku[product])])) as Record<CreditProduct, string>;
+    const { pack500, pack1000, pack2500, plan, pro } = paid.skus.sku;
+    const url = (sku: string) => storeUrl(paid.applicationId, sku);
+    const products = { pack500: url(pack500), pack1000: url(pack1000), pack2500: url(pack2500), plan: url(plan), ...(pro ? { pro: url(pro) } : {}) };
+    const freePeriodField = config.creditLedger?.credits?.isMonthlyCovered?.(user) ? { freePeriod: "month" as const } : {};
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const wallet = await Promise.race([
         paid.wallet(user),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${WALLET_WAIT_MS} ms`)), WALLET_WAIT_MS); }),
       ]);
-      return { balance: wallet.credits, plan: wallet.plan, store, products };
+      return { balance: wallet.credits, plan: wallet.plan, store, products, ...freePeriodField };
     } catch (error) {
       console.error(JSON.stringify({ type: "wallet_read_failed", user, error: (error as Error).message }));
-      return { balance: null, plan: null, store, products };
+      return { balance: null, plan: null, store, products, ...freePeriodField };
     } finally {
       clearTimeout(timer);
     }
@@ -1180,12 +1238,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** /api/me's answer: the account, and (paid credits on) their credits, read alongside. */
   const meOf = async (user: Session["user"], change?: z.infer<typeof S.UpdateMe>) => {
     const [account, credits] = await Promise.all([auth.account(user.id, change), creditsOf(user.id)]);
+    const tier: PlanTier = credits?.plan?.tier ?? (config.tierGates ? await config.tierGates.tierOf(user.id, { wallet: credits }) : "free");
     const sharedActivity = config.sharedActivity?.() ?? false;
     if (!config.creators?.covered(user.id)) {
       delete account.creator;
       account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);
     }
-    return ok(S.Me, { ...user, ...account, sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
+    return ok(S.Me, { ...user, ...account, tier, tierLimits: tierLimits(tier), sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
@@ -1827,10 +1886,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.PreviewRuns, await bots.previewRuns(signedIn(context).user.id, params.id, after, query.get("wait") ? { waitMs: PREVIEW_WAIT_MS, signal: request.signal } : {}));
   });
   route("POST", "/api/bots/:id/preview/files", async (request, params, context) => {
-    const name = decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file";
+    const { session, bot } = await worked(context, params);
+    const name = decodeFileNameHeader(request);
     const seconds = request.headers.get("x-voice-seconds");
-    return ok(S.PreviewFile, await bots.uploadPreviewFile(signedIn(context).user.id, params.id, {
-      name, contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
+    const data = await readBodyBytes(request, PREVIEW_FILE_LIMITS.bytes, "file_too_large");
+    return ok(S.PreviewFile, await bots.uploadPreviewFile(session.user.id, bot, {
+      name, contentType: request.headers.get("content-type") ?? undefined, data,
       ...(seconds ? { voiceSeconds: Number(seconds) } : {}),
     }), 201);
   });
@@ -2059,7 +2120,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("GET", "/api/bots/:id/logs", async (request, params, context) =>
     ok(S.LogPage, await bots.logs((await worked(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
-  route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await worked(context, params)).bot));
+  route("GET", "/api/bots/:id/live", async (request, params, context) => {
+    const { session, bot } = await worked(context, params);
+    return live(request, session.user.id, bot);
+  });
   route("GET", "/api/bots/:id/export", async (_request, params, context) => {
     const { bot } = await owned(context, params);
     const exported = await bots.exportData(bot);
@@ -2079,7 +2143,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/dictation", async (request, _params, context) => {
     const user = signedIn(context).user.id;
     if (!config.dictate) throw new ApiError(503, "dictation_unavailable", "Dictation isn't set up on this server");
-    const audio = new Uint8Array(await request.arrayBuffer());
+    if (!dictations.take(user)) {
+      throw new ApiError(429, "rate_limited", "Too many dictation requests at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
+    }
+    const audio = await readBodyBytes(request, DICTATION_LIMITS.bytes);
     if (!audio.byteLength) throw badRequest("The recording is empty");
     const started = Date.now();
     try {
@@ -2096,9 +2163,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/builder", async (_request, _params, context) => ok(S.BuilderState, await builder().state(signedIn(context).user.id)));
   route("GET", "/api/builder/budget", async (_request, _params, context) => ok(S.BuilderBudget, await builder().budget(signedIn(context).user.id, true)));
   route("POST", "/api/builder/session", async (_request, _params, context) => ok(S.BuilderSession, await builder().session(signedIn(context).user.id)));
-  route("POST", "/api/builder/files", async (request, _params, context) => ok(S.BuilderFile, await builder().uploadFile(signedIn(context).user.id, {
-    name: decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file", contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
-  }), 201));
+  route("POST", "/api/builder/files", async (request, _params, context) => {
+    const user = signedIn(context).user.id;
+    const name = decodeFileNameHeader(request);
+    const data = await readBodyBytes(request, PICTURE_LIMITS.fileBytes, "file_too_large");
+    return ok(S.BuilderFile, await builder().uploadFile(user, {
+      name, contentType: request.headers.get("content-type") ?? undefined, data,
+    }), 201);
+  });
   route("GET", "/api/builder/briefs/:brief", async (_request, params, context) => {
     const state = await builder().managers.state(signedIn(context).user.id, params.brief);
     if (!state) throw notFound("No such brief");
@@ -2126,31 +2198,105 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   /** SSE: each new event (`event: event`) and log (`event: log`) as it is recorded, by polling the tables. */
-  async function live(request: Request, bot: string) {
-    let { event: eventId, log: logId } = await bots.latestIds(bot);
-    const encoder = new TextEncoder();
+  async function live(request: Request, userId: string, bot: string) {
+    const started = clock();
+    // Prune any stale stream slots whose max lifetime elapsed and enforce per-user concurrency cap.
+    const existing = (liveStreams.get(userId) ?? []).filter(entry => entry.expiresAt > started);
+    if (existing.length >= liveMaxPerUser) {
+      liveStreams.set(userId, existing);
+      throw new ApiError(429, "too_many_live_streams", "Too many live streams open; close another tab and try again");
+    }
+    const slotToken = Symbol("live");
+    existing.push({ token: slotToken, expiresAt: started + liveMaxMs });
+    liveStreams.set(userId, existing);
+
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const started = Date.now();
+    let released = false;
+    let onAbort: (() => void) | undefined;
+    const releaseSlot = () => {
+      if (released) return;
+      released = true;
+      clearTimeout(timer);
+      if (onAbort) request.signal.removeEventListener("abort", onAbort);
+      const current = liveStreams.get(userId);
+      if (!current) return;
+      const now = clock();
+      const kept = current.filter(entry => entry.token !== slotToken && entry.expiresAt > now);
+      if (kept.length) liveStreams.set(userId, kept);
+      else liveStreams.delete(userId);
+    };
+
+    let eventId: string;
+    let logId: string;
+    try {
+      ({ event: eventId, log: logId } = await bots.latestIds(bot));
+    } catch (error) {
+      releaseSlot();
+      throw error;
+    }
+
+    const encoder = new TextEncoder();
+    let lastAccessCheck = started;
+    let closed = false;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
+        const closeStream = () => {
+          if (closed) return;
+          closed = true;
+          releaseSlot();
+          try { controller.close(); } catch { /* stream already closed or errored */ }
+        };
+        onAbort = closeStream;
+        if (request.signal.aborted) {
+          closeStream();
+          return;
+        }
+        request.signal.addEventListener("abort", closeStream, { once: true });
         controller.enqueue(encoder.encode(": live\n\n"));
         const tick = async () => {
-          if (request.signal.aborted || Date.now() - started > LIVE_MAX_MS) return controller.close();
+          const now = clock();
+          if (closed || request.signal.aborted || now - started > liveMaxMs) return closeStream();
           try {
+            // Re-check session validity (ban / sign-out) and bot access (revoked sharing / transfer / delete) periodically.
+            if (now - lastAccessCheck >= liveAccessCheckMs) {
+              lastAccessCheck = now;
+              const currentSession = await auth.session(request);
+              if (!currentSession || currentSession.user.id !== userId) return closeStream();
+              try {
+                await bots.worked(userId, bot);
+              } catch (error) {
+                if (error instanceof ApiError) return closeStream();
+                throw error;
+              }
+            }
+            if (closed || request.signal.aborted) return closeStream();
             const { events, logs } = await bots.after(bot, eventId, logId);
+            if (closed || request.signal.aborted) return closeStream();
             for (const item of events) controller.enqueue(encoder.encode(`id: e${item.id}\nevent: event\ndata: ${JSON.stringify(item)}\n\n`));
             for (const item of logs) controller.enqueue(encoder.encode(`id: l${item.id}\nevent: log\ndata: ${JSON.stringify(item)}\n\n`));
             if (events.length) eventId = events.at(-1)!.id;
             if (logs.length) logId = logs.at(-1)!.id;
             if (!events.length && !logs.length) controller.enqueue(encoder.encode(": keepalive\n\n"));
           } catch (error) {
-            return controller.error(error);
+            if (!closed) {
+              closed = true;
+              releaseSlot();
+              try { controller.error(error); } catch { /* already closed */ }
+            }
+            return;
           }
-          timer = setTimeout(() => void tick(), LIVE_POLL_MS);
+          if (!closed && !request.signal.aborted) {
+            timer = setTimeout(() => void tick(), livePollMs);
+          } else {
+            closeStream();
+          }
         };
-        timer = setTimeout(() => void tick(), LIVE_POLL_MS);
+        timer = setTimeout(() => void tick(), livePollMs);
       },
-      cancel() { clearTimeout(timer); },
+      cancel() {
+        closed = true;
+        releaseSlot();
+      },
     });
     return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
   }
@@ -2205,7 +2351,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
           const session = await auth.session(request);
           if (!session) return signin(request, startPath(url.searchParams));
           const arm = starts.arm(session.user.id);
-          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams), url.searchParams.get("lang")));
+          if (arm === "template") return redirect(await templateLocation(session.user.id, startPath(url.searchParams)));
           if (arm === "control") await starts.land(session.user.id, link.slug, link.picks);
           return null;
         }
@@ -2395,7 +2541,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "PATCH", path: "/api/bots/{id}", summary: "Rename, describe, choose its emoji and its colour, upload its picture (Camel's: on the camel app only, else 409 own_app; 400 invalid_image, 413 image_too_large), pause or resume. Only a bot on the camel app is renamed here: under its own app, 409 name_from_app (rename the app); 409 name_taken when the user has a bot by that name, known_name for a popular bot's or Discord's or camel's own", body: S.UpdateBot, response: S.Bot },
   { method: "DELETE", path: "/api/bots/{id}", summary: "Delete the bot (its commands leave every server)", status: 204 },
-  { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free with camelBot Plus on up to 3 of their bots; past that, and without the plan, it costs 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
+  { method: "PUT", path: "/api/bots/{id}/made-with", summary: "Show its \"Made with camelAI\" line, or take it off (paid credits). Off is free on all bots with camelBot Pro and up to 3 bots with camelBot Plus. Other bots cost 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off", body: S.SetMadeWith, response: S.Bot },
   { method: "PUT", path: "/api/bots/{id}/safety-limits", summary: "Raise its safety limits, for this bot only: its moderation and role actions a minute, whether those past it wait for room instead of failing, up to 300 a minute on the camel app and 1,000 on its own Discord app, and the moderation breaker's limit for each kind, up to 5 times its default (400 otherwise). Recorded with who set them and when; all at their defaults sets it back. Its signed-in owner and editors can change these limits. camel-builder can't", body: S.SafetyLimitsInput, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/profile", summary: "Its profile in its servers on the camel app (name, picture, banner, bio), and whose look each server shows: every camel bot in a server is camelBot's one member there, so a server shows one bot's profile: the first added there with a profile (else camelBot's own)", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/profile", summary: "Change its profile (fields left out stay); its servers that show it are updated in Discord shortly. 409 own_app under its own Discord app (its app's profile is its own); 400 invalid_image, known_name (a new display name that's a popular bot's or Discord's or camel's own); 413 image_too_large", body: S.UpdateBotProfile, response: S.ServerProfile },

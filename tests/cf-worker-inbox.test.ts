@@ -555,3 +555,102 @@ test("a 13m interaction whose retry throws pulls due_at back to now() and gets g
   assert.equal(given[0]!.waiting?.length, 1);
   assert.equal((await row(key)).dropped, "expired");
 });
+
+test("claimInboxSweep orders round-robin by bot_rank and honors cross-wave botCounts so noisy bots cannot starve healthy bots", async () => {
+  await db.query("delete from event_inbox where done_at is null");
+  for (let b = 0; b < 5; b++) {
+    for (let i = 0; i < 8; i++) {
+      await db.query(
+        "insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values ($1, $2, null, null, 1, now() - interval '4 minutes', now() - ($3 * interval '1 second'))",
+        [`rr:noisy-${b}:${String(i).padStart(2, "0")}`, JSON.stringify([message(`rr-noisy-${b}`)]), 200 - i * 5 - b],
+      );
+    }
+  }
+  for (let b = 0; b < 3; b++) {
+    for (let i = 0; i < 2; i++) {
+      await db.query(
+        "insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values ($1, $2, null, null, 1, now() - interval '2 minutes', now() - ($3 * interval '1 second'))",
+        [`rr:healthy-${b}:${i}`, JSON.stringify([message(`rr-healthy-${b}`)]), 10 - i - b],
+      );
+    }
+  }
+
+  const botCounts = new Map<string, number>();
+  const recordWave = (rows: Array<{ key: string; events: BotEvent[] }>) => {
+    for (const r of rows) {
+      const bot = typeof r.events[0]?.bot === "string" ? r.events[0].bot : r.key;
+      botCounts.set(bot, (botCounts.get(bot) ?? 0) + 1);
+    }
+  };
+
+  // Wave 1 (limit 10, perBot 3): all 8 bots (including all 3 healthy bots with newer due_at) get rank 1 first.
+  const wave1 = await claimInboxSweep(db, "cron-rr-1", { limit: 10, perBot: 3, botCounts });
+  assert.equal(wave1.length, 10);
+  recordWave(wave1);
+  for (let b = 0; b < 3; b++) {
+    assert.equal(botCounts.get(`rr-healthy-${b}`), 1, `healthy bot ${b} must get rank 1 in wave 1`);
+  }
+
+  // Wave 2: remaining rank-2 rows (including every healthy bot's 2nd row) come before any noisy bot's rank-3 row.
+  const wave2 = await claimInboxSweep(db, "cron-rr-2", { limit: 10, perBot: 3, botCounts });
+  assert.equal(wave2.length, 10);
+  recordWave(wave2);
+  for (let b = 0; b < 3; b++) {
+    assert.equal(botCounts.get(`rr-healthy-${b}`), 2, `healthy bot ${b} finishes all rows in wave 2`);
+  }
+
+  // Wave 3: only the single noisy bot still at count 2 can take 1 more row; all 5 noisy bots are capped at 3 across the tick.
+  const wave3 = await claimInboxSweep(db, "cron-rr-3", { limit: 10, perBot: 3, botCounts });
+  assert.equal(wave3.length, 1);
+  recordWave(wave3);
+  for (let b = 0; b < 5; b++) {
+    assert.equal(botCounts.get(`rr-noisy-${b}`), 3, `noisy bot ${b} capped at perBot=3 across waves`);
+  }
+  const wave4 = await claimInboxSweep(db, "cron-rr-4", { limit: 10, perBot: 3, botCounts });
+  assert.equal(wave4.length, 0);
+});
+
+test("runClaimed enforces maxAttempts and maxAgeMs even without expectedAttempts, and increments attempts on unheld rows", async () => {
+  const ran: string[] = [];
+  const consumer = new WorkerInbox({
+    db,
+    node: "cf-worker-rc-budget-inbox",
+    session: "rc-budget",
+    dispatch: async (_event, delivery) => {
+      ran.push(delivery);
+      return RAN;
+    },
+  });
+
+  await db.query(
+    `insert into event_inbox (key, events, node, session, attempts, created_at, due_at) values
+      ('rc:unheld', $1, null, null, 1, now() - interval '1 minute', now() - interval '1 second'),
+      ('rc:maxed-unheld', $1, null, null, 20, now() - interval '1 minute', now() - interval '1 second'),
+      ('rc:expired-unheld', $1, null, null, 2, now() - interval '15 minutes', now() - interval '1 second'),
+      ('rc:sweep-20th', $1, 'cf-worker', 'cron-20', 20, now() - interval '1 minute', now() + interval '2 minutes'),
+      ('rc:sweep-20th-expired', $1, 'cf-worker', 'cron-20', 20, now() - interval '15 minutes', now() + interval '2 minutes')`,
+    [JSON.stringify([message("b12")])],
+  );
+
+  // Unheld row increments attempts from 1 -> 2 when taken over without expectedAttempts.
+  assert.equal(await consumer.runClaimed("rc:unheld", [message("b12")]), "ran");
+  assert.equal((await row("rc:unheld")).attempts, 2);
+  assert.ok((await row("rc:unheld")).done_at);
+
+  // Unheld rows already at 20 attempts or past 14m maxAgeMs are rejected even with takeOver: true.
+  assert.equal(await consumer.runClaimed("rc:maxed-unheld", [message("b12")], { takeOver: true }), "none");
+  assert.equal(await consumer.runClaimed("rc:expired-unheld", [message("b12")], { takeOver: true }), "none");
+  assert.equal((await row("rc:maxed-unheld")).done_at, null);
+  assert.equal((await row("rc:expired-unheld")).done_at, null);
+
+  // Fresh 20th attempt pre-claimed by cron sweep (session is non-null) still runs without incrementing to 21.
+  assert.equal(await consumer.runClaimed("rc:sweep-20th", [message("b12")]), "ran");
+  assert.equal((await row("rc:sweep-20th")).attempts, 20);
+  assert.ok((await row("rc:sweep-20th")).done_at);
+
+  // Expired 20th attempt in queue transit is rejected.
+  assert.equal(await consumer.runClaimed("rc:sweep-20th-expired", [message("b12")]), "none");
+  assert.equal((await row("rc:sweep-20th-expired")).done_at, null);
+
+  assert.deepEqual(ran, ["rc:unheld", "rc:sweep-20th"]);
+});

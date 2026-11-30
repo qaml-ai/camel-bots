@@ -1,6 +1,9 @@
 import { lockOwnerNotice } from "../app/transfer-schema.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
-import { dailyAllowanceSql } from "../app/creator-sql.ts";
+import { TIER_LIMITS, parseRolloutMode, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
+import { LOCAL_CREDIT_TENANT, TEAM_DAILY_USD } from "../app/local-end-user-credits.ts";
+import { OPS_MCP_USERS } from "./mcp.ts";
+import { activeOwnerTier, dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql, monthlyCoveredSql } from "../app/creator-sql.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { notAddedChannel } from "../discord/manage.ts";
 import { escapeMarkdown } from "../discord/index.ts";
@@ -53,8 +56,19 @@ function creditTime(ms: number): string {
   return `${hours} ${hours === 1 ? "hour" : "hours"}`;
 }
 
-export function creditsLowNotice(balance: number, runsOutAt: string, resetsAt: string, now = Date.now()): string {
-  return `Your credits are running low. You have ${balance.toLocaleString("en-US")} left, and at today's pace they run out in about ${creditTime(Date.parse(runsOutAt) - now)}. Free AI resets in ${creditTime(Date.parse(resetsAt) - now)}.\nTurn these DMs off in Settings > Notifications.`;
+export function formatUtcDate(ms: number): string {
+  return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(ms));
+}
+
+export function nextUtcMonthStartMs(now: number): number {
+  const at = new Date(now);
+  return Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1);
+}
+
+export function creditsLowNotice(balance: number, runsOutAt: string, resetsAt: string, now = Date.now(), options?: { monthly?: boolean }): string {
+  const reset = Date.parse(resetsAt);
+  const when = options?.monthly && reset - now >= 48 * 3_600_000 ? `on ${formatUtcDate(reset)}` : `in ${creditTime(reset - now)}`;
+  return `Your credits are running low. You have ${balance.toLocaleString("en-US")} left, and at today's pace they run out in about ${creditTime(Date.parse(runsOutAt) - now)}. Free AI resets ${when}.\nTurn these DMs off in Settings > Notifications.`;
 }
 
 export const NOTICE_LIMITS = Object.freeze({
@@ -404,18 +418,55 @@ export function droppedAlarmsNotice(problem: { bot: string; botName: string; nam
   return problemNotice(subject, words, problem.botName, new URL(`/bots/${problem.bot}`, publicUrl).toString(), "Open bot", publicUrl);
 }
 
-/** One free-AI notice per owner and UTC day, claimed under the owner's lock. */
+export const BOT_CAPACITY_WARNING = "bot_capacity_warning";
+export const BOT_CAPACITY_LIMIT = "bot_capacity_limit";
+type CapacityKind = typeof BOT_CAPACITY_WARNING | typeof BOT_CAPACITY_LIMIT;
+type CapacityCap = "daily_write" | "daily_read" | "event_read" | "storage_bytes";
+const CAPACITY_DAY = "coalesce(e.detail->>'day', to_char(e.at at time zone 'utc', 'YYYY-MM-DD'))";
+
+export function botCapacityNotice(input: {
+  bot: string; botName: string; cap: CapacityCap; level: "warning" | "limit"; tier: PlanTier; enforced?: boolean;
+}, publicUrl: string): Notice {
+  const storage = input.cap === "storage_bytes";
+  const perEvent = input.cap === "event_read";
+  const warning = input.level === "warning";
+  const upgrade = {
+    free: storage ? "Upgrade to camelBot Plus for 4× storage capacity." : "Upgrade to camelBot Plus for 5× capacity.",
+    plus: storage ? "Upgrade to camelBot Pro for 4× storage capacity." : "Upgrade to camelBot Pro for up to 5× more capacity.",
+    pro: "Ask camel-builder to optimize how your bot stores and reads data.",
+  }[input.tier];
+  const activity = storage ? "database storage capacity" : perEvent ? "per-event activity capacity" : "daily activity capacity";
+  const capacity = storage ? activity : activity.replace("activity", "database activity");
+  const bot = `@${input.botName}`;
+  const subject = perEvent
+    ? `${bot} ${warning ? "is nearing" : "hit"} its ${activity}`
+    : `${bot} reached ${warning ? "80% of " : ""}its ${activity}`;
+  const reached = `Your bot ${bot} reached ${warning ? 80 : 100}% of its ${capacity} (${TIER_LIMITS[input.tier].capacityLabel})`;
+  let words = `${reached}. ${upgrade}`;
+  if (!warning && input.enforced) {
+    const consequence = storage ? "new saves are paused until space is freed or capacity increases"
+      : perEvent ? "a heavy action could not finish" : "new database actions are paused until midnight UTC";
+    words = `${reached}, so ${consequence}. ${upgrade}`;
+  } else if (!storage && !perEvent) {
+    words += " It resets at midnight UTC.";
+  }
+  return problemNotice(subject, words, input.botName, new URL(`/bots/${input.bot}`, publicUrl).toString(), "Open bot", publicUrl);
+}
+
+/** One free-AI notice per owner and allowance period, claimed under the owner's lock. */
 export const FREE_AI_USED = "free_ai_used";
 
 export const freeAiWords = (credits: number, time: string) =>
   credits > 0 ? "They're on your credits now."
     : `AI replies are off until it comes back in ${time}, or until you buy credits.`;
 
-export function freeAiNotice(credits: number, store: string, publicUrl: string, referrals = false, now = Date.now()): Notice & { dm: string; plainDm: string } {
+export function freeAiNotice(credits: number, store: string, publicUrl: string, referrals = false, now = Date.now(), options?: { monthly?: boolean }): Notice & { dm: string; plainDm: string } {
   const minutes = Math.max(1, Math.ceil((86_400_000 - now % 86_400_000) / 60_000));
   const time = minutes >= 60 ? `${Math.ceil(minutes / 60)}h` : `${minutes}m`;
-  const title = "Your bots used today's free AI.";
-  const words = freeAiWords(credits, time);
+  const title = options?.monthly ? "Your free AI for this month is used up." : "Your bots used today's free AI.";
+  const words = !options?.monthly ? freeAiWords(credits, time) : credits > 0
+    ? "Your bots and camel-builder are using your credits now."
+    : `AI replies are off until your monthly allowance resets on ${formatUtcDate(nextUtcMonthStartMs(now))}, or until you buy credits.`;
   const invite = referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : "";
   const stop = `To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
   const ledger = `Your credits and what used them: ${creditsPageUrl(publicUrl)}`;
@@ -869,6 +920,9 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
 }
 
 export interface OwnerNoticesOptions {
+  monthlyFreeTier?: TierRolloutMode;
+  team?: readonly string[];
+  resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   db: Db;
   ownership: Ownership;
   /** The shared camel app's REST client: its DMs. */
@@ -1019,7 +1073,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverPublicAdds() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverPublicAdds() + await this.deliverCapacityNotices() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1190,6 +1244,43 @@ export class OwnerNotices {
     return sent;
   }
 
+  async deliverCapacityNotices(): Promise<number> {
+    let sent = 0;
+    for (const due of await this.dueCapacityNotices()) sent += await this.tellAboutBot(due, due.kind);
+    return sent;
+  }
+
+  private async dueCapacityNotices(): Promise<Array<BotNoticeDue & { kind: CapacityKind }>> {
+    const { db, publicUrl, resolvePlanTier } = this.options;
+    const { rows } = await db.query<{
+      bot: string; owner: string; bot_name: string; cap: CapacityCap; day: string; kind: CapacityKind; enforced: boolean; first_at: Date;
+    }>(`
+      with incidents as (
+        select e.subject as bot, e.detail->>'cap' as cap, ${CAPACITY_DAY} as day, min(e.at) as first_at,
+          case when bool_or(coalesce(e.detail->>'level', 'limit') = 'limit') then $1::text else $2::text end as kind,
+          bool_or((e.detail->>'enforced')::boolean) as enforced
+        from ops_events e where e.kind = 'sqlite_cap_observed' and e.at > now() - interval '24 hours'
+          and e.detail->>'cap' in ('daily_write', 'daily_read', 'event_read', 'storage_bytes')
+        group by 1, 2, 3
+      )
+      select i.*, b.owner, d.name as bot_name from incidents i
+      join app_bots b on b.bot = i.bot and not b.paused join discord_bots d on d.bot = i.bot
+      where not exists (select 1 from permission_notices n where n.bot = i.bot
+        and n.incident = i.day || ':' || i.cap and n.kind in (i.kind, $1))
+      order by (i.kind = $1) desc, i.first_at`, [BOT_CAPACITY_LIMIT, BOT_CAPACITY_WARNING]);
+    const due = [];
+    for (const row of rows) {
+      const tier = resolvePlanTier ? await resolvePlanTier(row.owner) : await activeOwnerTier(db, row.owner);
+      due.push({
+        bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)),
+        firstAt: row.first_at, channels: [], permission: null, kind: row.kind, incident: `${row.day}:${row.cap}`,
+        notice: botCapacityNotice({ bot: row.bot, botName: row.bot_name, cap: row.cap, tier,
+          level: row.kind === BOT_CAPACITY_LIMIT ? "limit" : "warning", enforced: row.enforced }, publicUrl),
+      });
+    }
+    return due;
+  }
+
   private async dueDroppedAlarms(): Promise<BotNoticeDue[]> {
     const { db, publicUrl } = this.options;
     const { rows } = await db.query(`
@@ -1324,7 +1415,10 @@ export class OwnerNotices {
         return !!claim.rowCount;
       });
       if (!claimed) continue;
-      const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now);
+      const mode = this.monthlyMode;
+      const monthly = mode === "on" || (mode === "team" && (owner.startsWith("pw_") || this.options.team?.includes(owner) === true));
+      const resetsAt = monthly ? new Date(nextUtcMonthStartMs(now)).toISOString() : view.resetsAt;
+      const text = creditsLowNotice(balance, view.forecast.runsOutAt, resetsAt, now, { monthly });
       let result = "sent", detail: string | null = null;
       try {
         await this.dm(owner, "credits_low", text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
@@ -1340,11 +1434,19 @@ export class OwnerNotices {
     return sent;
   }
 
-  /** Sum today's bots' raw AI, excluding decisions, against the owner's effective pool. */
+  private get monthlyMode(): TierRolloutMode {
+    return this.options.monthlyFreeTier ?? parseRolloutMode(typeof process !== "undefined" ? process.env?.MONTHLY_FREE_TIER : undefined, "off");
+  }
+
+  /** Compare free spend in each owner's current allowance period. */
   private async dueFreeAi(): Promise<Array<BotNoticeDue & { credits: number | null }>> {
     const { db, publicUrl, paidCredits } = this.options;
     if (!paidCredits) return [];
-    const { rows } = await db.query(`
+    type Spend = { bot: string; owner: string; bot_name: string; day: string; monthly_at?: Date };
+    let rows: Spend[] = [];
+    const mode = this.monthlyMode, team = [...(this.options.team ?? OPS_MCP_USERS)];
+    if (mode !== "on") {
+      const daily = await db.query<Spend>(`
       with spent as (
         select b.owner, min(s.bot) as bot, s.day, sum(s.usd - s.decide_usd) as usd
         from bot_ai_spend s join app_bots b using(bot)
@@ -1353,19 +1455,43 @@ export class OwnerNotices {
       from spent s join users u on u.id=s.owner join discord_bots d on d.bot=s.bot
       where ${dailyAllowanceSql("u", "$1")} > 0
         and round(s.usd * 1000000) >= round((${dailyAllowanceSql("u", "$1")}) * 1000000)
+        ${mode === "team" ? `and not ${monthlyCoveredSql("s.owner", "$3", "$4")}` : ""}
         and not exists (select 1 from permission_notices n where n.user_id=s.owner and n.kind=$2 and n.incident=to_char(s.day, 'YYYY-MM-DD'))
-      order by s.owner`, [this.options.botDailyUsd ?? FREE_TIER.botDailyUsd, FREE_AI_USED]);
+      order by s.owner`, [this.options.botDailyUsd ?? FREE_TIER.botDailyUsd, FREE_AI_USED, ...(mode === "team" ? [mode, team] : [])]);
+      rows = daily.rows;
+    }
+    if (mode !== "off") {
+      const allowance = monthlyAllowanceSql("u", "now()", await hasPurchasesSchema(db));
+      const result = await db.query<Spend>(`with spent as (
+        select end_user as owner, sum(allowance_spent) as used from end_user_days
+        where tenant=$1 and day >= date_trunc('month', now() at time zone 'utc')::date
+          and day < (date_trunc('month', now() at time zone 'utc') + interval '1 month')::date
+          and (bucket='builder' or bucket like 'bot:%') and ${monthlyCoveredSql("end_user", "$3", "$4")}
+        group by end_user
+      ) select b.bot, s.owner, b.name as bot_name, to_char(now() at time zone 'utc', 'YYYY-MM') as day, now() as monthly_at
+        from spent s join users u on u.id=s.owner
+        join lateral (
+          select a.bot, d.name from app_bots a join discord_bots d using(bot)
+          where a.owner=u.id order by a.paused, a.bot limit 1
+        ) b on true
+        where (${allowance}) > 0 and s.used >= round(greatest(${allowance}, case when u.id=any($4::text[]) then ${TEAM_DAILY_USD} end) * 1000000)
+          and not exists (select 1 from permission_notices n where n.user_id=u.id and n.kind=$2
+            and n.incident=to_char(now() at time zone 'utc', 'YYYY-MM'))
+        order by s.owner`, [LOCAL_CREDIT_TENANT, FREE_AI_USED, mode, team]);
+      rows = rows.concat(result.rows);
+    }
     const due = [];
     for (const row of rows) {
+      if (row.monthly_at && this.options.resolvePlanTier && await this.options.resolvePlanTier(row.owner, row.monthly_at) !== "free") continue;
       if ((await db.query(RECENT_OTHER_NOTICE, [row.owner, PERMISSION_LIMITS.quietHours])).rowCount || (await this.toldOf(row.bot, FREE_AI_USED, true)).lately) continue;
       const credits = await paidCredits.wallet(row.owner).then(wallet => wallet.credits, error => {
         console.error(JSON.stringify({ type: "owner_notice_wallet_failed", user: row.owner, error: clip(error, 200) }));
         return null;
       });
-      const notice = freeAiNotice(credits ?? 0, storeUrl(paidCredits.applicationId), publicUrl, this.options.referrals);
+      const notice = freeAiNotice(credits ?? 0, storeUrl(paidCredits.applicationId), publicUrl, this.options.referrals, row.monthly_at?.getTime(), { monthly: !!row.monthly_at });
       due.push({
-        bot: row.bot as string, botName: row.bot_name as string, owner: row.owner as string, ...(await this.ownerOf(row.owner)),
-        firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.day as string, credits,
+        bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)),
+        firstAt: new Date(`${row.day}${row.monthly_at ? "-01" : ""}T00:00:00Z`), channels: [], permission: null, incident: row.day, credits,
         notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.plainDm },
       });
     }
@@ -1477,13 +1603,18 @@ export class OwnerNotices {
       const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
       if (!user) return [];
       due.optedOut = user.notify_offline === false;
+      if (kind === BOT_CAPACITY_WARNING || kind === BOT_CAPACITY_LIMIT) {
+        const claimed = await sql.query(`select 1 from permission_notices where bot = $1
+          and incident = $2 and kind in ($3, $4) limit 1`, [bot, due.incident, kind, BOT_CAPACITY_LIMIT]);
+        if (claimed.rowCount) return [];
+      }
       if (kind === FREE_AI_USED && (await sql.query("select 1 from permission_notices where user_id=$1 and kind=$2 and incident=$3 limit 1", [owner, kind, due.incident])).rowCount) return [];
 
       if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED || kind === "template_update") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
-      // Free-AI and template-update notices wait on any notice; neither holds up a problem notice.
-      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and kind <> 'public_add_queue' and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
-        [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update", FREE_AI_USED, "template_update"]);
+      // Advisory notices wait on other notices and leave the owner reachable for a problem.
+      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and kind <> 'public_add_queue' and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5, $6)) limit 1",
+        [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update" || kind === BOT_CAPACITY_WARNING, FREE_AI_USED, "template_update", BOT_CAPACITY_WARNING]);
       if (kind !== "public_add" && recent.rowCount) return [];
       const claims: string[] = [];
       skipped = due.optedOut ? "opted out" : due.skip ?? null;
@@ -1500,6 +1631,16 @@ export class OwnerNotices {
     // Acceptance takes the same advisory lock. Other bot updates can proceed while Discord or mail replies.
     return transaction(db, async sql => {
       await lockOwnerNotice(sql, bot);
+      if (kind === BOT_CAPACITY_WARNING) {
+        // A limit can arrive while the warning waits for delivery. Keep its claim, and skip the stale message.
+        const stale = await sql.query(`update permission_notices set result='skipped', detail='capacity limit reached'
+          where id=any($1) and result='pending' and (
+            exists (select 1 from permission_notices where bot=$2 and incident=$3 and kind=$4)
+            or exists (select 1 from ops_events e where e.kind='sqlite_cap_observed' and e.subject=$2
+              and e.at > now() - interval '24 hours' and coalesce(e.detail->>'level','limit')='limit'
+              and ${CAPACITY_DAY} || ':' || (e.detail->>'cap') = $3))`, [claims, bot, due.incident, BOT_CAPACITY_LIMIT]);
+        if (stale.rowCount) return 0;
+      }
       const { rows: pending } = await sql.query<{ id: string; via: Channel }>(`select n.id, n.via
         from permission_notices n join app_bots b on b.bot = n.bot and b.owner = n.user_id
         where n.id = any($1) and n.result = 'pending' order by n.id`, [claims]);
@@ -1524,16 +1665,16 @@ export class OwnerNotices {
 
   /**
    * What permission_notices says of a bot: whether its owner heard about any bot in `quietHours` (`lately`; free-AI
-   * and template-update notices count only with `freeAi`), and the channels named for this notice kind
+   * and template-update notices and capacity warnings count only with `freeAi`), and the channels named for this notice kind
    * in `channelDays`.
    */
   private async toldOf(bot: string, kind = "missing_permissions", freeAi = false): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
       select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
-        where b.bot = $1 and n.kind <> 'public_add_queue' and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7))) as lately,
+        where b.bot = $1 and n.kind <> 'public_add_queue' and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7, $8))) as lately,
         coalesce(array_agg(distinct c) filter (where c is not null and kind = $4), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
-      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED, "template_update"]);
+      where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED, "template_update", BOT_CAPACITY_WARNING]);
     return { lately: !!told?.lately, named: told?.named ?? [] };
   }
 

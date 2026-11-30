@@ -270,6 +270,12 @@ const config :Workerd.Config = (
     ["deep host compiler recursion under stack cap", 'function recurse() { return new Function("r", "return r();\\n//# sourceURL=bot.js")(recurse); } recurse();', /stack|recursion|missing formal parameter/i],
     ["re-entrant host compiler depth cap", 'const body = { toString() { return new Function("x", body); } }; new Function("x", "return 1;\\n//# sourceURL=bot.js"); const trigger = () => new Function({ toString() { return trigger(); } }, "return 1;\\n//# sourceURL=bot.js"); trigger();', /stack|recursion/i],
     ["large allocation memory guard", 'new Uint8Array(128 * 1024 * 1024);', /memory limit exceeded/],
+    ["ArrayBuffer.prototype.constructor escape guard", 'new (new ArrayBuffer(1).constructor)(128 * 1024 * 1024);', /memory limit exceeded/],
+    ["TypedArray.prototype.constructor escape guard", 'new (new Uint8Array(0).constructor)(128 * 1024 * 1024);', /memory limit exceeded/],
+    ["ArrayBuffer maxByteLength option guard", 'new ArrayBuffer(8, { maxByteLength: 128 * 1024 * 1024 });', /memory limit exceeded/],
+    ["ArrayBuffer.prototype.resize guard", 'const ab = new ArrayBuffer(8, { maxByteLength: 1024 * 1024 }); ab.resize(128 * 1024 * 1024);', /memory limit exceeded/],
+    ["ArrayBuffer.prototype.transfer guard", 'new ArrayBuffer(8).transfer(128 * 1024 * 1024);', /memory limit exceeded/],
+    ["TypedArray.from guard", 'Uint8Array.from({ length: 128 * 1024 * 1024 });', /memory limit exceeded/],
     ["heap growth OOM", 'const values = []; for (;;) values.push({ item: "x".repeat(1024) });', /memory limit exceeded|out of memory/i],
   ]) {
     await scenario(name, () => rejects(code, expected, { cpuMs: 100, memoryLimitBytes: 8 * 1024 * 1024 }));

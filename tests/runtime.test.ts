@@ -2219,6 +2219,46 @@ test("ctx.secrets: the bot gets stand-ins; ctx.fetch alone sends the values, and
   assert.match(logs[0]!, /\[hidden: secret STRIPE_KEY\]/);
 });
 
+test("ctx.secrets: non-text ctx.fetch response.bytes is redacted before being added to event files", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const res = await ctx.fetch("https://api.example/download", {
+          headers: { authorization: "Bearer " + ctx.secrets.STRIPE_KEY },
+        });
+        await ctx.reply({ content: "got file", files: [res.file] });
+      },
+    };
+  `);
+  const secret = "sk_live_p@ss/word_9876";
+  const { host, calls } = fakeHost();
+  host.secrets = {
+    names: async () => ["STRIPE_KEY"],
+    values: async () => ({ STRIPE_KEY: secret }),
+    load: async () => ({ STRIPE_KEY: { value: secret, hosts: ["api.example"], inBody: false, shared: false } }),
+  };
+  const prefix = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00]);
+  const suffix = new Uint8Array([0x00, 0x80, 0xff]);
+  const rawPayload = Buffer.from(`raw=${secret}&enc=${encodeURIComponent(secret)}`, "utf8");
+  const binaryBody = new Uint8Array(Buffer.concat([prefix, rawPayload, suffix]));
+  host.fetch = async () => ({
+    status: 200,
+    headers: { "content-type": "application/octet-stream" },
+    body: "",
+    bytes: binaryBody,
+  });
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const reply = calls.find(call => call[0] === "reply") as [string, unknown, { files?: Array<{ data: Uint8Array }> }];
+  assert.ok(reply?.[2]?.files?.[0]?.data, "expected replied file bytes");
+  const data = Buffer.from(reply[2].files[0].data);
+  assert.ok(!data.includes(Buffer.from(secret)), "raw secret must not leak into event file");
+  assert.ok(!data.includes(Buffer.from(encodeURIComponent(secret))), "URL-encoded secret must not leak into event file");
+  assert.deepEqual(new Uint8Array(data.subarray(0, prefix.length)), prefix, "binary prefix preserved");
+  assert.deepEqual(new Uint8Array(data.subarray(data.length - suffix.length)), suffix, "binary suffix preserved");
+  assert.ok(data.includes(Buffer.from("[hidden: secret STRIPE_KEY]")), "secret replaced with hidden marker");
+});
+
 test("ctx.secrets: a bot whose code never names them isn't looked up; a stand-in of another event, or one removed since, sends nothing", { skip, timeout: 30_000 }, async () => {
   const { host } = fakeHost();
   let looked = 0;

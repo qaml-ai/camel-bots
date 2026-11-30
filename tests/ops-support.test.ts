@@ -148,7 +148,7 @@ test("plan repair retains original subscription period key and expiry, refuses e
   const before = await balance();
   good(await rpc("purchase_reconcile", input));
   good(await rpc("purchase_reconcile", input));
-  assert.equal((await balance()) - before, 1250);
+  assert.equal((await balance()) - before, 1000);
   const entry = (await ledger(owner)).find(e => e.key === `discord-plan:${subscription.id}:${start.toISOString()}`)!;
   assert.ok(entry);
   assert.equal((await lots(owner)).find(l => l.key === entry.key)?.expiresAt, end.getTime());
@@ -160,7 +160,7 @@ test("plan repair retains original subscription period key and expiry, refuses e
   Object.assign(subscription, { user_id: owner, status: 0, current_period_end: end.toISOString(), sku_ids: [ids.plan] });
   await db.query("update credit_plan_months set expired_at=now() where subscription=$1", [subscription.id]);
   bad(await rpc("purchase_reconcile", input));
-  assert.equal((await balance()) - before, 1250);
+  assert.equal((await balance()) - before, 1000);
 });
 
 test("live lookup discovers missing purchases without granting, excludes other users and arbitrary fields", async () => {
@@ -309,7 +309,7 @@ test("current PURCHASE plan entitlements and legacy/test plans retain verified p
     await purchases.subscription(subscription);
     const entries = (await ledger(person)).filter(e => e.key === `discord-plan:${subscription.id}:${start.toISOString()}`);
     assert.equal(entries.length,1);
-    assert.equal((await credits.local.get(person)).balance - before, 1250*CREDIT_MICRO_USD);
+    assert.equal((await credits.local.get(person)).balance - before, 1000*CREDIT_MICRO_USD);
     assert.equal((await lots(person)).find(l => l.key === entries[0]!.key)?.expiresAt, end.getTime());
     const { rows: [row] } = await db.query("select type,test,subscription from credit_purchases where entitlement=$1",[entitlement.id]);
     assert.equal(row.type,type);
@@ -344,5 +344,5 @@ test("PURCHASE plan type does not bypass ownership, application, SKU, subscripti
   }
   entitlement.type = 1;
   good(await rpc("purchase_reconcile",input));
-  assert.equal((await credits.local.get(person)).balance, 1250*CREDIT_MICRO_USD);
+  assert.equal((await credits.local.get(person)).balance, 1000*CREDIT_MICRO_USD);
 });

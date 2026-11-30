@@ -24,13 +24,13 @@ server and anyone can redeem one, and a server's reward pays for someone using a
 
 | Kind | Credits | Rule | Why this number |
 |---|---|---|---|
-| `person` | 1 | One person once per owner, ever, across all their bots | A small reward for each new person reached |
-| `server` | 5 | One server once per owner, ever; at least 10 members when another person uses the bot | More for reaching a community; 10 members keeps tiny test servers out |
+| `person` | 1 | One person once per owner, ever, across all their bots. Up to 15 people per month | A small reward for each new person reached |
+| `server` | 2 | One server once per owner, ever. At least 10 members when another person uses the bot. Up to 5 servers per month | More for reaching a community; 10 members keeps tiny test servers out |
 | `maker` | 10 | A person used your bot before signup, then published their own; one owner per new maker, ever | Ten times a person reward for turning use into making |
 | `friend_bot` | 25 each side | A referred friend publishes their first bot, once per side | A small extra for real activation, on top of the 25-credit first-message reward. Referred accounts published a bot at 29%, against 61% for everyone who joined the same days (24 accounts, 2026-10-30 to 11-01) |
 | `code` | 25 by default | One code per person per UTC month, within its uses and expiry; each code only once ever | A small trial amount; an operator chooses the amount for each code |
 
-In each UTC calendar month, a bot can earn up to 50 person rewards and 5 server rewards across all its owners. The same monthly caps apply to each owner across their bots. Both counts use the earning date in `credit_rewards`, including rewards waiting for budget.
+In each UTC calendar month, a bot can earn up to 15 person rewards and 5 server rewards across all its owners. The same monthly caps apply to each owner across their bots. Both counts use the earning date in `credit_rewards`, including rewards waiting for budget.
 
 Person and server rewards go to the owner at the time of use, even when the scan runs after a transfer. After a transfer, only people and servers first reached during the new ownership can earn. Earlier use counts even if it earned nothing. For people whose event IDs age out after 30 days, the reward check keeps a bot-scoped hash and the earliest use until bot deletion. Only use before the bot’s first transfer can lead to a maker reward. A received bot does not count as a publication for referral, friend-bot, maker or creator qualification.
 
@@ -92,8 +92,8 @@ The web contract, real client and mock expose `redeemCode`; `useRedeemCode` inva
 
 All numbers and notice words live in `src/shared/rewards.ts`, imported by the web app as `@shared/rewards`.
 
-- Per owner, per UTC month of use: **50 people** and **5 servers**, 75 credits a month from these two kinds. The founder
-  set 50 people on 2026-11-01 for fear of spam; at last week's numbers about 40 to 75 of about 510 earning owners reach it. Earned but unpaid rows count too. Past a cap, nothing is recorded; a later month's use
+- Each owner can earn up to **15 credits for 15 people** and **10 credits for 5 servers** per UTC month of use,
+  for **25 passive credits a month** in total (previously 75). Earned but unpaid rows count too. Once a cap is reached, a later month's use
   can qualify. `limitHit` names are `reward_people` and `reward_servers`. There is no per-owner override.
 - Per owner, per UTC month of earning: **10 new makers**, 10 credits each (100 credits). Unpaid rows count.
   `limitHit` is `reward_makers`; no per-owner override. Another round after reset can earn while the touch is valid.

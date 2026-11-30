@@ -2,10 +2,12 @@
  * What we sell through Discord (docs/paid-credits.md) as people read it, and the web app's paywall: where it opened
  * (`trigger`) and what happened in it (`action`), which /api/me/paywall keeps as ops events.
  *
- * No imports: the web app imports this file too, as `@shared/paywall`.
+ * No server imports: the web app imports this file too, as `@shared/paywall`.
  */
 
-export const CREDIT_PRODUCTS = ["pack500", "pack1000", "pack2500", "plan"] as const;
+import type { PaidTier, PlanTier } from "./tiers.ts";
+
+export const CREDIT_PRODUCTS = ["pack500", "pack1000", "pack2500", "plan", "pro"] as const;
 export type CreditProduct = (typeof CREDIT_PRODUCTS)[number];
 
 /** Each product's credits (a pack's once, the plan's each month) and its list price. Discord shows the final price. */
@@ -13,8 +15,20 @@ export const CREDIT_OFFERS: Readonly<Record<CreditProduct, { credits: number; pr
   pack500: { credits: 500, priceUsd: 4.99 },
   pack1000: { credits: 1_050, priceUsd: 9.99 },
   pack2500: { credits: 2_650, priceUsd: 24.99 },
-  plan: { credits: 1_250, priceUsd: 9.99 },
+  plan: { credits: 1_000, priceUsd: 9.99 },
+  pro: { credits: 2_200, priceUsd: 19.99 },
 });
+
+export const PLAN_PRODUCTS = ["plan", "pro"] as const;
+export type PlanProduct = (typeof PLAN_PRODUCTS)[number];
+export function isPlanProduct(product: string): product is PlanProduct {
+  return product === "plan" || product === "pro";
+}
+export function tierOfProduct(product: PlanProduct): PaidTier;
+export function tierOfProduct(product: CreditProduct): PlanTier | null;
+export function tierOfProduct(product: CreditProduct): PlanTier | null {
+  return product === "plan" ? "plus" : product === "pro" ? "pro" : null;
+}
 
 /** Paid spend's markup over raw cost (camelRun's markupBps): cost +75%. */
 export const CREDIT_MARKUP_BPS = 7_500;
@@ -25,10 +39,10 @@ export const CREDIT_MARKUP_BPS = 7_500;
  */
 export const creditsOfCostUsd = (usd: number) => (usd * 100 * (10_000 + CREDIT_MARKUP_BPS)) / 10_000;
 
-/** About what a camel-builder message costs in paid credits: 4.6 cents of AI at cost +75% (docs/paid-credits.md, "Why"). */
-export const CREDITS_PER_MESSAGE = 8;
+/** About what a camel-builder message costs in paid credits: GPT-6 Luna at the paid markup. */
+export const CREDITS_PER_MESSAGE = 15;
 
-/** The camel-builder messages some credits buy, rounded down to a 5: 500 credits are "about 60". */
+/** The camel-builder messages some credits buy, rounded down to a 5: 500 credits are "about 30". */
 export const aboutMessages = (credits: number) => Math.floor(credits / CREDITS_PER_MESSAGE / 5) * 5;
 
 /**
@@ -37,9 +51,16 @@ export const aboutMessages = (credits: number) => Math.floor(credits / CREDITS_P
  * announcement, with the invite first. `made_with`: too few credits
  * to take the line off a bot, with Plus first. `referrals`: the /free-credits page.
  */
-export const PAYWALL_TRIGGERS = ["out", "low", "menu", "gift", "made_with", "referrals"] as const;
+export const PAYWALL_TRIGGERS = ["out", "low", "menu", "gift", "made_with", "referrals", "bot_limit", "byob_limit", "server_limit", "schedule_limit", "page_limit", "collaborator_limit", "public_link_limit", "capacity_limit"] as const;
 export type PaywallTrigger = (typeof PAYWALL_TRIGGERS)[number];
 
 /** `shown`: it opened. `buy`: a product's link was clicked (`product` says which). `invite`: an invite was copied or shared. */
 export const PAYWALL_ACTIONS = ["shown", "buy", "invite"] as const;
 export type PaywallAction = (typeof PAYWALL_ACTIONS)[number];
+
+export const TIER_RESOURCES = ["bot", "byob", "server", "schedule", "page", "collaborator", "public_link", "capacity"] as const;
+export type TierResource = (typeof TIER_RESOURCES)[number];
+export const TIER_RESOURCE_TRIGGERS: Readonly<Record<TierResource, PaywallTrigger>> = {
+  bot: "bot_limit", byob: "byob_limit", server: "server_limit", schedule: "schedule_limit",
+  page: "page_limit", collaborator: "collaborator_limit", public_link: "public_link_limit", capacity: "capacity_limit",
+};

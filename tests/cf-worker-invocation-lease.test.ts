@@ -405,7 +405,14 @@ test("replay whose pre-lock delivery check saw no receipt rechecks inside the DO
             ws.send(JSON.stringify({
               type: "response",
               id: msg.id,
-              result: { output: [], truncated: false, cpuMs: 0, alreadyDelivered: true },
+              result: {
+                output: [JSON.stringify({ ok: true, handled: false })],
+                truncated: false,
+                returned: { index: 0, json: true, truncated: false },
+                cpuMs: 0,
+                deliveryRecorded: true,
+                alreadyDelivered: true,
+              },
             }));
             return;
           }
@@ -884,4 +891,127 @@ test("non-page events do not burn their wallMs budget waiting in BotShardDO's lo
     await new Promise<void>(resolve => wss.close(() => resolve()));
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
+});
+
+test("BotShardDO duplicate-delivery short-circuit payload is legacy-compatible with older control-plane callers that ignore alreadyDelivered", async () => {
+  // Exact payload returned by BotShardDO when `delivery && this.hasDelivery(delivery)` inside the write turn lock.
+  const botShardDuplicateResult = {
+    output: [JSON.stringify({ ok: true, handled: false })],
+    truncated: false,
+    returned: { index: 0, json: true, truncated: false },
+    cpuMs: 0,
+    deliveryRecorded: true,
+    alreadyDelivered: true,
+  };
+
+  // Simulate an older control-plane caller whose `guestResult()` drops unfamiliar `alreadyDelivered`!
+  const legacyPool = {
+    open() {
+      let onMessage: ((message: unknown) => void) | undefined;
+      return {
+        dispatched: true,
+        listen(cb: (message: unknown) => void) { onMessage = cb; },
+        send(message: WireMessage) {
+          if (message.type === "request" && message.method === "execute") {
+            const { alreadyDelivered: _droppedByLegacyCaller, ...legacyVisible } = botShardDuplicateResult;
+            queueMicrotask(() => onMessage?.({ type: "response", id: message.id, result: legacyVisible }));
+          }
+        },
+        end() {},
+      };
+    },
+  };
+
+  const commits: Array<{ delivery?: string }> = [];
+  const recordedEvents: Array<{ ok: boolean; reason?: string }> = [];
+  const store: BotStoreLike = {
+    async open(bot: string): Promise<BotDatabaseLike> {
+      return {
+        bot,
+        queued: 0,
+        waitingIn: () => 0,
+        sql: {
+          query: async () => [],
+          exec: async () => ({ changes: 0, lastInsertRowid: null }),
+          begin: async () => {},
+          commit: async () => {},
+          rollback: async () => {},
+        },
+        async beginEvent() {},
+        async commitEvent(opts?: { delivery?: string }) {
+          commits.push(opts ?? {});
+          return { seq: null, wrote: false };
+        },
+        abortEvent() {},
+        async delivered() { return false; },
+        async pageCall() { return null; },
+        async migrate() {},
+      } as unknown as BotDatabaseLike;
+    },
+    async release() {},
+    async destroy() {},
+    async close() {},
+  };
+
+  const dispatcher = new Dispatcher({
+    node: "cf-worker-legacy-caller",
+    db: {
+      async query(sql: string, params?: unknown[]) {
+        if (sql.includes("insert into bot_events")) {
+          recordedEvents.push({ ok: Boolean(params?.[3]), reason: (params?.[4] as string | null | undefined) ?? undefined });
+          return { rows: [], rowCount: 1 };
+        }
+        return { rows: [{ paused: false, shared_app: false, app_status: "ready", public_blocked: false }], rowCount: 1 };
+      },
+    },
+    store,
+    versions: {
+      releasedMetadata: async () => ({
+        version: 1,
+        handlers: ["message"],
+        storage: "bot",
+        hasMigrations: false,
+        hasOtherServers: false,
+        publicBlocked: false,
+        publicLinkOn: false,
+      }),
+      shared: async () => ({
+        bot: "bot-legacy-dup",
+        version: 1,
+        script: "export default { message() {} };",
+        manifest: { commands: [] },
+        createdAt: Date.now(),
+      }),
+    },
+    schedules: { take: async () => true, done: async () => {}, retry: async () => {} },
+    feeds: { host: () => ({}) },
+    outbound: { fetch: async () => ({ status: 200, headers: {}, body: "" }) },
+    ai: { run: async () => ({}), transcribe: async () => ({}), image: async () => ({}), decide: async () => ({}) },
+    discord: {
+      rest: { within: () => ({}) },
+      applicationId: "app-1",
+      directory: { bot: async () => null, recordChoice: async () => {} },
+      limiter: { limit: 200, tryTake: () => true, windows: () => ({}), merge: () => {} },
+    },
+    pool: legacyPool,
+  } as unknown as DispatcherOptions);
+
+  const result = await dispatcher.dispatch({
+    kind: "message",
+    bot: "bot-legacy-dup",
+    guild: "g1",
+    channel: "c1",
+    user: { id: "u1", name: "alice" },
+    at: Date.now(),
+    message: { id: "m1", content: "hi", mentionsBot: true },
+    delivery: "del-legacy-dup-1",
+  } as unknown as BotEvent);
+
+  assert.equal(result.ran, true);
+  assert.equal(result.outcome.ok, true, `older control-plane caller must not fail with "The sandbox returned no result": ${JSON.stringify(result.outcome)}`);
+  assert.equal(result.outcome.reason, undefined);
+  assert.equal(result.outcome.deliveryRecorded, true);
+  assert.deepEqual(result.outcome.logs, []);
+  assert.deepEqual(commits, [{}], "older caller sees deliveryRecorded=true and skips fallback delivery commit");
+  assert.equal(recordedEvents.every((e) => e.ok && !e.reason), true, "older caller records no host failure");
 });

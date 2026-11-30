@@ -1,7 +1,7 @@
 // Limits people hit, seen (src/ops/limit-hits.ts, src/ops/watcher.ts): the helper's throttle and counts, the
 // paying_person_limited finding, the digest's "Limits yesterday" line, findings keeping their counts, and a bot's
 // database near its cap. On Postgres.
-import { test, mock, beforeEach } from "node:test";
+import { test, mock, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { SendLimiter } from "../src/discord/host.ts";
 import { flushLimitHits } from "../src/ops/events.ts";
@@ -9,7 +9,9 @@ import { limitHit, takeLimitHits } from "../src/ops/limit-hits.ts";
 import { CHECK_CLASS, camelRunBusy, detect, digest, limitsYesterday, payingPersonLimited, reconcile, refreshExternal } from "../src/ops/watcher.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
-const { pool } = await testDatabase();
+// Recent hits should land on the same UTC day even when the suite runs at midnight.
+const fixtureNow = new Date("2026-11-15T12:00:00Z");
+const { pool } = await testDatabase({ now: fixtureNow });
 const db = pool();
 
 const PAYER = "500000000000000001";
@@ -28,9 +30,11 @@ const failed = (bot: string, reason: string, ago = "1 minute") => db.query(`
   insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, at) values ($1, 1, 'message', false, $2, 'x', 5, 'n1', now() - $3::interval)`, [bot, reason, ago]);
 
 beforeEach(async () => {
+  mock.timers.enable({ apis: ["Date"], now: fixtureNow });
   await db.query("delete from credit_purchases; delete from ops_events; delete from bot_events; delete from moderation_breakers; delete from ops_findings; delete from ops_state; delete from bot_snapshots; delete from bot_releases; delete from bot_versions; delete from builder_daily");
   takeLimitHits();
 });
+afterEach(() => mock.timers.reset());
 
 test("limitHit: one line per limit, bot and minute; every hit counted; nothing but what it was given", () => {
   const lines: string[] = [];
@@ -133,7 +137,7 @@ test("paying_person_limited: what a person who bought credits hit after buying, 
   const by = Object.fromEntries(found.map(finding => [finding.detail!.signal, finding]));
   assert.deepEqual(Object.keys(by).sort(), ["builder_credit", "cpu", "moderation_breaker", "voice_refused", "wall"]);
   assert.equal(by.builder_credit!.hits, 2);
-  const day = new Date().toISOString().slice(0, 10);
+  const day = fixtureNow.toISOString().slice(0, 10);
   assert.equal(by.builder_credit!.key, `paying_person_limited:${PAYER}:builder_credit:${day}`);
   assert.match(by.builder_credit!.summary, /who bought credits, was held back: builder_credit 2 times today/);
   // Opens and counts once a key; more hits go on the same row without opening another.
