@@ -5,12 +5,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, Lock, Rocket, Trash2, TriangleAlert, Undo2, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { api, ApiError, collaborates, type Bot, type BuilderChat, type DiscordApp } from "@/api";
-import { errorText, keys, storeApp, useBotSecrets, useMe, usePreviewServer, useServerProfile } from "@/api/queries";
+import { errorText, keys, storeApp, useApps, useBotSecrets, useMe, usePreviewServer, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { PagePill } from "@/components/discord/page-link";
 import { botPagePath } from "@shared/bot-page-places";
 import { LinkField } from "../bot/invite-link";
 import { Dots } from "@/components/discord/dots";
+import { OwnAppPlanNote } from "@/components/discord/own-app-plan";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
 import { setupFailed } from "@/lib/app-setup";
@@ -23,6 +24,7 @@ import { appBot, botById, choiceOptions, findBot, helloParts, pickServerChoice, 
 import { type CardKind, activitySetupBot, botSecretRequest, installRequestBot, secretRequestId, tokenRequestId } from "@/lib/chat-rows";
 import { ClientSecretForm } from "@/components/discord/client-secret-form";
 import { inputOutcome } from "@/lib/inputs";
+import { ownAppLimit } from "@/lib/own-app-room";
 import { pickKey } from "@/lib/server-copy";
 import { UNKNOWN_BOT, editorApprovalReason, unknownBotReason } from "@shared/card-answers";
 import { toolName } from "@/lib/steps";
@@ -427,7 +429,8 @@ function ApprovalCard({ part, chat, bots }: CardProps) {
 /**
  * camel-builder asking for a bot token: the private token field, on this page, never in the chat. The token goes to
  * Camel (POST /api/builder/token-requests/{id}), which answers camel-builder's call; if it can't, this page does, and
- * if that fails too, the card says so, with a way to try again.
+ * if that fails too, the card says so, with a way to try again. A new app with no room for it on their plan (a request
+ * from before camel-builder was refused it first): the plan it comes with, and See plans, instead of the steps.
  */
 function TokenCard({ part, chat, bots }: CardProps) {
   const { t } = useI18n();
@@ -436,6 +439,9 @@ function TokenCard({ part, chat, bots }: CardProps) {
   const id = tokenRequestId(input?.detail.url);
   // Read again on coming back to the tab: the token may have gone in on its page meanwhile (a DM's link).
   const request = useQuery({ queryKey: ["builder", "token-requests", id], queryFn: () => api.tokenRequest(id!), enabled: !!id, retry: false, refetchOnWindowFocus: true });
+  const me = useMe().data;
+  const apps = useApps(false).data;
+  const planFull = request.data?.purpose === "connect" ? ownAppLimit(me, apps) : null;
   const [connected, setConnected] = useState<DiscordApp | null>(null);
   const [codeGrant, setCodeGrant] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -498,8 +504,9 @@ function TokenCard({ part, chat, bots }: CardProps) {
     <>
       <Embed accent={BLURPLE}>
         <p className="font-semibold text-dc-strong">{title}</p>
-        {request.data && request.data.purpose !== "replace" ? <NewAppSteps /> : null}
-        <TokenField
+        {planFull ? <OwnAppPlanNote limit={planFull} placement="token_request" /> : null}
+        {request.data && request.data.purpose !== "replace" && !planFull ? <NewAppSteps /> : null}
+        {planFull ? null : <TokenField
           submitLabel="Connect"
           autoFocus
           appId={request.data?.app?.id}
@@ -523,7 +530,7 @@ function TokenCard({ part, chat, bots }: CardProps) {
               setChecking(false);
             }
           }}
-        />
+        />}
         {request.isError ? <p className="text-sm text-dc-red-text">{errorText(request.error)}</p> : null}
       </Embed>
       <div className="mt-2 flex flex-wrap items-center gap-2">

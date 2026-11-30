@@ -4,10 +4,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { CAMEL_BOT, meSchema } from "@/api/types";
 import { KINDS } from "@/lib/create-flow";
+import { ownAppLimit } from "@/lib/own-app-room";
 import { AppCards, AppStep } from "./app-step";
 import { CompareDialog, compareGroups } from "./compare-dialog";
 
 vi.mock("@/api/queries", () => ({ useCamelBot: () => CAMEL_BOT }));
+vi.mock("@/lib/paywall", () => ({ openPaywall: vi.fn() }));
 vi.mock("@/i18n", () => {
   const format = (key: string, values: Record<string, unknown> = {}) => key.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name]));
   return { translate: format, useI18n: () => ({ locale: "en", t: format }), T: ({ source }: { source: string }) => format(source) };
@@ -44,6 +46,48 @@ it("each card shows its headline, then picture, command and DM facts, then its l
       "About 5 minutes to set up", "We walk you through it on Discord's site.",
     ],
   ]);
+});
+
+/** The cards for someone on `tier` with `counted` own apps, none of them free to use. */
+const cardsFor = (tier: "free" | "plus" | "pro", counted: number) => {
+  const me = meSchema.parse({ id: "u1", name: "Rowan", tier, ownApps: { counted, unused: 0, limit: { free: 0, plus: 1, pro: 5 }[tier] } });
+  const html = renderToStaticMarkup(
+    <AppCards app="camel" onApp={() => {}} name="brainy" appName="Brainy" camelName="Camel Test" command="trivia" connected={null} limit={ownAppLimit(me, undefined, { reuse: true })} />,
+  );
+  return html.split(/<label\b[^>]*>/).slice(1).map(text);
+};
+
+it("Free: Camel's app says it's free, and your own app has the Plus badge and says it comes with Plus, where its setup time was", () => {
+  const [camel, own] = cardsFor("free", 0);
+  expect(camel.slice(0, 3)).toEqual(["Camel's app", "Recommended", "Free and ready now."]);
+  expect(own).toEqual([
+    "Your own app", "Plus", "Fully yours, with no extra limits.",
+    "Its own name and picture everywhere",
+    "Commands look like", "/trivia",
+    "Shows as Brainy in DMs",
+    "Comes with camelBot Plus", "Start free on Camel's app. You can switch later.",
+  ]);
+});
+
+it("Plus with room: no badge, and the cards read as before", () => {
+  const [camel, own] = cardsFor("plus", 0);
+  expect(camel[2]).toBe("Ready now. Nothing to set up.");
+  expect(own).not.toContain("Plus");
+  expect(own).not.toContain("Pro");
+  expect(own.slice(-2)).toEqual(["About 5 minutes to set up", "We walk you through it on Discord's site."]);
+});
+
+it("Plus at its one app: the badge says Pro, and that another app comes with it", () => {
+  const [camel, own] = cardsFor("plus", 1);
+  expect(camel[2]).toBe("Free and ready now.");
+  expect(own.slice(0, 2)).toEqual(["Your own app", "Pro"]);
+  expect(own.slice(-2)).toEqual(["Another app comes with camelBot Pro", "Start free on Camel's app. You can switch later."]);
+});
+
+it("Pro at its five: no plan to show, only that there's no room", () => {
+  const [, own] = cardsFor("pro", 5);
+  expect(own.slice(0, 2)).toEqual(["Your own app", "Fully yours, with no extra limits."]);
+  expect(own.slice(-2)).toEqual(["No room for another app", "Start free on Camel's app. You can switch later."]);
 });
 
 it("a connected app: the setup box says its Discord name, and DMs the name it will have (the draft name, applied at Create)", () => {

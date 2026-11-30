@@ -1,4 +1,4 @@
-import type { TierGates } from "../app/tier-gates.ts";
+import { TierLimitError, tierLimitMessage, type TierGates } from "../app/tier-gates.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
@@ -3628,6 +3628,17 @@ export class Builder {
       if (args.app !== undefined && !app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       const bot = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot);
       if (bot) await this.ownerOnly(caller.owner, bot, "connect its Discord app or give it a token");
+      const gates = this.config.tierGates;
+      if (!app && gates?.covered(caller.owner)) {
+        const { counted, unused } = await apps.usage(caller.owner);
+        try { await gates.assertCanConnectByobApp(caller.owner, counted); }
+        catch (error) {
+          if (!(error instanceof TierLimitError)) throw error;
+          let message = `${tierLimitMessage(error, this.config.publicUrl)} No token card was sent, so they don't set anything up on Discord's site. Their bot works on Camel's app now.`;
+          if (unused > 0) message += ` ${unused === 1 ? "One of their Discord apps runs no bot" : `${unused} of their Discord apps run no bot`} (list_apps): switch_app or create_bot can use it without a new token.`;
+          throw new TierLimitError(error.tierLimit, message);
+        }
+      }
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) await apps.checkOwner(caller.owner);
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) {
         limitHit("apps", null, caller.owner, MAX_APPS_PER_OWNER);
@@ -4880,7 +4891,7 @@ export class Builder {
         },
       }),
       request_bot_token: tool({
-        description: "Ask the person for a Discord bot token, in a card in the chat where they paste it: the token reaches the app, never the chat or you. Without `app`: connect one of their Discord apps (`bot`: the bot it is for, if any). With `app` (list_apps): a new token for that app (its status is needs_token, or they reset its token). Returns once they answer: done, with the app (then switch_app moves a bot onto it, or create_bot makes one under it), or done false when they chose not to.",
+        description: "Ask the person for a Discord bot token, in a card in the chat where they paste it: the token reaches the app, never the chat or you. Without `app`: connect one of their Discord apps (`bot`: the bot it is for, if any). Without `app`, refused at once (402, before any card) when their plan has no room for another app: tell them in its words; their bot stays on Camel's app. With `app` (list_apps): a new token for that app (its status is needs_token, or they reset its token). Returns once they answer: done, with the app (then switch_app moves a bot onto it, or create_bot makes one under it), or done false when they chose not to.",
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app that needs a new token: its id (list_apps)" })),

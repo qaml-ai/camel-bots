@@ -4,7 +4,7 @@ import { z } from "zod";
 import { PUBLIC_TEXT_KINDS, PUBLIC_TEXT_MAX } from "../shared/bot-legal.ts";
 import { BotConfigViewSchema, ConfigOptionSchema, ConfigPatchSchema, ConfigSchemaSchema, ConfigValueSchema, CopyTestSettingsSchema } from "../runtime/config-schema.ts";
 import { CONFIG_CHANNEL_KINDS } from "../shared/bot-config.ts";
-import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS, TIER_RESOURCES } from "../shared/paywall.ts";
+import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_PLACEMENTS, PAYWALL_TRIGGERS, TIER_RESOURCES } from "../shared/paywall.ts";
 import { ABOUT_ME_MAX, DISCORD_ABOUT_ME_MAX, MADE_WITH_LINE } from "../shared/made-with.ts";
 import { CREATE_FLOW_STEPS, START_SCREEN_SLUG } from "../shared/create-flow-steps.ts";
 import { APP_ERROR_REASONS, APP_ERROR_STAGES, APP_PAGES } from "../shared/app-start.ts";
@@ -59,6 +59,11 @@ export const TierLimits = z.object({
 }).meta({ id: "TierLimits" });
 export const Me = z.object({
   tier: z.enum(PLAN_TIERS).optional(), tierLimits: TierLimits.optional(),
+  ownApps: z.object({
+    counted: z.number().int().describe("Their own Discord apps that count toward their plan: all but those deleted on Discord"),
+    unused: z.number().int().describe("Of those, ready and running no bot: a bot can move onto one without connecting another"),
+    limit: z.number().int().nullable().describe("How many their plan allows them to connect (Free 0, Plus 1, Pro 5); null when plan limits don't apply to them (TIER_GATES off, or not covered)"),
+  }).optional().describe("Their own Discord apps, so the create flow can show the plan an own app needs before any setup: connecting another is refused (402 tier_limit, resource byob) when limit is not null and counted >= limit. Absent while own apps are off on this server"),
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
   sharedActivity: z.boolean().describe("Camel's shared app has Discord Activities on, so its bots' dashboards open inside Discord"),
   // A string, as it always was: a page loaded before emailSource parses /api/me as one, and anything else fails it whole.
@@ -115,6 +120,7 @@ export const PaywallEvent = z.object({
   action: z.enum(PAYWALL_ACTIONS),
   trigger: z.enum(PAYWALL_TRIGGERS),
   product: z.enum(CREDIT_PRODUCTS).optional(),
+  placement: z.enum(PAYWALL_PLACEMENTS).optional().describe("Where it opened, when the page says (src/shared/paywall.ts PAYWALL_PLACEMENTS)"),
 }).meta({ id: "PaywallEvent" });
 export const AnnouncementEvent = z.object({
   announcement: z.enum(ANNOUNCEMENTS).describe("Which announcement (eligible now, or a shown window still running)"),

@@ -10,6 +10,7 @@ import { errorText, keys, storeApp, useApps, useBots } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { Checkbox } from "@/components/discord/controls";
+import { PlanBadge, useOwnAppPlanLine } from "@/components/discord/own-app-plan";
 import { PicturePicker } from "@/components/discord/picture-picker";
 import { useGetHelp } from "@/components/discord/use-get-help";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ import {
 import { emojiPicture } from "@/lib/image";
 import { sessionStore } from "@/lib/kickoff";
 import { ownLookChanges } from "@/lib/look";
+import { openOwnAppPaywall, ownAppLimit } from "@/lib/own-app-room";
 import { shortDescription, slugName } from "@/lib/naming";
 import { pickedMessage, startTemplate, templateBot, templateKickoffMessage } from "@/lib/template-starts";
 import { cn } from "@/lib/utils";
@@ -59,8 +61,10 @@ function safeEmojiPicture(emoji: string, color: string): string | undefined {
  * - On submit, deterministically copies the template at $0 AI cost and auto-saves `bot_profiles` ("Look in Discord").
  * - Case 1 (blank customization AND (English OR multilingual `voice`)): opens chat directly on the primary "Add to Discord" card.
  * - Case 2 (typed customization OR non-English locale on a non-`voice` slug): kicks off camel-builder with the `<template-start>` lead block.
+ * - With no room on their plan for another own app (lib/own-app-room.ts), "Your own app" shows the plan it comes with,
+ *   and choosing it opens the paywall instead of the connector.
  */
-export function StartFromTemplate({ start }: { start: string; me?: Me }) {
+export function StartFromTemplate({ start, me }: { start: string; me?: Me }) {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -138,6 +142,7 @@ export function StartFromTemplate({ start }: { start: string; me?: Me }) {
       picks={startQuery.data.picks}
       bots={bots.data ?? []}
       locale={locale}
+      me={me}
     />
   );
 }
@@ -148,14 +153,17 @@ function QuickStartForm({
   picks,
   bots,
   locale,
+  me,
 }: {
   startId: string;
   slug: string;
   picks: readonly string[];
   bots: readonly Bot[];
   locale: ReturnType<typeof useI18n>["locale"];
+  me?: Me;
 }) {
   const { t } = useI18n();
+  const planLine = useOwnAppPlanLine();
   const client = useQueryClient();
   const navigate = useNavigate();
   const entry = TEMPLATE_STARTS[slug]!;
@@ -187,6 +195,12 @@ function QuickStartForm({
 
   const appConnected = appId ? (apps.data?.find((candidate) => candidate.id === appId) ?? (connected?.id === appId ? connected : undefined)) : undefined;
   const ownApp = appChoice === "own" ? appConnected : undefined;
+  // No room on their plan for another own app (and none of theirs free to use): that choice opens the paywall.
+  const ownLimit = ownAppLimit(me, apps.data, { reuse: true });
+  const noOwnRoom = !!ownLimit;
+  useEffect(() => {
+    if (noOwnRoom && appChoice === "own" && !appId) setAppChoice("camel");
+  }, [noOwnRoom, appChoice, appId]);
   const found: FoundApp | null = appConnected ? { app: appConnected, before: appBefore, codeGrant } : null;
 
   const name = nameInput ?? suggested.name;
@@ -545,7 +559,9 @@ function QuickStartForm({
                       <T source={"Recommended"} />
                     </span>
                   </span>
-                  <span className="text-[12.5px] leading-snug text-muted-foreground"><T source={"Ready now. Nothing to set up."} /></span>
+                  <span className="text-[12.5px] leading-snug text-muted-foreground">
+                    {ownLimit ? t("Free and ready now.") : t("Ready now. Nothing to set up.")}
+                  </span>
                 </span>
               </label>
 
@@ -561,11 +577,16 @@ function QuickStartForm({
                   value="own"
                   className="dc-radio mt-0.5 focus-visible:outline-none"
                   checked={appChoice === "own"}
-                  onChange={() => setAppChoice("own")}
+                  onChange={() => (ownLimit ? openOwnAppPaywall(ownLimit, "quick_start") : setAppChoice("own"))}
                 />
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <strong className="text-[14px] font-semibold text-dc-strong"><T source={"Your own app"} /></strong>
-                  {appConnected ? (
+                  <span className="flex flex-wrap items-center gap-1.5 text-[14px] text-dc-strong">
+                    <strong className="font-semibold"><T source={"Your own app"} /></strong>
+                    {ownLimit?.upgradeTier ? <PlanBadge tier={ownLimit.upgradeTier} className="px-1.5 text-[10.5px]" /> : null}
+                  </span>
+                  {ownLimit ? (
+                    <span className="text-[12.5px] leading-snug text-muted-foreground">{planLine(ownLimit)}</span>
+                  ) : appConnected ? (
                     <span className="flex items-center gap-1 text-[12.5px] font-medium text-dc-green-text" translate="no">
                       <Check aria-hidden className="size-3.5 shrink-0" />
                       <span className="truncate">{t("Connected: {name}", { name: appConnected.name })}</span>

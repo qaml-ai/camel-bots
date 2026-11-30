@@ -314,13 +314,13 @@ test("POST /api/me/paywall requires a session, checks all enums, and records acc
   const send = async (data: unknown, userAgent?: string) => handler(new Request("https://bots.example/api/me/paywall", {
     method: "POST", headers: { origin: "https://bots.example", "x-requested-with": "fetch", "content-type": "application/json", ...(userAgent ? { "user-agent": userAgent } : {}) }, body: JSON.stringify(data),
   }));
-  const event = { action: "buy", trigger: "menu", product: "pack500" };
+  const event = { action: "buy", trigger: "byob_limit", product: "plan", placement: "create_flow" };
   const iphoneSafari = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1";
   const ok = await send(event, iphoneSafari);
   assert.equal(ok!.status, 200);
   assert.deepEqual(await ok!.json(), { ok: true });
-  assert.deepEqual(recorded, [{ kind: "paywall_buy", user: "ana", detail: { trigger: "menu", product: "pack500", device: "phone", inApp: null } }]);
-  for (const bad of [{ ...event, action: "clicked" }, { ...event, trigger: "unknown" }, { ...event, product: "pack1" }]) assert.equal((await send(bad))!.status, 400);
+  assert.deepEqual(recorded, [{ kind: "paywall_buy", user: "ana", detail: { trigger: "byob_limit", product: "plan", placement: "create_flow", device: "phone", inApp: null } }]);
+  for (const bad of [{ ...event, action: "clicked" }, { ...event, trigger: "unknown" }, { ...event, product: "pack1" }, { ...event, placement: "unknown" }]) assert.equal((await send(bad))!.status, 400);
   assert.equal((await send({ action: "shown", trigger: "out" }))!.status, 200);
   assert.deepEqual(recorded[1], { kind: "paywall_shown", user: "ana", detail: { trigger: "out", device: "unknown", inApp: null } });
   signedIn = false;

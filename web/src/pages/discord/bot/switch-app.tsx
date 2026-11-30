@@ -5,10 +5,11 @@ import { Check, ExternalLink, Loader2, Lock, Plus } from "lucide-react";
 import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type DiscordApp } from "@/api";
-import { appsUnavailable, errorText, keys, storeApp, storeBot, useAppGuilds, useApps, useBots, useCamelBot, useGuilds, useServerProfile } from "@/api/queries";
+import { appsUnavailable, errorText, keys, storeApp, storeBot, useAppGuilds, useApps, useBots, useCamelBot, useGuilds, useMe, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelLimitsNote } from "@/components/discord/camel-limits-note";
 import { CamelAvatar } from "@/components/discord/camel-mark";
+import { PlanBadge, useOwnAppPlanLine } from "@/components/discord/own-app-plan";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -16,6 +17,7 @@ import { MAX_APPS } from "@/lib/app-setup";
 import { switchPlan } from "@/lib/bot-settings";
 import { commandText } from "@/lib/commands";
 import { otherLooks } from "@/lib/look-shown";
+import { openOwnAppPaywall, ownAppLimit } from "@/lib/own-app-room";
 import { cn } from "@/lib/utils";
 import { useFirstCommand } from "./channels";
 import { useConfirmFocus } from "./confirm-focus";
@@ -98,6 +100,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const client = useQueryClient();
   const apps = useApps();
   const bots = useBots();
+  const me = useMe().data;
+  const planLine = useOwnAppPlanLine();
   const command = useFirstCommand(bot);
   // Its look on Camel's app (Look in Discord): kept while it's on its own app, and used again back on Camel's app
   // (src/discord/server-profiles.ts: its servers only show a Camel's-app bot's look). Read again after the switch.
@@ -138,6 +142,9 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   // Apps deleted on Discord don't count toward the limit.
   const counted = all.filter((app) => app.status !== "deleted").length;
   const full = counted >= MAX_APPS;
+  // No room on their plan for another app: Connect your own app shows the plan it comes with, and opens the paywall.
+  // Their apps that run no bot are rows of their own.
+  const planFull = ownAppLimit(me, apps.data);
   // Own apps aren't offered here: Camel's app is the only one, and there's nothing to connect.
   const noOwnApps = appsUnavailable(apps.error);
   const appsFailed = (apps.isError && !noOwnApps) || retryingApps;
@@ -248,6 +255,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         sub: translateText("Custom name and picture in your servers. Commands like {value1}.", { value1: String(commandText({ name: bot.name, app: null }, cmd)) }),
         pickable: true,
         app: null as DiscordApp | null,
+        upsell: false,
       },
       ...all.map((app) => {
         const user = usedBy(app);
@@ -275,6 +283,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
           sub,
           pickable: user?.id === bot.id || (!user && app.status !== "disabled" && app.status !== "deleted"),
           app,
+          upsell: false,
         };
       }),
       ...(apps.data
@@ -286,14 +295,15 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   <Plus className="size-5" />
                 </span>
               ),
-              name: <><T source={"Connect your own app"} /></>,
-              sub: !full
+              name: <><T source={"Connect your own app"} />{planFull?.upgradeTier ? <PlanBadge tier={planFull.upgradeTier} /> : null}</>,
+              sub: planFull ? planLine(planFull) : !full
                 ? translateText("Custom name and picture everywhere, DMs too, and its own commands. You make it in Discord (about 5 minutes). {value1} of {value2} apps connected.", { value1: String(counted), value2: String(MAX_APPS) })
                 : all.some((app) => !usedBy(app))
                   ? translateText("You have {value1} of {value2} apps, the most one account can have. Disconnect one you don't use first.", { value1: String(MAX_APPS), value2: String(MAX_APPS) })
                   : translateText("You have {value1} of {value2} apps, the most one account can have.", { value1: String(MAX_APPS), value2: String(MAX_APPS) }),
-              pickable: !full,
+              pickable: !full && !planFull,
               app: null,
+              upsell: !full && !!planFull,
             },
           ]
         : []),
@@ -328,16 +338,17 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                   role="radio"
                   data-row={row.id}
                   aria-checked={on}
-                  tabIndex={row.id === stop ? 0 : -1}
+                  tabIndex={row.id === stop || row.upsell ? 0 : -1}
                   // Can't be picked: still focusable, so connecting one another bot uses can put the focus on it.
-                  aria-disabled={!row.pickable || undefined}
+                  aria-disabled={(!row.pickable && !row.upsell) || undefined}
                   disabled={!!confirming}
-                  onClick={() => row.pickable && pick(row.id, true)}
+                  onClick={(event) => (row.upsell && planFull ? openOwnAppPaywall(planFull, "switch_app", event.currentTarget) : row.pickable && pick(row.id, true))}
                   onKeyDown={(event) => arrows(event, row.id)}
                   className={cn(
                     "flex items-center gap-3 rounded-[10px] border px-3 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                     on ? "border-brand bg-brand/12" : cn("border-input bg-muted", row.pickable && "enabled:hover:border-[#46474f]"),
-                    !row.pickable && "opacity-55",
+                    !row.pickable && !row.upsell && "opacity-55",
+                    row.upsell && "enabled:hover:border-[#46474f]",
                   )}
                 >
                   {row.picture}

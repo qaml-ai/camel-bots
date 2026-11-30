@@ -4668,5 +4668,10 @@
   "A DM from camelBot when your credits are about to run out.": "जब आपके क्रेडिट खत्म होने वाले हों, तब camelBot से DM।",
   "Monthly plan credits. Renews {date}.": "प्लान के मासिक क्रेडिट। {date} को नवीनीकृत होंगे।",
   "Free AI this month: {spent} of {limit} used": "इस महीने मुफ़्त AI: {limit} में से {spent} इस्तेमाल",
-  "AI today: {spent} of {limit} used": "आज AI: {limit} में से {spent} इस्तेमाल"
+  "AI today: {spent} of {limit} used": "आज AI: {limit} में से {spent} इस्तेमाल",
+  "Free and ready now.": "मुफ़्त और अभी तैयार।",
+  "Comes with {plan}": "{plan} के साथ मिलता है",
+  "Another app comes with {plan}": "{plan} के साथ आप एक और ऐप जोड़ सकते हैं",
+  "No room for another app": "एक और ऐप के लिए जगह नहीं है",
+  "Start free on Camel's app. You can switch later.": "Camel के ऐप पर मुफ़्त में शुरू करें। बाद में बदल सकते हैं।"
 }

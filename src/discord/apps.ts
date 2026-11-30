@@ -698,6 +698,14 @@ export class DiscordApps {
     return rows[0]!.n;
   }
 
+  /** A bot can use an unused app without connecting another, even when the owner's plan has no room. */
+  async usage(owner: string): Promise<{ counted: number; unused: number }> {
+    const { rows } = await this.#options.db.query<{ counted: number; unused: number }>(`select count(*)::int as counted,
+      count(*) filter (where a.status = 'ready' and not exists (select 1 from discord_bots b where b.app = a.application_id))::int as unused
+      from discord_apps a where a.owner = $1 and a.status <> 'deleted'`, [owner]);
+    return rows[0]!;
+  }
+
   /** The owner's apps, newest first. */
   async list(owner: string): Promise<AppRecord[]> {
     const { rows } = await this.#options.db.query(`select ${COLUMNS} from discord_apps a where a.owner = $1 order by a.created_at desc`, [owner]);
