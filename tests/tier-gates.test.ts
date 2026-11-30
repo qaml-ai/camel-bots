@@ -188,7 +188,7 @@ test("database gates grandfather existing resources through the service entry po
     const older = await versions.create("older", "", manifest);
     await versions.release("older", older.version);
     for (const name of ["draft-one", "draft-two", "draft-three"]) {
-      const draft = await bots.create(user, { name, description: "" });
+      const draft = await bots.create(user, { name, description: "A draft" });
       const code = { files: { "bot.ts": "export default { message() {} }" }, problems: [], ignored: [] };
       assert.equal((await bots.check(draft.id, code)).ok, true);
       const preview = await bots.preview({ id: user, name: "Owner" }, draft.id, { kind: "tool", tool: "preview" }, { draft: code });
