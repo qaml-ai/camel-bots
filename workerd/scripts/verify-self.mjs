@@ -767,7 +767,7 @@ const mainWorker :Workerd.Worker = (
     assert.match(roWriteOutcome.error.message, /data handlers only read/);
 
     // Storage cap enforcement test (tiny cap 4096 bytes)
-    const capRes = await runExecWs("/v1/exec?shard=preview:cap:1&nativeSql=1&maxStorageBytes=4096", {
+    const capRes = await runExecWs("/v1/exec?shard=preview:cap:1&nativeSql=1&maxStorageBytes=4096&enforceCaps=1", {
       headers: authHeaders,
       tools: ["sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback"],
       code: buildPreludeCall(prelude, {
@@ -779,7 +779,7 @@ const mainWorker :Workerd.Worker = (
     assert.equal(capRes.ok, true, capRes.error);
     const capOutcome = JSON.parse(capRes.result.output[capRes.result.returned.index]);
     assert.equal(capOutcome.ok, false, "Write exceeding maxStorageBytes must fail");
-    assert.match(capOutcome.error.message, /database is full/i);
+    assert.match(capOutcome.error.message, /This bot reached its database storage capacity\./);
 
     // HTTP shard info + direct /sql + DELETE wipe
     const shardInfo = await httpJson(
