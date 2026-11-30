@@ -1631,15 +1631,16 @@ test("wall: time waiting on ctx.ai isn't the event's, up to its longest; the bot
   const answered = await run(bot, events.message, answers.host, { wallMs: 1_000 });
   assert.equal(answered.ok, true, answered.error);
   assert.deepEqual(answers.calls.filter(call => call[0] === "reply").length, 1);
-  // An AI that never answers: stopped at the longest, as the event that waited on it.
-  const hung = await run(bot, events.message, fakeHost({ ai: () => new Promise(() => {}) }).host, { wallMs: 300, waitingWallMs: 900 });
+  // An AI that never answers: stopped at the longest, as the event that waited on it. A second of its own, like above:
+  // with 300 ms a loaded runner's start-up used it up before ctx.ai was in flight, and the error lost "while ai…".
+  const hung = await run(bot, events.message, fakeHost({ ai: () => new Promise(() => {}) }).host, { wallMs: 1_000, waitingWallMs: 2_500 });
   assert.equal(hung.reason, "wall");
-  assert.match(hung.error!, /over 900 ms while ai was still running/);
-  assert.ok(hung.wallMs >= 899 && hung.wallMs < 2_000, `${hung.wallMs} ms`);
-  // After the AI answers, the wall time is what it was: the wait for nothing ends at about 400 ms of its own.
-  const after = await run(bot, events.command, fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 500)); return { text: "done" }; } }).host, { wallMs: 400, waitingWallMs: 10_000 });
+  assert.match(hung.error!, /over 2500 ms while ai was still running/);
+  assert.ok(hung.wallMs >= 2_499 && hung.wallMs < 4_000, `${hung.wallMs} ms`);
+  // After the AI answers, the wall time is what it was: the wait for nothing ends at about a second of its own.
+  const after = await run(bot, events.command, fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 1_200)); return { text: "done" }; } }).host, { wallMs: 1_000, waitingWallMs: 10_000 });
   assert.equal(after.reason, "wall");
-  assert.ok(after.wallMs >= 850 && after.wallMs < 2_500, `${after.wallMs} ms`);
+  assert.ok(after.wallMs >= 2_150 && after.wallMs < 4_500, `${after.wallMs} ms`);
 });
 
 test("wall: a background event of a backlogged bot doesn't wait on the AI past its time, and ctx.ai is told so", { skip, timeout: 30_000 }, async () => {
