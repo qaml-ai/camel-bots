@@ -153,6 +153,7 @@
     "run_worker_first": [
       "/api/*",
       "/auth/*",
+      "/__scan/login",
       "/interactions*",
       "/hooks/*",
       "/webhooks/*",

@@ -93,6 +93,8 @@ builds, publishes and installs a person's bots through it, signed in with Discor
 existing reviewer accounts. Provisioning and password resets are currently unavailable in production. See the
 [reviewer runbook](docs/operations/README.md#reviewer-accounts).
 
+Authorized scanners can sign in through an off-by-default [scan login](docs/operations/scan-login.md).
+
 Release a bot from a folder: it is bundled, stored as a new version and released through the node at `NODE_URL`
 (default `http://127.0.0.1:8080`), which registers its commands and schedules.
 

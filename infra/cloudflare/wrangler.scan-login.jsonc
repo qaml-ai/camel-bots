@@ -1,0 +1,11 @@
+{
+  "name": "camel-bots-scan-login",
+  "main": "scan-login.ts",
+  "compatibility_date": "2026-11-29",
+  "compatibility_flags": ["global_fetch_private_origin"],
+  "workers_dev": false,
+  "preview_urls": false,
+  // Invocation logs and traces can contain the incoming URL with the token still in it.
+  "observability": { "enabled": false },
+  "logpush": false
+}
