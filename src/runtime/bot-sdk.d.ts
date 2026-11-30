@@ -1070,12 +1070,20 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        * `<image href>` takes `#fragment` refs, inline `data:image/png` or `image/jpeg` base64 URIs, and:
        * - `asset:NAME`: a picture saved for this bot (camel-builder's `save_image_asset`), like a card's template;
        * - a `pic_` id: a picture this server's admins picked in a `type: "picture"` setting, in that server's events
-       *   (a test run's own pictures in a test run);
+       *   (a test run's own pictures in a test run). A card drawn with one stays in that server, like the picture: it
+       *   posts there, or in a DM sent from that server's events, and anywhere else it is left out with a warning in
+       *   the logs. `ctx.files.read`, image edits and emoji or sticker images refuse it;
        * - a Discord avatar or server icon link as the platform gives it (`event.user.avatar`): drawn at 256 px, or as
-       *   Discord's default avatar when it can't be fetched.
-       * At most 16 of these in one SVG, 8 MB in all. Any other link (`http:`, `https:`, `file:`) and XML
-       * `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in), 2048x2048 pixels
-       * (4,194,304 total), 8 MiB PNG output, and 16 renders per event (shared with `encodePng`).
+       *   a default avatar when it can't be fetched.
+       * Put attribute values in quotes, with a space between attributes: SVG is XML.
+       *
+       * In one SVG: at most 16 of these references, and at most 16 different pictures counting your own `data:` images;
+       * at most 4 MB of pictures, each different picture counted once however often it is drawn; at most 4,194,304
+       * pixels of pictures, each time a picture is drawn counted. In one event: at most 16 different avatar or icon
+       * links, each fetched once, and renders run one at a time. Any other link (`http:`, `https:`, `file:`) and XML
+       * `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in), 64 KiB of CSS in `<style>`
+       * (text only, no elements inside), 2048x2048 pixels (4,194,304 total), 8 MiB PNG output, and 16 renders per
+       * event (shared with `encodePng`).
        * ```ts
        * const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
        *   .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
