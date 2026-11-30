@@ -106,10 +106,14 @@ describe("paywallOffers and tier pricing", () => {
     }
     const { plans, packs } = paywallOffers("menu", "free");
     expect(plans[0]!.points.join(" ")).toContain("High bot capacity");
-    expect(plans[0]!.points.join(" ")).toContain("~100 builds");
+    expect(plans[0]!.points.join(" ")).toContain("1,000 AI credits a month (about 100 camel-builder messages)");
     expect(plans[1]!.points.join(" ")).toContain("Scale bot capacity");
-    expect(plans[1]!.points.join(" ")).toContain("~220 builds");
+    expect(plans[1]!.points.join(" ")).toContain("2,200 AI credits a month (about 220 camel-builder messages)");
     expect(packs.map(p => p.messages)).toEqual([50, 105, 265]);
+  });
+
+  it("says a plan's bot capacity as storage and traffic against Free's, from the tiers", () => {
+    expect(paywallWords("capacity_limit").line).toBe("Your bot is handling a lot of data and traffic. Plus gives it 4× the storage and 5× the traffic of Free, and Pro gives it 16× and 20×.");
   });
 
   it("marks hard paywalls separately from gift and referrals", () => {

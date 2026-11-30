@@ -12,6 +12,7 @@ import { callVoice, DEFAULT_VOICE } from "../../shared/voices.ts";
 import { creditError, creditRefused, noteCreditRefusal, type EndUserCredits } from "../credits.ts";
 import { recordVoiceTurnSpend, settleVoiceSession, type VoiceSessionEnd } from "./spend.ts";
 import { limitHit } from "../../ops/limit-hits.ts";
+import { aiBack, botAiUsed, type AiBack } from "../ai-back.ts";
 import { INTERNAL_SECRET_HEADER } from "../dispatcher.ts";
 import { AUTO_JOIN, savedVoice, sharedAppBusy, type VoiceCalls, type Link, type VoiceOptions, type VoiceRequest, recordingNotice } from "../voice.ts";
 import { addressNames, names, recordOptions, RECORDING, type VoiceJoinOptions } from "../voice-options.ts";
@@ -149,6 +150,11 @@ export class VoiceService {
 
   constructor(deps: Dependencies) { this.deps = deps; this.db = deps.db; }
 
+  /** When `subject`'s AI comes back (src/app/ai-back.ts), for a refusal's words: the day's, the month's or a plan's. */
+  aiBack(subject: string): Promise<AiBack> {
+    return aiBack(this.db, subject, this.deps.credits?.isMonthlyCovered?.(subject) === true);
+  }
+
   async find(bot: string, guild: string | null, leave = false): Promise<Call | undefined> {
     if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
     const { rows } = await this.db.query<Call & { v2: boolean }>(
@@ -205,7 +211,7 @@ export class VoiceService {
       if (!rem.allowed) {
         if (request.since !== undefined) await noteCreditRefusal(this.db, bot, request.since, creditError(rem.refusal!));
         limitHit("ai_budget", bot, null);
-        throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+        throw new HostError(botAiUsed(await this.aiBack(request.subject)), "day");
       }
       if (rem.enabled) {
         const { rows: [active] } = await this.db.query<{ n: number }>(
@@ -218,7 +224,7 @@ export class VoiceService {
             await noteCreditRefusal(this.db, bot, request.since, creditError({ reason: "balance", endUser: request.subject, bucket: request.bucket, message: "Out of credit" }));
           }
           limitHit("ai_budget", bot, null);
-          throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+          throw new HostError(botAiUsed(await this.aiBack(request.subject)), "day");
         }
         spendLimitUsd = share;
       }

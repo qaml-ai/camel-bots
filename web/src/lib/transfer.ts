@@ -108,10 +108,11 @@ function otherSecretsWords(count: number, alone: boolean, name: string): string 
 /**
  * What the editor it's for takes on if they accept, from `owner`. `others`: the editors besides them and the owner, who
  * stay too. The transfer's `facts`: its secrets (the owner's keys), its own app, its AI's last 7 days, the "Made with
- * camelAI" line. `freeAi`: their bots' daily free AI in credits, when the page knows it (the usage card's).
+ * camelAI" line. `freeAi`: their bots' free AI in credits, when the page knows it (the usage card's), a day's or, with
+ * `period` "month", a month's shared with camel-builder (none with a paid plan, which replaces it).
  */
-export function recipientLines(bot: Pick<Bot, "name">, owner: string, facts: BotTransfer["facts"], { others, freeAi = null, locale = "en" }: {
-  others: string[]; freeAi?: number | null; locale?: string;
+export function recipientLines(bot: Pick<Bot, "name">, owner: string, facts: BotTransfer["facts"], { others, freeAi = null, locale = "en", period = "day" }: {
+  others: string[]; freeAi?: number | null; locale?: string; period?: "day" | "month";
 }): ChangeLine[] {
   const name = bot.name;
   const staying = [owner, ...others];
@@ -121,7 +122,10 @@ export function recipientLines(bot: Pick<Bot, "name">, owner: string, facts: Bot
   // Who pays first, then how it pays (their free AI, then credits), then what it has cost lately.
   const ai = [
     translate("You pay for its AI from now on."),
-    freeAi ? translate("It uses your free AI first ({credits} credits a day across your bots), then your credits.", { credits: number(freeAi) }) : translate("It uses your free AI first, then your credits."),
+    period === "month"
+      ? freeAi ? translate("It uses your free AI first ({credits} credits a month, shared by camel-builder and your bots), then your credits.", { credits: number(freeAi) })
+        : freeAi === 0 ? translate("It uses your credits.") : translate("It uses your free AI first, then your credits.")
+      : freeAi ? translate("It uses your free AI first ({credits} credits a day across your bots), then your credits.", { credits: number(freeAi) }) : translate("It uses your free AI first, then your credits."),
     ...(used === null ? []
       : used === 0 ? [translate("It hasn't used any AI in the last 7 days.")]
       : daily >= 1 ? [translate("In the last 7 days it used about {credits} credits (about {daily} a day).", { credits: number(used), daily: number(daily) })]

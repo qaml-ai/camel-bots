@@ -277,6 +277,21 @@ describe("a turn the model provider refused", () => {
     const after = blocks(chatRows([stopped("a1"), user("u1", "continue", at)], bots, { balance: 0 }));
     expect(after.every(block => block.kind !== "text" || !block.paywall)).toBe(true);
   });
+
+  it("says when monthly free AI comes back, or a paid plan's credits, as a day in the person's language", () => {
+    const now = Date.parse("2026-11-30T21:00:00Z");
+    expect(freeAiUsedMessage({ balance: 0, freePeriod: "day" }, "en", now)).toBe("camel-builder's AI for today is used up. It comes back at midnight UTC.");
+    expect(freeAiUsedMessage({ balance: 0, freePeriod: "month", plan: null }, "en", now)).toBe("Your free AI for this month is used up. It comes back on December 1.");
+    // The 1st of the next UTC month, even late on the last day.
+    expect(freeAiUsedMessage({ balance: 0, freePeriod: "month" }, "en", Date.parse("2026-12-31T23:30:00Z"))).toBe("Your free AI for this month is used up. It comes back on January 1.");
+    expect(freeAiUsedMessage({ balance: 0, freePeriod: "month", plan: { renewsAt: "2026-12-14T08:00:00.000Z" } }, "en", now)).toBe("You're out of credits. Your plan's credits renew on December 14.");
+    expect(freeAiUsedMessage({ balance: 0, freePeriod: "month", plan: { renewsAt: null } }, "en", now)).toBe("You're out of credits.");
+    // The date is said in the chosen language; the words come from its catalog (English here: none is loaded).
+    expect(freeAiUsedMessage({ balance: 0, freePeriod: "month" }, "de", now)).toBe("Your free AI for this month is used up. It comes back on 1. Dezember.");
+    const stopped = { ...refused("This end user has used today's allowance for builder, and their balance is $0.00"), id: "a1", parts: [] };
+    const said = blocks(chatRows([stopped], bots, { balance: 0, freePeriod: "month" })).find(block => block.kind === "text" && block.key === "a1-limit");
+    expect(said && said.kind === "text" && said.text).toMatch(/^Your free AI for this month is used up\. It comes back on \w+ 1\.$/);
+  });
 });
 
 describe("a turn that ended on its steps", () => {

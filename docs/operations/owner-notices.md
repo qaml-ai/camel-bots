@@ -295,7 +295,11 @@ Only while paid credits are on (`CREDIT_SKUS`): `deliverFreeAi`, `dueFreeAi`, `f
 - **Words**, first line in both channels: **Your bots used today's free AI.**
   With credits: `They're on your credits now.`
   Without credits: `AI replies are off until it comes back in {time}, or until you buy credits.`
-  Time is until midnight UTC. The existing premium buy buttons remain on the DM; email has Buy credits linking to
+  Time is until midnight UTC.
+- **Under the monthly free tier** (`MONTHLY_FREE_TIER`): the pool is the month's, shared with camel-builder, and the
+  notice comes once per owner per month. First line: **Your free AI for this month is used up.** With credits:
+  `Your bots and camel-builder are using your credits now.` Without: `AI replies are off until your monthly allowance
+  resets on {December 1}, or until you buy credits.` The existing premium buy buttons remain on the DM; email has Buy credits linking to
   the store. Both keep the credit-ledger link and opt-out. If Discord refuses the buy buttons, retry once without
   them, with the store link. Referral invitation copy stays in DMs when enabled.
 

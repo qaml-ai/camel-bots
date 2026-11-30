@@ -180,9 +180,10 @@ function turnTexts(messages: readonly ChatMessage[]): { working: Set<string>; sh
 
 /**
  * `credits`: the person's paid credits (/api/me), null while they are off: a turn stopped for camel-builder's day says
- * its AI for today is used up, with a button to get more AI (freeAiUsedMessage), instead of the daily limit's words.
+ * its AI is used up and when it comes back, with a button to get more AI (freeAiUsedMessage), instead of the daily
+ * limit's words. `locale`: the language its date is said in.
  */
-export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef[], credits: ChatCredits = null): Row[] {
+export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef[], credits: ChatCredits = null, locale = "en"): Row[] {
   const rows: Row[] = [];
   const texts = turnTexts(messages);
   /** Working text waiting for the step it leads to (in the turn's next message, maybe). */
@@ -286,7 +287,7 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     // The person's camel-builder day ran out mid-turn (camelRun's end-user credit): said as the daily limit (with paid
     // credits on, that its AI for today is used up), not in camelRun's words.
     else if (message.stopReason === "error" && creditStopped(message.error))
-      builder().blocks.push({ kind: "text", key: `${message.id}-limit`, text: credits ? freeAiUsedMessage() : DAILY_LIMIT_MESSAGE, streaming: false, ...(credits && index === messages.length - 1 && (credits.balance === null || credits.balance <= 0) ? { paywall: true as const } : {}) });
+      builder().blocks.push({ kind: "text", key: `${message.id}-limit`, text: credits ? freeAiUsedMessage(credits, locale) : DAILY_LIMIT_MESSAGE, streaming: false, ...(credits && index === messages.length - 1 && (credits.balance === null || credits.balance <= 0) ? { paywall: true as const } : {}) });
     // Any other failure (the provider's, after camelRun's retries): said, not in its words, never a blank.
     else if (message.stopReason === "error") builder().blocks.push({ kind: "text", key: `${message.id}-failed`, text: FAILED_MESSAGE, streaming: false });
     else if (cut) builder().blocks.push({ kind: "text", key: `${message.id}-cut`, text: CUT_SHORT, streaming: false });
@@ -308,14 +309,28 @@ export const creditStopped = (error: unknown) => typeof error === "string" && /^
 /** What the chat says then: the server's dailyBuilderLimit, without the amount and the hours (src/api/builder.ts). */
 export const DAILY_LIMIT_MESSAGE = "camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets at midnight UTC.";
 
-/** A person's paid credits as the chat needs them (/api/me's `credits`): the balance. */
-export type ChatCredits = { balance: number | null } | null;
+/**
+ * A person's paid credits as the chat needs them (/api/me's `credits`): the balance; whether free AI comes back each
+ * day or each month (`freePeriod`); and their paid plan, whose credits replace the monthly free AI.
+ */
+export type ChatCredits = { balance: number | null; freePeriod?: "day" | "month"; plan?: { renewsAt: string | null } | null } | null;
+
+/** A day as people read it in `locale`, on the UTC calendar that resets run on: "December 1". */
+const utcDay = (at: number, locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", timeZone: "UTC" }).format(at);
 
 /**
- * What the chat says when camelRun's end-user credit stopped it, with paid credits on.
+ * What the chat says when camelRun's end-user credit stopped it, with paid credits on: when the AI comes back. Daily
+ * free AI at midnight UTC; monthly free AI on the 1st; a paid plan (which replaces the free AI) on its renewal date.
  */
-export function freeAiUsedMessage(): string {
-  return translateText("camel-builder's AI for today is used up. It comes back at midnight UTC.");
+export function freeAiUsedMessage(credits: ChatCredits = null, locale = "en", now = Date.now()): string {
+  if (credits?.freePeriod !== "month") return translateText("camel-builder's AI for today is used up. It comes back at midnight UTC.");
+  if (credits.plan) {
+    return credits.plan.renewsAt
+      ? translateText("You're out of credits. Your plan's credits renew on {date}.", { date: utcDay(Date.parse(credits.plan.renewsAt), locale) })
+      : translateText("You're out of credits.");
+  }
+  const at = new Date(now);
+  return translateText("Your free AI for this month is used up. It comes back on {date}.", { date: utcDay(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1), locale) });
 }
 
 /** What the chat says under a turn that failed, but for the provider's safety filter and the person's credit. */

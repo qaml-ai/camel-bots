@@ -810,7 +810,7 @@ All read only. Nothing in another module's tables or kv keys. On core's event bu
 **Prices.** `ctx.decide`: $0.042 per million input tokens, output free, and each question adds about 100 tokens of
 its own prompt (camelRun's decisions guide). The bot model (DeepSeek V4.1 Flash 1017 through camelRun, the team's
 setting on 2026-10-28; camelRun's price table): $0.15 per million tokens in, $0.60 out, $0.003 read from the cache, at
-list price; OpenRouter charges twice that at weekday peaks. A bot's daily free AI is 45 credits ($0.257143 raw cost), from `src/shared/free-tier.ts`; `ctx.decide` has its separate $0.25 raw allowance first.
+list price; OpenRouter charges twice that at weekday peaks. A bot's free AI is its owner's: 100 credits a month shared with camel-builder and their other bots (45 credits a day, $0.257143 raw cost, outside the monthly free tier), from `src/shared/free-tier.ts`; `ctx.decide` has its separate $0.25 raw allowance first.
 
 What one thing costs (estimates from those prices; confirm in previews' logs):
 - A before-check: about $0.00013 for a typical FAQ (20 notes, about 3,000 tokens with the questions), up to about

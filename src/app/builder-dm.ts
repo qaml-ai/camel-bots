@@ -679,6 +679,11 @@ export class BuilderDm {
     return { text: `${text}${referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : ""}\n\n${ledger}`, components: [buyRow(paidCredits.skus)] };
   }
 
+  /** dayUsed for `person`, in words that say when their AI comes back (Builder.dayUsedFor: the day's, the month's or their plan's). */
+  private async dayUsedFor(person: string): Promise<{ text: string; components?: Component[] }> {
+    return this.dayUsed(await this.options.builder.dayUsedFor?.(person).catch(() => undefined));
+  }
+
   /**
    * camel-builder's day used up, said in a DM: its words, under them Discord's buy buttons when there are any. Discord
    * refuses a message whose premium buttons it won't show (a 4xx: a SKU not yet published, say): then it goes once more
@@ -1037,7 +1042,7 @@ export class BuilderDm {
       console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
       if (busyAgentLimit(error)) await opsEvent(this.options.db, "busy_agent_limit", author.id, { where: "builder_dm" }, this.options.node).catch(() => undefined);
       // camelRun's end-user credit refused it (the day's read failed, so admit let it through): the day used up.
-      if (creditRefused(error)) return void await this.sayUsed(author.id, channel, this.dayUsed());
+      if (creditRefused(error)) return void await this.sayUsed(author.id, channel, await this.dayUsedFor(author.id));
       const code = (error as { code?: string }).code;
       return void await this.say(author.id, channel, code === "builder_moved" ? (error as Error).message
         : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
@@ -1980,7 +1985,7 @@ export class BuilderDm {
 
   /**
    * A worker's status line once its run ended: how, and what it did (its output, docs/bot-worker.md). `paid`: paid
-   * credits are on, so a run camelRun stopped for the person's credit says camel-builder's AI for today is used up; any
+   * credits are on, so a run camelRun stopped for the person's credit says camel-builder's AI is used up for now; any
    * other spend limit (the tenant's monthly cap) keeps the daily limit's words.
    */
   static workerStatus(bot: string, record: RequestRecord, paid = false): string {
@@ -1988,7 +1993,7 @@ export class BuilderDm {
     const output = (result?.output ?? {}) as { checks?: string; saved?: boolean };
     const stopped = result?.stopped ?? record.stopped;
     if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return `⏹ **@${bot}**: stopped`;
-    if (paid && creditStopped(result)) return `⏹ **@${bot}**: stopped, camel-builder's AI for today is used up`;
+    if (paid && creditStopped(result)) return `⏹ **@${bot}**: stopped, camel-builder's AI is used up for now`;
     if (stopped === "spend_limit" || result?.code === "spend_limit") return `⏹ **@${bot}**: stopped, camel-builder's own daily limit is used up`;
     if (record.status === "failed" || record.outcome?.error || result?.error) return `❌ **@${bot}**: couldn't finish`;
     const done = [output.checks === "passed" ? "checks passed" : output.checks === "failed" ? "checks failed" : null, output.saved ? "saved" : null].filter(Boolean);
@@ -2028,7 +2033,7 @@ export class BuilderDm {
     // AI's words and Discord's buy buttons are a message of their own, after what it wrote, never "Something went
     // wrong". Any other spend limit (the tenant's monthly cap) isn't the person's day: the daily limit's words, nothing to buy.
     const credit = endUserCredit(result);
-    const used = paidCredits && (credit || refusedAtStart(record.outcome?.error) === "budget") ? this.dayUsed() : null;
+    const used = paidCredits && (credit || refusedAtStart(record.outcome?.error) === "budget") ? await this.dayUsedFor(turn.owner) : null;
     const shown = used ? { text, note: text || stream.messages.length ? "stopped before it finished" : "" }
       : limitStop
       ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: camel-builder's own daily limit is used up" : "" }

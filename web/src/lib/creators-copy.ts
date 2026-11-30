@@ -18,6 +18,11 @@ export const CREATOR_WORDS = {
     { amount: "5 times the free AI", what: "a day for camel-builder", note: "Includes the free AI on your first two days.", ended: "Your standard free AI applies for now." },
     { amount: "5 times the free AI", what: "a day shared by your bots", note: "Resets at midnight UTC.", ended: "Your standard free AI applies for now." },
   ],
+  /** The tiles while free AI is monthly (/api/me's credits.freePeriod): one pool for camel-builder and the bots. */
+  monthlyTiles: [
+    { amount: `${FREE_TIER.creatorMultiplier} times the free AI`, what: "for camel-builder and your bots", note: "Shared by all of them.", ended: "Your standard free AI applies for now." },
+    { amount: `${(FREE_TIER.creatorMultiplier * FREE_TIER.monthlyCredits).toLocaleString("en-US")} credits`, what: "every month", note: "Comes back at 00:00 UTC on the 1st.", ended: "Your standard free AI applies for now." },
+  ],
   how: {
     title: "How it works",
     steps: [
@@ -295,6 +300,10 @@ export function useCreatorCopy() {
   words.videos.checkAccount = handle => t("We'll check @{handle} is yours when we watch this one. You can add your next video after that.", { handle });
   words.videos.ask.title = (handle, platform) => t("This video is from @{handle} on {platform}", { handle, platform });
   words.videos.ask.line = code => t("Is that your account too? We'll check when we watch it. Saying your code, {code}, in the video shows it's you.", { code });
+  words.monthlyTiles = [
+    { amount: t("5 times the free AI"), what: t("for camel-builder and your bots"), note: t("Shared by all of them."), ended: t("Your standard free AI applies for now.") },
+    { amount: t("{credits} credits", { credits: number(FREE_TIER.creatorMultiplier * FREE_TIER.monthlyCredits) }), what: t("every month"), note: t("Comes back at 00:00 UTC on the 1st."), ended: t("Your standard free AI applies for now.") },
+  ];
   words.card.offer.tag = t("5 times the free AI");
   words.card.offer.line = t("Post a video about camelBot each week and get 5 times the free AI for camel-builder and your bots. You don't need a big following.");
   words.card.approved.tag = t("5 times the free AI");

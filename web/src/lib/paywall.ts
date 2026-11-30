@@ -14,6 +14,7 @@ import {
   type PaywallTrigger,
 } from "@shared/paywall";
 import { TIER_LIMITS, type PaidTier, type PlanTier } from "@shared/tiers";
+import { capacityTimes } from "@shared/capacity";
 
 /**
  * The paywall (components/discord/paywall-dialog.tsx): one dialog for the whole app, opened from anywhere with
@@ -273,7 +274,9 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
   capacity_limit: {
     title: "Your bot needs more capacity",
-    line: () => "Your bot is handling heavy data and server traffic. Upgrade to Plus for High bot capacity (5× data & traffic), or Pro for Scale (25×).",
+    line: () => translateText("Your bot is handling a lot of data and traffic. Plus gives it {plusStorage}× the storage and {plusTraffic}× the traffic of Free, and Pro gives it {proStorage}× and {proTraffic}×.", {
+      plusStorage: capacityTimes("plus").storage, plusTraffic: capacityTimes("plus").traffic, proStorage: capacityTimes("pro").storage, proTraffic: capacityTimes("pro").traffic,
+    }),
   },
 };
 
@@ -382,8 +385,8 @@ export const PLAN_COMPARISON_ROWS: readonly PlanComparisonRow[] = [
 
 /** Top 3 plain-English highlights for each plan, tailored to whichever trigger opened the paywall. */
 export function planHighlights(tier: PaidTier, trigger: PaywallTrigger): string[] {
-  const plusCredits = `${number(CREDIT_OFFERS.plan.credits)} AI credits / month (~${aboutMessages(CREDIT_OFFERS.plan.credits)} builds)`;
-  const proCredits = `${number(CREDIT_OFFERS.pro.credits)} AI credits / month (~${aboutMessages(CREDIT_OFFERS.pro.credits)} builds)`;
+  const plusCredits = translateText("{credits} AI credits a month (about {messages} camel-builder messages)", { credits: number(CREDIT_OFFERS.plan.credits), messages: number(aboutMessages(CREDIT_OFFERS.plan.credits)) });
+  const proCredits = translateText("{credits} AI credits a month (about {messages} camel-builder messages)", { credits: number(CREDIT_OFFERS.pro.credits), messages: number(aboutMessages(CREDIT_OFFERS.pro.credits)) });
   if (tier === "plus") {
     switch (trigger) {
       case "bot_limit":
