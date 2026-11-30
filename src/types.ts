@@ -893,7 +893,10 @@ export interface BotHost {
     picture?(id: string): Promise<SvgPicture | null>;
     /** Stored bytes and dimensions by asset:NAME or pic_ id. Missing pictures are omitted. */
     sizes?(refs: string[]): Promise<Map<string, SvgPictureSize>>;
-    /** Take one of the bot's ctx.fetch requests this minute for a new avatar or icon download. False past the limit. */
+    /**
+     * Take one of the bot's ctx.fetch requests this minute for a new avatar or icon download. False past the limit.
+     * A host without it downloads none: links draw their default avatars.
+     */
     takeFetch?(): boolean;
   };
   /**

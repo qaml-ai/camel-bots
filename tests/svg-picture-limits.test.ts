@@ -9,6 +9,7 @@ const embed = "https://cdn.discordapp.com/embed/avatars/0.png";
 const card = (...refs: string[]) => "<svg>" + refs.map(ref => `<image href="${ref}"/>`).join("") + "</svg>";
 const png = DEFAULT_AVATARS[5]!;
 const success = async () => new Response(new Uint8Array(png.bytes));
+const canDownload = { takeFetch: () => true };
 const MiB = 1024 * 1024;
 
 beforeEach(() => { forgetDefaultAvatars(); takeLimitHits(); });
@@ -29,6 +30,18 @@ test("only a new download takes a fetch slot, and a refused icon keeps its defau
   assert.deepEqual(takeLimitHits(), [{ limit: "svg_avatar_minute", bot, owner: null, value: 60, n: 1 }]);
   await resolveSvgPictures(card(icon), { takeFetch }, { bot, fetch });
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("a host without takeFetch keeps default icons and avatars for the event without a download or limit hit", async t => {
+  const fetch = t.mock.fn(success), cache = new SvgPictureCache();
+  const svg = card(icon, "https://cdn.discordapp.com/embed/avatars/3.png");
+  const defaults = [DEFAULT_AVATARS[0], DEFAULT_AVATARS[3]];
+  const first = await resolveSvgPictures(svg, {}, { cache, fetch });
+  assert.deepEqual([...first.pictures.values()], defaults);
+  const again = await resolveSvgPictures(svg, canDownload, { cache, fetch });
+  assert.deepEqual([...again.pictures.values()], defaults);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(takeLimitHits(), []);
 });
 
 test("a 429 pauses new downloads across events and bots until Retry-After expires", async t => {
@@ -67,7 +80,7 @@ test("avatar failure logs count the burst across bots and omit 404s", async t =>
   let now = 0;
   t.mock.method(Date, "now", () => now);
   const log = t.mock.method(console, "error", () => {});
-  const draw = (status: number, bot = "a") => resolveSvgPictures(card(icon), {}, { bot, fetch: async () => new Response(null, { status }) });
+  const draw = (status: number, bot = "a") => resolveSvgPictures(card(icon), canDownload, { bot, fetch: async () => new Response(null, { status }) });
   await draw(404);
   assert.equal(log.mock.callCount(), 0);
   await draw(503);
@@ -76,8 +89,8 @@ test("avatar failure logs count the burst across bots and omit 404s", async t =>
   await draw(503);
   await draw(503, "b");
   await draw(404);
-  await resolveSvgPictures(card(icon), {}, { fetch: async () => new Response("bad bytes") });
-  await resolveSvgPictures(card(icon), {}, { fetch: async () => { throw new Error("offline"); } });
+  await resolveSvgPictures(card(icon), canDownload, { fetch: async () => new Response("bad bytes") });
+  await resolveSvgPictures(card(icon), canDownload, { fetch: async () => { throw new Error("offline"); } });
   assert.equal(log.mock.callCount(), 1);
   now++;
   await draw(503, "c");
@@ -90,7 +103,7 @@ test("avatar failure logs count the burst across bots and omit 404s", async t =>
 test("ending the event cancels the avatar download without a failure log", async t => {
   const log = t.mock.method(console, "error", () => {});
   const controller = new AbortController(), reason = new Error("event ended");
-  const result = resolveSvgPictures(card(icon), {}, { signal: controller.signal, fetch: async () => {
+  const result = resolveSvgPictures(card(icon), canDownload, { signal: controller.signal, fetch: async () => {
     controller.abort(reason);
     throw reason;
   } });
@@ -102,7 +115,7 @@ test("a resolve deadline during a download logs a timeout", async t => {
   const log = t.mock.method(console, "error", () => {});
   const deadline = new AbortController();
   t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 5 ? deadline.signal : new AbortController().signal);
-  const result = resolveSvgPictures(card(icon), {}, { bot: "cards", resolveMs: 5, fetch: async () => {
+  const result = resolveSvgPictures(card(icon), canDownload, { bot: "cards", resolveMs: 5, fetch: async () => {
     deadline.abort();
     return new Promise<Response>(() => {});
   } });
@@ -115,7 +128,7 @@ test("sixteen renders of two 3 MiB saved images refuse before reading either", a
   const asset = t.mock.fn(async () => png), fetch = t.mock.fn(success);
   const cache = new SvgPictureCache(), refs = ["asset:a", "asset:b"];
   for (let i = 0; i < 16; i++) {
-    await assert.rejects(resolveSvgPictures(card(icon, ...refs, refs[1]), { sizes, asset }, { bot: "cards", cache, fetch }), {
+    await assert.rejects(resolveSvgPictures(card(icon, ...refs, refs[1]), { sizes, asset, ...canDownload }, { bot: "cards", cache, fetch }), {
       name: "RangeError", message: /more than 4 MB/,
     });
   }

@@ -375,6 +375,7 @@ test("cards made with server pictures keep their guild, while saved images and a
     }
   } };`);
   const { host, calls } = fakeHost();
+  host.images.takeFetch = () => true;
   host.images.asset = host.images.picture = async () => DEFAULT_AVATARS[0];
   const render = (content: string) => run(bot, { ...events.message, message: { ...events.message.message, content } }, host);
   const server = await render("server");

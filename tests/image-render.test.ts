@@ -44,7 +44,14 @@ test("sanitizeSvg measures its byte limit in UTF-8 and accepts a host allowance"
   assert.throws(() => sanitizeSvg("<svg/>", { maxBytes: 0 }), RangeError);
 });
 
-test("sanitizeSvg refuses nested <use> targets at four, six and eight levels", () => {
+const copiedElementsError = {
+  name: "RangeError", message: "svg <use> elements copy more than 10,000 elements in all; copy smaller parts, or fewer.",
+};
+const copiedImageError = (id: string) => ({
+  name: "TypeError", message: `svg <use href="#${id}"> copies an <image>: each copy decodes the picture again. Place an <image> for each spot instead.`,
+});
+
+test("sanitizeSvg counts copies through nested <use> targets at four, six and eight levels", () => {
   for (const depth of [4, 6, 8]) {
     let defs = '<rect id="l0"/>';
     const leaves = '<use href="#l0"/>'.repeat(9);
@@ -52,9 +59,11 @@ test("sanitizeSvg refuses nested <use> targets at four, six and eight levels", (
       defs += `<g id="l${level}"><use href="#l${level - 1}"/>${leaves}</g>`;
     }
     const svg = `<svg><defs>${defs}</defs><use href="#l${depth}"/></svg>`;
-    assert.throws(() => sanitizeSvg(svg), {
-      name: "TypeError", message: `svg <use href="#l1"> copies an element that holds a <use>: a <use> can't copy another <use>. Point it at the shapes themselves.`,
-    });
+    const start = performance.now();
+    assert.doesNotThrow(() => sanitizeSvg(svg));
+    const largerLeaf = `<g id="l0">${"<rect/>".repeat(100)}</g>`;
+    assert.throws(() => sanitizeSvg(svg.replace('<rect id="l0"/>', largerLeaf)), copiedElementsError);
+    assert.ok(performance.now() - start < 100);
   }
   // The security review's input (librsvg's CVE-2019-20446 shape): 1.6 KB, 10^8 draws once expanded, refused at once.
   for (const levels of [4, 6, 8]) {
@@ -62,21 +71,61 @@ test("sanitizeSvg refuses nested <use> targets at four, six and eight levels", (
     for (let i = 1; i <= levels; i++) defs += `<g id="l${i}">${`<use href="#l${i - 1}"/>`.repeat(10)}</g>`;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><defs>${defs}</defs><use href="#l${levels}"/></svg>`;
     const start = performance.now();
-    assert.throws(() => sanitizeSvg(svg), { name: "TypeError", message: /svg <use href="#l1"> copies an element that holds a <use>/ });
+    assert.throws(() => sanitizeSvg(svg), copiedElementsError);
     assert.ok(performance.now() - start < 100, `${Math.round(performance.now() - start)} ms`);
   }
 });
 
 test("sanitizeSvg checks self, ancestor and forward references across all matching ids", () => {
   const self = (id: string) => ({ name: "TypeError", message: `svg <use href="#${id}"> copies an element that holds it: a <use> can't copy itself.` });
-  const nested = (id: string) => ({ name: "TypeError", message: `svg <use href="#${id}"> copies an element that holds a <use>: a <use> can't copy another <use>. Point it at the shapes themselves.` });
   assert.throws(() => sanitizeSvg('<svg><use href="#u" id="u"/></svg>'), self("u"));
   assert.throws(() => sanitizeSvg('<svg><rect id="a"/><g id="a"><use href="#a"/></g></svg>'), self("a"));
-  assert.throws(() => sanitizeSvg('<svg><use href="#u"/><use id="u"/></svg>'), nested("u"));
+  assert.doesNotThrow(() => sanitizeSvg('<svg><use href="#u"/><use id="u"/></svg>'));
+  assert.throws(() => sanitizeSvg('<svg><use href="#i"/><image id="i"/></svg>'), copiedImageError("i"));
   const forward = '<svg xmlns:s="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
     + '<s:USE href="#r" xlink:href=" &#35;a "/><rect id="r"/><rect id="a"/><g xml:ID=" &#97; ">';
-  assert.throws(() => sanitizeSvg(forward + '<s:use/></g></svg>'), nested("a"));
+  assert.doesNotThrow(() => sanitizeSvg(forward + '<s:use/></g></svg>'));
+  assert.throws(() => sanitizeSvg(forward + '<s:image/></g></svg>'), copiedImageError("a"));
   assert.doesNotThrow(() => sanitizeSvg(forward + '<path/></g></svg>'));
+});
+
+test("sanitizeSvg allows a ten by ten star grid and counts every level of nested copies", () => {
+  const row = Array.from({ length: 10 }, (_, i) => `<use href="#star" x="${10 * i}"/>`).join("");
+  const grid = Array.from({ length: 10 }, (_, i) => `<use href="#row" y="${10 * i}"/>`).join("");
+  assert.doesNotThrow(() => sanitizeSvg(`<svg><defs><polygon id="star" points="0,0 2,5 4,0"/><g id="row">${row}</g></defs>${grid}</svg>`));
+
+  let groups = '<rect id="l0"/>';
+  for (let n = 1; n <= 4; n++) {
+    groups += `<g id="l${n}">${`<use href="#l${n - 1}"/>`.repeat(10)}</g>`;
+    const svg = `<svg><defs>${groups}</defs><use href="#l${n}"/></svg>`;
+    if (n < 4) assert.doesNotThrow(() => sanitizeSvg(svg));
+    else assert.throws(() => sanitizeSvg(svg), copiedElementsError);
+  }
+});
+
+test("sanitizeSvg allows exactly 10,000 copied elements and counts the largest matching id once per use", () => {
+  const group = '<g id="g"><g id="g">' + "<rect/>".repeat(98) + "</g></g>";
+  const uses = '<use href="#g" xlink:href="#r"/>'.repeat(100);
+  for (const targets of [group + '<g id="g"/>', '<g id="g"/>' + group]) {
+    const head = `<svg><rect id="r"/>${targets}${uses}`;
+    takeLimitHits();
+    assert.doesNotThrow(() => sanitizeSvg(head + '</svg>'));
+    assert.deepEqual(takeLimitHits(), []);
+    assert.throws(() => sanitizeSvg(head + '<use href="#r"/></svg>'), copiedElementsError);
+    assert.deepEqual(takeLimitHits(), [{ limit: "svg_use_copied_elements", bot: null, owner: null, value: 10_000, n: 1 }]);
+  }
+});
+
+test("sanitizeSvg refuses an indirect <use> cycle and counts nested source bytes", () => {
+  const cycle = '<svg><use href="#a"/><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></svg>';
+  assert.throws(() => sanitizeSvg(cycle), {
+    name: "TypeError", message: `svg <use href="#a"> copies itself through other <use> elements: a <use> can't copy itself.`,
+  });
+  const text = `<g id="text"><text>${"x".repeat(30_000)}</text></g>`;
+  const trio = `<g id="trio">${'<use href="#text"/>'.repeat(3)}</g>`;
+  assert.throws(() => sanitizeSvg(`<svg>${text}${trio}${'<use href="#trio"/>'.repeat(3)}</svg>`), {
+    name: "RangeError", message: "svg <use> elements copy more than 256 KiB of SVG in all; copy smaller parts, or fewer.",
+  });
 });
 
 test("sanitizeSvg caps flat <use> elements and their copied source length", () => {
@@ -98,6 +147,132 @@ test("sanitizeSvg caps flat <use> elements and their copied source length", () =
   for (const [limit, value] of [["svg_use_elements", 256], ["svg_use_copies", IMAGE_RENDER_LIMITS.svgBytes]] as const) {
     assert.ok(hits.some(hit => hit.limit === limit && hit.bot === null && hit.owner === null && hit.value === value));
   }
+});
+
+test("sanitizeSvg refuses marker and tref elements and marker properties while allowing marker selectors", () => {
+  for (const name of ["marker", "svg:marker", "tref"]) {
+    const hint = name === "tref" ? "write the text itself." : "draw dots and arrowheads as shapes.";
+    assert.throws(() => sanitizeSvg(`<svg><${name}/></svg>`), {
+      name: "TypeError", message: `svg element <${name}> is not allowed: ${hint}`,
+    });
+  }
+  for (const name of ["marker", "marker-start", "marker-mid", "marker-end"]) {
+    for (const raw of [name, "s:" + name.toUpperCase()]) {
+      assert.throws(() => sanitizeSvg(`<svg><path ${raw}="none"/></svg>`), {
+        name: "TypeError", message: `svg ${raw} is not allowed: draw dots and arrowheads as shapes.`,
+      });
+    }
+    const declaration = name + " :none";
+    for (const [where, svg] of [
+      ["svg style attribute", `<svg style="${declaration}"/>`],
+      ["svg <style>", `<svg><style>.line{fill:red; ${declaration}}</style></svg>`],
+    ]) {
+      assert.throws(() => sanitizeSvg(svg), {
+        name: "TypeError", message: `${where} must not set marker properties: draw dots and arrowheads as shapes.`,
+      });
+    }
+  }
+  assert.throws(() => sanitizeSvg('<svg style="fill:red;MAR/**/K\\45 R-MID:none"/>'), /must not set marker properties/);
+  assert.doesNotThrow(() => sanitizeSvg("<svg><style>.marker{fill:red} #marker:hover, ::marker{color:red}</style></svg>"));
+});
+
+test("sanitizeSvg checks where pictures are drawn and reports the nearest repeated container", () => {
+  const image = `<image href="data:image/png;base64,${TINY_PNG_B64}" width="64" height="64"/>`;
+  const pattern = `<pattern id="p" width="64" height="64" patternUnits="userSpaceOnUse">${image}</pattern>`;
+  const fill = '<rect width="64" height="64" fill="url(#p)"/>';
+  for (const [container, contents] of [
+    ["pattern", `<defs>${pattern}</defs>${fill.repeat(32)}`],
+    ["mask", `<mask id="m">${image}</mask><rect width="64" height="64" mask="url(#m)"/>`],
+    ["symbol", `<pattern><svg:symbol><g>${image}</g></svg:symbol></pattern>`],
+    ["mask", `<mask><symbol/><g>${image}</g></mask>`],
+  ]) {
+    assert.throws(() => sanitizeSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">${contents}</svg>`), {
+      name: "TypeError", message: `svg <image> can't be inside a <${container}>: each time it is drawn, the picture is decoded again. Place the <image> directly (clip-path="url(#…)" gives it a shape).`,
+    });
+  }
+  const group = '<g id="g"><image href="data:image/png;base64,iVBORw0KGgo=" width="8" height="8"/></g>';
+  assert.throws(() => sanitizeSvg(`<svg>${group}${'<use href="#g"/>'.repeat(256)}</svg>`), copiedImageError("g"));
+  assert.doesNotThrow(() => sanitizeSvg(`<svg><symbol/><defs>${group}</defs>${image}</svg>`));
+});
+
+test("sanitizeSvg refuses the security review's marker and tref inputs", () => {
+  // 42 KB: resvg cloned the marker's 50 rects at each of 8,000 vertices and grew by 152 MB.
+  const points = Array.from({ length: 8000 }, (_, i) => ` L${1 + i % 6} ${1 + i % 5}`).join("");
+  const shapes = '<rect x="-0.5" y="-0.5" width="1" height="1"/>'.repeat(50);
+  const marker = `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><defs><marker id="m" markerUnits="userSpaceOnUse" markerWidth="2" markerHeight="2" overflow="visible">${shapes}</marker></defs>`
+    + `<path d="M1 1${points}" fill="none" stroke="black" stroke-width="0.01" marker-mid="url(#m)"/></svg>`;
+  assert.throws(() => sanitizeSvg(marker), { name: "TypeError", message: "svg element <marker> is not allowed: draw dots and arrowheads as shapes." });
+  const text = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8">`
+    + `<text id="t">${"W".repeat(100_000)}</text><text>${'<tref href="#t"/>'.repeat(2000)}</text></svg>`;
+  assert.throws(() => sanitizeSvg(text), { name: "TypeError", message: "svg element <tref> is not allowed: write the text itself." });
+});
+
+test("sanitizeSvg follows paint, href and copied groups inside patterns, masks and clip paths", () => {
+  const pattern = '<pattern id="p"><rect/></pattern>';
+  const mask = '<mask id="m"><rect/></mask>';
+  const clip = '<clipPath id="c"><circle/></clipPath>';
+  const cases = [
+    ...['fill="url(#p)"', 'stroke="url(#p)"', 'style="fill:url(#p)"', 'style="stroke:url(#p)"'].map(attr =>
+      ['pattern id="q"', `${pattern}<pattern id="q"><rect ${attr}/></pattern>`]),
+    ...["href", "xlink:href"].map(attr => ['pattern id="q"', `<pattern id="q" ${attr}=" &#35;p "/>${pattern}`]),
+    ['pattern id="q"', `${pattern}<pattern id="q" fill="url(#p)"><rect/></pattern>`],
+    ["mask", `${pattern}<g fill="url(#p)"><g><mask><rect/></mask></g></g>`],
+    ['pattern id="q"', `<pattern id="q"><use href="#painted"/></pattern><g id="painted"><rect fill="url(#p)"/></g>${pattern}`],
+    ['pattern id="q"', `<pattern id="q"><rect mask="url(#m)"/></pattern>${mask}`],
+    ['mask id="k1"', '<mask id="k0"><rect width="64" height="64" fill="white"/></mask>'
+      + `<mask id="k1">${'<rect width="64" height="64" fill="white" mask="url(#k0)"/>'.repeat(10)}</mask>`],
+    ['clipPath id="c1"', '<clipPath id="c0"><rect width="64" height="64"/></clipPath>'
+      + `<clipPath id="c1">${'<rect width="64" height="64" clip-path="url(#c0)"/>'.repeat(10)}</clipPath>`],
+    ['clipPath id="d"', `${clip}<clipPath id="d" clip-path="url(#c)"/>`],
+    ['mask id="first"', `<mask id="first"><use href="#a"/></mask><g id="a"><use href="#b"/></g>
+      <g id="b"><rect data-paint="url( '#p' )"/></g><pattern id="p"/><mask id="last" href="#p"/>`],
+  ];
+  for (const [resource, content] of cases) {
+    assert.throws(() => sanitizeSvg(`<svg>${content}</svg>`), {
+      name: "TypeError", message: `svg <${resource}> draws with a pattern, mask or clip path: they can't nest. Use plain shapes, colors and gradients inside it.`,
+    });
+  }
+});
+
+test("sanitizeSvg reports the first resource that draws another across six levels", () => {
+  for (const [tag, property] of [["pattern", "fill"], ["mask", "mask"], ["clipPath", "clip-path"]]) {
+    let defs = `<${tag} id="r0"><rect/></${tag}>`;
+    for (let i = 1; i <= 6; i++) {
+      defs += `<${tag} id="r${i}"><rect ${property}="url(#r${i - 1})"/></${tag}>`;
+    }
+    assert.throws(() => sanitizeSvg(`<svg><defs>${defs}</defs><rect ${property}="url(#r6)"/></svg>`), {
+      name: "TypeError", message: `svg <${tag} id="r1"> draws with a pattern, mask or clip path: they can't nest. Use plain shapes, colors and gradients inside it.`,
+    });
+  }
+});
+
+test("sanitizeSvg allows plain pattern fills, gradients and clipped pictures together", () => {
+  const clip = '<clipPath id="avatar"><circle r="4"/></clipPath>';
+  const gradient = '<linearGradient id="g"><stop offset="0" stop-color="red"/></linearGradient>';
+  const pattern = '<pattern id="p"><rect width="1" height="1" fill="url(#g)"/></pattern>';
+  const background = '<rect width="8" height="8" fill="url(#p)"/>'.repeat(1000);
+  const image = `<image href="data:image/png;base64,${TINY_PNG_B64}" clip-path="url(#avatar)"/>`;
+  assert.doesNotThrow(() => sanitizeSvg(`<svg><defs>${clip}${gradient}${pattern}</defs>${background}${image}</svg>`));
+});
+
+test("sanitizeSvg checks stylesheet fragments against the number of resource elements", () => {
+  const css = '<style>rect{fill:url( &quot;&#35;p&quot; )}</style>';
+  const pattern = '<pattern id="p"><rect/></pattern>';
+  assert.doesNotThrow(() => sanitizeSvg(`<svg>${css}${pattern}<rect/></svg>`));
+  const error = { name: "TypeError", message: "svg <style> can point at a pattern, mask or clip path only when the SVG has just one; with more, set fill, mask or clip-path on the elements." };
+  for (const resource of ['<mask id="p"/>', '<clipPath id="p"/>', pattern]) {
+    assert.throws(() => sanitizeSvg(`<svg>${css}${resource}<mask/></svg>`), error);
+    assert.doesNotThrow(() => sanitizeSvg(`<svg>${css.replace("#35;p", "#35;gradient")}${resource}<mask/><linearGradient id="gradient"/></svg>`));
+  }
+});
+
+test("sanitizeSvg checks a 256 KiB document with deep groups and overlapping paint references within one second", () => {
+  const groups = Array.from({ length: 8000 }, (_, i) => `<g id="${i}" href="#${i + 1}"${i % 20 === 0 ? ' fill="url(#p)"' : ""}>`).join("");
+  const svg = (`<svg><pattern id="p"/><pattern id="q"/>${groups}<mask/>${"</g>".repeat(8000)}</svg>`).padEnd(256 * 1024);
+  assert.equal(svg.length, IMAGE_RENDER_LIMITS.svgBytes);
+  const start = performance.now();
+  assert.throws(() => sanitizeSvg(svg), { name: "TypeError", message: /svg <mask> draws with a pattern, mask or clip path/ });
+  assert.ok(performance.now() - start < 1000, `${Math.round(performance.now() - start)} ms`);
 });
 
 test("sanitizeSvg checks closing tags and measures unfinished elements to the end", () => {

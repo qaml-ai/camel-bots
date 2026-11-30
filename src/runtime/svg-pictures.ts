@@ -351,8 +351,8 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
         const cached = url.startsWith(EMBED) && defaultAvatars[fallback];
         if (cached) return place(url, cached);
         let downloaded: SvgPicture | null = null;
-        if (Date.now() >= pausedUntil) {
-          if (source.takeFetch?.() === false) limitHit("svg_avatar_minute", bot, null, 60);
+        if (source.takeFetch && Date.now() >= pausedUntil) {
+          if (!source.takeFetch()) limitHit("svg_avatar_minute", bot, null, 60);
           else downloaded = await fetchDiscordPicture(url, options.fetch ?? globalThis.fetch, { bot, signal, resolveTimeout: timeout });
         }
         const picture = downloaded ?? defaultAvatar(fallback);

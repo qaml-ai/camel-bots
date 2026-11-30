@@ -45,6 +45,7 @@ async function measure(refs: string[]) {
     return reply;
   } } });
   const resolved = await resolveSvgPictures(svg, {
+    takeFetch: () => true,
     asset: async () => ({ bytes: pngBytes(1024, 2 * mib), contentType: "image/png" }),
   }, { cache, fetch: async () => new Response(pngBytes(256, 100 * 1024)) });
   await renderer(resolved.svg as string, {}, { pictures: resolved.pictures, maxSvgBytes: IMAGE_RENDER_LIMITS.svgBytes + resolved.addedBytes });

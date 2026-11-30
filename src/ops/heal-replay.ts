@@ -296,6 +296,7 @@ function replayHost(input: ReplayInput, event: BotEvent, db: WorkerdBotDatabase,
     games: { status: off("ctx.games.status") },
     ai: input.ai ?? off("ctx.ai"),
     transcribe: off("ctx.transcribe"),
+    // No takeFetch: a replay downloads no avatars, so its cards draw the default ones.
     images: {
       generate: off("ctx.images.generate"),
       asset: async () => REPLAY_PICTURE, assetNames: async () => [], picture: async () => REPLAY_PICTURE,

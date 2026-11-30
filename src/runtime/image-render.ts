@@ -12,6 +12,8 @@ export const IMAGE_RENDER_LIMITS = Object.freeze({
   svgBytes: 256 * 1024,
   /** Maximum number of <use> elements in one SVG. */
   useElements: 256,
+  /** Maximum number of elements all <use> elements copy, counting copies inside copies. */
+  useCopiedElements: 10_000,
   /** Maximum total characters of text in all <style> elements. */
   styleCharacters: 64 * 1024,
   /** Maximum width or height in pixels for rendered/encoded PNGs. */
@@ -165,19 +167,25 @@ function isSafeDecodedSvgRef(value: string): boolean {
   return false;
 }
 
-const FORBIDDEN_ELEMENTS = new Set([
-  "script", "foreignobject", "iframe", "embed", "object", "audio", "video", "include",
+const FORBIDDEN_ELEMENTS = new Map([
+  ["script", ""], ["foreignobject", ""], ["iframe", ""], ["embed", ""],
+  ["object", ""], ["audio", ""], ["video", ""], ["include", ""],
+  ["marker", ": draw dots and arrowheads as shapes."], ["tref", ": write the text itself."],
 ]);
 
-function checkCssBlock(value: string, where: string): void {
+function checkCssBlock(value: string, where: string): string[] {
   const css = normalizeCss(value);
   if (/@import\b/i.test(css)) {
     throw new TypeError(`${where} must not use @import`);
   }
-  checkCssUrls(css, where);
+  if (/(?:^|[{;\s])marker(?:-(?:start|mid|end))?\s*:/i.test(css)) {
+    throw new TypeError(`${where} must not set marker properties: draw dots and arrowheads as shapes.`);
+  }
+  return checkCssUrls(css, where);
 }
 
-function checkCssUrls(css: string, where: string): void {
+function checkCssUrls(css: string, where: string): string[] {
+  const fragments: string[] = [];
   const url = /\burl\s*\(\s*/gi;
   const next = new Map<string, number>();
   // A quoted target can contain ')'. Keep each lookahead until the cursor passes it.
@@ -205,43 +213,50 @@ function checkCssUrls(css: string, where: string): void {
         close = afterQuote;
       }
     }
-    if (!isSafeDecodedSvgRef(css.slice(start, end))) {
+    const ref = css.slice(start, end).trim();
+    if (!isSafeDecodedSvgRef(ref)) {
       throw new TypeError(`${where} must not reference external resources: only #fragment and inline data:image/(png|jpeg|webp|gif);base64,... are allowed`);
     }
+    if (ref.startsWith("#")) fragments.push(ref.slice(1));
     url.lastIndex = close + 1;
   }
+  return fragments;
 }
 
-function checkAttribute(attr: SvgAttribute, local: string, imageKeys?: ReadonlySet<string>): void {
+function checkAttribute(attr: SvgAttribute, local: string, imageKeys?: ReadonlySet<string>): string[] {
   const { name: rawName, value: rawValue } = attr;
   const lower = rawName.toLowerCase();
 
-  // XML namespace declarations (`xmlns` / `xmlns:*`) are identifiers, never fetched.
-  if (lower === "xmlns" || lower.startsWith("xmlns:")) return;
+  if (/^marker(?:-(?:start|mid|end))?$/.test(local)) {
+    throw new TypeError(`svg ${rawName} is not allowed: draw dots and arrowheads as shapes.`);
+  }
 
   if (lower === "xml:base") {
     throw new TypeError("svg must not use xml:base");
   }
 
+  // Namespace declarations aren't fetched. Still count every *:href fragment.
+  const namespace = lower === "xmlns" || lower.startsWith("xmlns:");
   if (local === "href" || local === "src") {
-    if (local === "href" && attr.local === "image" && imageKeys?.has(decodeXmlEntities(rawValue).trim())) return;
-    if (!isSafeSvgRef(rawValue)) {
+    const ref = decodeXmlEntities(rawValue).trim();
+    const picture = local === "href" && attr.local === "image" && imageKeys?.has(ref);
+    if (!namespace && !picture && !isSafeDecodedSvgRef(ref)) {
       const hint = local === "href" ? " (asset:NAME, pic_ ids and Discord avatar links work in <image href>)" : "";
       throw new TypeError(`svg ${rawName} must only reference #fragment or inline data:image/(png|jpeg|webp|gif);base64,... data URIs${hint}`);
     }
-    return;
+    return local === "href" && ref.startsWith("#") ? [ref.slice(1)] : [];
   }
-
+  if (namespace) return [];
   if (local === "style") {
-    checkCssBlock(decodeXmlEntities(rawValue), "svg style attribute");
-    return;
+    return checkCssBlock(decodeXmlEntities(rawValue), "svg style attribute");
   }
 
   // Presentation attributes like fill="url(#grad)", clip-path="url(#c)", filter="url(#f)".
   if (rawValue.includes("(") || rawValue.includes("\\") || rawValue.includes("&#")) {
     const normalized = normalizeCss(decodeXmlEntities(rawValue));
-    checkCssUrls(normalized, `svg ${rawName}`);
+    return checkCssUrls(normalized, `svg ${rawName}`);
   }
+  return [];
 }
 
 export function checkSvgBytes(svg: string | number, maxBytes: number = IMAGE_RENDER_LIMITS.svgBytes): number {
@@ -255,44 +270,152 @@ export function checkSvgBytes(svg: string | number, maxBytes: number = IMAGE_REN
 
 interface SvgElementSpan {
   local: string;
+  index: number;
+  parent: number;
+  afterElement: number;
   start: number;
   end: number;
   firstUse: number;
   afterUse: number;
+  firstImage: number;
+  afterImage: number;
+  imageContainer?: string;
+  ids: string[];
 }
 
 interface SvgId {
   elements: SvgElementSpan[];
   uses: number[];
+  owners: number[];
 }
 
-function checkUseCopies(ids: Map<string, SvgId>, useCount: number): void {
-  const lengths = new Array<number>(useCount).fill(0);
-  let nestedId: string | undefined;
+function checkUseAncestors(ids: Map<string, SvgId>): void {
   for (const [id, { elements, uses }] of ids) {
     if (!uses.length) continue;
-    let longest = 0;
+    // Both lists are in opening order and the kept spans are disjoint.
     let ref = 0;
     for (const element of elements) {
-      // Scanner offsets measure UTF-16 string length, including the closing tag.
-      longest = Math.max(longest, element.end - element.start);
-      if (element.firstUse === element.afterUse) continue;
-      nestedId ??= id;
-      // Both lists are in opening order, even when several elements have this id.
       while (ref < uses.length && uses[ref] < element.firstUse) ref++;
       if (ref < uses.length && uses[ref] < element.afterUse) {
         throw new TypeError(`svg <use href="#${id}"> copies an element that holds it: a <use> can't copy itself.`);
       }
     }
-    // Each <use> copies one target. Count the longest match across its hrefs.
-    for (const use of uses) lengths[use] = Math.max(lengths[use], longest);
   }
-  if (nestedId !== undefined) {
-    throw new TypeError(`svg <use href="#${nestedId}"> copies an element that holds a <use>: a <use> can't copy another <use>. Point it at the shapes themselves.`);
-  }
-  if (lengths.reduce((total, length) => total + length, 0) > IMAGE_RENDER_LIMITS.svgBytes) {
-    limitHit("svg_use_copies", null, null, IMAGE_RENDER_LIMITS.svgBytes);
+}
+
+function checkCopyBudget(ids: Map<string, SvgId>, uses: string[][], unit: "elements" | "bytes"): void {
+  const weights = new Map<string, number>();
+  const inProgress = new Set<string>();
+  const copies: number[] = [];
+  const limit = unit === "elements" ? IMAGE_RENDER_LIMITS.useCopiedElements : IMAGE_RENDER_LIMITS.svgBytes;
+
+  function check(weight: number) {
+    if (weight <= limit) return;
+    if (unit === "elements") {
+      limitHit("svg_use_copied_elements", null, null, limit);
+      throw new RangeError("svg <use> elements copy more than 10,000 elements in all; copy smaller parts, or fewer.");
+    }
+    limitHit("svg_use_copies", null, null, limit);
     throw new RangeError("svg <use> elements copy more than 256 KiB of SVG in all; copy smaller parts, or fewer.");
+  }
+
+  function weightOfId(id: string): number {
+    const cached = weights.get(id);
+    if (cached !== undefined) return cached;
+    if (inProgress.has(id)) {
+      throw new TypeError(`svg <use href="#${id}"> copies itself through other <use> elements: a <use> can't copy itself.`);
+    }
+    inProgress.add(id);
+    let largest = 0;
+    for (const span of ids.get(id)!.elements) {
+      let weight = unit === "elements" ? span.afterElement - span.index : span.end - span.start;
+      check(weight);
+      for (let u = span.firstUse; u < span.afterUse; u++) {
+        weight += weightOfUse(u);
+        check(weight);
+      }
+      largest = Math.max(largest, weight);
+    }
+    inProgress.delete(id);
+    weights.set(id, largest);
+    return largest;
+  }
+
+  function weightOfUse(u: number): number {
+    if (copies[u] !== undefined) return copies[u];
+    let largest = 0;
+    for (const id of uses[u]) largest = Math.max(largest, weightOfId(id));
+    copies[u] = largest;
+    return largest;
+  }
+
+  let total = 0;
+  for (let u = 0; u < uses.length; u++) {
+    total += weightOfUse(u);
+    check(total);
+  }
+}
+
+function checkUseCopies(ids: Map<string, SvgId>, uses: string[][]): void {
+  if (!uses.length) return;
+  checkUseAncestors(ids);
+  checkCopyBudget(ids, uses, "elements");
+  checkCopyBudget(ids, uses, "bytes");
+  for (const [id, { elements, uses }] of ids) {
+    if (uses.length && elements.some(span => span.afterImage > span.firstImage)) {
+      throw new TypeError(`svg <use href="#${id}"> copies an <image>: each copy decodes the picture again. Place an <image> for each spot instead.`);
+    }
+  }
+}
+
+function checkResourceReferences(elements: SvgElementSpan[], ids: Map<string, SvgId>, resources: SvgElementSpan[], styleRefs: Set<string>): void {
+  if (!resources.length) return;
+  const patterns = new Set<string>();
+  const hotIds = new Set<string>();
+  for (const resource of resources) {
+    for (const id of resource.ids) {
+      hotIds.add(id);
+      if (resource.local === "pattern") patterns.add(id);
+    }
+  }
+  const styleUsesResource = resources.length > 1 && [...styleRefs].some(id => hotIds.has(id));
+
+  // A marked index links to the next unmarked one. Compress the path on lookup.
+  const next = new Uint32Array(elements.length + 1);
+  function unmarked(index: number): number {
+    let end = index;
+    while (next[end]) end = next[end];
+    while (index !== end) {
+      const following = next[index];
+      next[index] = end;
+      index = following;
+    }
+    return end;
+  }
+  function mark(index: number) {
+    next[index] = unmarked(index + 1);
+    for (const id of elements[index].ids) hotIds.add(id);
+  }
+
+  // Set iteration also visits ids added by mark. Each id's references are read once.
+  for (const id of hotIds) {
+    const inherited = patterns.has(id);
+    for (const owner of ids.get(id)!.owners) {
+      for (let i = owner; i >= 0 && !next[i]; i = elements[i].parent) mark(i);
+      if (inherited) {
+        const end = elements[owner].afterElement;
+        for (let i = unmarked(owner); i < end; i = next[i]) mark(i);
+      }
+    }
+  }
+  for (const resource of resources) {
+    if (!next[resource.index]) continue;
+    const local = resource.local === "clippath" ? "clipPath" : resource.local;
+    const id = resource.ids.length ? ` id="${resource.ids[0]}"` : "";
+    throw new TypeError(`svg <${local}${id}> draws with a pattern, mask or clip path: they can't nest. Use plain shapes, colors and gradients inside it.`);
+  }
+  if (styleUsesResource) {
+    throw new TypeError("svg <style> can point at a pattern, mask or clip path only when the SVG has just one; with more, set fill, mask or clip-path on the elements.");
   }
 }
 
@@ -314,12 +437,22 @@ export function sanitizeSvg(svg: string, options: { maxBytes?: number; imageKeys
   let styleCharacters = 0;
   const stack: SvgElementSpan[] = [];
   const ids = new Map<string, SvgId>();
-  let useCount = 0;
+  const elements: SvgElementSpan[] = [];
+  const uses: string[][] = [];
+  const resources: SvgElementSpan[] = [];
+  const styleRefs = new Set<string>();
+  let imageCount = 0;
+
+  function closeStyle() {
+    if (!style) return;
+    for (const id of checkCssBlock(style.join(""), "svg <style>")) styleRefs.add(id);
+    style = undefined;
+  }
 
   function idEntry(id: string): SvgId {
     let entry = ids.get(id);
     if (!entry) {
-      entry = { elements: [], uses: [] };
+      entry = { elements: [], uses: [], owners: [] };
       ids.set(id, entry);
     }
     return entry;
@@ -328,7 +461,9 @@ export function sanitizeSvg(svg: string, options: { maxBytes?: number; imageKeys
   function closeElement(end: number) {
     const element = stack.pop()!;
     element.end = end;
-    element.afterUse = useCount;
+    element.afterElement = elements.length;
+    element.afterUse = uses.length;
+    element.afterImage = imageCount;
   }
 
   for (const token of scanSvg(svg)) {
@@ -361,28 +496,52 @@ export function sanitizeSvg(svg: string, options: { maxBytes?: number; imageKeys
           style.push(token.kind === "text" ? decodeXmlEntities(value) : value);
         }
         break;
-      case "open":
+      case "open": {
         if (style) throw new TypeError("svg <style> must hold only CSS text: no elements inside it");
-        if (FORBIDDEN_ELEMENTS.has(token.local)) throw new TypeError(`svg element <${token.tag}> is not allowed`);
-        if (token.local === "svg") hasSvgRoot = true;
-        stack.push({ local: token.local, start: token.start, end: 0, firstUse: useCount, afterUse: 0 });
-        if (token.local === "use") {
-          useCount++;
-          if (useCount > IMAGE_RENDER_LIMITS.useElements) {
+        const { local } = token;
+        const hint = FORBIDDEN_ELEMENTS.get(local);
+        if (hint !== undefined) throw new TypeError(`svg element <${token.tag}> is not allowed${hint}`);
+        if (local === "svg") hasSvgRoot = true;
+        const parent = stack.at(-1);
+        const imageContainer = local === "pattern" || local === "mask" || local === "symbol" ? local : parent?.imageContainer;
+        const element: SvgElementSpan = { local, index: elements.length, parent: parent?.index ?? -1, afterElement: 0,
+          start: token.start, end: 0, firstUse: uses.length, afterUse: 0, firstImage: imageCount, afterImage: 0, imageContainer, ids: [] };
+        elements.push(element);
+        stack.push(element);
+        if (local === "pattern" || local === "mask" || local === "clippath") resources.push(element);
+        if (local === "image") {
+          if (imageContainer) {
+            throw new TypeError(`svg <image> can't be inside a <${imageContainer}>: each time it is drawn, the picture is decoded again. Place the <image> directly (clip-path="url(#…)" gives it a shape).`);
+          }
+          imageCount++;
+        }
+        if (local === "use") {
+          uses.push([]);
+          if (uses.length > IMAGE_RENDER_LIMITS.useElements) {
             limitHit("svg_use_elements", null, null, IMAGE_RENDER_LIMITS.useElements);
             throw new RangeError(`svg has more than ${IMAGE_RENDER_LIMITS.useElements} <use> elements; draw repeated parts directly, or fewer of them.`);
           }
         }
         break;
+      }
       case "attribute": {
         const attr = token.attribute;
         const local = localName(attr.name);
-        checkAttribute(attr, local, options.imageKeys);
+        const element = stack[stack.length - 1];
+        for (const ref of checkAttribute(attr, local, options.imageKeys)) {
+          const entry = idEntry(ref);
+          entry.owners.push(element.index);
+          if (attr.local === "use" && local === "href") {
+            uses[element.firstUse].push(ref);
+            entry.uses.push(element.firstUse);
+          }
+        }
         if (local === "id") {
-          idEntry(decodeXmlEntities(attr.value).trim()).elements.push(stack[stack.length - 1]);
-        } else if (attr.local === "use" && local === "href") {
-          const ref = decodeXmlEntities(attr.value).trim();
-          if (ref.startsWith("#")) idEntry(ref.slice(1)).uses.push(useCount - 1);
+          const id = decodeXmlEntities(attr.value).trim();
+          element.ids.push(id);
+          const matches = idEntry(id).elements;
+          // An open match already includes this subtree in every copy.
+          if (matches.at(-1)?.end !== 0) matches.push(element);
         }
         break;
       }
@@ -395,19 +554,17 @@ export function sanitizeSvg(svg: string, options: { maxBytes?: number; imageKeys
         if (!element) throw new TypeError("svg contains malformed tag markup");
         if (token.local !== element.local) throw new TypeError(`svg closes <${token.local}> while <${element.local}> is open`);
         closeElement(token.end);
-        if (style) {
-          checkCssBlock(style.join(""), "svg <style>");
-          style = undefined;
-        }
+        closeStyle();
         break;
       }
     }
   }
 
-  if (style) checkCssBlock(style.join(""), "svg <style>");
+  closeStyle();
   if (!hasSvgRoot) throw new TypeError("svg must contain an <svg> root element");
   while (stack.length) closeElement(svg.length);
-  checkUseCopies(ids, useCount);
+  checkUseCopies(ids, uses);
+  checkResourceReferences(elements, ids, resources, styleRefs);
   out.push(svg.slice(copyFrom));
   return Buffer.from(out.join(""), "utf8");
 }
