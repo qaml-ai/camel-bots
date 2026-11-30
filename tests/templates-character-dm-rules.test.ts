@@ -207,6 +207,7 @@ test("the intro card and every PAGE and SAY line contain no DM invite link", () 
     forgotServer: counts.map(n => PAGE.forgotServer(n, n)),
     changedServer: counts.map(n => PAGE.changedServer(n, n)),
     othersDailyReplies: PAGE.othersDailyReplies(800),
+    restingLine: PAGE.restingLine("This bot is out of AI for now."),
     log: { ...PAGE.log,
       turned: [PAGE.log.turned("Memory", true), PAGE.log.turned("Memory", false)],
       changed: PAGE.log.changed(Object.values(SETTINGS).map(setting => setting.label)),

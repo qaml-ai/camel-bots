@@ -172,7 +172,7 @@ test("ctx.ai reports the payer's daily or monthly reset and leaves preview and h
   });
   await assert.rejects(quiet(() => ai.run({ bot: "monthly-bot", preview: { owner: "monthly-owner" } }, prompt)),
     (e: unknown) => e instanceof HostError && e.limit === "day" && !("backAt" in e)
-      && e.message === "camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 6 hours.");
+      && e.message === "Your free AI for this month is used up, so AI in previews is paused. It comes back on December 1, or as soon as you buy credits.");
   await assert.rejects(ai.run({ bot: "monthly-bot", heal: { left: () => 0 } }, prompt),
     (e: unknown) => e instanceof HostError && e.message === HEAL_BUDGET_USED && !("backAt" in e));
 });
